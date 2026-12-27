@@ -99,6 +99,49 @@ impl SecretProvider for TestVault {
 
 impl SecretProviderOffers for TestVault {}
 
+#[derive(ToValue, FromValue, Schema, Debug, Clone, Default)]
+#[map(crate = ::guatiao)]
+struct ListVaultConfig {
+    /// The vault's credentials, tried in order.
+    #[schema(title = "Tokens")]
+    tokens: Vec<Secret<String>>,
+}
+
+/// A vault that takes several credentials of its own.
+#[derive(guatiao::Provider, Debug, Clone)]
+#[provider(
+    SecretProvider,
+    id = "test-list-vault",
+    name = "Test list vault",
+    crate = ::guatiao,
+    config = ListVaultConfig
+)]
+struct ListVault {
+    tokens: Vec<Secret<String>>,
+}
+
+impl From<ListVaultConfig> for ListVault {
+    fn from(config: ListVaultConfig) -> Self {
+        Self {
+            tokens: config.tokens,
+        }
+    }
+}
+
+impl SecretProvider for ListVault {
+    fn read(&self, _ask: &Value) -> Result<Value, ProviderError> {
+        let tokens: Vec<&str> = self.tokens.iter().map(|t| t.expose().as_str()).collect();
+        SecretRead {
+            value: Secret::new(tokens.join("+")),
+            revision: None,
+        }
+        .to_value_in(Alloc::wiping())
+        .map_err(|_| refused("answer"))
+    }
+}
+
+impl SecretProviderOffers for ListVault {}
+
 /// A provider that keeps `env` for a field of its own.
 #[derive(guatiao::Provider, Debug, Clone, Default)]
 #[provider(SecretProvider, id = "test-greedy", name = "Greedy", crate = ::guatiao)]
@@ -125,12 +168,12 @@ impl SecretProvider for Greedy {
 impl SecretProviderOffers for Greedy {}
 
 mod library {
-    use super::{Greedy, TestVault};
+    use super::{Greedy, ListVault, TestVault};
 
     guatiao::local_providers!(
         id = "ai6-test-secret-library",
         version = "0.0.0",
-        providers = [TestVault, Greedy]
+        providers = [TestVault, ListVault, Greedy]
     );
 }
 
@@ -227,6 +270,52 @@ fn a_provider_from_a_library_is_built_once_with_its_credential_and_leases() {
     {
         assert!(!finding.line().contains(PLANTED), "{}", finding.line());
     }
+}
+
+/// A credential in a list is read where it stands, and a secret moved out of one provider's settings is read for
+/// that provider alone.
+#[test]
+fn a_secret_provider_reads_the_credentials_of_a_list_and_only_what_was_moved_out_of_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, value) in [("one", "first-token"), ("two", "second-token")] {
+        std::fs::write(dir.path().join(name), value).unwrap();
+    }
+    let (desk, catalog) = desk_of(
+        "[loadout.007]\nsecrets = ['mine', 'theirs']\n\
+         [secret_provider.list]\nprovider = 'test-list-vault'\n\
+         tokens = [{ secret = 'moved' }, { provider = 'file', key = 'two' }]\n\
+         [secret_provider.other]\nprovider = 'test-list-vault'\ntokens = [{ secret = 'moved' }]\n\
+         [secret.moved]\nprovider = 'file'\nkey = 'one'\nmoved_from = 'secret_provider:global/list/tokens/0'\n\
+         [secret.mine]\nprovider = 'list'\nkey = 'x'\n\
+         [secret.theirs]\nprovider = 'other'\nkey = 'x'\n",
+    );
+    let desk = desk.into_builder().secrets_dir(dir.path()).build();
+    let plugins = plugins();
+    let broker = desk.broker(
+        &plugins,
+        &catalog,
+        crate::bounds::TimeLimit::UNBOUNDED,
+        None,
+    );
+    let loadout = catalog.entry("007").unwrap();
+    let lease = broker
+        .lease_names(loadout, &["mine".to_owned()], request())
+        .unwrap();
+    assert_eq!(
+        lease.expose("mine", str::to_owned).unwrap(),
+        "first-token+second-token"
+    );
+    assert!(
+        broker
+            .lease_names(loadout, &["theirs".to_owned()], request())
+            .is_err()
+    );
+    let refused = desk.check_providers(&plugins).join("\n");
+    assert!(
+        refused.contains("\"other\"") && !refused.contains("\"list\""),
+        "{refused}"
+    );
+    assert!(!refused.contains("-token"), "{refused}");
 }
 
 #[test]

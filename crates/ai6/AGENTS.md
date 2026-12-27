@@ -1492,6 +1492,8 @@ interpreters may never read; the state and secrets directories always are, sent 
 stored text back at the same place. A caller asks first what else the write changes:
 
 ```rust
+pub fn is_secret(field: &guatiao::schema::read::FieldRef<'_>) -> bool   // `x-sensitive` or `writeOnly`, by itself, on what an optional wraps or on a member of an `allOf`
+pub fn holds_literal(value: &guatiao::Value) -> bool   // a text that is no part of a secret reference, at any depth
 pub fn held_paths(sent: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_destinations(sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_beside_credentials(credentials: &[SecretBearing<'_>], held: &[String], sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
@@ -5792,22 +5794,28 @@ pub trait AccountLogin: Send + Sync {
 }
 // directorates::q::inline_seal: a pool record's credentials written in its accounts' settings, and the rewrite the gateway
 // makes when it moves each into a Registry secret (universal-exports' write of a pool; `credential_scope` picks the scope key).
-pub struct InlineCredential { pub account: String, pub key: String /* path joined with `.` */, pub path: Vec<String>, pub value: Zeroizing<String> }   // no Debug of the value
+pub struct InlineCredential { pub account: String, pub key: String /* path joined with `.` */, pub path: Vec<String> /* from the record's root: `account`, the account, `settings`, ... */, pub value: Zeroizing<String> }   // no Debug of the value
 pub fn inline_credentials(definition: &StoredRecord, reports: &Reports) -> Result<Vec<InlineCredential>, String>;
-    // each setting its kind's schema marks `x-sensitive`, at any depth and in a list (`SecretBearing::literal_paths`, the one walk `redact`, `resolve`
+    // each setting its kind's schema marks a secret (`provider_secrets::is_secret`), at any depth and in a list (`SecretBearing::literal_paths`, the one walk `redact`, `resolve`
     // and the move share; a position in a list is a decimal step of the path, and `set_at` takes it; the walk `redact_pool`
     // makes; an old `anthropic-auth-token`'s `auth_token`) holding a text but `<redacted>`; a reference and a harness kind are
     // skipped. Err (never a value) names the kind and provider of an account no host reports that holds a text, and an account
     // with `credentials = "sign-in"` that holds a credential: it is never moved or stored. Of a kind no host reports, any value that
     // is not a reference or a boolean (a text, number, null, or a table or list holding one, at any depth) is refused, for a regular
     // account as for one that signs in
-pub fn sealed_stem(pool: &str, account: &str, key: &str) -> String;   // `pool.<pool>.<account>.<key>`, unfit characters `_`, cut to 55 bytes
-pub fn sealed_name(pool: &str, account: &str, key: &str) -> String;   // the stem, `.`, 8 hex: fresh each call, a valid secret name
-pub fn moved_from(scope: &str, pool: &str, account: &str, key: &str) -> String;   // the mark `pool:<scope>/<pool>/<account>/<key>` (scope `global` or `station:<id>`), each part with `%` and `/` written `%25` and `%2F`, never cut
-pub struct Mark { pub scope: String, pub pool: String, pub account: String, pub key: String }
-pub fn parse_mark(mark: &str) -> Option<Mark>;   // what moved_from wrote, and nothing else
-pub fn is_sealed_name(name: &str, pool: &str, account: &str, key: &str) -> bool;   // exactly the stem, `.` and 8 lowercase hex
-pub fn rewrite(definition: &mut StoredRecord, account: &str, path: &[String], secret: &str);   // the setting at `path` becomes `{ secret = secret }`
+// directorates::q::secret_use: where a record names a secret, and who may be given one moved out of a pool or a secret provider. Such a secret's record
+// has `moved_from` and lists in `named_by` the other places a person with config.manage on config:secret named it at.
+pub struct SecretPlace { pub record: ConfigRecord, pub scope: String, pub key: String, pub steps: Vec<String> }
+    // Display and parse: `<family>:<scope>/<key>/<step>/...`, a part's `%` and `/` as `%25` and `%2F`; of a pool the steps are the account and the setting
+impl SecretPlace {
+    pub fn parse(text: &str) -> Option<Self>;   // what Display wrote, and nothing else
+    pub fn of_account(scope: &str, pool: &str, account: &str, key: &str) -> Self;
+    pub fn same_record(&self, other: &Self) -> bool;
+    pub fn sealed_name(&self) -> String;   // `<family>.<key>.<step>...`, unfit characters `_`, cut to 55 bytes, `.`, 8 hex: fresh each call, a valid secret name
+    pub fn is_sealed_name(&self, name: &str) -> bool;   // exactly that stem, `.` and 8 lowercase hex
+}
+pub enum SecretUser<'a> { Account { pool: &'a str, account: &'a str, key: Option<&'a str> /* None: the account's `secret` */ }, Record(ConfigRecord, &'a str) }
+pub fn rewrite(definition: &mut StoredRecord, path: &[String], secret: &str);   // the setting at `path` becomes `{ secret = secret }`
 pub fn secret_record(name: &str, scope: &str, operations: &[String], moved_from: &str, put_request: &str) -> StoredRecord;   // `[secret.<name>]`: provider `registry`, key, `scope`, `moved_from`, `put_request`
 pub struct MovedRef { pub account: String, pub key: String, pub secret: String }
 pub fn moved_secrets(definition: &StoredRecord, pool: &str) -> Vec<MovedRef>;   // the references the record holds in the is_sealed_name shape of the setting they sit in; the record's `moved_from` is the caller's to check
@@ -5998,6 +6006,7 @@ impl SecretDefinition {
     pub fn targets(&self) -> &[String];                   // globs on the approval's target; empty: any
     pub fn unlocked_by(&self, kind: &str, target: &str) -> bool;
     pub fn source(&self) -> &SecretSource;
+    pub fn given_to(&self, user: secret_use::SecretUser<'_>) -> bool;   // false only for one moved out of a pool or a secret provider: its origin and its `named_by` alone
 }
 pub struct SecretInstance;   // name(), provider() (a loaded provider, never another instance), settings() -> &SecretFields
 pub struct SecretSource { pub provider: String, pub key: String, pub fields: SecretFields }  // Debug: names only
@@ -6196,7 +6205,8 @@ impl SecretLease {
     pub fn revoke(&self) -> Result<(), SecretError>;   // each provider lease; a failed one is retried next call
 }
 #[non_exhaustive]
-pub enum SecretError { InvalidIdentity, InvalidTtl, Backend, InvalidResponse, AccessDenied, OutsideOperation, Expired }
+pub enum SecretError { InvalidIdentity, InvalidTtl, Backend, InvalidResponse, AccessDenied, OutsideOperation, Expired,
+    NotNamedHere /* moved out of another record, and this loadout is neither its origin nor in its `named_by` */ }
 ```
 
 Backends receive only the configured loadout's secret names, Station, Mission ID, an
@@ -8245,9 +8255,10 @@ Plugins::catalog() -> Vec<ProviderEntry>   // every loaded provider of every kin
 pub const PROVIDER_FORMAT, SETTINGS_FORMAT, FLAT_SETTINGS_FORMAT: &str;
 pub fn settings_of(format: &str) -> Option<(&str, Option<&str>)>;
 pub fn check_provider_settings(schema: &Value, definition: &Value, reports: &[(String, Vec<ProviderEntry>)]) -> Result<(), String>;
-// The settings of each provider a record chose, found the same way (not an account's: `account_kind_schema`).
+// The settings of each provider a record holds, whether or not it names the provider beside them (not an account's: `account_kind_schema`).
 pub fn each_settings(schema: &Value, record: &mut Value, visit: &mut dyn FnMut(HeldSettings<'_>));
-#[non_exhaustive] pub struct HeldSettings<'a> { pub place: Option<String> /* None inside a list */, pub kind, provider: &'a str,
+#[non_exhaustive] pub struct HeldSettings<'a> { pub place: Option<String> /* None inside a list */, pub kind: &'a str,
+    pub providers: Vec<&'a str> /* the one named beside them, else those an Agent's routes name; empty: the record names none */,
     pub own: Vec<&'a str> /* the record's own keys, when the settings are beside them */, pub settings: &'a mut Map }
 ```
 

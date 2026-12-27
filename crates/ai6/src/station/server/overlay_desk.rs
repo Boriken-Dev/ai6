@@ -37,7 +37,8 @@ pub(super) fn prepare(
         .state_dir()
         .map_err(|error| error.to_string())?;
     let limits = state.station.limits();
-    let secret = |name: &str| credentials::read_for_overlay(state, name);
+    let secret =
+        |overlay: &OverlayRecord, name: &str| credentials::read_for_overlay(state, overlay, name);
     overlays::prepare(
         &Request {
             loadout: &loadout,

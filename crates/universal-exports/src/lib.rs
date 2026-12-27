@@ -65,6 +65,7 @@ mod mcp_tools;
 mod mcp_tools_tests;
 mod mission_actions;
 mod models;
+mod naming;
 mod node_grants;
 mod node_repair;
 pub use browser_link::BrowserWebTransport;

@@ -14,7 +14,7 @@ const PLANTED: &str = "sk-planted-destination-0451";
 const SEALED: &str = "pool.gw.a.api_key.0badc0de";
 const OLD: &str = "https://old.example";
 const NEW: &str = "https://new.example";
-const ROLES: &str = r#"
+pub(crate) const ROLES: &str = r#"
     [role.managers]
     actions = ["config.read", "config.manage", "roster.read", "roster.manage"]
 
@@ -49,19 +49,24 @@ const ROLES: &str = r#"
     role = "managers"
 "#;
 
-struct Rig {
-    served: Served,
-    source: Arc<SqlProvider>,
+pub(crate) struct Rig {
+    pub(crate) served: Served,
+    pub(crate) source: Arc<SqlProvider>,
     _directory: CaseDir,
 }
 
 /// A gateway over a roster in SQLite whose one host reports the account kind `test-gateway` and the secret
 /// providers `vault` and `other`.
 async fn rig() -> Rig {
+    rig_as(ROLES).await
+}
+
+/// [`rig`] with `roles` for its people.
+pub(crate) async fn rig_as(roles: &str) -> Rig {
     let directory = CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
-    let served = served_configured(ROLES, Some(source.clone()), None, |gateway| gateway).await;
+    let served = served_configured(roles, Some(source.clone()), None, |gateway| gateway).await;
     let account = json!({"id": "gateway_accounts", "name": "g", "version": "0", "digest": "",
     "kinds": ["account_provider"],
     "account_kinds": [{"id": "test-gateway", "title": "t", "provides": ["anthropic-api"],
@@ -102,6 +107,7 @@ async fn rig() -> Rig {
             serde_json::from_value(json!({"operations": ["G"],
                 "providers": [account, secret("vault"), secret("other"), handler,
                     marked("vaulted", "ai6_safehouse", "operation"),
+                    marked("tracker", "ai6_source", "operation"),
                     marked("marked", "ai6_agent_handler", "agent")]}))
             .unwrap(),
         )
@@ -114,7 +120,7 @@ async fn rig() -> Rig {
 }
 
 impl Rig {
-    fn seed(&self, record: ConfigRecord, key: &str, definition: &Value) {
+    pub(crate) fn seed(&self, record: ConfigRecord, key: &str, definition: &Value) {
         self.source
             .put(
                 record,
@@ -137,13 +143,23 @@ impl Rig {
         serde_json::to_value(&found.1).unwrap()
     }
 
-    async fn put(&self, path: &str, definition: &Value) -> (StatusCode, String) {
+    pub(crate) async fn put(&self, path: &str, definition: &Value) -> (StatusCode, String) {
+        self.put_as(&self.served.operator, path, definition).await
+    }
+
+    pub(crate) async fn put_as(
+        &self,
+        token: &str,
+        path: &str,
+        definition: &Value,
+    ) -> (StatusCode, String) {
+        let joined = if path.contains('?') { '&' } else { '?' };
         let answer = reqwest::Client::new()
             .put(format!(
-                "{}/v1/user/roster/{path}?confirm=true",
+                "{}/v1/user/roster/{path}{joined}confirm=true",
                 self.served.base
             ))
-            .bearer_auth(&self.served.operator)
+            .bearer_auth(token)
             .json(definition)
             .send()
             .await
@@ -175,7 +191,7 @@ impl Rig {
         assert_eq!(self.refusals(), audited + 1);
     }
 
-    fn refusals(&self) -> usize {
+    pub(crate) fn refusals(&self) -> usize {
         self.served
             .registry
             .list_audit(200)
@@ -241,21 +257,24 @@ async fn a_providers_stored_credential_does_not_follow_a_changed_address() {
 #[tokio::test]
 async fn a_stored_credential_is_kept_while_only_a_number_changes_and_a_typed_one_goes_anywhere() {
     let rig = rig().await;
-    rig.seed(AT_VAULT.0, AT_VAULT.1, &vault());
-    let mut sent = vault();
-    sent["unlock"] = json!("<redacted>");
-    sent["tries"] = json!(5);
-    let (status, answer) = rig.put("secret_provider/v", &sent).await;
+    let mut stored = unex();
+    stored["directory_config"]["tries"] = json!(3);
+    rig.seed(AT_UNEX.0, AT_UNEX.1, &stored);
+    let mut sent = stored;
+    sent["directory_config"]["bind_password"] = json!("<redacted>");
+    sent["directory_config"]["tries"] = json!(5);
+    let (status, answer) = rig.put("unex/settings", &sent).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    let stored = rig.stored(AT_VAULT.0, AT_VAULT.1);
-    assert_eq!(stored["unlock"], PLANTED);
-    assert_eq!(stored["tries"], 5);
+    let stored = rig.stored(AT_UNEX.0, AT_UNEX.1);
+    assert_eq!(stored["directory_config"]["bind_password"], PLANTED);
+    assert_eq!(stored["directory_config"]["tries"], 5);
     // Typed again, the credential goes with the new address.
-    sent["unlock"] = json!("typed-again");
-    sent["server"] = json!(NEW);
-    let (status, answer) = rig.put("secret_provider/v", &sent).await;
+    sent["directory_config"]["bind_password"] = json!("typed-again");
+    sent["directory_config"]["url"] = json!(NEW);
+    let (status, answer) = rig.put("unex/settings", &sent).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(rig.stored(AT_VAULT.0, AT_VAULT.1)["unlock"], "typed-again");
+    let stored = rig.stored(AT_UNEX.0, AT_UNEX.1);
+    assert_eq!(stored["directory_config"]["bind_password"], "typed-again");
 }
 
 #[tokio::test]
@@ -324,13 +343,13 @@ async fn a_moved_credential_named_by_its_reference_does_not_follow_a_changed_add
     sent["account"]["a"]["priority"] = json!(4);
     let (status, answer) = rig.put("pool/gw", &sent).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    // A secret a person named is written as before.
+    // A secret a person named goes elsewhere only with the right to it.
     let named = pool(json!({"secret": "team"}));
     rig.seed(AT_POOL.0, AT_POOL.1, &named);
     let mut sent = named.clone();
     sent["account"]["a"]["settings"]["base_url"] = json!(NEW);
     let (status, answer) = rig.put("pool/gw", &sent).await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
 }
 
 #[tokio::test]
@@ -517,14 +536,15 @@ async fn a_typed_credential_beside_a_kept_one_is_answered_alike_whatever_it_is()
         unex_sent[at]["directory_config"]["client_secret"] = json!(typed);
     }
     let cases = [
+        // A typed credential of a secret provider or a pool is moved into a secret, which takes a right on secrets:
+        // refused either way.
         (
             AT_VAULT,
             "secret_provider/v",
             vault_of_two(),
             [typing_second(SECOND), typing_second("a-guess")],
-            StatusCode::OK,
+            StatusCode::FORBIDDEN,
         ),
-        // A typed credential of a pool is moved into a secret, which takes a right on secrets: refused either way.
         (
             AT_POOL,
             "pool/gw",
@@ -543,24 +563,10 @@ async fn a_typed_credential_beside_a_kept_one_is_answered_alike_whatever_it_is()
     for (at, path, stored, [right, wrong], status) in cases {
         let (answered, kept) = written(at, &stored, path, &right).await;
         assert_eq!(answered.status, status, "{path}: {answered:?}");
-        let after = if status == StatusCode::OK {
-            stored_with_tokens(&stored)
-        } else {
-            stored.clone()
-        };
-        assert_eq!(kept, after, "{path}");
+        assert_eq!(kept, stored, "{path}");
         let (other, _) = written(at, &stored, path, &wrong).await;
         assert_eq!(answered, other, "{path}");
     }
-}
-
-/// `stored` after `typing_second` wrote its list: only the vault's record has one.
-fn stored_with_tokens(stored: &Value) -> Value {
-    let mut after = stored.clone();
-    if after.get("tokens").is_some() {
-        after["tokens"] = json!(["token-one", SECOND, "token-new"]);
-    }
-    after
 }
 
 #[tokio::test]
@@ -623,12 +629,6 @@ async fn an_apply_and_its_dry_run_answer_alike_whatever_a_typed_credential_is() 
         unlisting[at]["secret_fields"] = json!(["bind_password"]);
     }
     let cases = [
-        (
-            AT_VAULT,
-            "secret_provider",
-            vault_of_two(),
-            [typing_second(SECOND), typing_second("a-guess")],
-        ),
         (AT_UNEX, "unex", unex_of_two(), listed),
         (AT_UNEX, "unex", unex_of_two(), unlisting),
     ];
@@ -653,15 +653,14 @@ async fn an_apply_and_its_dry_run_answer_alike_whatever_a_typed_credential_is() 
 #[tokio::test]
 async fn the_same_document_applied_again_is_unchanged() {
     let rig = rig().await;
-    rig.seed(AT_VAULT.0, AT_VAULT.1, &vault_of_two());
-    let mut shown = vault_of_two();
-    shown["unlock"] = json!("<redacted>");
-    shown["second"] = json!("<redacted>");
-    shown["tokens"] = json!(["<redacted>", "<redacted>", "<redacted>"]);
+    rig.seed(AT_UNEX.0, AT_UNEX.1, &unex_of_two());
+    let mut shown = unex_of_two();
+    shown["directory_config"]["bind_password"] = json!("<redacted>");
+    shown["directory_config"]["client_secret"] = json!("<redacted>");
     // Written with its credentials, and as a read shows it.
-    for document in [vault_of_two(), shown] {
+    for document in [unex_of_two(), shown] {
         for dry_run in [false, false, true] {
-            let answered = rig.apply("secret_provider", "v", &document, dry_run).await;
+            let answered = rig.apply("unex", "settings", &document, dry_run).await;
             assert_eq!(answered.status, StatusCode::OK, "{answered:?}");
             assert_eq!(answered.body["records"][0]["change"], "unchanged");
             assert!(answered.body["revision"].is_null(), "{answered:?}");
@@ -797,4 +796,122 @@ async fn nothing_is_put_back_in_a_routes_handler_settings() {
         assert!(!answer.contains(PLANTED), "{answer}");
         assert_eq!(rig.stored(AT_AGENT.0, AT_AGENT.1), before);
     }
+}
+
+/// An Agent whose own `handler_settings` go to its routes: `marked` says `token` is a secret, `claude` says nothing.
+fn routed_with_its_own() -> Value {
+    json!({"handler_settings": {"token": PLANTED, "remote": OLD}, "env": {"BASE": OLD},
+        "route": [{"handler": "claude"}, {"handler": "marked", "env": {"BASE": OLD}}]})
+}
+
+impl Rig {
+    async fn read(&self, path: &str) -> Value {
+        let answer = reqwest::Client::new()
+            .get(format!("{}/v1/user/{path}", self.served.base))
+            .bearer_auth(&self.served.operator)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), StatusCode::OK, "{path}");
+        answer.json().await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_routed_agents_own_secret_is_on_no_read_and_is_kept_by_a_write() {
+    let rig = rig().await;
+    rig.seed(AT_AGENT.0, AT_AGENT.1, &routed_with_its_own());
+    // Of an Agent that names no handler at all, any reported one may take the settings.
+    let based = json!({"extends": "007", "handler_settings": {"token": PLANTED, "remote": OLD}});
+    rig.seed(AT_AGENT.0, "008", &based);
+    let read = rig.read("roster/agents").await;
+    assert!(!read.to_string().contains(PLANTED), "{read}");
+    let mut documents = std::collections::BTreeMap::new();
+    for record in read["records"].as_array().unwrap() {
+        let settings = &record["definition"]["handler_settings"];
+        assert_eq!(settings["token"], "<redacted>", "{record}");
+        assert_eq!(settings["remote"], OLD, "{record}");
+        documents.insert(
+            record["key"].as_str().unwrap().to_owned(),
+            record["definition"].clone(),
+        );
+    }
+    for (key, stored) in [("007", routed_with_its_own()), ("008", based)] {
+        let mut sent = documents[key].clone();
+        sent["description"] = json!("described");
+        rig.accepted(&format!("agent/{key}"), &sent).await;
+        let mut after = stored;
+        after["description"] = json!("described");
+        assert_eq!(rig.stored(AT_AGENT.0, key), after);
+        let kept = rig.read(&format!("resources/agent/{key}/history")).await;
+        assert!(!kept.to_string().contains(PLANTED), "{kept}");
+    }
+    let audited = rig.served.registry.list_audit(200).unwrap();
+    assert!(audited.iter().all(|row| !row.target.contains(PLANTED)));
+}
+
+#[tokio::test]
+async fn a_routed_agents_kept_secret_goes_to_no_other_handler_or_environment() {
+    let rig = rig().await;
+    rig.seed(AT_AGENT.0, AT_AGENT.1, &routed_with_its_own());
+    let mut read = routed_with_its_own();
+    read["handler_settings"]["token"] = json!("<redacted>");
+    let changes: [(&str, fn(&mut Value)); 6] = [
+        ("env", |sent| sent["env"]["BASE"] = json!(NEW)),
+        ("route.1", |sent| {
+            sent["route"][1]["env"]["BASE"] = json!(NEW);
+        }),
+        ("route.0", |sent| {
+            sent["route"][0]["handler"] = json!("another");
+        }),
+        ("route.2", |sent| {
+            let route = json!({"handler": "marked", "env": {"BASE": NEW}});
+            sent["route"].as_array_mut().unwrap().push(route);
+        }),
+        ("extends", |sent| sent["extends"] = json!("base")),
+        ("handler_settings.remote", |sent| {
+            sent["handler_settings"]["remote"] = json!(NEW);
+        }),
+    ];
+    for (named, change) in changes {
+        let mut sent = read.clone();
+        change(&mut sent);
+        let names = ["handler_settings.token", named];
+        rig.refused(AT_AGENT, "agent/007", &sent, &names).await;
+    }
+    // A route that brings its own settings is not given the Agent's, and one taken away gives them to nobody new.
+    let mut sent = read.clone();
+    let own = json!({"handler": "marked", "model": "m", "handler_settings": {"token": "its-own"}, "env": {"BASE": NEW}});
+    sent["route"] = json!([{"handler": "marked", "env": {"BASE": OLD}}, own]);
+    rig.accepted("agent/007", &sent).await;
+    let stored = rig.stored(AT_AGENT.0, AT_AGENT.1);
+    assert_eq!(stored["handler_settings"]["token"], PLANTED);
+}
+
+/// With a route to a handler no host reports, nothing says which settings are its secrets: no text is shown.
+#[tokio::test]
+async fn a_route_to_an_unreported_handler_holds_every_text_back() {
+    let rig = rig().await;
+    let mut stored = routed_with_its_own();
+    stored["route"][0]["handler"] = json!("nowhere");
+    rig.seed(AT_AGENT.0, AT_AGENT.1, &stored);
+    let read = rig.read("roster/agents").await;
+    let settings = &read["records"][0]["definition"]["handler_settings"];
+    assert_eq!(
+        *settings,
+        json!({"token": "<redacted>", "remote": "<redacted>"})
+    );
+}
+
+/// A Source that names no provider is one of the provider its name is.
+#[tokio::test]
+async fn a_source_named_for_its_provider_shows_no_secret() {
+    let rig = rig().await;
+    let stored = json!({"sources": {"tracker": {"token": PLANTED, "remote": OLD}}});
+    rig.seed(AT_PARENT.0, AT_PARENT.1, &stored);
+    let read = rig.read("roster/operations").await;
+    let source = &read["records"][0]["definition"]["sources"]["tracker"];
+    assert_eq!(*source, json!({"token": "<redacted>", "remote": OLD}));
+    let effective = rig.read("roster/operation/G/effective").await;
+    assert!(!effective.to_string().contains(PLANTED), "{effective}");
 }

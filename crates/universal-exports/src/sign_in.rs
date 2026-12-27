@@ -729,6 +729,18 @@ async fn write(
         Change::Set(record, _) => format!("sign_in_policy {}", record.provider),
         Change::Remove => "sign_in_policy".to_owned(),
     };
+    // The policy's own settings may name a stored secret, as any record's may.
+    if let Change::Set(_, value) = &change {
+        let sent = StoredRecord::new().with("sign_in_policy", value.value().clone());
+        crate::naming::check(
+            &gateway,
+            &person,
+            |_| CONFIG_ACCESS.to_owned(),
+            (&provider, &ConfigScope::Global),
+            vec![(ConfigRecord::Unex, KEY.to_owned(), sent)],
+        )
+        .await?;
+    }
     // Built before it is stored, so a policy that cannot stand is never written.
     let built = match &change {
         Change::Set(record, _) => {

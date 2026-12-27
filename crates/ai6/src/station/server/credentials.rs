@@ -8,20 +8,25 @@
 //! is revoked as soon as that approval expires or is revoked.
 
 use crate::TimelineDetailKey;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::directorates::m::compartments::FieldPrincipal;
+use crate::directorates::m::config::ConfigRecord;
 use crate::directorates::m::mission::Mission;
+use crate::directorates::m::provider_secrets::{SecretBearing, holds_literal};
 use crate::directorates::m::roster::Agent;
 use crate::directorates::medical::exposure::{ExposureGate, Restriction};
 use crate::directorates::q::outbound::{self, SecretSet};
+use crate::directorates::q::overlays::OverlayRecord;
 use crate::directorates::q::sealing::{ReadGuard, Scope};
 use crate::directorates::q::secret_kind::{REGISTRY_PROVIDER, SecretFields, SecretKeeper};
+use crate::directorates::q::secret_use::SecretUser;
 use crate::directorates::q::{
-    CREDENTIAL_VARIABLES, Loadout, LoadoutCatalog, SecretBroker, SecretDefinition, SecretLease,
-    SecretLeaseRequest,
+    CREDENTIAL_VARIABLES, Loadout, LoadoutCatalog, SecretBroker, SecretDefinition, SecretError,
+    SecretLease, SecretLeaseRequest,
 };
 use crate::directorates::registry::approvals::{Approval, ApprovalStatus};
 use crate::directorates::registry::backend::RegistryBackend;
@@ -343,54 +348,41 @@ impl Finder {
             .as_map()
             .clone_in(guatiao::Alloc::wiping())
             .map_err(|_| format!("the settings of {provider:?} cannot be handed to it"))?;
-        if let Some(schema) = self
-            .plugins
-            .config_schema(provider)
-            .and_then(guatiao::schema::read::SchemaRef::new)
-        {
-            self.resolve(schema.fields().collect(), &mut settings, within)?;
+        let schema = self.plugins.config_schema(provider);
+        if let Some(schema) = schema.and_then(guatiao::schema::read::SchemaRef::new) {
+            refuse_literals(schema.fields().collect(), &settings)?;
         }
+        // The instance whose settings these are is the last one entered.
+        let instance = within.last().cloned().unwrap_or_default();
+        let within = RefCell::new(within);
+        SecretBearing {
+            schema,
+            listed: &[],
+        }
+        .resolve(&mut settings, &|reference| {
+            let user = SecretUser::Record(ConfigRecord::SecretProvider, &instance);
+            self.read(reference, user, &mut within.borrow_mut())
+        })
+        .map_err(|why| format!("its setting {why}"))?;
         Ok(settings.into())
     }
 
-    /// Replaces each value in `settings` that its field marks `x-sensitive` with what its secret
-    /// reference reads, at any depth of nested fields.
-    fn resolve(
-        &self,
-        fields: Vec<guatiao::schema::read::FieldRef<'_>>,
-        settings: &mut guatiao::Map,
-        within: &mut Vec<String>,
-    ) -> Result<(), String> {
-        for field in fields {
-            let name = field.key();
-            let Some(value) = settings.get_mut(name) else {
-                continue;
-            };
-            if field.is_sensitive() {
-                let reference =
-                    <crate::bootstrap::SecretRef as guatiao::FromValue>::from_value(value)
-                        .map_err(|_| {
-                            format!("its setting `{name}` is a credential: a secret reference")
-                        })?;
-                let read = self.read(&reference, within)?;
-                let alloc = guatiao::Alloc::wiping();
-                *value = guatiao::Value::from(
-                    guatiao::Text::new_in(alloc, read.as_str())
-                        .map_err(|_| format!("its setting `{name}` cannot be held"))?,
-                );
-            } else if let Some(inner) = guatiao::TryAsMut::<guatiao::Map>::try_as_mut(value) {
-                self.resolve(field.kind().fields().collect(), inner, within)?;
-            }
-        }
-        Ok(())
-    }
-
-    /// What `reference` reads, for an instance's own credential.
+    /// What `reference` reads for `user`, the record that names it.
     fn read(
         &self,
         reference: &crate::bootstrap::SecretRef,
+        user: SecretUser<'_>,
         within: &mut Vec<String>,
     ) -> Result<zeroize::Zeroizing<String>, String> {
+        let named = match reference {
+            crate::bootstrap::SecretRef::Named(name) => Some(name),
+            crate::bootstrap::SecretRef::Provider(source) => {
+                (source.provider == REGISTRY_PROVIDER).then_some(&source.key)
+            }
+        };
+        if named.is_some_and(|name| !self.catalog.secret(name).given_to(user)) {
+            return Err(SecretError::NotNamedHere.to_string());
+        }
         let source = match reference {
             crate::bootstrap::SecretRef::Provider(source) => source.clone(),
             crate::bootstrap::SecretRef::Named(name) => self.catalog.secret(name).source().clone(),
@@ -409,6 +401,31 @@ impl Finder {
     }
 }
 
+/// Refuses a credential written into the settings themselves, in a field marked `x-sensitive`. One in a field marked
+/// a secret in another way, or in a list, is used as it is until the record is saved, which moves it into a secret.
+fn refuse_literals(
+    fields: Vec<guatiao::schema::read::FieldRef<'_>>,
+    settings: &guatiao::Map,
+) -> Result<(), String> {
+    for field in fields {
+        let name = field.key();
+        let Some(value) = settings.get(name) else {
+            continue;
+        };
+        let table = guatiao::TryAsRef::<guatiao::Map>::try_as_ref(value);
+        if field.is_sensitive() {
+            if table.is_none() || holds_literal(value) {
+                return Err(format!(
+                    "its setting `{name}` is a credential: a secret reference (saving the record moves the value into a secret)"
+                ));
+            }
+        } else if let Some(inner) = table {
+            refuse_literals(field.kind().fields().collect(), inner)?;
+        }
+    }
+    Ok(())
+}
+
 /// Why a provider could not be built, without the provider's own words where they could quote
 /// a credential it was given.
 fn built_error(provider: &str, error: &PluginBuildError) -> String {
@@ -425,10 +442,11 @@ fn built_error(provider: &str, error: &PluginBuildError) -> String {
     }
 }
 
-/// The value of the `[secret.<name>]` a private overlay source is fetched with, read for this
+/// The value of the `[secret.<name>]` the private source of `overlay` is fetched with, read for this
 /// fetch alone: no Run sees it.
 pub(super) fn read_for_overlay(
     state: &DaemonState,
+    overlay: &OverlayRecord,
     name: &str,
 ) -> Result<zeroize::Zeroizing<String>, String> {
     let desk = &state.station.credentials;
@@ -439,6 +457,7 @@ pub(super) fn read_for_overlay(
     desk.finder(state.plugins.clone(), catalog.clone())
         .read(
             &crate::bootstrap::SecretRef::Named(name.to_owned()),
+            SecretUser::Record(ConfigRecord::Overlay, overlay.name()),
             &mut Vec::new(),
         )
         .map_err(|why| format!("secret {name:?}: {why}"))

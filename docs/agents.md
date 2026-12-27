@@ -1710,7 +1710,7 @@ provider, never to whichever offers it:
 A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is refused, and the message names
 `openai-api-key`. A Station that does not load a provider cannot use its accounts, and says so when a Run would draw one.
 
-- **Credentials.** A setting the kind's schema marks `x-sensitive` is a credential. It holds `{ secret = "<name>" }`,
+- **Credentials.** A setting the kind's schema marks `x-sensitive` or `writeOnly` is a credential. It holds `{ secret = "<name>" }`,
   a `[secret.<name>]` leased for each Run like any loadout secret. A kind with one credential and none named reads the
   account's `secret`, else the secret named like the account. A credential written in the record is refused
   unless the pool says `allow_inline_credentials = true`, which is off by default; a reference of any other form (an
@@ -1744,7 +1744,9 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   Of an account of a kind no Station reports, the gateway refuses any value that is not a `{ secret = "<name>" }`
   reference or a boolean, nested or not, whether or not it signs in, since it cannot tell which setting is a credential.
   Only the request's copy of a value is wiped once it is asked; the copies the gateway holds while it reads and rewrites
-  the pool record are not. A person cannot write the marks of a secret the gateway made (`moved_from`, `put_request`,
+  the pool record are not. A Station gives such a secret only to the setting it was moved from and to the places a person
+  with `config.manage` on `config:secret` named it in ([Naming a stored secret](access.md#naming-a-stored-secret)).
+  A person cannot write the marks of a secret the gateway made (`moved_from`, `named_by`, `put_request`,
   `retired`, `remove_request`, `remove_attempts`, `remove_after`); a mark names the configuration scope, the pool, the
   account and the setting, and a secret is retired only when no pool of any scope and no other record names it. The
   sweep runs at `[unex.moved_credentials] sweep_every` (30 seconds) whatever the provider poll is, stops asking for a

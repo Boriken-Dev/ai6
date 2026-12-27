@@ -8427,6 +8427,16 @@
           "description": "The pool setting a credential was moved from, as `pool:<pool>/<account>/<setting>`: the gateway sets it.",
           "x-advanced": true
         },
+        "named_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "title": "Named by",
+          "description": "The other places a person with the right to a moved credential named it, each as `<family>:<scope>/<key>/<place>`: the gateway sets it.",
+          "x-advanced": true,
+          "default": []
+        },
         "put_request": {
           "type": [
             "string",

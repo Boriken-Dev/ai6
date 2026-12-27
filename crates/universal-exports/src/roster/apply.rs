@@ -82,7 +82,7 @@ struct Applied {
     /// and what a dry run would seal.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     changes: Vec<String>,
-    /// The credentials moved out of pool records into Registry secrets, each with the request to read the answer of.
+    /// The credentials moved out of the records into Registry secrets, each with the request to read the answer of.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     sealed: Vec<crate::SealedCredential>,
     /// Pins the stored records leave unable to take what they are pinned to (a sleeper's Agent
@@ -260,6 +260,23 @@ pub(crate) async fn apply(
             }
         }
     }
+    let naming = crate::naming::check(
+        &gateway,
+        &person,
+        |record| {
+            records
+                .iter()
+                .find(|(family, _, _)| family.record == record)
+                .map(|(family, _, _)| family.resource.clone())
+                .unwrap_or_default()
+        },
+        (&source, &scope),
+        records
+            .iter()
+            .map(|(family, key, definition)| (family.record, key.clone(), definition.clone()))
+            .collect(),
+    )
+    .await?;
     for (family, key, definition) in &records {
         if let Some(refused) = placeholder_refusal(definition) {
             let target = format!("{} {key}", family.record.name());
@@ -410,26 +427,28 @@ pub(crate) async fn apply(
     }
     let hold = leaves.holds_apply && !confirm && !dry_run;
     let findings = leaves.wire();
-    // The pools as they are stored, for the values a write replaces, and the credentials the pools given here move
-    // into Registry secrets: asked of the Stations before anything is stored (nothing is asked for a dry run, and the
-    // asks are taken back when the records are held for `confirm` or refused).
-    let olds: Vec<(String, StoredRecord)> = {
+    // The records as they are stored that a credential is moved out of, for the values a write replaces, and the
+    // credentials moved into Registry secrets: asked of the Stations before anything is stored (nothing is asked for a dry
+    // run, and the asks are taken back when the records are held for `confirm` or refused).
+    let olds: Vec<(ConfigRecord, String, StoredRecord)> = {
         let (source, scope, keys) = (
             source.clone(),
             scope.clone(),
             records
                 .iter()
-                .filter(|(family, _, _)| family.record == ConfigRecord::Pool)
-                .map(|(_, key, _)| key.clone())
+                .filter(|(family, _, definition)| {
+                    crate::inline_seal::moves(family.record, definition)
+                })
+                .map(|(family, key, _)| (family.record, key.clone()))
                 .collect::<Vec<_>>(),
         );
         tokio::task::spawn_blocking(move || {
             keys.into_iter()
-                .filter_map(|key| {
-                    stored_record(source.as_ref(), ConfigRecord::Pool, &scope, &key)
+                .filter_map(|(record, key)| {
+                    stored_record(source.as_ref(), record, &scope, &key)
                         .ok()
                         .flatten()
-                        .map(|old| (key, old))
+                        .map(|old| (record, key, old))
                 })
                 .collect()
         })
@@ -440,18 +459,19 @@ pub(crate) async fn apply(
     let mut would: Vec<String> = Vec::new();
     let mut sealed: Vec<crate::SealedCredential> = Vec::new();
     let mut moved_secrets: Vec<(Family, String, StoredRecord)> = Vec::new();
-    // What the stored records must still be for the move to hold: each moved pool as it was read, each secret new.
-    let mut expected: Vec<(ConfigRecord, String, Option<StoredRecord>)> = Vec::new();
+    // What the stored records must still be for the move to hold: each moved record as it was read, each secret new.
+    // Each record that keeps a secret's name without the right to it, as it was read, too.
+    let mut expected: Vec<(ConfigRecord, String, Option<StoredRecord>)> = naming.kept.clone();
     let mut notes: Vec<String> = Vec::new();
     for (family, key, definition) in &mut records {
-        if family.record != ConfigRecord::Pool || !crate::inline_seal::allows(definition) {
+        if !crate::inline_seal::moves(family.record, definition) {
             continue;
         }
         let ask = !dry_run && !hold;
         let found = match crate::inline_seal::prepare(
             &gateway,
             &person,
-            key,
+            (family.record, key),
             definition.clone(),
             (&source, &scope),
             !ask,
@@ -492,11 +512,11 @@ pub(crate) async fn apply(
             sealed.extend(found.sealed.iter().cloned());
             notes.extend(found.notes.iter().cloned());
             expected.push((
-                ConfigRecord::Pool,
+                family.record,
                 key.clone(),
                 olds.iter()
-                    .find(|(held, _)| held == key)
-                    .map(|(_, old)| old.clone()),
+                    .find(|(record, held, _)| *record == family.record && held == key)
+                    .map(|(_, _, old)| old.clone()),
             ));
             for (name, record) in &found.secrets {
                 // The record was written retired, before the value was asked, and is stored live with the pool.
@@ -519,7 +539,7 @@ pub(crate) async fn apply(
     let (stored_source, stored_scope) = (source.clone(), scope.clone());
     // What was found before anything was asked decides: the store step does not decide again on what it
     // finds then, which another writer may have changed in between.
-    // Backstop: a pool that allows credentials in its record is never stored with one still in it.
+    // Backstop: a record credentials are moved out of is never stored with one still in it.
     let reports = if dry_run {
         Vec::new()
     } else {
@@ -669,14 +689,8 @@ pub(crate) async fn apply(
             return Ok(Applying::Held(changes, said));
         }
         for (record, key, definition) in &stored {
-            if *record == ConfigRecord::Pool
-                && crate::inline_seal::allows(definition)
-                && !matches!(
-                    ai6::directorates::q::inline_seal::inline_credentials(definition, &reports),
-                    Ok(left) if left.is_empty()
-                )
-            {
-                return Ok(Applying::Unmoved(key.clone()));
+            if crate::inline_seal::still_written(*record, definition, &reports) {
+                return Ok(Applying::Unmoved(*record, key.clone()));
             }
         }
         if !said.is_empty() && !confirm {
@@ -717,7 +731,7 @@ pub(crate) async fn apply(
                 }
             }
         }
-        // A move holds only while each pool is what it was read as, and each secret is new.
+        // A move holds only while each record is what it was read as, and each secret is new.
         let revision = if checks.is_empty() {
             source.put_all(&read_scope, &stored)?
         } else {
@@ -840,7 +854,7 @@ pub(crate) async fn apply(
             }
             Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response())
         }
-        Ok(Applying::Unmoved(key)) => {
+        Ok(Applying::Unmoved(record, key)) => {
             crate::inline_seal::revert_all(
                 &gateway,
                 &person,
@@ -850,14 +864,15 @@ pub(crate) async fn apply(
             )
             .await?;
             let refused = format!(
-                "pool {key}: a credential written in the record was not moved into a Registry secret, and nothing is stored with one in it"
+                "{} {key}: a credential written in the record was not moved into a Registry secret, and nothing is stored with one in it",
+                record.name()
             );
             audit(
                 &gateway,
                 &person,
-                "config:pool",
+                &format!("config:{}", record.name()),
                 "roster.refused",
-                &format!("pool {key}: {refused}"),
+                &refused,
             )
             .await?;
             Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response())
@@ -967,12 +982,16 @@ pub(crate) async fn apply(
                 );
             }
             for (family, key, _) in &records {
-                if family.record == ConfigRecord::Pool {
-                    crate::inline_seal::after_write(&stored_source, &stored_scope, key).await;
-                }
+                crate::inline_seal::after_write(
+                    &stored_source,
+                    &stored_scope,
+                    (family.record, key),
+                )
+                .await;
             }
             let mut said = said;
             said.extend(notes);
+            said.extend(crate::naming::mark(&gateway, &person, &stored_source, naming).await);
             Ok(Json(Applied {
                 applied: true,
                 revision: revision.map(|revision| revision.get().to_string()),
@@ -1063,8 +1082,8 @@ enum Applying {
         Vec<(ConfigRecord, String, &'static str, String)>,
         Vec<String>,
     ),
-    /// Refused: the pool still holds a credential written in its record that was not moved.
-    Unmoved(String),
+    /// Refused: the record still holds a credential written in it that was not moved.
+    Unmoved(ConfigRecord, String),
     /// Refused: a record removes fields the stored one holds and the apply does not name it in
     /// `replace`; one line for each.
     Removes(Vec<String>),

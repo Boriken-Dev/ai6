@@ -155,7 +155,9 @@ fn overlay_root(state: &DaemonState, identity: &str) -> Result<PathBuf, String> 
         .station
         .state_dir()
         .map_err(|error| error.to_string())?;
-    let secret = |name: &str| super::super::credentials::read_for_overlay(state, name);
+    let secret = |overlay: &OverlayRecord, name: &str| {
+        super::super::credentials::read_for_overlay(state, overlay, name)
+    };
     fetch_root(
         identity,
         record,

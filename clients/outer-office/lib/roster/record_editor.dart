@@ -86,6 +86,10 @@ Future<ChoicesFor> _choicesFor(
     if (format == null) return null;
     if (format.startsWith(_recordFormat)) {
       final named = format.substring(_recordFormat.length);
+      // Naming a stored secret needs the right to the secrets: only who has it is offered them.
+      if (named == 'secrets' && !board.canManageRecords(named)) {
+        return const FieldChoices([], open: true);
+      }
       final keys = [
         for (final record in records[named] ?? const []) record.key,
       ];

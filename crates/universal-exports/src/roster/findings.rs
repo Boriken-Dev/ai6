@@ -24,7 +24,7 @@ pub struct RosterChange {
     /// raised, a capped or locking Operation removed); omitted when there is nothing.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<String>,
-    /// The credentials the edit moved out of a pool record into Registry secrets, each with the request to read the
+    /// The credentials the edit moved out of the record into Registry secrets, each with the request to read the
     /// answer of; omitted when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sealed: Vec<crate::SealedCredential>,
@@ -356,6 +356,18 @@ pub(super) fn family_of(kind: &str) -> Result<Family, ApiError> {
     Err(ApiError::not_found())
 }
 
+/// Whether `person` may read the records of `record`; no for a family no route serves.
+pub(crate) async fn may_read(
+    gateway: &Gateway,
+    person: &Person,
+    record: ConfigRecord,
+) -> Result<bool, ApiError> {
+    let Ok(family) = family_of(record.name()) else {
+        return Ok(false);
+    };
+    resource_action_allowed(gateway, person.clone(), family.resource, family.read).await
+}
+
 /// Refuses a person who does not hold `action` on the family's resource, naming the family.
 pub(super) async fn require(
     gateway: &Gateway,
@@ -383,7 +395,7 @@ pub(super) async fn require(
 }
 
 /// The audit target of a record: `charge operation:G`, or with a Station's own `loadout 007 (station:x)`.
-pub(super) fn target_of(record: ConfigRecord, scope: &ai6::ConfigScope, key: &str) -> String {
+pub(crate) fn target_of(record: ConfigRecord, scope: &ai6::ConfigScope, key: &str) -> String {
     match scope {
         ai6::ConfigScope::Global => format!("{} {key}", record.name()),
         scope => format!("{} {key} ({scope})", record.name()),
@@ -1471,7 +1483,11 @@ mod tests {
     async fn naming_a_secret_field_hides_it_in_the_versions_kept_before() {
         use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 
-        let roles = CONFIG_ROLES.replace("config:charge", "config:unex");
+        // The record names a stored secret, which takes the right to it.
+        let roles = format!(
+            "{}\n[[rule]]\nsubject = \"person:operator-007\"\nscope = \"config:secret\"\nrole = \"config-managers\"\n",
+            CONFIG_ROLES.replace("config:charge", "config:unex")
+        );
         let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());

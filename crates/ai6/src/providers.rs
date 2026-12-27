@@ -1,11 +1,14 @@
 //! The providers a host reports: what each serves and the schema and form of its configuration.
 
+use guatiao::library::Kind as _;
 use guatiao::schema::validate::validate_value;
 use guatiao::schema::{FieldRef, KindRef, SchemaDoc, SchemaRef};
-use guatiao::{Alloc, List, Map, TryAsMut, TryAsRef, Value};
+use guatiao::{Alloc, FromValue, List, Map, TryAsMut, TryAsRef, Value};
 use guatiao_serde::SerdeValue;
 use serde::{Deserialize, Serialize};
 
+use crate::directorates::m::provider_secrets::{SecretBearing, is_secret};
+use crate::directorates::q::SecretProvider;
 use crate::provider_settings::ChosenSettings;
 
 /// One loaded provider as a Station reports it: what it serves, and the schema and form of its
@@ -250,16 +253,18 @@ pub struct HeldSettings<'a> {
     pub place: Option<String>,
     /// The Guatiao kind of the provider.
     pub kind: &'a str,
-    /// The provider's ID.
-    pub provider: &'a str,
+    /// The IDs of the providers that may take them: the one named beside them, or, where none is, those the entries
+    /// of a list beside them name (an Agent's routes). Empty when the record names none: it takes one from
+    /// elsewhere (the Agent it extends, the Operation above it) or leaves the choice to the Station.
+    pub providers: Vec<&'a str>,
     /// The keys of `settings` that are the record's own, where it holds the settings beside them.
     pub own: Vec<&'a str>,
     /// The settings.
     pub settings: &'a mut Map,
 }
 
-/// Calls `visit` with the settings of each provider `record`, a record of `schema`, chose, found as
-/// [`check_provider_settings`] finds them. An account's settings are its kind's
+/// Calls `visit` with the settings of each provider `record`, a record of `schema`, holds, whether or not it names
+/// the provider beside them ([`HeldSettings::providers`]). An account's settings are its kind's
 /// ([`account_kind_schema`]) and are left out.
 pub fn each_settings(schema: &Value, record: &mut Value, visit: &mut dyn FnMut(HeldSettings<'_>)) {
     if let Some(field) = FieldRef::new("", schema) {
@@ -294,18 +299,21 @@ fn settings_below(
         let flat = format.strip_prefix(FLAT_SETTINGS_FORMAT);
         if let Some(sibling) = flat.or_else(|| Some(settings_of(&format)?.0))
             && let Some(kind) = provider_kind(&fields, sibling)
-            && let Some(provider) = text_of(map, sibling).map(str::to_owned)
         {
+            let providers = match text_of(map, sibling).filter(|named| !named.is_empty()) {
+                Some(named) => vec![named.to_owned()],
+                None => named_in_lists(&fields, map, sibling, &kind),
+            };
             if flat.is_some() {
                 visit(HeldSettings {
                     place: place.map(str::to_owned),
                     kind: &kind,
-                    provider: &provider,
+                    providers: providers.iter().map(String::as_str).collect(),
                     own: fields.iter().map(FieldRef::key).collect(),
                     settings: map,
                 });
             } else {
-                chosen.insert(field.key(), (kind, provider));
+                chosen.insert(field.key(), (kind, providers));
             }
         }
     }
@@ -313,14 +321,13 @@ fn settings_below(
     for (key, value) in map.iter_mut() {
         let key: &str = key;
         let place = place.map(|place| joined(place, key));
-        if let Some((kind, provider)) = chosen.get(key) {
+        if let Some((kind, providers)) = chosen.get(key) {
             if let Some(settings) = TryAsMut::<Map>::try_as_mut(value) {
-                let own = Vec::new();
                 visit(HeldSettings {
                     place,
                     kind,
-                    provider,
-                    own,
+                    providers: providers.iter().map(String::as_str).collect(),
+                    own: Vec::new(),
                     settings,
                 });
             }
@@ -330,6 +337,33 @@ fn settings_below(
             settings_below(values, value, place.as_deref(), visit);
         }
     }
+}
+
+/// The providers of `kind` that the entries of the lists in `map` name in their own field `sibling`, each once: an
+/// Agent's routes name the handlers its `handler_settings` go to.
+fn named_in_lists(fields: &[FieldRef<'_>], map: &Map, sibling: &str, kind: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for field in fields {
+        let Some(entries) = map.get(field.key()).and_then(TryAsRef::<List>::try_as_ref) else {
+            continue;
+        };
+        let inner: Vec<FieldRef<'_>> = object_of(field.kind().items())
+            .map(|object| object.fields().collect())
+            .unwrap_or_default();
+        if provider_kind(&inner, sibling).as_deref() != Some(kind) {
+            continue;
+        }
+        for entry in entries.iter() {
+            if let Some(named) = TryAsRef::<Map>::try_as_ref(entry)
+                .and_then(|entry| text_of(entry, sibling))
+                .filter(|named| !named.is_empty())
+                && !found.iter().any(|held| held == named)
+            {
+                found.push(named.to_owned());
+            }
+        }
+    }
+    found
 }
 
 /// The object a kind describes: itself, or the first object among a choice's arms.
@@ -637,7 +671,7 @@ fn check_account_kind(
 }
 
 /// Judges the settings of an account against its kind's schema as the hosts report it. A property the
-/// schema marks `x-sensitive` is a credential: it holds `{ secret = "<name>" }`, and a value written in
+/// schema marks a secret ([`is_secret`]) is a credential: it holds `{ secret = "<name>" }`, and a value written in
 /// the record, or an inline `{ provider, key }` reference, is refused unless `inline` allows it.
 fn check_kind_settings(
     path: &str,
@@ -693,7 +727,7 @@ fn refuse_credentials_of_a_sign_in(
         return Ok(());
     };
     for (key, _) in settings.iter() {
-        if schema.find(key).is_some_and(|field| field.is_sensitive()) {
+        if schema.find(key).is_some_and(|field| is_secret(&field)) {
             return Err(format!(
                 "{path}: {key:?} of provider {provider:?} kind {kind:?} is a credential, and the account takes its credentials from the provider's sign-in (credentials = \"sign-in\"): leave it out of the settings"
             ));
@@ -740,14 +774,15 @@ fn named_secret(value: &Value) -> bool {
     })
 }
 
-/// The keys of `schema`, a kind's settings schema, that hold a credential: the properties it marks `x-sensitive`.
+/// The keys of `schema`, a kind's settings schema, that hold a credential: the properties it marks a secret
+/// ([`is_secret`]).
 #[must_use]
 pub fn credential_keys(schema: &Value) -> Vec<String> {
     SchemaRef::new(schema)
         .map(|schema| {
             schema
                 .fields()
-                .filter(FieldRef::is_sensitive)
+                .filter(|field| is_secret(field))
                 .map(|field| field.key().to_owned())
                 .collect()
         })
@@ -805,7 +840,7 @@ pub fn check_kind_schema(
                 "{path}: provider {provider:?} kind {kind:?} has no setting {key:?} ({has})"
             ));
         };
-        if field.is_sensitive() {
+        if is_secret(field) {
             check_credential(path, provider, kind, key, value, inline)?;
         } else {
             validate_value(*field, value).map_err(|error| {
@@ -844,6 +879,11 @@ fn check_credential(
     }
 }
 
+/// Whether the setting is written as a reference to a secret.
+fn given_by_reference(value: Option<&Value>) -> bool {
+    value.is_some_and(|value| crate::bootstrap::SecretRef::from_value(value).is_ok())
+}
+
 fn check_settings(
     path: &str,
     kind: &str,
@@ -876,7 +916,19 @@ fn check_settings(
             })
         })
         .collect();
-    for (key, held) in settings.iter() {
+    // The Station reads the references of a secret provider's credentials before it builds the provider, and those of no
+    // other kind here.
+    let given = match TryAsRef::<Map>::try_as_ref(settings.value()) {
+        Some(written) if kind == <dyn SecretProvider>::NAME => SecretBearing {
+            schema: entry.schema.as_deref(),
+            listed: &[],
+        }
+        .as_given(written),
+        Some(written) => written.clone(),
+        None => Map::new(),
+    };
+    for entry in given.iter() {
+        let (key, held): (&str, &Value) = (entry.key(), entry.value());
         let Some(field) = allowed.iter().find(|field| field.key() == key) else {
             let names: Vec<&str> = allowed.iter().map(FieldRef::key).collect();
             let has = if names.is_empty() {
@@ -888,6 +940,13 @@ fn check_settings(
                 "{path}: provider {chosen:?} has no setting {key:?} ({has})"
             ));
         };
+        // Whether what a reference names is long enough, or of the right form, is seen when it is read.
+        if kind == <dyn SecretProvider>::NAME
+            && is_secret(field)
+            && given_by_reference(settings.get(key))
+        {
+            continue;
+        }
         validate_value(*field, held)
             .map_err(|error| format!("{path}: provider {chosen:?} setting {key:?}: {error}"))?;
     }
@@ -1009,6 +1068,46 @@ mod tests {
                 ),
             ],
         )]
+    }
+
+    #[test]
+    fn a_secret_providers_credential_may_be_a_reference_wherever_its_schema_marks_one() {
+        let schema = guatiao_value(json!({"type": "object", "properties": {
+            "provider": {"type": "string", "format": "provider:ai6_secret"},
+            "settings": {"type": "object", "format": "flat-settings-of:provider"},
+        }}));
+        let secret = json!({"type": "string", "x-sensitive": true, "minLength": 12});
+        let reports = vec![(
+            "worker".to_owned(),
+            vec![entry(
+                "vault",
+                "ai6_secret",
+                Some(json!({"type": "object", "properties": {
+                    "server": {"type": "string"},
+                    "unlock": secret,
+                    "login": {"type": "object", "properties": {
+                        "pin": {"type": "string", "x-sensitive": true}, "user": {"type": "string"}}},
+                }})),
+            )],
+        )];
+        let check =
+            |definition: serde_json::Value| check_provider_settings(&schema, &definition, &reports);
+        for reference in [
+            json!({"secret": "team"}),
+            json!({"provider": "file", "key": "k"}),
+        ] {
+            let written = json!({"provider": "vault", "server": "s", "unlock": reference.clone(),
+                "login": {"user": "u", "pin": reference}});
+            assert_eq!(check(written), Ok(()));
+        }
+        for wrong in [
+            json!({"provider": "vault", "server": {"secret": "team"}}),
+            json!({"provider": "vault", "login": {"user": {"secret": "team"}}}),
+            json!({"provider": "vault", "unlock": {"secret": 7}}),
+            json!({"provider": "vault", "unlock": "short"}),
+        ] {
+            assert!(check(wrong.clone()).is_err(), "{wrong}");
+        }
     }
 
     #[test]

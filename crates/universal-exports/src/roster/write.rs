@@ -108,6 +108,9 @@ fn expected_revision(headers: &HeaderMap) -> Option<String> {
         .map(|value| value.trim().trim_matches('"').to_owned())
 }
 
+/// A record as it must still be when another is stored; `None` while there is none.
+pub(crate) type AsRead = (ConfigRecord, String, Option<StoredRecord>);
+
 /// Stores `definition` under `key`. With `expected`, only while the stored record has that
 /// revision (`0`: there is none); otherwise whatever is there is replaced.
 pub(crate) fn store(
@@ -118,13 +121,51 @@ pub(crate) fn store(
     expected: Option<&str>,
     definition: &StoredRecord,
 ) -> Result<Result<ai6::ConfigRevision, Changed>, ai6::RosterError> {
-    let Some(expected) = expected else {
-        return source.put(record, scope, key, definition).map(Ok);
+    store_beside(
+        source,
+        (record, scope, key),
+        expected,
+        definition,
+        Vec::new(),
+    )
+}
+
+/// [`store`], only while each record of `beside` is what it says as well.
+pub(crate) fn store_beside(
+    source: &dyn ai6::ConfigProvider,
+    (record, scope, key): (ConfigRecord, &ai6::ConfigScope, &str),
+    expected: Option<&str>,
+    definition: &StoredRecord,
+    mut beside: Vec<AsRead>,
+) -> Result<Result<ai6::ConfigRevision, Changed>, ai6::RosterError> {
+    let conditional = !beside.is_empty();
+    let stored = match expected {
+        Some(_) => stored_record(source, record, scope, key)?,
+        None if conditional => None,
+        None => return source.put(record, scope, key, definition).map(Ok),
     };
-    let stored = stored_record(source, record, scope, key)?;
-    let now = token(stored.as_ref());
-    if now != expected {
-        return Ok(Err(Changed { changed: now }));
+    if let Some(expected) = expected {
+        let now = token(stored.as_ref());
+        if now != expected {
+            return Ok(Err(Changed { changed: now }));
+        }
+    }
+    if conditional {
+        if expected.is_some() {
+            beside.push((record, key.to_owned(), stored));
+        }
+        let written = [(record, key.to_owned(), definition.clone())];
+        return match source.put_all_if(scope, &written, &beside) {
+            Ok(Some(revision)) => Ok(Ok(revision)),
+            Ok(None) => source.revision("").map(Ok),
+            Err(error) if error.kind() == RosterErrorKind::Conflict => {
+                let now = stored_record(source, record, scope, key)?;
+                Ok(Err(Changed {
+                    changed: token(now.as_ref()),
+                }))
+            }
+            Err(error) => Err(error),
+        };
     }
     match source.put_if(record, scope, key, stored.as_ref(), definition) {
         Err(error) if error.kind() == RosterErrorKind::Conflict => {
@@ -137,14 +178,15 @@ pub(crate) fn store(
     }
 }
 
-/// Stores `definition` (a pool) and the `secrets` made for it in one change, only while the pool is `current`, what the
-/// writer read, and each secret is new. With `expected` (`If-Match`) the pool must also have that revision.
+/// Stores `definition` and the `secrets` made for it in one change, only while the record is `current`, what the
+/// writer read, and each secret is new. With `expected` (`If-Match`) the record must also have that revision.
 pub(crate) fn store_moved(
     source: &dyn ai6::ConfigProvider,
-    (scope, key): (&ai6::ConfigScope, &str),
+    (record, scope, key): (ConfigRecord, &ai6::ConfigScope, &str),
     expected: Option<&str>,
     current: Option<&StoredRecord>,
     (definition, secrets): (&StoredRecord, &[(String, StoredRecord)]),
+    beside: Vec<AsRead>,
 ) -> Result<Result<ai6::ConfigRevision, Changed>, ai6::RosterError> {
     let now = token(current);
     if expected.is_some_and(|expected| now != expected) {
@@ -154,7 +196,7 @@ pub(crate) fn store_moved(
         .iter()
         .map(|(name, secret)| (ConfigRecord::Secret, name.clone(), secret.clone()))
         .collect();
-    records.push((ConfigRecord::Pool, key.to_owned(), definition.clone()));
+    records.push((record, key.to_owned(), definition.clone()));
     let mut held: Vec<(ConfigRecord, String, Option<StoredRecord>)> = secrets
         .iter()
         .map(|(name, secret)| {
@@ -165,12 +207,13 @@ pub(crate) fn store_moved(
             )
         })
         .collect();
-    held.push((ConfigRecord::Pool, key.to_owned(), current.cloned()));
+    held.push((record, key.to_owned(), current.cloned()));
+    held.extend(beside);
     match source.put_all_if(scope, &records, &held) {
         Ok(Some(revision)) => Ok(Ok(revision)),
         Ok(None) => source.revision("").map(Ok),
         Err(error) if error.kind() == RosterErrorKind::Conflict => {
-            let now = stored_record(source, ConfigRecord::Pool, scope, key)?;
+            let now = stored_record(source, record, scope, key)?;
             Ok(Err(Changed {
                 changed: token(now.as_ref()),
             }))
@@ -342,6 +385,14 @@ pub(crate) async fn put_record(
                 );
             }
         };
+    let mut named = crate::naming::check(
+        &gateway,
+        &person,
+        |_| family.resource.clone(),
+        (&source, &scope),
+        vec![(record, key.clone(), definition.clone())],
+    )
+    .await?;
     // A new Operation that names no charge is given one, kept by an Agent that holds 00 on it; that
     // needs the Operation's clearance ceiling to allow 00, which a root Operation that says nothing
     // of it is given. A child that says nothing takes its parent's ceiling, which may be locked, so
@@ -507,14 +558,14 @@ pub(crate) async fn put_record(
     } else {
         Vec::new()
     };
-    // A credential a pool allows written in its record is moved into a Registry secret: the Stations are asked
-    // before anything is stored, and a write nobody can be asked for is refused.
+    // A credential written in a secret provider's record, or in a pool that allows it, is moved into a Registry secret:
+    // the Stations are asked before anything is stored, and a write nobody can be asked for is refused.
     let mut moved = None;
-    if record == ConfigRecord::Pool && crate::inline_seal::allows(&definition) {
+    if crate::inline_seal::moves(record, &definition) {
         match crate::inline_seal::prepare(
             &gateway,
             &person,
-            &key,
+            (record, &key),
             definition.clone(),
             (&source, &scope),
             false,
@@ -550,8 +601,14 @@ pub(crate) async fn put_record(
         .map(|found| found.notes.clone())
         .unwrap_or_default();
     let (reverting, reverting_scope) = (source.clone(), scope.clone());
-    let expected = expected_revision(&headers);
-    let pool_key = key.clone();
+    // A name kept without the right to it is one the stored record has, and goes where the records read with it say:
+    // only while those are what is stored.
+    let (own, beside): (Vec<AsRead>, Vec<AsRead>) = std::mem::take(&mut named.kept)
+        .into_iter()
+        .partition(|(held, at, _)| (*held, at) == (record, &key));
+    let expected = expected_revision(&headers)
+        .or_else(|| own.first().map(|(_, _, stored)| token(stored.as_ref())));
+    let moved_key = key.clone();
     let theater_key = key.clone();
     let actor = crate::actor_of(&person);
     let outcome = tokio::task::spawn_blocking(move || {
@@ -564,28 +621,28 @@ pub(crate) async fn put_record(
             .then(|| source.load(""))
             .transpose()?
             .map(|snapshot| snapshot.roster.assistant().clone());
-        let held_pool = (record == ConfigRecord::Pool)
+        let held_now = (!secrets.is_empty())
             .then(|| stored_record(source.as_ref(), record, &scope, &key))
             .transpose()?
             .flatten();
-        // A move stores the pool and its secret records in one change that holds only while the pool is what was
-        // read: the request's `If-Match`, else the record read just now. Of two writers of one account one is kept.
+        // A move stores the record and its secrets' in one change that holds only while the record is what was read: the
+        // request's `If-Match`, else the record read just now. Of two writers of one credential one is kept.
         let stored = if secrets.is_empty() {
-            store(
+            store_beside(
                 source.as_ref(),
-                record,
-                &scope,
-                &key,
+                (record, &scope, &key),
                 expected.as_deref(),
                 &definition,
+                beside,
             )?
         } else {
             store_moved(
                 source.as_ref(),
-                (&scope, &key),
+                (record, &scope, &key),
                 expected.as_deref(),
-                held_pool.as_ref(),
+                held_now.as_ref(),
                 (&definition, &secrets),
+                beside,
             )?
         };
         let revision = match stored {
@@ -672,12 +729,11 @@ pub(crate) async fn put_record(
                 );
             }
         }
-        if record == ConfigRecord::Pool {
-            crate::inline_seal::after_write(&reverting, &reverting_scope, &pool_key).await;
-        }
+        crate::inline_seal::after_write(&reverting, &reverting_scope, (record, &moved_key)).await;
         let mut changes = changes;
         changes.extend(notes);
         changes.extend(seeding_notes);
+        changes.extend(crate::naming::mark(&gateway, &person, &reverting, named).await);
         if record == ConfigRecord::Theater {
             changes.extend(
                 crate::node_grants::reconcile_theater(
@@ -761,6 +817,14 @@ pub(crate) async fn remove_record(
     let target = target_of(record, &scope, &key);
     let expected = expected_revision(&headers);
     let force = scoped.force;
+    crate::naming::check_removal(
+        &gateway,
+        &person,
+        &family.resource,
+        (&source, &scope),
+        (record, &key),
+    )
+    .await?;
     // Nothing leaves `m` or a known Station without a charge; `force` does not lift it.
     if record == ConfigRecord::Charge {
         let gaps = charge_gaps(&gateway, &source, vec![key.clone()], Vec::new(), false).await?;
@@ -846,9 +910,8 @@ pub(crate) async fn remove_record(
                 .into_response())
         }
         Ok(Removal::Removed(revision, names, ceilings)) => {
-            if record == ConfigRecord::Pool {
-                crate::inline_seal::after_write(&retiring, &retiring_scope, &retiring_key).await;
-            }
+            crate::inline_seal::after_write(&retiring, &retiring_scope, (record, &retiring_key))
+                .await;
             let mut changes = ceilings.clone();
             if record == ConfigRecord::Theater {
                 changes.extend(
@@ -1137,7 +1200,11 @@ mod tests {
     async fn a_unex_record_is_shown_without_its_credentials_and_written_back_keeps_them() {
         use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 
-        let roles = CONFIG_ROLES.replace("config:charge", "config:unex");
+        // The record names a stored secret, which takes the right to it.
+        let roles = format!(
+            "{}\n[[rule]]\nsubject = \"person:operator-007\"\nscope = \"config:secret\"\nrole = \"config-managers\"\n",
+            CONFIG_ROLES.replace("config:charge", "config:unex")
+        );
         let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
@@ -1643,14 +1710,14 @@ mod tests {
 
     #[cfg(feature = "cli")]
     #[tokio::test]
-    async fn a_secret_providers_own_credential_is_never_read_back_and_a_save_keeps_it() {
+    async fn a_secret_providers_own_credential_is_never_read_back_nor_sent_on() {
         use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 
         let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let store = SqlProvider::open(&location).unwrap();
         let roles = CONFIG_ROLES.replace("config:charge", "config:secret_provider");
-        let served = served_with_roster(&format!("{ROLES}{roles}"), Some(source)).await;
+        let served = served_with_roster(&format!("{ROLES}{roles}"), Some(source.clone())).await;
         let planted = "hunter2-planted";
         let put = async |path: &str, definition: serde_json::Value| {
             let answer = call(
@@ -1664,13 +1731,21 @@ mod tests {
             (answer.status(), answer.text().await.unwrap())
         };
         let path = "roster/secret_providers/vault";
-        let (status, answer) = put(
-            path,
-            json!({"provider": "bitwarden", "session": planted, "server": "https://a.example"}),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{answer}");
+        let written =
+            json!({"provider": "bitwarden", "session": planted, "server": "https://a.example"});
+        // One typed is moved into a stored secret, which takes a right this person has not.
+        let (status, answer) = put(path, written.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
         assert!(!answer.contains(planted), "{answer}");
+        // A record from before holds one.
+        source
+            .put(
+                ConfigRecord::SecretProvider,
+                &ConfigScope::Global,
+                "vault",
+                &crate::rec(written),
+            )
+            .unwrap();
 
         let mut read = Vec::new();
         for path in [
@@ -1686,7 +1761,7 @@ mod tests {
         let shown = shown["records"][0]["definition"].clone();
         assert_eq!(shown["session"], "<redacted>");
         let (status, answer) = put(path, shown.clone()).await;
-        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
         let mut moved = shown.clone();
         moved["server"] = json!("https://b.example");
         let (status, answer) = put(path, moved).await;

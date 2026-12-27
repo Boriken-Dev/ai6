@@ -330,6 +330,128 @@ fn a_lease_of_some_names_takes_only_declared_ones() {
     );
 }
 
+/// Two pools with a credential of each kind of place, and records that name the one moved out of `gw`.
+const MOVED: &str = r#"
+[secret.moved]
+provider = 'vault'
+moved_from = 'pool:global/gw/a/api_key'
+NAMED_BY
+[pool.gw]
+handler = 'claude'
+[pool.gw.account.a]
+kind = 'api-gateway'
+settings = { base_url = 'https://g.example', api_key = { secret = 'moved' } }
+[pool.gw.account.b]
+kind = 'api-gateway'
+settings = { base_url = 'https://g.example', api_key = { secret = 'moved' } }
+[pool.gw.account.whole]
+kind = 'anthropic-api-key'
+secret = 'moved'
+[pool.other]
+handler = 'claude'
+[pool.other.account.a]
+kind = 'api-gateway'
+settings = { base_url = 'https://g.example', api_key = { secret = 'moved' } }
+[loadout.tools]
+secrets = ['moved']
+[loadout.more]
+secrets = ['moved', 'token']
+"#;
+
+/// Which of the places that name the moved credential are leased it, `named_by` being what its record lists.
+fn given_the_moved_one(named_by: &[&str]) -> Vec<&'static str> {
+    use crate::directorates::q::Loadout;
+    let listed = if named_by.is_empty() {
+        String::new()
+    } else {
+        format!("named_by = {named_by:?}")
+    };
+    let text = MOVED.replace("NAMED_BY", &listed);
+    let (catalog, broker) = (catalog(&text), broker(&Vault::default(), &text));
+    let account = |pool: &str, account: &str| {
+        let pool = catalog.pool(pool).unwrap();
+        Loadout::for_account(pool, pool.get(account).unwrap()).unwrap()
+    };
+    let name = ["moved".to_owned()];
+    [
+        ("gw/a", account("gw", "a")),
+        ("gw/b", account("gw", "b")),
+        ("gw/whole", account("gw", "whole")),
+        ("other/a", account("other", "a")),
+        ("tools", catalog.entry("tools").unwrap().clone()),
+        ("more", catalog.entry("more").unwrap().clone()),
+        (
+            "tools+more",
+            catalog
+                .combine(&["tools".to_owned(), "more".to_owned()])
+                .unwrap()
+                .unwrap(),
+        ),
+        ("007", Loadout::for_route("007", &name)),
+        ("008", Loadout::for_route("008", &name)),
+    ]
+    .into_iter()
+    .filter(
+        |(_, loadout)| match broker.lease_names(loadout, &name, request()) {
+            Ok(_) => true,
+            Err(error) => {
+                assert_eq!(error, SecretError::NotNamedHere);
+                false
+            }
+        },
+    )
+    .map(|(place, _)| place)
+    .collect()
+}
+
+#[test]
+fn a_credential_moved_out_of_a_pool_is_leased_where_it_came_from_and_where_it_was_named_since() {
+    assert_eq!(given_the_moved_one(&[]), ["gw/a"]);
+    for (place, given) in [
+        (
+            "loadout:global/tools/secrets",
+            vec!["gw/a", "tools", "tools+more"],
+        ),
+        ("agent:global/007/route/0/secrets", vec!["gw/a", "007"]),
+        ("pool:global/gw/b/api_key", vec!["gw/a", "gw/b"]),
+        ("pool:global/gw/b/another", vec!["gw/a"]),
+        ("pool:global/gw/whole", vec!["gw/a", "gw/whole"]),
+        ("overlay:global/tools/secrets", vec!["gw/a"]),
+        ("not a place", vec!["gw/a"]),
+    ] {
+        assert_eq!(given_the_moved_one(&[place]), given, "{place}");
+    }
+}
+
+#[test]
+fn a_moved_credential_that_is_not_named_here_keeps_the_others_from_being_leased() {
+    let vault = Vault::default();
+    let text = MOVED.replace("NAMED_BY", "");
+    let (catalog, broker) = (catalog(&text), broker(&vault, &text));
+    let refused = broker.lease(catalog.entry("more").unwrap(), request());
+    assert_eq!(refused.err(), Some(SecretError::NotNamedHere));
+    assert!(vault.0.lock().unwrap().leased.is_empty());
+}
+
+#[test]
+fn a_mark_nobody_can_read_gives_the_value_to_nobody_and_an_old_setting_is_the_one_it_became() {
+    use crate::directorates::q::secret_use::SecretUser;
+    let given = |mark: &str, key: &str| {
+        catalog(&format!(
+            "[secret.moved]\nprovider = 'vault'\nmoved_from = '{mark}'\n"
+        ))
+        .secret("moved")
+        .given_to(SecretUser::Account {
+            pool: "gw",
+            account: "a",
+            key: Some(key),
+        })
+    };
+    assert!(!given("gw", "api_key"));
+    assert!(given("pool:global/gw/a/auth_token", "api_key"));
+    assert!(!given("pool:global/gw/a/api_key", "auth_token"));
+}
+
 /// A broker over the three built-ins, `file` reading from `dir`.
 fn builtins(catalog: &LoadoutCatalog, dir: &std::path::Path) -> SecretBroker {
     let file = keeper(FileSecrets::from(

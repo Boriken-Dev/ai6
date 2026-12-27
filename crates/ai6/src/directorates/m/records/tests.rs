@@ -650,6 +650,7 @@ fn family_example(record: ConfigRecord) -> Value {
             "provider": "file",
             "key": "/run/token",
             "moved_from": "pool:global/p/a/api_key",
+            "named_by": ["loadout:global/tools/secrets"],
             "put_request": "0123456789abcdef",
             "retired": false,
             "remove_request": null,

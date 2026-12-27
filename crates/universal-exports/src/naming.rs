@@ -1,0 +1,926 @@
+//! The right to name a stored secret in a record: the one check every write of a record goes through.
+//!
+//! A write that names a secret at a place where the stored record did not, or that keeps one while it changes where the
+//! value is sent, needs `config.manage` on `config:secret` besides the right to the record. Whether the secret exists is
+//! not looked at, so the answer says nothing of it. A credential moved out of a record is given only to the place
+//! it came from: one named elsewhere by a person with the right is marked with that place (`named_by`).
+//!
+//! Where a secret goes is said by other records as well: a write or a removal is judged for every record it changes
+//! that for ([`view`]), and there for the credentials those hold as values too.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use ai6::directorates::m::provider_secrets::changed_destinations;
+use ai6::directorates::q::AccountKind;
+use ai6::directorates::q::secret_use::SecretPlace;
+use ai6::guatiao::{List, Map, TryAsRef, Value};
+use ai6::{ConfigProvider, ConfigRecord, ConfigScope, Person, RosterErrorKind, StoredRecord};
+use axum::http::StatusCode;
+
+use crate::config_secrets::{credential_name, hide_credentials, placeholders};
+use crate::roster::{audit, may_read, stored_record, target_of};
+use crate::{ApiError, Gateway, resource_action_allowed};
+
+#[path = "naming_view.rs"]
+mod view;
+
+use view::{Change, Turn, View, is_judged_with_others, turns};
+
+/// The secrets' records.
+const SECRETS: &str = "config:secret";
+/// What naming a secret needs on them.
+const MANAGE: &str = "config.manage";
+
+/// Fields of a record that say nothing of where a value goes.
+const PLAIN: [&str; 7] = [
+    "title",
+    "description",
+    "note",
+    "labels",
+    "priority",
+    "max_concurrent",
+    "secret",
+];
+
+/// A secret a record names, and the keys and list positions that lead to the name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Naming {
+    /// None where the record holds a credential as a value.
+    secret: Option<String>,
+    steps: Vec<String>,
+}
+
+fn table(value: &Value) -> Option<&Map> {
+    TryAsRef::<Map>::try_as_ref(value)
+}
+
+fn text(value: &Value) -> Option<&str> {
+    TryAsRef::<str>::try_as_ref(value)
+}
+
+/// What a table names when it is a secret reference: `{ secret = "..." }`, or a provider and its key.
+fn referenced(table: &Map) -> Option<&str> {
+    let held = |key: &str| {
+        table
+            .get(key)
+            .and_then(text)
+            .filter(|held| !held.is_empty())
+    };
+    match held("secret") {
+        Some(secret) if table.len() == 1 => Some(secret),
+        _ => held("provider")
+            .filter(|provider| *provider != "inline")
+            .and(held("key")),
+    }
+}
+
+/// Whether `value` is a secret reference.
+fn is_reference(value: &Value) -> bool {
+    table(value).is_some_and(|table| referenced(table).is_some())
+}
+
+/// Every place of `definition`, a record of `record`, that names a secret. A `[secret]` record names none: writing one
+/// is itself the right asked for.
+fn names_in(record: ConfigRecord, definition: &StoredRecord) -> Vec<Naming> {
+    let mut found = Vec::new();
+    if record != ConfigRecord::Secret {
+        look(
+            record,
+            definition.value(),
+            &mut Vec::new(),
+            false,
+            &mut found,
+        );
+    }
+    found
+}
+
+fn look(
+    record: ConfigRecord,
+    value: &Value,
+    steps: &mut Vec<String>,
+    settings: bool,
+    found: &mut Vec<Naming>,
+) {
+    let mut name = |secret: &str, steps: &[String]| {
+        found.push(Naming {
+            secret: Some(secret.to_owned()),
+            steps: steps.to_vec(),
+        });
+    };
+    if let Some(items) = TryAsRef::<List>::try_as_ref(value) {
+        for (at, item) in items.iter().enumerate() {
+            steps.push(at.to_string());
+            look(record, item, steps, settings, found);
+            steps.pop();
+        }
+        return;
+    }
+    let Some(held) = table(value) else {
+        return;
+    };
+    // A record, and a Source, hold a provider's name beside its settings and are no reference themselves.
+    let whole = steps.is_empty() || (steps.len() == 2 && steps[0] == "sources");
+    if !whole && let Some(secret) = referenced(held) {
+        name(secret, steps);
+        return;
+    }
+    let account = record == ConfigRecord::Pool && steps.len() == 2 && steps[0] == "account";
+    if account {
+        match held.get("secret").and_then(text) {
+            Some(secret) => name(secret, steps),
+            // One that names no credential reads the secret of its own name.
+            None if reads_its_own(held) => name(&steps[1].clone(), steps),
+            None => {}
+        }
+    }
+    for entry in held.iter() {
+        let key = entry.key();
+        steps.push(key.to_owned());
+        if key == "secrets"
+            && !settings
+            && let Some(listed) = TryAsRef::<List>::try_as_ref(entry.value())
+        {
+            for secret in listed.iter().filter_map(text) {
+                found.push(Naming {
+                    secret: Some(secret.to_owned()),
+                    steps: steps.clone(),
+                });
+            }
+        } else {
+            let settings = settings
+                || ["settings", "handler_settings", "config"].contains(&key)
+                || key.ends_with("_config")
+                || (steps.len() == 2 && steps[0] == "sources");
+            look(record, entry.value(), steps, settings, found);
+        }
+        steps.pop();
+    }
+}
+
+/// Whether an account that names no secret reads the one of its own name.
+fn reads_its_own(account: &Map) -> bool {
+    let Some(kind) = account.get("kind").and_then(text) else {
+        return false;
+    };
+    AccountKind::parse(kind).is_none_or(AccountKind::reads_secret)
+        && account.get("credentials").and_then(text) != Some("sign-in")
+        && !account
+            .get("settings")
+            .and_then(table)
+            .is_some_and(|settings| {
+                settings.iter().any(|entry| {
+                    is_reference(entry.value())
+                        || (text(entry.value()).is_some() && holds_credential(entry.key()))
+                })
+            })
+}
+
+/// Whether the name of a setting says it holds a credential. A bare `key` is one in an account's settings.
+fn holds_credential(name: &str) -> bool {
+    name == "key" || credential_name(name)
+}
+
+/// The value `path` leads to.
+fn at<'a>(definition: &'a StoredRecord, path: &[&str]) -> Option<&'a Value> {
+    path.iter().try_fold(
+        definition.value(),
+        |at, step| match TryAsRef::<List>::try_as_ref(at) {
+            Some(list) => list.get(step.parse::<usize>().ok()?),
+            None => table(at)?.get(step),
+        },
+    )
+}
+
+/// `value` without its secret references and the texts whose name says they are credentials: neither says where
+/// another secret is sent.
+fn addresses(value: &Value) -> Value {
+    if let Some(held) = table(value) {
+        let mut kept = Map::new();
+        for entry in held.iter() {
+            let credential = text(entry.value()).is_some() && credential_name(entry.key());
+            if !credential && !is_reference(entry.value()) {
+                kept.set(entry.key(), addresses(entry.value()));
+            }
+        }
+        return kept.into();
+    }
+    if let Some(items) = TryAsRef::<List>::try_as_ref(value) {
+        let mut kept = List::new();
+        for item in items.iter() {
+            kept.push(addresses(item));
+        }
+        return kept.into();
+    }
+    value.clone()
+}
+
+/// What `view`, of a record of `record`, holds beside a secret named at `steps` that may say where its value goes, each
+/// part under the place it has in the record.
+fn beside(record: ConfigRecord, view: &View, steps: &[String]) -> Map {
+    let definition = &view.whole;
+    let mut found = Map::new();
+    let mut pools = BTreeSet::new();
+    let mut take = |path: &[&str]| {
+        if let Some(value) = at(definition, path) {
+            if path.last() == Some(&"pool") {
+                pools.extend(text(value).map(|pool| format!("pool.{pool}")));
+            }
+            found.set(&path.join("."), addresses(value));
+        }
+    };
+    let own: Vec<String> = table(definition.value())
+        .into_iter()
+        .flat_map(|record| record.iter())
+        .map(|entry| entry.key().to_owned())
+        .collect();
+    let steps: Vec<&str> = steps.iter().map(String::as_str).collect();
+    match (record, steps.as_slice()) {
+        (ConfigRecord::Pool, ["account", account, ..]) => {
+            take(&["handler"]);
+            take(&["login_command"]);
+            for field in at(definition, &["account", account])
+                .and_then(table)
+                .into_iter()
+                .flat_map(|account| account.iter())
+                .filter(|entry| !PLAIN.contains(&entry.key()))
+            {
+                take(&["account", account, field.key()]);
+            }
+        }
+        (ConfigRecord::Agent, steps) => {
+            for field in ["handler", "handler_settings", "env", "pool"] {
+                take(&[field]);
+                // The Agent's own settings go to every route, a route's to that route.
+                match steps {
+                    ["route", route, ..] => take(&["route", route, field]),
+                    _ => {
+                        let routes = at(definition, &["route"])
+                            .and_then(TryAsRef::<List>::try_as_ref)
+                            .map_or(0, |list| list.len());
+                        for route in 0..routes {
+                            take(&["route", &route.to_string(), field]);
+                        }
+                    }
+                }
+            }
+        }
+        (ConfigRecord::Loadout, _) => {
+            for field in ["env", "operation", "mcp", "overlays", "sandbox"] {
+                take(&[field]);
+            }
+        }
+        (ConfigRecord::Overlay, _) => {
+            for field in ["source", "path", "hooks"] {
+                take(&[field]);
+            }
+        }
+        (ConfigRecord::Operation, ["sources", source, ..]) => take(&["sources", source]),
+        (ConfigRecord::Operation, ["workspace", ..]) => take(&["workspace"]),
+        (ConfigRecord::Unex, ["authenticators", entry, ..]) => take(&["authenticators", entry]),
+        (ConfigRecord::Unex, [first, ..]) => {
+            take(&[first]);
+            if let Some(chooser) = first.strip_suffix("_config") {
+                take(&[chooser]);
+            }
+        }
+        (ConfigRecord::Operation, [first, ..]) => take(&[first]),
+        _ => {
+            for field in own.iter().filter(|field| !PLAIN.contains(&field.as_str())) {
+                take(&[field]);
+            }
+        }
+    }
+    for entry in view.others.iter().filter(|entry| match record {
+        ConfigRecord::Agent => pools.contains(entry.key()),
+        ConfigRecord::Operation => steps.first() == Some(&"workspace"),
+        _ => true,
+    }) {
+        found.set(entry.key(), entry.value().clone());
+    }
+    found
+}
+
+/// A place that names a secret the stored record did not name there, or that sends it somewhere else now.
+#[derive(Debug, PartialEq, Eq)]
+struct Asked {
+    naming: Naming,
+    /// What the write changes beside a name that stood there before.
+    changed: Vec<String>,
+}
+
+/// The places among `named` of `sent` that need the right to the secret they name. One that a view of `known`, the
+/// record as it was, names with the same destination needs none.
+fn asked(
+    record: ConfigRecord,
+    (sent, named): (&View, &[Naming]),
+    known: &[(View, Vec<Naming>)],
+) -> Vec<Asked> {
+    named
+        .iter()
+        .filter_map(|naming| {
+            let sent_to = beside(record, sent, &naming.steps);
+            let mut changed = Vec::new();
+            for (view, _) in known.iter().filter(|(_, held)| held.contains(naming)) {
+                let differs =
+                    changed_destinations(&sent_to, &beside(record, view, &naming.steps), &[]);
+                if differs.is_empty() {
+                    return None;
+                }
+                if changed.is_empty() {
+                    changed = differs;
+                }
+            }
+            Some(Asked {
+                naming: naming.clone(),
+                changed,
+            })
+        })
+        .collect()
+}
+
+/// The place `naming` of the record `key` as a secret's `named_by` writes it.
+fn place(record: ConfigRecord, scope: &ConfigScope, key: &str, naming: &Naming) -> SecretPlace {
+    let steps = match (record, naming.steps.as_slice()) {
+        (ConfigRecord::Pool, [_, account]) => vec![account.clone()],
+        (ConfigRecord::Pool, [_, account, _, setting @ ..]) => {
+            vec![account.clone(), setting.join(".")]
+        }
+        (_, steps) => steps.to_vec(),
+    };
+    SecretPlace {
+        record,
+        scope: scope_label(scope),
+        key: key.to_owned(),
+        steps,
+    }
+}
+
+fn scope_label(scope: &ConfigScope) -> String {
+    match scope {
+        ConfigScope::Global => "global".to_owned(),
+        other => other.as_text(),
+    }
+}
+
+/// A secret moved out of another record that a record names, and the place to add to its `named_by`.
+#[derive(Debug, Clone)]
+struct Mark {
+    scope: ConfigScope,
+    secret: String,
+    place: SecretPlace,
+    /// Every place of the same record that names it.
+    held: Vec<SecretPlace>,
+}
+
+/// What [`check`] found in a write it let through.
+#[derive(Debug, Default)]
+pub(crate) struct Named {
+    marks: Vec<Mark>,
+    /// What was read of the records that name a secret and of those that say where it goes, for a write without the right
+    /// to it: they must still be so when it is stored.
+    pub(crate) kept: Vec<(ConfigRecord, String, Option<StoredRecord>)>,
+}
+
+/// A record that a write leaves with a secret it may not keep or name without the right.
+#[derive(Debug, PartialEq, Eq)]
+struct Refused {
+    record: ConfigRecord,
+    scope: ConfigScope,
+    key: String,
+    /// The written records that say where its secrets go; empty when it is one of those written.
+    by: Vec<(ConfigRecord, String)>,
+    asked: Vec<Asked>,
+}
+
+/// What a write names, read beside what is stored.
+struct Read {
+    asked: Vec<Refused>,
+    named: Named,
+}
+
+/// `named` as places a secret's record is marked with.
+fn places(
+    (record, scope, key): (ConfigRecord, &ConfigScope, &str),
+    named: &[Naming],
+) -> Vec<(String, SecretPlace)> {
+    named
+        .iter()
+        .filter_map(|naming| {
+            let secret = naming.secret.clone()?;
+            Some((secret, place(record, scope, key, naming)))
+        })
+        .collect()
+}
+
+fn read(
+    source: &dyn ConfigProvider,
+    scope: &ConfigScope,
+    changes: &[Change],
+    reports: &ai6::providers::Reports,
+) -> Result<Read, ai6::RosterError> {
+    let mut found = Read {
+        asked: Vec::new(),
+        named: Named::default(),
+    };
+    let mut named_at: Vec<Vec<(String, SecretPlace)>> = Vec::new();
+    for (record, key, definition) in changes {
+        let Some(definition) = definition else {
+            continue;
+        };
+        if is_judged_with_others(*record) {
+            continue;
+        }
+        let named = names_in(*record, definition);
+        if named.is_empty() {
+            continue;
+        }
+        let stored = stored_record(source, *record, scope, key)?;
+        let known: Vec<(View, Vec<Naming>)> = stored
+            .iter()
+            .map(|stored| (View::alone(stored), names_in(*record, stored)))
+            .collect();
+        let asked = asked(*record, (&View::alone(definition), &named), &known);
+        found.named.kept.push((*record, key.clone(), stored));
+        named_at.push(places((*record, scope, key), &named));
+        if !asked.is_empty() {
+            found.asked.push(Refused {
+                record: *record,
+                scope: scope.clone(),
+                key: key.clone(),
+                by: Vec::new(),
+                asked,
+            });
+        }
+    }
+    for turn in turns(source, scope, changes)? {
+        judge_turn(&turn, scope, changes, reports, (&mut found, &mut named_at));
+    }
+    if !named_at.is_empty() {
+        found.named.marks = marks(source, scope, &named_at)?;
+    }
+    Ok(found)
+}
+
+/// What the records of one view name after `changes`, into `found`, and where they name it, into `named_at`.
+fn judge_turn(
+    turn: &Turn,
+    scope: &ConfigScope,
+    changes: &[Change],
+    reports: &ai6::providers::Reports,
+    (found, named_at): (&mut Read, &mut Vec<Vec<(String, SecretPlace)>>),
+) {
+    let record = turn.judged();
+    let here = turn.at == *scope;
+    let changed = |(record, key): (ConfigRecord, &str)| {
+        changes
+            .iter()
+            .any(|(changed, at, _)| *changed == record && at == key)
+    };
+    // What a written record types is its writer's: only the credentials of the others count.
+    let untyped = turn.after.mapped(record, |key, definition| {
+        if changed((record, key)) {
+            hide_credentials(record, definition, reports);
+        }
+    });
+    let values = |whole: &StoredRecord| {
+        let mut shown = whole.clone();
+        hide_credentials(record, &mut shown, reports);
+        let typed = placeholders(whole);
+        placeholders(&shown)
+            .into_iter()
+            .filter(move |steps| !typed.contains(steps))
+            .map(|steps| Naming {
+                secret: None,
+                steps,
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut read_with = BTreeSet::new();
+    for (key, definition) in turn.after.family(record) {
+        let written = changed((record, key.as_str()));
+        let mine = written && here;
+        let sent = turn.after.view(record, key, definition);
+        let mut named = names_in(record, &sent.whole);
+        // The route that stores an Operation compares the values it takes from the ones above it.
+        if !(mine && record == ConfigRecord::Operation)
+            && let Some(untyped_definition) = untyped.get(record, key)
+        {
+            named.extend(values(&untyped.view(record, key, untyped_definition).whole));
+        }
+        if named.is_empty() {
+            continue;
+        }
+        let stored = if mine {
+            turn.own.get(record, key)
+        } else {
+            turn.before.get(record, key)
+        };
+        let mut known: Vec<View> = stored
+            .map(|stored| turn.before.view(record, key, stored))
+            .into_iter()
+            .collect();
+        if mine {
+            if record == ConfigRecord::Operation {
+                known.extend(turn.before.above(definition));
+            }
+        } else if stored != Some(definition) {
+            // A Station's own record is gone, and the global one counts again.
+            known.extend(
+                turn.global
+                    .get(record, key)
+                    .map(|global| turn.global.view(record, key, global)),
+            );
+        }
+        let known: Vec<(View, Vec<Naming>)> = known
+            .into_iter()
+            .map(|view| {
+                let mut held = names_in(record, &view.whole);
+                held.extend(values(&view.whole));
+                (view, held)
+            })
+            .collect();
+        let asked = asked(record, (&sent, &named), &known);
+        if here {
+            read_with.extend(sent.read.iter().cloned());
+            if mine {
+                found
+                    .named
+                    .kept
+                    .push((record, key.clone(), stored.cloned()));
+            } else {
+                read_with.insert((record, key.clone()));
+            }
+        }
+        if asked.is_empty() && !mine {
+            continue;
+        }
+        let at = if turn.is_own(record, key) {
+            &turn.at
+        } else {
+            &ConfigScope::Global
+        };
+        named_at.push(places((record, at, key), &named));
+        if !asked.is_empty()
+            && !found
+                .asked
+                .iter()
+                .any(|seen| seen.record == record && seen.key == *key)
+        {
+            found.asked.push(Refused {
+                record,
+                scope: at.clone(),
+                key: key.clone(),
+                by: if written {
+                    Vec::new()
+                } else {
+                    changes
+                        .iter()
+                        .filter(|(record, _, _)| turn.group.contains(record))
+                        .map(|(record, key, _)| (*record, key.clone()))
+                        .collect()
+                },
+                asked,
+            });
+        }
+    }
+    // A Station's scope holds no record of a family that is global alone.
+    read_with.retain(|(record, key)| {
+        (*scope == ConfigScope::Global || record.station_scoped())
+            && !changed((*record, key.as_str()))
+    });
+    found.named.kept.extend(
+        read_with
+            .into_iter()
+            .map(|(record, key)| (record, key.clone(), turn.own.get(record, &key).cloned())),
+    );
+}
+
+/// The marks that the moved secrets among `places`, one list for each record of `scope`, do not have yet.
+fn marks(
+    source: &dyn ConfigProvider,
+    scope: &ConfigScope,
+    places: &[Vec<(String, SecretPlace)>],
+) -> Result<Vec<Mark>, ai6::RosterError> {
+    // A global record may name a Station's own secret; a Station's record names its own or a global one.
+    let scopes = match scope {
+        ConfigScope::Global => source.scopes()?,
+        own => vec![ConfigScope::Global, own.clone()],
+    };
+    let mut found = Vec::new();
+    for scope in scopes {
+        let secrets = match source.definitions(ConfigRecord::Secret, &scope) {
+            Ok(held) => held.records,
+            Err(error) if error.kind() == RosterErrorKind::ReadOnly => continue,
+            Err(error) => return Err(error),
+        };
+        for (secret, record) in &secrets {
+            let Some(from) = record.get_str("moved_from") else {
+                continue;
+            };
+            let marked = named_by(record);
+            for named in places {
+                let held: Vec<SecretPlace> = named
+                    .iter()
+                    .filter(|(name, _)| name == secret)
+                    .map(|(_, place)| place.clone())
+                    .collect();
+                found.extend(
+                    held.iter()
+                        .filter(|place| place.to_string() != from && !marked.contains(place))
+                        .map(|place| Mark {
+                            scope: scope.clone(),
+                            secret: secret.clone(),
+                            place: place.clone(),
+                            held: held.clone(),
+                        }),
+                );
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The places a secret's record says it was named at.
+fn named_by(record: &StoredRecord) -> Vec<SecretPlace> {
+    record
+        .get("named_by")
+        .and_then(TryAsRef::<List>::try_as_ref)
+        .into_iter()
+        .flat_map(|places| places.iter())
+        .filter_map(|place| SecretPlace::parse(text(place)?))
+        .collect()
+}
+
+/// Refuses the write of `writes` at `scope` when it names a stored secret, or sends one somewhere else, and `person`
+/// has no right to the secrets: 403, audited under `resource`. `writes` are as they will be stored, with the credentials
+/// a read held back put back. What it lets through is given to [`mark`] once the records are stored.
+pub(crate) async fn check(
+    gateway: &Gateway,
+    person: &Person,
+    resource: impl Fn(ConfigRecord) -> String,
+    at: (&Arc<dyn ConfigProvider>, &ConfigScope),
+    writes: Vec<(ConfigRecord, String, StoredRecord)>,
+) -> Result<Named, ApiError> {
+    let changes = writes
+        .into_iter()
+        .map(|(record, key, definition)| (record, key, Some(definition)))
+        .collect();
+    judge(gateway, person, resource, at, changes).await
+}
+
+/// Refuses, as [`check`] does, the removal of `record`'s `key` at `scope` when a secret of another record goes
+/// somewhere else without it.
+pub(crate) async fn check_removal(
+    gateway: &Gateway,
+    person: &Person,
+    resource: &str,
+    at: (&Arc<dyn ConfigProvider>, &ConfigScope),
+    (record, key): (ConfigRecord, &str),
+) -> Result<(), ApiError> {
+    let changes = vec![(record, key.to_owned(), None)];
+    judge(gateway, person, |_| resource.to_owned(), at, changes)
+        .await
+        .map(drop)
+}
+
+async fn judge(
+    gateway: &Gateway,
+    person: &Person,
+    resource: impl Fn(ConfigRecord) -> String,
+    (source, scope): (&Arc<dyn ConfigProvider>, &ConfigScope),
+    changes: Vec<Change>,
+) -> Result<Named, ApiError> {
+    // Without a host to ask, a credential held as a value is known by its setting's name alone.
+    let reports = if changes.iter().any(|(record, _, _)| {
+        matches!(
+            record,
+            ConfigRecord::Agent | ConfigRecord::Pool | ConfigRecord::Operation
+        )
+    }) {
+        crate::providers::every_host(gateway)
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let (reading, at) = (source.clone(), scope.clone());
+    let found =
+        tokio::task::spawn_blocking(move || read(reading.as_ref(), &at, &changes, &reports))
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map_err(|_| ApiError::unavailable())?;
+    if found.asked.is_empty() && found.named.marks.is_empty() && found.named.kept.is_empty() {
+        return Ok(found.named);
+    }
+    if resource_action_allowed(gateway, person.clone(), SECRETS.to_owned(), MANAGE).await? {
+        return Ok(Named {
+            kept: Vec::new(),
+            ..found.named
+        });
+    }
+    if found.asked.is_empty() {
+        return Ok(Named {
+            marks: Vec::new(),
+            ..found.named
+        });
+    }
+    // What the write itself names or moves is said first; the records it changes that for only when it does neither.
+    let own: Vec<&Refused> = found
+        .asked
+        .iter()
+        .filter(|refused| refused.by.is_empty())
+        .collect();
+    let mut reasons: Vec<(ConfigRecord, String, String)> = own
+        .iter()
+        .map(|refused| {
+            (
+                refused.record,
+                target_of(refused.record, &refused.scope, &refused.key),
+                refusal(&refused.asked),
+            )
+        })
+        .collect();
+    if own.is_empty() {
+        // One write is refused once, whatever number of records it changes that for.
+        let mut beside: Vec<(&Refused, Vec<String>)> = Vec::new();
+        for refused in &found.asked {
+            let shown = may_read(gateway, person, refused.record).await?;
+            let sent = sent_beside(refused, shown);
+            match beside.iter_mut().find(|(first, _)| first.by == refused.by) {
+                Some((_, said)) if said.contains(&sent) => {}
+                Some((_, said)) => said.push(sent),
+                None => beside.push((refused, vec![sent])),
+            }
+        }
+        reasons.extend(beside.into_iter().map(|(first, sent)| {
+            let targets: Vec<String> = first
+                .by
+                .iter()
+                .map(|(record, key)| target_of(*record, scope, key))
+                .collect();
+            (
+                first.by[0].0,
+                targets.join(", "),
+                format!(
+                    "{}: this needs {MANAGE} on {SECRETS}, besides the right to this record",
+                    sent.join("; ")
+                ),
+            )
+        }));
+    }
+    let mut said = Vec::new();
+    for (record, target, reason) in &reasons {
+        audit(
+            gateway,
+            person,
+            &resource(*record),
+            "roster.refused",
+            &format!("{target}: {reason}"),
+        )
+        .await?;
+        said.push(if reasons.len() == 1 {
+            reason.clone()
+        } else {
+            format!("{target}: {reason}")
+        });
+    }
+    Err(ApiError::refused(StatusCode::FORBIDDEN, said.join("; ")))
+}
+
+/// The sentence that refuses a write. It starts with the place, where a form shows it.
+fn refusal(asked: &[Asked]) -> String {
+    let each: Vec<String> = asked
+        .iter()
+        .map(|asked| {
+            let place = asked.naming.steps.join(".");
+            match (&asked.naming.secret, asked.changed.join(", ")) {
+                (Some(secret), changed) if changed.is_empty() => {
+                    format!("{place}: naming the secret {secret:?} here")
+                }
+                (Some(secret), changed) => format!(
+                    "{place}: keeping the secret {secret:?} while changing {changed}, which may say where it is sent,"
+                ),
+                (None, changed) if changed.is_empty() => {
+                    format!("{place}: taking the credential another record holds here")
+                }
+                (None, changed) => format!(
+                    "{place}: keeping the credential another record holds here while changing {changed}, which may say where it is sent,"
+                ),
+            }
+        })
+        .collect();
+    format!(
+        "{} needs {MANAGE} on {SECRETS}, besides the right to this record",
+        each.join("; ")
+    )
+}
+
+/// What a write changes of another record, which is named only when it is `shown` to the person.
+fn sent_beside(refused: &Refused, shown: bool) -> String {
+    if shown {
+        let other = target_of(refused.record, &refused.scope, &refused.key);
+        let each: Vec<String> = refused
+            .asked
+            .iter()
+            .map(|asked| {
+                let what = match &asked.naming.secret {
+                    Some(secret) => format!("the secret {secret:?}"),
+                    None => "a credential".to_owned(),
+                };
+                let place = asked.naming.steps.join(".");
+                if asked.changed.is_empty() {
+                    format!("is given {what} at {place}")
+                } else {
+                    format!(
+                        "sends {what} at {place} where {} may say",
+                        asked.changed.join(", ")
+                    )
+                }
+            })
+            .collect();
+        format!("{other} takes what this changes, and {}", each.join(", "))
+    } else {
+        match (refused.record, refused.by[0].0) {
+            (ConfigRecord::Agent, ConfigRecord::Agent) => {
+                "an Agent which extends this one is sent a secret"
+            }
+            (ConfigRecord::Agent, _) => "an Agent which draws from this pool is sent a secret",
+            (ConfigRecord::Operation, _) => "an Operation under this one is sent a secret",
+            _ => "a loadout which names this one is sent a secret",
+        }
+        .to_owned()
+    }
+}
+
+/// Writes in the record of each moved secret that `named` found where it is named now, and drops the places of the same
+/// record that name it no more. The records are stored already: what could not be marked is said, not refused.
+pub(crate) async fn mark(
+    gateway: &Gateway,
+    person: &Person,
+    source: &Arc<dyn ConfigProvider>,
+    named: Named,
+) -> Vec<String> {
+    let mut said = Vec::new();
+    for mark in named.marks {
+        let (writing, actor, wanted) = (source.clone(), crate::actor_of(person), mark.clone());
+        let marked = tokio::task::spawn_blocking(move || {
+            let _acting = ai6::acting_as(&actor);
+            write_mark(writing.as_ref(), &wanted)
+        })
+        .await;
+        let target = format!("secret {} named by {}", mark.secret, mark.place);
+        if !matches!(marked, Ok(Ok(true))) {
+            eprintln!("universal-exports: {target} could not be written in the secret's record");
+            said.push(format!(
+                "the secret {:?} was moved out of another record, and that it is named here could not be written in its record, so no Run is given it: save this record again",
+                mark.secret
+            ));
+        } else if audit(gateway, person, SECRETS, "roster.update", &target)
+            .await
+            .is_err()
+        {
+            eprintln!("universal-exports: the audit row of {target} could not be written");
+        }
+    }
+    said
+}
+
+/// How often a mark is tried when another writer changes the secret's record meanwhile.
+const MARK_TRIES: usize = 5;
+
+fn write_mark(source: &dyn ConfigProvider, mark: &Mark) -> Result<bool, ai6::RosterError> {
+    for _ in 0..MARK_TRIES {
+        let Some(stored) = stored_record(source, ConfigRecord::Secret, &mark.scope, &mark.secret)?
+        else {
+            return Ok(false);
+        };
+        let mut places = named_by(&stored);
+        places.retain(|place| !place.same_record(&mark.place) || mark.held.contains(place));
+        if !places.contains(&mark.place) {
+            places.push(mark.place.clone());
+        }
+        let mut written = List::new();
+        for place in &places {
+            written.push(place.to_string());
+        }
+        let next = stored.clone().with("named_by", written);
+        match source.put_if(
+            ConfigRecord::Secret,
+            &mark.scope,
+            &mark.secret,
+            Some(&stored),
+            &next,
+        ) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == RosterErrorKind::Conflict => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+#[path = "naming_tests.rs"]
+mod tests;

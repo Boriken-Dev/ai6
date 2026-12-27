@@ -61,7 +61,7 @@ The reference is `{ provider = "file", key = "..." }` (also `env`, and any loade
 `{ secret = "name" }` for a `[secret.<name>]`. The gateway reads it when it builds the provider and
 holds the value in memory only, wiped as it is handed over; it never writes it back. A secret kept
 in the Registry is sealed to Stations and the gateway is none, so name another provider. Which fields
-are credentials is the provider's own schema (a field it marks `x-sensitive`) and the `unex` record's
+are credentials is the provider's own schema (a field it marks `x-sensitive` or `writeOnly`) and the `unex` record's
 `secret_fields`; no name is assumed, so a field neither names is read as written. A literal in such a
 field still works and is reported as a weakening that names the reference as the fix.
 
@@ -69,7 +69,8 @@ Wherever the `unex` record is shown (`GET /v1/user/roster/unex`, so `ai6ctl` and
 literal in `secret_fields` reads `<redacted>` and a reference is shown as it is. A record read and written
 back keeps the stored literal where it sends `<redacted>`. The same holds for every record that holds a
 provider's settings (a secret provider, a Source, a Theater's transport, an Agent's handler, a pool's
-account): what the provider's schema marks `x-sensitive` is never read back, in the entries of a list
+account): what the provider's schema marks a secret (`x-sensitive` or `writeOnly`, on the setting or on what an
+optional one wraps) is never read back, in the entries of a list
 too, and of a provider no host reports no text is. The stored literal is kept at its own place: in a list by
 its position, while the list is as long as it was and at most one entry was changed. A list changed further
 is refused where it sends `<redacted>`: write its credentials again.
@@ -91,9 +92,63 @@ when typed. An apply and its dry run report a record that types a credential bes
 whatever it types, and a dry run gives it no revision.
 
 Some settings beside a provider's own say where it is reached, and count as well: an Operation's `workspace.source`
-beside `workspace.settings`, and an Agent's `env` beside `handler_settings`. An Operation under another takes its
+beside `workspace.settings`, and an Agent's `env` beside `handler_settings`. An Agent with routes gives its own
+`handler_settings` to each route that brings none, so a new route, another handler on one, or another `env` there counts
+too, and so does the Agent it `extends`. Every read of such an Agent shows `<redacted>` for what the schema of any of
+those handlers marks. An Operation under another takes its
 safe house settings, so a write of it that takes an inherited credential to a `workspace.source`, safe house or setting
 of its own is refused too: type the credential in its own `workspace.settings`.
+
+### Naming a stored secret
+
+A record that names a stored secret has its value sent somewhere: to an account's address, to a Run, to a secret
+provider. So writing the name needs `config.manage` on `config:secret`, besides the right to the record it is written in.
+That holds for every form (`{ secret = "<name>" }`, `{ provider = "...", key = "..." }`, a `secrets` list, an account's
+`secret`, and an account that names none and so reads the secret of its own name), every family, and every way in: the
+Roster page, `ai6ctl` (`apply`, `edit`, `set`, `restore`), Moneypenny's proposals and the sign-in policy.
+
+- A name that stood at the same place of the stored record needs nothing more, so a person who may edit a pool but not
+  the secrets still changes its title, a priority or a duration.
+- Beside a name that stays, a change of where the value goes needs the right too: the account's provider, kind, address
+  or any other setting but a number or a duration, the pool's `handler`, a route's handler or `env`, a loadout's `env`,
+  `mcp`, `overlays`, `sandbox` and `operation`, an overlay's `source`. An Agent that `extends` another is judged with
+  what it takes from it, an Operation with what it takes from the ones above it.
+- Where a secret goes may be said by another record than the one that names it. So a write or a removal of that one needs
+  the right too when it changes the answer: an Agent (or its aliases) for every Agent that extends it, at any depth; the
+  `handler`, `login_command` and accounts' addresses of a pool for the Agents that draw from it; an Operation's
+  `workspace` for those under it; an MCP server, an overlay or a sandbox for the loadouts that name it, a Station's own
+  record in place of the global one too. The credentials those Agents and Operations hold as values count as well. The
+  answer names the other record and its secret to a person who may read that family, and else says only that, for
+  example, an Agent which extends this one is sent a secret.
+- Without the right the answer is `403`, starts with the place, and names the secret and the right. It is the same
+  whether or not there is such a secret, and is audited (`roster.refused`). Taking a name away needs no right.
+- Outer Office offers the names of the stored secrets only to a person who may write them there.
+
+A credential the gateway moved out of an account pool ([Account pools](agents.md#account-pools)) or a secret provider
+([below](#a-credential-typed-into-a-secret-provider)) belongs to the record and setting it came from, and a Station gives it to nothing else on the name alone. When a person with the right
+names it somewhere else, the gateway adds that place to `named_by` in the secret's record, and the Station gives it there
+too. A record that already named one elsewhere gets no value until a person with the right saves that record once; until
+then its Runs say that the secret was moved out of another record.
+
+### A credential typed into a secret provider
+
+A credential typed into the settings of a `[secret_provider.<name>]` is never stored in the record, as one typed into an
+account of a pool is not. The gateway asks a Station that holds the `global` scope's key to put the value in the sealed
+Registry, stores `{ secret = "secret_provider.<name>.<setting>.<8 hex>" }` in its place, and makes the `[secret.<name>]`
+record that says where it came from. The answer lists what moved under `sealed`, and `dry_run` says what would.
+
+- The write needs `config.manage` on `config:secrets` and on `config:secret`, besides the right to the record: `403` names
+  the one missing. With no Station to ask it is `422`. Nothing is stored either way; a reference typed in the credential's
+  place needs no Station.
+- What the provider's schema marks a secret is one. Of a provider no host reports, only a setting whose name says so is
+  (`password`, `token`, `api_key`), and the rest is stored as typed: name a stored secret for any other.
+- A credential stored in the record by an earlier build moves with the next write of the record. The versions the
+  history keeps then show `<redacted>` in its place too, and the store holds no copy of it.
+- When a write replaces the credential or the record is removed, the secret is retired, and its value is removed once no
+  record names it.
+
+A Station gives such a secret to the provider it came from, and to another place as
+[Naming a stored secret](#naming-a-stored-secret) says.
 
 ## Several sign-in providers
 

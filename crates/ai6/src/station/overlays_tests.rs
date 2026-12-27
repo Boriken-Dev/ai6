@@ -7,7 +7,7 @@ use crate::directorates::q::overlays::{OverlayFrom, OverlayRecord};
 /// A skill's whole text, as the checks want it.
 const SKILL: &str = "---\nname: review\ndescription: Reviews a change.\n---\n\nHow to review.\n";
 
-fn no_secret(name: &str) -> Result<zeroize::Zeroizing<String>, String> {
+fn no_secret(_: &OverlayRecord, name: &str) -> Result<zeroize::Zeroizing<String>, String> {
     Err(format!("no secret {name}"))
 }
 
