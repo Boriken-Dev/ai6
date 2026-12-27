@@ -55,4 +55,14 @@ void main() {
       'The policy default expects at most 24h. Set in the install layer.',
     );
   });
+
+  test('a finding shows the value as written, not its type', () {
+    const answer = {'value': 'bool(true)', 'written': 'true'};
+    expect(SettingFinding.fromJson(answer).shown, 'true');
+    // A Station that sends no `written` is shown as it spoke.
+    expect(
+      SettingFinding.fromJson(const {'value': 'bool(true)'}).shown,
+      'bool(true)',
+    );
+  });
 }

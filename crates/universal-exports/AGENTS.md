@@ -1668,7 +1668,7 @@ The optional `cli` feature builds the service command:
   role policy (`Settings::access_policy`; none denies every action until it is seeded). User access needs
   `directory` and either `authenticators` (or only a key provider) or `proxy_user_header`; `access` and `authorizer`
   are exclusive. Provider configurations are limited to 64 nested values and validated by
-  Guatiao; an inline credential in one is printed as a weakening. Provider libraries are
+  Guatiao; an inline credential in one is reported. Provider libraries are
   checked against the provider's `plugin` records under `[unex.plugins] profile`. The Directory and
   a plugin Authorizer are loaded behind coqui-access-kit's cache; a lifetime past the default
   is printed as a warning. The gateway polls the provider every `[provider] poll` seconds and
@@ -1748,7 +1748,7 @@ checking the configuration); `fixed(policy)` is one no route changes. `apply(Opt
 record's policy in force and says whether that changed anything, keeping the one in force when the new one does not
 build (`invalid()` says why); `policy()`; `offers_nothing()` is true when no client from an unknown address or loopback
 is offered a sign-in, and `NOTHING_OFFERED` is the line the gateway logs then (a policy that offers no sign-in is
-accepted, not a weakening; only API keys work; `nothing_offered(keys)` is the line, which says that only a database edit restores sign-in when no key provider is configured). A policy that does not build, or lists a provider ID `providers` did not name, fails closed: `apply` returns the reason, nothing is offered and `invalid()` shows it. `refresh()` (blocking) reads the stored record under the lock a route's change holds; `universal-exports` calls it at each poll, and `apply` at start.
+accepted, not reported; only API keys work; `nothing_offered(keys)` is the line, which says that only a database edit restores sign-in when no key provider is configured). A policy that does not build, or lists a provider ID `providers` did not name, fails closed: `apply` returns the reason, nothing is offered and `invalid()` shows it. `refresh()` (blocking) reads the stored record under the lock a route's change holds; `universal-exports` calls it at each poll, and `apply` at start.
 
 `POST /v1/auth/login` decides the method it was given (`proxy` when the proxy identity header came, else `password`)
 with `purpose sign_in`, the client's address (`client_address_header` from a trusted proxy, else the connection, `None` when neither tells),
@@ -1926,7 +1926,7 @@ name), and the last two are printed as a warning at start.
 | `[registry] location`, `password`, `headquarters_lease` | Shared Registry for issued access-token records; `--registry`. | The provider's database when SQL, else `registry` in `[unex] state_dir` |
 | `[unex.plugins] paths`, `profile` | Provider libraries and how they are checked; `--plugin-path` adds, `--plugin-profile` overrides. | None; strict with a pin set, report without |
 | `[unex.pages] dir`, `origin`, `listen` | Where pages are kept, their own origin (a second listener with page routes only), and its loopback address. | `pages` beside the file; the API's origin; `127.0.0.1:7083` |
-| `[unex.liaison] listen`, `identity`, `poll`, `max_links`, `plain_beyond_loopback` | Liaison's link listener (TLS with `[unex.tls]`), its key, how often it looks for replies and outgoing Cables, links at once, and a plain listener beyond loopback (a weakening). | Off; `liaison/identity` in `[unex] state_dir`; 1 s; 64; false |
+| `[unex.liaison] listen`, `identity`, `poll`, `max_links`, `plain_beyond_loopback` | Liaison's link listener (TLS with `[unex.tls]`), its key, how often it looks for replies and outgoing Cables, links at once, and a plain listener beyond loopback (reported). | Off; `liaison/identity` in `[unex] state_dir`; 1 s; 64; false |
 | `[unex.liaison.peer.<name>] id`, `principal`, `addressees`, `a2a`, `url` | One peer: its link key, the subject it acts as, what it may write to, whether its link may open A2A, where to dial it. Any peer turns on `/v1/a2a`. | None; `a2a` true |
 
 ## Environment variables

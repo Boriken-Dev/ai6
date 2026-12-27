@@ -486,13 +486,14 @@ fn a_finding_says_where_the_value_the_rule_and_its_note() {
         ("station", "peers.invitation_ttl")
     );
     assert_eq!(found.value, "TimeLimit(172800s)");
+    assert_eq!(found.written, "172800s");
     assert_eq!(found.rule.expect, "at_least");
     assert_eq!(found.rule.value.as_deref(), Some("24h"));
     assert_eq!(found.rule.rank.as_deref(), Some("descending"));
     assert_eq!(found.reason, "below_rank");
     assert_eq!(
         found.line(),
-        "outside policy \"default\": station peers.invitation_ttl is TimeLimit(172800s). \
+        "outside policy \"default\": station peers.invitation_ttl is 172800s. \
          The policy default expects at most 24h. Set in the install layer. \
          Note: a pairing offer should not outlive a day"
     );

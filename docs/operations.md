@@ -85,7 +85,7 @@ recorded in the Mission report.
 | `settings.isolate` | `true` | `false` works in `source` itself instead of a separate copy: no branch of its own, no checkpoints, never removed. The Station reads the work there through a git directory of its own, so nothing the checkout's configuration, hooks or submodules name is started; its line-ending, ignore, file-mode and diff-layout settings hold. A changed Git LFS file shows as its pointer; one of another filter that only the checkout defines shows as the file holds it |
 | `settings.checkpoint_remote` | none | A Git remote each running Mission's safe house is checkpointed to, on its own branch, so a later run on another Station starts from its work. An address (URL or path) is used as written; a bare name such as `origin` stands for the address of the Operation's record (`repository`, else its first repository Source's page), and with none the save is skipped, which the Mission's timeline says (`safe-house.not-checkpointed`), since the copy's own configuration, which a Run can write, would otherwise choose where it goes. Unset pushes nothing |
 | `settings.checkpoint_secs` | `300` | Seconds between checkpoints while a Run runs. Must be above zero |
-| `settings.allow_rewritten_base` | `false` | `git` refuses to publish work whose base branch was force-pushed since the Mission began (the branch no longer holds the commit the work started from), or whose own history no longer descends from that commit, and the refusal names the commits. `true` publishes such work anyway, and the Station reports it as a weakening |
+| `settings.allow_rewritten_base` | `false` | `git` refuses to publish work whose base branch was force-pushed since the Mission began (the branch no longer holds the commit the work started from), or whose own history no longer descends from that commit, and the refusal names the commits. `true` publishes such work anyway, and the Station reports it |
 
 A `git` safe house opened on a checkout whose `HEAD` is on no branch (detached) has no branch to
 check against, so the shared-history and ancestry checks cannot run. The Mission's timeline says
@@ -256,7 +256,7 @@ status_transitions = { done = "In Review" }
 A company's own certificate authority goes in the instance's `ca_file`, by absolute path, for
 any of the three providers, as a Source and as a tracker: a PEM file added to the system's roots, as `[unex]
 ca_file` is, with the system's proxy settings for the Source's requests. A file that cannot be read or holds no certificate is refused when the instance is built,
-with the path in the reason, and a set `ca_file` is reported as a weakening at start and at check-in.
+with the path in the reason, and a set `ca_file` is reported at start and at check-in.
 
 Keys the Station reads of a tracker instance; it passes the rest to the provider, whose page
 lists its own (`reply_authors` and `labels` on all three, `reply_min_access` on GitLab,
@@ -279,7 +279,7 @@ lists its own (`reply_authors` and `labels` on all three, `reply_min_access` on 
 
 `preflight` asks, before a brief of the instance is placed, whether its change is already on the
 Operation's target branch (`workspace.settings.base`; a `HEAD` or commit base asks the repository's
-default branch). Both parts are off, and turning one on is not a weakening
+default branch). Both parts are off, and turning one on is not reported
 ([work already on the branch](missions.md#work-already-on-the-branch)):
 
 | Key | Default | Meaning |
@@ -287,7 +287,7 @@ default branch). Both parts are off, and turning one on is not a weakening
 | `check` | `false` | Ask the instance's Tracker whether the issue is closed as completed, a pull or merge request linked to it was merged into the branch, or a commit on it closes the issue. Proof settles the brief as `already_implemented`, with no Run; what the tracker cannot answer lets the brief go on. Skipped for a brief a plan or output review applies to. |
 | `decide` | `false` | Give the first turn of the Run to one question, answered through a tool that exists for that turn only: is the work already on the branch? `done` ends the Mission as `already_implemented` through the same review and verification as any Mission; anything else goes on with the brief in the same Run. |
 | `decide_secs` | 300 | Seconds the deciding turn may take; past them the question is dropped and the brief goes on. |
-| `settle_unverified` | `false` | Settle a brief the tracker proves already implemented at once. By default it is held for a person, who confirms it or releases it to be placed. `true` is reported as a weakening. |
+| `settle_unverified` | `false` | Settle a brief the tracker proves already implemented at once. By default it is held for a person, who confirms it or releases it to be placed. `true` is reported. |
 | `decide_tokens` | none | Tokens the deciding turn may spend, counted in the Run's usage; past them the question is dropped. Unset leaves the time bound alone. |
 
 `comments` chooses which of its own comments AI6 writes on the instance's issues: `off`, `claim-only`
@@ -316,8 +316,8 @@ the provider's main target, as in `sources = { jira = "GUA" }`.
 ## Issues
 
 `[operation.ID.issues]` says what AI6 writes on the issues a Mission is linked to, and how
-much ([Linked issues](missions.md#linked-issues)). Strict unless configured; every value looser
-than the default is printed when a Station starts and listed on the Operation's page.
+much ([Linked issues](missions.md#linked-issues)). Strict unless configured; every value past
+the default is printed when a Station starts and listed on the Operation's page.
 
 ```toml
 [operation.G.issues]
@@ -352,7 +352,7 @@ posts_per_hour = 6
 <!-- schema:record.operation.issues:end -->
 
 These tables are generated from the settings' own declaration, and a test fails when they
-differ. Any count may be `"none"`. `posts_per_hour = 600` or `create = "direct"` is a weakening.
+differ. Any count may be `"none"`. `posts_per_hour = 600` or `create = "direct"` is reported.
 
 Set `publisher` on the Operation's issue policy to have an Agent review comments and
 questions before they go to the tracker.
@@ -414,7 +414,7 @@ park = ["merge PR 7"]                    # KIND PATTERN: always waits for a pers
 | `approval_ttl_secs` | `3600` | How long an approval covers its step when the signer does not choose |
 | `coalesce` | `incident` | One open green ink decision per Mission. `step` groups requests by the exact step |
 | `pause_lane` | `true` | Holds further attempts on the same Mission while a green ink request waits for a person |
-| `check_issue_links` | `true` | An `issue-close`, `issue-assign` or `issue-comment` request is refused unless it names an issue the Mission is actively linked to, with the links named in the refusal. `false` lets any well-formed issue be asked for, and is reported as a weakening |
+| `check_issue_links` | `true` | An `issue-close`, `issue-assign` or `issue-comment` request is refused unless it names an issue the Mission is actively linked to, with the links named in the refusal. `false` lets any well-formed issue be asked for, and is reported |
 | `deny` | none | Steps refused outright, each `KIND PATTERN` (a glob on the target; a pushed or released ref is matched by its full name). No request is filed for one |
 | `park` | none | Steps that always wait for a person, whatever the clearance, `unattended` list or class authorisation says |
 
@@ -423,7 +423,7 @@ one signs blind: a `merge` target is `PR N`, `PR OWNER/REPO#N` or the URL of a p
 request; a `release`, `push` or `delete` target is a ref or tag name with no whitespace (not just
 `tag`); an `issue-close`, `issue-assign` or `issue-comment` target is `TRACKER:ITEM`. The check is
 of the shape only: whether the pull request exists is not asked of the tracker. An issue step must also name an issue the Mission is actively linked to (`check_issue_links`); a push, delete or release target is not compared with the Mission's branch or remote, since the Mission records no remote. `[approvals]
-validate_targets = false` on the Station lifts it, and a Station then logs the weakening.
+validate_targets = false` on the Station lifts it, and a Station then logs that.
 
 A signer's `--note` (and a rejection's `--reason`) is counted in bytes at both layers. The gateway allows up to
 `[unex.text] green_ink_note_bytes` bytes (1,024 by default; raise or lift it there) and the
@@ -433,7 +433,7 @@ against `[oo.limits] note_bytes` (the same 1,024) before it sends and shows the 
 newlines are refused. A refused note answers 400 with the bound that failed, and `ai6ctl` prints it.
 
 An invalid value fails the load with an error naming the key. A Station prints each setting
-looser than `strict` when it starts, including `coalesce = "step"`, `pause_lane = false` and `check_issue_links = false`.
+past `strict` when it starts, including `coalesce = "step"`, `pause_lane = false` and `check_issue_links = false`.
 
 ## Private Operations
 
@@ -467,7 +467,7 @@ pin = "sha256:..."                # what `ai6 harness pin DIR` prints
 | --- | --- |
 | `ignore` (default) | only the user's configuration and AI6's own: Claude Code runs with `--setting-sources user --strict-mcp-config` (a `desk` Run, and one held to reading, with an empty source list, so none of the user's settings either), so no project settings, hooks, skills, subagents, commands, project `CLAUDE.md` or `.mcp.json` servers; Codex runs with the working directory marked an untrusted project; the Antigravity CLI has no such switch, so its handler refuses a working directory that carries them |
 | `pinned` | the project's configuration while its manifest (below) has the digest `pin`; otherwise it starts as `ignore` |
-| `load` | whatever is there; a Station prints it as a weakening when it starts |
+| `load` | whatever is there; a Station reports it when it starts |
 
 The **manifest** of a working directory is every regular file under `.claude/`, `.codex/`,
 `.agents/plugins/` and `.agent/plugins/` (at any depth), `.mcp.json`, `hooks.json` and
@@ -490,8 +490,8 @@ Station cannot read the files there.
 What `pinned` does not cover: a command that names no path inside the working directory
 (a program found on `PATH`, a script fetched at run time), anything a pinned script itself
 reads, and changes made after the check, including by the Agent during the Run (Claude
-Code reloads a changed settings file). A SHA-1 `pin` is accepted and reported as a
-weakening. AI6's own settings, the green ink hook (`--settings`) and the Station's MCP
+Code reloads a changed settings file). A SHA-1 `pin` is accepted and
+reported. AI6's own settings, the green ink hook (`--settings`) and the Station's MCP
 servers (`--mcp-config`), apply in every mode.
 
 ## Vetting
@@ -534,7 +534,7 @@ max_proposal_reviews_per_run_per_hour = 5  # 0 is no limit
 Untrusted briefs are a Source's items, Agents' Mission proposals, and any brief without a
 valid provenance (one dropped into the Registry queue by hand, or changed after it was
 accepted); an operator's or a Sleeper's brief is trusted. An invalid value fails the load with an error naming the key. A
-Station prints each setting looser than the default when it starts and when the
+Station prints each setting past the default when it starts and when the
 configuration changes.
 
 ## Sleepers
@@ -627,7 +627,7 @@ path = "~/projects/fortitude-south"
   spend is the sum of each member's day counter: once it reaches `cost_usd_per_day`, no new
   Mission under that Operation is placed that day, and a Run that reports usage is stopped,
   naming the Operation. Neither key is inherited: a child's own `subtree` table caps the
-  child's subtree. Setting a cap tightens; leaving it out (the default) or raising it loosens.
+  child's subtree. Setting a cap holds the child to it; leaving it out (the default) or raising it lets the child have more.
 - **Locked keys** let a parent hold a limit for everything under it:
 
   ```toml
@@ -638,9 +638,9 @@ path = "~/projects/fortitude-south"
   ```
 
   A listed key's value on BODYGUARD is a ceiling for every descendant: a child may set it tighter
-  (a lower clearance, a lower limit), never looser, and a value a child inherits counts as its
-  own. `inherit = false` does not escape a lock: the key a child then leaves unset is the loosest
-  value there is, so it must set it. A looser value refuses the whole roster, before any record
+  (a lower clearance, a lower limit), never past it, and a value a child inherits counts as its
+  own. `inherit = false` does not escape a lock: the key a child then leaves unset is past every
+  ceiling, so it must set it. A value past a lock refuses the whole roster, before any record
   is written, as a cycle does, naming the key and both Operations (`Operation "FORTITUDE":
   max_concurrent is 9 but its ancestor "BODYGUARD" locks it at 4`). A parent with no value for a
   listed key sets no ceiling. Only keys with an order of strictness can be listed: `clearance`,
@@ -648,21 +648,21 @@ path = "~/projects/fortitude-south"
   `open`), `budget.run_tokens`, `budget.mission_tokens`,
   `budget.mission_cost_usd` and `budget.operation_cost_usd_per_day`; any other key in `locked`
   is refused naming it. `locked` itself is not inherited. Removing a lock or raising a locked
-  value on the parent loosens it. A write that loosens (a subtree cap raised or lifted, a key
+  value on the parent raises it. A write that raises a ceiling (a subtree cap raised or lifted, a key
   dropped from `locked`, a locked value raised, an Operation removed while it held a cap or a
   lock) is stored, told in the answer's `weakened` lines, one per change, and audited as
-  `roster.loosened`; moving an Operation to another parent is not a loosening.
+  `roster.loosened`; moving an Operation to another parent is not such a write.
   `GET /v1/user/roster/operation/ID/effective` also carries `locks_below`: for each locked key, the
   ceiling that binds an Operation placed under `ID` (the tightest among `ID` and its ancestors, the
   nearest on a tie) with the Operation that holds it. Outer Office's record form reads it for the
   parent a record names: it lists each ceiling above the form, marks the choices a ceiling rules
-  out (a clearance above it), and refuses a looser value on its field before anything is sent.
+  out (a clearance above it), and refuses a value past a lock on its field before anything is sent.
 - **A parent that is not registered, or a cycle, refuses the roster**; the message names the
   chain (`A -> C -> B -> A`). Removing an Operation that still has subordinates is refused
   the same way; moving one is an edit of `parent`.
 - **Depth** is an option: the `[roster]` table of the global `operations` file takes
   `max_operation_depth`, a number of levels counting a root as the first, default `64`, or
-  `"none"` for no bound. Looser than the default is logged as a weakening.
+  `"none"` for no bound. A value past the default is logged.
 
 Universal Exports serves the resolved record and the Operation that wrote each key (`GET
 /v1/user/roster/operation/{id}/effective`); `ai6ctl operations show G --effective` prints
@@ -775,7 +775,7 @@ Operations and Agents from their own pages too, each in a form drawn from the re
 the same words, defaults and choices the roster reads it with. What a field holds is declared once,
 on its struct.
 The source checks the whole roster before it keeps an edit; an accepted edit is audited as
-`roster.update` or `roster.remove` (and, when it loosens a subtree cap or a lock,
+`roster.update` or `roster.remove` (and, when it raises a subtree cap or a lock,
 `roster.loosened` as well), a refused one answers with the reason and is audited as
 `roster.refused`. A configuration directory is listed read-only: its files are edited by
 hand, and every Station using it takes up the change at its next poll.

@@ -97,7 +97,7 @@ configuration directory (`XDG_CONFIG_HOME/ai6`, `%APPDATA%\ai6`, `~/.config/ai6`
 # ai6.cfg: every key optional here; relative paths are relative to this file.
 [provider]                       # where the configuration provider is
 location = "."                   # a directory, sqlite:PATH or postgres://...; default: this file's directory
-password = { provider = "file", key = "db-password" }   # or provider "env" or "inline" (a weakening)
+password = { provider = "file", key = "db-password" }   # or provider "env" or "inline" (both reported)
 poll = 5                         # seconds; 0 turns reloading off
 
 [registry]

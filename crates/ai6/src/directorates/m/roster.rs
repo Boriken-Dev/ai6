@@ -797,7 +797,7 @@ pub struct Operation {
     /// configured.
     pub subtree: SubtreeCaps,
     /// Keys whose value here is a ceiling for every Operation under it ([`locks::LockableKey::ALL`]); a
-    /// child may set one tighter, never looser. None unless configured.
+    /// child may set one tighter, never past it. None unless configured.
     pub locked: Vec<String>,
     /// What a Run may do once it has read untrusted input; strict unless configured.
     pub exposure: ExposurePolicy,
@@ -891,7 +891,7 @@ pub struct Workspace {
     pub checkpoint_secs: u64,
     /// Whether its safe houses publish work although the base branch was rewritten since the
     /// Mission began, or the work's history no longer descends from the commit it started
-    /// from. `false` (the default) refuses such work; `true` is a weakening.
+    /// from. `false` (the default) refuses such work; `true` publishes it.
     pub allow_rewritten_base: bool,
 }
 
@@ -1065,8 +1065,8 @@ pub struct RosterSettings {
 #[map(deny_unknown_fields)]
 pub struct ModelCheckSettings {
     /// Seconds an answer to a route's model check stands, whether the model was there or not.
-    /// 0 asks at every weighing of the route, and there is no least value; a larger one is a
-    /// weakening, since a model that left is trusted for that long.
+    /// 0 asks at every weighing of the route, and there is no least value; with a larger one a
+    /// model that left is trusted for that long.
     #[schema(title = "Keep a model check's answer for")]
     #[map(default = ModelCheckSettings::default().every)]
     #[builder(rank = "descending")]
@@ -2520,7 +2520,7 @@ pub(crate) struct OperationDefinition {
     #[form(form)]
     subtree: SubtreeDefinition,
     /// Keys whose value here is a ceiling for every Operation under it: a child may set one
-    /// tighter, never looser, and `inherit = false` is no way out. Leave it empty to lock none.
+    /// tighter, never past it, and `inherit = false` is no way out. Leave it empty to lock none.
     #[schema(title = "Locked keys", section = "limits", advanced)]
     #[map(default)]
     locked: Vec<String>,
@@ -2571,7 +2571,7 @@ pub(crate) struct OperationDefinition {
     #[form(form)]
     harness: HarnessPolicy,
     /// What its Missions' web tools may reach: nothing (the default), only the hosts listed in
-    /// Web hosts, or everything the Station reaches and web search, which is a weakening.
+    /// Web hosts, or everything the Station reaches and web search.
     #[schema(title = "Web", section = "safety", advanced)]
     #[map(default)]
     web: NetworkPolicy,
@@ -2584,7 +2584,7 @@ pub(crate) struct OperationDefinition {
     /// private, link-local, metadata), networks, addresses and host names. The default is
     /// loopback, link-local, metadata and private: the Station's own machine, its network and the
     /// cloud metadata services. The check looks at the addresses a name resolves to before the
-    /// fetch, so it does not see a redirect or a changed address; an entry removed is a weakening.
+    /// fetch, so it does not see a redirect or a changed address; an entry removed can be fetched.
     #[schema(title = "Web denied", section = "safety", advanced)]
     #[map(default = default_web_denied())]
     web_denied: Vec<String>,

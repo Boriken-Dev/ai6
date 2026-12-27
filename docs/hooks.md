@@ -15,7 +15,7 @@ on a branch someone else wrote would run their hooks, and the scripts they name,
 Agent's environment. By default AI6 starts every harness with them ignored, and passes only
 its own settings: the green ink gate's `PreToolUse` hook and the Station's MCP servers. An
 Operation can load them while their manifest matches its pin, or always, a reported
-weakening (`harness.project_settings`, see
+report (`harness.project_settings`, see
 [Operations](operations.md#harness-project-settings)). `AgentStart` and `AgentResume` carry
 the decision to the handler (`project_settings`, and `project_mcp` for MCP servers). The Antigravity
 CLI has no way to leave them out, so its handler refuses a checkout that carries them unless they are

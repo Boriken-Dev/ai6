@@ -33,7 +33,7 @@ initialization, thread start/resume, turn submission and event decoding.
   four, renders what the model would be offered (`codex debug prompt-input`) and refuses to
   start unless that is exactly the thread's MCP tools (with scripts, code mode's `exec` and
   `wait`, and only the expected tools nested in `exec`); `AI6_CODEX_TOOL_CHECK=warn` starts it
-  anyway and reports a weakening.
+  anyway and reports what was found.
 
 ## Installation
 

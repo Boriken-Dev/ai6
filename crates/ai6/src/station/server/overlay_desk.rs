@@ -112,7 +112,7 @@ pub(super) fn forget(state: &DaemonState, mission: &str, theater: &str, here: bo
     }
 }
 
-/// Reports what was delivered, each weakening on the timeline and in the log, naming the overlay
+/// Reports what was delivered, each reported setting on the timeline and in the log, naming the overlay
 /// and the variable or path, never a value.
 pub(super) fn report(
     state: &DaemonState,

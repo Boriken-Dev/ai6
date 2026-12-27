@@ -76,7 +76,7 @@ pub struct PtyConfig {
     /// tree is adopted (Windows) or killed (Unix). Default 8 on Windows and 32 elsewhere.
     #[map(default = DEFAULT_TREE_SCANS)]
     pub tree_scans: u64,
-    /// Lets a Station that runs as root start programs as root: the operator's weakening, which the
+    /// Lets a Station that runs as root start programs as root: the operator's choice, which the
     /// startup log names. A terminal cannot drop privileges for a program (the pseudo-terminal
     /// library offers no hook between fork and exec), so a Station that runs as root either allows
     /// it here or starts harnesses on the `pipe` terminal with `run_as`. Default false.

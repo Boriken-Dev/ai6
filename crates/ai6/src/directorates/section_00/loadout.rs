@@ -3,7 +3,7 @@
 //!
 //! A part a handler cannot apply is never dropped silently: [`RunLoadout::check`] refuses the
 //! Run naming the part and the handler's reason, unless the loadout accepts that part as
-//! unenforced (`[loadout.<agent>] accept`), which is then reported as a weakening.
+//! unenforced (`[loadout.<agent>] accept`), which is then reported.
 
 use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
@@ -293,7 +293,7 @@ impl RunLoadout {
     /// `remote_hands` is set when the harness works through a Theater's tools from the Station,
     /// where a server or a sandbox of the harness would be the Station's, not the Theater's.
     ///
-    /// Answers the weakenings to report, one line each: a part the handler cannot apply that the
+    /// Answers what to report, one line each: a part the handler cannot apply that the
     /// loadout accepts as unenforced.
     ///
     /// # Errors

@@ -63,7 +63,7 @@ holds the value in memory only, wiped as it is handed over; it never writes it b
 in the Registry is sealed to Stations and the gateway is none, so name another provider. Which fields
 are credentials is the provider's own schema (a field it marks `x-sensitive`) and the `unex` record's
 `secret_fields`; no name is assumed, so a field neither names is read as written. A literal in such a
-field still works and is reported as a weakening that names the reference as the fix.
+field still works and is reported, with the reference named as the fix.
 
 Wherever the `unex` record is shown (`GET /v1/user/roster/unex`, so `ai6ctl` and Outer Office) a credential
 literal in `secret_fields` reads `<redacted>` and a reference is shown as it is. A record read and written
@@ -120,7 +120,7 @@ Each credential goes to the provider that claims it, not to all of them:
 A principal keeps its provider's namespace: `person:` and `group:` rules bind what the people's
 directory says, `account:` what the key provider's accounts say, so a rule names each explicitly.
 The `directory` and the authorizer stay one each. Several providers are ordinary configuration,
-not a loosening: each answers only for its own credentials and grants nothing, since the access
+no wider a grant: each answers only for its own credentials and grants nothing, since the access
 policy decides what a principal may do. Adding one is stored without a confirmation. Take the
 key provider away and keys stop working at the next start, while people go on signing in.
 
@@ -162,7 +162,7 @@ token for that person shares the Registry's per-person request ceiling. See
 [An assistant outside AI6](assistant.md#an-assistant-outside-ai6).
 
 A key lasts `key_ttl` seconds unless its maker says otherwise (`--expires`): the default is 90
-days, `never` (or `key_ttl = 0`, reported as a weakening) lasts until revoked. The listing shows
+days, `never` (or `key_ttl = 0`, which is reported) lasts until revoked. The listing shows
 when each key was last used, to the precision of the access cache's lifetime. Revoking removes the
 key at once: the next request with it is refused. An administrator holding `account.manage` at
 `config:accounts` lists everyone's keys (`ai6ctl keys list --all`) and revokes any; another person
@@ -232,7 +232,7 @@ a Run does not grant stopping it. `approval.decide` signs or refuses an Agent's 
 for [green ink](missions.md#green-ink) and `approval.class` manages class authorisations;
 neither comes with `mission.create` or `mission.control`. `mission.review` decides over a
 Mission's [review](review.md) panel, with a reason, and lets a brief name a review policy, which
-may weaken one. `charge.converse` attaches a person to a [charge's live Run](charges.md#attaching-to-a-charges-run), at `operation:<id>`, `station:<id>` or `config:charge` (M's), to read it, type into it and answer it; it is in no seeded role. `mission.verify` gives a [verdict](missions.md#checking-an-outcome) on a Mission's
+may ask for less of one. `charge.converse` attaches a person to a [charge's live Run](charges.md#attaching-to-a-charges-run), at `operation:<id>`, `station:<id>` or `config:charge` (M's), to read it, type into it and answer it; it is in no seeded role. `mission.verify` gives a [verdict](missions.md#checking-an-outcome) on a Mission's
 outcome, which counts on its Agent's scorecard and settles a held Mission; it does not come with
 `mission.control`. `mission.delete` and `run.delete` delete a settled Mission or Run with everything kept by it ([Deleting Missions and Runs](missions.md#deleting-missions-and-runs)); each is audited, comes with `mission.control` in no role, and is seeded only on `controller` (and held by the chief). `secret.provide` and `secret.reveal` at `operation:<id>` let a person answer an Agent's request for a secret there, and take a value an Agent shows (see [Prompt keys and device keys](agents.md#secret-providers)); the gateway certifies a person's device only for one who holds either on some Operation. They are seeded only on `controller` (and held by the chief), and the default cap withholds them from an Operation's own roles. The purpose `secret-frontends` that lets the gateway certify those devices is new: a Station or gateway built before it reads a requester certificate that carries it as unknown and refuses it, and with it every secret request the gateway signs, so upgrade them all before adding the purpose to the certificate of an existing requester key.  `cable.send` and `cable.read` on
 `operation:<id>` are what [Moneypenny](assistant.md#cables) may do with Cables there for
@@ -400,7 +400,7 @@ audited (`access.sign_in.update`, `.remove`, `.refused`).
 
 **A policy that offers no sign-in is accepted.** An empty rule list offers nothing to anyone: the
 gateway starts, says so plainly (`no sign-in is offered; API keys still work`), and everyone who is
-not already signed in is refused. That is stricter, not weaker, so it is not reported as a weakening.
+not already signed in is refused. That refuses more, not less, so it is not reported.
 The way back is a key: `ai6ctl access sign-in` with a key whose person holds `access.manage` at
 `config:access` reads and changes the policy, since keys are outside it (`--revision` sends the one
 `show` printed, so a change since is refused). With no key provider configured nothing is left but
@@ -472,7 +472,7 @@ takes except where it keeps its records: `issuer`, `algorithm`, `digits`, `perio
 under a key derived from `[unex] factor_key` in `ai6.cfg` (a secret reference, as `proxy_secret`
 is), with a fresh nonce per write and the account and kind of factor as associated data. Every
 gateway sharing the Registry names the same key. A key shorter than `[unex] factor_key_min_bytes`
-(default 32, a lower floor is reported at start as a weakening) is not used, so with that or no
+(default 32, a lower floor is reported at start) is not used, so with that or no
 `factor_key` nobody can set up a factor (`409`, naming the key) and nothing can be checked. A
 record that the key does not open (sealed under another key, or damaged) is logged and stands as a
 disabled account: it fails its own person's sign-in, never skips the step and is never written
@@ -667,7 +667,7 @@ and `session_max` are choices to weigh. A token copied out of memory stays usabl
 limit passes, renewing does not ask for the password again, and a directory that does not report a
 disabled account leaves a sign-in working while it is used; a person removed from the directory
 cannot renew. Lower `session_idle`, set `session_max`, or set it to `0` to turn renewal off; an
-idle limit longer than the default, or `"none"`, is reported as a weakening at start.
+idle limit longer than the default, or `"none"`, is reported at start.
 
 A sign-in from a browser also gets a cookie, so a reload does not ask for the password:
 `__Secure-ai6_session`, `HttpOnly; Secure; SameSite=Strict; Path=/v1/auth`, ending `session_idle` after the
@@ -1065,7 +1065,7 @@ the tree needs the action held at every Operation it reaches. Removing an action
 only `access.manage`. The global `delegable` cap lists the Operation actions an Operation's own
 roles may hold; by default every one but `access.manage`, `approval.class`, `compartment.cover`,
 `mission.delete`, `run.delete`, `secret.provide` and `secret.reveal`, so a delegate cannot appoint deputies, give standing green ink, open the
-Operation to a compartment, delete its Missions or answer an Agent's requests for secrets. A cap that adds any of those is shown as a weakening. A compartment
+Operation to a compartment, delete its Missions or answer an Agent's requests for secrets. A cap that adds any of those is shown. A compartment
 grant does not count towards what an editor may hand out. What a changed tree or cap leaves without effect
 is skipped and listed as orphaned; the rest of the record stays in force.
 

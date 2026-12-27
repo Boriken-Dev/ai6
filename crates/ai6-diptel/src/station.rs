@@ -190,6 +190,15 @@ pub struct RuleView {
     pub rank: Option<String>,
 }
 
+/// A rule's value that is a name of the code, in words.
+fn words(value: &str) -> &str {
+    match value {
+        "none_or_verified" => "a verified database connection, or none",
+        "compartments" => "Compartments to decide what crosses an Operation",
+        other => other,
+    }
+}
+
 /// `a`, `a or b`, `a, b or c`.
 fn either(values: &[String]) -> String {
     match values {
@@ -232,7 +241,7 @@ impl RuleView {
         };
         match self.expect.as_str() {
             "equal" if value.is_empty() => "an empty value".to_owned(),
-            "equal" => value.to_owned(),
+            "equal" => words(value).to_owned(),
             "within" => match value.split_once("..").unwrap_or((value, "")) {
                 ("", "") => "any value".to_owned(),
                 (low, "") => at_least(low),
@@ -311,6 +320,11 @@ pub struct SettingFinding {
     pub key: String,
     /// Display string of the judged value, masking secrets as `Type(***)`.
     pub value: String,
+    /// The value as a person writes it (`true`, `[a, b]`, `1024 bytes`, `***`), which the
+    /// sentences show. Empty from a Station that does not send it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[map(default, skip_serializing_if = String::is_empty)]
+    pub written: String,
     /// Rule that was unmet.
     pub rule: RuleView,
     /// Optional rule note.
@@ -334,9 +348,19 @@ impl SettingFinding {
             "{} {} is {}. {}{note}",
             self.section,
             self.key,
-            self.value,
+            self.written_value(),
             self.rule.sentence(&self.policy, &self.layer)
         )
+    }
+
+    /// [`written`](Self::written), or [`value`](Self::value) when a Station sent none.
+    #[must_use]
+    pub fn written_value(&self) -> &str {
+        if self.written.is_empty() {
+            &self.value
+        } else {
+            &self.written
+        }
     }
 
     /// The finding as sentences, built from the data and never parsed back.
@@ -810,7 +834,7 @@ mod tests {
             assert_eq!(rule.sentence(policy, layer), sentence, "{line}");
             seen += 1;
         }
-        assert_eq!(seen, 35);
+        assert_eq!(seen, 37);
     }
 
     #[test]

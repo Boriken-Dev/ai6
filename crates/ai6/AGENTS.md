@@ -430,7 +430,7 @@ before the harness reports its Run ID: `compartments`, `missions_in`, `mission_b
 `product:<operation>` first; a proposal into another Operation is `brief:compartment` there. Cable
 scope `compartment` (`CableTarget`, `CableSendRequest::operation` narrows it) needs `cable.send`
 through it and no receive grant; `CableConfig::cross_operation()` is `Compartments` by default, so any
-Cable crossing an Operation also needs `cable.send` there, or `StationGrants`, a logged weakening.
+Cable crossing an Operation also needs `cable.send` there, or `StationGrants`, which is logged.
 `CableRelay::set_compartments(Arc<dyn CableCompartments>)` gives the relay its answers;
 `durable_audit` takes the log of crossings and of Cables sent for a person, and refuses
 without one. A `compartment` Cable grant in the `cables` record names only `release`.
@@ -507,7 +507,7 @@ person, `prompt_bytes` 16 KiB, `frame_slack` 4 KiB, `socket_bytes` 1 MiB, `hello
 `OverlayLimits` (`[overlays]`: `manifest_bytes` 1 MiB, `manifest_depth` 64, `files` 4096,
 `bytes` 64 MiB, `file_bytes` 16 MiB, `unpinned` false, `context_bytes` 24 KiB, `fetch_timeout` 300 s,
 `deps_timeout` 600 s, `output_bytes` 1 MiB, `dotagents_pyz` and `dotagents_pin` none) has `tree() ->
-TreeLimits`, `manifest() -> ReadLimits` (a looser limit, and `unpinned = true`, are judged by the `plugin_scan` and `station` policy sections).
+TreeLimits`, `manifest() -> ReadLimits` (a raised limit, and `unpinned = true`, are judged by the `plugin_scan` and `station` policy sections).
 
 A Station hands `&StationLimits` (or one table) to whatever does the work; there is no
 global. Free functions that bounded with a constant take the table or the value:
@@ -916,7 +916,7 @@ pub struct RosterSettings {
     pub max_compartment_rules: Limit, // read-in and cover pairs per compartment; default 10 000
     pub reports: ReportSettings,      // [roster.reports]: the Report lists (Reports, below)
     pub usage: UsageSettings,         // [roster.usage]: `keep` (60 s), how long a reading of an account's usage stands; 0 reads at every ask
-    pub model_check: ModelCheckSettings, // [roster.model_check]: `every` (60 s), how long an answer to a route's model check stands; 0 asks at every weighing, a longer one is a weakening
+    pub model_check: ModelCheckSettings, // [roster.model_check]: `every` (60 s), how long an answer to a route's model check stands; 0 asks at every weighing, a longer one is reported
 }
 impl RosterSettings {   // Default: the defaults above
     pub fn new() -> Self;
@@ -1026,10 +1026,10 @@ impl AssistantSettings {
     pub fn shared_for(&self, groups: &[String]) -> impl Iterator<Item = (&str, &SharedRepo)>;
     pub fn shared_named(&self, name: &str, groups: &[String]) -> Option<&SharedRepo>;
     /// allow_elevated, each write = true, network = "open", unsandboxed_scripts = true,
-    /// skills_allow_tools, then each looser bound of
+    /// skills_allow_tools, then each raised bound of
     /// limits, desk and gateway
-    /// What replacing `current` loosens or redirects: weakenings `current` lacks, interpreters,
-    /// hosts or a looser network, a changed personal/shared/org repository, a skill added or
+    /// What replacing `current` adds or redirects: reported settings `current` lacks, interpreters,
+    /// hosts or a network that reaches more, a changed personal/shared/org repository, a skill added or
     /// with another path or pin, a group or person table removed or a key it set changed
     pub fn changes_from(&self, current: &AssistantSettings) -> Vec<String>;
     pub fn builder() -> AssistantSettingsBuilder;   // over new()
@@ -1039,13 +1039,13 @@ impl AssistantSettingsBuilder {   // build() -> AssistantSettings
     pub fn shared(self, group: impl Into<String>, repo: SharedRepo) -> Self;
     pub fn org(self, repo: SharedRepo) -> Self;       // checked out as "org"
     pub fn conversations_private(self, private: bool) -> Self; // default true
-    pub fn allow_elevated(self, allow: bool) -> Self; // a weakening
+    pub fn allow_elevated(self, allow: bool) -> Self; // true is reported
     pub fn interpreters(self, interpreters: Vec<String>) -> Self;  // empty: no scripts
-    pub fn network(self, policy: NetworkPolicy, allowed_hosts: Vec<String>) -> Self; // Open, and Limited with hosts: a weakening
-    pub fn unsandboxed_scripts(self, allow: bool) -> Self;         // a weakening
+    pub fn network(self, policy: NetworkPolicy, allowed_hosts: Vec<String>) -> Self; // Open, and Limited with hosts, are reported
+    pub fn unsandboxed_scripts(self, allow: bool) -> Self;         // true is reported
     pub fn denied_networks(self, denied: Vec<String>) -> Self;     // DenyEntry strings
     pub fn skill(self, entry: impl Into<String>) -> Self;  // "overlay/skill"
-    pub fn skills_allow_tools(self, allow: bool) -> Self;  // a weakening
+    pub fn skills_allow_tools(self, allow: bool) -> Self;  // true is reported
     pub fn group(self, group: impl Into<String>, narrowing: AssistantNarrowing) -> Self;
     pub fn person(self, person: impl Into<String>, narrowing: AssistantNarrowing) -> Self;
     pub fn views(self, views: AssistantViewLimits) -> Self;
@@ -1066,7 +1066,7 @@ impl AssistantNarrowing {
 }
 impl AssistantNarrowingBuilder {   // build() -> AssistantNarrowing
     pub fn interpreters(self, interpreters: Vec<String>) -> Self; // a subset of the deployment's
-    pub fn network(self, network: NetworkPolicy) -> Self;        // no looser than the deployment's
+    pub fn network(self, network: NetworkPolicy) -> Self;        // reaches no more than the deployment's
     pub fn allowed_hosts(self, hosts: Vec<String>) -> Self;     // under limited, a subset
     pub fn denied_networks(self, denied: Vec<String>) -> Self;  // added to the deployment's
     pub fn unsandboxed_scripts(self, allow: bool) -> Self;       // true only if the deployment allows
@@ -1155,8 +1155,8 @@ and Cables. A child cannot return a parent's key to unset except that way. Count
 (`max_concurrent`, budgets, vetting rates) stay per Operation; `[operation.X.subtree]` (`max_concurrent`,
 `cost_usd_per_day`) caps X and everything under it, off unless set. `[operation.X] locked` (`ai6::directorates::m::locks::LockableKey::ALL`: `clearance`,
 `max_concurrent`, `private`, `web`, `budget.{run_tokens,mission_tokens,mission_cost_usd,operation_cost_usd_per_day}`) makes X's value a ceiling for every
-descendant: a looser resolved value, `inherit = false` included, refuses the roster naming the key and both Operations; not inherited. A record built in code takes
-nothing from its parent. Weakening reports read the resolved records.
+descendant: a resolved value past a lock, `inherit = false` included, refuses the roster naming the key and both Operations; not inherited. A record built in code takes
+nothing from its parent. Settings reports read the resolved records.
 
 An Agent is a codename; its `handler`, `model` and `effort` are the codename's current
 occupant. An `AgentRole` (`[role.<id>]`) is a job description only: a `purpose` and a
@@ -1229,15 +1229,16 @@ the blocking pool (`AgentStart::project_settings`, `project_mcp`), records the m
 digest on the Operation's timeline (kind `harness`, `project-settings-pinned` or
 `project-settings-ignored` with `reason`), and treats a harness on another host as `ignore`.
 `decision.mcp` under `pinned` is whether the manifest holds `.mcp.json`, `.agents/mcp_config.json` or `.agent/mcp_config.json`. `ai6 harness pin DIR`
-prints the manifest and its pin. Weakenings are printed at start.
+prints the manifest and its pin. Reported settings are printed at start.
 
 ## Policies (`ai6::directorates::m::policies`, no feature; `ai6::station::config_check`, feature `daemon`)
 
 AI6 does not judge a setting. A person's policy does: named data holding, per section and key, what a value may be
 (`equal`, `within`, `one_of`, `at_least`, `at_most`, `subset_of`, `items_equal`, `required`, `absent`, `arms`, or `any` to
 drop a rule) and whether a value outside it is only reported or refused (`on_unmet`, `report` by default), with the person's
-own note. A finding is data: `SettingFinding { policy, layer, section, key, value, rule, note, reason, response }`, with
-`line()` and `refusal_line()` for a sentence built from it, never parsed back.
+own note. A finding is data: `SettingFinding { policy, layer, section, key, value, written, rule, note, reason, response }`, with
+`line()` and `refusal_line()` for a sentence built from it, never parsed back. `value` keeps the type (`bool(true)`);
+`written`, which the sentences show, is the value as a person writes it (`true`, `[a, b]`, `1024 bytes`, `***`).
 
 ```rust
 pub const DEFAULT_POLICY: &str = "default"; pub const SYSTEM_FILE_NAME: &str = "policies.cfg";
@@ -1367,7 +1368,7 @@ pub struct AccessSettings { chief: Vec<String> }   // [unex.access] chief: alway
 pub struct PagesSettings { dir: Option<PathBuf>, origin: Option<String>, listen: Option<SocketAddr> }
 pub struct UnexTlsSettings { certificate: Option<PathBuf>, key: Option<PathBuf> }   // [unex.tls]: PEM files; both or neither
 pub struct LiaisonSettings { listen: Option<SocketAddr>, identity: Option<SecretRef>, poll: Option<f64>,
-    max_links: Option<u64>, plain_beyond_loopback: Option<bool>, peer: BTreeMap<String, LiaisonPeerSettings> }  // [unex.liaison]; defaults off, 1 s, 64, false; plain_beyond_loopback is a weakening
+    max_links: Option<u64>, plain_beyond_loopback: Option<bool>, peer: BTreeMap<String, LiaisonPeerSettings> }  // [unex.liaison]; defaults off, 1 s, 64, false; plain_beyond_loopback is reported
 pub struct LiaisonPeerSettings { id: Option<String>, principal: Option<String>, addressees: Vec<String>,
     a2a: Option<bool>, url: Option<String> }   // [unex.liaison.peer.<name>]; universal_exports::liaison::LiaisonConfig::from_settings checks them
 pub mod local_token {   // ai6::bootstrap::local_token: the Station token a loopback gateway makes for itself
@@ -1540,7 +1541,7 @@ pub struct ConfigLimits { pub loadout_bytes: Limit, pub loadout_value_chars: Lim
 // The `cache` record (ConfigRecord::Cache: a singleton, the whole `cache` file, a Station's own record over the
 // global one, applies live, `config:cache`; table `ai6_config_cache`): the prompt cache lifetime a Run of each
 // kind asks for, `directorates::m::cache`. `Settings::cache`; a running Station reads it at each launch.
-// None of its keys is a trust weakening (not in TRUST_ROOT); a lifetime above its kind's default is logged.
+// None of its keys needs a trust confirmation (not in TRUST_ROOT); a lifetime above its kind's default is logged.
 #[non_exhaustive] pub enum CacheKind { Mission, Sleeper, Review, Charge, Assistant }   // .name() "mission" ...
 #[non_exhaustive] #[derive(Clone, Debug, Default, PartialEq, ToValue, FromValue, Schema, Form)]
 pub struct CacheRecord { pub mission: Option<CacheLifetime>, pub sleeper: Option<CacheLifetime>,
@@ -1852,7 +1853,7 @@ impl EphemeralAccess {
 pub struct SshAccess {
     pub host: String, pub user: Option<String>, pub port: Option<u16>, pub identity: Option<String>,
     pub host_key: Option<String>,            // "sha256:HEX" of the host's public key
-    pub trust_on_first_use: bool,            // weaker than a pin; reported
+    pub trust_on_first_use: bool,            // holds less than a pin; reported
     pub connect_timeout_secs: Option<u64>,
     pub exit_grace_ms: Option<u64>,          // 1000: output awaited after a command exited
     pub keepalive_secs: Option<u64>,         // 30; 0 sends none
@@ -1909,7 +1910,7 @@ pub struct Theater {
     pub requires: Option<Requirements>,      // what Runs need there; unchecked when absent
     pub provision: Option<ProvisionSpec>,    // how `ai6 theater provision` installs it; never published
     pub cables: CableReach,                  // Optional: a wrapped harness with no `forward` starts
-                                             // without Cables, a weakening; omitted when Required
+                                             // without Cables, which is reported; omitted when Required
     pub runner_build: RunnerBuildMatch,      // Any: no report of a runner of another build than the
                                              // Station's own on the same wire; omitted when Same
 }
@@ -1971,7 +1972,7 @@ Theater's `access` names; no host is contacted), publishes each Theater's `Capab
 `TheaterSummary::capabilities`, and probes a remote Theater in the background until it answers
 (`unavailable` carries the reason until then). On its own host the Station sets `terminal`
 from its Terminal provider; a `local` Theater without a loaded `local` transport library
-still hosts a harness (field mode) but offers no `run`. Weakened settings are logged at start.
+still hosts a harness (field mode) but offers no `run`. Reported settings are logged at start.
 Every five minutes it also runs `q::provision::probe` on each Theater whose transport can
 `run` (not on a Windows host that declares no `requires`) and publishes the report: unmet
 requirements, programs found, free space, and each ambient credential as a `weakened` line.
@@ -2483,7 +2484,7 @@ pub struct TimeLimit;   // Seconds or no bound, same null / "none" rule
 impl TimeLimit { pub const UNBOUNDED: Self; pub const fn at(d: Duration) -> Self; pub const fn secs(s: u64) -> Self;
     pub const fn get(self) -> Option<Duration>; pub fn allows(self, d: Duration) -> bool;
     pub fn allows_secs(self, s: f64) -> bool; pub fn as_secs_f64(self) -> f64; }   // INFINITY when unbounded
-/// One line per setting in `current` looser than in `default` (both serialized): larger, or
+/// One line per setting in `current` past its value in `default` (both serialized): larger, or
 /// null; a key in `smaller_is_looser` (by name or path) the other way round.
 pub fn looser(prefix: &str, current: &Value, default: &Value, smaller_is_looser: &[&str]) -> Vec<String>;
 ```
@@ -4335,7 +4336,7 @@ preset's list per clearance named), `protected` (ref globs, replacing the defaul
 `GreenInkPolicy::approval_ttl`), `deny` and `park` (lists of `KIND PATTERN`, a glob on the target,
 a pushed or released ref matched by its full name; `GreenInkPolicy::rule` answers `StepRule::Deny`
 or `StepRule::Park`). An invalid value fails the roster load naming the key; a Station logs
-each weakening at start.
+each reported setting at start.
 
 Records, under the Registry lock: `approvals/pending/OP/ID.json`,
 `approvals/decided/OP/ID.json`, `approvals/missions/OP/MISSION.json` (a Mission's request
@@ -4489,7 +4490,7 @@ daemon, Credentials).
 ```rust
 pub const GATE_PROGRAM_ENV: &str;   // "AI6_GREEN_INK_GATE": the gate program, from the Agent's roster
                                     // env only (a Station drops it from start/resume requests and
-                                    // logs a roster value as a weakening); unset, the ai6 executable
+                                    // logs a roster value that is reported); unset, the ai6 executable
                                     // hosting the handler (Station or field runner)
 pub const CABLE_URL_ENV: &str;      // "AI6_CABLE_MCP_URL"
 pub const CABLE_TOKEN_ENV: &str;    // "AI6_CABLE_MCP_TOKEN"
@@ -4910,7 +4911,7 @@ with `comment`, also a permitted reply AI6 did not write on a settled Source lin
 reply round, which then marks the reply delivered. The snapshot is refreshed while the Mission is
 in flight, on each poll of the settled item, and for the newest `[sources] reopen_watch` settled
 items per instance every `reopen_watch_every`. Reopens are audited `mission.reopened` and on the
-timeline as `source`/`reopened`; `comment` is a start-up weakening. A Station whose book holds the
+timeline as `source`/`reopened`; `comment` is reported at start. A Station whose book holds the
 ended Mission and claims another brief for it (`Mission::brief_digest` differs) queues
 it with `MissionStore::reopen` (new prompt and name, the Run hold let go).
 
@@ -5640,8 +5641,8 @@ A `PeerId` is the SHA-256 of the certificate, printed `sha256:<hex>` and read in
 `Policy`, `TrustStore`, `WaitingEntry` and the rest are re-exported from those crates; their
 API headers describe them. `open_identity` stores the certificate and private key in
 `identity.pem` (Unix mode `0600`). AI6 passes `Policy::modern()`: TLS 1.3, SHA-2 pins;
-coqui-peer-tls's default `intermediate()` and `legacy()` loosen it, and `Built::weakened` lists
-what is looser than that default.
+coqui-peer-tls's default `intermediate()` and `legacy()` widen it, and `Built::weakened` lists
+what goes past that default.
 `client_config` pins the server's fingerprint; `server_config` requires a client certificate
 and proof of its key, then applies `trust`. A peer not in the store is refused and, once it
 has proved its key, recorded under `peers/waiting` with the address it came from; waiting is
@@ -5842,7 +5843,7 @@ pub struct RegistrySecrets;   // ::new(Arc<Vault>): SecretProvider `registry`, r
 pub struct SigningKey; pub struct PublicKey;   // Ed25519: SigningKey::generate() ::from_text(pkcs8 base64) .to_text() .public_key(); PublicKey::parse("ed25519:HEX") .to_text()
 pub enum Purpose { ScopeKeyRecords, SecretRequests, StationSealing, SecretAnswers, Headquarters, SecretPrompts, SecretFrontends, HostGrants } // kebab-case
 pub struct Certificate { pub subject, pub key, pub purposes, pub serial, pub not_before, pub not_after, pub issuer, pub signature }   // ::issue(root, subject, key, purposes, serial, (from, until)) .to_json() ::from_json(text); a lower serial than one a Station accepted retires the key
-pub struct Trust;   // ::strict(roots) ::unsigned() (the reported weakening) .weakening(); Default is strict with no root; ::builder(roots) -> TrustBuilder (strict; setters below; build())
+pub struct Trust;   // ::strict(roots) ::unsigned() (the reported choice) .weakening(); Default is strict with no root; ::builder(roots) -> TrustBuilder (strict; setters below; build())
 pub struct TrustFile { pub roots, pub unsigned, pub signer_file }   // sealing.trust (TRUST_FILE) beside sealing.key, a guatiao value whose file bytes are `to_bytes_of` of it (the marks, revocations, succession and addresses files are too: `ai6::station::state_encoding`, converted by `ai6::station::state_rewrite` and `ai6 identity rewrite`): ::open(path) .save(path) .trust(); a Registry writer cannot reach it
 pub struct Revocation { pub subject, pub serial, pub revoked_at, pub issuer, pub signature }   // ::issue(root, subject, serial, at) .to_json() ::from_json(text); a pinned root's statement that one serial no longer holds
 pub fn publish_revocation(registry, &Revocation, writer, now) -> Result<(), VaultError>;   // `secret-revoked/SUBJECT/SERIAL`
@@ -5873,7 +5874,7 @@ impl Signer { pub fn certify_device(&self, person, device: &PromptPublicKey, ser
 pub fn verify_device(&Trust, &Marks, &DeviceChain, now) -> Result<DeviceIdentity { person, serial, key, id, not_after }, String>;   // one serial floor per person and device
 pub fn device_proof_message(nonce, person, gateway: &str, device: &PromptPublicKey) -> Vec<u8>;   // what a device signs to ask for a certificate: tag ai6-device-proof-v1, then the nonce, the person, the issuing gateway's `ed25519:` key text and the device's SPKI, each with a 4-byte big-endian length
 pub fn device_subject(person) -> String;   // "person:<id>"; device_key_subject(identity) -> "device:sha256:HEX": revokes a device key for every serial (serial 0)
-impl Trust { pub fn device_lifetime_max(&self) -> f64; }   // DEFAULT_DEVICE_LIFETIME_MAX (28800 s) and the clock skew on top; TrustFile::device_lifetime_max, TrustBuilder::device_lifetime_max; larger is a weakening, non-positive is refused. verify_device also needs the device certificate within the gateway certificate it names (issuer_serial)
+impl Trust { pub fn device_lifetime_max(&self) -> f64; }   // DEFAULT_DEVICE_LIFETIME_MAX (28800 s) and the clock skew on top; TrustFile::device_lifetime_max, TrustBuilder::device_lifetime_max; larger is reported, non-positive is refused. verify_device also needs the device certificate within the gateway certificate it names (issuer_serial)
 // StationIdentity::new(..).prompt(Arc<PromptKey>) and .prompt_key(); the Station's open_vault makes sealing.prompt at start. VaultError::Signing: the system's random generator failed.
 pub const STATION_PROOF_MAX_BYTES: usize;   // 16 KiB
 impl VaultBuilder { pub fn trust(self, Trust) -> Self; pub fn signer(self, Signer) -> Self; pub fn clock(self, impl Fn() -> f64) -> Self; pub fn build(self) -> Vault; }   // Vault::builder(registry, station, key); also marks, identity, weakenings
@@ -6223,7 +6224,7 @@ Result<LoadoutSupport, ProviderError>` is an appended slot (the floor hash is 35
 test): per part (`mcp`, `mcp_deny`, `sandbox_write`, `sandbox_no_network`, `sandbox_hosts`) `None`, or why
 not; the default declares none applied. `RunLoadout::check(&LoadoutSupport, remote_hands) ->
 Result<Vec<String>, String>` refuses a part not applied unless the loadout accepts it, and answers the
-weakenings to report; a handler calls it at its own start, and the Station before it.
+reports to make; a handler calls it at its own start, and the Station before it.
 `LoadoutMcp::optional` (default false) is the catalog's `optional` of the server. `RunLoadout::verify_attached(&[ServerReport])
 -> Result<Vec<String>, String>` checks a harness's own report of its servers
 (`ServerReport { name, attached, said }`) against the granted ones at the Run's start: a granted server that is
@@ -6566,7 +6567,7 @@ pub fn clearance_runs_commands(clearance: &str) -> bool; // field and 00 true; d
 // instructions and ignores it.
 pub struct AssistantMode { pub mcp_servers: Vec<McpServerRef>,
                            pub interpreters: Vec<String> /* serde default */,
-                           pub unsandboxed: bool /* serde default; scripts without the sandbox, a weakening */,
+                           pub unsandboxed: bool /* serde default; scripts without the sandbox, which is reported */,
                            pub skills: Vec<String> /* serde default */,
                            pub skills_dir: Option<String> /* serde default; absolute; required with skills */,
                            pub skill_commands: bool /* serde default; false: injected commands off */,
@@ -7554,7 +7555,7 @@ Credentials: a Station with a loadout catalog (the `loadouts` file in the config
 directory, or `StationConfig::loadouts`) leases the Agent's loadout secrets at every
 Run start and resume, last before the launch (one-hour lease, each secret from the provider
 its definition names: `file` relative to the secrets directory by default; at start and on each
-loadout reload the Station logs each env or inline secret as a weakening and each provider or
+loadout reload the Station logs each env or inline secret as reported and each provider or
 secret it refuses) and puts each value in the start or
 resume request's `environment` under its `env`, after removing the loadout's variables an
 earlier Run held. A resume that re-attaches to a runner's live harness issues nothing.
@@ -7564,7 +7565,7 @@ approval (`ApprovalStore::mission_approvals`) of one of its `kinds` whose target
 its `targets`, once per approval ever (`ApprovalStore::spend_approval`, so another Station or a
 restart does not lease it again; a Station that loses the race revokes its lease), with the
 approval's remaining time, at most an hour, as the TTL; otherwise its variable is absent. At
-start the Station logs as weakenings a green ink secret without `targets` and one served by
+start the Station logs and reports a green ink secret without `targets` and one served by
 a built-in provider (`file`, `env`, `inline`), whose values a revocation cannot take back. A start or
 resume request's `environment` cannot set `AI6_GREEN_INK_GATE`. Each scheduler pass revokes, at the backend, every lease past its TTL
 and each green ink lease whose approval has expired or been revoked (a
@@ -7640,7 +7641,7 @@ The Cable endpoint reaches a harness on another host through a reverse forward o
 Theater's loopback, re-opened on the same port when a read had to wait for the link. Placement
 (`execution_mode`) rules the wrapper out on a transport without `forward` unless the Theater
 says `cables = "optional"` (`CableReach`), and such a Run then starts with no Cable
-endpoint, logged as a weakening.
+endpoint, which is logged.
 This private listener is for
 daemon health, provider discovery and Universal Exports-to-daemon operations; user-facing
 Station and Mission operations belong to Universal Exports's authenticated API.
@@ -7782,7 +7783,7 @@ pub enum GatewayLink { Auto /* default */, On, Off }        // ai6::station::lim
 // PublisherLimits gains: gateway_link: GatewayLink, link_proof_wait: Seconds (10), link_heartbeat: Seconds (15), link_heartbeat_misses: u32 (3)
 // UnexGatewayLimits gains: station_links: Limit (64), station_unproven_links: Limit (8), station_proof_wait: Seconds (10), station_recheck: Seconds (1), station_link_staleness: Seconds (3; at least station_recheck), station_link_heartbeat: Seconds (15), station_link_heartbeat_misses: u32 (3)
 // UnexRelayLimits::check_written() -> Result<(), String>: frames_rows within FRAMES_ROWS_LEAST (16) and FRAMES_ROWS_MOST (65536); a write of the `unex` record is held to it unless the number is the one stored, a read is not
-// UnexLimits gains `relay: UnexRelayLimits` (`[unex.relay]`; only a longer mail_ttl is a weakening, validate() refuses 0 for mail_page, mail_per_addressee, frames_rows, frames_bytes and for each duration, and presence_ttl below presence_every):
+// UnexLimits gains `relay: UnexRelayLimits` (`[unex.relay]`; only a longer mail_ttl is reported, validate() refuses 0 for mail_page, mail_per_addressee, frames_rows, frames_bytes and for each duration, and presence_ttl below presence_every):
 //   poll 0.25 s, resync 60 s, presence_every 5 s, presence_ttl 15 s, mail_ttl 60 s, mail_page 256, mail_per_addressee 256, frames_flush 0.1 s, frames_rows 2000, frames_bytes 4 MiB, watch_ttl 15 s, hold_ttl 30 s, gap_wait 1 s (a frame past a gap waits this long for the one before it), catch_up 5 s (a new viewer waits this long for frames other gateways hold), registry_wait 5 s (a login try, Station proof or Liaison claim waits this long for the Registry to count it)
 // ai6::wire::link: DIPTEL = "diptel/1", ORDERS = "orders/1", ENROLMENT_PATH = "v1/station/link", LINK_PATH = "v1/links/station", DOCUMENT_PATH = "v1/links", GUATIAO_MEDIA_TYPE
 pub struct Enrolment { station, peer }  pub struct Offer { peer, path, max_message }   // serde JSON: the HTTP enrolment
@@ -7946,15 +7947,15 @@ reach; a roster that narrows by group refuses a job carrying no `groups`), so a 
 widens what this Station's roster gives. It recomputes the cap on every message and, when it
 differs from the reach the running harness started under, restarts the harness rather than
 reaching it warm. It sets the mode's `network` from the reach, logging
-`weakening: assistant.network = "open": …` when it is open. With interpreters left, it asks
+`assistant.network = "open": …` when it is open. With interpreters left, it asks
 `Harness::scripts` (the handler's `assistant_scripts` with the harness environment): when the
 harness can sandbox them, the mode gets them and, with a workspace, `read_only = ["shared",
 "CLAUDE.md", "AGENTS.md"]`; when it cannot, the mode gets none, the start and resume context
 get the line `Scripts are unavailable on this Station (<reason>), …`, and the log
 `assistant conversation <digest>: scripts are unavailable on this Station: <reason>`, unless
 the reach allows `unsandboxed_scripts`: then the mode gets them with `unsandboxed`, and the
-log `weakening: assistant scripts run unsandboxed: …` (loud: a shell as the Station user). A
-shell interpreter (`bash`, `sh`, `env`) is logged as a weakening too. The desk gives the
+log `assistant scripts run unsandboxed: …` (loud: a shell as the Station user). A
+shell interpreter (`bash`, `sh`, `env`) is logged too. The desk gives the
 harness its own `CLAUDE_CONFIG_DIR` (`<conversation digest>.config` beside the directory),
 removed with it, so the Agent's configuration directory (a shared login, other people's
 transcripts) stays out and each conversation keeps its own, and its own temporary directory
@@ -7976,8 +7977,8 @@ On a Station running elevated (`ai6::station::elevation::is_elevated() -> io::Re
 feature `daemon`: root on Unix, a High or
 System mandatory level from `%SystemRoot%\System32\whoami.exe /groups` on Windows; asked once,
 an error counts as elevated) every job is `rejected` naming `assistant.allow_elevated` unless
-the roster sets it; with it set, each harness start logs `ai6: weakening:
-assistant.allow_elevated = true: …`. The roster's assistant weakenings
+the roster sets it; with it set, each harness start logs
+`assistant.allow_elevated = true: …`. The roster's reported assistant settings
 (`AssistantSettings::weakenings`, plus this Station running elevated when allowed) are logged
 at start and on a roster change, and published at check-in in `settings.notices`.
 
@@ -8186,7 +8187,7 @@ impl PublisherSigner {
     pub fn public_key(&self) -> PublisherKey;
     pub fn sign(&self, path: &Path) -> io::Result<PathBuf>; // writes FILE.sig beside an AI6 provider library
 }
-pub fn log_scan(summary: &PluginScanSummary);           // refusals and weakenings, as `tracing` events
+pub fn log_scan(summary: &PluginScanSummary);           // refusals and reports, as `tracing` events
 
 // ai6::directorates::registry::bona_fides
 pub enum PluginProfile { Strict, Report, Off }           // lowercase; FromStr; default_for(pins: bool)
@@ -8218,7 +8219,7 @@ the policy's check, and mapped from those same bytes (Windows: the file held ope
 unloaded; Linux: a sealed anonymous file), never opened again by its path. Under `strict` the check
 refuses a file the pin set does not accept by its file name and nothing of it is mapped, and a
 source reads no file of a script library but the files of a library a pin accepted (matched by
-SHA-256, since the path shown to a check is only a label). Guatiao's own weakenings (`Unheld`,
+SHA-256, since the path shown to a check is only a label). Guatiao's own allowances (`Unheld`,
 `ChangedDeclaration`) are never allowed. A
 publisher entry needs `FILE.sig` beside the library: the 64-byte Ed25519 signature of
 `publisher_message(FILE, sha256)`, so a signature is valid only under the file name it was
@@ -8324,7 +8325,7 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   prints each path; the key comes only from a file.
 - `ai6 plugins pin [--publisher KEY] [-o toml|json|yaml] FILE...` prints the `plugins` file entries (TOML by default) that pin AI6
   provider libraries by SHA-256, or with `--publisher` (`ed25519:HEX` or a key file) accept what
-  that key signed, with its weakening on standard error; anything else is refused with a
+  that key signed, with its report on standard error; anything else is refused with a
   non-zero exit. The runner's `--pins PATH` must name an existing file, read in the format its
   extension names (a Station starting a runner on its host writes `plugins.json`). With `--import
   [--scope station:ID] [--config PATH]` it stores them instead as `plugin` records of a

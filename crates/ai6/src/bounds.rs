@@ -1,6 +1,6 @@
 //! The value types of limits and durations in settings: [`Limit`] (a count or a size that may
 //! be unbounded), [`Seconds`] (a duration) and [`TimeLimit`] (a duration that may be
-//! unbounded), and [`looser`], which states the settings looser than their defaults as notices.
+//! unbounded), and [`looser`], which states the settings past their defaults as notices.
 //!
 //! An unbounded value is written `null`, or the string `"none"` in a format with no null
 //! (TOML). A duration is a number of seconds, whole or fractional, finite and not negative.
@@ -286,13 +286,13 @@ impl<'de> Deserialize<'de> for TimeLimit {
     }
 }
 
-/// One notice per setting in `current` looser than in `default`, both the serialized form of
+/// One notice per setting in `current` past its value in `default`, both the serialized form of
 /// the same settings struct: its path is `prefix` and the keys down to the setting, joined by
 /// dots, with the value and the default.
 ///
-/// A number is looser when it is larger, and no bound (`null`) is looser than any number;
-/// for a key named in `smaller_is_looser` (by its own name or its whole path) a smaller number
-/// is looser. Values that are not numbers or `null` are not compared.
+/// A number is past its default when it is larger, and no bound (`null`) is past any number;
+/// for a key named in `smaller_is_looser` (by its own name or its whole path) when it is
+/// smaller. Values that are not numbers or `null` are not compared.
 pub fn looser(
     prefix: &str,
     current: &(impl Serialize + ?Sized),

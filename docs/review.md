@@ -63,7 +63,7 @@ A vote is `pass`, `redo` with reasons, or `abstain`.
   or without a handler. An arbiter that cannot be placed, that the review's budget leaves no turn
   for, or that abstains, fails, times out or gives an answer that cannot be read leaves the review
   to a person, with the reason on the review and an `arbiter_fallback` event on the timeline: it
-  never passes by default. `person` stays the default, and naming an arbiter is no weakening. A
+  never passes by default. `person` stays the default, and naming an arbiter is not reported. A
   brief from outside cannot swap a policy that waits for a person for one that has an arbiter.
 
 ## Who chooses the policy
@@ -71,7 +71,7 @@ A vote is `pass`, `redo` with reasons, or `abstain`.
 The Mission's, then the role's, then the Operation's. A brief names a policy per gate in its `data`:
 `{ "review": { "output": "two-models" } }`.
 
-| Who wrote the brief | Naming a stricter policy | Naming a weaker one, or `none` |
+| Who wrote the brief | Naming a stricter policy | Naming one that asks less, or `none` |
 | --- | --- | --- |
 | A person | applies | applies, audited |
 | An Agent with `00` clearance, by a proposal | applies | applies to another Agent's Mission, audited; never its own |
@@ -129,7 +129,7 @@ Votes and where the review stands are in the Registry, one record per Mission an
 that restarts mid-review carries on from it: a seat has one vote a round, so a reviewer started
 again is not counted twice. A reviewer's lost harness is resumed when it named a Run and started
 again when it did not. Every vote, weight, reason, model and round is on the Operation's timeline
-(kind `review`) and in Audit, and so is a weakening or a naming that was ignored.
+(kind `review`) and in Audit, and so is a lowered review or a naming that was ignored.
 
 `transition` to `done` is refused while a Mission waits for its review. An operator's `resume` starts
 the author again, and what it then says is done is reviewed again.
@@ -176,7 +176,7 @@ ai6ctl reviews overrule --operation G G-12 --gate output --decision pass --reaso
 A review policy is a record like any other: Outer Office's roster page edits review policies with a
 form drawn from the record's declaration, and an Operation's or a role's form picks one per gate. A
 Mission created through Universal Exports can name one (`review: {output: "..."}`), which needs
-`mission.review`, since a person's naming may weaken it.
+`mission.review`, since a person's naming may lower it.
 
 
 <!-- schema:record.review:begin -->

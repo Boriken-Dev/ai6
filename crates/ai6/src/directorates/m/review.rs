@@ -4,7 +4,7 @@
 //! much of the weight must agree in how many rounds, and how many times the author is sent back.
 //! An Operation or a role picks one per gate ([`ReviewChoice`]); a brief may name one.
 //!
-//! Everything here is pure: [`applicable`] says which policy applies and who may weaken it,
+//! Everything here is pure: [`applicable`] says which policy applies and who may ask for less,
 //! [`choose_panel`] turns a policy into Agents or says why it cannot, [`decide`] turns votes into
 //! a decision and [`next_step`] says what the decision does. No I/O, so every combination is a
 //! test, and what a reviewer or a Mission's output says can reach a decision only as a [`Vote`].
@@ -401,7 +401,7 @@ impl ReviewPolicy {
         }
     }
 
-    /// Whether every outcome this policy passes, `base` passes too, so it is no weaker.
+    /// Whether every outcome this policy passes, `base` passes too, so it asks no less.
     ///
     /// Added seats are stronger only when all of the weight must pass: otherwise a heavy new
     /// seat could carry the share past the seats `base` relies on.
@@ -546,7 +546,7 @@ pub struct AppliedPolicy {
     /// Where it was set.
     pub from: PolicySource,
     /// Set when a person or a `00` Agent chose less than the Operation and role ask for: what
-    /// they asked for instead. A weakening is audited.
+    /// they asked for instead. Such a choice is audited.
     pub weakens: Option<String>,
     /// A brief's naming that did not take.
     pub ignored: Option<IgnoredNaming>,
@@ -598,7 +598,7 @@ pub struct PolicyLookup<'a> {
     pub role: Option<&'a ReviewChoice>,
     /// What the Operation writes.
     pub operation: Option<&'a ReviewChoice>,
-    /// The Agent the Mission is assigned to, which may not weaken its own review.
+    /// The Agent the Mission is assigned to, which may not choose less review of itself.
     pub author: Option<&'a str>,
     /// The policies there are.
     pub policies: &'a BTreeMap<String, ReviewPolicy>,
@@ -621,7 +621,7 @@ impl<'a> PolicyLookup<'a> {
 /// Which policy applies at a gate: the Mission's, then the role's, then the Operation's.
 ///
 /// What the role and Operation write is the base. A person, or a `00` Agent for a Mission that is
-/// not its own, may name anything in a brief; less than the base is returned as a weakening for
+/// not its own, may name anything in a brief; less than the base is returned as [`weakens`](AppliedPolicy::weakens) for
 /// the Station to audit. Text from outside can only strengthen: a naming that is not at least as
 /// strict as the base ([`ReviewPolicy::at_least_as_strict_as`]) is ignored and said to be.
 ///
@@ -687,7 +687,7 @@ pub fn applicable(lookup: &PolicyLookup<'_>) -> Result<AppliedPolicy, ReviewRefu
             }
             BriefAuthority::ZeroZero(agent) if Some(agent.as_str()) == lookup.author => {
                 return Ok(base_applied(ignored(
-                    "an Agent cannot weaken the review of its own Mission",
+                    "an Agent cannot choose less review for its own Mission",
                 )));
             }
             BriefAuthority::Person | BriefAuthority::ZeroZero(_) => {}

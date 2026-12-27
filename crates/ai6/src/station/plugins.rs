@@ -184,7 +184,7 @@ impl Default for ScanLimits {
 /// once, hashed, shown to this policy's check, and mapped from those same bytes. Under
 /// [`PluginProfile::Strict`] the check refuses a library or source file the pin set does not
 /// accept, and a source reads no file of a script library but those a pin accepted; under
-/// `Report` every library loads and each one the pin set does not accept is a weakening; under
+/// `Report` every library loads and each one the pin set does not accept is reported; under
 /// `Off` the check accepts everything. Guatiao's own allowances (`Unheld`, `ChangedDeclaration`)
 /// are never given.
 #[derive(Debug, Clone)]
@@ -338,8 +338,8 @@ impl PluginPolicyBuilder {
         self
     }
 
-    /// Sets how much a script library may hold before it is read; each limit raised above its
-    /// default is reported as a weakening by every scan.
+    /// Sets how much a script library may hold before it is read; every scan reports each limit
+    /// raised above its default.
     pub fn bundle_limits(mut self, limits: BundleLimits) -> Self {
         self.0.bundle_limits = limits;
         self
@@ -1528,8 +1528,8 @@ impl Plugins {
     }
 }
 
-/// Tells the operator, on standard error, what the scan refused and every way it was weaker
-/// than `strict`.
+/// Tells the operator, on standard error, what the scan refused and every way it differed
+/// from `strict`.
 pub fn log_scan(summary: &PluginScanSummary) {
     log_scanned(summary);
     for refused in &summary.refused {

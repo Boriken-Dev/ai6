@@ -26,7 +26,7 @@ max_concurrent_missions = 4
 check_in = 5                          # seconds between check-ins, instead of 15
 
 [secrets]
-max_lease_ttl = "none"                # no ceiling on a secret's lease (a weakening, reported)
+max_lease_ttl = "none"                # no ceiling on a secret's lease (reported)
 
 [providers.pty]
 read_chunk_bytes = 16384              # the pty terminal's read size

@@ -41,7 +41,7 @@ pub(super) struct Member {
 pub(super) type Files = BTreeMap<String, Member>;
 
 /// What a script library may hold before it is read: a library over any of these is refused
-/// without reading its files. The defaults are strict; raising one is reported as a weakening.
+/// without reading its files. Raising a default is reported.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BundleLimits {
     /// The most bytes a manifest may have.
@@ -1309,7 +1309,7 @@ fn account_provider_refusal(script: &Script) -> Option<String> {
     })
 }
 
-/// The weakening of a script that serves `ai6_account_provider` in an interpreter that is no sandbox: Python and Lua
+/// The report of a script that serves `ai6_account_provider` in an interpreter that is no sandbox: Python and Lua
 /// libraries run with the Station's privileges, while JavaScript, WebAssembly and Luau ones run in a sandbox that
 /// reaches nothing the host does not lend.
 fn unsandboxed_accounts(script: &Script, shown: &str) -> Option<SettingsNotice> {

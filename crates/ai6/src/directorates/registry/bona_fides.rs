@@ -227,7 +227,7 @@ pub enum PluginProfile {
     /// Only a library a pin or publisher accepts loads, and from a copy the Station verified.
     #[schema(label = "Strict: only a library a pin or publisher accepts")]
     Strict,
-    /// Every library loads; each one no pin accepts is reported as a weakening.
+    /// Every library loads; each one no pin accepts is reported.
     #[schema(label = "Report: load all, and report each one no pin accepts")]
     Report,
     /// Libraries load unchecked.

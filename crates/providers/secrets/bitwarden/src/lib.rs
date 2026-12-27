@@ -47,8 +47,8 @@ pub struct BitwardenConfig {
     /// cloud, or what it was last pointed at) when unset.
     #[schema(title = "Server", destination)]
     pub server: Option<String>,
-    /// Accept an `http` server address. Reported as a weakening: the vault is encrypted, but
-    /// the API key and the master password's proof cross in the clear. Default off.
+    /// Accept an `http` server address: the vault is encrypted, but the API key and the master
+    /// password's proof cross in the clear. The Station reports it. Default off.
     #[schema(title = "Allow an unencrypted server address", destination)]
     #[map(default = false)]
     pub allow_http: bool,

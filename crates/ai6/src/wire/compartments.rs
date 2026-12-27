@@ -107,7 +107,7 @@ pub struct CompartmentView {
     pub min_clearance: Option<String>,
     /// The stored `limits` table as written; null when the record sets none.
     pub limits: Option<StoredLimits>,
-    /// Which of its settings are looser than the defaults.
+    /// Which of its settings differ from the defaults.
     pub weakenings: Vec<String>,
     /// What it covers.
     pub covers: Vec<EntryView>,
@@ -148,7 +148,7 @@ pub struct EntryBody {
 pub struct CompartmentSaved {
     /// The compartment.
     pub id: String,
-    /// Which of its settings are looser than the defaults.
+    /// Which of its settings differ from the defaults.
     pub weakenings: Vec<String>,
 }
 

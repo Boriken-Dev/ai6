@@ -93,7 +93,7 @@ are not sampled. Placement uses the figures (see [Stations](stations.md#placemen
 The probe also reports **ambient credentials**: credentials already on the Theater that AI6
 did not lease (a `~/.git-credentials` store, a git credential helper, an SSH agent or
 private key, a GitHub CLI, Claude Code or Codex login, a provider key in the login
-environment). It names where they are, never their values, and each is a weakening the
+environment). It names where they are, never their values, and each is reported by the
 Station publishes and Outer Office shows: a Run there can use them whatever its own leases
 allow. Removing them is the operator's choice; AI6 does not refuse the Theater.
 
@@ -155,7 +155,7 @@ awk '{print $2}' /etc/ssh/ssh_host_ed25519_key.pub | base64 -d | sha256sum
 
 A host that presents any other key is refused. With no pin, the first contact is refused too,
 and the message names the key the host presented so you can pin it.
-`trust_on_first_use = true` accepts the first key instead. That is weaker than pinning, so
+`trust_on_first_use = true` accepts the first key instead. That holds less than pinning, so
 the Station logs it, `GET /v1/stations` lists it as `weakened`, and the key it trusted is
 published in the Theater's capability notes so you can pin it afterwards.
 
@@ -392,7 +392,7 @@ its own endpoint. The runner answers the probe only for the Station its Run is b
 does not (`gate-unavailable`) gives the Run up and says why. The check runs once the Run is being read, since a
 runner's relay is answered by the Station only while it reads the Run. A round trip waits `[green_ink] gate_timeout`, and the whole check stays inside three
 quarters of `[scheduler] control_timeout`. `[recovery] gate_check_tries`
-(3, a wait of `first_reattach_delay` between tries) sets the tries; `0` skips the check, a weakening that
+(3, a wait of `first_reattach_delay` between tries) sets the tries; `0` skips the check, which
 each re-attach reports as `gate-check-skipped`. A wrapped harness whose forward cannot be opened again
 is logged as a warning, and its gate calls fail closed. The `[runner]` keys `cable_request_bytes`,
 `cable_connect_timeout` and `cable_streams` bound it

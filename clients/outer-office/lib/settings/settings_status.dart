@@ -41,7 +41,7 @@ class SettingRule {
         : [if (value != null && value!.isNotEmpty) value!];
     switch (expect) {
       case 'equal' || 'equal_to':
-        return operand.isEmpty ? 'an empty value' : operand;
+        return operand.isEmpty ? 'an empty value' : _ruleWords(operand);
       case 'within':
         final ends = operand.split('..');
         final low = ends.first;
@@ -110,6 +110,13 @@ String _atLeast(String bound) =>
     bound == '1ns' || bound == '0.000001' ? 'more than 0' : 'at least $bound';
 
 /// `a`, `a or b`, `a, b or c`.
+/// A rule's value that is a name of the code, in words.
+String _ruleWords(String value) => switch (value) {
+  'none_or_verified' => 'a verified database connection, or none',
+  'compartments' => 'Compartments to decide what crosses an Operation',
+  _ => value,
+};
+
 String _either(List<String> values) => values.length < 2
     ? values.join()
     : '${values.take(values.length - 1).join(', ')} or ${values.last}';
@@ -133,6 +140,7 @@ class SettingFinding {
     required this.section,
     required this.key,
     required this.value,
+    this.written = '',
     required this.rule,
     this.note,
     this.reason = '',
@@ -149,6 +157,9 @@ class SettingFinding {
   final String section;
   final String key;
   final String value;
+
+  /// [value] as a person writes it; empty from a Station that does not send it.
+  final String written;
   final SettingRule rule;
   final String? note;
   final String reason;
@@ -164,12 +175,16 @@ class SettingFinding {
   /// `section key`, the way the setting is named.
   String get name => '$section $key';
 
+  /// [written], or [value] when a Station sent none.
+  String get shown => written.isEmpty ? value : written;
+
   factory SettingFinding.fromJson(Map<String, dynamic> json) => SettingFinding(
     policy: json['policy'] as String? ?? '',
     layer: json['layer'] as String? ?? '',
     section: json['section'] as String? ?? '',
     key: json['key'] as String? ?? '',
     value: json['value'] as String? ?? '',
+    written: json['written'] as String? ?? '',
     rule: SettingRule.fromJson(
       (json['rule'] as Map<String, dynamic>?) ?? const {},
     ),
@@ -186,6 +201,7 @@ class SettingFinding {
     section: wire.section,
     key: wire.key,
     value: wire.value,
+    written: wire.written ?? '',
     rule: SettingRule(
       expect: wire.rule.expect,
       value: wire.rule.value,
@@ -378,7 +394,7 @@ class SettingFindingRow extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(finding.name),
-            Text('= ${finding.value}'),
+            Text('= ${finding.shown}'),
             Chip(
               label: Text(finding.refuses ? 'refuse' : 'report'),
               visualDensity: VisualDensity.compact,

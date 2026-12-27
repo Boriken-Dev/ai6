@@ -467,7 +467,7 @@ fn print_global(view: &AccessView) {
     println!("delegable\t{}{}", joined(&cap.actions), note);
     let weakened = joined(&cap.weakenings);
     if !weakened.is_empty() {
-        println!("delegable weakens\t{weakened}");
+        println!("delegable beyond default\t{weakened}");
     }
     println!("chief stored\t{}", joined(&view.chief.stored));
     println!("chief host\t{}", joined(&view.chief.host));

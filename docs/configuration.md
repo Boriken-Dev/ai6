@@ -187,7 +187,7 @@ Universal Exports' certificate must chain to a root the operating system trusts 
 file of more authorities to trust. They are added to the system's roots, for every request of the
 Station and of `ai6ctl` to Universal Exports. Every outbound request of AI6 (the Station, `ai6ctl`, the Sources) goes by the system's proxy settings (a PAC script, the proxy's login, `HTTPS_PROXY` and `NO_PROXY`) and trusts the system's store; with `ca_file` set the chain is checked against the roots the system lists and those authorities. A relative path is beside this file. A file that
 cannot be read, holds no certificate or holds a broken one stops `ai6 serve` at start, naming the
-path, with or without a `station_token`. A set `ca_file` is reported as a weakening: more authorities can
+path, with or without a `station_token`. A set `ca_file` is reported: more authorities can
 vouch for the gateway. A harness Moneypenny runs reaches the gateway's MCP endpoint on its own TLS
 stack, which does not read this file.
 
@@ -364,7 +364,7 @@ cache nothing reads. Which interval counts is the one that applies to the charge
 Claude Code gets the lifetime as `CLAUDE_CODE_PROMPT_CACHE_TTL` and
 `CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL` (`5m` or `1h`), `off` as `DISABLE_PROMPT_CACHING`, and
 `default` sets nothing; a value the Agent's own `env` sets wins. Codex has no control for it and
-ignores the hint. No setting here reaches what a Run may do, so none is a trust weakening; a `mission`,
+ignores the hint. No setting here reaches what a Run may do, so none needs a trust confirmation; a `mission`,
 `sleeper`, `review` or `charge` value other than the default costs more per cache write, and is
 logged when the record is applied (`cache.mission = long (default short)`).
 
@@ -1110,12 +1110,12 @@ configuration, so a key its schema does not know is refused, naming the handler 
 `[providers.<id>]`: an Agent that sets one is refused, naming the key as a Station setting. The Codex
 handler has no Agent keys. The Claude handler takes `allowed_tools` and
 `denied_tools`, lists of Claude Code permission rules that change what a Mission may call: both
-empty by default, and a rule that adds to the list is reported as a weakening ([What a Claude Code
+empty by default, and a rule that adds to the list is reported ([What a Claude Code
 Mission may call](agents.md#what-a-claude-code-mission-may-call)). The Claude handler's `hook_plugin` (off by default;
 a Station setting an Agent may not set) loads `coqui-acp`'s hook plugin into each Run whose Claude Code runs on the
 handler's own host (a Run placed on a Theater leaves it off and says so), so the reason a turn failed and a turn's
 subagents, compactions and model switch reach the Run ledger. A report is advice: a failure it calls a limit moves the Run
-to another account only when the turn's own result line bears out its status. Turning it on is reported as a weakening:
+to another account only when the turn's own result line bears out its status. Turning it on is reported:
 each Run's Claude Code reports turn failures and subagent output to a loopback listener whose token the Run's commands can
 read, so a Run can claim a limit and move to another account. The `acp` handler's keys (`command`,
 `args`, `env`, `meta`, `model_option`, `effort_option`, `protocol`, `unconfined_desk`, `client_tools` and the
@@ -1175,9 +1175,9 @@ says where a person changes it: `ai6ctl` (above) and the gateway's `/v1/user/ros
 routes (with `/schema` for the form), with Outer Office's Roster page for the ones it shows. The
 `plugin`, `tls`, `cables` and `unex` families decide whom a Station or the gateway trusts: each has
 its own action (`config.manage` on `config:plugin`, `config:tls`, ...), and a record that gives up
-more than the stored ones do (a SHA-1 pin, a publisher that alone admits a library, a looser
+more than the stored ones do (a SHA-1 pin, a publisher that alone admits a library, a wider
 TLS profile, `cross_operation = "station_grants"`, an inline credential) is held back with its
-weakenings until it is sent again with `confirm`: `ai6ctl` asks, or takes `-y`. A tightening or a
+findings until it is sent again with `confirm`: `ai6ctl` asks, or takes `-y`. A tightening or a
 no-op is stored at once.
 
 | Family | Directory provider file | Station's own | Singleton | Applies | Edited in | Holds |
@@ -1305,7 +1305,7 @@ type and text, such as `tls_versions = [TlsVersion(1.3)] (default [TlsVersion(1.
 
 The `unex` record's own keys, and its tables `[gateway]`, `[controls]`, `[timeline]`, `[login]`
 and `[text]` ([Universal Exports limits](#universal-exports-limits)). A credential written inline
-in a provider's configuration is reported as a weakening: name a file there instead.
+in a provider's configuration is reported: name a file there instead.
 
 <!-- schema:record.unex:begin -->
 | Key | Default | Meaning |
@@ -1367,7 +1367,7 @@ A browser link must prove its key and name its sign-in within `browser_proof_wai
 its first byte, one deadline for the whole of it. Links that have not yet done so draw on their
 own budget (`browser_unproven_links`, and `browser_unproven_per_address` for one client
 address), so they never take a place from a proven link (`browser_links`,
-`browser_links_per_sign_in`). Raising any of these is reported as a weakening. The link's
+`browser_links_per_sign_in`). Raising any of these is reported. The link's
 message size is the largest any protocol on it needs; each protocol's own smaller limit is
 enforced on its stream, and a message over it ends that stream alone. A sign-in that already
 holds `browser_keys_per_sign_in` keys drops its oldest when it pairs another, and the drop is
@@ -1416,13 +1416,13 @@ Registry, reports a `gateway-relay-key` degradation, keeps running and relays no
 
 The `unex` record's tables bound and pace the gateway; those [named above](#what-stays-restart-only) apply at restart, the rest at the next poll. They follow the
 [Limits](#limits-the-registry-record) rules: a count or size is a whole number and `null` or `"none"` takes the
-bound away, seconds may be fractional, a value looser than its default is reported at start,
+bound away, seconds may be fractional, a value past its default is reported at start,
 and only a zero where nothing could pass is refused.
 
 ```toml
 [gateway]
 runs = 32                         # live Runs, instead of 16
-frame_bytes = "none"                  # no bound on a frame (a weakening)
+frame_bytes = "none"                  # no bound on a frame (reported)
 
 [controls]
 pending_per_station = 8
@@ -1445,9 +1445,9 @@ pending_per_station = 8
 | `client_slots` | 100,000 | **Browser connection slots.** Browser connections the gateway keeps slots for; the configuration is refused when its Runs times connections per Run could exceed it. |
 | `attach_token_ttl` | 300 | **An attach token lasts.** Seconds an attach token lives, more than 0. |
 | `write_lease_ttl` | 30 | **A terminal write lease lasts.** Seconds a terminal write lease lives, more than 0. |
-| `station_token_min_bytes` | 32 | **Shortest Station token.** Characters the Station token holds at least; a smaller value is looser. |
+| `station_token_min_bytes` | 32 | **Shortest Station token.** Characters the Station token holds at least; a smaller value accepts a shorter token. |
 | `origin_bytes` | 2 KiB | **Longest public origin.** Bytes of the public origin. |
-| `access_token_ttl` | 3,600 | **A sign-in lasts.** Seconds a sign-in that names no lifetime gets, and each renewal gives from then, more than 0 and within `access_token_max_ttl`; longer is looser. |
+| `access_token_ttl` | 3,600 | **A sign-in lasts.** Seconds a sign-in that names no lifetime gets, and each renewal gives from then, more than 0 and within `access_token_max_ttl`. Longer: a stolen token works that long. |
 | `access_token_max_ttl` | 86,400 (a day) | **Longest token a request may ask for.** The longest lifetime a request for a token may name, in seconds. |
 | `session_idle` | 1,800 | **Idle sign-in ends after.** Seconds a sign-in may go without a renewal before it ends; each renewal, which an open app makes while its person works, moves the deadline on. A token lasts the shorter of this and `access_token_ttl`. `"none"` turns the idle limit off. |
 | `session_max` | none | **Longest renewed sign-in.** How long renewing keeps a sign-in going, in seconds from when it was made; the password is not asked again until then. `0` turns renewal off, `"none"` (the default) lets it run on while the person keeps working. |
@@ -1460,13 +1460,13 @@ pending_per_station = 8
 | `browser_unproven_links` | 8 | **Unproven browser links at once.** Browser links held at once that have not yet proven a paired key. They never take a place from a proven link, so strangers cannot starve a signed-in browser. |
 | `browser_unproven_per_address` | 2 | **Unproven browser links per address.** Unproven browser links one client address may hold at once. Behind a front proxy the address is the one `client_address_header` names. |
 | `browser_links_per_sign_in` | 4 | **Browser links per sign-in.** Proven browser links one sign-in may hold at once. |
-| `browser_proof_wait` | 10 | **A browser link must prove itself within.** Seconds a browser link has, from its first byte, to prove its key and name its sign-in before it is dropped; one deadline for the whole of it. Longer is looser. |
+| `browser_proof_wait` | 10 | **A browser link must prove itself within.** Seconds a browser link has, from its first byte, to prove its key and name its sign-in before it is dropped; one deadline for the whole of it. Longer: an unproven link is held that long. |
 | `browser_streams` | 8 | **Streams per browser link.** Streams one browser link can open at once. |
 | `station_links` | 64 | **Proven Station links at once.** Station links served at once that have proved the key their Station enrolled. A Station holds one: a new link of the same Station takes the place of its old one. |
 | `station_unproven_links` | 8 | **Unproven Station links at once.** Station links held at once that have not yet proved a key. They never take a place from a proven link. |
 | `station_proof_wait` | 10 | **A Station link must prove itself within.** Seconds a Station link has, from its first byte, to prove its key and name its Station before it is dropped; one deadline for the whole of it. |
 | `station_recheck` | 1 | **Check a Station link every.** Seconds between the gateway's checks that a Station's link may still be served: that its key is still the one enrolled and that no newer link of the Station has taken its place. A link that fails the check ends within this time. |
-| `station_link_staleness` | 3 | **A Station link needs a Registry read within.** Seconds the gateway's copy of the Station enrolments may go without a successful read of the Registry before every Station link it serves ends: a link is served only on what the Registry said lately. At least `station_recheck`; longer is looser. |
+| `station_link_staleness` | 3 | **A Station link needs a Registry read within.** Seconds the gateway's copy of the Station enrolments may go without a successful read of the Registry before every Station link it serves ends: a link is served only on what the Registry said lately. At least `station_recheck`. Longer: an older answer is served on. |
 | `station_link_heartbeat` | 15 | **Heartbeat on a Station link.** Seconds between the gateway's heartbeats on a Station link; a link that answers none within `station_link_heartbeat_misses` of them is taken as lost and ends. |
 | `station_link_heartbeat_misses` | 3 | **Heartbeats a Station link may miss.** Heartbeats a Station link may miss before it is taken as lost. |
 | `host_recheck` | 10 | **Check who may reach a Station's host every.** Seconds between the gateway's checks, for each person who enrolled a Bohío client key and holds a grant to a Station's node, that the person still holds `station.host` on that Station. A person's key is accepted by a node only while the latest check says yes. |
@@ -1623,10 +1623,10 @@ pending_per_station = 8
 <!-- schema:record.unex.secret_prompts:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `device_certificate_lifetime` | 28,800 | **A device certificate lasts.** Seconds a device certificate the gateway signs holds, more than 0. Longer is looser: a stolen device and its certificate answer prompts until it ends or a root revokes it. |
-| `nonce_wait` | 60 | **A device proof waits.** Seconds a device has to prove it holds its key after the gateway gave it a nonce, more than 0. Longer is looser. |
-| `nonces_per_person` | 8 | **Device nonces per person.** Nonces one person may hold at once, for devices that are enrolling; at least 1. More is looser. |
-| `message_bytes` | 80 KiB | **Largest prompt answer.** Bytes of an answer the gateway takes to a prompt: a schema's worth of ciphertext and the words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser. |
+| `device_certificate_lifetime` | 28,800 | **A device certificate lasts.** Seconds a device certificate the gateway signs holds, more than 0. Longer: a stolen device and its certificate answer prompts until it ends or a root revokes it. |
+| `nonce_wait` | 60 | **A device proof waits.** Seconds a device has to prove it holds its key after the gateway gave it a nonce, more than 0. Longer: an unused nonce is taken that much later. |
+| `nonces_per_person` | 8 | **Device nonces per person.** Nonces one person may hold at once, for devices that are enrolling; at least 1. More: one person holds that many open. |
+| `message_bytes` | 80 KiB | **Largest prompt answer.** Bytes of an answer the gateway takes to a prompt: a schema's worth of ciphertext and the words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger, or `none`, lets one answer take that much of the gateway. |
 | `seen_every` | 15 | **A claimant's read is recorded every.** Seconds between the writes that record a claimant's reads of a Run's prompts (their `seen`), more than 0: a claimant who reads sooner than that leaves the record as it is. It paces writes and bounds nothing, but a Station counts a claimant as present for its own `presence` after the last write, so keep this well below that (a quarter of it). |
 <!-- schema:record.unex.secret_prompts:end -->
 
@@ -1635,7 +1635,7 @@ Gateways that share a Registry reach each other through it alone: mail, frames a
 reads at an interval, one delta read per `poll`, so what the Registry is asked is fixed by these keys and does not
 grow with the traffic. Per gateway at the defaults that is about four reads a second and one write every five
 seconds while nothing happens. Every key but `mail_ttl` paces the relay or bounds what one gateway holds for it, so none of those is a
-weakening; a `mail_ttl` longer than its default is, since mail (sealed under `relay_key`) sits in the database that
+report; a `mail_ttl` longer than its default does, since mail (sealed under `relay_key`) sits in the database that
 long. A table that cannot work is refused (a count of 0 where nothing could pass or fit, a duration of 0, a
 `presence_ttl` shorter than `presence_every`). It applies live. The gateways that are up are listed at
 `GET /v1/user/gateways` (`config.read` on `config:unex`).
@@ -1646,7 +1646,7 @@ long. A table that cannot work is refused (a count of 0 where nothing could pass
 | `resync` | 60 | **A full read every.** Seconds between a gateway's full reads of what it mirrors, more than 0: the one way it sees a removal. |
 | `presence_every` | 5 | **A gateway says it is up every.** Seconds between the writes that say a gateway is up, more than 0. |
 | `presence_ttl` | 15 | **A gateway counts as up for.** Seconds after its last presence a gateway still counts as up, at least `presence_every`. |
-| `mail_ttl` | 60 | **Mail waits.** Seconds a piece of mail waits for its taker before it is dropped, more than 0. Longer is looser: mail, sealed under the relay key, sits in the database that long. |
+| `mail_ttl` | 60 | **Mail waits.** Seconds a piece of mail waits for its taker before it is dropped, more than 0. Longer: mail, sealed under the relay key, sits in the database that long. |
 | `mail_page` | 256 | **Mail read at once.** Pieces of new mail one read asks for, at least 1; more are read at once the next time. |
 | `mail_per_addressee` | 256 | **Mail waiting per addressee.** Pieces of mail one addressee may have waiting, at least 1; a sender past it is refused. |
 | `frames_flush` | 0.1 | **Frames are written every.** Seconds between the writes of the frames a gateway holds for another that shows them, more than 0. |
@@ -1665,7 +1665,7 @@ is, and gives up on a value whose removal fails `remove_attempts` times, which i
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `sweep_every` | 30 | **The sweep runs every.** Seconds between sweeps, more than 0. A sweep retires secrets no pool names, asks the Stations to remove the values of retired ones and deletes their records. |
-| `remove_attempts` | 5 | **Removals asked before giving up.** Times the removal of one retired value is asked before the sweep stops asking and reports it, at least 1. More is looser: a value that cannot be removed is asked about for longer; `none` never stops. |
+| `remove_attempts` | 5 | **Removals asked before giving up.** Times the removal of one retired value is asked before the sweep stops asking and reports it, at least 1. More: a value that cannot be removed is asked about for longer; `none` never stops. |
 <!-- schema:record.unex.moved_credentials:end -->
 
 ### Station runtime limits
@@ -1673,8 +1673,8 @@ is, and gives up on a value whose removal fails `remove_attempts` times, which i
 The `station` record's tables bound and pace one Station's work, and apply live like
 the rest of the record, except the tables named [above](#what-stays-restart-only). They follow the [Limits](#limits-the-registry-record) rules: a count or size is a whole
 number or `"none"` (no bound); seconds may be fractional; a key left out keeps its default.
-Only what cannot work is refused: a queue, page or run count of 0. Looser values are not
-reported as weakenings.
+Only what cannot work is refused: a queue, page or run count of 0. Values past the defaults are not
+reported.
 
 ```toml
 # a document for `ai6ctl apply --station hq-1`
@@ -1924,7 +1924,7 @@ provider applied before it was a key; the provider's API header lists them with 
 
 `[overlays]`: reading the [overlays](agents.md#overlays) loadouts and Operations issue, as `ai6
 overlay pin` reads them, whether one without a pin is issued, and delivering and preparing them for
-a Run. `unpinned = true` is a weakening, named each time such an overlay is issued.
+a Run. `unpinned = true` is reported, named each time such an overlay is issued.
 
 <!-- schema:record.station.overlays:begin -->
 | Key | Default | Meaning |
@@ -2157,7 +2157,7 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 <!-- schema:record.station.attach:end -->
 
 `[ledger]`: the Run ledger the Station keeps in the Registry ([Run ledger](missions.md#run-ledger)).
-Turning `redact_issued_secrets` off is reported as a weakening when the Station starts.
+Turning `redact_issued_secrets` off is reported when the Station starts.
 
 <!-- schema:record.station.ledger:begin -->
 | Key | Default | Meaning |
@@ -2178,7 +2178,7 @@ Turning `redact_issued_secrets` off is reported as a weakening when the Station 
 connections. Where the listener binds stays in the bootstrap file's `[station.peers] listen`.
 `pin = true`, `pin_attempts > 1`, `invitation_uses > 1` (or `none`), a `pin_ttl` or `device_ttl`
 longer than 600 seconds (or `none`), and an `invitation_ttl` longer than 86,400 seconds (or
-`none`) are weakenings, confirmed when saved through Universal Exports and logged at start and on
+`none`) are reported, confirmed when saved through Universal Exports and logged at start and on
 change. `handshake_timeout` takes effect on the next connection; the other keys restart the
 Station's peer listener loop itself without restarting the Station.
 
@@ -2251,18 +2251,18 @@ asks for none, 900, within `max_ttl`). Each must be positive. Universal Exports 
 longer body and to tell the person how long one that names no lifetime lasts.
 `cross_operation` says what it takes for a Cable to reach another Operation: `"compartments"`, the
 default, asks a [compartment](compartments.md#cables) as well as the grants; `"station_grants"`
-asks the grants alone, a weakening logged at start and reported at check-in.
+asks the grants alone, logged at start and reported at check-in.
 
 ### Moneypenny's limits
 
 Three tables of the `assistant` record bound and pace Moneypenny. They follow the
 [Limits](#limits-the-registry-record) rules: a count or size is a whole number or `"none"` (no bound); seconds may
-be fractional; a key left out keeps its default. Each bound looser than its default (larger,
-or no bound) is a weakening, logged by every Station and
-listed at its check-in with the record's other weakenings:
-`assistant.desk.live none is looser than the default 4`. The keys that only pace work
+be fractional; a key left out keeps its default. Each bound past its default (larger,
+or no bound) is reported, logged by every Station and
+listed at its check-in with what else of the record is reported:
+`assistant.desk.live = none (default: 4)`. The keys that only pace work
 (`token_margin`, the waits, retries and margins, `report_attempts`, `unlocked_stale`,
-`token_reuse_margin`, `sweep_every`, `shared_base_wait`) are never weakenings. Only what
+`token_reuse_margin`, `sweep_every`, `shared_base_wait`) are never reported. Only what
 cannot work is refused: a message, context, event count, job size, conversation, live
 conversation or socket bound of 0, no report run, an event buffer of 0, a sweep every 0
 seconds.
@@ -2270,10 +2270,10 @@ seconds.
 ```toml
 # agents.toml
 [assistant.limits]
-message_bytes = 65536                 # longer messages; reported as a weakening
+message_bytes = 65536                 # longer messages; reported
 
 [assistant.desk]
-live = 8                              # more harnesses on each Station; reported as a weakening
+live = 8                              # more harnesses on each Station; reported
 idle = 300                            # close an idle harness after five minutes
 
 [assistant.gateway]
@@ -2389,7 +2389,7 @@ report; `unlocked_stale` when the desk starts.
 
 `[assistant.pages]`: the pages she publishes and how they are served, read at each use, so a
 change applies to the next publish. A quota changed in either direction is a plain change,
-never a weakening, and nothing is evicted when one is lowered. Pages are open by default
+never reported, and nothing is evicted when one is lowered. Pages are open by default
 (scripts, network, feeds and the frame); each restriction is an option.
 
 <!-- schema:record.assistant.pages:begin -->
@@ -2494,7 +2494,7 @@ key or position it fails at, never a value): an Operation, Agent, role, charge, 
 cover, review, compartment, loadout, sandbox, MCP server, overlay, secret, secret provider, pool,
 cable, cache or `unex` record, and whatever names a record that is left out. An Agent whose
 loadout is left out goes with it, since with no loadout it would run with no sandbox or secrets
-policy. A record whose absence would loosen a check is never left out: the TLS policy, the
+policy. A record whose absence would let more through is never left out: the TLS policy, the
 access policy, the provider pins, the Station's runtime settings, the Registry's and the roster's
 settings, and an `unex` record that sets an `authorizer`, a `sign_in_policy` or a
 `proxy_user_header`. The whole configuration is refused instead, and the answer says which record
@@ -2547,7 +2547,7 @@ plugins' `[[library]]` entries. A document named for a whole-record family's fil
 `apply` is all or none: every document is read first, the gateway checks the whole configuration
 the records would leave and stores them in one transaction, and a refusal names why. It needs the
 manage action of each kind named, audits each record it stores, and prints the revision it moved
-to. A record that loosens what is in force (today the `assistant` record) is held until the
+to. A record that lets more through than what is in force (today the `assistant` record) is held until the
 request is repeated with `--yes`. `set`, `unset`, `edit` and `delete` read the record first and
 write it back against the revision they read, so an edit made meanwhile is refused; `--if-revision`
 names one instead. `delete` is refused while another record names the one it removes, listing
@@ -2580,4 +2580,4 @@ global or a Station's own), its TLS policy (`tls`), the programs a
 Station starts on its own host (a `theater` runner), the files a Station reads secrets from
 (`secret`), and who signs in to Universal Exports and what they may do (`unex`, `access`).
 Treat the provider's write credentials as sensitive as the strongest role they grant. Every
-weakening those records cause is logged at start and sent at check-in.
+report those records cause is logged at start and sent at check-in.

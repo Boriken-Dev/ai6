@@ -289,12 +289,12 @@ whose `web` is `denied` gets no proxy, so its commands are not restricted by thi
 the field runner (`ai6 runner`), on the Theater's host, so a Run on a remote Theater reaches the
 web from there. The Run's shell reaches what the Theater's network allows, as before, and a
 Station tool proxied over the transport is not offered. `limited` with no host is `denied`.
-`limited`, `open` and an emptied or shortened `web_denied` are weakenings, reported in the
+`limited`, `open` and an emptied or shortened `web_denied` are each reported in the
 Operation's settings notices, and a Run that starts at `open` says so on its Mission's timeline. A
 child that leaves out an entry its parent's `web_denied` has is reported against the parent's list.
 
 A locked ancestor's `web` (`locked = ["web"]`) is a ceiling: a child may set it tighter (`denied`
-under `limited`, fewer hosts, each within the ancestor's hosts), never looser, and its
+under `limited`, fewer hosts, each within the ancestor's hosts), never more than theirs, and its
 `web_denied` must hold every entry of the ancestor's; the roster is refused otherwise. The lock
 binds the Operations under the one that locks, not the Operation itself: its own Agents' rules are
 not clamped by its own lock. A Mission's brief may narrow `web` too, with `"web": {"policy":
@@ -303,7 +303,7 @@ a host that is not a host name or `*.name`, runs at the Operation's value, and i
 records the reason (a brief the Registry cannot read is logged and leaves the Operation's value
 too). The value is read again at every start and resume, so a change applies to the next Run. A
 trial has no web tool whatever the Operation says. On the `claude` handler, a rule of the Agent's
-`allowed_tools` for `WebFetch` or `WebSearch` is lifted as a weakening in an Operation that is
+`allowed_tools` for `WebFetch` or `WebSearch` is lifted, and reported, in an Operation that is
 not under a lock; under a locked ancestor, a rule that reaches further than the ceiling is dropped
 and the handler logs it.
 
@@ -321,10 +321,11 @@ Each entry is a [Claude Code permission
 rule](https://code.claude.com/docs/en/permissions#permission-rule-syntax). A rule in `allowed_tools`
 offers its tool and lifts that tool's default denial, and a deny rule beats an allow rule: that is
 how a `desk` Agent is given a command, `allowed_tools = ["Bash(git status)"]` or all of `Bash`. Each
-allowed rule beyond the default list is a weakening, and so is a rule for what `desk` keeps out,
-however the Agent is configured, since any Agent can come to work at `desk`, and so is a bare `Read`, `Glob` or `Grep`, which lifts the rooting of a desk Run's reads at the working directory: the Station logs
-`Agent "007" is weakened: allowed_tools adds …` at start and when the roster changes and reports it
-at check-in (`agents_weakened`), and a field runner hosting the handler logs it at each launch. Three things
+allowed rule beyond the default list is reported, and so is a rule for what `desk` keeps out,
+however the Agent is configured, since any Agent can come to work at `desk`, and so is a bare `Read`,
+`Glob` or `Grep`, which lifts the rooting of a desk Run's reads at the working directory. The policy
+in force judges them at its `allowed_tools` rule, and a field runner hosting the handler logs
+`allowed_tools adds …`, naming the Agent, at each launch. Three things
 the rules do not say for themselves: a bare `Write` or `Edit` reaches outside the working
 directory; with any `WebFetch` rule, Claude Code also fetches its own pre-approved documentation
 sites; and on Windows with Git Bash any deny rule on `Bash` turns `PowerShell` off unless
@@ -389,7 +390,7 @@ file tools, and a command can read it, as a command can read the harness's envir
 `handler_settings` takes `allowed_tools`, `denied_tools`, `settings`, `auto_update` and `limit_phrases`, and
 not `executable`, which only the `station` record's `[providers.antigravity]` sets. The tool lists are as above, each entry an agy [permission
 rule](https://antigravity.google/docs/permissions?tab=cli) (`command(git status)`) or a tool's name
-(`search_web`), weakenings reported the same way, and `settings`, further `settings.json` keys for the
+(`search_web`), reported the same way, and `settings`, further `settings.json` keys for the
 Run (`modelProvider`), never those that decide what it may do.
 
 ## 00 coordination
@@ -539,7 +540,7 @@ in its catalog is sent code mode's `functions.exec` and `functions.wait`, which 
 so Chief of Staff reviews and such a Moneypenny on Codex are refused, and a review then holds its
 brief with a `review-error` finding. That is the safe outcome: `exec` runs JavaScript whose nested
 tools include `apply_patch`. Run the Chief of Staff and Moneypenny on Claude Code, or accept the
-weakening with `warn` below.
+report with `warn` below.
 
 A `desk` thread is allowed `functions.exec` and `functions.wait`, and `exec` may hold only
 `apply_patch`, the tools of the thread's MCP servers and those that list and read their resources,
@@ -551,7 +552,7 @@ refused, in `strict`, and the error names it.
 | `AI6_CODEX_TOOL_CHECK` in the Agent's environment | When the check fails |
 | --- | --- |
 | `strict` (the default, also when unset) | The thread does not start, and the error names what was found |
-| `warn` | The thread starts; what was found is logged on the Station as a weakening and is the Run's first event (kind `weakened`) |
+| `warn` | The thread starts; what was found is logged on the Station and is the Run's first event (kind `weakened`) |
 
 Any other value refuses to start. The features and the user's MCP servers are switched off in
 both modes.
@@ -747,7 +748,7 @@ as `desk`.
 | --- | --- | --- |
 | `claude` | Reading and searching, editing inside the working directory and AI6's MCP servers; no `Bash` or `PowerShell` ([the list](#what-a-claude-code-mission-may-call)). On a remote Theater, `fs_read` and `fs_list`, and no `exec`, `fs_write`, `edit` or `apply_patch` | The whole list, with green ink on each command |
 | `codex` | File changes inside the working directory and AI6's MCP servers, and no command. Codex reads through commands, so such a Run can read no file: it has its prompt and its project's `AGENTS.md`. It starts only after the [tool check](#codex-tool-check) finds no command tool. On a remote Theater, as `claude` | Codex's own tools, with green ink on each command and file changes inside the working directory |
-| `acp` | Refused, at start and resume, because AI6 does not choose an external agent's tools; `unconfined_desk = true` in its `handler_settings` starts it with whatever tools the agent has, [reported as a weakening](acp.md#permissions-and-restricted-modes) | The agent's own tools, with green ink on each command; on a remote Theater only with `client_tools = true`, when the Station answers its `fs/*` and `terminal/*` requests from the Theater ([A remote Theater](acp.md#a-remote-theater)) |
+| `acp` | Refused, at start and resume, because AI6 does not choose an external agent's tools; `unconfined_desk = true` in its `handler_settings` starts it with whatever tools the agent has, [which is reported](acp.md#permissions-and-restricted-modes) | The agent's own tools, with green ink on each command; on a remote Theater only with `client_tools = true`, when the Station answers its `fs/*` and `terminal/*` requests from the Theater ([A remote Theater](acp.md#a-remote-theater)) |
 
 Answer-only Runs and Moneypenny have limits of their own at any clearance. None of this
 isolates a command an Agent may run: [a command reaches what the Theater's OS user
@@ -841,7 +842,7 @@ rebuilt (one ConPTY broke, or with a control other than colour inside it) and on
 command no `item/started` announced earlier under the same item id: its command may not be
 what Codex asked; each is logged and recorded as a `declined` event. In remote-hands mode the Station checks every
 command of the Theater's tools, and of Codex's exec-server, itself. The hook is the `ai6` program hosting the handler unless the
-Agent's roster environment names another in `AI6_GREEN_INK_GATE` (reported as a weakening; a
+Agent's roster environment names another in `AI6_GREEN_INK_GATE` (which is reported; a
 start or resume request cannot set it), and it is given the Run's Cable URL in its own
 arguments. The Station sets `AI6_GREEN_INK_TIMEOUT` and `AI6_GREEN_INK_NESTING` in the
 Run's environment from its `station` record (`[green_ink] gate_timeout`, `[approvals]
@@ -1009,7 +1010,7 @@ dir = "/etc/ai6/secrets"
   Operation covers its descendants): an Agent that works for two Operations holds each one's
   credentials only in that one's Runs, and a lease asked for another Operation's secret is
   refused without its value. A secret that lists none is every Operation's, which the startup log
-  names as a weakening. What a loadout adds to the environment for one Operation alone goes in
+  names and reports. What a loadout adds to the environment for one Operation alone goes in
   `[loadout.<id>.operation.<operation>] env = { ... }`; a Run's environment is built from the Agent and
   its Operation, never the union of every Operation's. Station variables reach a Run only through
   the `[harness] os_env` allowlist.
@@ -1025,8 +1026,8 @@ dir = "/etc/ai6/secrets"
   ordinary secret.
 - The built-in providers read each value when it is leased: `file` from a file on the Station
   (`secrets/<name>` in its configuration directory by default; a relative `key` is relative to
-  that directory), `env` from the Station's own environment. The environment is the weaker
-  choice, logged as a weakening at start: every process the Station starts on its own host
+  that directory), `env` from the Station's own environment. The environment keeps it less
+  private and is logged at start: every process the Station starts on its own host
   inherits it, a harness among them, green ink or not. A provider that leases, such as a vault
   client whose leases expire on their own, revokes what it issued. Leases last an hour (the `station` record's
   `[secrets] lease_ttl`, at most `max_lease_ttl`) and are revoked when the Mission ends or
@@ -1041,7 +1042,7 @@ dir = "/etc/ai6/secrets"
   `targets`: once per approval, ever (the Registry records the use, so another Station or a
   restart does not lease it again), for no longer than the approval lasts. A green ink secret
   without `targets`, and one served by a built-in provider (whose value a revocation cannot take
-  back), is logged as a weakening at start. The Agent asks with `request_approval`, and the
+  back), is logged at start. The Agent asks with `request_approval`, and the
   credential is in its environment from the next Run start or resume after the
   operator signs. When the approval expires or is revoked, the Station revokes the lease at
   its provider within a scheduler pass (`credential` / `revoked` on the timeline); a provider
@@ -1057,7 +1058,7 @@ dir = "/etc/ai6/secrets"
   the approval, never a value.
 
 Credentials already on a Theater outside these leases (a git credential helper, an SSH
-agent, a CLI login) are reported as weakenings; see [Fitting a Theater
+agent, a CLI login) are reported; see [Fitting a Theater
 out](theaters.md#fitting-a-theater-out).
 
 ### Secret providers
@@ -1073,8 +1074,8 @@ Three are built in, so they work before anything loads:
 | Provider | `key` | Settings | Notes |
 | --- | --- | --- | --- |
 | `file` | a path, relative to `dir` | `dir`, default the Station's secrets directory (`[station.secrets] dir`) | one trailing newline is dropped |
-| `env` | an environment variable of the Station | none | a weakening: every process the Station starts inherits it |
-| `inline` | none | none | the value is the field `value`; a weakening: it sits in the configuration |
+| `env` | an environment variable of the Station | none | reported: every process the Station starts inherits it |
+| `inline` | none | none | the value is the field `value`; reported: it sits in the configuration |
 
 A fourth, `registry`, keeps a value in the Registry, encrypted under a **scope key**: `key` is the
 value's name, and a new value goes under the field `scope` (`global`, `operation:<id>` or
@@ -1089,7 +1090,7 @@ replaced at its source. A Station without a wrap is refused, and the last Statio
 be removed. A Station makes the provider itself, so it needs a Registry and a sealing key and no
 bootstrap file can read from it. A secret reads from the scope it names, `global` when its `scope`
 names none, and a value another scope holds under that name is refused (`scope = "any"` takes
-whichever, which is the weakening it says). A Station moves a value an earlier build sealed
+whichever, which is what its report says). A Station moves a value an earlier build sealed
 separately to each Station under the `global` scope key at start, wrapped for the Stations it was
 sealed to; one it cannot open or wrap stays for another Station. The Registry holds only ciphertext
 and wraps.
@@ -1170,7 +1171,7 @@ expired, below the newest (epoch, revision) it accepted, signed for another revi
 certified. A person keeps a root key where no Station runs (`ai6 secret-trust keygen`, which writes a file only that user can open, on Windows too), certifies M's key and the
 gateway's (`ai6 secret-trust certify --subject m --purpose scope-key-records --purpose secret-requests --purpose
 station-sealing --serial 1 --days 90`), and pins the root on each Station (`ai6 secret-trust pin --out sealing.trust
---root ed25519:HEX`). The trust file is the Station's own, never a Registry record, so a Registry writer cannot change it, and it is a guatiao value in guatiao's wire form, not text to edit by hand: write it with `ai6 secret-trust pin`; a Station that an earlier release left with a JSON one converts it, and its marks, revocations, succession (`identity.succession`) and peer addresses (`peers/addresses`, both renamed from `….json`), with `ai6 identity rewrite` while stopped (`ai6 config check` names the files still in the old encoding or under an old name, and a Station refuses to start on one). `--unsigned` is the reported weakening that accepts everything unsigned and signs nothing, and a Station with no root
+--root ed25519:HEX`). The trust file is the Station's own, never a Registry record, so a Registry writer cannot change it, and it is a guatiao value in guatiao's wire form, not text to edit by hand: write it with `ai6 secret-trust pin`; a Station that an earlier release left with a JSON one converts it, and its marks, revocations, succession (`identity.succession`) and peer addresses (`peers/addresses`, both renamed from `….json`), with `ai6 identity rewrite` while stopped (`ai6 config check` names the files still in the old encoding or under an old name, and a Station refuses to start on one). `--unsigned` is the reported choice that accepts everything unsigned and signs nothing, and a Station with no root
 refuses every record and says so. M's key is held in a file a vault or HSM agent writes (`signer_file` in the trust
 file, its certificate in `FILE.cert`), or, as the fallback the Station reports, sealed in the Registry to the
 Headquarters-eligible Stations (`ai6 secret-trust seal-key`), any of which can then sign. To replace M's key, certify the
@@ -1200,7 +1201,7 @@ sealed to, then `--publish` to store it in the Registry or `--out` to leave it i
 `sealing.cert`, which the Station publishes itself at start. A grant or login seal to a Station with no valid certificate
 is refused, naming what to run; a `pins` entry is an extra check beside it. A Station accepts a higher serial of a
 Station's certificate from then on, as it does M's. `uncertified_stations` in the trust file (`ai6 secret-trust pin
---uncertified-stations`) is the reported weakening that wraps and seals to a published key with no certificate, as
+--uncertified-stations`) is the reported choice that wraps and seals to a published key with no certificate, as
 before. What a Station's trust gives up is named at each check-in (`secrets_weakened`), journaled once at start
 (`secret.trust.weakened`) and printed to standard error.
 
@@ -1220,7 +1221,7 @@ whichever gateway answers) in the summary Overview, the bell and Moneypenny read
 revocations read before, so one unreadable record locks none of them out. A
 Registry that does not answer leaves what was read before. A Registry
 writer can still withhold or delete a record before a Station reads it, so a certificate's short validity stays the bound.
-`ignore_revocations` in the trust file (`ai6 secret-trust pin --ignore-revocations`) is the reported weakening that
+`ignore_revocations` in the trust file (`ai6 secret-trust pin --ignore-revocations`) is the reported choice that
 passes over them. A Registry with no revocation records behaves as before, and a Station or gateway built before this
 ignores the records, so upgrade the gateway and every Station for a revocation to hold everywhere.
 
@@ -1266,12 +1267,12 @@ key of its own. Nothing yet asks a person for a secret; this is the trust those 
   `secret.provide` or `secret.reveal` on some Operation; each certificate is audited as `secret.device` (the person, the
   device's `sha256:` identity and when it ends). The certificate holds for `[unex.secret_prompts]
   device_certificate_lifetime` seconds (default 28800, never past the gateway's own certificate); a longer one is
-  reported as looser, and 0 or a lifetime the clock cannot add to the time is refused.
+  reported, and 0 or a lifetime the clock cannot add to the time is refused.
 - A host that is shown a device or Station certificate checks it against the roots it pins and the revocations it read,
   never against what the sender says: the root's certificate for the gateway; the gateway's signature; validity (with the
   clock skew); that the certificate lies within the gateway certificate it was signed under (and names its serial, so a
   renewed gateway certificate lends nothing to an older device certificate); that it is no longer than `device_lifetime_max`
-  of `sealing.trust` (default 28800 seconds, and the clock skew on top; a larger value is reported as a weakening, and 0 is
+  of `sealing.trust` (default 28800 seconds, and the clock skew on top; a larger value is reported, and 0 is
   refused; the gateway warns at start when its own `device_certificate_lifetime` is longer); and the serial floor, one per
   person and device. A Station certificate signed by a root that also carries an issuer certificate is refused, and no host
   remembers the serial of an issuer it did not verify.
@@ -1350,11 +1351,11 @@ and shows the checked chain with the form.
   `longest_wait`), or an error when the claim ends or the Run does; at the Run's end its records go. When no one holds the Run
   it writes `wanted`, which lapses after `longest_wait`. The device's signature is checked by the gateway and by the Station,
   so neither has to trust the other.
-- **Settings and what loosens them.** `station` `[secret_prompts]`: `poll` 1 (a pace), `presence` 60, `longest_wait` 180,
+- **Settings and which values are reported.** `station` `[secret_prompts]`: `poll` 1 (a pace), `presence` 60, `longest_wait` 180,
   `message_bytes` 80 KiB and `pending_per_run` 8; `unex` `[secret_prompts]`: `message_bytes` 80 KiB and `seen_every` 15 (a
   pace: a claimant's reads are written that often at most, so keep it near a quarter of the Stations' `presence`).
-  A longer `presence` or `longest_wait`, and a larger or unbounded `message_bytes` or `pending_per_run`, are reported as
-  looser; 0 is refused.
+  A longer `presence` or `longest_wait`, and a larger or unbounded `message_bytes` or `pending_per_run`, are
+  reported; 0 is refused.
 - **A Run's secret tools.** A `field` or `00` Run (not a `desk` Run, and not one held to reading) lists `secret_request`,
   `secret_use` and `secret_show` from `coqui-acp-secrets`; the Station builds one `Secrets` per claim. It opens the session
   `RUN/0` when the Run is bound, ends it and opens `RUN/GENERATION` at every change of claimant (a takeover, a release, a
@@ -1413,7 +1414,7 @@ ai6-secret-bitwarden` and list the libraries under `[station.plugins]`):
   from an unlock is kept and replaced once when it lapses. `data_dir` gives the CLI a state
   directory of its own, which a provider that logs in needs so it never logs out a CLI a person
   uses; `server` points that CLI at a Vaultwarden and is refused when the CLI is logged in to
-  another. A server address is `https`; `allow_http = true` accepts `http`, the weakening for a
+  another. A server address is `https`; `allow_http = true` accepts `http`, the reported choice for a
   lab. It reads, and does not store or lease. A stale read follows the CLI's own vault copy: run
   `bw sync` where it is out of date.
 
@@ -1613,9 +1614,9 @@ network = []                                 # the hosts it may reach; none is n
   `loadout_support`, per part, with `None` or a reason; the Station refuses a Run whose loadout
   needs a part declared unsupported (the Mission waits, with the reason, until the configuration
   changes), and a handler on a runner refuses it again at its own start.
-- **A weakening is accepted by the loadout and reported.** `accept` lists what may go unenforced:
+- **What goes unenforced is accepted by the loadout and reported.** `accept` lists what may go unenforced:
   `mcp_deny_unenforced`, `sandbox_write_unenforced`, `sandbox_network_unenforced`. Each such part
-  is logged (`ai6: weakening: ...`) and recorded on the Operation's timeline
+  is logged and recorded on the Operation's timeline
   (`loadout_weakened`) when the Run starts. A server a handler cannot start is never accepted
   away.
 
@@ -1720,10 +1721,10 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   unless the pool says `allow_inline_credentials = true`, which is off by default; a reference of any other form (an
   inline `{ provider, key }`) is never read for an account, whatever the pool says. Where no host describes the kind,
   only `{ secret = "<name>" }` is stored while the setting is off. Each account that holds a value written in its record
-  is a reported weakening (`pool.<id>.account.<name>.inline_credential`), and the pool's own setting is reported too.
+  is reported (`pool.<id>.account.<name>.inline_credential`), and the pool's own setting is reported too.
   **The gateway never stores such a value in the clear.** When it takes the write of a pool that allows them, it asks the
   Stations that hold the pool's `credential_scope` key (`global` unless the pool sets `operation:<id>` or
-  `compartment:<id>`; the weakening line names it) to put each value as a Registry secret, then stores the pool with
+  `compartment:<id>`; the report's line names it) to put each value as a Registry secret, then stores the pool with
   `{ secret = "pool.<pool>.<account>.<key>.<8 hex>" }` in its place and a `[secret.<name>]` record naming the `registry`
   provider and that scope. The person needs `config.manage` on `config:secrets` besides the pool's own rights. With no
   Station to ask (the scope has no key yet, no Station is certified) the write is refused and nothing is stored; an
@@ -1752,7 +1753,7 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   `retired`, `remove_request`, `remove_attempts`, `remove_after`); a mark names the configuration scope, the pool, the
   account and the setting, and a secret is retired only when no pool of any scope and no other record names it. The
   sweep runs at `[unex.moved_credentials] sweep_every` (30 seconds) whatever the provider poll is, stops asking for a
-  value whose removal failed `remove_attempts` times (5; more is a weakening) and reports it, and removes values of a
+  value whose removal failed `remove_attempts` times (5; more is reported) and reports it, and removes values of a
   moved name that have no record and no pool, once they are older than a request lives.
 - **Credentials from the provider's sign-in.** `credentials = "sign-in"` (the default is `secret`) takes them from the
   sign-in the provider itself offers instead of from loadout secrets: LiteLLM's SSO (`litellm-sso`, a page opened in a
@@ -1778,7 +1779,7 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   `by_standard` table (`api-gateway` has one) may name another address for a standard and the credential key the harness is
   given the key under: `auth_token` sends it as `ANTHROPIC_AUTH_TOKEN`, a bearer token, where `api_key` sends `ANTHROPIC_API_KEY`. An
   account of such a kind takes no `env`. An `http` address that is not this machine's is accepted and reported as a
-  weakening (`pool.<id>.account.<name>.base_url`). Each kind's `notices` (what using it weakens) are logged when a Run
+  report (`pool.<id>.account.<name>.base_url`). Each kind's `notices` (what using it brings with it) are logged when a Run
   starts and shown with the account on the pool board.
 - **Usage and models.** The Station asks the provider that keeps the kind, with every credential the account holds and
   its settings. `anthropic-api-key` and `openai-api-key` have their vendor's provider, which lists the key's models from
@@ -1798,7 +1799,7 @@ unavailable.
 
 - **Sandbox.** JavaScript, WebAssembly and Luau libraries run in a sandbox that reaches nothing the host does not lend.
   **A Python or Lua library serving `ai6_account_provider` runs with the Station's privileges**: it is allowed, and
-  reported as a weakening at check-in (`<library> (python) serves ai6_account_provider and runs with the Station's
+  reported at check-in (`<library> (python) serves ai6_account_provider and runs with the Station's
   privileges`). Every script source that serves one runs its calls under limits (5 000 000 operations and 120 000 ms)
   for each of `operations` and `time_ms` the source's own settings (`limits`) do not give.
 - **No credential in the grant.** A script is handed the account's settings and no credential. It reaches a secret only
@@ -1836,7 +1837,7 @@ followed.
 - **Where it may go.** Only to the scheme, host and port of the values the account's own record gives to the
   settings its kind marks as an address (`endpoints[].key`, or `format: uri`), so an account's key goes only to the
   address the account names. A kind's endpoint defaults are the provider's own words and count only for a native
-  provider of a kind AI6 itself maps to it (the table above): a script's declared default is no origin. `station.accounts.host_fetch_origins = "any"` lets it go to any other address and is a weakening.
+  provider of a kind AI6 itself maps to it (the table above): a script's declared default is no origin. `station.accounts.host_fetch_origins = "any"` lets it go to any other address and is reported.
 - **What it never reaches.** Link-local and cloud metadata addresses (`169.254.0.0/16`, `fe80::/10`,
   `169.254.169.254`, `fd00:ec2::254`, `fd20:ce::254`, `0.0.0.0/8`, the other clouds' metadata services and the NAT64
   forms of these), whoever asks and even when the account
@@ -1851,7 +1852,7 @@ length of the name asked, never the name, since a provider could ask with the cr
 18 bytes)`), and the rest are counted in one `account.host.refused.capped` record. A target that holds a value the call
 leased is never written. When the call is over every lookup answers gone.
 
-| Setting (`station` record, `[accounts]`) | Default | Weakened by |
+| Setting (`station` record, `[accounts]`) | Default | Reported when |
 | --- | --- | --- |
 | `host_fetch_origins` | `account` | `any` |
 | `host_fetch_bytes` | 1 MiB | a larger value, or `null`; 0 turns fetches off |
@@ -1860,7 +1861,7 @@ leased is never written. When the call is over every lookup answers gone.
 | `host_fetches` | 16 | a larger value, or `null`; 0 turns fetches off |
 | `host_refusals_audited` | 4 | a larger value, or `null` |
 
-Each weakening is reported at check-in (`station.accounts.host_fetch_bytes 2097152 is looser than the default 1048576`).
+Each is reported at check-in (`station.accounts.host_fetch_bytes = 2097152 (default: 1048576)`).
 
 `env = "VAR"` puts the value (or directory) in another variable, which no provider applies; a handler other than
 `claude` or `codex` needs it for `config-dir`. Each account's secret is an ordinary loadout
@@ -1886,7 +1887,7 @@ a person approved.
   Station puts back the ones that are not secrets that the Agent's environment had (`ANTHROPIC_BASE_URL`,
   `OPENAI_BASE_URL`, a cloud switch, a region, a profile), as before. A loadout
   secret whose `env` is one of those variables is not issued to a pooled Agent's Run, and
-  that is logged as a weakening. The claim is one Registry write, so two Stations never both
+  that is logged. The claim is one Registry write, so two Stations never both
   take the last place of an account, and it takes the place of any claim the Mission held, on
   another account or by another Station: a Run is counted once, also after another Station takes
   it over. A resumed Run keeps its account while it has room, and moves only to an
@@ -1924,10 +1925,10 @@ a person approved.
   `[providers.codex] limit_kinds` (`usage_quota`, `rate_limit`, `credit` and `context_window` by default)
   names the errors that limit an account; an overload (`serverOverloaded`, `flexUnavailable`,
   `policyCapacityUnavailable`) fails the turn once Codex stops retrying and marks no account.
-- **Weakenings**, logged at start: a `config-dir` account hands the harness a login kept on
+- **Reported**, and logged at start: a `config-dir` account hands the harness a login kept on
   disk; a Codex login kind writes its login to a `CODEX_HOME` under the Station's state
   directory (mode `0700` on Unix; on Windows it keeps the access list it inherits, logged as
-  a weakening; with `cli_auth_credentials_store = "file"` so it stays there), kept while the
+  reported; with `cli_auth_credentials_store = "file"` so it stays there), kept while the
   Mission may resume its thread and removed once the Mission is over, also after its pool is
   gone. Only the directories the Station made there are removed, and nothing while its Mission
   book cannot be read. That home is on the Station, so the harness must run on the Station's
@@ -2150,7 +2151,7 @@ Office and in `ai6ctl pools`, and it is an item (`login_needs_person`) of the su
 Stations. Whether that is safe depends on the CLI and on its provider. What each measured CLI does is
 below; nothing here was run against a real login, and whether a provider rotates a refresh token and
 whether an old access token stays good after a renewal are unmeasured for all of them. Until they are,
-set `max_concurrent = 1` for a login whose provider may rotate; a person may set more, as a weakening.
+set `max_concurrent = 1` for a login whose provider may rotate; a person may set more, which is reported.
 
 | CLI, version | Files | Moved by | Renews with no model turn | Refused refresh | A running harness |
 | --- | --- | --- | --- | --- | --- |
@@ -2252,7 +2253,7 @@ a model at all; an Agent that needs another model's behaviour is another Agent.
   names no check is taken as available, as before. No reason or log line carries the key or what
   the other end said. An answer stands for `[roster.model_check] every` seconds, whether the model
   was there or not (60 by default, edited like the rest of the `roster` record; 0 asks at every
-  weighing of the route, and there is no least value). A longer `every` is reported as a weakening,
+  weighing of the route, and there is no least value). A longer `every` is reported,
   since a model that left is trusted for that long.
 - **A route with no pool** has one account of its own that hands over nothing, kept in the Registry
   under a `route-…` ID and labelled with the Agent, handler and model. So every Station sees its
@@ -2439,7 +2440,7 @@ overlays = ["rust"]
   special file, a name a platform would alias and two paths equal under ASCII case make the
   tree unreadable. A changed, added or renamed file changes it. A mismatch refuses and nothing
   overrides it: to accept other bytes, change the pin. An overlay with no pin is refused unless
-  the `station` record's `[overlays] unpinned = true`, a weakening reported as `unpinned` for
+  the `station` record's `[overlays] unpinned = true`, reported as `unpinned` for
   each such overlay every time it is issued.
 - **`OVERLAY.md`.** When there is no `overlay.cfg`, the manifest is the front matter of `OVERLAY.md`
   (YAML unless a `#!` format line names another format) and its body is the overlay's context. An
@@ -2503,7 +2504,7 @@ replaces that default. Every skill an overlay offers passes the checks Moneypenn
 applies to `SKILL.md`: front matter naming the skill with a description, and no key that grants
 tools or injected command.
 
-- **Weakenings.** A default env script or setup that runs, a setup with the network, a
+- **Reported.** A default env script or setup that runs, a setup with the network, a
   dependency file installed (`deps-network`) or not locked (`unlocked-dependencies`), a secret
   read, a sensitive variable set and the others AOS lists are computed for each overlay, with the
   overlay and the variable or path, never a value.
@@ -2610,7 +2611,7 @@ Code needs what runs it where the Run runs. Text does not: an overlay with only 
   is missing and which overlay needs it, until it is there.
 - **Dependencies** go into an environment of each overlay's own, keyed by its digest, whatever
   `environment` the overlay chooses, so a pin covers exactly the packages its Runs get. AOS
-  allows a consumer this policy, and it is not a weakening, since it shares less. It is built before
+  allows a consumer this policy, and it is not reported, since it shares less. It is built before
   the harness starts, outside its sandbox, and is read-only after. A file with an option in it, a
   direct URL, or only some requirements hashed is refused. `deps-network` is reported for each
   install, and `unlocked-dependencies` for a file not locked. npm runs no package's install scripts.

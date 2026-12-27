@@ -49,7 +49,7 @@ as the value of `Settings` (the provider's `config`).
 | `assignee` | none | only issues assigned to this username |
 | `token_env` | `GITLAB_TOKEN` | environment variable holding the token |
 | `api_url` | `https://gitlab.com/api/v4` | REST root; `https`, or `http` on loopback only |
-| `ca_file` | none | absolute path of a PEM file of certificate authorities trusted besides the public roots; a file that cannot be read or holds no certificate is refused, and a set one is reported as a weakening |
+| `ca_file` | none | absolute path of a PEM file of certificate authorities trusted besides the public roots; a file that cannot be read or holds no certificate is refused, and a set one is reported |
 | `request_timeout_secs` | 30 | seconds one request may take; 0 is refused |
 | `rate_limit_wait_secs` | 60 | seconds a poll waits when a 429 names no `Retry-After`; 0 is refused |
 | `page_size` | 100 | issues, comments or labels asked for per page; 0 is refused |

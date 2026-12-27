@@ -3265,7 +3265,7 @@ fn a_serving_station_applies_station_record_pairing_changes_live_without_restart
     assert!(peer(&inviter, &["ping", &joiner_id, &joiner.peer]).0);
 
     let log = std::fs::read_to_string(inviter.root.path().join("station.log")).unwrap_or_default();
-    assert!(log.contains("station peers.pin is bool(true)"), "{log}");
+    assert!(log.contains("station peers.pin is true."), "{log}");
     assert!(
         log.contains("restarted for updated pairing settings"),
         "{log}"

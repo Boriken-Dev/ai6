@@ -110,7 +110,7 @@ pub struct UnexGatewayLimits {
     #[schema(title = "A terminal write lease lasts")]
     #[map(default = UnexGatewayLimits::default().write_lease_ttl)]
     pub write_lease_ttl: Seconds,
-    /// Characters the Station token holds at least; a smaller value is looser.
+    /// Characters the Station token holds at least; a smaller value accepts a shorter token.
     #[schema(title = "Shortest Station token", format = "bytes")]
     #[map(default = UnexGatewayLimits::default().station_token_min_bytes)]
     #[builder(rank = "ascending")]
@@ -121,7 +121,7 @@ pub struct UnexGatewayLimits {
     #[builder(rank = "descending")]
     pub origin_bytes: Limit,
     /// Seconds a sign-in that names no lifetime gets, and each renewal gives from then, more than 0
-    /// and within `access_token_max_ttl`; longer is looser.
+    /// and within `access_token_max_ttl`. Longer: a stolen token works that long.
     #[schema(title = "A sign-in lasts")]
     #[map(default = UnexGatewayLimits::default().access_token_ttl)]
     #[builder(rank = "descending")]
@@ -195,7 +195,7 @@ pub struct UnexGatewayLimits {
     #[builder(rank = "descending")]
     pub browser_links_per_sign_in: Limit,
     /// Seconds a browser link has, from its first byte, to prove its key and name its sign-in
-    /// before it is dropped; one deadline for the whole of it. Longer is looser.
+    /// before it is dropped; one deadline for the whole of it. Longer: an unproven link is held that long.
     #[schema(title = "A browser link must prove itself within")]
     #[map(default = UnexGatewayLimits::default().browser_proof_wait)]
     #[builder(rank = "descending")]
@@ -232,7 +232,7 @@ pub struct UnexGatewayLimits {
     pub station_recheck: Seconds,
     /// Seconds the gateway's copy of the Station enrolments may go without a successful read of
     /// the Registry before every Station link it serves ends: a link is served only on what the
-    /// Registry said lately. At least `station_recheck`; longer is looser.
+    /// Registry said lately. At least `station_recheck`. Longer: an older answer is served on.
     #[schema(title = "A Station link needs a Registry read within")]
     #[map(default = UnexGatewayLimits::default().station_link_staleness)]
     #[builder(rank = "descending")]
@@ -965,26 +965,26 @@ impl Default for UnexLiaisonLimits {
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct UnexSecretPromptLimits {
-    /// Seconds a device certificate the gateway signs holds, more than 0. Longer is looser: a
+    /// Seconds a device certificate the gateway signs holds, more than 0. Longer: a
     /// stolen device and its certificate answer prompts until it ends or a root revokes it.
     #[schema(title = "A device certificate lasts")]
     #[map(default = UnexSecretPromptLimits::default().device_certificate_lifetime)]
     #[builder(rank = "descending")]
     pub device_certificate_lifetime: Seconds,
     /// Seconds a device has to prove it holds its key after the gateway gave it a nonce, more
-    /// than 0. Longer is looser.
+    /// than 0. Longer: an unused nonce is taken that much later.
     #[schema(title = "A device proof waits")]
     #[map(default = UnexSecretPromptLimits::default().nonce_wait)]
     #[builder(rank = "descending")]
     pub nonce_wait: Seconds,
-    /// Nonces one person may hold at once, for devices that are enrolling; at least 1. More is looser.
+    /// Nonces one person may hold at once, for devices that are enrolling; at least 1. More: one person holds that many open.
     #[schema(title = "Device nonces per person")]
     #[map(default = UnexSecretPromptLimits::default().nonces_per_person)]
     #[builder(rank = "descending")]
     pub nonces_per_person: Limit,
     /// Bytes of an answer the gateway takes to a prompt: a schema's worth of ciphertext and the
-    /// words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or
-    /// `none` is looser.
+    /// words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger, or
+    /// `none`, lets one answer take that much of the gateway.
     #[schema(title = "Largest prompt answer", format = "bytes")]
     #[map(default = UnexSecretPromptLimits::default().message_bytes)]
     #[builder(rank = "descending")]
@@ -1058,7 +1058,7 @@ mod frames_rows {
 /// `[relay]`: how the gateways that share a Registry send each other mail and frames through it.
 ///
 /// Every key but `mail_ttl` paces the relay or bounds what one gateway holds for it, so none of
-/// those is a weakening; a `mail_ttl` longer than the default is, since it bounds how long mail waits
+/// those changes what may be read; a `mail_ttl` longer than the default does, since it bounds how long mail waits
 /// in the database. What the Registry is asked is fixed by these and not by the traffic: per gateway, one read of the
 /// new mail per `poll`, one write of its presence per `presence_every`, and a full read of each
 /// family it mirrors per `resync`.
@@ -1084,8 +1084,8 @@ pub struct UnexRelayLimits {
     #[schema(title = "A gateway counts as up for")]
     #[map(default = UnexRelayLimits::default().presence_ttl)]
     pub presence_ttl: Seconds,
-    /// Seconds a piece of mail waits for its taker before it is dropped, more than 0. Longer is
-    /// looser: mail, sealed under the relay key, sits in the database that long.
+    /// Seconds a piece of mail waits for its taker before it is dropped, more than 0. Longer:
+    /// mail, sealed under the relay key, sits in the database that long.
     #[schema(title = "Mail waits")]
     #[map(default = UnexRelayLimits::default().mail_ttl)]
     #[builder(rank = "descending")]
@@ -1173,8 +1173,8 @@ pub struct UnexMovedCredentialLimits {
     #[schema(title = "The sweep runs every")]
     #[map(default = UnexMovedCredentialLimits::default().sweep_every)]
     pub sweep_every: Seconds,
-    /// Times the removal of one retired value is asked before the sweep stops asking and reports it, at least 1. More
-    /// is looser: a value that cannot be removed is asked about for longer; `none` never stops.
+    /// Times the removal of one retired value is asked before the sweep stops asking and reports it, at least 1. More:
+    /// a value that cannot be removed is asked about for longer; `none` never stops.
     #[schema(title = "Removals asked before giving up")]
     #[map(default = UnexMovedCredentialLimits::default().remove_attempts)]
     #[builder(rank = "descending")]

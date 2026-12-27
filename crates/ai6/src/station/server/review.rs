@@ -41,7 +41,7 @@ use crate::directorates::registry::timeline::TimelineEvent;
 pub(super) const REVIEW_EVENT: &str = "review";
 
 /// What a review brief's owner keeps of a brief's naming of a policy: the policy per gate and who
-/// the naming speaks for. A Mission keeps it, so a later change to who may weaken does not reach
+/// the naming speaks for. A Mission keeps it, so a later change to who may ask for less does not reach
 /// what was asked, and nothing but the brief's provenance decides who it speaks for.
 pub(super) fn naming_of(state: &DaemonState, brief: &Brief) -> Option<BriefNaming> {
     let choice = choice_in_data(&brief.data)?;
@@ -338,7 +338,7 @@ fn open_review(
     tracing::info!("Mission {mission_id:?}: its {gate} review kept changing as it was opened");
 }
 
-/// Records on the timeline and in Audit that a brief's naming did not take, or weakened a review.
+/// Records on the timeline and in Audit that a brief's naming did not take, or lowered a review.
 fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied: &AppliedPolicy) {
     let mission_id = mission.mission_id.as_str();
     let operation = mission.operation_id.clone().unwrap_or_default();
@@ -1705,7 +1705,7 @@ async fn go_on_after_plan(state: &DaemonState, mission_id: &str) {
     }
 }
 
-/// Records, once when a Mission is created, a brief's naming that did not take or that weakened a
+/// Records, once when a Mission is created, a brief's naming that did not take or that lowered a
 /// review, for each gate.
 pub(super) fn note_naming(state: &DaemonState, mission_id: &str) {
     let Some(mission) = state

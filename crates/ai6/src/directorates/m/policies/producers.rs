@@ -81,8 +81,8 @@ pub(super) fn with(value: &Value, path: &[&str], new: &Value) -> Value {
     copy.into()
 }
 
-/// The values a ranked key takes that are looser than its default: one step past it, and the bound
-/// lifted where the type can lift it. An ascending key is looser the smaller it is.
+/// The values a ranked key takes that rank below its default: one step past it, and the bound
+/// lifted where the type can lift it. An ascending key ranks lower the smaller it is.
 pub(super) fn looser(item: &Ranked) -> Vec<Value> {
     let Some(default) = item.default.as_deref() else {
         return Vec::new();

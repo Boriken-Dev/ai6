@@ -1285,7 +1285,7 @@ impl PeerService {
             }
         }
         // A peer with no known address that has not dialed holds the switch unless the operator
-        // allowed going ahead (`switch_without_peers`, reported as a weakening).
+        // allowed going ahead (`switch_without_peers`, which is reported).
         if !limits.switch_without_peers {
             waiting += unaddressed;
         }

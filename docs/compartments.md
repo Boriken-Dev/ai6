@@ -137,7 +137,7 @@ the sender `cable.send` on that recipient's Mission or Operation, as well as the
 cross_operation = "compartments"       # default; "station_grants" lets a Station grant cross
 ```
 
-`"station_grants"` is a weakening, logged at start and reported at check-in as `cables_weakened`.
+`"station_grants"` is logged at start and reported at check-in as `cables_weakened`.
 Discovery follows the same line: `discover_agents` shows another Operation's Agents only through a
 compartment, by codename, Operation and Mission, never by Station, Theater or Run.
 
@@ -163,7 +163,7 @@ what a `hold` mode held; any other action there is invalid.
 
 `rate` and `burst` count in the bucket `compartment:<id>`, shared by every Station on the Registry;
 `sender_rate` and `sender_burst` in `compartment:<id>:sender:<agent>`. Each takes `none` for no
-bound. A limit looser than its default is a weakening, shown in the record
+bound. A limit past its default is shown in the record
 and logged when the configuration is applied. The roster's `max_compartment_rules` (10,000) bounds
 read-ins times covers per compartment; `none` lifts it. The sending Station's per-Agent bucket, the
 one-hop rule and the body limit still apply. A relay sees the Runs of its own Station, so a
@@ -198,7 +198,7 @@ against what was read.
 
 | Route | Answers |
 | --- | --- |
-| `GET /v1/user/compartments`, `/{id}` | The record, its weakenings, and the entries the person may see |
+| `GET /v1/user/compartments`, `/{id}` | The record, what of it is outside the policy, and the entries the person may see |
 | `GET /v1/user/compartment-form` | The form its settings are edited with |
 | `PUT`, `DELETE /v1/user/compartments/{id}` | Its description, actions, floor and limits; never covers or read-ins |
 | `PUT`, `DELETE /v1/user/compartments/{id}/covers/{resource}` | One cover, `operation:<id>` or `mission:<id>` |
@@ -223,7 +223,7 @@ ai6ctl missions --compartment KESTREL
 ai6ctl missions products ai6-41
 ```
 
-Outer Office has a **Compartments** page: settings through the form, a Weakened chip, covers and
+Outer Office has a **Compartments** page: settings through the form, a **Setting differs from default** chip, covers and
 read-ins as lists, with **Cover…** offering only the Operations where the person holds
 `compartment.cover`. An Operation shows the compartments that give the person something there, and
 the Missions page filters by compartment. Moneypenny's `compartments` tool reads the same list.

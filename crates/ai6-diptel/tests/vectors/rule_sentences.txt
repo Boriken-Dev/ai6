@@ -2,6 +2,8 @@
 # ai6-diptel (RuleView::sentence) and Outer Office (ruleSentence) are both held to these lines.
 equal|none|||default|install|The policy default expects none. Set in the install layer.
 equal||||default|install|The policy default expects an empty value. Set in the install layer.
+equal|none_or_verified|||default|install|The policy default expects a verified database connection, or none. Set in the install layer.
+equal|compartments|||default|install|The policy default expects Compartments to decide what crosses an Operation. Set in the install layer.
 within|1..10|||default|install|The policy default expects a value from 1 to 10. Set in the install layer.
 within|1..|||default|install|The policy default expects at least 1. Set in the install layer.
 within|..10|||default|install|The policy default expects at most 10. Set in the install layer.

@@ -53,7 +53,7 @@ check_in = 5
 scrollback = 2000
 ```
 
-Configured choices that loosen a default are reported at information level when applied. Outer
+Configured choices that differ from a default are reported at information level when applied. Outer
 Office's Station settings and Theaters views show the settings with their defaults. A choice
 that widens what an Agent can reach appears as a risk status badge. A feature or policy the
 Station could not apply gives a warning with the reason. An ambient credential found by a
@@ -318,7 +318,7 @@ by digest, and credentials stay with Q.
 
 PostgreSQL connections use TLS and verify the server: against the platform's trusted
 roots, or only against `sslrootcert=PATH` when the location names a CA file. A location
-may weaken that with `sslmode=require` (encrypted, server not verified) or
+may ask for less with `sslmode=require` (encrypted, server not verified) or
 `sslmode=disable` (no TLS); `ai6 serve` and Universal Exports then print a warning at
 start. Keep the password out of the location, where a process listing shows it: `ai6.cfg`'s
 `[provider]` and `[registry] password` take a [secret reference](configuration.md#secrets):
@@ -366,7 +366,7 @@ runs, a refusal, or files that wait for a restart).
   Runs running there, and its configuration. A Station keeps only its newest refusal and clears it when
   it accepts a later revision, so a refusal it no longer reports is listed from the audit log, labelled
   historical.
-- **Theaters** lists each Theater with what it can do, why it cannot be used, and any setting looser than
+- **Theaters** lists each Theater with what it can do, why it cannot be used, and any setting outside
   its default.
 - **Charge** is the Station's charge, as the Charges page draws it: live, decisions and logbook. A Station
   with no charge shows the gap in the error colour, "No Chief of Station keeps Station X", with **Add charge**,
@@ -513,13 +513,13 @@ is), and the check-in lists `charges`, each charge the Station runs with `last_t
 frozen cursor or a charge that stopped taking turns shows as an age. Neither is compared with a limit.
 
 A poll runs under `[sources] poll_deadline` (default 120 seconds, read live; `none` waits without end and is
-reported as a weakening at start-up). Past it the poll is abandoned: it counts as failed at `fetch`, the desk goes on to
+reported at start-up). Past it the poll is abandoned: it counts as failed at `fetch`, the desk goes on to
 the other Sources, the charge is told the poll froze, and what the abandoned fetch returns later is dropped. A Source
 whose abandoned fetch is still running is not polled again until it returns.
 
 A tracker that answers a poll with a rate limit and a wait (`Retry-After`) is left alone for that wait: the poll fails at
 `fetch`, and the Source is not polled again before the wait is over, cut to `[sources] retry_after_max` (default 3600
-seconds; 0 ignores what the tracker asks and is reported as a weakening). A wait no longer than the Source's own
+seconds; 0 ignores what the tracker asks and is reported). A wait no longer than the Source's own
 interval changes nothing. The entry's `deferred_until` is when the Source is polled next while such a wait holds.
 
 Only the Headquarters Station polls, so any other Station reports no Sources: the board is cleared whenever a
@@ -763,7 +763,7 @@ the Mission's ID. Its actor is `station-api`: the API's bearer token is shared b
 reads it, so this is an access review of the API, not of a person; the person-level trail is the
 gateway's (`ai6ctl audit list --action run.context`). Polling (`events/next`), the provider listings
 and `/healthz` and `/ready` (open; `/ready` answers 503 and a short reason when the Registry was changed by a newer build, and keeps its answer for `[api] ready_answer_life`, 5 seconds by default) are not read from a Mission and write nothing. `[api] audit_reads = false` turns it off
-and the Station logs the weakening.
+and the Station logs that.
 
 ## Station identity
 
@@ -775,7 +775,7 @@ in the Registry and signed by this identity. `ai6 identity` prints its fingerpri
 what is waiting in that store, and `ai6 peer accept FINGERPRINT` pins one; any spelling of a
 fingerprint is read, grouped base32 included.
 
-Every file of the Station that holds a private key (`identity.pem`, `identity.next.pem`, `sealing.key`, `sealing.sign` and `gateway-link-identity`) is made readable by its owner alone: mode `0600` given when the file is made on Unix, and on Windows an access list of its own, not inherited from the directory, that allows the account the Station runs as and nobody else (a group that the directory names, such as the one a Codex sandbox runs as, gets nothing). At start the Station takes the access off a private file in its state and identity directories that has more, as an earlier release or a restored backup can leave it, and prints one line, `ai6: info: made these private files readable by their owner alone: ...`, naming them. A file it cannot restrict is a weakening, reported at check-in under `secrets_weakened`, and the Station goes on.
+Every file of the Station that holds a private key (`identity.pem`, `identity.next.pem`, `sealing.key`, `sealing.sign` and `gateway-link-identity`) is made readable by its owner alone: mode `0600` given when the file is made on Unix, and on Windows an access list of its own, not inherited from the directory, that allows the account the Station runs as and nobody else (a group that the directory names, such as the one a Codex sandbox runs as, gets nothing). At start the Station takes the access off a private file in its state and identity directories that has more, as an earlier release or a restored backup can leave it, and prints one line, `ai6: info: made these private files readable by their owner alone: ...`, naming them. A file it cannot restrict is reported at check-in under `secrets_weakened`, and the Station goes on.
 
 `ai6::station::identity` also holds the mutual TLS configurations for a link between Stations, the
 `ai6-station/1` protocol with the modern policy by default (TLS 1.3, SHA-2 pins), on the shared
@@ -815,17 +815,17 @@ Beyond the host, operators enroll and pair peers through Universal Exports (`/v1
 each audited and gated by `station.enroll` on `station:<id>`). Universal Exports relays requests to the
 named Station or the active Headquarters Station. The relay requires a Station proof unless the gateway
 operator explicitly allows the shared Station token (`AI6_EXPORTS_SHARED_STATION_TOKEN=on`), which is
-reported as a weakening.
+reported.
 
 - **CLI (`ai6ctl`):** `ai6ctl stations pair [--station ID]` with `invite [--uses N] [--valid-for D] [--label L] [--address HOST:PORT]`, `pin [--clear]`, `pending [CODE]`, `submit [--slot N]` (reads the PIN from stdin or a hidden prompt, never from argv), `approve CODE --peer-id PEER_ID` and `deny CODE`.
-- **Outer Office:** each Station's **Pairing** tab (`#/stations?station_id=ID&tab=pairing`, visible to people with `station.enroll`) shows the listener state, non-secret status, waiting PIN slots, and `[peers]` weakenings (`peers_weakened`, also shown on `/v1/stations` and as risk status where the settings widen credential reach), lets the operator mint invitations (automatically cleared on Refresh and at expiry), show/withdraw/submit PINs (cleared on Refresh and at expiry), and look up a device-flow code to see its peer ID, address and claimed label (marked unverified) before approving (bound to the inspected peer ID) or denying.
+- **Outer Office:** each Station's **Pairing** tab (`#/stations?station_id=ID&tab=pairing`, visible to people with `station.enroll`) shows the listener state, non-secret status, waiting PIN slots, and the `[peers]` settings that are reported (`peers_weakened`, also shown on `/v1/stations` and as risk status where the settings widen credential reach), lets the operator mint invitations (automatically cleared on Refresh and at expiry), show/withdraw/submit PINs (cleared on Refresh and at expiry), and look up a device-flow code to see its peer ID, address and claimed label (marked unverified) before approving (bound to the inspected peer ID) or denying.
 - **Moneypenny:** reads pairing status through the gateway and can propose withdrawing a PIN with operator confirmation. Both require `station.enroll`. Invitations, PINs and device-flow codes are credentials handled directly by operators.
 
 | Key | Where | Default | |
 | --- | --- | --- | --- |
 | `listen` | `[station.peers]` (`ai6.cfg`) | none | Where it listens for Stations. With none it listens nowhere. |
 | `invitation`, `device` | `[peers]` (`station` record) | true | Turn a mode off to refuse it (stricter). |
-| `pin` | `[peers]` (`station` record) | false | **A weakening, reported at start and on change:** a short secret, with `pin_attempts` as its only guard. Enables both Station-shown PINs and submitting a joiner-shown PIN (`submit`). |
+| `pin` | `[peers]` (`station` record) | false | **Reported at start and on change:** a short secret, with `pin_attempts` as its only guard. Enables both Station-shown PINs and submitting a joiner-shown PIN (`submit`). |
 | `pin_ttl`, `device_ttl` | `[peers]` (`station` record) | 600 | Seconds a PIN or a device code lasts; `none` never expires, reported. |
 | `pin_attempts` | `[peers]` (`station` record) | 1 | Tries a shown PIN allows; more is reported. A wrong PIN spends the try, so the right one then finds none. |
 | `invitation_uses` | `[peers]` (`station` record) | 1 | Maximum uses an operator-minted invitation may allow; more is reported. |
@@ -837,7 +837,7 @@ reported as a weakening.
 | `rotate_check` | `[peers]` (`station` record) | 3600 | Seconds between the Station's looks at whether its certificate is due and its peers have the successor. |
 | `retire_after` | `[peers]` (`station` record) | 604800 | Seconds a peer's old certificate stays accepted here after its successor is promoted (7 days); more is reported, `0` ends it at once. |
 | `require_approval` | `[peers]` (`station` record) | false | A peer's successor waits for an operator here (`promote_successor` in the trust store) instead of being promoted by the first handshake that proves it. |
-| `switch_without_peers` | `[peers]` (`station` record) | false | A peer this Station has no address for and that has not connected holds the switch until it does. `true` switches anyway and that peer refuses this Station until an operator pairs it again; **a weakening, reported**. |
+| `switch_without_peers` | `[peers]` (`station` record) | false | A peer this Station has no address for and that has not connected holds the switch until it does. `true` switches anyway and that peer refuses this Station until an operator pairs it again; **this is reported**. |
 
 Not yet available: `ai6 serve --join`. A device-flow joiner cannot be listed, only found by the code it shows: the pairing library keeps no list of them.
 
@@ -1058,7 +1058,7 @@ the requests and the long polls those use over HTTP. `[publisher] gateway_link` 
 | Value | The Station |
 | --- | --- |
 | `auto` (default) | tries the link and publishes over HTTP while it is down; why it is down shows only in `link.error` of `/internal/publisher` |
-| `on` | insists on it: when it cannot hold one it says why on standard error (once for each reason), in `link.error` of `/internal/publisher` and, once the link has been down longer than `link_proof_wait` plus `link_heartbeat` times `link_heartbeat_misses` or a dial has failed, in its check-in as a `gateway-link` degradation (a fault the operator asked to hear of, not a weakening), and publishes over HTTP meanwhile, so nothing waits on it |
+| `on` | insists on it: when it cannot hold one it says why on standard error (once for each reason), in `link.error` of `/internal/publisher` and, once the link has been down longer than `link_proof_wait` plus `link_heartbeat` times `link_heartbeat_misses` or a dial has failed, in its check-in as a `gateway-link` degradation (a fault the operator asked to hear of, not a setting), and publishes over HTTP meanwhile, so nothing waits on it |
 | `off` | never dials: every request is HTTP |
 
 The setting is read from the `station` record as it stands, so a change applies to the next link
@@ -1099,7 +1099,7 @@ its epoch (a newer link of the Station, on any gateway, raises the epoch and end
 no root has revoked the certificate that enrolled it, and while the shared token is accepted if that is
 what enrolled it. It ends within `station_recheck` of any of these changing, on every gateway. When the
 copy is older than `[unex.gateway] station_link_staleness` (3 seconds by default; longer is reported as
-a weakening, 0 is refused) because the Registry could not be read, every link ends and the Stations dial
+reported, 0 is refused) because the Registry could not be read, every link ends and the Stations dial
 again: a link is served only on what the Registry said lately. A revocation takes effect once the
 gateway's trust has read it, which `[secret_trust]`'s refresh interval paces. The gateway also pings each
 link (`station_link_heartbeat`, `station_link_heartbeat_misses`) so a link that went quiet ends.
@@ -1720,7 +1720,7 @@ back, a record changed since is a 409, and another key is refused.
   stores `{publisher = key}` and is offered only when the Station recognised the signer and the
   gateway finds the key named by a `plugin` record (global or the Station's own); the preview says
   which files it is already trusted for. It admits
-  anything that key signs for that file name, and the answer lists that as a weakening, as for any
+  anything that key signs for that file name, and the answer lists that, as for any
   publisher entry. A record requiring both a pin and a publisher is approved by pin.
 - The record is the Station's own, never the global one, so approving a library on one Station
   changes what no other Station loads. Promote it by writing the global record.
@@ -1734,7 +1734,7 @@ back, a record changed since is a 409, and another key is refused.
 
 ### What a publisher entry gives up
 
-**A publisher entry is weaker than a digest pin, and the compromise of its key matters more.**
+**A publisher entry holds less than a digest pin, and the compromise of its key matters more.**
 Against a digest pin it gives up:
 
 - **Exact bytes.** Any file that key signed for that name loads, an older vulnerable build
@@ -1744,7 +1744,7 @@ Against a digest pin it gives up:
   is how a key or a library stops being accepted.
 - **Holding no secret.** The key sits on whatever signs, where a digest pin needs none.
 
-So each publisher whose signature alone is enough is listed as a weakening,
+So each publisher whose signature alone is enough is listed,
 `publisher ed25519:... alone admits N libraries: anything it signed loads, older builds
 included`, printed at start, in `GET /internal/plugins` and in the check-in's
 `plugins_weakened`. An entry with a pin and a publisher accepts either one, so it is listed
@@ -1817,7 +1817,7 @@ messages and the same approval from Outer Office:
   directories nested deeper than 8, more than 64 `paths` entries (each once, and none under
   another), or a manifest over 1 MiB; its files are then hashed as streams, each read to
   the length the walk saw and refused if it grew. `PluginPolicy::bundle_limits`
-  raises them, and each limit raised is reported as a weakening. The pin check sees the SHA-256
+  raises them, and each limit raised is reported. The pin check sees the SHA-256
   only, so a library pinned by another digest never matches.
 - **A manifest that names `child`** (a `remote` library's server program) is refused under every
   profile that checks, and nothing is read for it: a program the bundle's digest does not cover is
@@ -1835,7 +1835,7 @@ messages and the same approval from Outer Office:
   Under `strict` a plugin directory that holds a shared library (`.so`, `.dylib`, `.dll`) no pin
   accepts is not loaded, and `failed` names the file. A source file's setting that its schema marks
   as giving something up (Python's `paths`, `home` and `isolation = "inherit"`, a lifted limit) is
-  refused under `strict` and a weakening under another profile. What a scan
+  refused under `strict` and reported under another profile. What a scan
   writes for its sources (the kind descriptions, copies of a source file for another reach) goes
   under `plugins/` in the state directory, which only the Station's account may change.
 - **An upgrade needs a stop.** On Windows a loaded plugin stays held open and unwritable until
@@ -1867,7 +1867,7 @@ and change what another imported (the Python source runs one CPython per process
 source files, so it shares one for every Python library; see Reach below). Python starts `isolated` unless the source settings say
 otherwise (only the standard library and `paths`, no environment, no user site); under
 `shipped` or `inherit` the installation's `site-packages` is read, and any `.pth` file there
-runs code at start, so those are weaker settings that an operator chooses. Python's bytecode
+runs code at start, so those are settings that an operator chooses. Python's bytecode
 cannot be redirected from here (the source ignores `PYTHON*` variables); the verified copy is
 read-only, so none is written beside the code, and a library holding `__pycache__` is refused.
 Lua's `io`, `os`, `dofile`, `loadfile` and `require` are available to a Lua provider and cannot
@@ -1882,7 +1882,7 @@ passes it as arguments, and calls into a provider it can see that has a wider re
 For JavaScript each library is served at its own reach, which holds because each library has its own
 host. It does not hold for Python: every Python library of a process can use any other's host (and
 `ctypes`), so all are served at the union of the Python libraries' reaches. A Station whose Python
-libraries differ in reach says so at start, as a weakening that names each library the union
+libraries differ in reach says so at start, naming each library the union
 widens and the kinds it adds; give every Python library the same reach, or none, to hold it to what
 its pin approved. `ai6 plugins pin`, the gateway's approval of a library and the start report each
 show a reach, and a reach is never a default: an empty one is strict.
@@ -1899,8 +1899,8 @@ never the shared provider's) decides what loads:
 | Profile | Default when | What loads |
 | --- | --- | --- |
 | `strict` | a pin set exists | only libraries a pin or publisher accepts. Each is read once, checked, and mapped from those same bytes (Guatiao's verified load), never opened again by its path. A refusal names the expected and found digests or the publisher. |
-| `report` | there is no pin set | every library; each one no entry accepts is a weakening |
-| `off` | never | every library, unchecked (itself a weakening) |
+| `report` | there is no pin set | every library; each one no entry accepts is reported |
+| `off` | never | every library, unchecked (itself reported) |
 
 At startup the Station logs configured choices and reports unpinned libraries allowed by the
 profile as risk status, at information level. A library loaded despite a pin mismatch produces a
@@ -1918,7 +1918,7 @@ Every command that loads providers checks them the same way, with the same defau
 records, `[unex.plugins] profile` or `--plugin-profile`), and the field runner
 (`ai6 runner serve --pins PATH --plugin-profile P`; a Station starting one on its own host writes
 the pins it resolved into the runner's state directory and passes them). Each
-prints what it refused and every weakening when it starts. A Station hands every runner it starts its record's `[runner]` and
+prints what it refused and what it reports when it starts. A Station hands every runner it starts its record's `[runner]` and
 `[providers.<id>]` tables (`--settings`, [The field runner](theaters.md#the-field-runner)).
 
 What a pin covers is the library file. A library that imports another non-system library

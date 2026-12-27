@@ -199,7 +199,7 @@ struct AntigravitySettings {
 }
 
 /// `settings.json` keys `handler_settings` may not set: they decide what a Run may do, which
-/// `allowed_tools` and `denied_tools` say and report as weakenings.
+/// `allowed_tools` and `denied_tools` say and report.
 const RESERVED_SETTINGS: [&str; 5] = [
     "permissions",
     "toolPermission",

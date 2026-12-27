@@ -458,7 +458,7 @@
             "type": "string"
           },
           "title": "Locked keys",
-          "description": "Keys whose value here is a ceiling for every Operation under it: a child may set one tighter, never looser, and `inherit = false` is no way out. Leave it empty to lock none.",
+          "description": "Keys whose value here is a ceiling for every Operation under it: a child may set one tighter, never past it, and `inherit = false` is no way out. Leave it empty to lock none.",
           "x-section": "limits",
           "x-advanced": true,
           "default": []
@@ -1540,7 +1540,7 @@
             "open": "Open: all the Station reaches, and web search"
           },
           "title": "Web",
-          "description": "What its Missions' web tools may reach: nothing (the default), only the hosts listed in Web hosts, or everything the Station reaches and web search, which is a weakening.",
+          "description": "What its Missions' web tools may reach: nothing (the default), only the hosts listed in Web hosts, or everything the Station reaches and web search.",
           "x-section": "safety",
           "x-advanced": true,
           "default": "denied"
@@ -1562,7 +1562,7 @@
             "type": "string"
           },
           "title": "Web denied",
-          "description": "What its Missions' web tools may not reach, however Web is set: categories (loopback, private, link-local, metadata), networks, addresses and host names. The default is loopback, link-local, metadata and private: the Station's own machine, its network and the cloud metadata services. The check looks at the addresses a name resolves to before the fetch, so it does not see a redirect or a changed address; an entry removed is a weakening.",
+          "description": "What its Missions' web tools may not reach, however Web is set: categories (loopback, private, link-local, metadata), networks, addresses and host names. The default is loopback, link-local, metadata and private: the Station's own machine, its network and the cloud metadata services. The check looks at the addresses a name resolves to before the fetch, so it does not see a redirect or a changed address; an entry removed can be fetched.",
           "x-section": "safety",
           "x-advanced": true,
           "default": [
@@ -6652,7 +6652,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "Keep a model check's answer for",
-              "description": "Seconds an answer to a route's model check stands, whether the model was there or not. 0 asks at every weighing of the route, and there is no least value; a larger one is a weakening, since a model that left is trusted for that long.",
+              "description": "Seconds an answer to a route's model check stands, whether the model was there or not. 0 asks at every weighing of the route, and there is no least value; with a larger one a model that left is trusted for that long.",
               "default": 60.0
             }
           },
@@ -9312,7 +9312,7 @@
               "maximum": 18446744073709551615,
               "format": "bytes",
               "title": "Shortest Station token",
-              "description": "Characters the Station token holds at least; a smaller value is looser.",
+              "description": "Characters the Station token holds at least; a smaller value accepts a shorter token.",
               "default": 32
             },
             "origin_bytes": {
@@ -9342,7 +9342,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "A sign-in lasts",
-              "description": "Seconds a sign-in that names no lifetime gets, and each renewal gives from then, more than 0 and within `access_token_max_ttl`; longer is looser.",
+              "description": "Seconds a sign-in that names no lifetime gets, and each renewal gives from then, more than 0 and within `access_token_max_ttl`. Longer: a stolen token works that long.",
               "default": 3600.0
             },
             "access_token_max_ttl": {
@@ -9568,7 +9568,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "A browser link must prove itself within",
-              "description": "Seconds a browser link has, from its first byte, to prove its key and name its sign-in before it is dropped; one deadline for the whole of it. Longer is looser.",
+              "description": "Seconds a browser link has, from its first byte, to prove its key and name its sign-in before it is dropped; one deadline for the whole of it. Longer: an unproven link is held that long.",
               "default": 10.0
             },
             "browser_streams": {
@@ -9655,7 +9655,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "A Station link needs a Registry read within",
-              "description": "Seconds the gateway's copy of the Station enrolments may go without a successful read of the Registry before every Station link it serves ends: a link is served only on what the Registry said lately. At least `station_recheck`; longer is looser.",
+              "description": "Seconds the gateway's copy of the Station enrolments may go without a successful read of the Registry before every Station link it serves ends: a link is served only on what the Registry said lately. At least `station_recheck`. Longer: an older answer is served on.",
               "default": 3.0
             },
             "station_link_heartbeat": {
@@ -11202,7 +11202,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "A device certificate lasts",
-              "description": "Seconds a device certificate the gateway signs holds, more than 0. Longer is looser: a stolen device and its certificate answer prompts until it ends or a root revokes it.",
+              "description": "Seconds a device certificate the gateway signs holds, more than 0. Longer: a stolen device and its certificate answer prompts until it ends or a root revokes it.",
               "default": 28800.0
             },
             "nonce_wait": {
@@ -11210,7 +11210,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "A device proof waits",
-              "description": "Seconds a device has to prove it holds its key after the gateway gave it a nonce, more than 0. Longer is looser.",
+              "description": "Seconds a device has to prove it holds its key after the gateway gave it a nonce, more than 0. Longer: an unused nonce is taken that much later.",
               "default": 60.0
             },
             "nonces_per_person": {
@@ -11230,7 +11230,7 @@
                 }
               ],
               "title": "Device nonces per person",
-              "description": "Nonces one person may hold at once, for devices that are enrolling; at least 1. More is looser.",
+              "description": "Nonces one person may hold at once, for devices that are enrolling; at least 1. More: one person holds that many open.",
               "default": 8,
               "x-null-reads-as": "none"
             },
@@ -11252,7 +11252,7 @@
               ],
               "format": "bytes",
               "title": "Largest prompt answer",
-              "description": "Bytes of an answer the gateway takes to a prompt: a schema's worth of ciphertext and the words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser.",
+              "description": "Bytes of an answer the gateway takes to a prompt: a schema's worth of ciphertext and the words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger, or `none`, lets one answer take that much of the gateway.",
               "default": 81920,
               "x-null-reads-as": "none"
             },
@@ -11316,7 +11316,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "Mail waits",
-              "description": "Seconds a piece of mail waits for its taker before it is dropped, more than 0. Longer is looser: mail, sealed under the relay key, sits in the database that long.",
+              "description": "Seconds a piece of mail waits for its taker before it is dropped, more than 0. Longer: mail, sealed under the relay key, sits in the database that long.",
               "default": 60.0
             },
             "mail_page": {
@@ -11450,7 +11450,7 @@
                 }
               ],
               "title": "Removals asked before giving up",
-              "description": "Times the removal of one retired value is asked before the sweep stops asking and reports it, at least 1. More is looser: a value that cannot be removed is asked about for longer; `none` never stops.",
+              "description": "Times the removal of one retired value is asked before the sweep stops asking and reports it, at least 1. More: a value that cannot be removed is asked about for longer; `none` never stops.",
               "default": 5,
               "x-null-reads-as": "none"
             }

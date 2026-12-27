@@ -1018,7 +1018,7 @@ The **credential** is the guarantee. A loadout secret marked `green_ink` (say, t
 that can push to `main`) reaches a Run only while the Mission holds a live approval of a
 kind and target it names, once per approval on any Station, and its lease is revoked as soon
 as the approval expires or is revoked (see [Credentials](agents.md#credentials)). Credentials already on the
-Theater are outside that, which is why the Station reports them as weakenings.
+Theater are outside that, which is why the Station reports them.
 
 ## Activity timeline
 
@@ -1097,7 +1097,7 @@ when the handler's event carries one.
 The values of the secrets the Station issued to the Run (its environment, at least
 `[secrets] min_matched_bytes` long) are replaced in the ledger and the header records how many
 (`[ledger] redact_issued_secrets`, on). Turning it off keeps them as the Run saw them and the
-Station reports a weakening at start. Nothing else is altered.
+Station reports it at start. Nothing else is altered.
 
 The ledger keeps its newest 64 MiB, dropping the oldest whole turns, and the Registry 2,000 of
 them (`[registry.limits.ledgers]` `ledger_bytes`, `ledgers`; `line_bytes` bounds one line, which a
@@ -1645,7 +1645,7 @@ instance again, at most `[sources] reopen_watch` (20) per instance every `reopen
 those reads is not seen.
 
 A Source's text is untrusted already. With `comment`, anyone the tracker lets answer for an item
-can start its work again with what they write, so `comment` is reported as a weakening at start
+can start its work again with what they write, so `comment` is reported at start
 and at check-in.
 
 ### Work already on the branch
@@ -1653,7 +1653,7 @@ and at check-in.
 A brief can go stale between intake and dispatch: someone fixed the issue by hand, or another
 Mission landed it, and a Run would then do the work twice. An instance may therefore ask, before
 its briefs are placed. Both parts are off by default, are keys of the instance's `preflight`
-([settings](operations.md#sources)), and are not a weakening to turn on.
+([settings](operations.md#sources)), and are not reported when turned on.
 
 | Part | `preflight` key | What it does |
 | --- | --- | --- |
@@ -1695,7 +1695,7 @@ person decides:
 
 `settle_unverified = true` on the instance settles a proof at once instead (`already_implemented`
 filed by the Station, timeline `settled`, Audit `mission.already_implemented`). It is reported
-as a weakening at start and at check-in, since nobody checks what the tracker said. A tracker
+at start and at check-in, since nobody checks what the tracker said. A tracker
 that found nothing (`checked`) or could not say (`unknown`) is a timeline note too, and the
 brief goes on as it was; the answer is remembered while the brief waits, so the tracker is asked
 once. A tracker that fails or does not answer in time is `unknown`.
@@ -1762,7 +1762,7 @@ approvers = [...], approval_secs = 600, clock_skew_secs = 30 }`), by default as 
 - A command is never given to the Agent as a message, whoever wrote it. With no approvers listed the
   same text is an ordinary comment.
 
-Listing approvers is reported as a weakening at start and at check-in, since whoever can sign in to
+Listing approvers is reported at start and at check-in, since whoever can sign in to
 the tracker as one of them can approve a step.
 
 ## Linked issues
@@ -1834,7 +1834,7 @@ When the Mission ends the report is a new comment, so people are notified. Every
 `issue_split` and `issue_mirror`; its text passes the same check as a comment, and it carries on
 without waiting. By default a person approves each request (`create = "propose"`), or a class
 authorisation `issue-create` approves one from an unexposed Run with no findings; `create =
-"direct"` is a weakening that lets `field` and `00` Agents create at once, except from an exposed
+"direct"` is reported: it lets `field` and `00` Agents create at once, except from an exposed
 Run, and `create = "off"` refuses them. A Mission may hold `max_created` (10) issues, those
 waiting included, an Operation's Agents `max_created_per_day` (50), and a split may go
 `max_split_depth` (2) levels below an issue a person made; past any of these the call is refused.
