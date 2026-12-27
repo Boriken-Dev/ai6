@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use ai6::wire::link::BOHIO_NODE;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
@@ -22,6 +23,7 @@ use tokio::runtime::Handle;
 
 use super::*;
 use crate::moneypenny::links::socket::SocketChannel;
+use crate::node_link::{self, Allowed, Opener};
 
 #[cfg(test)]
 #[path = "browser_link_tests.rs"]
@@ -126,8 +128,11 @@ impl Gateway {
                         Arc::clone(&stopping),
                     );
                     spawn_link(move || {
+                        let address = Some(pending.peer_addr());
                         if let Ok(channel) = pending.handshake() {
-                            run(&channel, gateway, &links, &runtime, &stopping, place);
+                            run(
+                                &channel, gateway, &links, &runtime, &stopping, address, place,
+                            );
                             channel.close();
                         }
                     });
@@ -450,8 +455,12 @@ impl PeerStore for Binding {
         let record = self
             .active()
             .map_err(|error| cabuya::Error::Identity(error.to_string()))?;
-        Ok((self.peer == peer && record.is_some())
-            .then(|| PeerRecord::new(peer).granting(DIPTEL).granting(MONEYPENNY)))
+        Ok((self.peer == peer && record.is_some()).then(|| {
+            PeerRecord::new(peer)
+                .granting(DIPTEL)
+                .granting(MONEYPENNY)
+                .granting(BOHIO_NODE)
+        }))
     }
 
     fn put(&self, _: &PeerRecord) -> Result<(), cabuya::Error> {
@@ -517,6 +526,7 @@ pub(crate) async fn socket(
         .ok_or_else(ApiError::unavailable)?;
     let address = connection.map(|Extension(ConnectInfo(address))| address);
     let source = gateway.resume_guard().source(&headers, address);
+    let client = Opener::address(source, address);
     let place = links
         .admit(&gateway, source)
         .ok_or_else(ApiError::unavailable)?;
@@ -544,6 +554,7 @@ pub(crate) async fn socket(
                     &links,
                     &runtime,
                     &AtomicBool::new(false),
+                    client,
                     place,
                 );
                 channel.close();
@@ -567,6 +578,7 @@ fn run<C: Channel>(
     links: &BrowserLinks,
     runtime: &Handle,
     stop: &AtomicBool,
+    address: Option<SocketAddr>,
     unproven: Unproven,
 ) {
     let Some(registry) = gateway.registry.clone() else {
@@ -620,6 +632,8 @@ fn run<C: Channel>(
     let (terminal_gateway, terminal_binding, terminal_runtime) =
         (gateway.clone(), Arc::clone(&binding), runtime.clone());
     let (chat_binding, chat_runtime) = (Arc::clone(&binding), runtime.clone());
+    let (node_gateway, node_binding, node_runtime) =
+        (gateway.clone(), Arc::clone(&binding), runtime.clone());
     let services = Services::default()
         .with(
             DIPTEL,
@@ -674,6 +688,33 @@ fn run<C: Channel>(
                     ))
                 });
             }),
+        )
+        .with(
+            BOHIO_NODE,
+            Box::new(move |stream, open| {
+                let Ok(person) = node_runtime.block_on(node_binding.person(&node_gateway)) else {
+                    stream.close_with(CloseReason::Refused, "the sign-in does not hold");
+                    return;
+                };
+                let opener = Opener {
+                    name: crate::actor_of(&person),
+                    address,
+                };
+                let ask = |station: &str| {
+                    node_runtime.block_on(may_reach(&node_gateway, &node_binding, station))
+                };
+                let allowed = Allowed {
+                    ask: &ask,
+                    every: recheck,
+                };
+                node_link::relay(
+                    &node_gateway,
+                    stream,
+                    &open.metadata,
+                    &opener,
+                    Some(&allowed),
+                );
+            }),
         );
     let host = Host {
         store: binding.as_ref(),
@@ -682,6 +723,22 @@ fn run<C: Channel>(
     };
     link::serve(&sealed, Side::Answered, options, None, &binding.peer, &host);
     sealed.close();
+}
+
+/// Whether the person signed in on `binding` holds `station.host` on `station` now. What cannot be
+/// asked is not held.
+async fn may_reach(gateway: &Gateway, binding: &Binding, station: &str) -> bool {
+    let Ok(person) = binding.person(gateway).await else {
+        return false;
+    };
+    crate::resource_action_allowed(
+        gateway,
+        person,
+        format!("station:{station}"),
+        "station.host",
+    )
+    .await
+    .unwrap_or(false)
 }
 
 #[derive(Deserialize)]

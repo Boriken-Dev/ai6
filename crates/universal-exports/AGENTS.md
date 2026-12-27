@@ -101,6 +101,17 @@ listener and takes it out of the document. The port is the one bound, so a deplo
 UDP port to it does not state that here. Every message on the link is a guatiao value in guatiao's wire form
 (`ai6::wire::link`); the gateway opens `orders/1` streams to a Station, one message for each control or input.
 
+A Station's Bohío node holds a link of its own: `GET /v1/links/node/offer` answers whom to dial and expect
+(`Offer`, a guatiao value, no proof asked) and `GET /v1/links/node` is the WebSocket (WebTransport shares the
+Station links' listener; the first message, `Hello` or `NodeHello`, says whose link it is). It is held only while
+the Station's signed `station_nodes` record names the key that proved the link and the gateway's pinned roots vouch for the
+record; without a Registry, or with no root pinned (`Gateway::secret_trust`), no node is let in. A `bohio-node/1` stream (`Reach { station }`) that a
+Station opens on its link, or a person holding `station.host` on that Station on theirs, is joined to one the gateway opens on
+that node's link (`cabuya::link::join_with`), bounded by `[unex.gateway] node_links`, `node_joins` and
+`node_joins_per_opener`, and refused in words. Each join is audited before it runs and when it ends
+(`station.host.relayed`); a person's ends when they lose `station.host`. What passes is sealed from end to end. A
+stream is joined at the gateway that holds the node's link only.
+
 `POST /v1/station/link` records the Noise key a Station links with in the Registry
 (`ai6::StationLinkStore`: key, certificate serial or none for the shared token, revision, epoch), so
 the link may be enrolled at one gateway and dialled at another; a **Registry is required** for Station

@@ -603,6 +603,8 @@ impl Gateway {
             .route("/v1/station/link", post(station_link::enrol))
             .route("/v1/links", get(station_link::document))
             .route("/v1/links/station", get(station_link::socket))
+            .route("/v1/links/node", get(node_link::socket))
+            .route("/v1/links/node/offer", get(node_link::offer))
             .route(
                 "/v1/user/stations/{station_id}",
                 axum::routing::delete(station_forget::forget),

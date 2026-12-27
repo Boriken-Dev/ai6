@@ -75,6 +75,7 @@ pub use policy::{GatewayPolicy, GatewaySubject};
 pub use station_link::StationWebTransport;
 mod hash_bound;
 mod moneypenny;
+mod node_link;
 mod oo_preferences;
 #[cfg(test)]
 mod oo_preferences_tests;
@@ -399,6 +400,8 @@ pub struct Gateway {
     browser_links: Option<Arc<browser_link::BrowserLinks>>,
     /// The keys Stations enrolled for their links, and the links up.
     station_links: Arc<station_link::StationLinks>,
+    /// The links of Stations' nodes, and the streams joined to them.
+    node_links: Arc<node_link::NodeLinks>,
     /// The loop that asks who holds `station.host` on which Station, for the nodes.
     host_checks: Arc<node_grants::HostChecks>,
     /// How many times [`Gateway::router`] has built a router for this gateway, for the test that
