@@ -77,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- An open Run that waits for a signature tells a person who may not sign that somebody with the right to decide has to, instead of "Its request could not be read" with a **Try again** that could not help. A read that failed keeps it.
 - In Outer Office a character that renders as nothing, such as a right-to-left override or a zero-width space, is told (`<U+202E>`) wherever an Agent's words of a request or a proposal are drawn: a green ink request's title, target and options, the dialogs that sign, refuse, rework and re-arm it, the Runs rows, Mission proposals and the Timeline. Titles and dialogs drew a target as it was written, so what a person signed could read as another name.
 - In Outer Office two quick presses on **Review and sign…** open one dialog, and two on **Approve** or **Reject** send one decision. The second press could come before the button was drawn off and sent the decision again.
 - A Mission's page that waits on green ink scrolls as a whole on a phone or in a short window, with the request drawn in full; it overflowed a phone of 420 by 844.
