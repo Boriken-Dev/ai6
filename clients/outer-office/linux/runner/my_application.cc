@@ -37,10 +37,37 @@ static void choose_renderer(FlDartProject* project) {
   }
 }
 
+// Gives every window the app's icon, from the theme files the bundle carries. Wayland takes a
+// window's icon from the installed `.desktop` file instead.
+static void set_window_icons() {
+  g_autofree gchar* program = g_file_read_link("/proc/self/exe", nullptr);
+  if (program == nullptr) {
+    return;
+  }
+  g_autofree gchar* folder = g_path_get_dirname(program);
+  // GDK writes the icons to the X server in list order and stops at the first that does not
+  // fit in one request: smallest first, and none above 128.
+  static const char* const sizes[] = {"16x16", "24x24", "32x32",
+                                      "48x48", "64x64", "128x128"};
+  GList* icons = nullptr;
+  for (const char* size : sizes) {
+    g_autofree gchar* path =
+        g_build_filename(folder, "share", "icons", "hicolor", size, "apps",
+                         APPLICATION_ID ".png", nullptr);
+    GdkPixbuf* icon = gdk_pixbuf_new_from_file(path, nullptr);
+    if (icon != nullptr) {
+      icons = g_list_append(icons, icon);
+    }
+  }
+  gtk_window_set_default_icon_list(icons);
+  g_list_free_full(icons, g_object_unref);
+}
+
 // Implements GApplication::activate.
 static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
 
+  set_window_icons();
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
   gtk_window_set_default_size(window, 1280, 720);
