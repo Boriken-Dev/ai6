@@ -1101,6 +1101,12 @@ once. Sign in again to apply all settings. The deployment controls `[oo.assets]`
 The gateway returns a settings version with its record, and a save can use that version to
 detect another device's edit.
 
+A gateway or an app of another version may have stored a key of `[oo]` this one does not know, or a
+value it does not take. That key is left at its default and the others are in force; it is kept as
+written and goes back into the record with whatever the person saves next, so moving between two
+versions loses nothing. The gateway's log names each such key once, never its value. A key a person
+or a tool adds is still refused by name.
+
 ## Agent handler settings
 
 An Agent's `handler_settings` table in the roster (`agents` family) configures its handler

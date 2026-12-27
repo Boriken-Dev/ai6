@@ -34,6 +34,40 @@ async fn a_stale_oo_preferences_write_cannot_replace_a_persons_choices() {
 }
 
 #[tokio::test]
+async fn settings_another_version_stored_are_served_and_kept() {
+    let served = served().await;
+    let directory = served.registry.root().join("oo-preferences");
+    let client = Client::new();
+    let url = format!("{}/v1/user/oo-preferences", served.base);
+    let put = |settings: Value| client.put(&url).bearer_auth(&served.viewer).json(&settings);
+    let first = json!({"appearance": {"theme": "light"}});
+    assert_eq!(put(first).send().await.unwrap().status(), StatusCode::OK);
+    let file = std::fs::read_dir(&directory).unwrap().next().unwrap();
+    let file = file.unwrap().path();
+    let newer = json!({"appearance": {"theme": "dusk", "hologram": true}, "orbit": {"ring": 1}});
+    std::fs::write(&file, newer.to_string()).unwrap();
+
+    let read = client.get(&url).bearer_auth(&served.viewer);
+    let read = read.send().await.unwrap();
+    assert_eq!(read.status(), StatusCode::OK);
+    let tag = read.headers()["etag"].clone();
+    assert_eq!(
+        read.json::<Value>().await.unwrap(),
+        json!({"settings": {"appearance": {"theme": "dusk"}}})
+    );
+    let saved = put(json!({"pages": {"audit": 30}})).header("if-match", tag);
+    assert_eq!(saved.send().await.unwrap().status(), StatusCode::OK);
+    let stored: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        stored,
+        json!({"pages": {"audit": 30}, "appearance": {"hologram": true}, "orbit": {"ring": 1}})
+    );
+    let added = put(json!({"orbit": {"ring": 2}})).send().await.unwrap();
+    assert_eq!(added.status(), StatusCode::BAD_REQUEST);
+    assert!(added.text().await.unwrap().contains("orbit"));
+}
+
+#[tokio::test]
 async fn oo_preferences_are_private_validated_and_audited() {
     let served = served_with(
         r#"

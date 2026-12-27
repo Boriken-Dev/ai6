@@ -1,8 +1,11 @@
 //! Personal Outer Office preferences, keyed by the directory's person ID.
 
-use std::{fs, io, path::PathBuf};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+use std::{fs, io};
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::Serialize;
 
 use crate::bootstrap::oo::OoSettings;
 use crate::wire::{OpaqueJson, Ordered};
@@ -10,32 +13,25 @@ use crate::wire::{OpaqueJson, Ordered};
 use super::principals::PrincipalRecord;
 use super::store::{FileRegistry, invalid_data};
 
+/// The tables of `[oo]` as written, or the keys of one, in the order written.
+type Members = Ordered<OpaqueJson>;
+
+/// The keys of `[oo.chat]` whose values are checked against each other.
+const CHAT_WIDTHS: [&str; 3] = ["width", "min_width", "max_width"];
+
 /// A validated `[oo]` definition. It keeps the keys the person actually set, in the order they
 /// set them, so newly added settings can still take their defaults.
 ///
-/// AI6 reads one key, `assets`, which it refuses; [`OoSettings`] checks the rest, and Outer Office
-/// reads them.
+/// A stored record may hold a key this version does not know, or a value it does not take, because
+/// another version wrote it. Such a key is not in force, is kept as written, and goes back into the
+/// store with whatever the person saves next.
 #[derive(Debug, Clone, PartialEq)]
-pub struct OoPreferences(Written);
-
-/// The document as the person wrote it: the key AI6 reads, and the app's own keys as they came.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-struct Written {
-    /// `[oo.assets]`, which the deployment sets: present, whatever it holds, it is refused.
-    #[serde(
-        default,
-        deserialize_with = "present",
-        skip_serializing_if = "Option::is_none"
-    )]
-    assets: Option<OpaqueJson>,
-    /// Every other key, each setting as written, in the order written.
-    #[serde(flatten)]
-    keys: Ordered<OpaqueJson>,
-}
-
-/// A member that is there, though it holds `null`.
-fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<OpaqueJson>, D::Error> {
-    OpaqueJson::deserialize(deserializer).map(Some)
+pub struct OoPreferences {
+    /// What is in force: every table and key of it is one [`OoSettings`] reads.
+    written: Members,
+    /// What this version cannot read, by table: the whole of a table it does not know, and of
+    /// another the keys it does not take.
+    kept: Members,
 }
 
 impl OoPreferences {
@@ -47,36 +43,191 @@ impl OoPreferences {
     /// before the browser establishes the person's identity.
     pub fn from_json(definition: impl Serialize) -> Result<Self, String> {
         let definition = OpaqueJson::capture(definition).map_err(|error| error.to_string())?;
-        if !definition.is_object() {
-            return Err("Outer Office settings must be an object".to_owned());
-        }
-        let written: Written = definition
-            .clone()
-            .decode()
-            .map_err(|error| error.to_string())?;
-        if written.assets.is_some() {
+        let written = members(&definition)?;
+        if written.get("assets").is_some() {
             return Err("oo.assets is set by the deployment before sign-in".to_owned());
         }
         OoSettings::from_json(serde::de::IntoDeserializer::into_deserializer(
             definition.as_deserializer(),
         ))?;
-        Ok(Self(written))
+        Ok(Self {
+            written,
+            kept: Members::default(),
+        })
     }
 
-    /// The validated definition as written.
+    /// The validated definition as written, without what this version cannot read.
     pub fn into_json(self) -> OpaqueJson {
-        OpaqueJson::capture(self.0).unwrap_or_default()
+        OpaqueJson::capture(self.written).unwrap_or_default()
     }
 
+    /// The record as it is stored: what is in force and what is kept.
     pub(super) fn text(&self) -> String {
-        serde_json::to_string(&self.0).unwrap_or_default()
+        serde_json::to_string(&self.record()).unwrap_or_default()
     }
 
+    /// Reads a stored record. A key this version cannot read costs that key, and the log names it
+    /// once.
     pub(super) fn read(text: &str) -> io::Result<Self> {
         let json: OpaqueJson =
             serde_json::from_str(text).map_err(|error| invalid_data(error.to_string()))?;
-        Self::from_json(json).map_err(invalid_data)
+        let read = Self::sorted(members(&json).map_err(invalid_data)?);
+        static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+        let fresh = read.unsaid(&mut SAID.lock().unwrap_or_else(PoisonError::into_inner));
+        if !fresh.is_empty() {
+            tracing::warn!(
+                "stored Outer Office settings hold keys this version cannot read; they are kept \
+                 as written and their defaults are in force: {}",
+                fresh.join(", ")
+            );
+        }
+        Ok(read)
     }
+
+    /// These preferences saved over `stored`: they replace what was in force there, and what this
+    /// version could not read stays, unless they set it.
+    pub(super) fn over(&self, stored: Option<&Self>) -> Self {
+        let mut saved = self.clone();
+        for (table, held) in stored.into_iter().flat_map(|stored| stored.kept.iter()) {
+            let Some(set) = saved.written.get(table) else {
+                saved.kept.set(table, held.clone());
+                continue;
+            };
+            let (Ok(set), Ok(keys)) = (members(set), members(held)) else {
+                continue;
+            };
+            for (key, value) in keys.iter().filter(|(key, _)| set.get(key).is_none()) {
+                put_key(&mut saved.kept, table, key, value.clone());
+            }
+        }
+        // A width kept from before must not make one the person sets now unreadable.
+        if Self::sorted(saved.record()).written != self.written {
+            for key in CHAT_WIDTHS {
+                take_key(&mut saved.kept, "chat", key);
+            }
+        }
+        saved
+    }
+
+    /// Sorts a stored record into what this version reads and what it only keeps.
+    fn sorted(record: Members) -> Self {
+        let mut sorted = Self {
+            written: Members::default(),
+            kept: Members::default(),
+        };
+        for (table, held) in record.iter() {
+            if table != "assets" && declared(table, held) {
+                sorted.written.set(table, held.clone());
+                continue;
+            }
+            let known = table != "assets" && declared(table, &object(Members::default()));
+            let (true, Ok(keys)) = (known, members(held)) else {
+                sorted.kept.set(table, held.clone());
+                continue;
+            };
+            for (key, value) in keys.iter() {
+                let mut alone = Members::default();
+                alone.set(key, value.clone());
+                let into = if declared(table, &object(alone)) {
+                    &mut sorted.written
+                } else {
+                    &mut sorted.kept
+                };
+                put_key(into, table, key, value.clone());
+            }
+        }
+        for unfit in [&CHAT_WIDTHS[..1], &CHAT_WIDTHS[1..]] {
+            if OoSettings::from_json(serde::de::IntoDeserializer::into_deserializer(
+                object(sorted.written.clone()).as_deserializer(),
+            ))
+            .is_ok()
+            {
+                break;
+            }
+            for key in unfit {
+                if let Some(value) = take_key(&mut sorted.written, "chat", key) {
+                    put_key(&mut sorted.kept, "chat", key, value);
+                }
+            }
+        }
+        sorted
+    }
+
+    /// What is in force and what is kept, as one record.
+    fn record(&self) -> Members {
+        let mut record = self.written.clone();
+        for (table, held) in self.kept.iter() {
+            match (record.get(table).is_some(), members(held)) {
+                (true, Ok(keys)) => {
+                    for (key, value) in keys.iter() {
+                        put_key(&mut record, table, key, value.clone());
+                    }
+                }
+                _ => record.set(table, held.clone()),
+            }
+        }
+        record
+    }
+
+    /// The names of what is kept that `said` does not hold yet, which it holds from now on.
+    fn unsaid(&self, said: &mut BTreeSet<String>) -> Vec<String> {
+        let mut names = Vec::new();
+        for (table, held) in self.kept.iter() {
+            match members(held) {
+                Ok(keys) if declared(table, &object(Members::default())) => {
+                    names.extend(keys.iter().map(|(key, _)| format!("oo.{table}.{key}")));
+                }
+                _ => names.push(format!("oo.{table}")),
+            }
+        }
+        names.retain(|name| said.insert(name.clone()));
+        names
+    }
+}
+
+/// The members of a JSON object.
+fn members(json: &OpaqueJson) -> Result<Members, String> {
+    if !json.is_object() {
+        return Err("Outer Office settings must be an object".to_owned());
+    }
+    json.clone().decode().map_err(|error| error.to_string())
+}
+
+fn object(members: Members) -> OpaqueJson {
+    OpaqueJson::capture(members).unwrap_or_default()
+}
+
+/// Whether [`OoSettings`] knows `[oo.table]` and takes everything `held` has in it, each key by
+/// itself.
+fn declared(table: &str, held: &OpaqueJson) -> bool {
+    let mut alone = Members::default();
+    alone.set(table, held.clone());
+    OoSettings::declared(serde::de::IntoDeserializer::into_deserializer(
+        object(alone).as_deserializer(),
+    ))
+    .is_ok()
+}
+
+/// Sets `key` of `table`, in its place.
+fn put_key(into: &mut Members, table: &str, key: &str, value: OpaqueJson) {
+    let mut keys = into
+        .get(table)
+        .and_then(|held| members(held).ok())
+        .unwrap_or_default();
+    keys.set(key, value);
+    into.set(table, object(keys));
+}
+
+/// Takes `key` out of `table`, and the table with its last key.
+fn take_key(from: &mut Members, table: &str, key: &str) -> Option<OpaqueJson> {
+    let mut keys = members(from.get(table)?).ok()?;
+    let value = keys.remove(key)?;
+    if keys.is_empty() {
+        from.remove(table);
+    } else {
+        from.set(table, object(keys));
+    }
+    Some(value)
 }
 
 /// The preferences a person has saved for Outer Office.
@@ -88,7 +239,8 @@ pub trait OoPreferenceStore {
     /// I/O errors or an invalid stored record.
     fn oo_preferences(&self, person: &str) -> io::Result<Option<OoPreferences>>;
 
-    /// Atomically replaces `person`'s preferences.
+    /// Atomically replaces `person`'s preferences. What the stored record holds that this version
+    /// cannot read stays in it, here and in [`compare_oo_preferences`](Self::compare_oo_preferences).
     ///
     /// # Errors
     ///
@@ -127,9 +279,13 @@ impl OoPreferenceStore for FileRegistry {
 
     fn put_oo_preferences(&self, person: &str, preferences: &OoPreferences) -> io::Result<()> {
         let _lock = self.lock()?;
+        let stored = match self.oo_preferences(person) {
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => None,
+            stored => stored?,
+        };
         self.write_atomic(
             &self.oo_preferences_path(person),
-            preferences.text().as_bytes(),
+            preferences.over(stored.as_ref()).text().as_bytes(),
         )
     }
 
@@ -140,12 +296,13 @@ impl OoPreferenceStore for FileRegistry {
         preferences: &OoPreferences,
     ) -> io::Result<bool> {
         let _lock = self.lock()?;
-        if self.oo_preferences(person)?.as_ref() != expected {
+        let stored = self.oo_preferences(person)?;
+        if stored.as_ref() != expected {
             return Ok(false);
         }
         self.write_atomic(
             &self.oo_preferences_path(person),
-            preferences.text().as_bytes(),
+            preferences.over(stored.as_ref()).text().as_bytes(),
         )?;
         Ok(true)
     }
@@ -209,10 +366,113 @@ mod tests {
         assert_eq!(first.oo_preferences("person").unwrap(), Some(dusk));
     }
 
+    /// A record as another version left it: a table, a key and a value this one does not know, a
+    /// width past this one's bounds, and the deployment's own table.
+    const FROM_ANOTHER_VERSION: &str = r#"{"appearance":{"theme":"dusk","runs_as_grid":"wide","table_density":"cozy"},"chat":{"width":900,"side":"left"},"orbit":{"ring":{"a":[1,2]}},"assets":{"cdn":"all"},"pages":{"audit":30}}"#;
+
+    fn stored(text: &str) -> serde_json::Value {
+        serde_json::from_str(text).unwrap()
+    }
+
+    fn a_key_another_version_wrote_costs_that_key_and_is_never_lost(store: &dyn Store) {
+        let registry = store.handle();
+        let other = OoPreferences::read(FROM_ANOTHER_VERSION).unwrap();
+        assert_eq!(stored(&other.text()), stored(FROM_ANOTHER_VERSION));
+        registry.put_oo_preferences("person", &other).unwrap();
+
+        let read = store.handle().oo_preferences("person").unwrap().unwrap();
+        assert_eq!(
+            read.clone().into_json().json(),
+            json!({
+                "appearance": {"theme": "dusk"},
+                "chat": {"side": "left"},
+                "pages": {"audit": 30},
+            })
+        );
+
+        let light = OoPreferences::from_json(json!({"appearance": {"theme": "light"}})).unwrap();
+        assert!(
+            registry
+                .compare_oo_preferences("person", Some(&read), &light)
+                .unwrap()
+        );
+        let after = store.handle().oo_preferences("person").unwrap().unwrap();
+        assert_eq!(
+            after.clone().into_json().json(),
+            json!({"appearance": {"theme": "light"}})
+        );
+        let kept = json!({
+            "appearance": {"theme": "light", "runs_as_grid": "wide", "table_density": "cozy"},
+            "chat": {"width": 900},
+            "orbit": {"ring": {"a": [1, 2]}},
+            "assets": {"cdn": "all"},
+        });
+        assert_eq!(stored(&after.text()), kept);
+
+        let compact =
+            OoPreferences::from_json(json!({"appearance": {"table_density": "compact"}})).unwrap();
+        registry.put_oo_preferences("person", &compact).unwrap();
+        let after = store.handle().oo_preferences("person").unwrap().unwrap();
+        assert_eq!(
+            stored(&after.text())["appearance"],
+            json!({"table_density": "compact", "runs_as_grid": "wide"})
+        );
+        assert_eq!(stored(&after.text())["orbit"], kept["orbit"]);
+    }
+
     backend_tests!(
         oo_preferences_survive_reopen_and_stay_with_their_person,
-        oo_preferences_compare_and_replace
+        oo_preferences_compare_and_replace,
+        a_key_another_version_wrote_costs_that_key_and_is_never_lost
     );
+
+    #[test]
+    fn a_width_another_version_wrote_never_undoes_one_the_person_sets() {
+        let bounds = OoPreferences::read(r#"{"chat":{"min_width":900,"max_width":950}}"#).unwrap();
+        assert_eq!(bounds.clone().into_json().json(), json!({}));
+        let width = OoPreferences::from_json(json!({"chat": {"width": 500}})).unwrap();
+        assert_eq!(
+            stored(&width.over(Some(&bounds)).text()),
+            json!({"chat": {"width": 500}})
+        );
+        let theme = OoPreferences::from_json(json!({"appearance": {"theme": "dusk"}})).unwrap();
+        assert_eq!(
+            stored(&theme.over(Some(&bounds)).text())["chat"],
+            json!({"min_width": 900, "max_width": 950})
+        );
+    }
+
+    #[test]
+    fn the_log_names_each_key_it_does_not_use_once_and_no_value() {
+        let read = OoPreferences::read(FROM_ANOTHER_VERSION).unwrap();
+        let mut said = BTreeSet::new();
+        assert_eq!(
+            read.unsaid(&mut said),
+            [
+                "oo.appearance.runs_as_grid",
+                "oo.appearance.table_density",
+                "oo.orbit",
+                "oo.assets.cdn",
+                "oo.chat.width",
+            ]
+        );
+        assert!(read.unsaid(&mut said).is_empty());
+    }
+
+    #[test]
+    fn what_a_person_submits_is_still_refused_by_name() {
+        for (definition, name) in [
+            (json!({"orbit": {}}), "orbit"),
+            (
+                json!({"appearance": {"runs_as_grid": true}}),
+                "runs_as_grid",
+            ),
+            (json!({"chat": {"width": 900}}), "chat.width"),
+        ] {
+            let refusal = OoPreferences::from_json(definition).unwrap_err();
+            assert!(refusal.contains(name), "{refusal}");
+        }
+    }
 
     #[test]
     fn preferences_keep_their_keys_in_the_order_written_and_refuse_as_recorded() {

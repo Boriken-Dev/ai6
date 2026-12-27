@@ -86,6 +86,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A setting another version saved costs that setting, not all of them.** After going back to an older gateway, a person's Outer Office settings could not be read at all (a `500`) when the newer one had stored a key or a value the older one did not know. The rest is now in force, that key is at its default and is kept in the record until the version that knows it is back. Outer Office reads the gateway's answer and its public `ai6.cfg` the same way.
 - **One Run's slow ledger write holds up no other Run.** Against a distant Registry every write of a Run ledger, and every look at the homes of harness logins, kept every other Run's events, prompts and hand-overs waiting. Each ledger and each home now waits only for itself; a ledger write the Registry refuses at the Run's end is kept for the next one, where its lines were dropped.
 - **A Run whose harness answers nothing at once costs no processor time.** Antigravity's handler answered an empty read without waiting once its agy had ended or a restricted Run was stopped, and the Station's and the field runner's pumps asked again at once, so each such Run held a core. It now takes the wait it was given, and the pumps wait out any handler that does not.
 - A Mission's page that waits on green ink shows the request first: the Operation picker, filters and heading of the Green Ink page no longer stand above it, and on a phone the tabs under it are whole while the page scrolls.

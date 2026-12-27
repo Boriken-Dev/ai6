@@ -6,13 +6,19 @@ use super::SqlRegistry;
 use super::db::Tx;
 use crate::directorates::registry::oo_preferences::{OoPreferenceStore, OoPreferences};
 
-fn read(tx: &mut Tx<'_>, person: &str) -> io::Result<Option<OoPreferences>> {
+fn text(tx: &mut Tx<'_>, person: &str) -> io::Result<Option<String>> {
     tx.query_opt(
         "SELECT record FROM ai6_oo_preferences WHERE person = $1",
         &[person.into()],
     )?
-    .map(|row| OoPreferences::read(&row.text(0)?))
+    .map(|row| row.text(0))
     .transpose()
+}
+
+fn read(tx: &mut Tx<'_>, person: &str) -> io::Result<Option<OoPreferences>> {
+    text(tx, person)?
+        .map(|text| OoPreferences::read(&text))
+        .transpose()
 }
 
 fn write(
@@ -36,7 +42,11 @@ impl OoPreferenceStore for SqlRegistry {
     }
 
     fn put_oo_preferences(&self, person: &str, preferences: &OoPreferences) -> io::Result<()> {
-        self.write(|tx, revision| write(tx, revision, person, preferences))
+        self.write(|tx, revision| {
+            let stored = text(tx, person)?.and_then(|text| OoPreferences::read(&text).ok());
+            let saved = preferences.over(stored.as_ref());
+            write(tx, revision, person, &saved)
+        })
     }
 
     fn compare_oo_preferences(
@@ -46,10 +56,11 @@ impl OoPreferenceStore for SqlRegistry {
         preferences: &OoPreferences,
     ) -> io::Result<bool> {
         self.write(|tx, revision| {
-            if read(tx, person)?.as_ref() != expected {
+            let stored = read(tx, person)?;
+            if stored.as_ref() != expected {
                 return Ok(false);
             }
-            write(tx, revision, person, preferences)?;
+            write(tx, revision, person, &preferences.over(stored.as_ref()))?;
             Ok(true)
         })
     }
