@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
+import '../held/held_briefs_page.dart' show revealInvisible;
 import '../routes/oo_filters.dart';
 import '../routes/oo_route.dart';
 import '../settings/oo_config.dart';
@@ -494,7 +495,11 @@ class _OperationTimelinePageState extends State<OperationTimelinePage> {
                               children: [
                                 OoLinkLine(item.places),
                                 for (final entry in item.detail.entries)
-                                  Text('${entry.key}: ${entry.value}'),
+                                  Text(
+                                    revealInvisible(
+                                      '${entry.key}: ${entry.value}',
+                                    ),
+                                  ),
                               ],
                             ),
                           ),

@@ -228,10 +228,16 @@ class GreenInkRequestSummary {
       'enact_recommendation' =>
         option == null
             ? 'its recommendation is enacted'
-            : 'option $option is enacted',
+            : 'option ${revealInvisible(option)} is enacted',
       _ => 'parked, not refused',
     };
   }
+
+  /// The Agent's codename, the step's kind and its target as they are drawn: a character that
+  /// renders as nothing is told ([revealInvisible]).
+  String get shownAgent => revealInvisible(agent);
+  String get shownKind => revealInvisible(kind);
+  String get shownTarget => revealInvisible(target);
 
   /// The branch a push names, when the request says surely what it lets its Agent do: a push of
   /// one branch, with no options that name targets of their own. Otherwise `null`.
@@ -804,7 +810,7 @@ class _ExpiredCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '${request.kind} · ${request.target}',
+                '${request.shownKind} · ${request.shownTarget}',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 4),
@@ -813,7 +819,7 @@ class _ExpiredCard extends StatelessWidget {
                 children: [
                   OoLinkLine([
                     (
-                      'Agent ${request.agent}',
+                      'Agent ${request.shownAgent}',
                       OoLinkTo.agent(
                         request.agent,
                         operation: request.operationId,
@@ -904,8 +910,8 @@ class _RearmDialogState extends State<_RearmDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '${request.agent} waits again for a decision to ${request.kind} '
-            '${request.target} in Mission ${request.missionId}.',
+            '${request.shownAgent} waits again for a decision to ${request.shownKind} '
+            '${request.shownTarget} in Mission ${request.missionId}.',
           ),
           TextField(
             controller: _note,
@@ -1132,8 +1138,8 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
       builder: (_) => _PromptDialog(
         title: 'Send back to Agent?',
         body:
-            'Tell ${request.agent} what to change before asking again for '
-            '${request.kind} ${request.target}.',
+            'Tell ${request.shownAgent} what to change before asking again for '
+            '${request.shownKind} ${request.shownTarget}.',
         label: 'Note for the Agent (required)',
         confirmLabel: 'Send back',
         noteBytes: widget.board.limits.inputs.noteBytes,
@@ -1160,7 +1166,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
       builder: (_) => _PromptDialog(
         title: 'Talk over request',
         body:
-            'Ask ${request.agent} about ${request.kind} ${request.target} '
+            'Ask ${request.shownAgent} about ${request.shownKind} ${request.shownTarget} '
             'without approving or rejecting it.',
         label: 'Message (required)',
         confirmLabel: 'Send',
@@ -1465,7 +1471,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
             Flexible(
               child: Text(
                 request.question
-                    ? 'Question from ${request.agent}'
+                    ? 'Question from ${request.shownAgent}'
                     : waitingOnAgent
                     ? 'Waiting for the Agent'
                     : 'Waiting for green ink',
@@ -1486,8 +1492,8 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
               request.question
                   ? 'Question · ${revealInvisible(request.title ?? request.target)}'
                   : branch != null
-                  ? 'Let ${request.agent} push ${revealInvisible(branch)}'
-                  : '${request.kind} · ${request.target}',
+                  ? 'Let ${request.shownAgent} push ${revealInvisible(branch)}'
+                  : '${request.shownKind} · ${request.shownTarget}',
               style: theme.textTheme.titleMedium,
             ),
             if (request.revision > 1) ...[
@@ -1515,7 +1521,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
         if (branch != null) ...[
           const SizedBox(height: 4),
           Text(
-            revealInvisible(request.target),
+            request.shownTarget,
             style: muted?.copyWith(fontFamily: 'monospace'),
           ),
         ],
@@ -1527,7 +1533,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
               OoLinkTo.operation(request.operationId),
             ),
           (
-            'Agent ${request.agent}',
+            'Agent ${request.shownAgent}',
             OoLinkTo.agent(request.agent, operation: request.operationId),
           ),
           (
@@ -1545,7 +1551,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
           _RevisionDiff(previous: request.earlier.last, current: request),
         ],
         const SizedBox(height: 8),
-        Text('${request.agent}\'s words', style: muted),
+        Text('${request.shownAgent}\'s words', style: muted),
         const SizedBox(height: 2),
         GreenInkReason(
           reason: request.reason,
@@ -1566,7 +1572,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
         ),
         _RequestFact('Revision', '${request.revision}'),
         if (request.recommended case final recommended?)
-          _RequestFact('Recommended', recommended),
+          _RequestFact('Recommended', revealInvisible(recommended)),
         if (request.options.isNotEmpty) ...[
           const SizedBox(height: 12),
           Text(
@@ -1607,6 +1613,16 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
             style: theme.textTheme.labelMedium,
           ),
           const SizedBox(height: 4),
+          if (_hidden(request.form).toList() case final hidden
+              when hidden.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                'The form holds characters that render as nothing: '
+                '${hidden.map(revealInvisible).join(', ')}',
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ),
           OoFormView(
             key: ObjectKey(formModel),
             model: formModel,
@@ -1644,7 +1660,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
                         Expanded(
                           child: Text(switch (entry.kind) {
                             'reply' =>
-                              'Agent ${request.agent} replied (Agent\'s words)',
+                              'Agent ${request.shownAgent} replied (Agent\'s words)',
                             'rework' => '${entry.by} sent back for rework',
                             _ => '${entry.by} asked',
                           }, style: theme.textTheme.labelMedium),
@@ -1664,6 +1680,23 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
         ],
       ],
     );
+  }
+}
+
+/// The strings of [value], keys among them, that hold a character that renders as nothing.
+Iterable<String> _hidden(Object? value) sync* {
+  switch (value) {
+    case String() when revealInvisible(value) != value:
+      yield value;
+    case Map():
+      for (final entry in value.entries) {
+        yield* _hidden(entry.key);
+        yield* _hidden(entry.value);
+      }
+    case List():
+      for (final item in value) {
+        yield* _hidden(item);
+      }
   }
 }
 
@@ -2014,8 +2047,8 @@ class _DecisionDialogState extends State<_DecisionDialog> {
         ? null
         : request.options.where((opt) => opt.id == widget.option).firstOrNull;
     final targetText = chosen == null
-        ? request.target
-        : '${chosen.title} (${chosen.target})';
+        ? request.shownTarget
+        : '${revealInvisible(chosen.title)} (${revealInvisible(chosen.target)})';
     return AlertDialog(
       title: Text(approve ? 'Sign in green ink?' : 'Reject this step?'),
       content: Column(
@@ -2023,8 +2056,8 @@ class _DecisionDialogState extends State<_DecisionDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '${approve ? 'Let' : 'Refuse'} ${request.agent} '
-            '${request.kind} $targetText in Mission ${request.missionId}.',
+            '${approve ? 'Let' : 'Refuse'} ${request.shownAgent} '
+            '${request.shownKind} $targetText in Mission ${request.missionId}.',
           ),
           const SizedBox(height: 4),
           Text('Revision ${request.revision}'),
@@ -2126,7 +2159,7 @@ class _ClassAuthorizationsPageState extends State<ClassAuthorizationsPage> {
       builder: (context) => AlertDialog(
         title: const Text('Revoke class authorisation?'),
         content: Text(
-          'Requests to ${record.kinds.join(', ')} ${record.targetPattern} will '
+          'Requests to ${record.kinds.join(', ')} ${revealInvisible(record.targetPattern)} will '
           'wait for green ink again.',
         ),
         actions: [
@@ -2243,7 +2276,7 @@ class _ClassAuthorizationsPageState extends State<ClassAuthorizationsPage> {
                     for (final (from, record) in read.rows)
                       ListTile(
                         title: Text(
-                          '${record.kinds.join(', ')} · ${record.targetPattern}',
+                          '${record.kinds.join(', ')} · ${revealInvisible(record.targetPattern)}',
                         ),
                         subtitle: Text(
                           [

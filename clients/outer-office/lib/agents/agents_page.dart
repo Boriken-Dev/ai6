@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
+import '../held/held_briefs_page.dart' show revealInvisible;
 import '../routes/oo_filters.dart';
 import '../widgets/oo_data_table.dart';
 import '../roster/record_editor.dart';
@@ -826,7 +827,9 @@ class _AgentsPageState extends State<AgentsPage>
                 ),
               if (agent.grant case final grant?) Text(grant.label),
               if (agent.promotion case final promotion?)
-                Text('Promotion to $promotion awaits green ink'),
+                Text(
+                  'Promotion to ${revealInvisible(promotion)} awaits green ink',
+                ),
               for (final hold in agent.holds)
                 Row(
                   children: [

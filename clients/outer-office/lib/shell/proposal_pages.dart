@@ -70,8 +70,8 @@ class _MissionProposalsPageState extends State<MissionProposalsPage> {
         title: Text(approve ? 'Approve Mission proposal?' : 'Reject proposal?'),
         content: Text(
           approve
-              ? 'Queue “${proposal.title}” as a Mission in ${OperationNames.of(proposal.operationId)}? M will assign it under the Operation policy.'
-              : 'Reject “${proposal.title}” and keep it out of runnable intake?',
+              ? 'Queue “${revealInvisible(proposal.title)}” as a Mission in ${OperationNames.of(proposal.operationId)}? M will assign it under the Operation policy.'
+              : 'Reject “${revealInvisible(proposal.title)}” and keep it out of runnable intake?',
         ),
         actions: [
           TextButton(
@@ -233,13 +233,15 @@ class _MissionProposalsPageState extends State<MissionProposalsPage> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    proposal.title,
+                                    revealInvisible(proposal.title),
                                     style: Theme.of(context)
                                         .textTheme
                                         .titleMedium,
                                   ),
                                   const SizedBox(height: 8),
-                                  SelectableText(proposal.body),
+                                  SelectableText(
+                                    revealInvisible(proposal.body),
+                                  ),
                                   const SizedBox(height: 12),
                                   OoLinkLine([
                                     (
@@ -271,9 +273,9 @@ class _MissionProposalsPageState extends State<MissionProposalsPage> {
                                       child: Text(
                                         [
                                           if (proposal.role != null)
-                                            'Role: ${proposal.role}',
+                                            'Role: ${revealInvisible(proposal.role!)}',
                                           if (proposal.tags.isNotEmpty)
-                                            'Tags: ${proposal.tags.join(', ')}',
+                                            'Tags: ${revealInvisible(proposal.tags.join(', '))}',
                                         ].join(' · '),
                                       ),
                                     ),

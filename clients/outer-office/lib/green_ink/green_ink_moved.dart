@@ -2,6 +2,8 @@
 /// waits, or the server never answered.
 library;
 
+import '../held/held_briefs_page.dart' show revealInvisible;
+
 /// The gateway's `409` on a decision: nothing was signed because the revision the person read is
 /// not the one that waits, or the request was decided already.
 class GreenInkMoved implements Exception {
@@ -68,10 +70,10 @@ class GreenInkMoved implements Exception {
           '${at(decidedAt ?? 0)}.';
     }
     if (awaiting == 'agent') {
-      return 'Nothing was signed. The request was sent back to $revisedBy, '
+      return 'Nothing was signed. The request was sent back to ${revealInvisible(revisedBy)}, '
           'who has not asked again yet. You read revision $signed.';
     }
-    return 'Nothing was signed. $revisedBy changed the request while you '
+    return 'Nothing was signed. ${revealInvisible(revisedBy)} changed the request while you '
         'were reading. You read revision $signed; revision $waiting is '
         'waiting now.';
   }

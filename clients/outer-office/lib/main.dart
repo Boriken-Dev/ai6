@@ -2868,15 +2868,15 @@ class MissionBoard extends ChangeNotifier
       if (request.runId == run.runId &&
           request.operationId == run.operationId) {
         return request.question
-            ? '${request.agent} asks ${request.title ?? request.target}'
-            : '${request.agent} wants to ${request.kind} ${request.target}';
+            ? '${request.shownAgent} asks ${revealInvisible(request.title ?? request.target)}'
+            : '${request.shownAgent} wants to ${request.shownKind} ${request.shownTarget}';
       }
     }
     for (final entry in attention?.open ?? const <AttentionEntry>[]) {
       if (entry.entityKind == 'run' &&
           entry.entityId == run.runId &&
           (entry.detail?.trim().isNotEmpty ?? false)) {
-        return entry.detail!.trim();
+        return revealInvisible(entry.detail!.trim());
       }
     }
     return null;

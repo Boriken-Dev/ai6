@@ -477,12 +477,13 @@ class _RunDetailState extends State<RunDetail> {
     final request = recorded.request;
     final note = recorded.outcome.note;
     final tokens = OoTokens.of(context);
-    final what = request.question ? 'the question' : 'the ${request.kind}';
+    final what = request.question ? 'the question' : 'the ${request.shownKind}';
     final said = switch (recorded.outcome.done) {
       GreenInkDone.signed => 'You signed $what in green ink',
       GreenInkDone.refused => 'You refused $what',
-      GreenInkDone.reworked => 'You sent $what back to ${request.agent}',
-      GreenInkDone.said => 'You sent ${request.agent} a message about $what',
+      GreenInkDone.reworked => 'You sent $what back to ${request.shownAgent}',
+      GreenInkDone.said =>
+        'You sent ${request.shownAgent} a message about $what',
       GreenInkDone.answered => 'You answered $what',
     };
     return Focus(

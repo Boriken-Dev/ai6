@@ -60,6 +60,13 @@ Map<String, Object?> classAuthorization({Map<String, Object?>? revoked}) => {
 
 /// A gateway with one request waiting for green ink in Operation G and one class
 /// authorisation; every request is kept in [requests].
+/// An answer in UTF-8, as the gateway's are: a request may hold any character.
+http.Response _utf8(Object? body) => http.Response.bytes(
+  utf8.encode(jsonEncode(body)),
+  200,
+  headers: {'content-type': 'application/json; charset=utf-8'},
+);
+
 class FakeGreenInk {
   final requests = <http.Request>[];
   Map<String, Object?>? customRequest;
@@ -97,14 +104,14 @@ class FakeGreenInk {
       return http.Response('{"error":"down"}', 503);
     }
     if (path.endsWith('/green-ink')) {
-      return http.Response(jsonEncode(decided ? [] : [_current()]), 200);
+      return _utf8(decided ? [] : [_current()]);
     }
     if (path.endsWith('/green-ink/questions')) {
       final current = _current();
       final list = (!decided && current['question'] == true)
           ? [current]
           : const <Object>[];
-      return http.Response(jsonEncode(list), 200);
+      return _utf8(list);
     }
     if (path.endsWith('/green-ink/sources')) {
       return http.Response(jsonEncode(const <Object>[]), 200);
