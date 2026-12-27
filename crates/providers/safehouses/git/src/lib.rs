@@ -13,6 +13,9 @@
 ai6::guatiao::providers!(Git);
 
 mod clone;
+mod place;
+#[cfg(test)]
+mod place_tests;
 mod worktree;
 
 use ai6::directorates::q::safehouse::{

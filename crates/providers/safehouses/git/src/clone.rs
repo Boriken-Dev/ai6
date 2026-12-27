@@ -35,7 +35,7 @@ use crate::worktree::{
 /// `core.symlinks=false` checks a link out as a plain file holding its target, so nothing in a working tree leads outside it. Each of `drivers` (for a
 /// clone [`filter_drivers`], for a worktree copy [`checkout_drivers`]) is blanked and not required,
 /// so no `.gitattributes` in a repository makes a checkout or a save run one.
-fn hardened<'d>(
+pub(crate) fn hardened<'d>(
     git_dir: &Path,
     drivers: impl IntoIterator<Item = &'d String>,
     cloned: bool,
@@ -70,7 +70,7 @@ fn hardened<'d>(
 
 /// The environment every command of a clone or a copy runs with: Git LFS, should it run anyway,
 /// fetches nothing.
-const HARDENED_ENV: (&str, &str) = ("GIT_LFS_SKIP_SMUDGE", "1");
+pub(crate) const HARDENED_ENV: (&str, &str) = ("GIT_LFS_SKIP_SMUDGE", "1");
 
 /// The settings that keep each of `drivers` from running.
 fn blanked<'d>(drivers: impl IntoIterator<Item = &'d String>) -> Vec<String> {
@@ -367,7 +367,7 @@ fn sync_exactly(repo: &Repo<'_>, files: &[CheckpointFile]) -> Result<(), Failure
 /// repository holds its working directory: no name part empty, starting with `.` or ending
 /// in `.lock`; no `..`, `@{`, control character, space or any of `~^:?*[\`; not `@`, not
 /// starting with `-` and not ending with `.`.
-fn branch_name(name: &str) -> bool {
+pub(crate) fn branch_name(name: &str) -> bool {
     !name.is_empty()
         && name != "@"
         && !name.starts_with('-')
@@ -610,6 +610,7 @@ impl Worktree {
             detached: false,
             git_dir: Some(git_dir),
             admin: None,
+            top: None,
             address: None,
             run,
         };
