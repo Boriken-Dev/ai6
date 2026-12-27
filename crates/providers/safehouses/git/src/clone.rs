@@ -5,16 +5,15 @@
 //! A safe house that is a clone of a repository on one of its branches, saved by committing
 //! in place and pushing to a branch the clone shares with everyone else who uses it.
 //!
-//! The working directory may be written by someone the Station does not trust, so every Git
-//! command of a clone names its git directory and working tree outright (no `.git` in the
-//! working tree is ever looked for) and runs with no hooks, no filesystem monitor and no
-//! commit signing: settings a repository's configuration could otherwise turn into programs
-//! the Station runs. The Station user's global and system configuration still apply: they
-//! hold its credential helpers, and nothing in a working tree writes them.
+//! The clone may be written by someone the Station does not trust, its git directory included, so
+//! no Git command of the Station opens it: each runs in a git directory of the Station's own
+//! ([`Place`]), and what it changed is given back as data ([`Desk`]). The Station user's global
+//! and system configuration still apply: they hold its credential helpers, and nothing in a
+//! working tree writes them.
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -26,15 +25,18 @@ use ai6::directorates::q::safehouse::{
     SafeHouseSpec,
 };
 
+use crate::carry::{Desk, carry_tree};
+use crate::place::{Dirs, Of, Place, top_of, write};
 use crate::worktree::{
-    Failure, Limits, Runner, Worktree, fail, git, git_limited, git_path, publish_checks,
+    Failure, Limits, Runner, Worktree, fail, git, git_limited, git_path, is_remote_name,
+    publish_checks,
 };
 
 /// The settings every command of a clone runs with. `core.hooksPath` names a file, `HEAD`, so there
 /// is no hook beneath it and none can be made (Git LFS installs its own where it points);
 /// `core.symlinks=false` checks a link out as a plain file holding its target, so nothing in a working tree leads outside it. Each of `drivers` (for a
-/// clone [`filter_drivers`], for a worktree copy [`checkout_drivers`]) is blanked and not required,
-/// so no `.gitattributes` in a repository makes a checkout or a save run one.
+/// clone [`filter_drivers`], else those the checkout's own configuration defines or changes) is
+/// blanked and not required, so no `.gitattributes` in a repository makes a command run one.
 pub(crate) fn hardened<'d>(
     git_dir: &Path,
     drivers: impl IntoIterator<Item = &'d String>,
@@ -84,79 +86,9 @@ fn blanked<'d>(drivers: impl IntoIterator<Item = &'d String>) -> Vec<String> {
     settings
 }
 
-/// [`blanked`] for every filter driver the Operation's checkout at `repository` defines
-/// ([`checkout_drivers`]).
-pub(crate) fn checkout_filters_off(
-    run: &Runner,
-    repository: &Path,
-) -> Result<Vec<String>, Failure> {
-    Ok(blanked(&checkout_drivers(run, repository, None)?))
-}
-
-/// The filter drivers that the configuration of the repository at `at` (of the git directory
-/// `git_dir`, when it is named) defines or changes, what it includes with it: a Run can write
-/// that configuration, so no program it names is started. A driver only the Station user's
-/// global or system configuration defines is that user's own and runs, and so is Git LFS as
-/// `git lfs install --local` writes it.
-///
-/// # Errors
-///
-/// A configuration Git cannot read, and a driver whose name `-c` cannot spell: a command that
-/// would start it is not run.
-fn checkout_drivers(
-    run: &Runner,
-    at: &Path,
-    git_dir: Option<&Path>,
-) -> Result<BTreeSet<String>, Failure> {
-    let git_dir = git_dir.map(|git_dir| format!("--git-dir={}", git_dir.to_string_lossy()));
-    let mut args: Vec<&str> = git_dir.as_deref().into_iter().collect();
-    args.extend(["config", "--includes", "--show-scope", "--null", "--list"]);
-    let listed = git(run, at, &args)?;
-    let mut drivers = BTreeSet::new();
-    // A scope, then `filter.<driver>.<key>`, a newline and the value, each ended by a NUL. The
-    // driver's name may hold dots.
-    let mut fields = listed.split('\0');
-    while let (Some(scope), Some(entry)) = (fields.next(), fields.next()) {
-        let (name, value) = entry.split_once('\n').unwrap_or((entry, ""));
-        let Some((driver, key)) = name
-            .strip_prefix("filter.")
-            .and_then(|rest| rest.rsplit_once('.'))
-        else {
-            continue;
-        };
-        let stock: &[&str] = match key {
-            "clean" => &["git-lfs clean -- %f"],
-            "smudge" => &["git-lfs smudge -- %f", "git-lfs smudge --skip -- %f"],
-            "process" => &["git-lfs filter-process", "git-lfs filter-process --skip"],
-            _ => continue,
-        };
-        if matches!(scope, "global" | "system") || (driver == "lfs" && stock.contains(&value)) {
-            continue;
-        }
-        if driver.contains('=') {
-            return Err(format!(
-                "the repository's configuration defines a filter driver named {driver:?}, which \
-                 Git cannot be told to leave out: remove it from the configuration"
-            ));
-        }
-        drivers.insert(driver.to_owned());
-    }
-    Ok(drivers)
-}
-
-/// The commands that look at no file of the working tree, so what a filter names is not asked
-/// before them. `write-tree` is not one: it reads again a file changed as the index was written.
-const NO_CONTENT: [&str; 5] = [
-    "commit-tree",
-    "log",
-    "merge-base",
-    "rev-parse",
-    "symbolic-ref",
-];
-
 /// `lfs` and the filter drivers the Station user's global and system configuration define,
 /// read once.
-fn filter_drivers(run: &Runner) -> &'static [String] {
+pub(crate) fn filter_drivers(run: &Runner) -> &'static [String] {
     static DRIVERS: OnceLock<Vec<String>> = OnceLock::new();
     DRIVERS.get_or_init(|| {
         let mut drivers = BTreeSet::from(["lfs".to_owned()]);
@@ -199,13 +131,13 @@ const HIDDEN_DIRECTORIES: &str = ":(exclude,glob)**/.*/**";
 /// Sets the index to `HEAD` with exactly `files` changed: each text is written as a blob of
 /// its own, never read from the working tree, so what someone writes there meanwhile is not
 /// taken with it.
-fn stage_exactly(repo: &Repo<'_>, files: &[CheckpointFile]) -> Result<(), Failure> {
+fn stage_exactly(repo: &Place, files: &[CheckpointFile]) -> Result<(), Failure> {
     for file in files {
         if !exact_path(&file.path) {
             return Err(format!("{:?} is not a file a save may write", file.path));
         }
     }
-    if repo.resolve("HEAD").is_ok() {
+    if commit_at(repo, "HEAD").is_ok() {
         repo.run(&["read-tree", "HEAD"], &[])?;
     } else {
         repo.run(&["read-tree", "--empty"], &[])?;
@@ -238,9 +170,16 @@ fn stage_exactly(repo: &Repo<'_>, files: &[CheckpointFile]) -> Result<(), Failur
     Ok(())
 }
 
+/// The commit `revision` names.
+fn commit_at(repo: &Place, revision: &str) -> Result<String, Failure> {
+    let commit = format!("{revision}^{{commit}}");
+    let commit = repo.run(&["rev-parse", "--verify", &commit], &[])?;
+    Ok(commit.trim().to_owned())
+}
+
 /// The files the index adds or changes against `HEAD`, every staged file when `HEAD` is unborn.
-fn staged_paths(repo: &Repo<'_>) -> Result<Vec<String>, Failure> {
-    let listed = if repo.resolve("HEAD").is_ok() {
+fn staged_paths(repo: &Place) -> Result<Vec<String>, Failure> {
+    let listed = if commit_at(repo, "HEAD").is_ok() {
         repo.run(
             &[
                 "diff-index",
@@ -265,7 +204,7 @@ fn staged_paths(repo: &Repo<'_>) -> Result<Vec<String>, Failure> {
 
 /// Refuses a save whose staged files hold more than `max` bytes in the working tree, and
 /// unstages them, so nothing of it is committed.
-fn within(repo: &Repo<'_>, work_tree: &Path, max: u64) -> Result<(), Failure> {
+fn within(repo: &Place, work_tree: &Path, max: u64) -> Result<(), Failure> {
     let bytes: u64 = staged_paths(repo)?
         .iter()
         .filter_map(|path| fs::symlink_metadata(work_tree.join(path)).ok())
@@ -274,7 +213,7 @@ fn within(repo: &Repo<'_>, work_tree: &Path, max: u64) -> Result<(), Failure> {
     if bytes <= max {
         return Ok(());
     }
-    if repo.resolve("HEAD").is_ok() {
+    if commit_at(repo, "HEAD").is_ok() {
         repo.run(&["read-tree", "HEAD"], &[])?;
     } else {
         repo.run(&["read-tree", "--empty"], &[])?;
@@ -288,7 +227,7 @@ fn within(repo: &Repo<'_>, work_tree: &Path, max: u64) -> Result<(), Failure> {
 /// Refuses `files` when one with a `base` holds anything else on `branch` of `remote` (fetched
 /// now): the change was made from another text, and would replace what was written since.
 fn check_bases(
-    repo: &Repo<'_>,
+    repo: &Place,
     remote: &str,
     branch: &str,
     files: &[CheckpointFile],
@@ -298,7 +237,7 @@ fn check_bases(
     }
     let head = format!("refs/heads/{branch}");
     let tip = match repo.run(&["fetch", "--quiet", "--no-tags", remote, &head], &[]) {
-        Ok(_) => Some(repo.resolve("FETCH_HEAD")?),
+        Ok(_) => Some(commit_at(repo, "FETCH_HEAD")?),
         // A branch that does not exist yet holds no file.
         Err(error) => match repo.run(&["ls-remote", "--heads", remote, &head], &[]) {
             Ok(listed) if listed.trim().is_empty() => None,
@@ -337,7 +276,7 @@ fn check_bases(
 
 /// Makes the working tree hold `HEAD`'s version of each of `files`: checked out when `HEAD`
 /// has it, removed when it does not. Paths are literal, never patterns.
-fn sync_exactly(repo: &Repo<'_>, files: &[CheckpointFile]) -> Result<(), Failure> {
+fn sync_exactly(repo: &Place, files: &[CheckpointFile]) -> Result<(), Failure> {
     let (present, removed): (Vec<String>, Vec<String>) = {
         let (present, removed): (Vec<_>, Vec<_>) =
             files.iter().partition(|file| file.text.is_some());
@@ -397,7 +336,7 @@ fn exact_path(path: &str) -> bool {
 }
 
 /// Whether the index holds anything `HEAD` does not.
-fn staged(repo: &Repo<'_>) -> Result<bool, Failure> {
+fn staged(repo: &Place) -> Result<bool, Failure> {
     let tree = repo.run(&["write-tree"], &[])?.trim().to_owned();
     match repo.run(&["rev-parse", "--verify", "HEAD^{tree}"], &[]) {
         Ok(head) => Ok(head.trim() != tree),
@@ -405,91 +344,89 @@ fn staged(repo: &Repo<'_>) -> Result<bool, Failure> {
     }
 }
 
-/// A clone's git directory and working tree, and how a command runs against them.
-pub(crate) struct Repo<'a> {
+/// A clone being made: a git directory only the Station knows, whose objects are written where
+/// the clone keeps them.
+struct Repo<'a> {
     git_dir: &'a Path,
     work_tree: &'a Path,
+    objects: &'a Path,
     run: Runner,
-    /// A clone, whose files are held as committed; not a worktree copy, read as it was made.
-    cloned: bool,
 }
 
-impl<'a> Repo<'a> {
-    pub(crate) fn new(git_dir: &'a Path, work_tree: &'a Path, run: Runner) -> Self {
-        Self {
-            git_dir,
-            work_tree,
-            run,
-            cloned: true,
-        }
+impl Repo<'_> {
+    fn env(&self) -> [(&'static str, String); 3] {
+        [
+            (HARDENED_ENV.0, HARDENED_ENV.1.to_owned()),
+            (
+                "GIT_OBJECT_DIRECTORY",
+                self.objects.to_string_lossy().into_owned(),
+            ),
+            ("GIT_NO_LAZY_FETCH", "1".to_owned()),
+        ]
     }
 
-    /// A worktree copy: `git_dir` is the directory the Station's own `git worktree add` made for
-    /// it, outside the copy, and nothing in the copy (its `.git`, `config`, attributes, hooks)
-    /// is looked for or run.
-    pub(crate) fn copy(git_dir: &'a Path, work_tree: &'a Path, run: Runner) -> Self {
-        Self {
-            cloned: false,
-            ..Self::new(git_dir, work_tree, run)
-        }
+    /// Runs `git args`, hardened, against this git directory and working tree.
+    fn run(&self, args: &[&str]) -> Result<String, Failure> {
+        self.run_within(args, &self.run.limits())
     }
 
-    /// Runs `git args` with `env`, hardened, against this git directory and working tree.
-    pub(crate) fn run(&self, args: &[&str], env: &[(&str, String)]) -> Result<String, Failure> {
-        self.git(args, env, None, &self.run.limits())
-    }
-
-    /// Runs `git args`, hardened, within `limits`.
+    /// [`Self::run`] within `limits`.
     fn run_within(&self, args: &[&str], limits: &Limits) -> Result<String, Failure> {
-        self.git(args, &[], None, limits)
-    }
-
-    /// Runs `git args`, hardened, with `input` on its standard input.
-    fn input(&self, args: &[&str], input: &[u8]) -> Result<String, Failure> {
-        self.git(args, &[], Some(input), &self.run.limits())
-    }
-
-    fn git(
-        &self,
-        args: &[&str],
-        env: &[(&str, String)],
-        input: Option<&[u8]>,
-        limits: &Limits,
-    ) -> Result<String, Failure> {
         let mut all = vec![
             format!("--git-dir={}", self.git_dir.to_string_lossy()),
             format!("--work-tree={}", self.work_tree.to_string_lossy()),
         ];
-        if self.cloned {
-            all.extend(hardened(self.git_dir, filter_drivers(&self.run), true));
-        } else {
-            let drivers = match args.first() {
-                Some(command) if NO_CONTENT.contains(command) => BTreeSet::new(),
-                _ => checkout_drivers(&self.run, &std::env::temp_dir(), Some(self.git_dir))?,
-            };
-            all.extend(hardened(self.git_dir, &drivers, false));
-        }
+        all.extend(hardened(self.git_dir, filter_drivers(&self.run), true));
+        all.extend(["-c".to_owned(), "submodule.recurse=false".to_owned()]);
         all.extend(args.iter().map(|arg| (*arg).to_owned()));
         let all: Vec<&str> = all.iter().map(String::as_str).collect();
-        let mut env = env.to_vec();
-        env.push((HARDENED_ENV.0, HARDENED_ENV.1.to_owned()));
-        git_limited(self.work_tree, &all, &env, input, limits)
+        git_limited(self.work_tree, &all, &self.env(), None, limits)
     }
 
     /// The commit `revision` names.
     fn resolve(&self, revision: &str) -> Result<String, Failure> {
-        let commit = self
-            .run(
-                &["rev-parse", "--verify", &format!("{revision}^{{commit}}")],
-                &[],
-            )?
-            .trim()
-            .to_owned();
-        if commit.is_empty() {
-            return Err(format!("Git did not resolve {revision:?}"));
-        }
-        Ok(commit)
+        let commit = format!("{revision}^{{commit}}");
+        let commit = self.run(&["rev-parse", "--verify", &commit])?;
+        Ok(commit.trim().to_owned())
     }
+}
+
+/// What the file system `dir` is on does with files, set in the new git directory `repo` where it
+/// is not what the Station's own directory found: Git asks where the git directory is made.
+#[cfg(unix)]
+fn as_files_are_at(repo: &Repo<'_>, dir: &Path) -> Result<(), Failure> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    let device = |path: &Path| fs::metadata(path).map(|meta| meta.dev());
+    if device(dir).ok() == device(repo.git_dir).ok() {
+        return Ok(());
+    }
+    let probe = tempfile::Builder::new()
+        .prefix("ai6-probe-")
+        .tempdir_in(dir)
+        .map_err(|error| fail(dir, error))?;
+    let file = probe.path().join("probe");
+    fs::write(&file, "").map_err(|error| fail(&file, error))?;
+    let holds = |mode: u32| {
+        fs::set_permissions(&file, fs::Permissions::from_mode(mode)).is_ok()
+            && fs::metadata(&file).is_ok_and(|meta| meta.mode() & 0o777 == mode)
+    };
+    let modes = holds(0o700) && holds(0o600);
+    let links = symlink("probe", probe.path().join("link")).is_ok();
+    let one_case = probe.path().join("PROBE").exists();
+    for (key, value) in [
+        ("core.filemode", modes),
+        ("core.symlinks", links),
+        ("core.ignorecase", one_case),
+    ] {
+        repo.run(&["config", key, if value { "true" } else { "false" }])?;
+    }
+    Ok(())
+}
+
+/// The Station's own directory is on the disk its clones are on, or one alike.
+#[cfg(not(unix))]
+fn as_files_are_at(_: &Repo<'_>, _: &Path) -> Result<(), Failure> {
+    Ok(())
 }
 
 impl Worktree {
@@ -553,127 +490,111 @@ impl Worktree {
             }
             None => path.join(".git"),
         };
-        let mut args = hardened(&git_dir, filter_drivers(&run), true);
-        args.extend(["clone".to_owned(), "--quiet".to_owned()]);
-        if spec.trial == Some(true) {
-            args.extend(["--no-local".to_owned(), "--no-checkout".to_owned()]);
-        }
-        if clone.git_dir.is_some() {
-            args.push(format!("--separate-git-dir={}", git_dir.to_string_lossy()));
-        }
-        if let Some(depth) = clone.depth {
-            // Every branch's tip, so `base` is found whatever the remote's default branch is;
-            // a local repository is read through Git's transport, which honours the depth.
-            args.extend([
-                format!("--depth={}", depth.max(1)),
-                "--no-single-branch".to_owned(),
-            ]);
-            if kind == RepoKind::Local {
-                args.push("--no-local".to_owned());
-            }
-        }
-        args.extend(["--".to_owned(), spec.source.clone(), name]);
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let limits = Limits {
-            timeout: clone.timeout_secs.map_or(run.timeout, Duration::from_secs),
-            measure_every: run.measure_every,
-            charge: vec![path.clone(), git_dir.clone()],
-            max_bytes: clone.max_bytes,
-        };
+        // Git makes the clone's git directory where only the Station knows it, and writes the
+        // objects where they stay.
+        let own = tempfile::Builder::new()
+            .prefix("ai6-clone-")
+            .tempdir()
+            .map_err(|error| fail(&std::env::temp_dir(), error))?;
         let made = |failure: Failure| {
             // A clone stopped part way leaves what it wrote; none of it is kept.
             let _ = remove_tree(&path);
             let _ = remove_tree(&git_dir);
             failure
         };
-        git_limited(
-            &parent,
-            &args,
-            &[(HARDENED_ENV.0, HARDENED_ENV.1.to_owned())],
-            None,
-            &limits,
-        )
-        .map_err(made)?;
-        if clone.git_dir.is_some() {
-            // The pointer Git leaves in the working tree is not needed: every command names the
-            // git directory itself.
-            fs::remove_file(path.join(".git")).map_err(|error| fail(&path, error))?;
-        }
-        let house = Self {
+        fs::create_dir(&path).map_err(|error| fail(&path, error))?;
+        let new = own.path().join("git");
+        let objects = git_dir.join("objects");
+        let repo = Repo {
+            git_dir: &new,
+            work_tree: &path,
+            objects: &objects,
+            run,
+        };
+        let limits = Limits {
+            timeout: clone.timeout_secs.map_or(run.timeout, Duration::from_secs),
+            measure_every: run.measure_every,
+            charge: vec![path.clone(), git_dir.clone()],
+            max_bytes: clone.max_bytes,
+        };
+        let filled = fs::create_dir_all(&objects)
+            .map_err(|error| fail(&objects, error))
+            .and_then(|()| fill_clone(&repo, spec, clone, kind, (&parent, own.path()), &limits));
+        let (address, base) = filled.map_err(made)?;
+        carry_tree(&new, &git_dir, &["objects"]).map_err(made)?;
+        let trial = spec.trial == Some(true);
+        Ok(Self {
             repository: path.clone(),
             path,
-            branch: Some(spec.base.clone()),
-            base: String::new(),
-            target: Some(spec.base.clone()),
+            branch: (!trial).then(|| spec.base.clone()),
+            base,
+            target: (!trial).then(|| spec.base.clone()),
             isolated: true,
             cloned: true,
             detached: false,
             git_dir: Some(git_dir),
             admin: None,
             top: None,
-            address: None,
+            address,
             run,
-        };
-        let repo = house.repo();
-        if spec.trial == Some(true) {
-            let staged = (|| {
-                let base = repo.resolve(&spec.base)?;
-                repo.run_within(&["checkout", "--quiet", "--detach", &base], &limits)?;
-                repo.run(&["remote", "remove", "origin"], &[])?;
-                Ok(base)
-            })();
-            return match staged {
-                Ok(base) => Ok(Self {
-                    base,
-                    branch: None,
-                    target: None,
-                    ..house
-                }),
-                Err(error) => {
-                    let _ = house.remove_clone();
-                    Err(error)
-                }
-            };
-        }
-        let tracking = format!("refs/remotes/origin/{}", spec.base);
-        if repo.resolve(&tracking).is_ok() {
-            let checkout = [
-                "checkout",
-                "--quiet",
-                "-B",
-                &spec.base,
-                "--track",
-                &format!("origin/{}", spec.base),
-            ];
-            // It writes `base`'s tree, within the clone's limits.
-            if let Err(failure) = repo.run_within(&checkout, &limits) {
-                let _ = house.remove_clone();
-                return Err(failure);
-            }
-        } else if repo
-            .run(&["for-each-ref", "--count=1", "refs/remotes"], &[])?
-            .trim()
-            .is_empty()
-        {
-            repo.run(
-                &["symbolic-ref", "HEAD", &format!("refs/heads/{}", spec.base)],
-                &[],
-            )?;
-        } else {
-            let _ = house.remove_clone();
-            return Err(format!("{} has no branch {:?}", spec.source, spec.base));
-        }
-        let base = repo.resolve("HEAD").unwrap_or_default();
-        Ok(Self { base, ..house })
+        })
     }
 
-    /// How commands run against this clone.
-    fn repo(&self) -> Repo<'_> {
-        Repo::new(
-            self.git_dir.as_deref().unwrap_or(&self.path),
-            &self.path,
-            self.run,
+    /// The clone as it is now, to work on with `remote` asked; its index held when `index`.
+    pub(crate) fn desk(
+        &self,
+        (remote, address): (&str, &str),
+        index: bool,
+    ) -> Result<Desk, Failure> {
+        let git_dir = self.git_dir.as_deref().ok_or("not a clone")?;
+        Desk::of_clone(git_dir, &self.path, self.run, (remote, address), index)
+    }
+
+    /// Where `remote` of this clone is: `origin` at the address the clone was made from, another
+    /// name where the clone's configuration says, an address where it is.
+    fn address_of(&self, remote: &str) -> Result<String, Failure> {
+        if !is_remote_name(remote) {
+            return Ok(remote.to_owned());
+        }
+        if let Some(address) = self.address.as_ref().filter(|_| remote == "origin") {
+            return Ok(address.clone());
+        }
+        let (_, address) = self
+            .remotes()?
+            .into_iter()
+            .find(|(name, _)| name == remote)
+            .ok_or_else(|| format!("the clone has no remote {remote:?}"))?;
+        Ok(address)
+    }
+
+    /// The remotes the clone's configuration lists, each with its address, read as data.
+    pub(crate) fn remotes(&self) -> Result<Vec<(String, String)>, Failure> {
+        let place = self.place()?;
+        let config = place.dirs.common.join("config");
+        let listed = crate::carry::config_file(
+            &place,
+            &config,
+            &["--null", "--get-regexp", r"^remote\..*\.url$"],
         )
+        .unwrap_or_default();
+        let mut remotes: Vec<(String, String)> = Vec::new();
+        for entry in listed.split('\0') {
+            let Some((name, address)) = entry.split_once('\n').and_then(|(key, address)| {
+                let name = key.strip_prefix("remote.")?.strip_suffix(".url")?;
+                Some((name.to_owned(), address.to_owned()))
+            }) else {
+                continue;
+            };
+            // Git fetches from the first of several.
+            if !remotes.iter().any(|(known, _)| *known == name) {
+                let address = match &self.address {
+                    Some(address) if name == "origin" => address.clone(),
+                    _ => address,
+                };
+                remotes.push((name, address));
+            }
+        }
+        Ok(remotes)
     }
 
     /// Commits everything in the working directory but hidden paths ([`HIDDEN_FILES`]) as
@@ -702,105 +623,171 @@ impl Worktree {
                 env.push((key, value.clone()));
             }
         }
-        let repo = self.repo();
-        let run = |args: &[&str]| repo.run(args, &env);
+        let address = self.address_of(&spec.remote)?;
+        let remote = (spec.remote.as_str(), address.as_str());
         if let Some(files) = &spec.files {
-            check_bases(&repo, &spec.remote, branch, files)?;
-            stage_exactly(&repo, files)?;
-            if staged(&repo)? {
-                run(&["commit", "--quiet", "--no-verify", "-m", &spec.message])?;
-            }
-        } else {
-            let status = run(&["status", "--porcelain", "--untracked-files=all"])?;
-            if !status.trim().is_empty() {
-                let mut add = vec![
-                    "add".to_owned(),
-                    "--all".to_owned(),
-                    "--".to_owned(),
-                    ".".to_owned(),
-                    HIDDEN_FILES.to_owned(),
-                    HIDDEN_DIRECTORIES.to_owned(),
-                ];
-                for path in spec.exclude.iter().flatten() {
-                    if !exact_path(path) {
-                        return Err(format!("{path:?} is not a path a save may leave out"));
-                    }
-                    add.push(format!(":(exclude,literal){path}"));
-                }
-                run(&add.iter().map(String::as_str).collect::<Vec<_>>())?;
-                if let Some(max) = spec.max_bytes {
-                    within(&repo, &self.path, max)?;
-                }
-                if staged(&repo)? {
-                    run(&["commit", "--quiet", "--no-verify", "-m", &spec.message])?;
-                }
-            }
+            let mut asked = self.desk(remote, false)?;
+            let same = check_bases(&asked.place, &spec.remote, branch, files);
+            asked.give_back("fetch")?;
+            same?;
         }
-        let saved = |landed: &str| -> Result<SafeHouseCheckpoint, Failure> {
-            Ok(SafeHouseCheckpoint {
-                remote: spec.remote.clone(),
-                branch: landed.to_owned(),
-                commit: repo.resolve("HEAD").unwrap_or_default(),
-                base: Some(self.base.clone()),
-            })
+        let mut desk = self.desk(remote, true)?;
+        let committed = self.commit(&desk.place, spec, &env);
+        desk.give_back("commit")?;
+        committed?;
+        let saved = |landed: &str, head: String| SafeHouseCheckpoint {
+            remote: spec.remote.clone(),
+            branch: landed.to_owned(),
+            commit: head,
+            base: Some(self.base.clone()),
         };
-        let Ok(head) = repo.resolve("HEAD") else {
+        let Ok(head) = commit_at(&desk.place, "HEAD") else {
             // An empty repository with nothing written: there is nothing to save.
-            return saved(branch);
+            return Ok(saved(branch, String::new()));
         };
         let tracking = format!("refs/remotes/{}/{branch}", spec.remote);
-        if repo.resolve(&tracking).is_ok_and(|pushed| pushed == head) {
-            return saved(branch);
+        if commit_at(&desk.place, &tracking).is_ok_and(|pushed| pushed == head) {
+            return Ok(saved(branch, head));
         }
-        let exec = |args: &[&str]| repo.run(args, &env);
-        if let Some(checks) = self.publish_checks(&exec, &spec.remote, branch) {
-            publish_checks(&exec, &spec.remote, branch, &head, branch, &checks)?;
+        let before = self.place()?.with_refs()?.with_log(&tracking)?;
+        if let Some(checks) =
+            self.publish_checks(&|args| before.run(args, &[]), &spec.remote, branch)
+        {
+            let checked = publish_checks(
+                &|args| desk.place.run(args, &env),
+                &spec.remote,
+                branch,
+                &head,
+                branch,
+                &checks,
+            );
+            desk.give_back("fetch")?;
+            checked?;
         }
         let target = format!("HEAD:refs/heads/{branch}");
-        let Err(refused) = run(&["push", "--quiet", &spec.remote, &target]) else {
-            return saved(branch);
+        let push = |desk: &mut Desk, more: &[&str], target: &str| -> Result<(), Failure> {
+            let mut args = vec!["push", "--quiet", "--no-recurse-submodules"];
+            args.extend(more);
+            args.extend([spec.remote.as_str(), target]);
+            let pushed = desk.place.run(&args, &env).map(drop);
+            desk.give_back("update by push")?;
+            pushed
         };
-        if let Some(files) = &spec.files {
-            // An exact save never read its files from the working tree, which a replay needs to
-            // match `HEAD` for them: Git writes them there, never through a link.
-            sync_exactly(&repo, files)?;
-        }
-        let replayed = run(&[
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            &spec.remote,
-            &format!("refs/heads/{branch}"),
-        ])
-        .and_then(|_| run(&["rebase", "--quiet", "FETCH_HEAD"]));
-        if replayed.is_err() {
-            let _ = run(&["rebase", "--abort"]);
-        } else if run(&["push", "--quiet", &spec.remote, &target]).is_ok() {
-            return saved(branch);
+        let Err(refused) = push(&mut desk, &[], &target) else {
+            return Ok(saved(branch, head));
+        };
+        if let Some(head) = self.replay(&mut desk, spec, (remote, branch), &env)?
+            && push(&mut desk, &[], &target).is_ok()
+        {
+            return Ok(saved(branch, head));
         }
         let Some(fallback) = &spec.fallback else {
             return Err(refused);
         };
-        run(&[
-            "push",
+        let target = format!("HEAD:refs/heads/{fallback}");
+        push(&mut desk, &["--force"], &target)?;
+        let head = commit_at(&desk.place, "HEAD")?;
+        Ok(saved(fallback, head))
+    }
+
+    /// Commits what `spec` saves, when there is anything.
+    fn commit(
+        &self,
+        repo: &Place,
+        spec: &CheckpointSpec,
+        env: &[(&str, String)],
+    ) -> Result<(), Failure> {
+        if let Some(files) = &spec.files {
+            stage_exactly(repo, files)?;
+        } else {
+            let status = repo.run(&["status", "--porcelain", "--untracked-files=all"], &[])?;
+            if status.trim().is_empty() {
+                return Ok(());
+            }
+            let mut left_out = vec![HIDDEN_FILES.to_owned(), HIDDEN_DIRECTORIES.to_owned()];
+            for path in spec.exclude.iter().flatten() {
+                if !exact_path(path) {
+                    return Err(format!("{path:?} is not a path a save may leave out"));
+                }
+                left_out.push(format!(":(exclude,literal){path}"));
+            }
+            repo.add_all(&left_out)?;
+            if let Some(max) = spec.max_bytes {
+                within(repo, &self.path, max)?;
+            }
+        }
+        if staged(repo)? {
+            repo.run(
+                &["commit", "--quiet", "--no-verify", "-m", &spec.message],
+                env,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Replays the work on what `branch` of the remote holds now, and answers the commit it is at
+    /// then, or `None` when it cannot be, with the clone as it was. `desk` is on the clone as it
+    /// is after.
+    fn replay(
+        &self,
+        desk: &mut Desk,
+        spec: &CheckpointSpec,
+        (remote, branch): ((&str, &str), &str),
+        env: &[(&str, String)],
+    ) -> Result<Option<String>, Failure> {
+        let head = format!("refs/heads/{branch}");
+        let fetch = [
+            "fetch",
             "--quiet",
-            "--force",
-            &spec.remote,
-            &format!("HEAD:refs/heads/{fallback}"),
-        ])?;
-        saved(fallback)
+            "--no-tags",
+            "--no-recurse-submodules",
+            remote.0,
+            &head,
+        ];
+        let tip = desk
+            .place
+            .run(&fetch, env)
+            .and_then(|_| commit_at(&desk.place, "FETCH_HEAD"));
+        desk.give_back("fetch")?;
+        *desk = self.desk(remote, true)?;
+        if let Some(files) = &spec.files {
+            // An exact save never read its files from the working tree, which a replay needs to
+            // match `HEAD` for them: Git writes them there, never through a link.
+            let synced = sync_exactly(&desk.place, files);
+            if synced.is_err() {
+                desk.give_back("commit")?;
+            }
+            synced?;
+        }
+        let Ok(tip) = tip else {
+            desk.give_back("fetch")?;
+            return Ok(None);
+        };
+        if desk.place.run(&["rebase", "--quiet", &tip], env).is_ok() {
+            desk.give_back("rebase")?;
+            return commit_at(&desk.place, "HEAD").map(Some);
+        }
+        // One that was stopped leaves the lock of the Station's own index.
+        let _ = fs::remove_file(desk.place.git_dir().join("index.lock"));
+        if desk.place.run(&["rebase", "--abort"], env).is_err() {
+            // What it was doing is not the clone's to have: its refs and index stay.
+            *desk = self.desk(remote, false)?;
+        }
+        desk.give_back("rebase")?;
+        Ok(None)
     }
 
     /// Removes a clone whose work is all on its remote; keeps one holding anything else.
     pub(crate) fn finish_clone(&self) -> Result<SafeHouseReport, Failure> {
-        let repo = self.repo();
-        let dirty = !repo
+        let place = self.place()?.with_refs()?;
+        let dirty = !place
             .run(&["status", "--porcelain", "--untracked-files=all"], &[])?
             .trim()
-            .is_empty();
-        let unpushed = match repo.resolve("HEAD") {
+            .is_empty()
+            || !place.changed_submodules(true)?.is_empty();
+        let unpushed = match commit_at(&place, "HEAD") {
             Err(_) => Vec::new(),
-            Ok(_) => repo
+            Ok(_) => place
                 .run(
                     &[
                         "log",
@@ -838,8 +825,105 @@ impl Worktree {
     }
 }
 
-/// Removes a directory of a clone, retrying after clearing permissions that can block deletion.
-fn remove_tree(path: &Path) -> Result<(), Failure> {
+/// Clones `spec.source` into `repo`, checks its branch out, and answers the address of its
+/// `origin`, when it keeps one, and the commit the work starts from, empty in a repository with
+/// none. It runs in `parent`, with `own` a directory of the Station's.
+fn fill_clone(
+    repo: &Repo<'_>,
+    spec: &SafeHouseSpec,
+    clone: &SafeHouseClone,
+    kind: RepoKind,
+    (parent, own): (&Path, &Path),
+    limits: &Limits,
+) -> Result<(Option<String>, String), Failure> {
+    let trial = spec.trial == Some(true);
+    // The checkout a trial starts from is one Runs write, so it is read as any of theirs.
+    let checkout = trial
+        .then(|| top_of(Path::new(&spec.source)))
+        .and_then(Result::ok)
+        .map(|top| -> Result<Place, Failure> {
+            let dirs = Dirs::at(&top)?;
+            let place = Place::open_on(&dirs, &top, &top, repo.run, Of::Copy(None))?.with_refs()?;
+            let info = place.dir().join("objects").join("info");
+            fs::create_dir_all(&info).map_err(|error| fail(&info, error))?;
+            let objects = place.objects();
+            write(
+                &info.join("alternates"),
+                &format!("{}\n", objects.to_string_lossy()),
+            )?;
+            Ok(place)
+        })
+        .transpose()?;
+    let source = checkout.as_ref().map_or_else(
+        || spec.source.clone(),
+        |place| place.git_dir().to_string_lossy().into_owned(),
+    );
+    let mut args = hardened(repo.git_dir, filter_drivers(&repo.run), true);
+    args.extend(
+        [
+            "clone",
+            "--quiet",
+            "--no-checkout",
+            "--no-recurse-submodules",
+        ]
+        .map(str::to_owned),
+    );
+    if kind == RepoKind::Local {
+        // Through Git's transport, which writes the objects where it is told to and honours a
+        // depth, not by links to the files of the source.
+        args.push("--no-local".to_owned());
+    }
+    args.push(format!(
+        "--separate-git-dir={}",
+        repo.git_dir.to_string_lossy()
+    ));
+    if let Some(depth) = clone.depth {
+        // Every branch's tip, so `base` is found whatever the remote's default branch is.
+        args.extend([
+            format!("--depth={}", depth.max(1)),
+            "--no-single-branch".to_owned(),
+        ]);
+    }
+    let unused: PathBuf = own.join("work");
+    args.extend([
+        "--".to_owned(),
+        source,
+        unused.to_string_lossy().into_owned(),
+    ]);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    git_limited(parent, &args, &repo.env(), None, limits)?;
+    as_files_are_at(repo, repo.objects)?;
+    if trial {
+        let base = repo.resolve(&spec.base)?;
+        repo.run_within(&["checkout", "--quiet", "--detach", &base], limits)?;
+        repo.run(&["remote", "remove", "origin"])?;
+        return Ok((None, base));
+    }
+    let address = repo.run(&["config", "--get", "remote.origin.url"])?;
+    let address = Some(address.trim_end_matches(['\r', '\n']).to_owned());
+    let tracking = format!("origin/{}", spec.base);
+    if repo.resolve(&format!("refs/remotes/{tracking}")).is_ok() {
+        // It writes `base`'s tree, within the clone's limits.
+        repo.run_within(
+            &[
+                "checkout", "--quiet", "-B", &spec.base, "--track", &tracking,
+            ],
+            limits,
+        )?;
+    } else if repo
+        .run(&["for-each-ref", "--count=1", "refs/remotes"])?
+        .trim()
+        .is_empty()
+    {
+        repo.run(&["symbolic-ref", "HEAD", &format!("refs/heads/{}", spec.base)])?;
+    } else {
+        return Err(format!("{} has no branch {:?}", spec.source, spec.base));
+    }
+    Ok((address, repo.resolve("HEAD").unwrap_or_default()))
+}
+
+/// Removes a directory of a clone or a copy, retrying after clearing permissions that can block deletion.
+pub(crate) fn remove_tree(path: &Path) -> Result<(), Failure> {
     if !path.exists() {
         return Ok(());
     }
@@ -951,13 +1035,22 @@ mod tests {
             let kept = fs::read_to_string(common.join("config")).unwrap();
             fs::write(common.join("config"), format!("{kept}{text}")).unwrap();
         };
+        let drivers = || {
+            let place = Place::open_on(
+                &Dirs::at(&repository).unwrap(),
+                &repository,
+                &repository,
+                run,
+                Of::Copy(None),
+            );
+            place.unwrap().settings.drivers
+        };
         config(
             "[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\
              \tsmudge = git-lfs smudge -- %f\n\tprocess = git-lfs filter-process\n\trequired = true\n\
              [filterx \"not\"]\n\tclean = x\n",
         );
-        let stock = checkout_drivers(&run, &repository, None).unwrap();
-        assert!(stock.is_empty(), "{stock:?}");
+        assert!(drivers().is_empty(), "{:?}", drivers());
         // However a configuration spells it: the section in capitals, a file it includes.
         fs::write(
             common.join("more"),
@@ -965,26 +1058,16 @@ mod tests {
         )
         .unwrap();
         config("[FILTER \"planted\"]\n\tclean = touch x\n[include]\n\tpath = more\n");
-        let drivers = checkout_drivers(&run, &repository, None).unwrap();
-        assert_eq!(drivers.iter().collect::<Vec<_>>(), ["in.cluded", "planted"]);
         assert_eq!(
-            checkout_drivers(&run, root.path(), Some(&common)).unwrap(),
-            drivers
+            drivers().iter().collect::<Vec<_>>(),
+            ["in.cluded", "planted"]
         );
         // Git LFS that is not what `git lfs install` writes is blanked as any other.
         config("[filter \"lfs\"]\n\tclean = sh -c 'touch y'\n");
-        assert!(
-            checkout_drivers(&run, &repository, None)
-                .unwrap()
-                .contains("lfs")
-        );
-        // One `-c` cannot name stops the command.
+        assert!(drivers().contains("lfs"));
+        // One `-c` cannot name is no driver of the Station's directory, so none runs.
         config("[filter \"a=b\"]\n\tclean = touch z\n");
-        assert!(
-            checkout_drivers(&run, &repository, None)
-                .unwrap_err()
-                .contains("a=b")
-        );
+        assert!(!drivers().contains("a=b"));
     }
 
     fn open(spec: &SafeHouseSpec) -> Result<Worktree, Failure> {

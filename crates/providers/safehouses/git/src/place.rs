@@ -10,6 +10,9 @@
 //! Its configuration is written here. What describes the work (`HEAD` and the branch it names,
 //! the index, the ignore and attribute lists) is carried over as data, and the objects are read
 //! where they are.
+//!
+//! A worktree copy and a clone are read through one too ([`Place::of_copy`], [`Place::of_clone`]),
+//! and what a command writes there is carried back as data (`carry.rs`).
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -17,8 +20,10 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
-use crate::clone::{HARDENED_ENV, branch_name as ref_name, hardened};
-use crate::worktree::{Failure, Runner, fail, git_limited, git_path, git_with};
+use crate::clone::{HARDENED_ENV, branch_name as ref_name, filter_drivers, hardened};
+use crate::worktree::{
+    Failure, Limits, Runner, fail, git_limited, git_path, git_with, is_address, protocols_of,
+};
 
 /// The settings of the checkout's own configuration a command is given: how its files are read
 /// and how a diff is laid out. None names a program, a remote or another repository.
@@ -50,6 +55,28 @@ const KEPT: [&str; 25] = [
     "i18n.logoutputencoding",
 ];
 
+/// Those a copy and a clone are given beside [`KEPT`]: which names a checkout writes, and whether
+/// a ref's moves are logged.
+const KEPT_WRITING: [&str; 4] = [
+    "core.hidedotfiles",
+    "core.logallrefupdates",
+    "core.protecthfs",
+    "core.protectntfs",
+];
+
+/// The settings of every command on a copy or a clone: nothing tidies a repository of which only
+/// some refs are known here, no second Git runs in a submodule, and an index is one file.
+const WRITING: [&str; 8] = [
+    "gc.auto=0",
+    "maintenance.auto=false",
+    "submodule.recurse=false",
+    "fetch.recurseSubmodules=false",
+    "push.recurseSubmodules=no",
+    "core.splitIndex=false",
+    "worktree.guessRemote=false",
+    "advice.addEmbeddedRepo=false",
+];
+
 /// The extensions of a repository's format that change nothing of what is read here, or that
 /// [`Settings`] reads.
 const EXTENSIONS: [&str; 10] = [
@@ -73,12 +100,13 @@ const NAME_BYTES: u64 = 64 * 1024;
 const REF_LINKS: u8 = 5;
 
 /// Where a checkout keeps its repository.
-struct Dirs {
+#[derive(Clone)]
+pub(crate) struct Dirs {
     /// Of this checkout alone: `HEAD` and the index.
-    own: PathBuf,
+    pub(crate) own: PathBuf,
     /// Shared by every worktree of the repository: objects, branches, configuration. The same as
     /// `own` but for a linked worktree.
-    common: PathBuf,
+    pub(crate) common: PathBuf,
 }
 
 impl Dirs {
@@ -115,9 +143,41 @@ impl Dirs {
         Ok(Some(Self { own, common }))
     }
 
+    /// Those of the checkout whose top is `top`.
+    pub(crate) fn at(top: &Path) -> Result<Self, Failure> {
+        Self::of(top)?.ok_or_else(|| not_a_checkout(top))
+    }
+
+    /// Those of the copy whose git directory is `admin`, `worktrees/<name>` of its repository:
+    /// what `admin` says of it itself is not asked.
+    pub(crate) fn of_copy(admin: &Path) -> Result<Self, Failure> {
+        let common = admin
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| format!("{} is no copy's git directory", admin.display()))?;
+        Ok(Self {
+            own: admin.to_owned(),
+            common: common.to_owned(),
+        })
+    }
+
     fn linked(&self) -> bool {
         self.own != self.common
     }
+}
+
+/// What a [`Place`] is opened on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Of<'a> {
+    /// A checkout worked on in place, which nothing here writes.
+    Checkout,
+    /// A worktree copy, or the checkout copies are made from. An object a partial clone lacks is
+    /// fetched from this address, which the Station keeps; without one nobody is asked.
+    Copy(Option<&'a str>),
+    /// The repository copies are made of, for its refs alone.
+    Bare,
+    /// A clone, whose files are held as committed and go through no filter.
+    Clone,
 }
 
 /// The top of the checkout that holds `source`: the nearest directory, `source` itself or one
@@ -141,16 +201,30 @@ fn not_a_checkout(path: &Path) -> Failure {
 
 /// What the checkout's own configuration says that a command needs, read as data.
 #[derive(Default)]
-struct Settings {
+pub(crate) struct Settings {
     /// `-c` arguments: those of [`KEPT`], and Git LFS's filter as `git lfs install` writes it.
     args: Vec<String>,
     /// The filter drivers the checkout defines or changes otherwise.
-    drivers: BTreeSet<String>,
+    pub(crate) drivers: BTreeSet<String>,
     sha256: bool,
     reftable: bool,
     /// `config.worktree` is read too.
-    per_worktree: bool,
-    bare: bool,
+    pub(crate) per_worktree: bool,
+    pub(crate) bare: bool,
+    /// Of a copy or a clone, whose [`KEPT_WRITING`] are taken too.
+    writing: bool,
+    /// Who else may write the repository, as `core.sharedRepository` says it.
+    shared: Option<String>,
+    /// Objects may be missing that a remote has.
+    partial: bool,
+    /// Where Git LFS keeps its files.
+    pub(crate) lfs_storage: Option<String>,
+    /// A new copy and its repository name each other by relative paths.
+    pub(crate) relative: Option<bool>,
+    /// The repository says that some do.
+    pub(crate) relative_known: bool,
+    /// What `@{upstream}` goes by.
+    tracking: Vec<String>,
 }
 
 impl Settings {
@@ -195,7 +269,7 @@ impl Settings {
             text.to_ascii_lowercase().as_str(),
             "true" | "yes" | "on" | "1"
         );
-        if KEPT.contains(&name) {
+        if KEPT.contains(&name) || (self.writing && KEPT_WRITING.contains(&name)) {
             self.args.extend(["-c".to_owned(), given]);
         } else if let Some((driver, key)) = name
             .strip_prefix("filter.")
@@ -224,22 +298,61 @@ impl Settings {
                     return Err(format!("the {extension} {text:?} is not one read here"));
                 }
                 ("worktreeconfig", _) => self.per_worktree = yes,
+                ("partialclone", _) => self.partial = true,
+                ("relativeworktrees", _) => self.relative_known = yes,
                 _ if EXTENSIONS.contains(&extension) => {}
                 _ => return Err(format!("the repository extension {extension:?} is unknown")),
             }
         } else if name == "core.bare" {
             self.bare = yes;
+        } else if name == "core.sharedrepository" {
+            // It is written to a configuration, so only what Git knows is taken.
+            let known = matches!(
+                text.to_ascii_lowercase().as_str(),
+                "umask" | "group" | "all" | "world" | "everybody" | "true" | "false"
+            ) || (text.len() <= 4 && text.bytes().all(|b| matches!(b, b'0'..=b'7')));
+            self.shared = known.then(|| text.to_owned());
+        } else if name == "lfs.storage" {
+            self.lfs_storage = Some(text.to_owned());
+        } else if name == "worktree.userelativepaths" {
+            self.relative = Some(yes);
+        } else if name.starts_with("remote.") && name.ends_with(".promisor") {
+            self.partial |= yes;
+        } else if (name.starts_with("branch.")
+            && (name.ends_with(".remote") || name.ends_with(".merge")))
+            || (name.starts_with("remote.") && name.ends_with(".fetch"))
+        {
+            if !name.contains('=') {
+                self.tracking.extend(["-c".to_owned(), given]);
+            }
         } else if name == "core.repositoryformatversion" && !matches!(text, "0" | "1") {
             return Err(format!("the repository format {text:?} is unknown"));
         }
         Ok(())
     }
 
-    /// The configuration of the Station's git directory: only the format of what it holds.
-    fn written(&self) -> String {
+    /// The configuration of the Station's git directory: only the format of what it holds, and
+    /// for a copy or a clone who may write it and the address a missing object is fetched from.
+    fn written(&self, promisor: Option<&str>) -> String {
         let mut text = "[core]\n\tbare = false\n".to_owned();
-        if self.sha256 || self.reftable {
-            text.push_str("\trepositoryformatversion = 1\n[extensions]\n");
+        if let Some(shared) = self.shared.as_ref().filter(|_| self.writing) {
+            text.push_str(&format!("\tsharedRepository = {shared}\n"));
+        }
+        if self.sha256 || self.reftable || promisor.is_some() {
+            text.push_str("\trepositoryformatversion = 1\n");
+        }
+        if let Some(address) = promisor {
+            let address = quoted(address);
+            text.push_str(&format!(
+                "[remote \"origin\"]\n\turl = {address}\n\tpromisor = true\n\
+                 \tpartialclonefilter = blob:none\n"
+            ));
+        }
+        if self.sha256 || self.reftable || promisor.is_some() {
+            text.push_str("[extensions]\n");
+        }
+        if promisor.is_some() {
+            text.push_str("\tpartialClone = origin\n");
         }
         if self.sha256 {
             text.push_str("\tobjectFormat = sha256\n");
@@ -258,19 +371,53 @@ pub(crate) struct Place {
     dir: tempfile::TempDir,
     /// `dir`, or for a linked worktree the directory of its own inside it.
     git_dir: PathBuf,
-    /// The checkout's repository, whose objects are read where they are.
-    common: PathBuf,
+    /// Those of the checkout, whose objects are read where they are.
+    pub(crate) dirs: Dirs,
     top: PathBuf,
     /// Where commands run: `top` or a directory in it.
     cwd: PathBuf,
-    settings: Settings,
-    run: Runner,
+    pub(crate) settings: Settings,
+    /// What the commands may reach beyond this machine's files: nothing, or by these protocols.
+    env: Vec<(&'static str, String)>,
+    cloned: bool,
+    /// Whether Git LFS writes the files its pointers name; else the pointers are left.
+    large_files: bool,
+    pub(crate) run: Runner,
 }
 
 impl Place {
     /// The checkout whose top is `top`, for commands that run in `cwd`.
     pub(crate) fn open(top: &Path, cwd: &Path, run: Runner) -> Result<Self, Failure> {
-        let dirs = Dirs::of(top)?.ok_or_else(|| not_a_checkout(top))?;
+        Self::open_on(&Dirs::at(top)?, top, cwd, run, Of::Checkout)
+    }
+
+    /// The copy at `path` whose git directory is `admin`; its own `.git` is not looked at.
+    pub(crate) fn of_copy(
+        admin: &Path,
+        path: &Path,
+        run: Runner,
+        address: Option<&str>,
+    ) -> Result<Self, Failure> {
+        Self::open_on(&Dirs::of_copy(admin)?, path, path, run, Of::Copy(address))
+    }
+
+    /// The clone at `path` whose git directory is `git_dir`.
+    pub(crate) fn of_clone(git_dir: &Path, path: &Path, run: Runner) -> Result<Self, Failure> {
+        let dirs = Dirs {
+            own: git_dir.to_owned(),
+            common: git_dir.to_owned(),
+        };
+        Self::open_on(&dirs, path, path, run, Of::Clone)
+    }
+
+    /// The checkout, copy or clone of `dirs` whose working tree is `top`.
+    pub(crate) fn open_on(
+        dirs: &Dirs,
+        top: &Path,
+        cwd: &Path,
+        run: Runner,
+        of: Of<'_>,
+    ) -> Result<Self, Failure> {
         let dir = tempfile::Builder::new()
             .prefix("ai6-place-")
             .tempdir()
@@ -294,26 +441,189 @@ impl Place {
             write(&git_dir.join("HEAD"), "ref: refs/heads/.invalid\n")?;
             write(&git_dir.join("commondir"), "../..\n")?;
         }
-        let mut settings = Settings::default();
+        let mut settings = Settings {
+            writing: of != Of::Checkout,
+            ..Settings::default()
+        };
         settings.read(&run, dir.path(), &dirs.common.join("config"))?;
-        if settings.bare && !dirs.linked() {
+        if settings.bare && !dirs.linked() && !matches!(of, Of::Clone | Of::Bare) {
             return Err(not_a_checkout(top));
         }
         if settings.per_worktree {
             settings.read(&run, dir.path(), &dirs.own.join("config.worktree"))?;
         }
-        write(&dir.path().join("config"), &settings.written())?;
+        let promisor = match of {
+            Of::Copy(Some(address)) if settings.partial && is_address(address) => Some(address),
+            _ => None,
+        };
+        write(&dir.path().join("config"), &settings.written(promisor))?;
+        let env = match promisor {
+            Some(address) => ("GIT_ALLOW_PROTOCOL", protocols_of(address)),
+            None => ("GIT_NO_LAZY_FETCH", "1".to_owned()),
+        };
         let place = Self {
             dir,
             git_dir,
-            common: dirs.common.clone(),
+            dirs: dirs.clone(),
             top: top.to_owned(),
             cwd: cwd.to_owned(),
             settings,
+            env: vec![env],
+            cloned: of == Of::Clone,
+            large_files: false,
             run,
         };
-        place.carry(&dirs)?;
+        place.carry(dirs)?;
         Ok(place)
+    }
+
+    /// Carries every ref over too, beside `HEAD` and the branch it names.
+    pub(crate) fn with_refs(self) -> Result<Self, Failure> {
+        if self.settings.reftable {
+            return Ok(self);
+        }
+        let mut left = vec![PathBuf::from("refs")];
+        while let Some(dir) = left.pop() {
+            for entry in entries(&self.dirs.common.join(&dir))? {
+                let name = dir.join(entry.file_name());
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    left.push(name);
+                    continue;
+                }
+                // Not one Git has a lock on, nor one it would not read.
+                let Some(name) = name
+                    .to_str()
+                    .map(|name| name.replace('\\', "/"))
+                    .filter(|name| ref_name(name))
+                else {
+                    continue;
+                };
+                let to = self.dir.path().join(&name);
+                let Some(text) = name_in(&entry.path())?.filter(|_| !to.exists()) else {
+                    continue;
+                };
+                let line = match text.strip_prefix("ref:").map(str::trim) {
+                    Some(target) if target.starts_with("refs/") && ref_name(target) => {
+                        format!("ref: {target}\n")
+                    }
+                    None if is_id(&text) => format!("{text}\n"),
+                    _ => continue,
+                };
+                if let Some(above) = to.parent() {
+                    fs::create_dir_all(above).map_err(|error| fail(above, error))?;
+                }
+                write(&to, &line)?;
+            }
+        }
+        // A ref packed since is in the list as it is now.
+        carry_file(
+            &self.dirs.common.join("packed-refs"),
+            &self.dir.path().join("packed-refs"),
+        )?;
+        for own in ["ORIG_HEAD", "FETCH_HEAD"] {
+            carry_file(&self.dirs.own.join(own), &self.git_dir.join(own))?;
+        }
+        Ok(self)
+    }
+
+    /// Carries over what the ref `name` was before, as its log says.
+    pub(crate) fn with_log(self, name: &str) -> Result<Self, Failure> {
+        if !self.settings.reftable && ref_name(name) {
+            let to = self.dir.path().join("logs").join(name);
+            if let Some(above) = to.parent() {
+                fs::create_dir_all(above).map_err(|error| fail(above, error))?;
+            }
+            carry_file(&self.dirs.common.join("logs").join(name), &to)?;
+        }
+        Ok(self)
+    }
+
+    /// Carries over what a revision with `@{` in it goes by: the logs, and what each branch
+    /// follows.
+    pub(crate) fn with_history(mut self) -> Result<Self, Failure> {
+        let tracking = std::mem::take(&mut self.settings.tracking);
+        self.settings.args.extend(tracking);
+        if self.settings.reftable {
+            return Ok(self);
+        }
+        let logs = self.git_dir.join("logs");
+        fs::create_dir_all(&logs).map_err(|error| fail(&logs, error))?;
+        carry_file(&self.dirs.own.join("logs/HEAD"), &logs.join("HEAD"))?;
+        let mut left = vec![PathBuf::from("logs/refs")];
+        while let Some(dir) = left.pop() {
+            let to = self.dir.path().join(&dir);
+            fs::create_dir_all(&to).map_err(|error| fail(&to, error))?;
+            for entry in entries(&self.dirs.common.join(&dir))? {
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    left.push(dir.join(entry.file_name()));
+                } else {
+                    carry_file(&entry.path(), &to.join(entry.file_name()))?;
+                }
+            }
+        }
+        Ok(self)
+    }
+
+    /// Lets `remote` be asked, at `address`, whose branches it keeps as Git does.
+    pub(crate) fn with_remote(mut self, remote: &str, address: &str) -> Result<Self, Failure> {
+        if remote.contains('=') {
+            return Err(format!(
+                "the remote {remote:?} is not one Git can be told of"
+            ));
+        }
+        for setting in [
+            format!("remote.{remote}.url={address}"),
+            format!("remote.{remote}.fetch=+refs/heads/*:refs/remotes/{remote}/*"),
+        ] {
+            self.settings.args.extend(["-c".to_owned(), setting]);
+        }
+        self.env.push(("GIT_ALLOW_PROTOCOL", protocols_of(address)));
+        Ok(self)
+    }
+
+    /// Has Git LFS write the files its pointers name, and keep what it stores where the repository
+    /// does. The Station user's own setting says where, unless the repository has one.
+    pub(crate) fn with_large_files(mut self) -> Result<Self, Failure> {
+        self.large_files = true;
+        let named = self.settings.lfs_storage.as_deref();
+        if named.is_some() || self.own_setting("lfs.storage").is_none() {
+            let storage = self.dirs.common.join(named.unwrap_or("lfs"));
+            // Not by `-c`, which the program that copies from a repository on this machine would
+            // take for where that one keeps its files.
+            let config = self.dir.path().join("config");
+            let mut text = fs::read_to_string(&config).map_err(|error| fail(&config, error))?;
+            let storage = quoted(&storage.to_string_lossy());
+            text.push_str(&format!("[lfs]\n\tstorage = {storage}\n"));
+            write(&config, &text)?;
+        }
+        Ok(self)
+    }
+
+    /// What the Station user's own configuration says of `key`.
+    pub(crate) fn own_setting(&self, key: &str) -> Option<String> {
+        let dir = self.dir.path();
+        let git_dir = format!("--git-dir={}", dir.to_string_lossy());
+        git_with(&self.run, dir, &[&git_dir, "config", "--get", key], &[])
+            .ok()
+            .map(|value| value.trim_end_matches(['\r', '\n']).to_owned())
+    }
+
+    /// The Station's git directory, or for a linked worktree and a copy that of its own in it.
+    pub(crate) fn git_dir(&self) -> &Path {
+        &self.git_dir
+    }
+
+    /// The Station's git directory, which holds the refs.
+    pub(crate) fn dir(&self) -> &Path {
+        self.dir.path()
+    }
+
+    pub(crate) fn top(&self) -> &Path {
+        &self.top
+    }
+
+    pub(crate) fn reftable(&self) -> bool {
+        self.settings.reftable
     }
 
     /// Copies what describes the work from the checkout's git directory into this one.
@@ -361,9 +671,9 @@ impl Place {
             if !target.starts_with("refs/") || !ref_name(target) || links == REF_LINKS {
                 return Err(format!("{} names no ref Git allows", file.display()));
             }
-            self.carry_ref(target, &self.common, self.dir.path(), links + 1)?;
+            self.carry_ref(target, &self.dirs.common, self.dir.path(), links + 1)?;
             format!("ref: {target}\n")
-        } else if matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        } else if is_id(&text) {
             format!("{text}\n")
         } else {
             return Err(format!("{} holds no commit and no ref", file.display()));
@@ -380,13 +690,43 @@ impl Place {
         self.run_in(&self.cwd, args, env)
     }
 
-    fn run_in(&self, cwd: &Path, args: &[&str], env: &[(&str, String)]) -> Result<String, Failure> {
+    pub(crate) fn run_in(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        env: &[(&str, String)],
+    ) -> Result<String, Failure> {
+        self.git(cwd, args, env, None, &self.run.limits())
+    }
+
+    /// Runs `git args` with `input` on its standard input.
+    pub(crate) fn input(&self, args: &[&str], input: &[u8]) -> Result<String, Failure> {
+        self.git(&self.cwd, args, &[], Some(input), &self.run.limits())
+    }
+
+    fn git(
+        &self,
+        cwd: &Path,
+        args: &[&str],
+        env: &[(&str, String)],
+        input: Option<&[u8]>,
+        limits: &Limits,
+    ) -> Result<String, Failure> {
         let mut all = vec![
             format!("--git-dir={}", self.git_dir.to_string_lossy()),
             format!("--work-tree={}", self.top.to_string_lossy()),
         ];
         all.extend(self.settings.args.iter().cloned());
-        all.extend(hardened(&self.git_dir, &self.settings.drivers, false));
+        if self.cloned {
+            all.extend(hardened(&self.git_dir, filter_drivers(&self.run), true));
+        } else {
+            all.extend(hardened(&self.git_dir, &self.settings.drivers, false));
+        }
+        if self.settings.writing {
+            for setting in WRITING {
+                all.extend(["-c".to_owned(), setting.to_owned()]);
+            }
+        }
         all.extend(args.iter().map(|arg| (*arg).to_owned()));
         // To say whether a submodule's files changed Git runs a second Git in it, by the
         // configuration there; `changed_submodules` says it instead. The last of these wins.
@@ -398,25 +738,25 @@ impl Place {
         }
         let all: Vec<&str> = all.iter().map(String::as_str).collect();
         let mut env = env.to_vec();
-        env.extend([
-            (HARDENED_ENV.0, HARDENED_ENV.1.to_owned()),
-            (
-                "GIT_OBJECT_DIRECTORY",
-                self.objects().to_string_lossy().into_owned(),
-            ),
-            ("GIT_NO_LAZY_FETCH", "1".to_owned()),
-        ]);
-        git_limited(cwd, &all, &env, None, &self.run.limits())
+        env.push((
+            "GIT_OBJECT_DIRECTORY",
+            self.objects().to_string_lossy().into_owned(),
+        ));
+        if !self.large_files {
+            env.push((HARDENED_ENV.0, HARDENED_ENV.1.to_owned()));
+        }
+        env.extend(self.env.iter().cloned());
+        git_limited(cwd, &all, &env, input, limits)
     }
 
     /// The object directory of the checkout's repository.
     pub(crate) fn objects(&self) -> PathBuf {
-        self.common.join("objects")
+        self.dirs.common.join("objects")
     }
 
     /// The file that says where a shallow history ends, there or not.
     pub(crate) fn shallow(&self) -> PathBuf {
-        self.common.join("shallow")
+        self.dirs.common.join("shallow")
     }
 
     /// The name of the hash its objects have.
@@ -436,13 +776,8 @@ impl Place {
     }
 
     fn submodules_until(&self, untracked: bool, until: Instant) -> Result<Vec<String>, Failure> {
-        let listed = self.run_in(&self.top, &["ls-files", "--stage", "-z"], &[])?;
         let mut changed = Vec::new();
-        for path in listed
-            .split('\0')
-            .filter(|entry| entry.starts_with("160000 "))
-            .filter_map(|entry| entry.split_once('\t').map(|(_, path)| path))
-        {
+        for (path, _) in self.submodules(&[])? {
             if Instant::now() >= until {
                 return Err(format!(
                     "the submodules of {} took longer than {} seconds to look at",
@@ -450,22 +785,7 @@ impl Place {
                     self.run.timeout.as_secs()
                 ));
             }
-            let named = Path::new(path);
-            if !named
-                .components()
-                .all(|part| matches!(part, Component::Normal(_)))
-            {
-                continue;
-            }
-            // Not checked out, or a link that leads out of the checkout.
-            let Some(sub) = self
-                .top
-                .join(named)
-                .canonicalize()
-                .ok()
-                .map(git_path)
-                .filter(|sub| *sub != self.top && sub.starts_with(&self.top))
-            else {
+            let Some(sub) = self.submodule_at(&path) else {
                 continue;
             };
             if Dirs::of(&sub)?.is_none() {
@@ -482,17 +802,115 @@ impl Place {
                 &[],
             )?;
             if !status.trim().is_empty() || !inner.submodules_until(untracked, until)?.is_empty() {
-                changed.push(path.to_owned());
+                changed.push(path);
             }
         }
         changed.dedup();
         Ok(changed)
     }
+
+    /// The submodules the index lists that `paths` takes (every one without any), each by its path
+    /// with the commit listed.
+    fn submodules(&self, paths: &[String]) -> Result<Vec<(String, String)>, Failure> {
+        let mut args = vec!["ls-files", "--stage", "-z", "--"];
+        args.extend(paths.iter().map(String::as_str));
+        Ok(self
+            .run_in(&self.top, &args, &[])?
+            .split('\0')
+            .filter_map(|entry| entry.strip_prefix("160000 ")?.split_once('\t'))
+            .map(|(listed, path)| {
+                let commit = listed.split(' ').next().unwrap_or_default();
+                (path.to_owned(), commit.to_owned())
+            })
+            .collect())
+    }
+
+    /// Where the submodule `path` is, or `None` when it is not checked out, or by a link that
+    /// leads out of the checkout.
+    fn submodule_at(&self, path: &str) -> Option<PathBuf> {
+        let named = Path::new(path);
+        let within = named
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)));
+        let sub = git_path(self.top.join(named).canonicalize().ok()?);
+        let top = git_path(self.top.canonicalize().ok()?);
+        (within && sub != top && sub.starts_with(&top)).then_some(sub)
+    }
+
+    /// Stages all that changed in the working tree, as `git add --all` does, but what `left_out`
+    /// (pathspecs) names. Git asks a second Git in a submodule, by the configuration there,
+    /// whether it changed: so each is left out, and its commit is read as data.
+    pub(crate) fn add_all(&self, left_out: &[String]) -> Result<(), Failure> {
+        let mut paths = vec![".".to_owned()];
+        paths.extend_from_slice(left_out);
+        let submodules = self.submodules(&paths)?;
+        paths.extend(
+            submodules
+                .iter()
+                .map(|(path, _)| format!(":(exclude,literal){path}")),
+        );
+        let mut args = vec!["add", "--all", "--"];
+        args.extend(paths.iter().map(String::as_str));
+        self.run_in(&self.top, &args, &[])?;
+        for (path, listed) in &submodules {
+            let update = |args: &[&str]| self.run_in(&self.top, args, &[]).map(drop);
+            match fs::symlink_metadata(self.top.join(path)) {
+                Ok(meta) if meta.is_dir() => {
+                    let commit = self
+                        .submodule_at(path)
+                        .filter(|sub| matches!(Dirs::of(sub), Ok(Some(_))))
+                        .and_then(|sub| Self::open(&sub, &sub, self.run).ok())
+                        .and_then(|sub| sub.run(&["rev-parse", "--verify", "HEAD"], &[]).ok());
+                    if let Some(commit) = commit.as_deref().map(str::trim)
+                        && commit != listed
+                    {
+                        update(&[
+                            "update-index",
+                            "--cacheinfo",
+                            &format!("160000,{commit},{path}"),
+                        ])?;
+                    }
+                }
+                there => {
+                    update(&["update-index", "--force-remove", "--", path])?;
+                    if there.is_ok() {
+                        update(&["add", "--", &format!(":(literal){path}")])?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `value` as a configuration file holds it.
+fn quoted(value: &str) -> String {
+    let value = value
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n");
+    format!("\"{value}\"")
+}
+
+/// Whether `text` is the ID of an object.
+pub(crate) fn is_id(text: &str) -> bool {
+    matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// What the directory `dir` holds, nothing when there is none.
+pub(crate) fn entries(dir: &Path) -> Result<Vec<fs::DirEntry>, Failure> {
+    match fs::read_dir(dir) {
+        Ok(listed) => listed
+            .collect::<Result<_, _>>()
+            .map_err(|error| fail(dir, error)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(fail(dir, error)),
+    }
 }
 
 /// Opens the regular file `path`, or `None` when there is none. A Run may put a pipe or a device
 /// there, which would hold the Station for ever: it is refused, and opening one does not wait.
-fn open_file(path: &Path) -> Result<Option<fs::File>, Failure> {
+pub(crate) fn open_file(path: &Path) -> Result<Option<fs::File>, Failure> {
     use std::io::ErrorKind::{NotADirectory, NotFound};
     let absent = |error: &std::io::Error| matches!(error.kind(), NotFound | NotADirectory);
     let strange = || format!("{} is not a regular file", path.display());
@@ -526,7 +944,7 @@ fn open_file(path: &Path) -> Result<Option<fs::File>, Failure> {
 }
 
 /// The text of a file that holds a name or two, trimmed, or `None` when there is no such file.
-fn name_in(path: &Path) -> Result<Option<String>, Failure> {
+pub(crate) fn name_in(path: &Path) -> Result<Option<String>, Failure> {
     let Some(file) = open_file(path)? else {
         return Ok(None);
     };
@@ -584,6 +1002,6 @@ fn carry_tables(from: &Path, to: &Path) -> Result<(), Failure> {
     Err(format!("{} changed at every reading", list.display()))
 }
 
-fn write(path: &Path, text: &str) -> Result<(), Failure> {
+pub(crate) fn write(path: &Path, text: &str) -> Result<(), Failure> {
     fs::write(path, text).map_err(|error| fail(path, error))
 }

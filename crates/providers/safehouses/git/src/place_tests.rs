@@ -5,22 +5,41 @@
 //! A safe house in place: what a person sees is what Git says in the checkout, and nothing the
 //! checkout names is started, whenever it was written.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use ai6::directorates::q::safehouse::{
     Change, CheckpointSpec, SafeHouseDiff, SafeHouseExports, SafeHouseReport, SafeHouseSpec,
 };
 
-use crate::worktree::{Runner, Worktree};
+use crate::worktree::{Limits, Runner, Worktree};
 
 type Act = Box<dyn FnMut(&str)>;
 
 thread_local! {
-    static ACT: RefCell<Option<Act>> = const { RefCell::new(None) };
+    pub(crate) static ACT: RefCell<Option<Act>> = const { RefCell::new(None) };
+    /// How many commands run before one is stopped as soon as it started.
+    pub(crate) static STOP: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+/// `limits`, or no time at all for the command [`STOP`] counted down to.
+pub(crate) fn or_stopped(limits: &Limits) -> Limits {
+    let left = STOP.get();
+    STOP.set(left.and_then(|left| left.checked_sub(1)));
+    Limits {
+        timeout: if left == Some(0) {
+            Duration::ZERO
+        } else {
+            limits.timeout
+        },
+        measure_every: limits.measure_every,
+        charge: limits.charge.clone(),
+        max_bytes: limits.max_bytes,
+    }
 }
 
 /// Called as each Git command of the Station is about to start, after all that was read for it.
@@ -32,7 +51,7 @@ pub(crate) fn meanwhile(command: &str) {
 }
 
 /// Runs `git args` as a Run or a person does, with `input`, by the checkout's configuration.
-fn try_git(cwd: &Path, args: &[&str], input: &str) -> (bool, String) {
+pub(crate) fn try_git(cwd: &Path, args: &[&str], input: &str) -> (bool, String) {
     let mut command = Command::new("git");
     command.arg("-C").arg(cwd).args(args);
     for who in ["AUTHOR", "COMMITTER"] {
@@ -56,22 +75,22 @@ fn try_git(cwd: &Path, args: &[&str], input: &str) -> (bool, String) {
     )
 }
 
-fn git(cwd: &Path, args: &[&str]) -> String {
+pub(crate) fn git(cwd: &Path, args: &[&str]) -> String {
     let (done, out) = try_git(cwd, args, "");
     assert!(done, "git {args:?} in {}", cwd.display());
     out
 }
 
-fn text(path: &Path) -> String {
+pub(crate) fn text(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn init(dir: &Path, more: &[&str]) {
+pub(crate) fn init(dir: &Path, more: &[&str]) {
     fs::create_dir_all(dir).unwrap();
     git(dir, &[&["init", "--quiet", "-b", "main"], more].concat());
 }
 
-fn commit_all(dir: &Path, message: &str) {
+pub(crate) fn commit_all(dir: &Path, message: &str) {
     git(dir, &["add", "--all"]);
     git(dir, &["commit", "--quiet", "-m", message]);
 }
@@ -127,21 +146,21 @@ fn look(source: &Path, address: &Path, base: &str) -> Seen {
 }
 
 /// A checkout with work of every state in it, and its remote.
-struct Ground {
-    root: tempfile::TempDir,
-    repo: PathBuf,
-    remote: PathBuf,
+pub(crate) struct Ground {
+    pub(crate) root: tempfile::TempDir,
+    pub(crate) repo: PathBuf,
+    pub(crate) remote: PathBuf,
     base: String,
 }
 
 impl Ground {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let (repo, remote) = (root.path().join("repo"), root.path().join("remote.git"));
         init(&repo, &[]);
         git(root.path(), &["init", "--quiet", "--bare", "remote.git"]);
         git(&repo, &["remote", "add", "origin", &text(&remote)]);
-        let attributes = "*.txt filter=planted diff=planted\n";
+        let attributes = "*.txt filter=planted diff=planted merge=planted\n";
         fs::write(repo.join(".gitattributes"), attributes).unwrap();
         fs::write(repo.join("seed.txt"), "seed\n").unwrap();
         let sub = repo.join("sub");
@@ -199,7 +218,7 @@ impl Ground {
         }
     }
 
-    fn at(&self, name: &str) -> PathBuf {
+    pub(crate) fn at(&self, name: &str) -> PathBuf {
         self.root.path().join(name)
     }
 
@@ -213,19 +232,19 @@ impl Ground {
 }
 
 /// How a program is planted in a checkout, and the command of a Run or a person that starts it.
-struct Plant {
-    name: &'static str,
+pub(crate) struct Plant {
+    pub(crate) name: &'static str,
     /// Given the checkout, a directory beside it and the shell line that leaves the marker.
-    write: fn(&Path, &Path, &str),
+    pub(crate) write: fn(&Path, &Path, &str),
     /// Its arguments and input. `None` for a pager, which Git starts only on a terminal.
-    starts: Option<(&'static [&'static str], &'static str)>,
+    pub(crate) starts: Option<(&'static [&'static str], &'static str)>,
 }
 
-fn set(repo: &Path, key: &str, value: &str) {
+pub(crate) fn set(repo: &Path, key: &str, value: &str) {
     git(repo, &["config", key, value]);
 }
 
-fn hook(dir: &Path, name: &str, line: &str) {
+pub(crate) fn hook(dir: &Path, name: &str, line: &str) {
     fs::create_dir_all(dir).unwrap();
     let path = dir.join(name);
     fs::write(&path, format!("#!/bin/sh\n{line}\n")).unwrap();
@@ -236,7 +255,7 @@ fn hook(dir: &Path, name: &str, line: &str) {
     }
 }
 
-const PLANTS: [Plant; 19] = [
+pub(crate) const PLANTS: [Plant; 19] = [
     Plant {
         name: "filter clean",
         write: |repo, _, line| set(repo, "filter.planted.clean", &format!("{line}; cat")),
@@ -534,7 +553,7 @@ fn a_checkpoint_in_place_is_refused_and_leaves_everything_alone() {
 
 /// Work of every kind in `dir`: new, changed, deleted, renamed, binary, executable, a link, an
 /// ignored file, staged or not.
-fn work_of_every_kind(dir: &Path) {
+pub(crate) fn work_of_every_kind(dir: &Path) {
     for name in ["changed.md", "deleted.md", "staged.md", "script.sh"] {
         fs::write(dir.join(name), format!("{name}\nsecond line\n")).unwrap();
     }
@@ -550,7 +569,7 @@ fn work_of_every_kind(dir: &Path) {
     commit_all(dir, "every kind");
 }
 
-fn change_every_kind(dir: &Path) {
+pub(crate) fn change_every_kind(dir: &Path) {
     fs::write(dir.join("changed.md"), "changed.md\nanother line\n").unwrap();
     fs::remove_file(dir.join("deleted.md")).unwrap();
     git(dir, &["mv", "before.md", "after.md"]);

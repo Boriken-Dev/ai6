@@ -12,8 +12,9 @@ use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::clone::{Repo, checkout_filters_off};
-use crate::place::{Place, carry_file, top_of};
+use crate::carry::{add_copy, admin_of, branches_in_use, prune, remove_branch, remove_copy};
+use crate::clone::branch_name as is_branch_name;
+use crate::place::{Dirs, Of, Place, carry_file, name_in, top_of};
 use ai6::directorates::q::safehouse::{
     Change, CheckpointSpec, SafeHouseCheckpoint, SafeHouseDiff, SafeHouseExports, SafeHouseReport,
     SafeHouseSpec,
@@ -75,18 +76,17 @@ pub(crate) struct Worktree {
     /// Whether the source checkout was on a detached `HEAD` when this safe house opened, so
     /// the work has no branch of the source to be compared with or published to.
     pub(crate) detached: bool,
-    /// A clone's git directory: every command names it and the working tree outright.
+    /// A clone's git directory.
     pub(crate) git_dir: Option<PathBuf>,
-    /// A worktree copy's git directory, the one the Station's own `git worktree add` made, under
-    /// the Operation's checkout and outside the copy. Every command on the copy names it and the
-    /// working tree outright, so the copy's own `.git`, `config`, hooks and attributes
-    /// programs are never looked for. `None` for a safe house in place, whose `.git` is the
-    /// Operation's own, and for a clone.
+    /// A worktree copy's git directory, the one the Station made, under the Operation's checkout
+    /// and outside the copy: what is read of the copy is read from there, never by the copy's
+    /// own `.git`. `None` for a safe house in place, whose `.git` is the Operation's own, and for
+    /// a clone.
     pub(crate) admin: Option<PathBuf>,
-    /// For a safe house in place, the top of the checkout, found once: every command on it runs
-    /// through a git directory of the Station's own ([`Place`]).
+    /// For a safe house in place, the top of the checkout, found once.
     pub(crate) top: Option<PathBuf>,
-    /// The address of the repository, as the Station keeps it: what `exports` asks.
+    /// The address of the repository, as the Station keeps it, for a clone the one it was made
+    /// from: what `exports` asks.
     pub(crate) address: Option<String>,
     /// How its Git commands run.
     pub(crate) run: Runner,
@@ -106,7 +106,9 @@ impl Worktree {
     }
 
     fn create(spec: &SafeHouseSpec, run: &Runner) -> Result<Self, Failure> {
-        let repository = checkout(run, &spec.source)?;
+        let repository = canonical(&spec.source)?;
+        let source = source_of(run, spec, &repository)?;
+        let common = source.dirs.common.clone();
         let root = Path::new(&spec.state_root);
         fs::create_dir_all(root).map_err(|error| fail(root, error))?;
         let root = git_path(root.canonicalize().map_err(|error| fail(root, error))?);
@@ -119,9 +121,9 @@ impl Worktree {
         }
 
         let (branch, commit, base) = match &spec.checkpoint {
-            Some(checkpoint) => resume_point(run, &repository, checkpoint)?,
+            Some(checkpoint) => resume_point(&source, checkpoint)?,
             None => {
-                let commit = resolve(run, &repository, &spec.base)?;
+                let commit = start_of(run, spec, &repository, &source)?;
                 let branch = branch_name(
                     &spec.branch,
                     &spec.mission_id,
@@ -131,9 +133,11 @@ impl Worktree {
                 (branch, commit.clone(), commit)
             }
         };
-        git(run, &repository, &["check-ref-format", "--branch", &branch])?;
-        let base_branch = target_branch(run, &repository, &spec.base);
-        let detached = source_detached(run, &repository, &spec.base);
+        if !is_branch_name(&branch) {
+            return Err(format!("{branch:?} is not a branch name"));
+        }
+        let base_branch = target_branch(&source, &spec.base);
+        let detached = source_detached(&source, &spec.base);
         if spec.checkpoint.is_none()
             && run.require_shared_root
             && let Some(target) = &base_branch
@@ -141,7 +145,7 @@ impl Worktree {
         {
             // Read at the address the Station keeps, outside the checkout, whose configuration a
             // Run can write.
-            let clean = CleanRemote::open(run, &Borrow::of_repository(run, &repository)?, address)?;
+            let clean = CleanRemote::open(run, &Borrow::of_place(&source)?, address)?;
             let checks = Checks {
                 shared_root: true,
                 ancestry: None,
@@ -155,11 +159,11 @@ impl Worktree {
             .join(path_segment(&spec.operation_id))
             .join(path_segment(&spec.mission_id));
         // Forget worktrees whose directory is gone, so their branches can be used again.
-        git(run, &repository, &["worktree", "prune"])?;
+        prune(&common)?;
         if path.exists() {
             if let Some(house) = Self::adopt(
                 run,
-                &repository,
+                (&repository, &common),
                 &path,
                 &commit,
                 base_branch.clone(),
@@ -168,7 +172,7 @@ impl Worktree {
             )? {
                 return Ok(house);
             }
-            if !was_worktree_of(run, &repository, &path)? {
+            if !was_worktree_of(&common, &path) {
                 return Err(format!(
                     "safe-house path {} already exists and is not a worktree of {}",
                     path.display(),
@@ -180,22 +184,18 @@ impl Worktree {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|error| fail(parent, error))?;
         }
-        let branch = free_branch(run, &repository, branch, (&spec.branch, &spec.mission_id))?;
-        let exists = branch_exists(run, &repository, &branch);
-        let target = path.to_string_lossy();
+        let branch = free_branch(&source, branch, (&spec.branch, &spec.mission_id))?;
         // A branch an earlier run of this Mission left behind carries on from where it was.
-        let args: Vec<&str> = if exists {
-            vec!["worktree", "add", target.as_ref(), &branch]
-        } else {
-            vec!["worktree", "add", "-b", &branch, target.as_ref(), &commit]
-        };
-        // The files are written with the filters the copy is later read with.
-        let filters = checkout_filters_off(run, &repository)?;
-        let args: Vec<&str> = filters.iter().map(String::as_str).chain(args).collect();
-        git(run, &repository, &args)?;
-        let admin = admin_of(run, &repository, &path)?;
+        let exists = branch_exists(&source, &branch);
+        let from = (!exists).then_some(commit.as_str());
+        let mut source = source.with_large_files()?;
+        // Where Git LFS asks for a file the checkout does not have.
+        if let Some(address) = spec.repository.as_deref().filter(|it| is_address(it)) {
+            source = source.with_remote("origin", address)?;
+        }
+        let admin = add_copy(&source, &path, &branch, from)?;
         let base = if exists {
-            Repo::copy(&admin, &path, *run)
+            Place::of_copy(&admin, &path, *run, spec.repository.as_deref())?
                 .run(&["merge-base", "HEAD", &commit], &[])
                 .map(|base| base.trim().to_owned())
                 .unwrap_or(base)
@@ -223,7 +223,7 @@ impl Worktree {
     /// has it registered on a branch; `None` when it is anything else.
     fn adopt(
         run: &Runner,
-        repository: &Path,
+        (repository, common): (&Path, &Path),
         path: &Path,
         commit: &str,
         target: Option<String>,
@@ -231,13 +231,10 @@ impl Worktree {
         address: Option<String>,
     ) -> Result<Option<Self>, Failure> {
         let path = git_path(path.canonicalize().map_err(|error| fail(path, error))?);
-        if !registered(run, repository, &path)? {
-            return Ok(None);
-        }
-        let Ok(admin) = admin_of(run, repository, &path) else {
+        let Ok(admin) = admin_of(common, &path) else {
             return Ok(None);
         };
-        let copy = Repo::copy(&admin, &path, *run);
+        let copy = Place::of_copy(&admin, &path, *run, address.as_deref())?;
         let Ok(branch) = copy.run(&["symbolic-ref", "--short", "HEAD"], &[]) else {
             return Ok(None);
         };
@@ -280,23 +277,24 @@ impl Worktree {
         if let Some(wrong) = self.dot_git_wrong() {
             return Err(wrong);
         }
-        let head = self
-            .here(&["rev-parse", "--verify", "HEAD^{commit}"])?
+        let place = self.place()?.with_refs()?.with_large_files()?;
+        let head = place
+            .run(&["rev-parse", "--verify", "HEAD^{commit}"], &[])?
             .trim()
             .to_owned();
-        let tree = {
-            // A private index, so the Agent's own staging area is untouched.
-            let index = PrivateIndex::new();
-            let env = [("GIT_INDEX_FILE", index.0.to_string_lossy().into_owned())];
-            self.here_with(&["read-tree", "HEAD"], &env)?;
-            self.here_with(&["add", "--all"], &env)?;
-            self.here_with(&["write-tree"], &env)?.trim().to_owned()
-        };
-        let head_tree = self.here(&["rev-parse", "HEAD^{tree}"])?.trim().to_owned();
+        // In the Station's own index, so the Agent's staging area is untouched.
+        place.run(&["read-tree", "HEAD"], &[])?;
+        place.add_all(&[])?;
+        let tree = place.run(&["write-tree"], &[])?.trim().to_owned();
+        let head_tree = place
+            .run(&["rev-parse", "HEAD^{tree}"], &[])?
+            .trim()
+            .to_owned();
         let commit = if tree == head_tree {
             head
         } else {
             let mut env = Vec::new();
+            let mut args = Vec::new();
             if let (Some(name), Some(email)) = (&spec.author_name, &spec.author_email) {
                 for (key, value) in [
                     ("GIT_AUTHOR_NAME", name),
@@ -306,17 +304,16 @@ impl Worktree {
                 ] {
                     env.push((key, value.clone()));
                 }
+            } else {
+                args = identity(&place)?;
             }
-            self.here_with(
-                &["commit-tree", &tree, "-p", &head, "-m", &spec.message],
-                &env,
-            )?
-            .trim()
-            .to_owned()
+            let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+            args.extend(["commit-tree", &tree, "-p", &head, "-m", &spec.message]);
+            place.run(&args, &env)?.trim().to_owned()
         };
         // Checked and pushed from a clean repository that only borrows this copy's objects, so
         // nothing in the copy's own configuration or hooks is read.
-        let clean = CleanRemote::open(&self.run, &self.borrow()?, &spec.remote)?;
+        let clean = CleanRemote::open(&self.run, &Borrow::of_place(&place)?, &spec.remote)?;
         clean.git(&["check-ref-format", &format!("refs/heads/{branch}")])?;
         if self.target.as_deref() == Some(branch.as_str()) {
             return Err(format!(
@@ -324,8 +321,13 @@ impl Worktree {
                  a checkpoint is forced only onto its own branch"
             ));
         }
+        let place = match &self.target {
+            Some(target) => place.with_log(&format!("refs/remotes/origin/{target}"))?,
+            None => place,
+        };
         if let Some(target) = &self.target
-            && let Some(checks) = self.publish_checks(&|args| self.here(args), "origin", target)
+            && let Some(checks) =
+                self.publish_checks(&|args| place.run(args, &[]), "origin", target)
         {
             let exec = |args: &[&str]| clean.git(args);
             publish_checks(&exec, "origin", target, &commit, branch, &checks)?;
@@ -379,7 +381,8 @@ impl Worktree {
         let (Some(branch), Some(base)) = (&report.branch, &report.base) else {
             return Err("safe-house report has no branch or base".to_owned());
         };
-        let repository = checkout(run, &spec.source)?;
+        let repository = canonical(&spec.source)?;
+        let source = source_of(run, spec, &repository)?;
         let path = git_path(
             Path::new(&report.path)
                 .canonicalize()
@@ -388,25 +391,16 @@ impl Worktree {
         if !path.is_dir() {
             return Err("safe-house worktree is not a directory".to_owned());
         }
-        let admin = admin_of(run, &repository, &path)?;
-        let worktrees = git(run, &repository, &["worktree", "list", "--porcelain"])?;
-        let registered = worktrees.lines().any(|line| {
-            line.strip_prefix("worktree ")
-                .and_then(|value| Path::new(value).canonicalize().ok())
-                .is_some_and(|value| git_path(value) == path)
-        });
-        if !registered {
-            return Err("safe-house is not registered with the Operation repository".to_owned());
-        }
-        let copy = Repo::copy(&admin, &path, *run);
+        let admin = admin_of(&source.dirs.common, &path)?;
+        let copy = Place::of_copy(&admin, &path, *run, spec.repository.as_deref())?;
         let current = copy.run(&["symbolic-ref", "--short", "HEAD"], &[])?;
         if current.trim() != branch {
             return Err("safe-house branch does not match its Mission report".to_owned());
         }
         verify_base(&|args| copy.run(args, &[]), base)?;
-        let detached = source_detached(run, &repository, &spec.base);
+        let detached = source_detached(&source, &spec.base);
         Ok(Self {
-            target: target_branch(run, &repository, &spec.base),
+            target: target_branch(&source, &spec.base),
             repository,
             path,
             branch: Some(branch.clone()),
@@ -480,22 +474,16 @@ impl Worktree {
             kept.push(wrong);
             return Ok(self.report(true, kept));
         }
-        let dirty = !self.here(&["status", "--porcelain"])?.trim().is_empty();
+        let dirty = !self.here(&["status", "--porcelain"])?.trim().is_empty()
+            || !self.changed_submodules(true)?.is_empty();
         if !commits.is_empty() || dirty {
             return Ok(self.report(true, commits));
         }
-        git(
-            &self.run,
-            &self.repository,
-            &[
-                "worktree",
-                "remove",
-                "--force",
-                self.path.to_string_lossy().as_ref(),
-            ],
-        )?;
+        let admin = self.admin.as_deref().ok_or("not a copy")?;
+        let source = self.repository_of(admin)?;
+        remove_copy(admin, &self.path, false)?;
         if let Some(branch) = &self.branch {
-            let _ = git(&self.run, &self.repository, &["branch", "-D", branch]);
+            let _ = remove_branch(&source, branch);
         }
         Ok(self.report(false, Vec::new()))
     }
@@ -572,7 +560,11 @@ impl Worktree {
             return Ok(Vec::new());
         };
         let tip = tip.trim().to_owned();
-        let clean = CleanRemote::open(&self.run, &self.borrow()?, address)?;
+        let clean = CleanRemote::open(
+            &self.run,
+            &Borrow::of_place(&self.place()?.with_refs()?)?,
+            address,
+        )?;
         clean.git(&[
             "fetch",
             "--prune",
@@ -599,19 +591,19 @@ impl Worktree {
             .collect())
     }
 
-    /// [`Self::unexported_commits`] of a clone, whose git directory the Station made and named
-    /// outright: each remote it lists is fetched with `--prune`, and the commits no remote
-    /// branch holds are listed.
+    /// [`Self::unexported_commits`] of a clone: each remote it lists is fetched with `--prune`,
+    /// `origin` at the address the clone was made from, and the commits no remote branch holds are
+    /// listed.
     fn unexported_in_clone(&self) -> Result<Vec<String>, Failure> {
-        let remotes: Vec<String> = self
-            .here(&["remote"])?
-            .lines()
-            .map(str::trim)
-            .filter(|remote| !remote.is_empty())
-            .map(str::to_owned)
-            .collect();
-        for remote in &remotes {
-            self.here(&["fetch", "--prune", "--quiet", "--no-tags", "--", remote])?;
+        let remotes = self.remotes()?;
+        for (remote, address) in &remotes {
+            let mut desk = self.desk((remote, address), false)?;
+            let fetched = desk.place.run(
+                &["fetch", "--prune", "--quiet", "--no-tags", "--", remote],
+                &[],
+            );
+            desk.give_back("fetch")?;
+            fetched?;
         }
         let mut args = vec![
             "log".to_owned(),
@@ -620,10 +612,15 @@ impl Worktree {
         ];
         if !remotes.is_empty() {
             args.push("--not".to_owned());
-            args.extend(remotes.iter().map(|remote| format!("--remotes={remote}/*")));
+            args.extend(
+                remotes
+                    .iter()
+                    .map(|(remote, _)| format!("--remotes={remote}/*")),
+            );
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        Ok(self.here(&args)?.lines().map(str::to_owned).collect())
+        let listed = self.place()?.with_refs()?.run(&args, &[])?;
+        Ok(listed.lines().map(str::to_owned).collect())
     }
 
     /// Removes the worktree and its branch whatever they hold. Working in place is never
@@ -635,62 +632,60 @@ impl Worktree {
         if self.cloned {
             return self.remove_clone();
         }
-        if self.path.exists() {
-            git(
-                &self.run,
-                &self.repository,
-                &[
-                    "worktree",
-                    "remove",
-                    "--force",
-                    "--force",
-                    self.path.to_string_lossy().as_ref(),
-                ],
-            )?;
-        }
-        if let Some(branch) = &self.branch
-            && !git(&self.run, &self.repository, &["branch", "--list", branch])?
-                .trim()
-                .is_empty()
+        let admin = self.admin.as_deref().ok_or("not a copy")?;
+        if self.path.exists()
+            && let Some(wrong) = self.dot_git_wrong()
         {
-            git(&self.run, &self.repository, &["branch", "-D", branch])?;
+            return Err(wrong);
         }
-        Ok(())
+        let source = self.repository_of(admin)?;
+        remove_copy(admin, &self.path, true)?;
+        match &self.branch {
+            Some(branch) => remove_branch(&source, branch),
+            None => Ok(()),
+        }
     }
 
-    /// Runs `git args` for this safe house: in its directory, or, for a clone, as
-    /// [`crate::clone::Repo`] runs it.
+    /// The repository of the copy whose git directory is `admin`, with every ref.
+    fn repository_of(&self, admin: &Path) -> Result<Place, Failure> {
+        let common = Dirs::of_copy(admin)?.common;
+        let dirs = Dirs {
+            own: common.clone(),
+            common,
+        };
+        // Nothing of a working tree is read, so a repository that has none serves as well.
+        Place::open_on(
+            &dirs,
+            &self.repository,
+            &self.repository,
+            self.run,
+            Of::Bare,
+        )?
+        .with_refs()
+    }
+
+    /// Runs `git args` on this safe house as it is now, in a git directory of the Station's own.
     pub(crate) fn here(&self, args: &[&str]) -> Result<String, Failure> {
-        self.here_with(args, &[])
+        self.place()?.run(args, &[])
     }
 
-    /// [`Self::here`] with `env` set. A worktree copy is read through the git directory the
-    /// Station recorded for it, as a clone is, so nothing the copy holds is run.
-    pub(crate) fn here_with(
-        &self,
-        args: &[&str],
-        env: &[(&str, String)],
-    ) -> Result<String, Failure> {
+    /// The safe house as it is now, to read.
+    pub(crate) fn place(&self) -> Result<Place, Failure> {
         match (&self.git_dir, &self.admin) {
-            (Some(git_dir), _) => Repo::new(git_dir, &self.path, self.run).run(args, env),
-            (None, Some(admin)) => Repo::copy(admin, &self.path, self.run).run(args, env),
-            (None, None) => self.place()?.run(args, env),
+            (Some(git_dir), _) => Place::of_clone(git_dir, &self.path, self.run),
+            (None, Some(admin)) => {
+                Place::of_copy(admin, &self.path, self.run, self.address.as_deref())
+            }
+            (None, None) => {
+                let top = self.top.as_deref().unwrap_or(&self.path);
+                Place::open(top, &self.path, self.run)
+            }
         }
     }
 
-    /// The checkout as it is now, for a safe house in place.
-    fn place(&self) -> Result<Place, Failure> {
-        let top = self.top.as_deref().unwrap_or(&self.path);
-        Place::open(top, &self.path, self.run)
-    }
-
-    /// The submodules of a safe house in place whose files differ from what they have checked out;
-    /// in a copy and a clone Git's own answer tells.
+    /// The submodules whose files differ from what they have checked out.
     fn changed_submodules(&self, untracked: bool) -> Result<Vec<String>, Failure> {
-        match &self.top {
-            Some(_) => self.place()?.changed_submodules(untracked),
-            None => Ok(Vec::new()),
-        }
+        self.place()?.changed_submodules(untracked)
     }
 
     /// Why the copy's `.git` is not the one the Station made, naming the copy, or `None` when it
@@ -725,14 +720,6 @@ impl Worktree {
         })
     }
 
-    /// The object store this copy's commits are in, to borrow.
-    fn borrow(&self) -> Result<Borrow, Failure> {
-        match &self.admin {
-            Some(admin) => Borrow::of_copy(&self.run, admin, &self.path),
-            None => Ok(Borrow::of_place(&self.place()?)),
-        }
-    }
-
     /// The commits since the base, as a `git log` range: every commit of `HEAD` for a clone
     /// of an empty repository.
     pub(crate) fn since_base(&self) -> String {
@@ -757,7 +744,7 @@ impl Worktree {
     }
 
     /// The working tree against the base, what is uncommitted included, then the names of new
-    /// files nothing tracks and, in place, of submodules whose own files changed; cut to `bytes`
+    /// files nothing tracks and of submodules whose own files changed; cut to `bytes`
     /// on a character boundary.
     pub(crate) fn diff(&self, bytes: usize) -> Result<SafeHouseDiff, Failure> {
         let base = if self.base.is_empty() {
@@ -835,87 +822,109 @@ impl Worktree {
     }
 }
 
-/// The commit `revision` names in `cwd`.
-pub(crate) fn resolve(run: &Runner, cwd: &Path, revision: &str) -> Result<String, Failure> {
-    let commit = git(
-        run,
-        cwd,
-        &["rev-parse", "--verify", &format!("{revision}^{{commit}}")],
-    )?
-    .trim()
-    .to_owned();
+/// The commit `revision` names in `place`.
+fn resolve(place: &Place, revision: &str) -> Result<String, Failure> {
+    let commit = place
+        .run(
+            &["rev-parse", "--verify", &format!("{revision}^{{commit}}")],
+            &[],
+        )?
+        .trim()
+        .to_owned();
     if commit.is_empty() {
         return Err(format!("Git did not resolve {revision:?}"));
     }
     Ok(commit)
 }
 
+/// The commit a new copy starts from. `source` is the checkout, with every ref.
+fn start_of(
+    run: &Runner,
+    spec: &SafeHouseSpec,
+    repository: &Path,
+    source: &Place,
+) -> Result<String, Failure> {
+    if spec.base.contains("@{") {
+        return resolve(
+            &source_of(run, spec, repository)?.with_history()?,
+            &spec.base,
+        );
+    }
+    resolve(source, &spec.base)
+}
+
+/// Who commits, as the configuration that holds in `place`'s own repository says, for a commit
+/// made in the Station's git directory: a condition on the git directory (`includeIf`) in the
+/// Station user's configuration is met there and not here. `git config` reads and starts nothing.
+fn identity(place: &Place) -> Result<Vec<String>, Failure> {
+    let git_dir = format!("--git-dir={}", place.dirs.own.to_string_lossy());
+    let listed = git(
+        &place.run,
+        place.dir(),
+        &[
+            "-c",
+            "safe.directory=*",
+            &git_dir,
+            "config",
+            "--includes",
+            "--null",
+            "--get-regexp",
+            r"^((user|author|committer)\.(name|email|useconfigonly)|i18n\.commitencoding)$",
+        ],
+    )
+    // It fails when nothing is set.
+    .unwrap_or_default();
+    Ok(listed
+        .split('\0')
+        .filter_map(|entry| entry.split_once('\n'))
+        .flat_map(|(key, value)| ["-c".to_owned(), format!("{key}={value}")])
+        .collect())
+}
+
 /// Where a safe house that continues `checkpoint` starts: its branch, the commit to check
 /// out, and the base its changes are counted from. The checkpoint's branch is fetched from
 /// its remote; its recorded commit is used when present, else the branch's newest one.
 fn resume_point(
-    run: &Runner,
-    repository: &Path,
+    source: &Place,
     checkpoint: &SafeHouseCheckpoint,
 ) -> Result<(String, String, String), Failure> {
-    git(
-        run,
-        repository,
-        &["check-ref-format", "--branch", &checkpoint.branch],
-    )?;
-    let tip = CleanRemote::open(
-        run,
-        &Borrow::of_repository(run, repository)?,
-        &checkpoint.remote,
-    )?
-    .fetch_into_objects(&checkpoint.branch)?;
-    let commit =
-        resolve(run, repository, &checkpoint.commit).or_else(|_| resolve(run, repository, &tip))?;
+    if !is_branch_name(&checkpoint.branch) {
+        return Err(format!("{:?} is not a branch name", checkpoint.branch));
+    }
+    let tip = CleanRemote::open(&source.run, &Borrow::of_place(source)?, &checkpoint.remote)?
+        .fetch_into_objects(&checkpoint.branch)?;
+    let commit = resolve(source, &checkpoint.commit).or_else(|_| resolve(source, &tip))?;
     let base = checkpoint
         .base
         .as_deref()
         .filter(|base| {
-            git(
-                run,
-                repository,
-                &["merge-base", "--is-ancestor", base, &commit],
-            )
-            .is_ok()
+            source
+                .run(&["merge-base", "--is-ancestor", base, &commit], &[])
+                .is_ok()
         })
         .map_or_else(|| commit.clone(), str::to_owned);
     Ok((checkpoint.branch.clone(), commit, base))
 }
 
-/// Whether Git lists `path` as a worktree of `repository`.
-fn registered(run: &Runner, repository: &Path, path: &Path) -> Result<bool, Failure> {
-    let worktrees = git(run, repository, &["worktree", "list", "--porcelain"])?;
-    Ok(worktrees.lines().any(|line| {
-        line.strip_prefix("worktree ")
-            .and_then(|value| Path::new(value).canonicalize().ok())
-            .is_some_and(|value| git_path(value) == path)
-    }))
-}
-
-/// Whether `base` is `HEAD` and `repository`'s `HEAD` is on no branch: the work then starts from
+/// Whether `base` is `HEAD` and `source`'s `HEAD` is on no branch: the work then starts from
 /// a bare commit, so there is no branch to compare it with or to publish to.
-fn source_detached(run: &Runner, repository: &Path, base: &str) -> bool {
+fn source_detached(source: &Place, base: &str) -> bool {
     base == "HEAD"
-        && git(run, repository, &["symbolic-ref", "--quiet", "HEAD"]).is_err()
-        && git(
-            run,
-            repository,
-            &["rev-parse", "--verify", "--quiet", "HEAD"],
-        )
-        .is_ok()
+        && source
+            .run(&["symbolic-ref", "--quiet", "HEAD"], &[])
+            .is_err()
+        && source
+            .run(&["rev-parse", "--verify", "--quiet", "HEAD"], &[])
+            .is_ok()
 }
 
-/// The branch `base` names in `repository`: the branch itself, or the one `HEAD` is on.
-fn target_branch(run: &Runner, repository: &Path, base: &str) -> Option<String> {
-    if branch_exists(run, repository, base) {
+/// The branch `base` names in `source`: the branch itself, or the one `HEAD` is on.
+fn target_branch(source: &Place, base: &str) -> Option<String> {
+    if branch_exists(source, base) {
         return Some(base.to_owned());
     }
     if base == "HEAD" {
-        let head = git(run, repository, &["symbolic-ref", "--short", "HEAD"]).ok()?;
+        let head = source.run(&["symbolic-ref", "--short", "HEAD"], &[]).ok()?;
         return Some(head.trim().to_owned());
     }
     None
@@ -1139,62 +1148,40 @@ fn keeps_ancestry(
     Ok(())
 }
 
-fn branch_exists(run: &Runner, repository: &Path, branch: &str) -> bool {
-    git(
-        run,
-        repository,
-        &[
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            &format!("refs/heads/{branch}"),
-        ],
-    )
-    .is_ok()
-}
-
-/// Whether a worktree of `repository` has `branch` checked out.
-fn branch_in_use(run: &Runner, repository: &Path, branch: &str) -> Result<bool, Failure> {
-    let wanted = format!("branch refs/heads/{branch}");
-    let worktrees = git(run, repository, &["worktree", "list", "--porcelain"])?;
-    Ok(worktrees.lines().any(|line| line.trim_end() == wanted))
+fn branch_exists(source: &Place, branch: &str) -> bool {
+    let name = format!("refs/heads/{branch}");
+    source
+        .run(&["rev-parse", "--verify", "--quiet", &name], &[])
+        .is_ok()
 }
 
 /// `branch`, or when it would be shared (another worktree has it checked out, or the template has
 /// no `{id}`, so every Mission expands it alike and a branch that exists is another's), the name
 /// made the Mission's own.
 fn free_branch(
-    run: &Runner,
-    repository: &Path,
+    source: &Place,
     branch: String,
     (template, mission_id): (&str, &str),
 ) -> Result<String, Failure> {
-    let shared = !template.contains("{id}") && branch_exists(run, repository, &branch);
-    if !shared && !branch_in_use(run, repository, &branch)? {
+    let shared = !template.contains("{id}") && branch_exists(source, &branch);
+    if !shared && !branches_in_use(source)?.contains(&format!("refs/heads/{branch}")) {
         return Ok(branch);
     }
-    let own = format!("{branch}-{}", path_segment(mission_id));
-    git(run, repository, &["check-ref-format", "--branch", &own])?;
-    Ok(own)
+    Ok(format!("{branch}-{}", path_segment(mission_id)))
 }
 
-/// Whether `path` is a leftover worktree of `repository`: its `.git` file points into the
-/// repository's own worktree records, though Git no longer lists it. Anything else at a
+/// Whether `path` is a leftover worktree of the repository `common`: its `.git` file points into
+/// the repository's own worktree records, though none of them names it. Anything else at a
 /// Mission's path is not this provider's to move.
-fn was_worktree_of(run: &Runner, repository: &Path, path: &Path) -> Result<bool, Failure> {
-    let Ok(pointer) = fs::read_to_string(path.join(".git")) else {
-        return Ok(false);
+fn was_worktree_of(common: &Path, path: &Path) -> bool {
+    let Ok(Some(pointer)) = name_in(&path.join(".git")) else {
+        return false;
     };
-    let Some(target) = pointer.trim().strip_prefix("gitdir:") else {
-        return Ok(false);
-    };
-    let common = git(
-        run,
-        repository,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
     let normal = |text: &str| text.trim().replace('\\', "/").to_lowercase();
-    Ok(normal(target).starts_with(&format!("{}/worktrees/", normal(&common))))
+    pointer.strip_prefix("gitdir:").is_some_and(|target| {
+        let common = normal(&common.to_string_lossy());
+        normal(target).starts_with(&format!("{common}/worktrees/"))
+    })
 }
 
 /// Moves a directory that is not a worktree out of the way, keeping whatever it holds.
@@ -1207,26 +1194,6 @@ fn set_aside(path: &Path) -> Result<(), Failure> {
     fs::rename(path, &aside).map_err(|error| fail(path, error))
 }
 
-/// A temporary index file, removed when dropped.
-struct PrivateIndex(PathBuf);
-
-impl PrivateIndex {
-    fn new() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Self(std::env::temp_dir().join(format!(
-            "ai6-safehouse-{}-{unique}.index",
-            std::process::id()
-        )))
-    }
-}
-
-impl Drop for PrivateIndex {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
-
 /// The object store a [`CleanRemote`] borrows, and what describes it.
 #[derive(Clone)]
 struct Borrow {
@@ -1234,98 +1201,26 @@ struct Borrow {
     /// Where a shallow history ends, when it does.
     shallow: PathBuf,
     format: String,
-    /// The commit offered as known when something is fetched. Without it Git asks the repository
-    /// the objects are in for its refs, with a command that reads the configuration there.
-    tip: Option<String>,
+    /// The commits offered as known when something is fetched, one on a line. Left to itself Git
+    /// asks the repository the objects are in for its refs, with a command that reads the
+    /// configuration there.
+    tips: String,
 }
 
 impl Borrow {
-    /// That of a checkout the Station reads in place.
-    fn of_place(place: &Place) -> Self {
-        Self {
+    /// That of the repository `place` was opened on, whose refs and `HEAD` are known.
+    fn of_place(place: &Place) -> Result<Self, Failure> {
+        let mut tips = place.run(&["for-each-ref", "--format=%(objectname)"], &[])?;
+        if let Ok(head) = place.run(&["rev-parse", "--verify", "HEAD^{commit}"], &[]) {
+            tips.push_str(&head);
+        }
+        Ok(Self {
             objects: place.objects(),
             shallow: place.shallow(),
             format: place.format().to_owned(),
-            tip: place
-                .run(&["rev-parse", "--verify", "HEAD^{commit}"], &[])
-                .ok()
-                .map(|tip| tip.trim().to_owned()),
-        }
-    }
-
-    /// That of the repository at `of`, the Operation's checkout that copies are made from.
-    fn of_repository(run: &Runner, of: &Path) -> Result<Self, Failure> {
-        let own = |what: &str| -> Result<PathBuf, Failure> {
-            let path = git(
-                run,
-                of,
-                &["rev-parse", "--path-format=absolute", "--git-path", what],
-            )?;
-            Ok(PathBuf::from(path.trim_end_matches(['\r', '\n'])))
-        };
-        Ok(Self {
-            objects: own("objects")?,
-            shallow: own("shallow")?,
-            format: git(run, of, &["rev-parse", "--show-object-format"])?
-                .trim()
-                .to_owned(),
-            tip: None,
+            tips,
         })
     }
-
-    /// That of the copy at `path`, from the git directory `admin` the Station recorded for it:
-    /// its objects and shallow file are the common directory's, which `admin` names in its own
-    /// `commondir`, never anything the copy says.
-    fn of_copy(run: &Runner, admin: &Path, path: &Path) -> Result<Self, Failure> {
-        let named = admin.join("commondir");
-        let text = fs::read_to_string(&named).map_err(|error| fail(&named, error))?;
-        let common = git_path(
-            admin
-                .join(text.trim())
-                .canonicalize()
-                .map_err(|error| fail(admin, error))?,
-        );
-        let format =
-            Repo::copy(admin, path, *run).run(&["rev-parse", "--show-object-format"], &[])?;
-        Ok(Self {
-            objects: common.join("objects"),
-            shallow: common.join("shallow"),
-            format: format.trim().to_owned(),
-            tip: None,
-        })
-    }
-}
-
-/// The git directory the Station's own `git worktree add` made for the copy at `path`, found from
-/// the Operation's checkout `repository` by the file in it that names the copy, never from the
-/// copy's own `.git`, which a Run can replace.
-fn admin_of(run: &Runner, repository: &Path, path: &Path) -> Result<PathBuf, Failure> {
-    let common = git(
-        run,
-        repository,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?;
-    let worktrees = Path::new(common.trim_end_matches(['\r', '\n'])).join("worktrees");
-    let wanted = path.canonicalize().map_err(|error| fail(path, error))?;
-    for entry in fs::read_dir(&worktrees).map_err(|error| fail(&worktrees, error))? {
-        let dir = entry.map_err(|error| fail(&worktrees, error))?.path();
-        let Ok(named) = fs::read_to_string(dir.join("gitdir")) else {
-            continue;
-        };
-        // The copy's `.git`, which may be gone, named outright or relative to this directory.
-        let copy = dir.join(named.trim());
-        let copy = copy.parent().and_then(|copy| copy.canonicalize().ok());
-        if copy.as_deref() == Some(wanted.as_path()) {
-            return Ok(git_path(
-                dir.canonicalize().map_err(|error| fail(&dir, error))?,
-            ));
-        }
-    }
-    Err(format!(
-        "{} is not a worktree the Station made: no git directory of {} names it",
-        path.display(),
-        repository.display()
-    ))
 }
 
 /// A clean bare repository a remote is read and pushed from, whose only remote, `origin`, is an
@@ -1343,8 +1238,8 @@ struct CleanRemote {
     env: Vec<(&'static str, String)>,
     /// The object directory it borrows from.
     objects: PathBuf,
-    /// [`Borrow::tip`], as the setting that has Git take it.
-    known: Option<String>,
+    /// [`Borrow::tips`], as the setting that has Git take them.
+    known: String,
     run: Runner,
 }
 
@@ -1358,23 +1253,22 @@ impl CleanRemote {
                  would resolve; the Station gives an address (the Operation's `repository`)"
             ));
         }
-        if address.is_empty()
-            || address.starts_with('-')
-            || address.contains("::")
-            || address.chars().any(|c| c.is_control() || c.is_whitespace())
-        {
+        if !is_address(address) {
             return Err("the checkpoint remote is not an address Git is asked to read".to_owned());
         }
         let Borrow {
             objects,
             shallow,
             format,
-            tip,
+            tips,
         } = borrowed.clone();
         let dir = tempfile::Builder::new()
             .prefix("ai6-remote-")
             .tempdir()
             .map_err(|error| fail(&std::env::temp_dir(), error))?;
+        let known = dir.path().join("tips");
+        fs::write(&known, tips).map_err(|error| fail(&known, error))?;
+        let known = known.to_string_lossy().replace('\\', "/");
         let clean = Self {
             env: vec![
                 ("GIT_DIR", dir.path().to_string_lossy().into_owned()),
@@ -1383,7 +1277,10 @@ impl CleanRemote {
             dir,
             objects,
             // A shell command, given the borrowed repository as its argument.
-            known: tip.map(|tip| format!("core.alternateRefsCommand=echo {tip} #")),
+            known: format!(
+                "core.alternateRefsCommand=cat '{}' #",
+                known.replace('\'', r"'\''")
+            ),
             run: *run,
         };
         clean.git(&[
@@ -1407,9 +1304,7 @@ impl CleanRemote {
     /// Runs `git args` in it. Nothing it starts outlives the command to tidy the repository.
     fn git(&self, args: &[&str]) -> Result<String, Failure> {
         let mut all = vec!["-c", "gc.auto=0", "-c", "maintenance.auto=false"];
-        if let Some(known) = &self.known {
-            all.extend(["-c", known]);
-        }
+        all.extend(["-c", &self.known]);
         all.extend(args);
         git_with(&self.run, self.dir.path(), &all, &self.env)
     }
@@ -1470,7 +1365,7 @@ impl CleanRemote {
 /// The protocols Git may speak for `address`: its own, when it is one Git speaks itself, and
 /// `https` and `ssh`, which the Station user's own configuration may rewrite it to. A path is read
 /// on this machine.
-fn protocols_of(address: &str) -> String {
+pub(crate) fn protocols_of(address: &str) -> String {
     match address.split_once("://").map(|(scheme, _)| scheme) {
         None => "file:https:ssh".to_owned(),
         Some(own @ ("file" | "git" | "http")) => format!("{own}:https:ssh"),
@@ -1483,15 +1378,26 @@ pub(crate) fn is_remote_name(remote: &str) -> bool {
     !remote.is_empty() && !remote.contains(['/', '\\', ':'])
 }
 
-/// The canonical top of the Git work tree at `source`.
-fn checkout(run: &Runner, source: &str) -> Result<PathBuf, Failure> {
+/// Whether `address` is one Git is asked to read: no option, no remote helper, one word.
+pub(crate) fn is_address(address: &str) -> bool {
+    !address.is_empty()
+        && !address.starts_with('-')
+        && !address.contains("::")
+        && !address.chars().any(|c| c.is_control() || c.is_whitespace())
+}
+
+fn canonical(source: &str) -> Result<PathBuf, Failure> {
     let source = Path::new(source);
-    let repository = git_path(source.canonicalize().map_err(|error| fail(source, error))?);
-    let inside = git(run, &repository, &["rev-parse", "--is-inside-work-tree"])?;
-    if inside.trim() != "true" {
-        return Err(format!("{} is not a Git checkout", repository.display()));
-    }
-    Ok(repository)
+    Ok(git_path(
+        source.canonicalize().map_err(|error| fail(source, error))?,
+    ))
+}
+
+/// The checkout `repository` is or is in, which copies are made from, with every ref.
+fn source_of(run: &Runner, spec: &SafeHouseSpec, repository: &Path) -> Result<Place, Failure> {
+    let top = top_of(repository)?;
+    let of = Of::Copy(spec.repository.as_deref());
+    Place::open_on(&Dirs::at(&top)?, &top, repository, *run, of)?.with_refs()
 }
 
 fn verify_base(
@@ -1627,9 +1533,8 @@ pub(crate) fn tree_bytes(paths: &[PathBuf]) -> u64 {
     paths.iter().map(|path| walk(path)).sum()
 }
 
-/// The settings every command in a checkout or a copy runs with: a Run can write the hooks and the
-/// configuration there, and the command runs as the Station's user, so no hook and no filesystem
-/// monitor they name is started. The hooks are looked for beneath a file of the system, where there is
+/// The settings every command runs with that is not on a safe house's own files, so that no hook
+/// and no filesystem monitor is started. The hooks are looked for beneath a file of the system, where there is
 /// none and none can be made: Git LFS installs its own wherever `core.hooksPath` points, making the
 /// directory, and on Windows `/dev/null` is one it makes in the working tree.
 fn nothing_run() -> &'static [String; 4] {
@@ -1697,6 +1602,8 @@ pub(crate) fn git_limited(
         .map_or("command", |(_, arg)| *arg);
     #[cfg(test)]
     crate::place_tests::meanwhile(name);
+    #[cfg(test)]
+    let limits = &crate::place_tests::or_stopped(limits);
     let mut command = Command::new("git");
     // Nothing the Station's own environment says redirects Git to another repository; what a
     // caller names in `env` (a private index, a clean repository) is set after.
@@ -1829,7 +1736,17 @@ mod tests {
     }
 
     fn resolve(cwd: &Path, revision: &str) -> Result<String, Failure> {
-        super::resolve(&Runner::default(), cwd, revision)
+        let commit = format!("{revision}^{{commit}}");
+        git(cwd, &["rev-parse", "--verify", &commit]).map(|commit| commit.trim().to_owned())
+    }
+
+    /// The checkout at `repo` as a copy is made from it.
+    fn source(repo: &Path) -> Place {
+        let repo = git_path(repo.canonicalize().unwrap());
+        let dirs = Dirs::at(&repo).unwrap();
+        Place::open_on(&dirs, &repo, &repo, Runner::default(), Of::Copy(None))
+            .and_then(Place::with_refs)
+            .unwrap()
     }
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -2546,10 +2463,7 @@ mod tests {
             format!("{}{}/.git\n", depth(&admin), named(&house.path)),
         )
         .unwrap();
-        assert_eq!(
-            admin_of(&Runner::default(), &repo, &house.path).unwrap(),
-            admin
-        );
+        assert_eq!(admin_of(&repo.join(".git"), &house.path).unwrap(), admin);
         assert_eq!(house.dot_git_wrong(), None);
         fs::write(&link, kept.0).unwrap();
         fs::write(&back, kept.1).unwrap();
@@ -2563,7 +2477,7 @@ mod tests {
         // The checkout does not list a copy it did not make.
         let stranger = temp.0.join("stranger");
         fs::create_dir_all(&stranger).unwrap();
-        assert!(admin_of(&Runner::default(), &repo, &stranger).is_err());
+        assert!(admin_of(&repo.join(".git"), &stranger).is_err());
     }
 
     #[test]
@@ -2745,7 +2659,7 @@ mod tests {
         let fetched = {
             let clean = CleanRemote::open(
                 &Runner::default(),
-                &Borrow::of_repository(&Runner::default(), &other).unwrap(),
+                &Borrow::of_place(&source(&other)).unwrap(),
                 &saved.remote,
             )
             .unwrap();
