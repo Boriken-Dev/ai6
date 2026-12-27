@@ -1164,7 +1164,7 @@ and its grants are AI6's own, and it reads no Bohío configuration file.
 # the station record
 [node]
 listen = []                        # the default: no port of the node's own; ["tcp://ADDRESS:PORT"] opens one more
-dial = ["headquarters"]            # the default: a Station ID, or the Station that holds the lease now
+dial = ["gateway"]                 # the default: Universal Exports, or the ID of a Station whose node listens
 refresh = 30                       # seconds between reads of the grants in the Registry
 ```
 
@@ -1207,9 +1207,9 @@ request is not held to it.
 The node's `max_connections`, `max_unproven_per_source` and `max_links_per_peer` count these links
 like any other. A node of a separate `ai6 theater serve` cannot take a socket another process
 accepted, so such a socket is closed (the logged line says so); that node is reached over the link
-it dials. The API port is loopback in every deployment: a Bohío client on another host reaches it
-through the peers port (`[station.peers] listen`) or, once the gateway relays node links, through
-the gateway.
+it keeps to Universal Exports. The API port is loopback in every deployment: a Bohío client on
+another host reaches the node through the peers port (`[station.peers] listen`) or through the
+gateway.
 
 **What an existing `listen` does.** A Station whose record lists `[node] listen` still starts, and
 the node still binds each listed endpoint beside the shared ports: nothing is removed, and no
@@ -1217,11 +1217,45 @@ default listens (the former default `tcp://0.0.0.0:17630` is gone). Delete the e
 connect through the Station's ports; until then the port stays open, and a firewall rule for it
 stays needed.
 
-**The defaults open no port.** `listen` is empty and `dial` is `["headquarters"]`: the node dials
-Headquarters and is reached over that link, so no firewall changes and nothing listens for the node.
-Headquarters or another Station reaches a node by its Station's peers port, or names an extra
-endpoint in `listen`. The link a
-Station dials works while Headquarters's node runs inside its Station (see below).
+**The defaults open no port.** `listen` is empty and `dial` is `["gateway"]`: the node keeps a link to
+Universal Exports and is reached over it, so no firewall changes and nothing listens for the node.
+Another Station reaches a node by an endpoint in its record when it publishes one, else by a link its
+own node holds to it, else through the gateway.
+
+### A node reached through Universal Exports
+
+A node whose `dial` lists `gateway` dials the gateway its Station publishes to (`[unex] url`, with
+`ca_file`), by the transports the Station's own link uses, and proves `node.key`. The gateway takes the
+link when the node record that Station signed names the key and the roots the gateway pins
+(`AI6_EXPORTS_SECRET_TRUST`) vouch for the record; it asks again every `[unex.gateway]
+station_recheck` and ends the link when the record names another key, or when the Registry could not be
+read for `station_link_staleness`. The link does not depend on the Station's: with the node as a
+process of its own (`ai6 theater serve`) it is up while the Station is stopped, and M or a person can
+still read that host's status and repair it. It is dialled again with the waits of `[publisher]`.
+
+A Station asks for a node on its own link and names the Station; so may a person, on a link signed in
+as them, who holds `station.host` on that Station. The gateway joins the two streams and carries what
+passes. The Bohío proof and all that follows run from the asker to the node, so:
+
+- the gateway decides who may ask, and ends a person's stream when they lose `station.host`;
+- the node decides by its own keys and grants what the asker may do, as on every other way in. A
+  Station's repair key, a Station's node key and a person's enrolled key are what they are there;
+- the gateway carries sealed records. It keeps none of them and cannot read a command or its output.
+
+Each stream is audited as `station.host.relayed` (the asker as actor, `station:<id>` as resource)
+before it is joined, with `join=<id> state=opened`, and once more when it ends, with the bytes that went
+each way and which side ended it. One that cannot be recorded is not joined. `[unex.gateway]`
+`node_links` bounds the nodes linked at once, `node_joins` the streams carried at once and
+`node_joins_per_opener` those of one asker; past a bound the stream is refused with the reason.
+
+`ai6 theater serve` says at start whether its node keeps a link: `linked to Universal Exports`,
+`dialling Universal Exports`, or `no link to Universal Exports` and why. A Station that does not
+publish has no gateway to dial, so its node keeps none and says so: it is reached on the Station's
+ports, on an endpoint in `listen`, or by naming in `dial` a Station whose node listens.
+
+The link is dialled at `/v1/links/node`, which a reverse proxy must pass on as a WebSocket
+([access](access.md#behind-a-reverse-proxy)). With several gateways a stream is joined at the one the
+node is linked at; a Station linked at another is told that the node has no link there.
 
 The node has two keys of its own in the state directory, Noise identities made at first start with
 no access but its owner's (mode 0600, or on Windows an access list of its own). `node.key` is the
@@ -1280,8 +1314,8 @@ lease among Stations a root already certified. A host that wants fewer chooses i
 in `headquarters` limits Headquarters on that host to them, and `headquarters_any = false` with none
 named gives no Station the Headquarters grant on it. To take eligibility away from a Station (for
 example one whose account an Agent's Mission can read), certify it again without `--headquarters`
-and revoke the old serial. A Station that only dials (`listen = []`) publishes no
-endpoint, and Headquarters reaches it through the link it dials.
+and revoke the old serial. A node that only dials (`listen = []`) publishes no
+endpoint, and Headquarters reaches it through the link it keeps to the gateway.
 
 ### Who may connect
 
@@ -1454,15 +1488,11 @@ sign host documents, say), which leaves the record stored. A record written in a
 stored through `POST /v1/user/roster/apply`, makes no grant: make it as above. The grant that lets
 Headquarters dial a Station that only dials (`forward.connect` on Headquarters's node) is still made
 with `ai6 theater grant` or through the gateway; Bohío has no rule for a held link to name. A Station whose node publishes no
-endpoint dials out (`[node] dial`) and is reached over the link its node holds: that works for a
-Station that runs its node in the same process as the Station, and a Theater of it says why it is
-unreachable when this Station's node does not hold that link. Headquarters's repairs reach a Station
-that only dials the same way, so they work only while Headquarters's node runs inside its Station
-(`ai6 serve`, not a separate `ai6 theater serve` process); reaching one from a separate node process
-needs a stream over the held link that Bohío's node does not offer to a client yet. The node on
-Headquarters needs a grant to `station:<the dialing Station>` of `info` (its own `link` is the way
-in) and Headquarters's own node, a grant to `headquarters` of `forward.connect` for that peer, none
-of which the default grant makes: make them with `ai6 theater grant` or through the gateway. Each command and each terminal started
+endpoint dials out (`[node] dial`) and is reached
+[through Universal Exports](#a-node-reached-through-universal-exports), which works wherever either
+node runs, or over a link it holds to this Station's own node, which works while this Station serves
+its node itself (`ai6 serve`, not a separate `ai6 theater serve`). A Theater of it, and a repair by
+Headquarters, says why each way failed when neither is there. Each command and each terminal started
 on the host is audited first as `station.host.act` (actor `station:<this Station>`, the command in
 the target) and is not started when its record cannot be written; the node's own events on the
 other side are that Station's audit. File operations are audited per stream by the node, not one
