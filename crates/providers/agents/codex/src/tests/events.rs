@@ -32,17 +32,13 @@ fn a_failed_tool_call_item_gives_its_error_and_no_other_item_does() {
         json!({"type": "dynamicToolCall", "tool": "exec", "status": "completed"}),
         json!({"type": "agentMessage", "status": "failed", "text": "hi"}),
     ] {
-        let message =
-            read_message(&json!({"method": "item/completed", "params": {"item": item}}));
+        let message = read_message(&json!({"method": "item/completed", "params": {"item": item}}));
         assert_eq!(message.item().and_then(|item| item.failure()), None);
     }
 }
 
 /// Opens a thread on `terminal` with the settings of an ungated Mission's.
-fn open_on(
-    terminal: ScriptedTerminal,
-    config: &CodexConfig,
-) -> Result<CodexRun, ProviderError> {
+fn open_on(terminal: ScriptedTerminal, config: &CodexConfig) -> Result<CodexRun, ProviderError> {
     open(Opening {
         config,
         terminal: terminal.into_object(),
@@ -128,9 +124,8 @@ fn an_app_server_that_exits_fails_the_run_with_its_status_and_last_output() {
     assert_eq!(run.next_event(100).unwrap(), None, "reported once");
 
     // And one that exits before its thread opened is why the start failed.
-    let terminal =
-        ScriptedTerminal::new(vec![b"error: unknown model \"nope\"\r\n".to_vec()], 1)
-            .ending(Ending::Exited(2));
+    let terminal = ScriptedTerminal::new(vec![b"error: unknown model \"nope\"\r\n".to_vec()], 1)
+        .ending(Ending::Exited(2));
     let error = open_on(terminal, &config)
         .err()
         .expect("no thread opened")
@@ -212,8 +207,7 @@ fn a_nested_mcp_call_is_counted_from_its_items_and_no_end_event_is_needed() {
         completed.item().and_then(|item| item.failure()).as_deref(),
         Some("send: refused")
     );
-    let old =
-        json!({"method": "mcp_tool_call_end", "params": {"call_id": "c1", "tool": "send"}});
+    let old = json!({"method": "mcp_tool_call_end", "params": {"call_id": "c1", "tool": "send"}});
     assert!(decoded(&old, None).is_none_or(|decoded| decoded.tools.is_empty()));
     assert_eq!(
         read_message(&old).item().and_then(|item| item.failure()),

@@ -165,8 +165,8 @@ fn a_codex_turn_and_an_account_read_report_the_same_window_names() {
         .credentials(credentials)
         .state_dir(home.path().to_string_lossy());
     let options = coqui_acp_codex::account_usage::ReadOptions::new().endpoint(endpoint);
-    let account = coqui_acp_codex::account_usage::read_limits(&grant, &options)
-        .expect("the account is read");
+    let account =
+        coqui_acp_codex::account_usage::read_limits(&grant, &options).expect("the account is read");
     served.join().unwrap();
     let account: Vec<String> = account
         .buckets

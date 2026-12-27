@@ -3,8 +3,7 @@
 use super::*;
 
 #[test]
-fn codexs_usage_is_read_with_no_turn_and_a_codex_that_cannot_run_is_an_error_not_an_empty_report()
- {
+fn codexs_usage_is_read_with_no_turn_and_a_codex_that_cannot_run_is_an_error_not_an_empty_report() {
     let config = CodexConfig {
         executable: "ai6-no-such-codex".to_owned(),
         ..CodexConfig::default()
@@ -82,8 +81,7 @@ fn the_threads_codex_lists_are_sessions_and_a_next_page_says_the_list_is_cut() {
 
 #[test]
 fn a_codex_that_does_not_list_threads_is_unknown_with_its_version() {
-    let refused =
-        json!({"error": {"code": -32600, "message": "unknown variant `thread/list`"}});
+    let refused = json!({"error": {"code": -32600, "message": "unknown variant `thread/list`"}});
     let sessions = sessions_of(&ThreadList::deserialize(refused).unwrap(), Some("0.100.0"));
     match sessions {
         Answer::Unknown { reason } => {

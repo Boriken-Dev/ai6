@@ -28,8 +28,7 @@ fn a_threads_rollout_is_found_under_codex_home() {
 fn process_run_restarts_and_resumes_with_the_same_provider_thread() {
     let terminal = ProcessTerminal::new();
     let run_id = RunId::try_new("codex-process-thread-42").unwrap();
-    let environment =
-        BTreeMap::from([("CODEX_FIXTURE_THREAD_ID".to_owned(), run_id.to_string())]);
+    let environment = BTreeMap::from([("CODEX_FIXTURE_THREAD_ID".to_owned(), run_id.to_string())]);
     let handler = CodexHandler::try_from(CodexConfig {
         executable: "codex-process-fixture".to_owned(),
         ..CodexConfig::default()
@@ -475,16 +474,13 @@ fn a_clear_opens_another_thread_on_the_same_app_server() {
 #[test]
 fn replies_rendered_by_conpty_read_as_the_lines_codex_wrote() {
     let delta = "d".repeat(5_000);
-    let notification = format!(
-        "{{\"method\":\"item/agentMessage/delta\",\"params\":{{\"delta\":\"{delta}\"}}}}"
-    );
+    let notification =
+        format!("{{\"method\":\"item/agentMessage/delta\",\"params\":{{\"delta\":\"{delta}\"}}}}");
     let (head, tail) = notification.split_at(2_000);
-    let input =
-        b"\x1b[?9001h\x1b[?1004h\x1b[m\x1b]0;C:\\bin\\codex.exe\x07\x1b[?25h\r\n".to_vec();
+    let input = b"\x1b[?9001h\x1b[?1004h\x1b[m\x1b]0;C:\\bin\\codex.exe\x07\x1b[?25h\r\n".to_vec();
     let mut first = input;
     let mut second =
-        b"\x1b[5;1H{\"id\":2,\"result\":{\"thread\":{\"id\":\"codex-thread-42\"}}}\r\n"
-            .to_vec();
+        b"\x1b[5;1H{\"id\":2,\"result\":{\"thread\":{\"id\":\"codex-thread-42\"}}}\r\n".to_vec();
     second.extend_from_slice(head.as_bytes());
     second.extend_from_slice(b"\r\n\x1b[23;2000H");
     second.extend_from_slice(tail.as_bytes());

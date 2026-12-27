@@ -349,8 +349,7 @@ fn an_escalation_under_a_loadout_sandbox_is_declined_by_default() {
         decision, "accept",
         "no sandbox: an edit inside the directory"
     );
-    let (decision, _, events) =
-        answered_under(&config, &sandboxed_loadout(), &change, &directory);
+    let (decision, _, events) = answered_under(&config, &sandboxed_loadout(), &change, &directory);
     assert_eq!(decision, "decline", "a file change under the sandbox");
     assert!(events.iter().any(|event| {
         event.kind == "codex.escalation_declined"
@@ -373,8 +372,7 @@ fn escalation_under_sandbox_allow_asks_green_ink() {
         started("cargo test"),
         approval("cargo test")
     );
-    let (decision, _, events) =
-        answered_under(&config, &sandboxed_loadout(), &allowed, "/work");
+    let (decision, _, events) = answered_under(&config, &sandboxed_loadout(), &allowed, "/work");
     assert_eq!(decision, "accept", "green ink allows it");
     assert!(
         events
@@ -387,8 +385,7 @@ fn escalation_under_sandbox_allow_asks_green_ink() {
         started("git push origin main"),
         approval("git push origin main")
     );
-    let (decision, written, events) =
-        answered_under(&config, &sandboxed_loadout(), &push, "/work");
+    let (decision, written, events) = answered_under(&config, &sandboxed_loadout(), &push, "/work");
     assert_eq!(
         decision, "decline",
         "green ink holds a push it has no approval for"

@@ -290,8 +290,7 @@ fn a_field_thread_keeps_its_shell_and_none_of_the_built_in_tools_a_headless_run_
             "{settings:?}"
         );
         assert!(
-            settings
-                .contains(&"mcp_servers.ai6-cables.default_tools_approval_mode=\"approve\"")
+            settings.contains(&"mcp_servers.ai6-cables.default_tools_approval_mode=\"approve\"")
         );
     }
     // A desk thread is the field's servers and web setting, then every built-in tool off.
@@ -364,8 +363,7 @@ fn a_desk_thread_on_a_remote_theater_has_no_tool_that_runs_or_writes() {
 
 /// `codex debug prompt-input` of Codex 0.164.0 for a `desk` thread. `SCRIPTS_PROMPT` stands for
 /// a thread whose `exec` still nests the command tools.
-const DESK_PROMPT: &str =
-    include_str!("../../tests/fixtures/codex-0.164.0/prompt-input-desk.json");
+const DESK_PROMPT: &str = include_str!("../../tests/fixtures/codex-0.164.0/prompt-input-desk.json");
 
 fn desk_start(
     executable: &str,

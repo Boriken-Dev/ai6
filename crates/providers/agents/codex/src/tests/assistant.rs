@@ -200,8 +200,7 @@ fn an_assistant_thread_has_only_its_mcp_servers_read_only_on_start_and_resume() 
 
 #[test]
 fn an_assistant_with_scripts_runs_them_in_the_sandbox_profile_as_a_weakening() {
-    let context =
-        std::env::temp_dir().join(format!("ai6-codex-context-{}.md", std::process::id()));
+    let context = std::env::temp_dir().join(format!("ai6-codex-context-{}.md", std::process::id()));
     std::fs::write(&context, "CONTEXT-FILE-MARKER: her memory\n").unwrap();
     let mut mode = AssistantMode::moneypenny();
     mode.network.policy = ai6::NetworkPolicy::Limited;

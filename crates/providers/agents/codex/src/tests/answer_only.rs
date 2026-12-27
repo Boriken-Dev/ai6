@@ -3,8 +3,7 @@
 use super::*;
 
 /// Codex 0.164.0's own answer with the settings this handler passed before the tool check.
-const OFFERS_EXEC: &str =
-    include_str!("../../tests/fixtures/codex-0.164.0/prompt-input-main.json");
+const OFFERS_EXEC: &str = include_str!("../../tests/fixtures/codex-0.164.0/prompt-input-main.json");
 
 /// Codex 0.164.0's answer with the settings it passes now: the model's catalog entry still
 /// brings `functions.exec` and `functions.wait`.
@@ -308,8 +307,7 @@ fn the_feature_list_is_reused_only_for_the_same_codex_home_and_the_tools_rendere
 #[test]
 fn an_answer_only_thread_carries_no_home_instructions() {
     let mission = "answer-only-home-instructions";
-    let base =
-        std::env::temp_dir().join(format!("ai6-codex-answer-only-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("ai6-codex-answer-only-{}", std::process::id()));
     let configured = base.join("configured");
     std::fs::create_dir_all(&configured).unwrap();
     std::fs::write(configured.join("AGENTS.md"), "HOME-INSTRUCTIONS").unwrap();

@@ -47,8 +47,7 @@ fn a_thread_that_needs_code_mode_is_refused_when_no_host_sits_beside_codex() {
         )
     };
     assert!(
-        said.contains(&shown(std::path::Path::new(&executable)))
-            && said.contains(&shown(&host)),
+        said.contains(&shown(std::path::Path::new(&executable))) && said.contains(&shown(&host)),
         "{said}"
     );
     assert!(

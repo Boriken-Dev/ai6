@@ -2,9 +2,7 @@
 
 use super::*;
 use ai6::LimitKind;
-use ai6::directorates::q::terminal::{
-    ExitInfo, READ_TIMED_OUT, STREAM_COLS, Spec, TerminalRun,
-};
+use ai6::directorates::q::terminal::{ExitInfo, READ_TIMED_OUT, STREAM_COLS, Spec, TerminalRun};
 use ai6::guatiao::{FromValue, ToValue};
 use std::collections::BTreeMap;
 
@@ -60,10 +58,7 @@ impl AgentTerminal for ProcessTerminal {
         self.spawn(value)
     }
 
-    fn spawn(
-        &self,
-        value: &ai6::guatiao::Value,
-    ) -> Result<Object<dyn TerminalRun>, ProviderError> {
+    fn spawn(&self, value: &ai6::guatiao::Value) -> Result<Object<dyn TerminalRun>, ProviderError> {
         let spec = Spec::from_value(value).map_err(internal)?;
         self.specs.lock().unwrap().push(spec.clone());
 
@@ -125,8 +120,7 @@ fn forward_json_lines(mut stdout: impl Read, sender: mpsc::Sender<Vec<u8>>, json
                 let text = String::from_utf8_lossy(&line);
                 if text.trim() == FAKE_BEGIN {
                     inside = true;
-                } else if text.trim() == FAKE_END
-                    || (inside && sender.send(line.clone()).is_err())
+                } else if text.trim() == FAKE_END || (inside && sender.send(line.clone()).is_err())
                 {
                     return;
                 }
@@ -393,8 +387,7 @@ fn fake_codex_child() {
                 }
                 "config/read" => {
                     let config = fake_config(&argv);
-                    writeln!(stdout, "{}", json!({"id":id,"result":{"config":config}}))
-                        .unwrap();
+                    writeln!(stdout, "{}", json!({"id":id,"result":{"config":config}})).unwrap();
                     stdout.flush().unwrap();
                 }
                 "thread/start" | "thread/resume" => {
@@ -627,10 +620,7 @@ impl AgentTerminal for ScriptedTerminal {
         self.spawn(value)
     }
 
-    fn spawn(
-        &self,
-        value: &ai6::guatiao::Value,
-    ) -> Result<Object<dyn TerminalRun>, ProviderError> {
+    fn spawn(&self, value: &ai6::guatiao::Value) -> Result<Object<dyn TerminalRun>, ProviderError> {
         *self.spec.lock().unwrap() = Some(Spec::from_value(value).map_err(internal)?);
         Ok(ScriptedRun {
             script: Mutex::new(Script {
@@ -729,9 +719,7 @@ impl TerminalRun for ScriptedRun {
         let script = self.script.lock().unwrap();
         match self.ending {
             Ending::Exited(code)
-                if script.requests > 0
-                    && script.chunks.is_empty()
-                    && script.output.is_empty() =>
+                if script.requests > 0 && script.chunks.is_empty() && script.output.is_empty() =>
             {
                 ExitInfo {
                     running: false,

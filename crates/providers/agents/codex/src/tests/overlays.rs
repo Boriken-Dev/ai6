@@ -228,7 +228,9 @@ fn a_codex_start_whose_granted_server_fails_ends_naming_it() {
         )
         .unwrap();
         assert!(
-            applied.iter().any(|argument| argument.starts_with("mcp_servers.files.startup_timeout_sec=5")),
+            applied
+                .iter()
+                .any(|argument| argument.starts_with("mcp_servers.files.startup_timeout_sec=5")),
             "{applied:?}"
         );
         open_with_loadout(&ProcessTerminal::new(), &environment, &cwd, applied)
