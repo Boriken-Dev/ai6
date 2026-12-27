@@ -898,6 +898,41 @@ fn on_this_host_code_with_no_python_on_the_path_refuses_naming_what_is_missing()
 }
 
 #[test]
+fn an_option_for_pip_after_a_comment_is_refused_before_pip_reads_the_file() {
+    let Some(path) = path_with_python() else {
+        eprintln!("skipped: this host has no Python 3 on its PATH");
+        return;
+    };
+    // pip takes neither the backslash nor the carriage return as part of the comment. The index is
+    // a closed port of this host, and no package is asked for.
+    for requirements in [
+        "# the index \\\n--index-url http://127.0.0.1:9/\n",
+        "# the index\r--index-url http://127.0.0.1:9/\n",
+    ] {
+        let case = Case::new();
+        let source = tempfile::tempdir().unwrap();
+        let dir = overlay_dir(
+            source.path(),
+            "tools",
+            &[
+                ("lib/python/m.py", "x = 1\n"),
+                ("lib/python/requirements.txt", requirements),
+            ],
+        );
+        let list = records([record("tools", &dir)]);
+        let prepared = case.prepare(&["tools"], &[], &list).unwrap().unwrap();
+        let refusal = case
+            .deliver(&prepared, &[("PATH", path.as_str())], true, "codex")
+            .err()
+            .unwrap_or_else(|| panic!("{requirements:?} was installed"));
+        assert!(
+            refusal.contains("lib/python/requirements.txt: "),
+            "{requirements:?}: {refusal}"
+        );
+    }
+}
+
+#[test]
 fn commands_are_refused_without_the_setting_and_a_wrong_pin_refuses_with_it() {
     let Some(path) = path_with_python() else {
         eprintln!("skipped: this host has no Python 3 on its PATH");

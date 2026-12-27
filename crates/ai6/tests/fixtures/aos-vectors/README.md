@@ -13,6 +13,11 @@ rules and the classes they serve are in
 | `names.json` | Overlay identities, normalization, root variables |
 | `source.json` | `[git+]<location>[@<ref>][#<path>]` |
 | `digest.json` | The tree digest |
+| `archive.json` | An overlay read from an archive: its digest from the entries in any order, links (hard links included), an entry named twice, names that normalize to another or leave the root, and names a zip or tar holds twice and differently |
+| `requirements.json` | The lines of a Python dependency file, accepted or refused before pip reads them: options, URLs, paths, variables, a lock's pins and hashes, and comments that end where pip ends them |
+| `servers.json` | The environment a stdio MCP server starts with: what the text of its `env` reads (its overlay's values, an earlier and a later overlay's, roots, no sibling entry, no secret), paths, references, `env_passthrough` |
+| `commands.json` | The commands `scripts` exposes: interpreters by extension, the OS, `false`, an entry over a discovered command, collisions, a missing interpreter |
+| `harness.json` | A harness's hints and their defaults, and the keys of its table that are kept and never applied |
 | `compose.json` | `requires`, cycles, composition order, contributions, environment across overlays (values chained from one overlay to the next, and `pre-env` hooks' output before every overlay's), and the defaults of `rules`, `context`, `skills` and `paths` |
 | `effective.json` | One overlay's environment, setup, setup phases, runtime, needs and non-default settings on a given OS, with the defaults of `paths`, `env_files`, `env_scripts` and `setup`, and env scripts off until the digest is allowed |
 | `templating.json` | `${NAME}` in context and in a bundled skill's body: the five `AOS_` names, an unknown name and other forms left as written, `$${`, options with a default, with a configured value and with the wrong type, a sensitive option kept out, and a value never read again |
@@ -43,7 +48,9 @@ Error classes:
 - templating: `invalid-option`, and `invalid-utf8` and `too-large` as reading;
 - substituting, in `dotenv` reading cases and when applying: `undefined-variable`,
   `secret-placeholder`, `invalid-pattern`;
-- digest: `symlink`, `special-file`, `non-utf8-name`, `invalid-name`, `case-collision`;
+- digest: `symlink`, `special-file`, `non-utf8-name`, `invalid-name`, `case-collision`, and from an archive
+  `duplicate-member` and `name-mismatch`;
+- dependency files: `invalid-requirements`, `partial-lock`;
 - applying: `unresolved-reference`, `invalid-reference`, `missing-file`, `invalid-env-file`,
   `env-path-conflict`, `reserved-variable`;
 - resolving: `cycle`, `invalid-source`;

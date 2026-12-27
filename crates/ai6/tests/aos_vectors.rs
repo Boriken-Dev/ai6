@@ -62,6 +62,11 @@ fn reading() {
 }
 
 #[test]
+fn requirements() {
+    run("requirements.json");
+}
+
+#[test]
 fn skills() {
     run("skills.json");
 }

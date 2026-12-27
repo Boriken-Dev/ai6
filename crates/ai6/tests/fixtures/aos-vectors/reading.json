@@ -2027,6 +2027,110 @@
       }
     },
     {
+      "id": "env-script-not-utf8",
+      "description": "The output is UTF-8.",
+      "format": "env-script",
+      "base64": "eyJBIjogIv8ifQo=",
+      "expect": {
+        "error": "invalid-utf8"
+      }
+    },
+    {
+      "id": "env-script-text-before",
+      "description": "A line of other output before the object fails all of it.",
+      "format": "env-script",
+      "text": "loading\n{\"A\": \"1\"}\n",
+      "expect": {
+        "error": "parse-error"
+      }
+    },
+    {
+      "id": "env-script-text-after",
+      "description": "So does one after it, and nothing the object set is kept.",
+      "format": "env-script",
+      "text": "{\"A\": \"1\"}\ndone\n",
+      "expect": {
+        "error": "parse-error"
+      }
+    },
+    {
+      "id": "env-script-nested",
+      "description": "A value is not an object or an array.",
+      "format": "env-script",
+      "text": "{\"A\": {\"B\": \"1\"}}\n",
+      "expect": {
+        "error": "env-script-output"
+      }
+    },
+    {
+      "id": "env-script-boolean",
+      "description": "Nor a boolean.",
+      "format": "env-script",
+      "text": "{\"A\": true}\n",
+      "expect": {
+        "error": "env-script-output"
+      }
+    },
+    {
+      "id": "env-script-nan",
+      "description": "NaN is not JSON.",
+      "format": "env-script",
+      "text": "{\"A\": NaN}\n",
+      "expect": {
+        "error": [
+          "non-finite-float",
+          "parse-error"
+        ]
+      }
+    },
+    {
+      "id": "env-script-zero-byte",
+      "description": "A value holds no zero byte.",
+      "format": "env-script",
+      "text": "{\"A\": \"x\\u0000y\"}\n",
+      "expect": {
+        "error": "env-script-output"
+      }
+    },
+    {
+      "id": "env-script-bad-name",
+      "description": "A key is a variable name.",
+      "format": "env-script",
+      "text": "{\"A-B\": \"1\"}\n",
+      "expect": {
+        "error": "env-script-output"
+      }
+    },
+    {
+      "id": "env-script-empty-name",
+      "description": "And not empty.",
+      "format": "env-script",
+      "text": "{\"\": \"1\"}\n",
+      "expect": {
+        "error": "env-script-output"
+      }
+    },
+    {
+      "id": "env-script-reserved-unset",
+      "description": "A reserved variable cannot be unset either, in any case.",
+      "format": "env-script",
+      "text": "{\"aos_overlay_root\": null}\n",
+      "expect": {
+        "error": "env-script-output"
+      }
+    },
+    {
+      "id": "env-script-not-substituted",
+      "description": "A value is taken as it is: nothing in it is a placeholder.",
+      "format": "env-script",
+      "text": "{\"A\": \"${HOME}\"}\n",
+      "expect": {
+        "data": {
+          "A": "${HOME}"
+        }
+      }
+    },
+    {
       "id": "catalog-json",
       "description": "'.json' names JSON; no format line is needed.",
       "format": "catalog",

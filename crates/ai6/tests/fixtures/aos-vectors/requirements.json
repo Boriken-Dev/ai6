@@ -1,0 +1,402 @@
+{
+  "description": "Python dependency files. Each case gives a file's 'text' and whether it is read as a lock ('locked'); the consumer accepts it ('valid') or refuses it before its package manager reads it.",
+  "spec": "spec/v0/runtime.md",
+  "cases": [
+    {
+      "id": "plain",
+      "description": "Requirements with and without a specifier, comments and blank lines.",
+      "text": "# tools\n\nrequests>=2.31,<3\nPyYAML\nrich ~= 13.7  # output\n",
+      "locked": false,
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "extras-and-marker",
+      "description": "Extras and an environment marker.",
+      "text": "uvicorn[standard, dev]>=0.30; python_version >= \"3.9\" and sys_platform != 'win32'\n",
+      "locked": false,
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "empty",
+      "description": "A file with only comments asks for nothing.",
+      "text": "# nothing yet\n",
+      "locked": false,
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "no-final-newline",
+      "description": "The last line needs no line feed; CRLF ends a line.",
+      "text": "requests==2.32.3\r\nrich==13.7.1",
+      "locked": false,
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "lock",
+      "description": "A lock: every requirement pinned with '==' and hashed, over continued lines, as pip-compile writes it.",
+      "text": "requests==2.32.3 \\\n    --hash=sha256:abababababababababababababababababababababababababababababababab \\\n    --hash=sha256:0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C0C\n    # via -r requirements.in\nurllib3==2.2.2 ; python_version < \"4\" --hash=sha256:abababababababababababababababababababababababababababababababab\n",
+      "locked": true,
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "lock-range",
+      "description": "A lock's requirement is pinned with '=='.",
+      "text": "requests>=2.31 --hash=sha256:abababababababababababababababababababababababababababababababab\n",
+      "locked": true,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "lock-no-specifier",
+      "description": "A lock's requirement has a specifier.",
+      "text": "requests --hash=sha256:abababababababababababababababababababababababababababababababab\n",
+      "locked": true,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "lock-no-hash",
+      "description": "A lock's requirement carries a hash.",
+      "text": "requests==2.32.3 --hash=sha256:abababababababababababababababababababababababababababababababab\nurllib3==2.2.2\n",
+      "locked": true,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "lock-md5",
+      "description": "Only SHA-256 counts.",
+      "text": "requests==2.32.3 --hash=md5:abababababababababababababababab\n",
+      "locked": true,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "lock-short-hash",
+      "description": "A hash is 64 hexadecimal digits.",
+      "text": "requests==2.32.3 --hash=sha256:abcd\n",
+      "locked": true,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-requirement",
+      "description": "'-r' reads another file.",
+      "text": "-r more.txt\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-requirement-long",
+      "description": "So does its long form.",
+      "text": "--requirement=more.txt\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-constraint",
+      "description": "'-c' reads another file.",
+      "text": "-c limits.txt\nrequests==2.32.3\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-index",
+      "description": "An option that changes the index.",
+      "text": "--index-url https://packages.example/simple\nrequests==2.32.3\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-extra-index",
+      "description": "An option that adds an index.",
+      "text": "requests==2.32.3\n--extra-index-url=https://packages.example/simple\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-find-links",
+      "description": "An option that adds a place to look in.",
+      "text": "--find-links ./wheels\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-trusted-host",
+      "description": "An option that drops a certificate check.",
+      "text": "--trusted-host packages.example\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-editable",
+      "description": "An editable install.",
+      "text": "-e .\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-editable-url",
+      "description": "An editable install from Git.",
+      "text": "-e git+https://git.example/x.git#egg=x\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-pre",
+      "description": "Any option of its own line.",
+      "text": "--pre\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-on-line",
+      "description": "An option on a requirement's line other than a hash.",
+      "text": "requests==2.32.3 --config-settings=x=y\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-after-hash",
+      "description": "Also after a hash.",
+      "text": "requests==2.32.3 --hash=sha256:abababababababababababababababababababababababababababababababab --global-option=x\n",
+      "locked": true,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-short-on-line",
+      "description": "Also with one dash.",
+      "text": "requests==2.32.3 -r more.txt\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-after-tab",
+      "description": "Also after a tab.",
+      "text": "requests==2.32.3\t--index-url=https://packages.example/simple\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "option-continued",
+      "description": "An option whose line is continued.",
+      "text": "--index-url \\\nhttps://packages.example/simple\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "url",
+      "description": "A URL.",
+      "text": "https://packages.example/requests-2.32.3-py3-none-any.whl\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "url-vcs",
+      "description": "A Git URL.",
+      "text": "git+https://git.example/requests.git@main\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "url-direct",
+      "description": "A direct reference.",
+      "text": "requests @ https://packages.example/requests.whl\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "url-direct-no-space",
+      "description": "A direct reference without spaces, to a file.",
+      "text": "requests@file:requests.whl\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "path",
+      "description": "A local directory.",
+      "text": "./tools/evil\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "path-parent",
+      "description": "A local directory outside the overlay.",
+      "text": "../evil\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "path-wheel",
+      "description": "A local file.",
+      "text": "wheels/requests-2.32.3-py3-none-any.whl\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "path-windows",
+      "description": "A Windows path.",
+      "text": "C:\\wheels\\requests.whl\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "path-archive-name",
+      "description": "A file's bare name: pip installs an archive of that name found in its working directory.",
+      "text": "tool.whl\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "path-archive-name-extras",
+      "description": "With extras too, in any case.",
+      "text": "tool-1.0.tar.GZ[dev]\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "name-with-dots",
+      "description": "A dotted package name is no file.",
+      "text": "zope.interface>=6\nruamel.yaml.zip2\n",
+      "locked": false,
+      "expect": {
+        "valid": true
+      }
+    },
+    {
+      "id": "variable",
+      "description": "pip would expand an environment variable.",
+      "text": "requests==${REQUESTS_VERSION}\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "two-on-a-line",
+      "description": "Two requirements on one line.",
+      "text": "requests==2.32.3 rich==13.7.1\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "specifier-alone",
+      "description": "A specifier with no name.",
+      "text": "==2.32.3\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "comment-not-continued",
+      "description": "A comment line ends at its own line end, even after a backslash, so the next line is an option.",
+      "text": "requests==2.32.3\n# pinned \\\n-r more.txt\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "comment-carriage-return",
+      "description": "pip ends a line at a carriage return too, so the comment ends before the option.",
+      "text": "requests==2.32.3 # pinned\r-r more.txt\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "comment-form-feed",
+      "description": "And at a form feed.",
+      "text": "requests==2.32.3 # pinned\f-r more.txt\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "comment-line-separator",
+      "description": "And at U+2028.",
+      "text": "requests==2.32.3 # pinned\u2028-r more.txt\n",
+      "locked": false,
+      "expect": {
+        "error": "invalid-requirements"
+      }
+    },
+    {
+      "id": "continued-comment-after-requirement",
+      "description": "A comment after a requirement does not end a continued line: all of it is comment.",
+      "text": "requests==2.32.3 # pinned \\\n-r more.txt\nrich==13.7.1\n",
+      "locked": false,
+      "expect": {
+        "valid": true
+      }
+    }
+  ]
+}

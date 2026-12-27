@@ -3459,6 +3459,145 @@
       }
     },
     {
+      "id": "mcp-skill",
+      "description": "A skill the server stands for, whose SKILL.md the overlay holds.",
+      "document": {
+        "mcp": {
+          "servers": [
+            {
+              "name": "a",
+              "transport": "stdio",
+              "command": "x"
+            }
+          ],
+          "skills": [
+            {
+              "name": "s",
+              "server": "a"
+            }
+          ]
+        }
+      },
+      "files": [
+        "skills/s/SKILL.md"
+      ],
+      "expect": {
+        "valid": true,
+        "flags": []
+      }
+    },
+    {
+      "id": "mcp-duplicate-skill",
+      "description": "Skill names are unique, even over two servers.",
+      "document": {
+        "mcp": {
+          "servers": [
+            {
+              "name": "a",
+              "transport": "stdio",
+              "command": "x"
+            },
+            {
+              "name": "b",
+              "transport": "stdio",
+              "command": "x"
+            }
+          ],
+          "skills": [
+            {
+              "name": "s",
+              "server": "a"
+            },
+            {
+              "name": "s",
+              "server": "b"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/mcp/skills/1/name"
+      }
+    },
+    {
+      "id": "mcp-skill-no-server",
+      "description": "A skill entry names its server.",
+      "document": {
+        "mcp": {
+          "servers": [
+            {
+              "name": "a",
+              "transport": "stdio",
+              "command": "x"
+            }
+          ],
+          "skills": [
+            {
+              "name": "s"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/mcp/skills/0"
+      }
+    },
+    {
+      "id": "mcp-skill-extra-key",
+      "description": "And holds nothing else.",
+      "document": {
+        "mcp": {
+          "servers": [
+            {
+              "name": "a",
+              "transport": "stdio",
+              "command": "x"
+            }
+          ],
+          "skills": [
+            {
+              "name": "s",
+              "server": "a",
+              "tools": [
+                "x"
+              ]
+            }
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/mcp/skills/0"
+      }
+    },
+    {
+      "id": "mcp-skill-bad-name",
+      "description": "A skill name is a tool-name segment.",
+      "document": {
+        "mcp": {
+          "servers": [
+            {
+              "name": "a",
+              "transport": "stdio",
+              "command": "x"
+            }
+          ],
+          "skills": [
+            {
+              "name": "s/x",
+              "server": "a"
+            }
+          ]
+        }
+      },
+      "expect": {
+        "valid": false,
+        "at": "/mcp/skills/0/name"
+      }
+    },
+    {
       "id": "runtime-commands-bad",
       "description": "A command name has no path.",
       "document": {

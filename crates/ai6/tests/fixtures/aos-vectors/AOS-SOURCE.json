@@ -1,11 +1,11 @@
 {
   "about": "The Agent Overlay Specification's conformance vectors, copied byte for byte with git cat-file. Copy them again from a later revision, and change the commit and every digest, to move coqui-aos to it.",
   "repository": "https://github.com/Boriken-Dev/agent-overlay-spec",
-  "commit": "78f84b64e96284b4a14ea2f57139aff5a21f5c0c",
+  "commit": "e640d98146cb48d080a02c94f24fc6b96eb6e17f",
   "path": "tests/vectors",
   "edition": "0.1.0-draft",
   "files": {
-    "README.md": "sha256:db97c88b15559fd003825f17ac143c221db56e4e4d76f3b65d71c9355e952e0c",
+    "README.md": "sha256:1564e54f2f28b4a541bda1402e97f02c5fd5d5741473cb83a66341a61a35c95f",
     "catalog.json": "sha256:9143c4bf25269cf857bf97ef3ef03f620af8a625d171cef31130b5c49d0cafac",
     "compose.json": "sha256:944a97e8c5e649c6e31143479f5b06e9b0de75f34b01b625ffec3165701b261b",
     "digest.json": "sha256:0f4cb90875bf0fe0696959226d46f2bc5093d6ee3a775fbcb759a17ae737ca59",
@@ -13,10 +13,11 @@
     "front_matter.json": "sha256:947f36bfda65fe44edad661bfa2789ddb6134ceb5c5e19d778f84806065ea4bf",
     "hooks.json": "sha256:c14fcaced8ac74be86129f4388e315c2455a63a5cb8059063fcfc46a7a4d5ae4",
     "names.json": "sha256:15eb458747132c15bcba7c75a648bdd654a21f7e1ce4658b02888d80554c52c5",
-    "reading.json": "sha256:c91c3dcffbc01ed2f14a8eb7d48d56c51eeb0ae17f61a12ef2d9815c06f8acc3",
+    "reading.json": "sha256:37113d1e7e92d2d207ba9398662f84fcd2d0324064a6f59b586b82ae12edd471",
+    "requirements.json": "sha256:7f5d03bee36458c529df89cfc17bee721ae243a7c822e025b665863f1a772b7b",
     "skills.json": "sha256:1bb572e5f05f5a131d6e6004a35fad98a08cdd9b0ec9269d9dab6248d5edb3c9",
     "source.json": "sha256:fb531d1cc208fbc75281af95bd800ef7261976c8f625dc041afc3306676d829d",
     "templating.json": "sha256:49c874112ec47bbcebb3a9d1451109992912bd7b64c92c9e8fc3a83aff254c76",
-    "validation.json": "sha256:3c6e564c07cdd562e71fb8dce15a232ec6987963cc091e638ffbfe85e80230a6"
+    "validation.json": "sha256:ef443c3e6704370f028d5652873183e9311d474a2b61b0beead90356c9f02eaf"
   }
 }
