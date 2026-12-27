@@ -72,12 +72,9 @@ fn an_answer_without_models_or_a_refusal_is_unknown_never_empty() {
 }
 
 #[test]
-fn what_the_command_line_takes_is_known_and_what_claude_code_has_no_such_thing_as_is_declared()
-{
+fn what_the_command_line_takes_is_known_and_what_claude_code_has_no_such_thing_as_is_declared() {
     let options = start_options_of(Answer::unknown("it did not answer"));
-    assert!(
-        matches!(&options.models, Answer::Unknown { reason } if reason == "it did not answer")
-    );
+    assert!(matches!(&options.models, Answer::Unknown { reason } if reason == "it did not answer"));
     let efforts: Vec<_> = options
         .efforts
         .value()

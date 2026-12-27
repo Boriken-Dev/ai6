@@ -582,9 +582,7 @@ fn a_desk_run_is_given_a_command_tool_only_by_a_rule_reported_as_a_weakening() {
     };
     assert_eq!(
         weakenings(settings),
-        [
-            "allowed_tools = Bash(git status) (default: []): adds it to what its desk Runs may call"
-        ]
+        ["allowed_tools = Bash(git status) (default: []): adds it to what its desk Runs may call"]
     );
     assert_eq!(
         weakenings("allowed_tools = [\"PowerShell\"]"),

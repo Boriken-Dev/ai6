@@ -88,7 +88,11 @@ pub(super) struct Shared {
 }
 
 impl Shared {
-    pub(super) fn new(restricted: Option<Allowed>, expected_run_id: Option<RunId>, link: Arc<Link>) -> Self {
+    pub(super) fn new(
+        restricted: Option<Allowed>,
+        expected_run_id: Option<RunId>,
+        link: Arc<Link>,
+    ) -> Self {
         Self {
             events: Mutex::new(VecDeque::new()),
             arrived: Condvar::new(),

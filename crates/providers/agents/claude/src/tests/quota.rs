@@ -435,8 +435,7 @@ fn a_result_reporting_an_error_does_not_complete_the_turn() {
     assert_eq!(event.kind, "failed");
     assert!(event.text.unwrap().contains("ede_diagnostic"));
 
-    let done =
-        json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok"});
+    let done = json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok"});
     assert_eq!(decoded(&done, b"{}".to_vec()).unwrap().kind, "completed");
 }
 

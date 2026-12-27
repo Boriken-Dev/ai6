@@ -106,8 +106,7 @@ fn a_host_that_is_no_host_name_never_becomes_a_rule_or_a_gate_entry() {
         }
     }
     // Nothing valid left: a limited policy then reaches nothing, and no tool is offered.
-    let (argv, settings) =
-        web_launch(&web_net("limited", &[injected]), &ClaudeSettings::default());
+    let (argv, settings) = web_launch(&web_net("limited", &[injected]), &ClaudeSettings::default());
     assert_eq!(field_flags(&argv).0, DEFAULT_OFFERED);
     assert!(settings.is_none());
 }
@@ -291,9 +290,8 @@ fn an_agents_web_rule_beyond_a_locked_ceiling_is_dropped_and_otherwise_kept() {
     let (argv, _) = web_launch(&locked, &settings);
     let (_, _, allowed) = field_flags(&argv);
     assert!(
-        allowed.ends_with(
-            "WebFetch(domain:docs.example.com),WebFetch(domain:docs.example.com),Skill"
-        ),
+        allowed
+            .ends_with("WebFetch(domain:docs.example.com),WebFetch(domain:docs.example.com),Skill"),
         "{allowed}"
     );
     assert!(

@@ -43,10 +43,7 @@ fn a_harness_that_exits_early_fails_the_run_with_its_status_and_last_output() {
                     .to_string_lossy()
                     .into_owned(),
                 clearance: "field".to_owned(),
-                environment: BTreeMap::from([(
-                    "CLAUDE_FIXTURE_EXIT".to_owned(),
-                    "3".to_owned(),
-                )]),
+                environment: BTreeMap::from([("CLAUDE_FIXTURE_EXIT".to_owned(), "3".to_owned())]),
                 model: None,
                 effort: None,
                 max_cost_micro_usd: None,

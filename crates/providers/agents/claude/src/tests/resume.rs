@@ -55,8 +55,7 @@ fn a_runs_transcript_is_found_under_its_configuration_directory() {
 fn process_run_restarts_and_resumes_with_the_same_provider_id() {
     let terminal = ProcessTerminal::new();
     let run_id = RunId::try_new("claude-process-session-42").unwrap();
-    let environment =
-        BTreeMap::from([("CLAUDE_FIXTURE_RUN_ID".to_owned(), run_id.to_string())]);
+    let environment = BTreeMap::from([("CLAUDE_FIXTURE_RUN_ID".to_owned(), run_id.to_string())]);
     let handler = ClaudeHandler::try_from(ClaudeConfig {
         executable: "claude-process-fixture".to_owned(),
         ..ClaudeConfig::default()
@@ -269,9 +268,8 @@ fn resume_uses_the_provider_id_and_stream_json_message() {
     let hold = Arc::new(AtomicBool::new(true));
     let terminal = HeldTerminal {
         spec: spec.clone(),
-        input:
-            b"{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"claude-session-42\"}\n"
-                .to_vec(),
+        input: b"{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"claude-session-42\"}\n"
+            .to_vec(),
         writes: writes.clone(),
         hold: hold.clone(),
     };

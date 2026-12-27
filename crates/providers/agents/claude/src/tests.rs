@@ -1,9 +1,7 @@
 //! Tests of the handler: what several topics share; the rest by topic in `tests/`.
 
 use super::*;
-use ai6::directorates::q::terminal::{
-    ExitInfo, READ_TIMED_OUT, STREAM_COLS, Spec, TerminalRun,
-};
+use ai6::directorates::q::terminal::{ExitInfo, READ_TIMED_OUT, STREAM_COLS, Spec, TerminalRun};
 use ai6::guatiao::{FromValue, ToValue};
 use std::collections::VecDeque;
 
@@ -65,10 +63,7 @@ impl AgentTerminal for ProcessTerminal {
         self.spawn(value)
     }
 
-    fn spawn(
-        &self,
-        value: &ai6::guatiao::Value,
-    ) -> Result<Object<dyn TerminalRun>, ProviderError> {
+    fn spawn(&self, value: &ai6::guatiao::Value) -> Result<Object<dyn TerminalRun>, ProviderError> {
         let spec = Spec::from_value(value).map_err(internal)?;
         self.specs.lock().unwrap().push(spec.clone());
         let file = spec
@@ -308,10 +303,7 @@ impl AgentTerminal for ResumeTerminal {
         self.spawn(value)
     }
 
-    fn spawn(
-        &self,
-        value: &ai6::guatiao::Value,
-    ) -> Result<Object<dyn TerminalRun>, ProviderError> {
+    fn spawn(&self, value: &ai6::guatiao::Value) -> Result<Object<dyn TerminalRun>, ProviderError> {
         *self.spec.lock().unwrap() = Some(Spec::from_value(value).map_err(internal)?);
         let mut run = ResumeTerminalRun::new(self.input.clone(), self.writes.clone(), false);
         run.after_clear = self.after_clear;
@@ -335,10 +327,7 @@ impl AgentTerminal for HeldTerminal {
         self.spawn(value)
     }
 
-    fn spawn(
-        &self,
-        value: &ai6::guatiao::Value,
-    ) -> Result<Object<dyn TerminalRun>, ProviderError> {
+    fn spawn(&self, value: &ai6::guatiao::Value) -> Result<Object<dyn TerminalRun>, ProviderError> {
         *self.spec.lock().unwrap() = Some(Spec::from_value(value).map_err(internal)?);
         let mut run = ResumeTerminalRun::new(self.input.clone(), self.writes.clone(), false);
         run.hold = self.hold.clone();

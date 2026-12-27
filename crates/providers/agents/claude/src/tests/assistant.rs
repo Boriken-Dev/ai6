@@ -613,9 +613,7 @@ fn scripts_and_the_network_policy_give_exactly_their_tools_rules_and_sandbox() {
             &[][..],
             true,
             "Read,Write,Edit,Glob,Grep,Bash",
-            format!(
-                "PowerShell,NotebookEdit,WebFetch,WebSearch,Task,Agent,TodoWrite,Skill,{dots}"
-            ),
+            format!("PowerShell,NotebookEdit,WebFetch,WebSearch,Task,Agent,TodoWrite,Skill,{dots}"),
             format!("{files},Bash(python3 *)"),
             true,
         ),
