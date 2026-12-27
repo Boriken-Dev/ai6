@@ -18,6 +18,23 @@
   }
 }
 
+/* The mode chosen in the app, over the system's (caney_mode.js). Colours of the app's own take the same two selectors. */
+:root[data-caney-mode="light"] {
+  --caney-splash-bg: #f6f8f8;
+  --caney-splash-fg: #3a4650;
+  --caney-splash-mark: #2f5d8a;
+  --caney-splash-track: #d5dde1;
+  --caney-splash-bar: #2f5d8a;
+}
+
+:root[data-caney-mode="dark"] {
+  --caney-splash-bg: #101820;
+  --caney-splash-fg: #b8c4cc;
+  --caney-splash-mark: #8fb4d9;
+  --caney-splash-track: #2b3a46;
+  --caney-splash-bar: #8fb4d9;
+}
+
 html,
 body {
   margin: 0;
