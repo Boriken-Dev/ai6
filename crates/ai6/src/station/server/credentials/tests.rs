@@ -8,7 +8,7 @@ use guatiao::{Alloc, FromValue, Schema, Secret, Status, ToValue, Value};
 
 use super::CredentialDesk;
 use crate::directorates::q::secret_kind::{
-    SecretAsk, SecretLeaseAsk, SecretLeased, SecretProvider, SecretRead,
+    SecretAsk, SecretLeaseAsk, SecretLeased, SecretProvider, SecretProviderOffers, SecretRead,
 };
 use crate::directorates::q::{LoadoutCatalog, SecretError, SecretLeaseRequest};
 use crate::station::plugins::Plugins;
@@ -97,6 +97,8 @@ impl SecretProvider for TestVault {
     }
 }
 
+impl SecretProviderOffers for TestVault {}
+
 /// A provider that keeps `env` for a field of its own.
 #[derive(guatiao::Provider, Debug, Clone, Default)]
 #[provider(SecretProvider, id = "test-greedy", name = "Greedy", crate = ::guatiao)]
@@ -119,6 +121,8 @@ impl SecretProvider for Greedy {
         GreedyFields::schema().map_err(|_| refused("schema"))
     }
 }
+
+impl SecretProviderOffers for Greedy {}
 
 mod library {
     use super::{Greedy, TestVault};

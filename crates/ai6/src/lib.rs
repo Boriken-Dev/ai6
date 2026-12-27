@@ -238,7 +238,7 @@ pub use directorates::q::{
     Loadout, LoadoutCatalog, LoadoutCatalogBuilder, McpServer, QError, QErrorKind, RunEnv,
     SandboxError, SandboxProfile, SandboxRequest, SecretBroker, SecretDefinition, SecretError,
     SecretFields, SecretInstance, SecretKeeper, SecretLease, SecretLeaseRequest, SecretProvider,
-    SecretSource, SecretValue,
+    SecretProviderOffers, SecretProviderWrapper, SecretSource, SecretValue,
 };
 pub use directorates::registry::accounts::{
     AccountBook, AccountCandidate, AccountClaim, AccountClaimRequest, AccountProfile, AccountRef,
@@ -358,10 +358,10 @@ pub use directorates::registry::tracker::{
 };
 pub use directorates::registry::vetting::{Clearance, HeldBrief};
 pub use directorates::section_00::agent::{
-    AgentHandler, AgentResume, AgentStart, Answer, AssistantMode, ChoiceInfo, ConfigInfo,
-    McpServerRef, ModelInfo, OverlaySkill, READ_CLEARANCE, RunHook, RunNetwork, RunOverlays,
-    RunRecordFile, RunRecordQuery, SessionInfo, SessionList, StartLedger, StartOptions,
-    TOOL_FAILED_EVENT, clearance_reads_only, clearance_runs_commands,
+    AgentHandler, AgentHandlerOffers, AgentHandlerWrapper, AgentResume, AgentStart, Answer,
+    AssistantMode, ChoiceInfo, ConfigInfo, McpServerRef, ModelInfo, OverlaySkill, READ_CLEARANCE,
+    RunHook, RunNetwork, RunOverlays, RunRecordFile, RunRecordQuery, SessionInfo, SessionList,
+    StartLedger, StartOptions, TOOL_FAILED_EVENT, clearance_reads_only, clearance_runs_commands,
 };
 pub use directorates::section_00::agent::{TokenCapRefusal, is_token_cap_refusal};
 pub use directorates::section_00::assistant::{

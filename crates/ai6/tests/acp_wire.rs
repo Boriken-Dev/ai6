@@ -10,7 +10,9 @@ use ai6::directorates::section_00::acp::{
     AcpFacade, AcpOptions, AcpRun, LAUNCH_META_KEY, LaunchMeta, PermissionDecider,
     PermissionDecision, PermissionRequest, ResumeMeta, duplex,
 };
-use ai6::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
+use ai6::directorates::section_00::agent::{
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart,
+};
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{Status, Value as GuatiaoValue};
 use coqui_acp_api::{Bucket, LimitHit, Refill, Spend, Status as BucketStatus, UsageReport};
@@ -90,6 +92,8 @@ impl AgentHandler for FakeHandler {
         .into_object())
     }
 }
+
+impl AgentHandlerOffers for FakeHandler {}
 
 impl AgentSession for FakeRun {
     fn session_id(&self) -> Result<Option<String>, ProviderError> {

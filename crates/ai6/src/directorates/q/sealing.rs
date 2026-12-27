@@ -60,7 +60,9 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
 pub use super::secret_kind::REGISTRY_PROVIDER;
-use super::secret_kind::{SecretAsk, SecretProvider, SecretRead, SecretStore, SecretStored};
+use super::secret_kind::{
+    SecretAsk, SecretProvider, SecretProviderOffers, SecretRead, SecretStore, SecretStored,
+};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::{SealedCopy, SealedExpect, SealedWriteError};
 
@@ -1044,6 +1046,8 @@ impl SecretProvider for RegistrySecrets {
         .map_err(|error| bad_value(&error.to_string()))
     }
 }
+
+impl SecretProviderOffers for RegistrySecrets {}
 
 #[cfg(test)]
 mod tests {

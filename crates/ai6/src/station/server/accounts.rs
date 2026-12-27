@@ -223,7 +223,9 @@ pub(super) mod testing {
 
     use crate::directorates::m::identity::RunId;
     use crate::directorates::q::terminal::AgentTerminal;
-    use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
+    use crate::directorates::section_00::agent::{
+        AgentHandler, AgentHandlerOffers, AgentResume, AgentStart,
+    };
     use crate::guatiao::library::{Object, ProviderError};
     use crate::guatiao::{Provider, Status};
     use coqui_acp_api::{Bucket, LimitHit, Refill, Spend, UsageReport};
@@ -426,6 +428,8 @@ pub(super) mod testing {
             Ok(MockRun::with_event(request.run_id, event).into_object())
         }
     }
+
+    impl AgentHandlerOffers for MockPooledHandler {}
 }
 
 #[cfg(test)]

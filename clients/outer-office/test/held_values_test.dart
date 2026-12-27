@@ -1,4 +1,3 @@
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:outer_office/forms/form_host.dart';
 import 'package:outer_office/roster/provider_parts.dart';
@@ -161,12 +160,7 @@ void main() {
       },
     };
     final roster = await openRecord(tester, 'operations', record);
-    final more = find.byKey(const Key('form-more-sources-false'));
-    if (more.evaluate().isNotEmpty) {
-      await tester.ensureVisible(more);
-      await tester.tap(more);
-      await tester.pumpAndSettle();
-    }
+    await openMore(tester, 'sources');
     await typeInto(tester, 'repo|sources[github].repo', 'x/y');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();

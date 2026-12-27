@@ -2,7 +2,8 @@ use super::{SecretBroker, SecretError, SecretLeaseRequest, SecretValue};
 use crate::directorates::q::LoadoutCatalog;
 use crate::directorates::q::secret_kind::builtin::{EnvSecrets, FileSecrets, InlineSecrets};
 use crate::directorates::q::secret_kind::{
-    SecretKeeper, SecretLeaseAsk, SecretLeased, SecretProvider, SecretRead,
+    SecretKeeper, SecretLeaseAsk, SecretLeased, SecretProvider, SecretProviderOffers,
+    SecretProviderWrapper, SecretRead,
 };
 use guatiao::library::ProviderError;
 use guatiao::{Alloc, FromValue, Map, Secret, Status, ToValue, Value};
@@ -63,6 +64,8 @@ impl SecretProvider for Vault {
     }
 }
 
+impl SecretProviderOffers for Vault {}
+
 /// A provider that reads `value-of-<key>` and does not lease.
 struct Reader;
 
@@ -77,6 +80,8 @@ impl SecretProvider for Reader {
         .unwrap())
     }
 }
+
+impl SecretProviderOffers for Reader {}
 
 fn keeper(provider: impl SecretProvider + 'static) -> Arc<SecretKeeper> {
     Arc::new(SecretKeeper::new(Box::new(provider)).unwrap())
@@ -195,9 +200,10 @@ fn a_failed_lease_revokes_what_was_leased_and_withholds_the_provider_s_words() {
     vault.0.lock().unwrap().revoked.clear();
     // The second lease of a two-name request fails after the first succeeded.
     struct FailSecond(Vault);
-    impl SecretProvider for FailSecond {
-        fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
-            self.0.read(ask)
+    impl SecretProviderWrapper for FailSecond {
+        const KNOWS: u32 = u32::MAX;
+        fn inner(&self) -> &dyn SecretProvider {
+            &self.0
         }
         fn lease(&self, ask: &Value) -> Result<Value, ProviderError> {
             let leased = self.0.0.lock().unwrap().leased.len();
@@ -208,9 +214,6 @@ fn a_failed_lease_revokes_what_was_leased_and_withholds_the_provider_s_words() {
                 ));
             }
             self.0.lease(ask)
-        }
-        fn revoke(&self, lease: &str) -> Result<(), ProviderError> {
-            self.0.revoke(lease)
         }
     }
     let failing = keeper(FailSecond(vault.clone()));
@@ -420,6 +423,8 @@ fn a_provider_declaring_a_reserved_field_is_refused() {
             Ok(schema.into())
         }
     }
+
+    impl crate::directorates::q::secret_kind::SecretProviderOffers for Greedy {}
     for reserved in ["env", "provider", "key", "green_ink"] {
         let refused = SecretKeeper::new(Box::new(Greedy(reserved))).unwrap_err();
         assert!(refused.contains(&format!("`{reserved}`")), "{refused}");
@@ -456,6 +461,8 @@ fn store_reports_a_conflict_and_a_provider_that_does_not_store() {
             .unwrap())
         }
     }
+
+    impl crate::directorates::q::secret_kind::SecretProviderOffers for Shelf {}
     let shelf = SecretKeeper::new(Box::new(Shelf(Mutex::new(None)))).unwrap();
     let fields = crate::directorates::q::secret_kind::SecretFields::default();
     let first = shelf.store("k", &fields, PLANTED, None).unwrap();
@@ -648,7 +655,11 @@ mod migration_rig {
         reads: Arc<AtomicUsize>,
     }
 
-    impl SecretProvider for CheckedRegistry {
+    impl SecretProviderWrapper for CheckedRegistry {
+        const KNOWS: u32 = 0;
+        fn inner(&self) -> &dyn SecretProvider {
+            &self.inner
+        }
         fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
             self.reads.fetch_add(1, Ordering::SeqCst);
             match self.mode {
@@ -664,10 +675,6 @@ mod migration_rig {
                 .to_value_in(Alloc::wiping())
                 .unwrap()),
             }
-        }
-
-        fn fields(&self) -> Result<Value, ProviderError> {
-            self.inner.fields()
         }
     }
 

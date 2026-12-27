@@ -22,7 +22,8 @@ use ai6::directorates::section_00::acp::{
     GateDecider, GateElicitor, THEATER_SERVED_ENV, TerminalIo, UNBOUNDED_LINE_BYTES, UNBOUNDED_MS,
 };
 use ai6::directorates::section_00::agent::{
-    AgentHandler, AgentResume, AgentStart, AssistantMode, clearance_runs_commands,
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart, AssistantMode,
+    clearance_runs_commands,
 };
 use ai6::directorates::section_00::gate::{CABLE_TOKEN_ENV, CABLE_URL_ENV};
 use ai6::directorates::section_00::ledger_seed::{SeedRequest, Seeding, new_session_id, seed};
@@ -1021,6 +1022,8 @@ impl AgentHandler for AcpHandler {
         )
     }
 }
+
+impl AgentHandlerOffers for AcpHandler {}
 
 /// What this handler applies of a loadout: the servers, nothing of their tools or a sandbox.
 fn loadout_support() -> LoadoutSupport {

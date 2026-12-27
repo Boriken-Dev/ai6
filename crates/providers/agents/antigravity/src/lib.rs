@@ -16,8 +16,8 @@ use ai6::AgentSession;
 use ai6::HarnessStdio;
 use ai6::directorates::q::terminal::{AgentTerminal, STREAM_COLS, Spec, TerminalRun};
 use ai6::directorates::section_00::agent::{
-    AgentHandler, AgentResume, AgentStart, AssistantMode, RunOverlays, RunRecordFile,
-    RunRecordQuery, StartOptions, clearance_reads_only, clearance_runs_commands,
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart, AssistantMode, RunOverlays,
+    RunRecordFile, RunRecordQuery, StartOptions, clearance_reads_only, clearance_runs_commands,
 };
 use ai6::directorates::section_00::gate::{CABLE_TOKEN_ENV, CABLE_URL_ENV, GATE_PROGRAM_ENV};
 use ai6::directorates::section_00::ledger_seed::{ANTIGRAVITY, SeedRequest, Seeding, seed};
@@ -623,6 +623,8 @@ impl AgentHandler for AntigravityHandler {
         Ok(operation.into_object())
     }
 }
+
+impl AgentHandlerOffers for AntigravityHandler {}
 
 impl AntigravityHandler {
     /// Decides what this launch may do, refusing what the handler cannot hold it to.

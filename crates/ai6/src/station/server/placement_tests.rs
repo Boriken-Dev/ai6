@@ -15,7 +15,7 @@ use crate::directorates::registry::limits::RegistryLimits;
 use crate::directorates::registry::store::FileRegistry;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::section_00::agent::{
-    AgentHandler, AgentResume, AgentStart, Answer, StartOptions,
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart, Answer, StartOptions,
 };
 
 /// What a [`MockProgramHandler`] is built with: an Agent's or route's `handler_settings`.
@@ -123,6 +123,8 @@ impl AgentHandler for MockProgramHandler {
         })
     }
 }
+
+impl AgentHandlerOffers for MockProgramHandler {}
 
 /// A brief of Operation G with nothing named but the Stations it is pinned to.
 pub(super) fn pinned_brief(id: &str, stations: &[&str]) -> Brief {

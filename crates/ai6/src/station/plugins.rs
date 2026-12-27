@@ -3918,7 +3918,9 @@ pub(crate) mod testing {
 
     use super::Plugins;
     use crate::directorates::q::terminal::{AgentTerminal, HarnessStdio, Terminal, TerminalRun};
-    use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
+    use crate::directorates::section_00::agent::{
+        AgentHandler, AgentHandlerOffers, AgentResume, AgentStart,
+    };
     use coqui_acp_provider::AgentSession;
 
     /// What the mock providers answer when asked to start anything: the choice comes before.
@@ -3978,6 +3980,8 @@ pub(crate) mod testing {
         }
     }
 
+    impl AgentHandlerOffers for MockJsonHandler {}
+
     #[derive(Default, Provider)]
     #[provider(AgentHandler, id = "tty-agent", name = "Mock interactive handler", crate = crate::guatiao)]
     pub(crate) struct MockTtyHandler;
@@ -3999,6 +4003,8 @@ pub(crate) mod testing {
             Err(refused())
         }
     }
+
+    impl AgentHandlerOffers for MockTtyHandler {}
 
     /// A handler whose Run says `hello`, answers each message with `echo:MESSAGE` and
     /// completes when told `finish`.
@@ -4054,6 +4060,8 @@ pub(crate) mod testing {
             Ok(HarnessStdio::Json)
         }
     }
+
+    impl AgentHandlerOffers for MockStreamHandler {}
 
     impl AgentSession for StreamRun {
         fn session_id(&self) -> Result<Option<String>, ProviderError> {

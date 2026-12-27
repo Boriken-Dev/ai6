@@ -24,7 +24,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use ai6::directorates::q::secret_kind::{
-    SecretAsk, SecretProvider, SecretRead, SecretStore, SecretStored,
+    SecretAsk, SecretProvider, SecretProviderOffers, SecretRead, SecretStore, SecretStored,
 };
 use ai6::guatiao::library::ProviderError;
 use ai6::guatiao::{Alloc, FromValue, Schema, Secret, Status, ToValue, Value};
@@ -294,3 +294,5 @@ impl SecretProvider for SystemSecrets {
             .map_err(|error| failure(Status::GUATIAO_ERR_ALLOC, &error.to_string()))
     }
 }
+
+impl SecretProviderOffers for SystemSecrets {}

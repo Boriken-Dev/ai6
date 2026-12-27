@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 
 import 'record_editor_harness.dart';
 
@@ -132,12 +131,7 @@ final _cases = <String, _Case>{
     },
     edits: {
       'repo': (tester) async {
-        final more = find.byKey(const Key('form-more-sources-false'));
-        if (more.evaluate().isNotEmpty) {
-          await tester.ensureVisible(more);
-          await tester.tap(more);
-          await tester.pumpAndSettle();
-        }
+        await openMore(tester, 'sources');
         await typeInto(tester, 'repo|sources[github].repo', 'x/y');
       },
     },

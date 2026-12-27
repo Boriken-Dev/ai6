@@ -602,6 +602,8 @@ mod tests {
         }
     }
 
+    impl crate::directorates::section_00::agent::AgentHandlerOffers for Mute {}
+
     #[tokio::test]
     async fn an_unverified_server_is_on_the_timeline() {
         let root = tempfile::tempdir().unwrap();

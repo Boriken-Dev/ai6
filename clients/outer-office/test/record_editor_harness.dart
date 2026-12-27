@@ -20,6 +20,22 @@ http.Response jsonReply(Object? body, [int status = 200]) => http.Response(
   headers: {'content-type': 'application/json'},
 );
 
+/// Opens what the section [id] of a form keeps behind "More settings", when it is closed. A section
+/// that has nothing there is left as it is; with [required], it fails the test.
+Future<void> openMore(
+  WidgetTester tester,
+  String id, {
+  bool required = false,
+}) async {
+  final more = find.byKey(Key('form-more-$id'));
+  if (!required && more.evaluate().isEmpty) return;
+  if (tester.widget<ExpansionTile>(more).controller!.isExpanded) return;
+  await tester.ensureVisible(more);
+  await tester.pumpAndSettle();
+  await tester.tap(more);
+  await tester.pumpAndSettle();
+}
+
 /// What the Stations report: providers with settings, one that takes none, account kinds.
 const reportedProviders = <String, Object?>{
   'hosts': ['station-a'],

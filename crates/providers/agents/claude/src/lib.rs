@@ -22,8 +22,8 @@ use ai6::directorates::m::assistant::SKILLS_PLUGIN;
 use ai6::directorates::m::identity::RunId;
 use ai6::directorates::q::terminal::{AgentTerminal, exit_code_text};
 use ai6::directorates::section_00::agent::{
-    AgentHandler, AgentResume, AgentStart, Answer, AssistantMode, ChoiceInfo, ModelInfo,
-    RunOverlays, RunRecordFile, RunRecordQuery, StartOptions, clearance_reads_only,
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart, Answer, AssistantMode, ChoiceInfo,
+    ModelInfo, RunOverlays, RunRecordFile, RunRecordQuery, StartOptions, clearance_reads_only,
     clearance_runs_commands,
 };
 use ai6::directorates::section_00::assistant::{SCRIPT_ENVIRONMENT, credential_dir_var};
@@ -732,6 +732,8 @@ impl AgentHandler for ClaudeHandler {
         Ok(operation.into_object())
     }
 }
+
+impl AgentHandlerOffers for ClaudeHandler {}
 
 /// Divides a Run's start-up context, routing lines placed, at `routing_after`: the part that is
 /// the same for every Run of an Agent and role, then the Run's own part (the routing lines, a

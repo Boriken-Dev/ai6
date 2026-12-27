@@ -8,7 +8,9 @@ use std::time::Duration;
 
 use crate::directorates::m::identity::RunId;
 use crate::directorates::q::terminal::AgentTerminal;
-use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
+use crate::directorates::section_00::agent::{
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart,
+};
 use crate::guatiao::library::{Object, ProviderError};
 use crate::guatiao::{Provider, Status};
 use coqui_acp_provider::{AgentEvent, AgentMessage, AgentSession};
@@ -188,6 +190,8 @@ impl AgentHandler for MockAuthorHandler {
     }
 }
 
+impl AgentHandlerOffers for MockAuthorHandler {}
+
 /// The lines a reader that trusts markers takes as not quoted: outside the first `=` run opening
 /// a `BEGIN` until a line with exactly that run and `END`.
 pub(super) fn outside_fences(prompt: &str) -> String {
@@ -292,3 +296,5 @@ impl AgentHandler for MockReviewerHandler {
         Ok(ScriptRun::new(request.run_id, true, answer("pass", "")).into_object())
     }
 }
+
+impl AgentHandlerOffers for MockReviewerHandler {}

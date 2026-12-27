@@ -8,7 +8,9 @@ use crate::directorates::q::safehouse::{
 use crate::directorates::q::terminal::{ExitInfo, Terminal, TerminalRun};
 use crate::directorates::registry::cables::CablePolicy;
 use crate::directorates::registry::store::FileRegistry;
-use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
+use crate::directorates::section_00::agent::{
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart,
+};
 use crate::guatiao::library::{Object, ProviderError, Registry};
 use crate::guatiao::{FromValue, Provider, Status, ToValue, Value};
 use coqui_acp_api::{LimitHit, LimitKind, Spend, UsageReport};
@@ -74,6 +76,8 @@ impl AgentHandler for MockHandler {
         Ok(MockRun::new(request.run_id, "completed").into_object())
     }
 }
+
+impl AgentHandlerOffers for MockHandler {}
 
 pub(super) struct MockRun {
     pub(super) run_id: RunId,
@@ -215,6 +219,8 @@ impl AgentHandler for MockDeniedHandler {
             .collect())
     }
 }
+
+impl AgentHandlerOffers for MockDeniedHandler {}
 
 /// A gateway that accepts every publication and sends each `(path, body)` down the channel;
 /// it runs until the test process ends.
@@ -384,6 +390,8 @@ impl AgentHandler for MockLimitedHandler {
     }
 }
 
+impl AgentHandlerOffers for MockLimitedHandler {}
+
 /// A provider whose Run ends at a full context window: every Run when its Agent sets
 /// `MOCK_WINDOW=always`, else only the first of its Mission (`MOCK_WINDOW_KEY` names the test),
 /// and the next Run completes.
@@ -446,6 +454,8 @@ impl AgentHandler for MockWindowHandler {
     }
 }
 
+impl AgentHandlerOffers for MockWindowHandler {}
+
 /// A provider whose Run fills its context window once and declares compaction: asked to
 /// compact it reports a boundary, and any other message completes the turn.
 #[derive(Default, Provider)]
@@ -488,6 +498,8 @@ impl AgentHandler for MockWindowCompactHandler {
         })
     }
 }
+
+impl AgentHandlerOffers for MockWindowCompactHandler {}
 
 /// A [`MockRun`] that answers a compact command with a boundary.
 struct WindowCompactRun {
@@ -606,6 +618,8 @@ impl AgentHandler for MockSpendHandler {
         Ok(MockRun::new(request.run_id, "completed").into_object())
     }
 }
+
+impl AgentHandlerOffers for MockSpendHandler {}
 
 impl AgentSession for MockRun {
     fn session_id(&self) -> Result<Option<String>, ProviderError> {
@@ -1491,6 +1505,8 @@ impl AgentHandler for MockRecordingHandler {
     }
 }
 
+impl AgentHandlerOffers for MockRecordingHandler {}
+
 /// A Station whose Operation `G` is bound to the Theater `phone`, which only a fake
 /// transport reaches, plus one queued Mission with a unique ID.
 pub(super) fn remote_hands_state(
@@ -1651,6 +1667,8 @@ impl AgentHandler for MockDripHandler {
         Ok(DripRun::new(request.run_id, None).into_object())
     }
 }
+
+impl AgentHandlerOffers for MockDripHandler {}
 
 struct DripRun {
     run_id: RunId,
@@ -1842,6 +1860,8 @@ impl AgentHandler for MockLinesHandler {
         Ok(MockRun::new(request.run_id, "completed").into_object())
     }
 }
+
+impl AgentHandlerOffers for MockLinesHandler {}
 
 struct LineRun {
     terminal: Object<dyn TerminalRun>,

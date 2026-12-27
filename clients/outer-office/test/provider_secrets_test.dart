@@ -17,15 +17,6 @@ Future<void> _save(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
-/// Opens what stands behind the Sources' More settings, where there is one.
-Future<void> _more(WidgetTester tester) async {
-  final button = find.byKey(const Key('form-more-sources-false'));
-  if (button.evaluate().isEmpty) return;
-  await tester.ensureVisible(button);
-  await tester.tap(button);
-  await tester.pumpAndSettle();
-}
-
 /// Every text on the screen, a field's own included.
 String _screen(WidgetTester tester) => [
   for (final text in tester.widgetList<Text>(find.byType(Text)))
@@ -104,7 +95,7 @@ void main() {
           stored,
           providers: providers,
         );
-        await _more(tester);
+        await openMore(tester, 'sources');
         await typeInto(tester, secret, _typed);
         await _save(tester);
         expect(at(typed.records['$kind/k']!, secret), _typed);
@@ -115,7 +106,7 @@ void main() {
           stored,
           providers: providers,
         );
-        await _more(tester);
+        await openMore(tester, 'sources');
         final clear = find.byKey(Key('form-clear-$secret'));
         await tester.ensureVisible(clear);
         await tester.tap(clear);
@@ -128,7 +119,7 @@ void main() {
         tester,
       ) async {
         await openRecord(tester, kind, stored, providers: providers);
-        await _more(tester);
+        await openMore(tester, 'sources');
         await typeInto(tester, secret, _typed);
         final copied = <String>[];
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(

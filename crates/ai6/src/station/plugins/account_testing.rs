@@ -9,9 +9,10 @@ use ai6_api::account::{AccountHost, AccountHostContext, Ai6AccountProvider, Http
 use coqui_acp_api::standard::ANTHROPIC_API;
 use coqui_acp_api::{
     AccountKeeper, AccountKindInfo, AccountModelsQuery, AccountOffer, AccountProvider,
-    AccountProviderInfo, AccountRef, AccountUsage, AccountUsageQuery, AccountWatch, Bucket,
-    Coverage, EndpointSlot, LoginOutcome, LoginPrompter, LoginRequest, MODEL_API, ModelListing,
-    ProcessSpawner, Refill, RenewReport, RenewRequest, SignedInCheck, SignedInQuery, WatchRequest,
+    AccountProviderInfo, AccountProviderOffers, AccountRef, AccountUsage, AccountUsageQuery,
+    AccountWatch, Bucket, Coverage, EndpointSlot, LoginOutcome, LoginPrompter, LoginRequest,
+    MODEL_API, ModelListing, ProcessSpawner, Refill, RenewReport, RenewRequest, SignedInCheck,
+    SignedInQuery, WatchRequest,
 };
 use guatiao::library::{Object, ProviderError};
 use guatiao::{FromValue, Schema, Status, ToValue};
@@ -134,6 +135,8 @@ impl From<Config> for Gateway {
 fn nothing() -> ProviderError {
     ProviderError::new(Status::GUATIAO_ERR_UNSUPPORTED, "a stand-in")
 }
+
+impl AccountProviderOffers for Gateway {}
 
 impl AccountProvider for Gateway {
     fn describe(&self) -> Result<AccountProviderInfo, ProviderError> {

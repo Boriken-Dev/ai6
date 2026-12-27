@@ -11,6 +11,7 @@ import 'package:outer_office/roster/record_summary.dart';
 import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
+import 'record_editor_harness.dart' show openMore;
 import 'setting_findings.dart';
 import 'shell_navigation.dart';
 import 'routes_test.dart' show browserBackTo;
@@ -365,16 +366,8 @@ Finder _box(String path) => find.descendant(
 Finder _menu(String path) => _field(path);
 
 /// Opens the more settings of a section: an Agent's harness holds its routes and handler settings.
-Future<void> _showMore(
-  WidgetTester tester, [
-  String section = 'harness',
-]) async {
-  final more = find.byKey(Key('form-more-$section-false'));
-  await tester.ensureVisible(more);
-  await tester.pumpAndSettle();
-  await tester.tap(more);
-  await tester.pumpAndSettle();
-}
+Future<void> _showMore(WidgetTester tester, [String section = 'harness']) =>
+    openMore(tester, section, required: true);
 
 Future<void> _type(WidgetTester tester, String path, String text) async {
   await tester.ensureVisible(_field(path));
@@ -1600,11 +1593,7 @@ void main() {
         );
 
         // Typing a model by hand still works on the route's model field beside an Unknown list.
-        final harnessMore = find.byKey(const Key('form-more-harness-false'));
-        await tester.ensureVisible(harnessMore);
-        await tester.pumpAndSettle();
-        await tester.tap(harnessMore);
-        await tester.pumpAndSettle();
+        await _showMore(tester);
         await _type(tester, 'route[0].model', 'custom-model');
         await tester.tap(find.text('Save'));
         await tester.pumpAndSettle();
@@ -1961,10 +1950,7 @@ void main() {
       await tester.tap(find.text('Desk: reads and reports').last);
       await tester.pumpAndSettle();
       // The limits are behind the section's "more".
-      final more = find.byKey(const Key('form-more-limits-false'));
-      await tester.ensureVisible(more);
-      await tester.tap(more);
-      await tester.pumpAndSettle();
+      await _showMore(tester, 'limits');
       await _type(tester, 'max_concurrent', '9');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();

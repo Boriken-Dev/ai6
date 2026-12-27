@@ -28,7 +28,7 @@ use crate::directorates::registry::tracker::{
     TrackerLink, TrackerPost, TrackerUpdate,
 };
 use crate::directorates::section_00::agent::{
-    AgentHandler, AgentResume, AgentStart, READ_CLEARANCE,
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart, READ_CLEARANCE,
 };
 use crate::guatiao::library::{Object, ProviderError};
 use crate::guatiao::{Provider, Status};
@@ -108,6 +108,8 @@ impl AgentHandler for MockDeciderHandler {
         .into_object())
     }
 }
+
+impl AgentHandlerOffers for MockDeciderHandler {}
 
 /// A tracker that answers [`Tracker::landed`] as it was told and remembers what it was asked.
 struct Scripted {

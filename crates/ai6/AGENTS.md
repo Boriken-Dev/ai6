@@ -6011,8 +6011,9 @@ ABI; optional slots answer `GUATIAO_ERR_UNSUPPORTED` by default.
 ```rust
 pub const RESERVED_FIELDS: [&str; 7];  // provider, key, secret, env, green_ink, kinds, targets
 pub const BUILT_IN: [&str; 3];         // file, env, inline
-#[guatiao::kind(name = "ai6_secret")]
-pub trait SecretProvider: Send + Sync {
+#[guatiao::kind(name = "ai6_secret", wrapper)]
+// Beside it `impl SecretProviderOffers for Mine {}`; a provider passing calls on implements `SecretProviderWrapper` instead.
+pub trait SecretProvider: SecretProviderOffers + Send + Sync {
     #[sensitive] fn read(&self, ask: &Value) -> Result<Value, ProviderError>;   // SecretAsk -> SecretRead
     fn fields(&self) -> Result<Value, ProviderError>;   // JSON Schema of a secret's further fields; default none
     #[sensitive] fn lease(&self, ask: &Value) -> Result<Value, ProviderError>;  // SecretLeaseAsk -> SecretLeased
@@ -6396,7 +6397,9 @@ and records to 2 MiB; `SqlRegistry` asks an index for the Cables a list names (`
 `ai6_rec_cable_quotas`.
 
 `ai6::directorates::section_00::agent` defines `AgentStart`, `AgentResume` and the `AgentHandler`
-Guatiao kind `ai6_agent_handler`. The Run a handler returns is the shared agent run kind of
+Guatiao kind `ai6_agent_handler`. A handler answering every call itself also writes
+`impl AgentHandlerOffers for Mine {}`; one passing calls on to another implements
+`AgentHandlerWrapper` (`inner`, `KNOWS`) instead. The Run a handler returns is the shared agent run kind of
 [`coqui-acp-provider`](https://github.com/Boriken-Dev/coqui-acp) (object kind `agent_run`,
 pinned by revision with `coqui-acp`, on the same Guatiao revision): `AgentSession`, `AgentMessage`,
 `AgentEvent`, `LIMIT_EVENT` and `DENIED_EVENT` are re-exported at the crate root, with the usage model of

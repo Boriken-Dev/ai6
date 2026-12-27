@@ -1399,6 +1399,8 @@ mod tests {
         }
     }
 
+    impl crate::directorates::section_00::agent::AgentHandlerOffers for Counting {}
+
     #[test]
     fn a_handler_that_needs_a_turn_or_a_run_or_reports_nothing_is_not_asked_to_read() {
         use coqui_acp_api::Source;

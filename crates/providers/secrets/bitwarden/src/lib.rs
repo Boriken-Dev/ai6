@@ -20,7 +20,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use ai6::directorates::q::secret_kind::{SecretAsk, SecretProvider, SecretRead};
+use ai6::directorates::q::secret_kind::{
+    SecretAsk, SecretProvider, SecretProviderOffers, SecretRead,
+};
 use ai6::guatiao::library::ProviderError;
 use ai6::guatiao::{Alloc, FromValue, Schema, Secret, Status, ToValue, Value};
 use serde::Deserialize;
@@ -611,6 +613,8 @@ impl SecretProvider for Bitwarden {
             .map_err(|error| failure(Status::GUATIAO_ERR_INTERNAL, &error.to_string()))
     }
 }
+
+impl SecretProviderOffers for Bitwarden {}
 
 /// Whether what `bw` wrote to standard error says `needle`, in any case. The text itself is
 /// never kept past this.

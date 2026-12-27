@@ -752,7 +752,10 @@ pub struct RunRecordFile {
 pub const TOOL_FAILED_EVENT: &str = "tool-failed";
 
 /// Starts or resumes the configured Agent implementation.
-#[guatiao::kind(name = "ai6_agent_handler")]
+///
+/// A handler that answers every call itself also writes `impl AgentHandlerOffers for Mine {}`; one that passes calls
+/// on to another implements [`AgentHandlerWrapper`] instead.
+#[guatiao::kind(name = "ai6_agent_handler", wrapper)]
 pub trait AgentHandler: Send + Sync {
     /// Starts an Agent Run with context established before its task prompt.
     ///

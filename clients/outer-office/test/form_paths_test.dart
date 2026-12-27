@@ -7,15 +7,6 @@ import 'record_editor_harness.dart';
 /// Every path the app names is written as the form writes it: a member of a group `a.b`, an
 /// entry of a map `a[b]` (`a["b"]` when the name needs quoting). A path in another spelling is
 /// not the field the form means: a held secret would show as empty and be written over.
-/// Opens the section `id` of the form, behind More settings, when it is closed.
-Future<void> more(WidgetTester tester, String id) async {
-  final button = find.byKey(Key('form-more-$id-false'));
-  if (button.evaluate().isEmpty) return;
-  await tester.ensureVisible(button);
-  await tester.tap(button);
-  await tester.pumpAndSettle();
-}
-
 void main() {
   const names = ['github', 'a.b', 'my repo', 'say "hi"', '"quoted"', 'x[0]'];
 
@@ -188,7 +179,7 @@ void main() {
             ],
           },
         );
-        await more(tester, 'sources');
+        await openMore(tester, 'sources');
         await typeInto(
           tester,
           '${keyedPath('sources', name)}.token',

@@ -45,7 +45,10 @@ pub use pools::{
 };
 pub(crate) use pools::{GATEWAY_KIND, provider_for, provider_kind, provider_settings};
 pub use sandbox::{SandboxError, SandboxRequest};
-pub use secret_kind::{SecretFields, SecretKeeper, SecretProvider, SecretSource};
+pub use secret_kind::{
+    SecretFields, SecretKeeper, SecretProvider, SecretProviderOffers, SecretProviderWrapper,
+    SecretSource,
+};
 #[cfg(feature = "daemon")]
 pub use secrets::migrate::{CHECK_LEASE, StationMover};
 pub use secrets::{

@@ -258,7 +258,10 @@ pub struct SecretStored {
 }
 
 /// Reads secrets by key, and may lease, revoke and store them.
-#[guatiao::kind(name = "ai6_secret")]
+///
+/// A provider that answers every call itself also writes `impl SecretProviderOffers for Mine {}`; one that passes
+/// calls on to another implements [`SecretProviderWrapper`] instead.
+#[guatiao::kind(name = "ai6_secret", wrapper)]
 pub trait SecretProvider: Send + Sync {
     /// Reads `ask` (a [`SecretAsk`] as a value) and answers a [`SecretRead`]. An error's text
     /// never holds a value: AI6 withholds it from people anyway.
@@ -632,7 +635,8 @@ pub mod builtin {
     use guatiao::{Alloc, FromValue, Schema, Secret, Status, ToValue, Value};
 
     use super::{
-        SecretAsk, SecretFields, SecretProvider, SecretRead, read_env, read_file, read_inline,
+        SecretAsk, SecretFields, SecretProvider, SecretProviderOffers, SecretRead, read_env,
+        read_file, read_inline,
     };
 
     /// `file`'s settings.
@@ -761,6 +765,8 @@ pub mod builtin {
         }
     }
 
+    impl SecretProviderOffers for FileSecrets {}
+
     impl SecretProvider for EnvSecrets {
         fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
             self.read_in(ask, Alloc::wiping())
@@ -774,6 +780,8 @@ pub mod builtin {
             answer(read_env(&ask.key), alloc)
         }
     }
+
+    impl SecretProviderOffers for EnvSecrets {}
 
     impl SecretProvider for InlineSecrets {
         fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
@@ -792,6 +800,8 @@ pub mod builtin {
         }
     }
 
+    impl SecretProviderOffers for InlineSecrets {}
+
     guatiao::local_providers!(
         id = "ai6-secrets",
         version = env!("CARGO_PKG_VERSION"),
@@ -809,7 +819,7 @@ pub(crate) mod testing {
     use guatiao::library::ProviderError;
     use guatiao::{Alloc, FromValue, Schema, Secret, Status, ToValue, Value};
 
-    use super::{SecretLeaseAsk, SecretLeased, SecretProvider, SecretRead};
+    use super::{SecretLeaseAsk, SecretLeased, SecretProvider, SecretProviderOffers, SecretRead};
 
     /// The leases the fake provider revoked, with the holder each was for.
     pub(crate) static REVOKED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
@@ -889,6 +899,8 @@ pub(crate) mod testing {
             Ok(())
         }
     }
+
+    impl SecretProviderOffers for FakeSecrets {}
 
     guatiao::local_providers!(
         id = "ai6-fake-secrets",

@@ -14,7 +14,9 @@ use guatiao::library::ProviderError;
 use guatiao::{Alloc, FromValue, Secret, Status, ToValue, Value};
 
 use super::HostAudit;
-use crate::directorates::q::secret_kind::{SecretAsk, SecretKeeper, SecretProvider, SecretRead};
+use crate::directorates::q::secret_kind::{
+    SecretAsk, SecretKeeper, SecretProvider, SecretProviderOffers, SecretRead,
+};
 use crate::directorates::q::{LoadoutCatalog, SecretBroker, SecretLease, SecretLeaseRequest};
 use crate::directorates::registry::store::AuditRecord;
 
@@ -189,6 +191,8 @@ impl SecretProvider for Reader {
         .map_err(|error| ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &error.to_string()))
     }
 }
+
+impl SecretProviderOffers for Reader {}
 
 /// A lease of the secrets `names`, each of which reads [`value_of`] its own name, as a Station's broker would hold it
 /// for one call.

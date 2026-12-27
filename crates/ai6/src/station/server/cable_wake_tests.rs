@@ -26,7 +26,9 @@ use crate::directorates::q::terminal::AgentTerminal;
 use crate::directorates::registry::cables::{
     CableAction, CableGrant, CablePolicy, CableScope, CableState, CableTarget, CrossOperation,
 };
-use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
+use crate::directorates::section_00::agent::{
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart,
+};
 
 /// What the Station handed the stand-in at each start or resume: the Mission and its brief's
 /// context.
@@ -68,6 +70,8 @@ impl AgentHandler for MockWakeHandler {
         Ok(WakeRun::waiting(request.run_id, request.environment, terminal).into_object())
     }
 }
+
+impl AgentHandlerOffers for MockWakeHandler {}
 
 fn event(kind: &str, text: Option<String>) -> AgentEvent {
     AgentEvent {

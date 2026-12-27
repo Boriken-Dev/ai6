@@ -1592,7 +1592,9 @@ pub(super) mod testing {
 
     use crate::directorates::m::identity::RunId;
     use crate::directorates::q::terminal::AgentTerminal;
-    use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
+    use crate::directorates::section_00::agent::{
+        AgentHandler, AgentHandlerOffers, AgentResume, AgentStart,
+    };
     use crate::guatiao::library::{Object, ProviderError};
     use crate::guatiao::{Provider, Status};
     use coqui_acp_provider::{AgentEvent, AgentSession};
@@ -1658,6 +1660,8 @@ pub(super) mod testing {
             ))
         }
     }
+
+    impl AgentHandlerOffers for MockVerdictHandler {}
 }
 
 #[cfg(test)]

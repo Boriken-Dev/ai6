@@ -295,7 +295,7 @@ async fn the_submitted_plan_is_what_the_panel_reads() {
 
 #[test]
 fn a_handler_says_it_cannot_hold_reading_unless_it_says_it_can() {
-    use crate::directorates::section_00::agent::AgentHandler;
+    use crate::directorates::section_00::agent::{AgentHandler, AgentHandlerOffers};
     struct Silent;
     impl AgentHandler for Silent {
         fn start(
@@ -319,6 +319,8 @@ fn a_handler_says_it_cannot_hold_reading_unless_it_says_it_can() {
             unreachable!()
         }
     }
+
+    impl AgentHandlerOffers for Silent {}
     let refused = plan_stage_refusal(&Silent, false).unwrap();
     assert!(refused.contains("cannot hold"), "{refused}");
     let remote = plan_stage_refusal(&super::testing::MockAuthorHandler, true).unwrap();

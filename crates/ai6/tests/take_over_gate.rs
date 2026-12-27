@@ -9,7 +9,9 @@ use ai6::directorates::q::terminal::AgentTerminal;
 use ai6::directorates::section_00::acp::{
     AcpFacade, AcpOptions, AcpRun, LaunchMeta, ResumeMeta, ToolGate, duplex,
 };
-use ai6::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
+use ai6::directorates::section_00::agent::{
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart,
+};
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{Status, Value as GuatiaoValue};
 use coqui_acp_provider::{AgentEvent, AgentMessage, AgentSession};
@@ -136,6 +138,8 @@ impl AgentHandler for Harness {
         Ok(self.session(request.message, request.run_id.as_str()))
     }
 }
+
+impl AgentHandlerOffers for Harness {}
 
 impl AgentSession for Session {
     fn session_id(&self) -> Result<Option<String>, ProviderError> {

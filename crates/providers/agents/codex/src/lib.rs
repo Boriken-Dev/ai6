@@ -29,8 +29,8 @@ use std::time::{Duration, Instant};
 use ai6::directorates::m::identity::RunId;
 use ai6::directorates::q::terminal::{AgentTerminal, exit_code_text};
 use ai6::directorates::section_00::agent::{
-    AgentHandler, AgentResume, AgentStart, Answer, AssistantMode, ChoiceInfo, ModelInfo,
-    RunNetwork, RunRecordFile, RunRecordQuery, SessionInfo, SessionList, StartOptions,
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart, Answer, AssistantMode, ChoiceInfo,
+    ModelInfo, RunNetwork, RunRecordFile, RunRecordQuery, SessionInfo, SessionList, StartOptions,
     clearance_reads_only, clearance_runs_commands,
 };
 use ai6::directorates::section_00::gate::{GateClient, GateVerdict, gate};
@@ -612,6 +612,8 @@ impl AgentHandler for CodexHandler {
         Ok(run.into_object())
     }
 }
+
+impl AgentHandlerOffers for CodexHandler {}
 
 impl CodexHandler {
     /// Starts a thread whose command approvals `gate` answers.

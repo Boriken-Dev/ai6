@@ -31,7 +31,9 @@ use crate::directorates::q::terminal::AgentTerminal;
 use crate::directorates::registry::cables::{
     CableAction, CableGrant, CablePolicy, CableScope, CableTarget, CrossOperation,
 };
-use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
+use crate::directorates::section_00::agent::{
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart,
+};
 
 /// A harness that uses the Cable endpoint its environment names, as a model would: it lists
 /// the tools, then makes the calls `MOCK_CABLES` asks for (a JSON array of `{"tool", "args"}`,
@@ -85,6 +87,8 @@ impl AgentHandler for MockCablesHandler {
         .into_object())
     }
 }
+
+impl AgentHandlerOffers for MockCablesHandler {}
 
 fn event(kind: &str, text: Option<String>) -> AgentEvent {
     AgentEvent {

@@ -16,7 +16,9 @@ use guatiao::{Provider, Status};
 use super::tests::{mission_state, start_mission_by_id, test_state, wait_for_done, wait_for_state};
 use super::*;
 use crate::directorates::q::terminal::AgentTerminal;
-use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
+use crate::directorates::section_00::agent::{
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart,
+};
 
 /// What a key's runs were told, so a test reads only its own.
 #[derive(Debug, Default, Clone)]
@@ -102,6 +104,8 @@ impl AgentHandler for MockStreamHandler {
         Ok(run.into_object())
     }
 }
+
+impl AgentHandlerOffers for MockStreamHandler {}
 
 fn setting(environment: &BTreeMap<String, String>, name: &str, default: &str) -> String {
     environment

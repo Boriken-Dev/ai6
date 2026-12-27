@@ -47,7 +47,9 @@ use crate::directorates::registry::cables::{CableAction, CableGrant, CablePolicy
 use crate::directorates::registry::charges::{ChargeRecord, ChargeUpdate};
 use crate::directorates::registry::quarantine::Quarantine;
 use crate::directorates::registry::runs::{NewRun, RunResult, RunUpdate};
-use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
+use crate::directorates::section_00::agent::{
+    AgentHandler, AgentHandlerOffers, AgentResume, AgentStart,
+};
 
 /// What the stand-in was asked: `start`, `resume` or `message`, under which Run name, on which
 /// Run, with what text and, for a start, what context.
@@ -202,6 +204,8 @@ impl AgentHandler for MockChargeHandler {
         resume_as(Shape::Plain, request, terminal)
     }
 }
+
+impl AgentHandlerOffers for MockChargeHandler {}
 
 /// A stand-in as the tools of the handler it takes the shape of: what a start or a resume at a
 /// clearance offers it.
@@ -385,6 +389,8 @@ impl AgentHandler for MockCompactingChargeHandler {
     }
 }
 
+impl AgentHandlerOffers for MockCompactingChargeHandler {}
+
 /// A stand-in with the tools of Claude Code at each clearance ([`Shape::Claude`]).
 #[derive(Default, Provider)]
 #[provider(AgentHandler, id = "mock-charge-claude", name = "Mock Charge Claude", crate = crate::guatiao)]
@@ -408,6 +414,8 @@ impl AgentHandler for MockClaudeShapedHandler {
     }
 }
 
+impl AgentHandlerOffers for MockClaudeShapedHandler {}
+
 /// A stand-in with the tools of Codex at each clearance ([`Shape::Codex`]).
 #[derive(Default, Provider)]
 #[provider(AgentHandler, id = "mock-charge-codex", name = "Mock Charge Codex", crate = crate::guatiao)]
@@ -430,6 +438,8 @@ impl AgentHandler for MockCodexShapedHandler {
         resume_as(Shape::Codex, request, terminal)
     }
 }
+
+impl AgentHandlerOffers for MockCodexShapedHandler {}
 
 /// A stand-in for an `acp` agent: its asks reach the Station's decider, and it refuses to be
 /// started at a clearance that runs no commands.
@@ -462,6 +472,8 @@ impl AgentHandler for MockAskingHandler {
     }
 }
 
+impl AgentHandlerOffers for MockAskingHandler {}
+
 /// A stand-in that can be held to no command tool and not to reading.
 #[derive(Default, Provider)]
 #[provider(AgentHandler, id = "mock-charge-desk", name = "Mock Charge Desk", crate = crate::guatiao)]
@@ -491,6 +503,8 @@ impl AgentHandler for MockDeskHandler {
         )
     }
 }
+
+impl AgentHandlerOffers for MockDeskHandler {}
 
 struct ChargeRun {
     key: String,
