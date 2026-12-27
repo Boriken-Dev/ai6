@@ -373,12 +373,17 @@ class GreenInkPage extends StatefulWidget {
     required this.board,
     required this.route,
     required this.onRoute,
+    this.embedded = false,
     super.key,
   });
 
   final MissionBoard board;
   final OoRoute route;
   final ValueChanged<OoRoute> onRoute;
+
+  /// Within a page that scrolls as a whole: it takes the height it needs and scrolls nothing
+  /// itself.
+  final bool embedded;
 
   @override
   State<GreenInkPage> createState() => _GreenInkPageState();
@@ -455,9 +460,12 @@ class _GreenInkPageState extends State<GreenInkPage> {
       );
     }
     final requestId = widget.route['request_id'];
+    final embedded = widget.embedded;
+    Widget fill(Widget child) => embedded ? child : Expanded(child: child);
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: EdgeInsets.all(embedded ? 12 : 24),
       child: Column(
+        mainAxisSize: embedded ? MainAxisSize.min : MainAxisSize.max,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           picker,
@@ -481,8 +489,8 @@ class _GreenInkPageState extends State<GreenInkPage> {
           if (widget.board.demo)
             const Chip(label: Text('Demo data: decisions are off')),
           const SizedBox(height: 8),
-          Expanded(
-            child: FutureBuilder<_Read<GreenInkRequestSummary>>(
+          fill(
+            FutureBuilder<_Read<GreenInkRequestSummary>>(
               future: _requests,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
@@ -539,15 +547,18 @@ class _GreenInkPageState extends State<GreenInkPage> {
                         'and waits for your signature.',
                   );
                   return Column(
+                    mainAxisSize: embedded
+                        ? MainAxisSize.min
+                        : MainAxisSize.max,
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      narrow,
-                      ?failures,
-                      Expanded(child: empty),
-                    ],
+                    children: [narrow, ?failures, fill(empty)],
                   );
                 }
                 final list = ListView.separated(
+                  shrinkWrap: embedded,
+                  physics: embedded
+                      ? const NeverScrollableScrollPhysics()
+                      : null,
                   itemCount: requests.length,
                   separatorBuilder: (context, index) =>
                       const SizedBox(height: 8),
@@ -563,12 +574,9 @@ class _GreenInkPageState extends State<GreenInkPage> {
                   },
                 );
                 return Column(
+                  mainAxisSize: embedded ? MainAxisSize.min : MainAxisSize.max,
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    narrow,
-                    ?failures,
-                    Expanded(child: list),
-                  ],
+                  children: [narrow, ?failures, fill(list)],
                 );
               },
             ),

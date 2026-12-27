@@ -105,253 +105,281 @@ class MissionDetail extends StatelessWidget {
     final waitingOnGreenInk =
         mission.reason == 'green-ink' &&
         board.greenInkOperations.contains(operationId);
-    return FocusTraversalGroup(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          OoEntityHeader(
-            breadcrumb: [
-              OoCrumb('Missions', onTap: onClose),
-              OoCrumb(
-                OperationNames.of(operationId),
-                onTap: () => onRoute(OoLinkTo.operation(operationId)),
-              ),
-              OoCrumb(handle),
-            ],
-            icon: const OoIcon(OoIconName.missions),
-            title: handle,
-            id: handle == missionId ? null : missionId,
-            chips: [
-              Chip(
-                key: const ValueKey('hub-state'),
-                avatar: OoStateMark(mission.state, reason: mission.reason),
-                label: Text(stateLine(mission.state, mission.reason)),
-                visualDensity: VisualDensity.compact,
-              ),
-            ],
-            actions: [
-              RenameMissionButton(
-                board: board,
-                operationId: operationId,
-                missionId: missionId,
-              ),
-              DeleteMissionButton(
-                board: board,
-                operationId: operationId,
-                missionId: missionId,
-                state: mission.state,
-                runs: attempts.length,
-                onDeleted: onClose,
-              ),
-              MissionActionsMenu(
-                board: board,
-                operationId: operationId,
-                missionId: missionId,
-                runs: mission.runs,
-                state: mission.state,
-              ),
+    // What stands above the tabs. [embedded]: the whole page scrolls, so the request is drawn
+    // in full and not in a box of its own.
+    List<Widget> head({required bool embedded}) {
+      final request = GreenInkPage(
+        board: board,
+        route: const OoRoute(OoPage.greenInk)
+            .withField('operation_id', operationId)
+            .withField('mission_id', missionId),
+        onRoute: onRoute,
+        embedded: embedded,
+      );
+      return [
+        OoEntityHeader(
+          breadcrumb: [
+            OoCrumb('Missions', onTap: onClose),
+            OoCrumb(
+              OperationNames.of(operationId),
+              onTap: () => onRoute(OoLinkTo.operation(operationId)),
+            ),
+            OoCrumb(handle),
+          ],
+          icon: const OoIcon(OoIconName.missions),
+          title: handle,
+          id: handle == missionId ? null : missionId,
+          chips: [
+            Chip(
+              key: const ValueKey('hub-state'),
+              avatar: OoStateMark(mission.state, reason: mission.reason),
+              label: Text(stateLine(mission.state, mission.reason)),
+              visualDensity: VisualDensity.compact,
+            ),
+          ],
+          actions: [
+            RenameMissionButton(
+              board: board,
+              operationId: operationId,
+              missionId: missionId,
+            ),
+            DeleteMissionButton(
+              board: board,
+              operationId: operationId,
+              missionId: missionId,
+              state: mission.state,
+              runs: attempts.length,
+              onDeleted: onClose,
+            ),
+            MissionActionsMenu(
+              board: board,
+              operationId: operationId,
+              missionId: missionId,
+              runs: mission.runs,
+              state: mission.state,
+            ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (mission.registryHandle != null)
+                const Text('Loaded from the Registry.'),
+              if (brief != null) MissionNameLine(brief: brief),
+              OoTime(mission.updatedAt, prefix: 'Updated '),
+              if (mission.pending case final pending?)
+                MissionPendingNote(pending: pending)
+              else if (latest != null)
+                Text(
+                  [
+                    'State from',
+                    if (current != null) 'Run ${current.number}',
+                    latest.runId,
+                  ].join(' · '),
+                  style: text.bodySmall?.copyWith(color: tokens.muted),
+                ),
+              if (board.conversationTokens(operationId, missionId)
+                  case final size?)
+                Text(
+                  'Conversation: $size tokens',
+                  style: text.bodySmall?.copyWith(color: tokens.muted),
+                ),
+              if (control != null)
+                Text(control.describe(), style: text.labelMedium),
             ],
           ),
+        ),
+        if (waitingOnGreenInk)
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (mission.registryHandle != null)
-                  const Text('Loaded from the Registry.'),
-                if (brief != null) MissionNameLine(brief: brief),
-                OoTime(mission.updatedAt, prefix: 'Updated '),
-                if (mission.pending case final pending?)
-                  MissionPendingNote(pending: pending)
-                else if (latest != null)
-                  Text(
-                    [
-                      'State from',
-                      if (current != null) 'Run ${current.number}',
-                      latest.runId,
-                    ].join(' · '),
-                    style: text.bodySmall?.copyWith(color: tokens.muted),
+            padding: EdgeInsets.fromLTRB(
+              embedded ? 8 : 24,
+              8,
+              embedded ? 8 : 24,
+              0,
+            ),
+            child: Card(
+              key: const ValueKey('hub-green-ink'),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: Text(
+                      'Waiting on green ink: decide it here',
+                      style: text.titleSmall,
+                    ),
                   ),
-                if (board.conversationTokens(operationId, missionId)
-                    case final size?)
-                  Text(
-                    'Conversation: $size tokens',
-                    style: text.bodySmall?.copyWith(color: tokens.muted),
-                  ),
-                if (control != null)
-                  Text(control.describe(), style: text.labelMedium),
-              ],
+                  if (embedded)
+                    request
+                  else
+                    SizedBox(height: 460, child: request),
+                ],
+              ),
             ),
           ),
-          if (waitingOnGreenInk)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-              child: Card(
-                key: const ValueKey('hub-green-ink'),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                      child: Text(
-                        'Waiting on green ink: decide it here',
-                        style: text.titleSmall,
-                      ),
+      ];
+    }
+
+    final tabs = OoHubTabs(
+      selected: route['tab'],
+      onSelect: (tab) => onRoute(routeHere.withField('tab', tab)),
+      tabs: [
+        for (final tab in missionHubTabs(board, mission, pages))
+          switch (tab) {
+            'brief' => OoHubTab(
+              tab,
+              'Brief',
+              ListView(
+                padding: const EdgeInsets.all(24),
+                children: [
+                  OoDocumentView(
+                    key: ValueKey(('brief', operationId, missionId)),
+                    load: () => board.loadBriefDocument(operationId, missionId),
+                    fallback: brief?.prompt,
+                  ),
+                ],
+              ),
+            ),
+            'live' => OoHubTab(
+              tab,
+              'Live Run',
+              ListView(
+                padding: const EdgeInsets.all(24),
+                children: [
+                  MissionAttachSection(
+                    key: ValueKey(('live', operationId, missionId)),
+                    board: board,
+                    operationId: operationId,
+                    missionId: missionId,
+                    state: mission.state,
+                    agent: latest?.agent,
+                  ),
+                ],
+              ),
+            ),
+            'runs' => OoHubTab(
+              tab,
+              'Runs',
+              MissionRunsTab(
+                board: board,
+                mission: mission,
+                attempts: attempts,
+                pages: pages,
+                onRoute: onRoute,
+                onOpenRun: onOpenRun,
+              ),
+            ),
+            'verification' => OoHubTab(
+              tab,
+              'Verification',
+              ListView(
+                padding: const EdgeInsets.all(24),
+                children: [
+                  if (mission.state == 'verifying')
+                    MissionVerificationPanel(
+                      key: ValueKey(('verifying', operationId, missionId)),
+                      board: board,
+                      operationId: operationId,
+                      missionId: missionId,
                     ),
-                    SizedBox(
-                      height: 460,
-                      child: GreenInkPage(
-                        board: board,
-                        route: const OoRoute(OoPage.greenInk)
-                            .withField('operation_id', operationId)
-                            .withField('mission_id', missionId),
-                        onRoute: onRoute,
-                      ),
+                  MissionOutcomeSection(
+                    board: board,
+                    operationId: operationId,
+                    missionId: missionId,
+                    state: mission.state,
+                  ),
+                ],
+              ),
+            ),
+            'review' => OoHubTab(
+              tab,
+              'Review',
+              ListView(
+                padding: const EdgeInsets.all(24),
+                children: [
+                  MissionReviewsSection(
+                    key: ValueKey(('reviews', operationId, missionId)),
+                    board: board,
+                    operationId: operationId,
+                    missionId: missionId,
+                  ),
+                  if (board.reportScopes.contains(
+                    'operation:$operationId',
+                  )) ...[
+                    const SizedBox(height: 16),
+                    MissionReportsSection(
+                      key: ValueKey(('reports', operationId, missionId)),
+                      board: board,
+                      missionId: missionId,
+                      pages: pages,
+                      onRoute: onRoute,
                     ),
                   ],
-                ),
+                ],
               ),
             ),
-          Expanded(
-            child: OoHubTabs(
-              selected: route['tab'],
-              onSelect: (tab) => onRoute(routeHere.withField('tab', tab)),
-              tabs: [
-                for (final tab in missionHubTabs(board, mission, pages))
-                  switch (tab) {
-                    'brief' => OoHubTab(
-                      tab,
-                      'Brief',
-                      ListView(
-                        padding: const EdgeInsets.all(24),
-                        children: [
-                          OoDocumentView(
-                            key: ValueKey(('brief', operationId, missionId)),
-                            load: () =>
-                                board.loadBriefDocument(operationId, missionId),
-                            fallback: brief?.prompt,
-                          ),
-                        ],
-                      ),
-                    ),
-                    'live' => OoHubTab(
-                      tab,
-                      'Live Run',
-                      ListView(
-                        padding: const EdgeInsets.all(24),
-                        children: [
-                          MissionAttachSection(
-                            key: ValueKey(('live', operationId, missionId)),
-                            board: board,
-                            operationId: operationId,
-                            missionId: missionId,
-                            state: mission.state,
-                            agent: latest?.agent,
-                          ),
-                        ],
-                      ),
-                    ),
-                    'runs' => OoHubTab(
-                      tab,
-                      'Runs',
-                      MissionRunsTab(
-                        board: board,
-                        mission: mission,
-                        attempts: attempts,
-                        pages: pages,
-                        onRoute: onRoute,
-                        onOpenRun: onOpenRun,
-                      ),
-                    ),
-                    'verification' => OoHubTab(
-                      tab,
-                      'Verification',
-                      ListView(
-                        padding: const EdgeInsets.all(24),
-                        children: [
-                          if (mission.state == 'verifying')
-                            MissionVerificationPanel(
-                              key: ValueKey((
-                                'verifying',
-                                operationId,
-                                missionId,
-                              )),
-                              board: board,
-                              operationId: operationId,
-                              missionId: missionId,
-                            ),
-                          MissionOutcomeSection(
-                            board: board,
-                            operationId: operationId,
-                            missionId: missionId,
-                            state: mission.state,
-                          ),
-                        ],
-                      ),
-                    ),
-                    'review' => OoHubTab(
-                      tab,
-                      'Review',
-                      ListView(
-                        padding: const EdgeInsets.all(24),
-                        children: [
-                          MissionReviewsSection(
-                            key: ValueKey(('reviews', operationId, missionId)),
-                            board: board,
-                            operationId: operationId,
-                            missionId: missionId,
-                          ),
-                          if (board.reportScopes.contains(
-                            'operation:$operationId',
-                          )) ...[
-                            const SizedBox(height: 16),
-                            MissionReportsSection(
-                              key: ValueKey((
-                                'reports',
-                                operationId,
-                                missionId,
-                              )),
-                              board: board,
-                              missionId: missionId,
-                              pages: pages,
-                              onRoute: onRoute,
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    'issues' => OoHubTab(
-                      tab,
-                      'Linked issues',
-                      ListView(
-                        padding: const EdgeInsets.all(24),
-                        children: [
-                          LinkedIssuesSection(
-                            key: ValueKey((operationId, missionId)),
-                            board: board,
-                            operationId: operationId,
-                            missionId: missionId,
-                          ),
-                        ],
-                      ),
-                    ),
-                    _ => OoHubTab(
-                      tab,
-                      'Timeline',
-                      OperationTimelinePage(
-                        board: board,
-                        route: const OoRoute(OoPage.timeline)
-                            .withField('operation_id', operationId)
-                            .withField('mission_id', missionId),
-                        onRoute: onRoute,
-                        refreshEvery: board.limits.refresh.timeline,
-                      ),
-                    ),
-                  },
-              ],
+            'issues' => OoHubTab(
+              tab,
+              'Linked issues',
+              ListView(
+                padding: const EdgeInsets.all(24),
+                children: [
+                  LinkedIssuesSection(
+                    key: ValueKey((operationId, missionId)),
+                    board: board,
+                    operationId: operationId,
+                    missionId: missionId,
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+            _ => OoHubTab(
+              tab,
+              'Timeline',
+              OperationTimelinePage(
+                board: board,
+                route: const OoRoute(OoPage.timeline)
+                    .withField('operation_id', operationId)
+                    .withField('mission_id', missionId),
+                onRoute: onRoute,
+                refreshEvery: board.limits.refresh.timeline,
+              ),
+            ),
+          },
+      ],
+    );
+
+    // A box of the request's own above the tabs needs a tall page; a lower one scrolls as a
+    // whole, with the tabs a screen high under the request.
+    return FocusTraversalGroup(
+      child: LayoutBuilder(
+        builder: (context, page) {
+          // The head and the box take about 780; the tabs need the rest.
+          final scrolls = waitingOnGreenInk && page.maxHeight < 940;
+          if (!scrolls) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ...head(embedded: false),
+                Expanded(child: tabs),
+              ],
+            );
+          }
+          return NestedScrollView(
+            key: const ValueKey('mission-scroll'),
+            headerSliverBuilder: (context, _) => [
+              SliverToBoxAdapter(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: head(embedded: true),
+                ),
+              ),
+            ],
+            body: tabs,
+          );
+        },
       ),
     );
   }
