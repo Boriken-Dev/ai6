@@ -8827,7 +8827,9 @@
                 "type": "string",
                 "format": "provider:coqui_authenticator",
                 "title": "Provider",
-                "description": "The Authenticator provider ID, from those the gateway reports."
+                "description": "The Authenticator provider ID, from those the gateway reports.",
+                "x-destination": true,
+                "x-identity": true
               },
               "config": {
                 "type": [
@@ -8862,6 +8864,7 @@
               "format": "provider:coqui_sign_in_policy",
               "title": "Provider",
               "description": "The sign-in policy provider ID, from those the gateway reports. Default: `coqui_signin_rules`, ordered rules.",
+              "x-destination": true,
               "default": "coqui_signin_rules"
             },
             "config": {

@@ -401,7 +401,7 @@ pub struct ProviderSettings {
     /// A configuration directory, `sqlite:PATH` or a `postgres://` URL. Default: `ai6.db` beside the
     /// bootstrap file, or the directory holding that file when it holds records or what may be one;
     /// with no such file, the same in the user's configuration directory.
-    #[schema(title = "Where the configuration provider is")]
+    #[schema(title = "Where the configuration provider is", destination)]
     pub location: Option<String>,
     /// The database password, when the location needs one and gives none. Default: none.
     #[schema(title = "Database password", sensitive)]
@@ -482,7 +482,7 @@ impl StartRetry {
 pub struct RegistrySettings {
     /// A directory, `sqlite:PATH` or a `postgres://` URL. Default: the provider's database
     /// when the provider is SQL, else `registry` in the reading program's state directory.
-    #[schema(title = "Where the Registry is")]
+    #[schema(title = "Where the Registry is", destination)]
     pub location: Option<String>,
     /// The database password, when the location needs one and gives none. Default: the
     /// provider's, when the Registry is the provider's database.
@@ -718,11 +718,15 @@ pub const DEFAULT_PAGES_LISTEN: SocketAddr =
 pub struct UnexSettings {
     /// Universal Exports' origin, where a Station publishes and `ai6ctl` and Outer Office connect.
     /// Default: none; a Station publishes nothing, and `ai6ctl` tries its loopback default.
-    #[schema(title = "Universal Exports' origin", format = "uri")]
+    #[schema(
+        title = "Universal Exports' origin",
+        format = "uri",
+        destination = "origin"
+    )]
     pub url: Option<String>,
     /// A PEM file of certificate authorities its clients trust for Universal Exports besides the
     /// public roots. Default: the public roots alone.
-    #[schema(title = "More certificate authorities to trust")]
+    #[schema(title = "More certificate authorities to trust", destination)]
     pub ca_file: Option<PathBuf>,
     /// The operator CLI's client certificate selection: auto, none, a thumbprint or subject
     /// query. The private key stays in the operating system's keystore. Default: auto, a sole
@@ -2007,6 +2011,62 @@ mod tests {
 
     fn from_toml<T: FromValue>(text: &str) -> Result<T, String> {
         format::read(Path::new("a.toml"), text).map_err(|error| error.to_string())
+    }
+
+    /// The secrets a change of `T` from `stored` to `sent` would send elsewhere, each with the setting that says so.
+    fn sent_elsewhere<T: guatiao::Schema>(
+        stored: serde_json::Value,
+        sent: serde_json::Value,
+    ) -> Vec<(String, Option<String>)> {
+        let value = |json: serde_json::Value| guatiao_serde::from_serde(json).unwrap();
+        let schema = guatiao::schema::inline_refs(&T::schema().unwrap()).unwrap();
+        guatiao::schema::destinations_changed(
+            guatiao::schema::read::SchemaRef::new(&schema).unwrap(),
+            &value(sent),
+            &value(stored),
+            "<redacted>",
+        )
+        .unwrap()
+        .into_iter()
+        .map(|bound| (bound.key, bound.by))
+        .collect()
+    }
+
+    #[test]
+    fn a_changed_address_of_a_database_or_the_gateway_is_one_for_the_secret_beside_it() {
+        use serde_json::json;
+        let by = |key: &str, by: &str| vec![(key.to_owned(), Some(by.to_owned()))];
+        let held = json!({"secret": "db"});
+        for location in [
+            "postgres://ai6@other/ai6",
+            "postgres://ai6@db/ai6?sslmode=disable",
+        ] {
+            let stored = json!({"location": "postgres://ai6@db/ai6", "password": held});
+            let sent = json!({"location": location, "password": held});
+            assert_eq!(
+                sent_elsewhere::<ProviderSettings>(stored.clone(), sent.clone()),
+                by("password", "location"),
+                "{location}"
+            );
+            assert_eq!(
+                sent_elsewhere::<RegistrySettings>(stored, sent),
+                by("password", "location"),
+                "{location}"
+            );
+        }
+        let stored = json!({"url": "https://hq.example/a", "station_token": held});
+        let changed = |sent| sent_elsewhere::<UnexSettings>(stored.clone(), sent);
+        assert!(changed(json!({"url": "https://hq.example/b", "station_token": held})).is_empty());
+        assert_eq!(
+            changed(json!({"url": "https://hq.example:8443/a", "station_token": held})),
+            by("station_token", "url")
+        );
+        assert_eq!(
+            changed(
+                json!({"url": "https://hq.example/a", "ca_file": "/tmp/ca.pem", "station_token": held})
+            ),
+            by("station_token", "ca_file")
+        );
     }
 
     #[cfg(feature = "sqlite")]

@@ -1029,7 +1029,12 @@ pub type ProviderConfig = ChosenSettings;
 #[map(deny_unknown_fields)]
 pub struct SignInProvider {
     /// The Authenticator provider ID, from those the gateway reports.
-    #[schema(title = "Provider", format = "provider:coqui_authenticator")]
+    #[schema(
+        title = "Provider",
+        format = "provider:coqui_authenticator",
+        destination,
+        identity
+    )]
     pub provider: String,
     /// The provider's configuration, checked against the provider's own schema. Default: none.
     #[schema(
@@ -1080,7 +1085,11 @@ impl SignInProvider {
 pub struct SignInPolicyProvider {
     /// The sign-in policy provider ID, from those the gateway reports. Default:
     /// `coqui_signin_rules`, ordered rules.
-    #[schema(title = "Provider", format = "provider:coqui_sign_in_policy")]
+    #[schema(
+        title = "Provider",
+        format = "provider:coqui_sign_in_policy",
+        destination
+    )]
     #[map(default = SignInPolicyProvider::default_provider())]
     pub provider: String,
     /// The provider's configuration, checked against the provider's own schema. Default: none.

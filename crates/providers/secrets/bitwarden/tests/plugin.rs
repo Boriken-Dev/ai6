@@ -49,6 +49,52 @@ fn the_library_loads_and_marks_its_credentials_sensitive_so_a_station_reads_them
 }
 
 #[test]
+fn a_changed_server_or_program_is_one_for_the_credentials_beside_it() {
+    use ai6::guatiao::schema::{destinations_changed, inline_refs, read::SchemaRef};
+    use ai6::guatiao::{Schema as _, Value};
+    let settings = |text: &str| {
+        let text = format!("{text}\nsession = {{ secret = \"vault\" }}");
+        ai6::provider_settings::settings_from_text::<Value>(
+            ai6::bootstrap::format::Format::Toml,
+            &text,
+        )
+        .unwrap()
+    };
+    let schema = inline_refs(&ai6_secret_bitwarden::BitwardenConfig::schema().unwrap()).unwrap();
+    let stored = settings("server = \"https://vault.example\"");
+    let changed = |text: &str| -> Vec<(String, Option<String>)> {
+        destinations_changed(
+            SchemaRef::new(&schema).unwrap(),
+            &settings(text),
+            &stored,
+            "<redacted>",
+        )
+        .unwrap()
+        .into_iter()
+        .map(|bound| (bound.key, bound.by))
+        .collect()
+    };
+    assert!(changed("server = \"https://vault.example\"\ntimeout_secs = 5").is_empty());
+    for (text, by) in [
+        ("server = \"https://other.example\"", "server"),
+        (
+            "server = \"https://vault.example\"\nprogram = \"other\"",
+            "program",
+        ),
+        (
+            "server = \"https://vault.example\"\nallow_http = true",
+            "allow_http",
+        ),
+    ] {
+        assert_eq!(
+            changed(text),
+            [("session".to_owned(), Some(by.to_owned()))],
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn a_setting_it_does_not_have_is_refused_and_the_message_does_not_quote_it() {
     let plugins = plugins();
     let refused = plugins.secret_provider(

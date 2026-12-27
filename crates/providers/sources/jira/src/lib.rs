@@ -64,11 +64,11 @@ enum Auth {
 #[map(crate = ::ai6::guatiao, deny_unknown_fields)]
 pub struct Settings {
     /// The site root, for example `https://example.atlassian.net`.
-    #[schema(title = "Site")]
+    #[schema(title = "Site", destination)]
     site: String,
     /// A PEM file of certificate authorities to trust besides the public roots, by absolute path.
     /// A set one is reported as a weakening: more authorities can vouch for this service.
-    #[schema(title = "Certificate authorities")]
+    #[schema(title = "Certificate authorities", destination)]
     ca_file: Option<PathBuf>,
     /// The project key; a bare string under `sources` is this value.
     #[schema(title = "Project")]
@@ -97,7 +97,8 @@ pub struct Settings {
     /// The environment variable holding the API token.
     #[schema(
         title = "Token variable",
-        format = "credential-variable:JIRA_API_TOKEN,JIRA_TOKEN"
+        format = "credential-variable:JIRA_API_TOKEN,JIRA_TOKEN",
+        secret_name
     )]
     #[map(default = "JIRA_API_TOKEN".to_owned())]
     token_env: String,
@@ -1708,6 +1709,41 @@ mod tests {
                 text,
             )?)
         }
+    }
+
+    #[test]
+    fn a_changed_address_or_authority_is_one_for_the_token() {
+        use ai6::guatiao::schema::{destinations_changed, inline_refs, read::SchemaRef};
+        use ai6::guatiao::{Schema as _, Value};
+        let settings = |text: &str| {
+            let text = format!("project = \"OPS\"\ntoken_env = \"A_TOKEN\"\n{text}");
+            ai6::provider_settings::settings_from_text::<Value>(
+                ai6::bootstrap::format::Format::Toml,
+                &text,
+            )
+            .unwrap()
+        };
+        let schema = inline_refs(&Settings::schema().unwrap()).unwrap();
+        let stored = settings("site = \"https://forge.example\"");
+        let changed = |text: &str| -> Vec<(String, Option<String>)> {
+            destinations_changed(
+                SchemaRef::new(&schema).unwrap(),
+                &settings(text),
+                &stored,
+                "<redacted>",
+            )
+            .unwrap()
+            .into_iter()
+            .map(|bound| (bound.key, bound.by))
+            .collect()
+        };
+        let by = |setting: &str| vec![("token_env".to_owned(), Some(setting.to_owned()))];
+        assert!(changed("site = \"https://forge.example\"\npage_size = 7").is_empty());
+        assert_eq!(changed("site = \"https://other.example\""), by("site"));
+        assert_eq!(
+            changed("site = \"https://forge.example\"\nca_file = \"/etc/other.pem\""),
+            by("ca_file")
+        );
     }
 
     #[test]

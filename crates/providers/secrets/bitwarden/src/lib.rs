@@ -40,16 +40,16 @@ pub const PROVIDER_ID: &str = "bitwarden";
 #[map(crate = ::ai6::guatiao, deny_unknown_fields)]
 pub struct BitwardenConfig {
     /// The `bw` program, found on the `PATH` when not a path. Default `bw`.
-    #[schema(title = "Bitwarden CLI")]
+    #[schema(title = "Bitwarden CLI", destination)]
     #[map(default = "bw".to_owned())]
     pub program: String,
     /// The server, such as a Vaultwarden's address; `https`. The CLI's own choice (Bitwarden's
     /// cloud, or what it was last pointed at) when unset.
-    #[schema(title = "Server")]
+    #[schema(title = "Server", destination)]
     pub server: Option<String>,
     /// Accept an `http` server address. Reported as a weakening: the vault is encrypted, but
     /// the API key and the master password's proof cross in the clear. Default off.
-    #[schema(title = "Allow an unencrypted server address")]
+    #[schema(title = "Allow an unencrypted server address", destination)]
     #[map(default = false)]
     pub allow_http: bool,
     /// The directory the CLI keeps its state in (`BITWARDENCLI_APPDATA_DIR`). Set a directory of

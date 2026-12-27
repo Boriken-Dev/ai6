@@ -438,9 +438,10 @@ fn plain_table(value: &Value) -> Option<&Map> {
         .filter(|_| <SecretRef as guatiao::FromValue>::from_value(value).is_err())
 }
 
-/// Whether a setting that holds `value` can say where a credential is sent. Nothing marks such a setting yet, so
-/// only the type says: a number cannot, nor a duration (`[seconds, nanoseconds]`); a text, a switch, a list, a
-/// table and everything else can. A mark of the provider's schema would be asked here.
+/// Whether a setting that holds `value` can say where a credential is sent. The type says it: a number cannot, nor a
+/// duration (`[seconds, nanoseconds]`); a text, a switch, a list, a table and everything else can. A schema's
+/// `x-destination` is not asked, since a provider may mark nothing, or may be one no host reports, and what is judged
+/// here also lies beside the provider's table, where its schema does not reach.
 fn can_redirect(value: &Value) -> bool {
     let number = |value: &Value| TryAsRef::<guatiao::Number>::try_as_ref(value).is_some();
     let duration = TryAsRef::<List>::try_as_ref(value)
@@ -923,6 +924,54 @@ mod tests {
             changed_destinations(&sent, &stored, &["added", "gone", "url"]),
             ["addresses", "by_standard.one.base_url", "insecure", "tries"]
         );
+    }
+
+    #[test]
+    fn an_entry_that_is_gone_or_moved_keeps_no_credential_of_a_list() {
+        let marked = lists_schema();
+        let bearing = SecretBearing {
+            schema: Some(&marked),
+            listed: &[],
+        };
+        let servers = |entries: &[(&str, &str)]| {
+            let entries: Vec<_> = entries
+                .iter()
+                .map(|(host, password)| json!({"host": host, "password": password}))
+                .collect();
+            map_of(json!({"servers": entries}))
+        };
+        // Two entries of one address: nothing but the list's length says which one is gone.
+        for (stored, sent) in [
+            (
+                servers(&[("dc", "one"), ("dc", "two")]),
+                servers(&[("dc", REDACTED)]),
+            ),
+            (
+                servers(&[("a", "one"), ("b", "two"), ("c", "three")]),
+                servers(&[("b", REDACTED), ("c", REDACTED)]),
+            ),
+            (
+                servers(&[("a", "one"), ("b", "two")]),
+                servers(&[("b", REDACTED), ("a", REDACTED)]),
+            ),
+            (
+                servers(&[("dc", "one")]),
+                servers(&[("dc", REDACTED), ("dc", REDACTED)]),
+            ),
+        ] {
+            assert_eq!(changed_destinations(&sent, &stored, &[]), ["servers"]);
+            assert_eq!(
+                changed_beside_credentials(&[bearing], &[], &sent, &stored, &[]),
+                ["servers"]
+            );
+            let mut kept = sent.clone();
+            keep_redacted_beside(&[bearing], &mut kept, &stored);
+            assert_eq!(
+                Value::from(kept),
+                Value::from(sent),
+                "nothing stored is put back"
+            );
+        }
     }
 
     #[test]
