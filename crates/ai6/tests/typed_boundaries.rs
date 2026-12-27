@@ -485,8 +485,10 @@ fn kinds_hits(source: &str) -> Vec<(usize, usize)> {
 
 fn excluded(name: &str) -> bool {
     let stem = name.strip_suffix(".rs").unwrap_or(name);
-    matches!(stem, "test" | "tests" | "testing" | "standin" | "stand_in")
-        || stem.ends_with("_tests")
+    matches!(
+        stem,
+        "test" | "tests" | "testing" | "test_support" | "standin" | "stand_in"
+    ) || stem.ends_with("_tests")
         || ["fake_", "mock_", "stub_", "standin_", "stand_in_"]
             .iter()
             .any(|prefix| stem.starts_with(prefix))
