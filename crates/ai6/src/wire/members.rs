@@ -30,6 +30,15 @@ impl<T> Ordered<T> {
             .find_map(|(name, member)| (name == key).then_some(member))
     }
 
+    /// The members with their names, in order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&str, &T)> {
+        self.0.iter().map(|(name, member)| (name.as_str(), member))
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// The member in its place, or at the end when there is none.
     pub(crate) fn set(&mut self, key: &str, member: T) {
         match self.0.iter_mut().find(|(name, _)| name == key) {

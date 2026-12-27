@@ -728,6 +728,16 @@ impl OoSettings {
     ///
     /// Names an invalid setting when the object has an unknown field or an out-of-bounds value.
     pub fn from_json<'de>(value: impl serde::Deserializer<'de>) -> Result<Self, String> {
+        let settings = Self::declared(value)?;
+        let chat = &settings.chat;
+        if !(chat.min_width..=chat.max_width).contains(&chat.width) {
+            return Err("oo.chat.width must be between min_width and max_width".to_owned());
+        }
+        Ok(settings)
+    }
+
+    /// Reads `[oo]` settings with each key checked by itself.
+    pub(crate) fn declared<'de>(value: impl serde::Deserializer<'de>) -> Result<Self, String> {
         let settings: Self = crate::directorates::m::records::from_json(value)?;
         if settings.appearance.theme.as_deref().is_some_and(|theme| {
             !matches!(
@@ -736,10 +746,6 @@ impl OoSettings {
             )
         }) {
             return Err("oo.appearance.theme is not a known theme".to_owned());
-        }
-        let chat = &settings.chat;
-        if !(chat.min_width..=chat.max_width).contains(&chat.width) {
-            return Err("oo.chat.width must be between min_width and max_width".to_owned());
         }
         Ok(settings)
     }

@@ -384,6 +384,32 @@ void main() {
     expect((await loadWebConfig(page, client: broken)).theme, isNull);
   });
 
+  test(
+    'a key a newer gateway writes in the public file costs that key',
+    () async {
+      final messages = <String>[];
+      final previous = debugPrint;
+      debugPrint = (message, {wrapWidth}) => messages.add(message ?? '');
+      addTearDown(() => debugPrint = previous);
+      final newer = MockClient(
+        (_) async => http.Response(
+          '[oo.orbit]\nring = "planted"\n'
+          '[oo.appearance]\nhue = 7\nbackdrop = false\n'
+          '[oo.pages]\naudit = 40\n',
+          200,
+        ),
+      );
+      final page = Uri.parse('https://oo.example/app/index.html');
+      final config = await loadWebConfig(page, client: newer);
+      expect(config.backdrop, isFalse);
+      expect(config.limits.pages.audit, 40);
+      expect(messages, hasLength(2));
+      expect(messages.join(), contains('oo.orbit'));
+      expect(messages.join(), contains('oo.appearance.hue'));
+      expect(messages.join(), isNot(contains('planted')));
+    },
+  );
+
   test('an_html_answer_is_reported_as_the_app_shell', () async {
     final messages = <String>[];
     final previous = debugPrint;

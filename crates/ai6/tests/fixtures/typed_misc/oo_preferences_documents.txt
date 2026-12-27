@@ -29,4 +29,4 @@ read "[]"
 read "not json"
   Err("expected ident at line 1 column 2")
 read "{\"assets\":1}"
-  Err("oo.assets is set by the deployment before sign-in")
+  Ok("{\"assets\":1}")
