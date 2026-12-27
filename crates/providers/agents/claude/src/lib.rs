@@ -118,7 +118,7 @@ pub struct ClaudeConfig {
     /// turn's own result line agrees with it. Off by default, and on only for a Claude Code that runs on the handler's own
     /// host: for a Run placed on a Theater (under the field runner or the detached wrapper) it stays off, and the Run says
     /// so. The listener's token is in Claude Code's environment, which the Run's own commands can read, so turning it on
-    /// is reported as a weakening.
+    /// is reported.
     #[map(default)]
     pub hook_plugin: bool,
     /// Milliseconds the end of a failed turn waits for the plugin's report of why it failed. Default 500.
@@ -933,7 +933,7 @@ const FIELD_DENIED: [&str; 3] = ["WebFetch", "WebSearch", "Agent"];
 
 /// What a `desk` Run is denied besides [`FIELD_DENIED`]: anything that runs a command, and
 /// the Theater's own writing tools, which take any path on the Theater where `Edit(/**)` stays in the working
-/// directory. A rule in `allowed_tools` lifts each, as a weakening.
+/// directory. A rule in `allowed_tools` lifts each, and is reported.
 const DESK_DENIED: [&str; 6] = [
     "Bash",
     "PowerShell",

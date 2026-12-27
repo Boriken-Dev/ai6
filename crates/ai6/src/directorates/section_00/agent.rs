@@ -331,7 +331,7 @@ pub struct AssistantMode {
     #[serde(default)]
     pub interpreters: Vec<String>,
     /// Run the interpreters without the harness's sandbox, where it has none: no file or
-    /// network limit applies to them. A weakening the Station reports; `false` refuses
+    /// network limit applies to them. The Station reports it; `false` refuses
     /// interpreters a handler cannot confine.
     #[serde(default)]
     pub unsandboxed: bool,
@@ -379,7 +379,7 @@ pub struct AssistantMode {
 #[map(crate = ::guatiao)]
 pub struct RunNetwork {
     /// `denied` (nothing, the default), `limited` (only `allowed_hosts`) or `open` (everything the Station
-    /// reaches, the Station itself included; a weakening).
+    /// reaches, the Station itself included).
     pub policy: NetworkPolicy,
     /// Host names a `limited` policy reaches; ignored otherwise.
     #[serde(default)]

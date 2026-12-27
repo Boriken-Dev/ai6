@@ -9,7 +9,7 @@
 //! prompt-input`, which renders what the model would be given without asking it anything. The
 //! thread starts only when the tools offered are exactly those of its MCP servers (none for an
 //! answer-only thread). With `AI6_CODEX_TOOL_CHECK=warn` in the Agent's environment it starts
-//! regardless, and what the check found is reported as a weakening.
+//! regardless, and what the check found is reported.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Mutex, OnceLock};
@@ -28,7 +28,7 @@ use crate::sandbox::SCRIPT_FEATURES;
 use crate::{internal, refuse};
 
 /// The environment variable that chooses what a failed tool check does: `strict` (the
-/// default) refuses to start, `warn` starts and reports a weakening.
+/// default) refuses to start, `warn` starts and reports what was found.
 pub const TOOL_CHECK_ENV: &str = "AI6_CODEX_TOOL_CHECK";
 
 /// Features a restricted thread keeps: how Codex stores its login and reaches its service,
@@ -78,7 +78,7 @@ impl ToolCheck {
 pub(crate) struct Checked {
     /// `-c` overrides that switch the features off, to add to the app server's.
     pub(crate) overrides: Vec<String>,
-    /// What a `warn` check found, to report as a weakening.
+    /// What a `warn` check found, to report.
     pub(crate) weakening: Option<String>,
 }
 
@@ -444,7 +444,7 @@ pub(crate) fn judge(
     match check {
         ToolCheck::Strict => Err(format!(
             "this restricted Codex thread was not started: {found} \
-             ({TOOL_CHECK_ENV}=warn starts it anyway, as a weakening)"
+             ({TOOL_CHECK_ENV}=warn starts it anyway and reports this)"
         )),
         ToolCheck::Warn => Ok(Some(found)),
     }
@@ -459,7 +459,7 @@ fn refuse_if_strict(found: &[String], check: ToolCheck) -> Result<(), ProviderEr
         Status::GUATIAO_ERR_UNSUPPORTED,
         format!(
             "this restricted Codex thread was not started: {} \
-             ({TOOL_CHECK_ENV}=warn starts it anyway, as a weakening)",
+             ({TOOL_CHECK_ENV}=warn starts it anyway and reports this)",
             found.join("; ")
         ),
     ))

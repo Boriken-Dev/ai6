@@ -2180,6 +2180,22 @@ impl EffectivePolicy {
         }
     }
 
+    /// Moment check: a handler whose provider was built before it could be asked whether it holds
+    /// a Run to a clearance (`facts.handler.clearance_unknown`); `what` names the handler and the
+    /// clearance. The shipped `default` refuses it; a profile may report or accept it.
+    ///
+    /// # Errors
+    ///
+    /// The refusal line naming policy, layer, and rule when unmet with `refuse`.
+    pub fn judge_unknown_clearance(&self, what: &str) -> Result<Option<SettingFinding>, String> {
+        let mut facts = facts::StationFacts::default();
+        facts.handler.clearance_unknown = vec![what.to_owned()];
+        match self.judge_moment("handler.clearance_unknown", &facts) {
+            Some(finding) if finding.response == OnUnmet::Refuse => Err(finding.refusal_line()),
+            other => Ok(other),
+        }
+    }
+
     /// Moment check: a Run of a route that names no account and holds no credential of its own
     /// (`facts.route.ambient_login`). `login` names the Agent's route and the login file its
     /// harness reads on the host. The shipped `default` reports it; a profile that refuses it
@@ -2350,6 +2366,7 @@ impl EffectivePolicy {
                 .to_owned(),
             section: label.to_owned(),
             value: found.value().to_string(),
+            written: written(found.value(), &key),
             rule: RuleView::of(found.expected(), rank),
             note: section.note(&key).map(str::to_owned),
             reason: reason_name(found.reason()),
@@ -2383,6 +2400,45 @@ pub enum RepairWay {
     Decide(Box<SettingFinding>),
     /// The profile does not allow the verb; the line names the policy, layer and rule.
     Refuse(String),
+}
+
+/// `shown` as a person writes it at `key`: no type name, a unit on a bare count of bytes or time,
+/// and `***` for a secret.
+fn written(shown: &coqui_builder::Shown, key: &str) -> String {
+    use coqui_builder::{Datum, Shown};
+    let leaf = key.rsplit('.').next().unwrap_or(key);
+    let one = |datum: &Datum| {
+        if datum.is_sensitive() {
+            return "***".to_owned();
+        }
+        let text = datum.text();
+        if text.is_empty() {
+            return "\"\"".to_owned();
+        }
+        // A type that writes its own unit (`30s`) does not parse as a number.
+        let unit = match () {
+            () if text.parse::<f64>().is_err() => "",
+            () if leaf.ends_with("bytes") => " bytes",
+            () if leaf.ends_with("_seconds") || leaf.ends_with("_secs") => " s",
+            () if leaf.ends_with("_ms") => " ms",
+            () => "",
+        };
+        format!("{text}{unit}")
+    };
+    match shown {
+        Shown::Unset => "not set".to_owned(),
+        Shown::One(datum) => one(datum),
+        Shown::Items(items) => {
+            format!("[{}]", items.iter().map(one).collect::<Vec<_>>().join(", "))
+        }
+        Shown::Fields(fields) => {
+            let fields: Vec<String> = fields
+                .iter()
+                .map(|(name, datum)| format!("{name}: {}", one(datum)))
+                .collect();
+            format!("{{{}}}", fields.join(", "))
+        }
+    }
 }
 
 fn reason_name(reason: Option<&Reason>) -> String {
@@ -2475,6 +2531,9 @@ pub struct SettingFinding {
     pub key: String,
     /// The value, with its type: `Seconds(48h)`; a secret is `Type(***)`.
     pub value: String,
+    /// The value as a person writes it, which the sentences show: `true`, `[a, b]`,
+    /// `1024 bytes`, `***`.
+    pub written: String,
     /// The rule it is outside of.
     pub rule: RuleView,
     /// The rule's note.
@@ -2505,6 +2564,7 @@ impl SettingFinding {
             section: self.section.clone(),
             key: self.key.clone(),
             value: self.value.clone(),
+            written: self.written.clone(),
             rule: ai6_diptel::station::RuleView {
                 expect: self.rule.expect.clone(),
                 value: self.rule.value.clone(),

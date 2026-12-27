@@ -103,7 +103,7 @@ struct RuntimeVariant {
     version: Soft<Option<String>>,
 }
 
-/// A weakening a delivery reports, naming its overlay.
+/// A setting a delivery reports, naming its overlay.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Reported {
     pub(crate) overlay: String,
@@ -1914,7 +1914,7 @@ impl Prepared {
     }
 }
 
-/// The weakening id of a hook plan's report, which a weakening takes as a static name.
+/// The id of a hook plan's report, which [`NonDefaultSetting`] takes as a static name.
 fn hook_report_id(id: &str) -> Option<&'static str> {
     Some(match id {
         "hook-not-allowed" => "hook-not-allowed",
@@ -2692,7 +2692,7 @@ fn process_environment(
     environment
 }
 
-/// Weakenings that say something ran, which do not hold for a Run given only text.
+/// Reports that say something ran, which do not hold for a Run given only text.
 const RUN_WEAKENINGS: [&str; 7] = [
     "deps-network",
     "unlocked-dependencies",

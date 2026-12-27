@@ -39,7 +39,7 @@ marked sensitive in the schema, so a Station reads each from the secret referenc
 | --- | --- | --- |
 | `program` | `bw` | The CLI; found on the `PATH` when not a path |
 | `server` | none | The vault's address, `https`; the CLI is pointed at it when it is not already, and the build is refused when the CLI is logged in to another server |
-| `allow_http` | false | Accept an `http` server. The operator's weakening |
+| `allow_http` | false | Accept an `http` server. The operator's choice; reported |
 | `data_dir` | none | The CLI's state directory (`BITWARDENCLI_APPDATA_DIR`); its own directory when unset |
 | `session` | none | An unlocked vault's key. Set this or `password` |
 | `password` | none | The master password, to `bw unlock` with. Set this or `session` |

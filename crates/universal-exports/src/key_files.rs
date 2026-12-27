@@ -4,8 +4,8 @@
 //! owner's. A file made by an earlier release, copied back from a backup or moved with its
 //! directory's access list can be open to more, so at start the gateway takes that access off,
 //! once, and says which files it did it to, as a Station does for its own
-//! (`ai6::station::private_files`). A file that cannot be restricted is a weakening the gateway
-//! reports while it keeps running. A key another provider holds is that provider's to keep.
+//! (`ai6::station::private_files`). The gateway reports a file that cannot be restricted,
+//! and keeps running. A key another provider holds is that provider's to keep.
 
 use std::path::PathBuf;
 

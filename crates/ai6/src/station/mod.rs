@@ -48,6 +48,8 @@ pub(crate) mod resources;
 pub mod runner;
 pub mod safehouse;
 #[cfg(feature = "daemon")]
+pub mod second_install;
+#[cfg(feature = "daemon")]
 pub mod served;
 #[cfg(feature = "daemon")]
 pub mod server;
@@ -68,3 +70,5 @@ pub(crate) mod tracker_decisions;
 mod tracker_decisions_tests;
 #[cfg(feature = "daemon")]
 pub(crate) mod transports;
+#[cfg(feature = "daemon")]
+pub(crate) mod unasked;

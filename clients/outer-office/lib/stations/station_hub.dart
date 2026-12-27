@@ -337,7 +337,7 @@ class StationHub extends StatelessWidget {
                 tip: findings
                     .map(
                       (finding) =>
-                          '${finding.name} = ${finding.value}. ${finding.sentence}',
+                          '${finding.name} = ${finding.shown}. ${finding.sentence}',
                     )
                     .join('\n'),
               ),

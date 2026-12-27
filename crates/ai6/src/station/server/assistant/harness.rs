@@ -174,9 +174,7 @@ impl Harness for StationHarness {
             .plugins
             .handler_from_settings(handler, settings)
             .ok()?;
-        handler
-            .assistant_tool_limit()
-            .unwrap_or_else(|error| Some(error.to_string()))
+        crate::station::unasked::tool_limit(handler.as_ref())
     }
 
     fn skills(&self, handler: &str) -> Option<String> {

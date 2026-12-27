@@ -94,7 +94,7 @@ pub struct PipeConfig {
     /// Station running as root refuses unless `allow_root` is set. Windows has no uid and refuses it.
     pub run_as: Option<String>,
     /// Lets a Station that runs as root start programs as root, with no `run_as`: the operator's
-    /// weakening, which the startup log names. Default false.
+    /// choice, which the startup log names. Default false.
     #[map(default = false)]
     pub allow_root: bool,
 }

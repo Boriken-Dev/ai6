@@ -751,7 +751,7 @@ pub struct UnexSettings {
     /// signed in. Default: none, and no reverse-proxy identity is accepted.
     #[schema(title = "Reverse-proxy secret", sensitive)]
     pub proxy_secret: Option<SecretRef>,
-    /// The fewest bytes the reverse-proxy secret may hold; a smaller value is a weakening.
+    /// The fewest bytes the reverse-proxy secret may hold; a smaller value accepts a shorter secret.
     /// Default: 32.
     #[schema(title = "Shortest reverse-proxy secret", format = "bytes")]
     pub proxy_secret_min_bytes: Option<u64>,
@@ -761,7 +761,7 @@ pub struct UnexSettings {
     #[schema(title = "One-time code sealing key", sensitive)]
     pub factor_key: Option<SecretRef>,
     /// The fewest bytes `factor_key` may hold; a shorter key seals nothing, so no factor can be
-    /// set up, and a lower floor is a weakening. Default: 32.
+    /// set up, and a lower floor accepts a shorter key. Default: 32.
     #[schema(title = "Shortest one-time code sealing key", format = "bytes")]
     pub factor_key_min_bytes: Option<u64>,
     /// Where it keeps its state: verified copies of provider libraries, and the Registry when
@@ -861,7 +861,7 @@ pub struct LiaisonSettings {
     #[schema(title = "Links at once")]
     pub max_links: Option<u64>,
     /// Lets a `ws://` listener bind, and a peer's `ws://` url be dialed, beyond loopback, with no
-    /// TLS: a weakening, since nothing then hides the link from the network, though its own proof
+    /// TLS. Nothing then hides the link from the network, though its own proof
     /// still seals it. Default: false.
     #[schema(title = "Plain listener beyond loopback")]
     pub plain_beyond_loopback: Option<bool>,

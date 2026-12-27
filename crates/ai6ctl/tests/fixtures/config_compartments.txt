@@ -7,7 +7,7 @@ stderr: ""
 $ compartments show orchid
 sent: GET /v1/user/compartments/orchid 
 ok: true
-stdout: "compartment\torchid\ndescription\tAlpha�\nactions\tmission.status,product.read\nmin_clearance\tfield\nlimit\tburst\tnull\nlimit\tmax_fanout\t5\nlimit\trate\t2.5\nlimit\tsender_burst\t\"none\"\nweakening\tlimits.rate is looser�\ncover\toperation:G\ncover\tmission:G-1 (this one only)\nread_in\tperson:ada\nread_in\tgroup:ops (this one only)\n"
+stdout: "compartment\torchid\ndescription\tAlpha�\nactions\tmission.status,product.read\nmin_clearance\tfield\nlimit\tburst\tnull\nlimit\tmax_fanout\t5\nlimit\trate\t2.5\nlimit\tsender_burst\t\"none\"\noutside policy\tlimits.rate is looser�\ncover\toperation:G\ncover\tmission:G-1 (this one only)\nread_in\tperson:ada\nread_in\tgroup:ops (this one only)\n"
 stderr: ""
 
 $ compartments show plain

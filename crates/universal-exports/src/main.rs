@@ -448,6 +448,7 @@ async fn run(cli: Cli) -> Result<(), String> {
     let public_origin = gateway_origin(&settings, listen, tls.is_some())?;
     let station_token = gateway_station_token(&settings, listen, true)?
         .ok_or("[unex] station_token is required in ai6.cfg")?;
+    claim_state_dir(&settings)?;
     if let Some(note) = settings.located.provider_note() {
         eprintln!("universal-exports: {note}");
     }
@@ -860,7 +861,12 @@ async fn run(cli: Cli) -> Result<(), String> {
         let tls = tls.clone().ok_or("[unex] webtransport needs [unex.tls]")?;
         let listener = gateway
             .start_browser_webtransport(browser.webtransport_listen.unwrap_or(listen), tls)
-            .map_err(|error| format!("browser WebTransport: {error}"))?;
+            .map_err(|error| {
+                format!(
+                    "browser WebTransport on {} ([unex] webtransport_listen): {error}",
+                    browser.webtransport_listen.unwrap_or(listen)
+                )
+            })?;
         eprintln!(
             "universal-exports: browser WebTransport listens on {}",
             listener.local_addr()
@@ -876,7 +882,11 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .ok_or("[unex.link] webtransport needs [unex.tls]")?;
             let listener = gateway
                 .start_station_webtransport(address, tls)
-                .map_err(|error| format!("Station link WebTransport: {error}"))?;
+                .map_err(|error| {
+                    format!(
+                        "Station link WebTransport on {address} ([unex.link] webtransport): {error}"
+                    )
+                })?;
             eprintln!(
                 "universal-exports: Station links over WebTransport listen on {}",
                 listener.local_addr()
@@ -935,7 +945,14 @@ async fn run(cli: Cli) -> Result<(), String> {
         Some(config) => {
             let listener = tokio::net::TcpListener::bind(listen)
                 .await
-                .map_err(|error| format!("gateway listener failed: {error}"))?;
+                .map_err(|error| {
+                    let error = ai6::station::second_install::listen_error(
+                        error,
+                        listen,
+                        "[unex] listen, or --listen",
+                    );
+                    format!("gateway listener failed: {error}")
+                })?;
             eprintln!("universal-exports: serving TLS of its own on {listen}");
             gateway.serve_tls(listener, config, shutdown_signal()).await
         }
@@ -946,6 +963,30 @@ async fn run(cli: Cli) -> Result<(), String> {
         }
     }
     .map_err(|error| format!("gateway listener failed: {error}"))
+}
+
+/// Keeps which bootstrap file the gateway's state folder is for, and tells a second install that
+/// shares it. It is never refused.
+fn claim_state_dir(settings: &Settings) -> Result<(), String> {
+    let state_dir = settings
+        .located
+        .unex_state_dir()
+        .map_err(|error| error.to_string())?;
+    match ai6::station::second_install::claim_state_dir(
+        ai6::station::second_install::Program::Gateway,
+        &state_dir,
+        settings.located.path.as_deref(),
+        settings.located.unex_registry_location().ok().as_deref(),
+    ) {
+        Ok(Some(said)) => eprintln!("universal-exports: warning: {said}"),
+        Ok(None) => {}
+        Err(error) => eprintln!(
+            "universal-exports: warning: {}: which bootstrap file the state folder is for could \
+             not be kept: {error}",
+            state_dir.display()
+        ),
+    }
+    Ok(())
 }
 
 /// What the start says of the two settings that let a person be asked for a secret, when they are
@@ -1227,7 +1268,7 @@ fn start_liaison(
 
     let listener =
         universal_exports::liaison::LinkListener::start_with(&liaison, listen, tls, identity)
-            .map_err(|error| format!("[unex.liaison] {error}"))?;
+            .map_err(|error| format!("[unex.liaison] listen {listen}: {error}"))?;
     eprintln!(
         "universal-exports: Liaison serves A2A links on {} as {} to {peers} paired peer(s)",
         listener.local_addr(),

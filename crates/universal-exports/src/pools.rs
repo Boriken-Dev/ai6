@@ -167,7 +167,7 @@ pub struct BoardAccount {
     /// record holds.
     #[serde(skip_serializing_if = "ai6::provider_settings::ChosenSettings::is_empty")]
     pub settings: ai6::provider_settings::ChosenSettings,
-    /// What using the kind weakens, as its provider says it.
+    /// What using the kind brings with it, as its provider says it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<String>,
     /// Its priority.

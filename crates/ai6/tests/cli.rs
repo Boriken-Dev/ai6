@@ -3265,7 +3265,7 @@ fn a_serving_station_applies_station_record_pairing_changes_live_without_restart
     assert!(peer(&inviter, &["ping", &joiner_id, &joiner.peer]).0);
 
     let log = std::fs::read_to_string(inviter.root.path().join("station.log")).unwrap_or_default();
-    assert!(log.contains("station peers.pin is bool(true)"), "{log}");
+    assert!(log.contains("station peers.pin is true."), "{log}");
     assert!(
         log.contains("restarted for updated pairing settings"),
         "{log}"
@@ -4162,4 +4162,56 @@ fn config_check_refuses_a_newer_schema_naming_both() {
         );
         assert!(!said.contains("every record reads"), "{backend}: {said}");
     }
+}
+
+/// A second install that shares the first one's state folder is told so at its start, once, and
+/// the address it cannot listen on is named with its setting.
+#[test]
+fn a_second_station_is_told_whose_state_folder_it_has_and_which_address_is_taken() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = held.local_addr().unwrap();
+    let install = |name: &str, registry: &str| {
+        let dir = root.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        let config = dir.join("ai6.cfg");
+        std::fs::write(
+            &config,
+            format!("[station]\nstate_dir = {state:?}\nlisten = \"{taken}\"\n{registry}"),
+        )
+        .unwrap();
+        config
+    };
+    let start = |config: &std::path::Path| {
+        let output = ai6()
+            .args(["serve", "--config"])
+            .arg(config)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("the AI6 command should start");
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let first = install("first", "");
+    let said = start(&first);
+    assert!(!said.contains("was made for"), "{said}");
+    assert!(
+        said.contains(&format!("cannot listen on {taken} ([station] listen")),
+        "{said}"
+    );
+    let second = install("second", "");
+    let said = start(&second);
+    assert!(said.contains("was made for the bootstrap file"), "{said}");
+    assert!(said.contains(&first.display().to_string()), "{said}");
+    assert!(said.contains("[station] state_dir"), "{said}");
+    let said = start(&second);
+    assert!(!said.contains("was made for"), "told once: {said}");
+
+    // Two installs of one Registry kept elsewhere are one site's: nothing is said.
+    let shared = root.path().join("registry");
+    let registry = format!("[registry]\nlocation = {shared:?}\n");
+    start(&install("third", &registry));
+    let said = start(&install("fourth", &registry));
+    assert!(!said.contains("was made for"), "{said}");
 }

@@ -288,6 +288,7 @@ class WireStationBoardStationsTheatersFindings {
     required this.section,
     required this.key,
     required this.value,
+    this.written,
     required this.rule,
     this.note,
     required this.reason,
@@ -309,6 +310,9 @@ class WireStationBoardStationsTheatersFindings {
   /// Display string of the judged value, masking secrets as `Type(***)`.
   final String value;
 
+  /// The value as a person writes it (`true`, `[a, b]`, `1024 bytes`, `***`), which the sentences show. Empty from a Station that does not send it.
+  final String? written;
+
   /// Rule that was unmet.
   final WireStationBoardStationsTheatersFindingsRule rule;
 
@@ -327,6 +331,7 @@ class WireStationBoardStationsTheatersFindings {
     section: json['section'] as String,
     key: json['key'] as String,
     value: json['value'] as String,
+    written: json['written'] == null ? null : json['written'] as String,
     rule: WireStationBoardStationsTheatersFindingsRule.fromJson(json['rule'] as Map<String, dynamic>),
     note: json['note'] == null ? null : json['note'] as String,
     reason: json['reason'] as String,

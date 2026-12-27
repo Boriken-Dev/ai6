@@ -56,7 +56,7 @@ pub(crate) enum Condition {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Entity {
     /// `run`, `mission`, `station`, `approval`, `brief`, `proposal`, `report`, `charge`,
-    /// `account` or `assistant_proposal`.
+    /// `account`, `revocation` or `assistant_proposal`.
     kind: Cow<'static, str>,
     id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -71,7 +71,8 @@ pub(crate) struct Item {
     /// Stable for the same condition, so a page can keep its place.
     id: String,
     /// `blocked_run`, `green_ink`, `held_brief`, `mission_proposal`, `station_dark`,
-    /// `config_refused`, `report`, `charge_failed`, `charge_lapsed`, `charge_missing`, `login_needs_person` or
+    /// `config_refused`, `report`, `charge_failed`, `charge_lapsed`, `charge_missing`, `login_needs_person`,
+    /// `revocation_unread` (a revocation the gateway cannot read, which stops every use of a sealed secret) or
     /// `assistant_proposal`: a proposal from an assistant outside AI6 that waits for the person's
     /// Confirm (`GET /v1/user/assistant/proposals`).
     kind: Cow<'static, str>,
@@ -426,6 +427,33 @@ pub(crate) async fn read(
                 .is_none_or(|operation| station.operations.contains(operation))
         })
         .collect();
+
+    // What stops the whole site, as the gateway's own trust reads it. Every gateway names the
+    // record by the same item, so a site has one however many say it.
+    for degradation in &board.gateway_degraded {
+        if degradation.kind != crate::board::REVOCATION {
+            continue;
+        }
+        let name = plain(&degradation.subject);
+        found.push(item(
+            format!("revocation_unread:{name}"),
+            "revocation_unread",
+            Condition::Current,
+            "A revocation cannot be read, so no sealed secret is used until it reads".to_owned(),
+            Some(plain(&degradation.reason)),
+            Entity {
+                kind: "revocation".into(),
+                id: name,
+                operation_id: None,
+                station_id: None,
+            },
+            target(Page::Stations, &[]),
+            "gateway",
+            now,
+            None,
+            None,
+        ));
+    }
 
     // Runs: the Mission list, which also names each Mission.
     let mut runs_read = Coverage::new("runs", "Runs", now);
@@ -1132,6 +1160,8 @@ pub(crate) async fn read(
     found.sort_by(|left, right| {
         rank(left.condition)
             .cmp(&rank(right.condition))
+            // What stops the whole site is never the item a long list cuts.
+            .then((left.kind != "revocation_unread").cmp(&(right.kind != "revocation_unread")))
             .then(
                 right
                     .since
@@ -1234,7 +1264,9 @@ fn scope_of(operation: Option<&str>) -> String {
 pub(crate) fn attention_of(kind: &str) -> Attention {
     match kind {
         "green_ink" | "secret_prompt" | "held_brief" | "mission_proposal"
-        | "assistant_proposal" | "login_needs_person" => Attention::NeedsPerson,
+        | "assistant_proposal" | "login_needs_person" | "revocation_unread" => {
+            Attention::NeedsPerson
+        }
         _ => Attention::WorthALook,
     }
 }
@@ -1657,6 +1689,7 @@ mod tests {
             "mission_proposal",
             "assistant_proposal",
             "login_needs_person",
+            "revocation_unread",
         ] {
             assert_eq!(attention_of(kind), Attention::NeedsPerson, "{kind}");
         }

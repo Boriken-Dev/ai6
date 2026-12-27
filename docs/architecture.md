@@ -143,7 +143,7 @@ recipients are not disclosed by denial errors.
 A recipient in another Operation needs a [compartment](compartments.md#cables) giving the sender
 `cable.send` there, as well as the grants; a `compartment` recipient is what one covers, under its
 own fan-out and buckets. The Cable grants alone reach across only with `cross_operation =
-"station_grants"`, a weakening.
+"station_grants"`, which is reported.
 
 The lifecycle is `queued`, `delivered`, `held`, `refused`, `acked`, `expired` or
 `failed`. Retries preserve the Cable ID and are idempotent. The default TTL is 15 minutes

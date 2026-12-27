@@ -331,12 +331,12 @@ enum SecretTrustCommand {
         /// A root's public key, `ed25519:HEX`; repeat for several.
         #[arg(long = "root", value_name = "KEY")]
         roots: Vec<String>,
-        /// Accept scope-key records and secret requests unsigned, and sign none (a weakening
-        /// the Station reports at each start).
+        /// Accept scope-key records and secret requests unsigned, and sign none (the Station
+        /// reports this at each start).
         #[arg(long, conflicts_with = "roots")]
         unsigned: bool,
         /// Wrap scope keys, seal harness logins and seal requests to a Station's published
-        /// sealing key when no certificate vouches for it (a weakening the Station reports).
+        /// sealing key when no certificate vouches for it (the Station reports this).
         #[arg(long)]
         uncertified_stations: bool,
         /// How far apart two clocks may be, in seconds, when a request's or a certificate's times
@@ -351,20 +351,20 @@ enum SecretTrustCommand {
         /// writes, instead of the key sealed in the Registry.
         #[arg(long, value_name = "PATH")]
         signer_file: Option<String>,
-        /// Do not refuse a certificate a root revoked (a weakening the Station reports).
+        /// Do not refuse a certificate a root revoked (the Station reports this).
         #[arg(long)]
         ignore_revocations: bool,
         /// How often the Registry's revocations are read again, in seconds (default 5).
         #[arg(long, value_name = "SECONDS")]
         revocation_refresh: Option<f64>,
         /// The longest a device certificate may be valid for this host to take it, besides the clock
-        /// skew, in seconds (default 28800; a larger one is a weakening the host reports).
+        /// skew, in seconds (default 28800; the host reports a larger one).
         #[arg(long, value_name = "SECONDS")]
         device_lifetime_max: Option<f64>,
     },
     /// Seal M's key to the Headquarters-eligible Stations in the Registry, with its certificate:
     /// each to the sealing key a certificate with `--headquarters` names, and none without one.
-    /// Any of them can sign, which is the weakening a vault or HSM does not have.
+    /// Any of them can sign, which a vault or HSM does not allow.
     SealKey {
         #[arg(long, value_name = "PATH")]
         key: PathBuf,
@@ -1364,6 +1364,21 @@ async fn serve(args: ServeArgs) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // A second install that shares the state folder is told so; it is never refused.
+    match ai6::station::second_install::claim_state_dir(
+        ai6::station::second_install::Program::Station,
+        &opened.state_dir,
+        located.path.as_deref(),
+        located.registry_location().ok().as_deref(),
+    ) {
+        Ok(Some(said)) => eprintln!("ai6: warning: {said}"),
+        Ok(None) => {}
+        Err(error) => eprintln!(
+            "ai6: warning: {}: which bootstrap file the state folder is for could not be kept: \
+             {error}",
+            opened.state_dir.display()
+        ),
+    }
     // The Station owns its identity and keys: what is open to other users is closed before use.
     let kept = ai6::station::private_files::keep_private(&opened.state_dir, &opened.identity_dir);
     if let Some(report) = kept.report() {

@@ -33,7 +33,7 @@ that mark a failed turn as a provider's limit). Unknown keys are refused when th
 - An agent that dies is reported with its exit status and the last lines it wrote outside the
   protocol.
 - A Mission's Run at `desk` clearance is refused, because AI6 does not choose an external
-  agent's tools, unless `unconfined_desk = true`, reported as a weakening.
+  agent's tools, unless `unconfined_desk = true`, which is reported.
 - Cable and assistant MCP servers are passed as HTTP `mcpServers`; an agent without HTTP MCP
   support is refused when the Run needs it. Theater tools are refused; on a remote Theater the agent works through the client's `fs/*` and `terminal/*` requests, answered from the Theater, and only with `client_tools = true`.
 - The Agent's context and a restricted Run's limits go in front of the first prompt (ACP v1

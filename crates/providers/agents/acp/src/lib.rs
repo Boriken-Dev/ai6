@@ -107,7 +107,7 @@ pub struct AcpSettings {
     pub poll_ms: i64,
     /// Starts a `desk` Run with whatever tools the agent has: AI6 does not choose an ACP
     /// agent's tools, so it cannot keep commands from one, and without this the Run is
-    /// refused. Reported as a weakening.
+    /// refused. The Station reports this setting.
     #[schema(section = "agent")]
     #[map(default)]
     pub unconfined_desk: bool,
@@ -115,7 +115,7 @@ pub struct AcpSettings {
     /// requests when the client offers them, and never itself. On a remote Theater the Station
     /// answers those requests from the Theater, so a Run there starts only with this set: AI6 cannot
     /// tell such an agent from one that works on the Station's own machine, and without this the
-    /// Run is refused. Reported as a weakening.
+    /// Run is refused. The Station reports this setting.
     #[schema(section = "agent")]
     #[map(default)]
     pub client_tools: bool,

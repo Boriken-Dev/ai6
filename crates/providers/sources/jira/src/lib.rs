@@ -67,7 +67,7 @@ pub struct Settings {
     #[schema(title = "Site", destination)]
     site: String,
     /// A PEM file of certificate authorities to trust besides the public roots, by absolute path.
-    /// A set one is reported as a weakening: more authorities can vouch for this service.
+    /// A set one is reported: more authorities can then vouch for this service.
     #[schema(title = "Certificate authorities", destination)]
     ca_file: Option<PathBuf>,
     /// The project key; a bare string under `sources` is this value.

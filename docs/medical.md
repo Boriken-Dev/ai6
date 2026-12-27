@@ -3,7 +3,7 @@
 Medical watches the health of Agents. The [watchdog](watchdog.md) catches a Run that
 stalls or loops. This page covers the rest: what Runs consume, which Runs have read
 input an attacker could have written, and how an Agent that misbehaves is stopped
-everywhere. Every setting here has a default and can be overridden; weakening a default is
+everywhere. Every setting here has a default and can be overridden; changing a default is
 a choice the configuration makes visible, never a silent one.
 
 ## Usage
@@ -174,7 +174,7 @@ Lifting does not by itself forget the incidents that caused the quarantine: the 
 still holds them, so with a full count the next incident quarantines it again at once. A lift
 chooses: `reset: true` (`--reset`) starts the count again from the lift, `reset: false` (`--keep`)
 keeps the incidents. A lift that says neither follows the Operation's `reset_on_lift`, which is off
-by default, so the strict choice (keep) is the default and `reset_on_lift = true` is the weakening.
+by default, so the strict choice (keep) is the default and `reset_on_lift = true` lets a lifted count start over.
 `GET /v1/user/quarantine` and the lift's answer show the counts the Registry holds (stalls and
 loops, budget stops, blown covers: the history it keeps, not only the window), and the audit entry
 says `[reset]`, `[kept]` or `[default]` before the reason.

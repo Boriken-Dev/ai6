@@ -836,7 +836,13 @@ where
     record_audits_or_each(intake.as_ref(), &outside_policy);
     let startup_recovery = recover_startup_missions(&mut missions)?;
     trials::remove_orphans(&state_dir);
-    let listener = TcpListener::bind(config.address).await?;
+    let listener = TcpListener::bind(config.address).await.map_err(|error| {
+        crate::station::second_install::listen_error(
+            error,
+            config.address,
+            "[station] listen, or --listen",
+        )
+    })?;
     let handoff = config.station.node_handoff.clone();
     let node_limits = &config.station.limits().node;
     let (first_byte, silent) = (

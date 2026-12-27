@@ -14,7 +14,7 @@ use ai6::{AuditRecord, SqlProvider};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::controls::tests::{STATION_TOKEN, Served, served_with_roster};
+use crate::controls::tests::{STATION_TOKEN, Served, served_configured};
 
 /// `watcher-007` reads and decides in G, reads the audit of G and of Station `worker`;
 /// `viewer-007` only reads G.
@@ -64,6 +64,14 @@ async fn fixture() -> Fixture {
 
 /// As [`fixture`], with the charges M and every Station must have only when `covered`.
 async fn fixture_with(covered: bool) -> Fixture {
+    fixture_configured(covered, |gateway| gateway).await
+}
+
+/// As [`fixture_with`], with `configure` applied to the gateway before it serves.
+async fn fixture_configured(
+    covered: bool,
+    configure: impl FnOnce(crate::Gateway) -> crate::Gateway,
+) -> Fixture {
     let config = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", config.path().join("config.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
@@ -97,7 +105,7 @@ async fn fixture_with(covered: bool) -> Fixture {
             )
             .unwrap();
     }
-    let served = served_with_roster(ROLES, Some(source.clone())).await;
+    let served = served_configured(ROLES, Some(source.clone()), None, configure).await;
     Fixture {
         served,
         source,
@@ -1451,4 +1459,63 @@ fn a_refusal_for_an_unknown_operation_says_what_was_refused() {
     let refused = crate::ApiError::from(crate::GatewayError::StationAway);
     assert!(refused.message.contains("away"), "{}", refused.message);
     assert!(!refused.message.contains("gateway request was refused"));
+}
+
+/// A revocation the gateway cannot read is one item that needs a person, naming the record and
+/// what ends it, until it reads again; Stations are still believed meanwhile.
+#[cfg(feature = "cli")]
+#[tokio::test]
+async fn a_revocation_the_gateway_cannot_read_is_one_item_until_it_reads_and_locks_no_station_out()
+{
+    use crate::station_link_tests::certified;
+    use ai6::directorates::q::sealing::{Revocation, publish_revocation};
+
+    let root = certified::root();
+    let trust = certified::trust(&root);
+    let fixture = fixture_configured(true, |gateway| gateway.secret_trust(trust)).await;
+    let registry = &fixture.served.registry;
+    let revocation = Revocation::issue(&root, "station:far", 4, 1.0);
+    publish_revocation(registry, &revocation, "root", 1.0).unwrap();
+    let operator = fixture.served.operator.clone();
+    let summary = fixture.summary(&operator).await;
+    assert!(items(&summary, "revocation_unread").is_empty(), "{summary}");
+
+    let sealed = fixture.served.directory.path().join("sealed");
+    for record in std::fs::read_dir(&sealed).unwrap() {
+        std::fs::write(record.unwrap().path(), "{").unwrap();
+    }
+    let summary = fixture.summary(&operator).await;
+    let unread = items(&summary, "revocation_unread");
+    assert_eq!(unread.len(), 1, "{summary}");
+    assert_eq!(
+        summary["items"][0]["kind"], "revocation_unread",
+        "{summary}"
+    );
+    assert_eq!(unread[0]["attention"], "needs_person");
+    assert_eq!(unread[0]["condition"], "current");
+    assert_eq!(
+        unread[0]["id"],
+        "revocation_unread:secret-revoked/station:far/4"
+    );
+    let detail = unread[0]["detail"].as_str().unwrap();
+    assert!(detail.contains("secret-revoked/station:far/4"), "{detail}");
+    assert!(
+        detail.ends_with("--root KEY --subject station:far --serial 4 --publish`"),
+        "{detail}"
+    );
+    let said = summary.to_string();
+    assert!(!said.contains(&root.public_key().to_text()), "{said}");
+    assert!(!said.contains(&revocation.signature), "{said}");
+    // One who reads no Station is not told what is wrong with the gateway.
+    let viewer = fixture.summary(&fixture.served.viewer).await;
+    assert!(items(&viewer, "revocation_unread").is_empty(), "{viewer}");
+
+    // A certified Station's proof is taken as before: the row locks no one out.
+    let station = certified::credential(&root, "worker", 1);
+    let registered = certified::register(&fixture.served.base, &station, "run-past", None).await;
+    assert!(registered.status().is_success(), "{}", registered.status());
+
+    publish_revocation(registry, &revocation, "root", 2.0).unwrap();
+    let summary = fixture.summary(&operator).await;
+    assert!(items(&summary, "revocation_unread").is_empty(), "{summary}");
 }

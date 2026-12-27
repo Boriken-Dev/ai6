@@ -190,7 +190,7 @@ model and starts her only if that is exactly her server's tools. Codex 0.164 giv
 model its code-mode JavaScript tools (`functions.exec`, `functions.wait`) and offers MCP
 tools only through them, which this check refuses, so with that release she starts on Codex
 only [with scripts](#her-scripts-on-codex), where those two tools are admitted inside Codex's
-sandbox as a reported weakening. Either harness that calls a tool outside what her mode
+sandbox, which is reported. Either harness that calls a tool outside what her mode
 allows is ended at once ([restricted Runs](agents.md#chief-of-staff)).
 
 The mode is built from parts (MCP servers, interpreters, skills, network policy, the
@@ -360,7 +360,7 @@ Moneypenny changes nothing herself. Her write tools only propose:
 | `propose_agent_link_revoke` | A link to your own agent revoked: it is closed and its tool tokens withdrawn when you confirm | none to propose; the route decides (your own, or `account.manage` for anyone's) |
 | `propose_library_approval` | A library a Station found, approved by its digest and the trust shown on the card | `plugin.manage` on `config:plugin` and `station.read` on the Station |
 | `propose_mcp_tools` | Listing a configured MCP server's tools on a named Station. Confirm starts the server's configured command there, lists its tools and stops it | `config.read` on `config:mcp` |
-| `propose_resources_apply` | Several roster records (operations, agents, roles, covers or your own `assistant` settings, at most `[assistant.gateway] apply_records` of them) applied at once, all or none. The card shows what each would create or change, and what it loosens, from a dry run made as you | `roster.manage` for every kind it takes, which is what the route asks of each kind named; the configuration families that need `config.manage` (secrets, providers, the Station's own tables) are not offered |
+| `propose_resources_apply` | Several roster records (operations, agents, roles, covers or your own `assistant` settings, at most `[assistant.gateway] apply_records` of them) applied at once, all or none. The card shows what each would create or change, and what it puts outside the policy, from a dry run made as you | `roster.manage` for every kind it takes, which is what the route asks of each kind named; the configuration families that need `config.manage` (secrets, providers, the Station's own tables) are not offered |
 | `propose_shared_change` | One file of a group's shared repository ([workspace](#her-workspace)) | membership of the group |
 
 A drafted Mission shows as its own card: the title and brief as editable fields, where the Mission would
@@ -373,10 +373,10 @@ text however she worded it. A green ink decision names the Agent, the step and i
 chosen option's title and target), the Mission, when the request expires and how long an approval
 lasts, and is not signed if the request is no longer what the card showed (it was decided, expired,
 reopened or asked again). An apply of roster records shows what each would create or change and
-what it loosens. A Report's marking shows what differs, and says when it declassifies; a role, a
+what it puts outside the policy. A Report's marking shows what differs, and says when it declassifies; a role, a
 compartment and an assessment show what differs from what is stored. A library approval shows its
 trust (`publisher` admits any library that publisher's key signs for that file name), the changes
-and any weakenings from the gateway's preview. One Confirm applies the approval if the reported
+and what the gateway's preview found outside the policy. One Confirm applies the approval if the reported
 library and the Station's plugin record still match the preview. A change the
 route alone decides (revoking a key) says so instead of naming a permission, and a request the
 route answered with `200` and applied nothing shows as held, not as applied. The audit record of a
@@ -404,9 +404,9 @@ then sent through the same route as the app's own request, with its usual checks
 audit record: a roster edit is still checked against the whole roster and refused if it
 would leave it unacceptable. She is told how it went. She may propose her own settings too
 (`propose_roster_edit` with kind `assistant`, key `assistant`): the proposal is checked as
-settings before it is shown, and its summary ends with `Weakens: …` naming what it loosens or
-redirects against the settings in force: a weakening not already set, an interpreter, host or
-looser network policy, a personal, shared or organisation repository that changes, a skill
+settings before it is shown, and its card names what it puts outside the policy or
+redirects against the settings in force: a finding not already there, an interpreter, host or
+network policy that reaches more, a personal, shared or organisation repository that changes, a skill
 added or with another path or pin, and a group or person table removed or changed. So that is
 in view before anyone confirms it; when the settings in force cannot be read, nothing is
 proposed.
@@ -466,9 +466,9 @@ same keys as one record of kind `assistant`, keyed `settings`, in the table
 JSON object, replacing the whole record) or removes it to go back to the defaults, through the
 API or in the same settings section. It is
 checked as the table is: an unknown key, a repository AI6 refuses or a record under another key
-is refused with `422` and changes nothing. The answer lists what the record loosens or
+is refused with `422` and changes nothing. The answer lists what the record puts outside the policy or
 redirects against the settings it replaced (`weakened`, as her proposals word it), and every
-Station logs and reports each setting looser than its default as it takes the change up.
+Station logs and reports each setting that differs from its default as it takes the change up.
 
 Her workspace on the Station holds:
 
@@ -493,7 +493,7 @@ A change to a shared repository is a proposal, through `propose_shared_change` (
 group, a file path, its new text and a commit subject), and only for a member of that group;
 anyone else's request is refused. Confirmed, it is committed under the person's name with the
 same trailer. With `write = true` for that group (or for `org`) it is committed at once and
-audited `moneypenny.shared.write`; that setting is a weakening, as are `allow_elevated` and
+audited `moneypenny.shared.write`; that setting is reported, as are `allow_elevated` and
 any `write = true`, and each is logged when a Station starts or its roster changes.
 
 The change is made from what she read: as the Station sees her call, it reports what the file
@@ -606,7 +606,7 @@ interpreters = []
 A `[assistant.group.<group>]` or `[assistant.person.<id>]` table takes the same keys and may
 only narrow them: fewer interpreters, a stricter network (`denied` before `limited` before
 `open`), fewer hosts, more `denied_networks`, `unsandboxed_scripts = false`. A table that
-would widen one is refused when the roster loads, naming the key (`assistant.group.contractors.network: "open" is looser
+would widen one is refused when the roster loads, naming the key (`assistant.group.contractors.network: "open" reaches more
 than assistant.network`). Universal Exports works out what each message may use from the
 person's groups and their own table, and every Station caps it by its own roster again, so
 nothing widens on the way.
@@ -649,7 +649,7 @@ these limits; a Station that has them as files logs it each time her harness sta
 `allowManagedHooksOnly` there would drop the hook that keeps her web fetches to their hosts.
 
 A shell in the interpreter list (`bash`, `sh`, `env`) runs any program the sandbox allows, not
-only the shell, so the Station logs it as a weakening; prefer a single scripting interpreter.
+only the shell, so the Station logs it; prefer a single scripting interpreter.
 
 Her web tools follow the same policy. Under `limited` she may fetch pages from the hosts
 listed (`*.example.com` covers every name under `example.com`), and a hook refuses every other
@@ -663,7 +663,7 @@ On an account of a pool, her network is the pool's own when the pool sets one
 record's otherwise; whoever edits the pool record sets it (`config.manage` on `config:pools`, as
 for any other field of a pool). The group and person tables
 narrow it as they narrow the record's, and a table asking for more than the record is still
-refused. `limited` with hosts and `open` are each reported as a weakening (`assistant.network`,
+refused. `limited` with hosts and `open` are each reported (`assistant.network`,
 `pool.<id>.assistant_network`) when the configuration is loaded and each time her harness
 starts, and an edit that widens a pool's network is reported in the answer and audited with the
 person who made it.
@@ -672,7 +672,7 @@ A harness that cannot be kept to AI6's MCP servers and no other network is not s
 unless the network is `open`: Claude Code, Codex and the Antigravity CLI handler can be kept to
 it, an `acp` agent cannot (it has tools and a network of its own that AI6 cannot cut), so with
 `handler = "acp"` her conversation is refused, naming the handler and why, until the operator
-sets `network = "open"` and accepts the weakening it is reported as. What no setting covers is
+sets `network = "open"` and accepts that it is reported. What no setting covers is
 the harness's link to its own model, the model's server-side tools and the harness's other
 traffic (telemetry, update checks): those are the harness's own.
 
@@ -806,12 +806,11 @@ What differs from Claude Code:
 - **Any command, not only the interpreters.** Codex 0.164 offers the model only its code-mode
   tools, `functions.exec` (JavaScript that calls her server's tools and the command tools) and
   `functions.wait`, and keeps no list of allowed programs: inside the sandbox she may run any
-  command. Each harness started with scripts reports that as a weakening (`ai6: weakening:
-  Codex gives Moneypenny's thread functions.exec and functions.wait …`, and a `weakened`
+  command. Each harness started with scripts reports it (`Codex gives Moneypenny's thread functions.exec and functions.wait …`, and a `weakened`
   event first). The tool check reads the tools `exec` declares and admits only the command
   tools, Codex's patch tool when she has files to write, her servers' tools and resource
   tools, and a clock; anything else stops her start (`AI6_CODEX_TOOL_CHECK=warn` starts it as a
-  weakening). Codex 0.164 always declares the patch tool, so there she needs `files` to start
+  report). Codex 0.164 always declares the patch tool, so there she needs `files` to start
   with interpreters.
 - **No network for scripts.** Codex's app server enforced no host list for a profile's
   network in Codex 0.164 (with network on, a script reached unlisted hosts and the Station's
@@ -828,7 +827,7 @@ Whether Codex's sandbox runs is asked once in 15 minutes per executable and conf
 the handler runs `codex sandbox -P` with the same kind of profile, no model involved. Where it
 fails (Windows without MXC, a Linux host that refuses bubblewrap), she starts without scripts,
 as on a Station where Claude Code has no sandbox, unless `unsandboxed_scripts = true`: then
-Codex runs her commands with no sandbox (`danger-full-access`), the weakening above.
+Codex runs her commands with no sandbox (`danger-full-access`), as reported above.
 
 ## Her skills
 
@@ -879,7 +878,7 @@ against its pin (an unpinned overlay only under `[overlays] unpinned`), and the 
   rest of the Run, an injected command runs before she reads the skill, and `model`,
   `effort` or `context` change her Run, so none of these loads by default.
 
-`skills_allow_tools` is a weakening, logged and reported at check-in as `allow_elevated` is.
+`skills_allow_tools` is logged and reported at check-in as `allow_elevated` is.
 The gateway holds no overlay, so the `/` menu of the app names each skill with the overlay it
 comes from and cannot tell one kept for the model (`user-invocable: false`) from one a person
 may run.
@@ -1346,13 +1345,13 @@ page ends the older one; nothing is audited as published until then). It serves 
 viewer has no permissions to read with, and its bar says it is public and does not name you.
 The app asks before it turns one on. `[assistant.pages] public = false` lets nobody make one and
 stops every one there is. On the API's own origin (no `[unex.pages] origin`) a gateway with
-public links allowed reports it as a weakening at start: an outsider then sees a page she made
+public links allowed reports it at start: an outsider then sees a page she made
 under the app's address.
 
 Pages run scripts by default, and reach only their own files and feeds (`network = "own"`): no
 outside request, so a dashboard needs its libraries in its bundle. Setting `network = "open"` lets
 a page fetch from anywhere, which lets its script send what its feeds read to any host; the
-gateway reports it as a weakening (`assistant.pages.network`) when the roster is saved. What
+gateway reports it (`assistant.pages.network`) when the roster is saved. What
 pages cannot do is act as the app. Every response
 carries `Content-Security-Policy: sandbox ...` without `allow-same-origin`, so the page is an
 opaque origin that reads no cookie, storage or sign-in of its host, `/v1` answers it no CORS header,
@@ -1392,7 +1391,7 @@ Once allowed, the bar says so with a **Stop reading my data** button, which with
 allowance (audited as `moneypenny.page.feeds_withdrawn`).
 Options, set by an administrator for everyone:
 `scripts = false`, `network = "own"` (its own files and feeds, the default) or `"none"` (its own
-files), `network = "open"` (anywhere, a weakening), `feeds = false`, and a separate origin for pages (`ai6.cfg`'s `[unex.pages] origin`). You may also open one
+files), `network = "open"` (anywhere, reported), `feeds = false`, and a separate origin for pages (`ai6.cfg`'s `[unex.pages] origin`). You may also open one
 page with the network off.
 
 The remaining risk, plainly: a dashboard she made after reading text someone else wrote can be
@@ -1667,7 +1666,7 @@ Revoked links are kept for the person to see for `[registry.limits.agent_links] 
 removed by the next bind after that; only links that stand count against `links`. A row of the Registry
 that cannot be read counts as standing for its key and person, so it cannot be bound around.
 
-Raising a count or a time in the table loosens the link, and the roster editor reports it as it does any
+The roster editor reports a count or a time raised in the table as it does any
 other raised bound, except for `idle_ping` and `refusal_window`, which pace; `none` removes a count. The
 settings are read when a socket opens, from the gateway's loaded roster, so a socket that is not yet
 accepted never reads the roster. A key that is trusted is a key kept somewhere: whoever holds the relay's
@@ -1711,7 +1710,7 @@ under a token for one conversation; a WebMCP registration would offer them to an
 outside that token.
 
 An agent a provider does not verify (`identity.verified` false) is refused by default;
-`[oo.agents] unverified = true` allows it, and the page reports that as loosened.
+`[oo.agents] unverified = true` allows it, and the page reports that.
 
 #### Agents added by hand
 
@@ -1722,15 +1721,15 @@ hand or found on a network, is never trusted. The web page's `connect-src` is it
 `[oo.agents] origins` (default none) lists the `wss://host[:port]` origins the page may dial, and the
 reverse proxy's policy must name the same; with none the page says why and offers a provider or the desktop
 app. A bare `wss:` allows every host, and a `ws:` origin allows an unencrypted link: both are shown on the
-page as loosened by the deployment.
+page as set by the deployment.
 
 The desktop app opens that link through a child program, `ai6ctl agent dial URL --peer ID`, with ACP lines
 on the child's standard input and output; pairing is `ai6ctl agent pair URL`, which reads the PIN from its
 standard input and prints the agent's peer ID. The proof, the pairing and the relay are the bridge's
 (`coqui-acp-bridge`), so the app holds no cryptography and the child refuses any key but the pinned one
 before a line reaches the app. The app finds `ai6ctl` in the file `AI6CTL` names, else beside its own
-executable, and on `PATH` only when `[oo.agents] ai6ctl_from_path = true` (default false, reported as
-loosened), and keeps its identity and the keys it paired in
+executable, and on `PATH` only when `[oo.agents] ai6ctl_from_path = true` (default false, and then
+reported), and keeps its identity and the keys it paired in
 `outer-office/agent-links` under the user's local application data (`%LOCALAPPDATA%`, `$XDG_DATA_HOME` or
 `~/.local/share`), a directory only the user may read, given to the child as `AGENTIC_PEER_HOME`. The PIN
 goes to the child's standard input and is not kept.
@@ -1816,7 +1815,7 @@ The choice is fixed for the conversation. **Your agents**, in her menu, is where
 (it shows the command with the origin, the gateway's peer ID and the code filled in, and the code's
 expiry), confirms a pending link after comparing its peer ID, lists and disconnects links behind a
 confirmation, asks a browser provider for agents, and adds agents by hand. It also lists what the
-deployment loosened.
+deployment changed.
 
 On an own agent's conversation the chat adds:
 
@@ -1844,10 +1843,10 @@ agent may bring tools of its own besides; those are the agent's, outside AI6's v
 
 ### Settings of an own agent, and what is reported
 
-Each setting has a strict default and is the person's or the operator's to weaken; a weakening is
+Each setting has a strict default and is the person's or the operator's to change; a change past the default is
 reported where the operator edits it and, for the roster, is audited with who set it.
 
-| Setting | Default | A value reported as a weakening |
+| Setting | Default | A value that is reported |
 | --- | --- | --- |
 | `[assistant.own_agent]` (all rows of [the table above](#linking-it)) | each as the table gives | any bound raised above its default, `none` for a count included; `idle_ping` and `refusal_window` only pace and are never reported. A bound that cannot work (a code that lasts no time, a person who may hold no link) is refused |
 | `assistant.own_agent` on `config:assistant` | held by every seeded role | none: removing it from every role turns the feature off |

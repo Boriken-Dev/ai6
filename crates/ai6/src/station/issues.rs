@@ -505,7 +505,11 @@ fn link_review_pulls(
             }
             let tracker = trackers
                 .entry((operation.id.clone(), setup.name.clone()))
-                .or_insert_with(|| build(&setup.provider, &setup.settings).ok());
+                .or_insert_with(|| {
+                    let built = build(&setup.provider, &setup.settings).ok()?;
+                    let place = format!("Operation {:?}, tracker {}", operation.id, setup.name);
+                    crate::station::unasked::asked_for_pulls(&place, built)
+                });
             let Some(tracker) = tracker else {
                 continue;
             };

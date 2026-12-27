@@ -106,7 +106,8 @@ class AttentionEntry {
   final String id;
 
   /// `blocked_run`, `green_ink`, `held_brief`, `mission_proposal`, `station_dark`,
-  /// `config_refused`, `report`, `charge_failed`, `charge_lapsed`, `charge_missing` or `login_needs_person`.
+  /// `config_refused`, `report`, `charge_failed`, `charge_lapsed`, `charge_missing`, `login_needs_person` or
+  /// `revocation_unread`.
   final String kind;
   final AttentionCondition condition;
 

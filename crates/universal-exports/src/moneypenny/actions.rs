@@ -1537,7 +1537,7 @@ static WRITE_TOOLS: &[WriteTool] = &[
          role, cover, or your own [assistant] settings) with a definition: the \
          keys of its table in the configuration files. The roster checks the \
          whole roster when it is confirmed. Nothing changes until the person \
-         confirms it in the app; a setting looser than its default is named in \
+         confirms it in the app; a setting that allows more than its default is named in \
          the proposal. Needs roster.manage.",
         RosterEditArgs,
         |schema| {

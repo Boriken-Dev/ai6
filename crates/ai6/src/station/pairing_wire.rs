@@ -31,7 +31,7 @@ pub struct PairingRequest {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PairingAction {
     /// Read listener status, effective `[peers]` options, whether a PIN is active (without its
-    /// secret value), active PIN slots, and `[peers]` weakenings.
+    /// secret value), active PIN slots, and the `[peers]` settings that differ from their defaults.
     Status,
     /// Create a single-use or bounded invitation secret and `ai6-join:` link.
     Invite(PairingInviteRequest),

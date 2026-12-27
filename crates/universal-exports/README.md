@@ -92,7 +92,7 @@ directory_config = { source = { file = { path = "accounts.toml", format = "toml"
 ```
 
 `authenticators` is ordered: a name and a password go to each people's provider in turn, and a bearer key to the key provider (`coqui_access_key`), which people can make their own keys with (`ai6ctl keys`). A configuration is limited to 64 nested values. A credential written inline in one is
-reported as a weakening: name a file instead.
+reported: name a file instead.
 
 For an existing authenticated reverse proxy, configure the same identity header it already
 asserts upstream:
@@ -187,7 +187,7 @@ All `/v1/station/` paths require the Station bearer credential.
 | `POST` | `/v1/user/operations/{operation_id}/pools/{pool}/{account}/usage` | Require `pool.read`; ask a Station holding the account to read its usage now (`200` once answered, `202` while it waits). |
 | `POST` | `/v1/user/operations/{operation_id}/pools/{pool}/{account}/clear-limit` | Require `pool.manage`; lift an account's provider limit, audited. |
 | `GET` | `/v1/user/roster/{kind}` | Require `roster.read` on `config:roster`; list the roster's `operations`, `agents`, `roles`, `covers` or `assistant` (Moneypenny's settings, one record keyed `assistant`) with the revision and whether it takes edits. |
-| `PUT`, `DELETE` | `/v1/user/roster/{kind}/{key}` | Require `roster.manage` on `config:roster`; store (a JSON object) or remove one record through the roster source. The whole roster is checked first: `422` with the reason when it would not be acceptable, `409` for a read-only source. An accepted `assistant` record answers with the settings it loosens (`weakened`). Accepted and refused edits are audited. |
+| `PUT`, `DELETE` | `/v1/user/roster/{kind}/{key}` | Require `roster.manage` on `config:roster`; store (a JSON object) or remove one record through the roster source. The whole roster is checked first: `422` with the reason when it would not be acceptable, `409` for a read-only source. An accepted `assistant` record answers with the settings it puts outside the policy or redirects (`weakened`). Accepted and refused edits are audited. |
 | `GET` | `/v1/user/operations/{operation_id}/agent-roles` | Require `agent.read`; return the Headquarters Station role catalog merged with this Operation's validated overrides. Each role has `operation_override` to identify whether it replaces the Station definition. |
 | `PUT` | `/v1/user/operations/{operation_id}/agent-roles/{role_id}` | Require `agent.configure`; validate and store a role purpose and policy in the shared Registry. |
 | `DELETE` | `/v1/user/operations/{operation_id}/agent-roles/{role_id}` | Require `agent.configure`; remove the Operation override, fall back to the Station definition and record a metadata-only audit event. |
@@ -306,7 +306,7 @@ name), and the last two are printed as a warning at start.
 | `AI6_CONFIG` | The bootstrap file; must exist when set. | `ai6.cfg` in the user's, then the system's configuration directory |
 
 A secret reference in `ai6.cfg` may name an environment variable (`{ provider = "env", key =
-"NAME" }`), which is reported as a weakening. The `unex` record's keys are listed in [Configuration](https://boriken-dev.github.io/ai6/configuration/).
+"NAME" }`), which is reported. The `unex` record's keys are listed in [Configuration](https://boriken-dev.github.io/ai6/configuration/).
 
 ## Exit status
 

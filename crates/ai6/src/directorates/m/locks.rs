@@ -1,9 +1,9 @@
 //! Keys a parent Operation locks: the value it holds is a ceiling for every Operation under it.
 //!
-//! A child may set a locked key tighter, never looser. Only keys with an order of strictness can
+//! A child may set a locked key tighter, never past it. Only keys with an order of strictness can
 //! be locked ([`LockableKey::ALL`]). The check reads the resolved Operations, so a value a child inherits
 //! and one it sets count alike, and `inherit = false` is no way out: the key it then leaves unset
-//! is the loosest value there is.
+//! is past every ceiling.
 
 use std::collections::BTreeMap;
 
@@ -130,7 +130,7 @@ impl Held {
         })
     }
 
-    /// Whether `self` is looser than the `ceiling` an ancestor holds.
+    /// Whether `self` goes past the `ceiling` an ancestor holds.
     fn exceeds(&self, ceiling: &Self) -> bool {
         match (self, ceiling) {
             (Self::Limit(own, _), Self::Limit(Some(ceiling), _)) => {
@@ -175,7 +175,7 @@ impl Held {
     }
 }
 
-/// Refuses the first Operation that holds a key looser than an ancestor locks it, naming the
+/// Refuses the first Operation that holds a key past where an ancestor locks it, naming the
 /// key and both Operations.
 ///
 /// # Errors
@@ -207,7 +207,7 @@ pub(crate) fn check<'a>(
                 if own.exceeds(&ceiling) {
                     return Err(crate::directorates::m::roster::error(format!(
                         "Operation {id:?}: {key} is {} but its ancestor {:?} locks it at {} \
-                         (a child may set it tighter, never looser)",
+                         (a child may set it tighter, never past that)",
                         own.show(),
                         parent.id,
                         ceiling.show()
@@ -323,7 +323,7 @@ pub struct Ceiling {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Bound {
     /// A number no higher than `most`, in micro-dollars when `usd`; a child that sets none is
-    /// looser than any ceiling unless it inherits one.
+    /// past any ceiling unless it inherits one.
     AtMost {
         /// The highest value.
         most: u64,

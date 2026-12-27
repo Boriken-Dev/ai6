@@ -987,7 +987,13 @@ impl PeerService {
         self: Arc<Self>,
         shutdown: impl Future<Output = ()> + Send + 'static,
     ) -> std::io::Result<()> {
-        let listener = TcpListener::bind(self.listen).await?;
+        let listener = TcpListener::bind(self.listen).await.map_err(|error| {
+            crate::station::second_install::listen_error(
+                error,
+                self.listen,
+                "[station.peers] listen, or --peer-listen",
+            )
+        })?;
         self.serve_on(listener, shutdown).await
     }
 
@@ -1279,7 +1285,7 @@ impl PeerService {
             }
         }
         // A peer with no known address that has not dialed holds the switch unless the operator
-        // allowed going ahead (`switch_without_peers`, reported as a weakening).
+        // allowed going ahead (`switch_without_peers`, which is reported).
         if !limits.switch_without_peers {
             waiting += unaddressed;
         }

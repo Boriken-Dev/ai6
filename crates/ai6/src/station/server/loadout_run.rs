@@ -2,7 +2,7 @@
 //!
 //! A part the handler cannot apply refuses the Run with the reason, and the Mission waits until
 //! an operator's change lets it go on; the loadout may accept a part as unenforced, which is
-//! reported as a weakening, never done quietly.
+//! reported, never done quietly.
 
 use super::DaemonState;
 use crate::AgentEvent;
@@ -17,7 +17,7 @@ use crate::directorates::section_00::loadout::{
     LoadoutSupport, RunLoadout, SERVER_MISSING, SERVER_OPTIONAL_MISSING, SERVER_UNVERIFIED,
 };
 
-/// What the Station decided: the loadout to hand over and the weakenings to report.
+/// What the Station decided: the loadout to hand over and what to report.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Decided {
     pub(super) loadout: RunLoadout,

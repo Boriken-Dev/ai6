@@ -624,10 +624,10 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
 fn ensure_token(state_dir: &Path) -> io::Result<String> {
     let path = state_dir.join(TOKEN_FILE);
     let token = ensure_token_at(&path)?;
-    // A token that stays open to others is a weakening to report, not a reason to refuse to run.
+    // A token that stays open to others is reported, not a reason to refuse to run.
     if let Err(error) = crate::private_file::tighten(&path) {
         tracing::warn!(
-            "weakened: {} is open to other users and could not be made private: {error}",
+            "{} is open to other users and could not be made private: {error}",
             path.display()
         );
     }
@@ -1096,7 +1096,7 @@ impl Runner {
             .map_err(|error| error.to_string())?;
         use super::settings_status::{NoticeKind, SettingsNotice, log};
         let scope = format!("Run {key:?}");
-        match built.weakenings() {
+        match crate::station::unasked::handler_notices(built.as_ref()) {
             Ok(notices) => {
                 for notice in notices {
                     log("ai6", notice.in_scope(&scope));
@@ -1105,7 +1105,7 @@ impl Runner {
             Err(error) => log(
                 "ai6",
                 SettingsNotice::fallback(NoticeKind::Unavailable, "handler settings report")
-                    .detail(error.to_string())
+                    .detail(error)
                     .in_scope(&scope),
             ),
         }

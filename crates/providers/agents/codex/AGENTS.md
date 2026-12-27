@@ -408,10 +408,10 @@ same terms with code mode allowed, `exec_command` and `write_stdin` forbidden an
 allowed; that release, with `features.shell_tool=false`, declares the rest and neither of those, and
 a release that declares either is refused in `strict`. Deferred tools, an MCP
 server's among them, are left out of the description and not seen. The start is
-reported as a weakening in either mode (`Codex gives Moneypenny's thread functions.exec and
+reported in either mode (`Codex gives Moneypenny's thread functions.exec and
 functions.wait (code mode): her scripts may run any command inside Codex's sandbox, not only
-<interpreters>`, before any weakening the check found). On a failure `strict` refuses with `GUATIAO_ERR_UNSUPPORTED` naming
-what was found, before any app server starts; `warn` starts it, prints `ai6: weakening: …` on
+<interpreters>`, before anything the check found). On a failure `strict` refuses with `GUATIAO_ERR_UNSUPPORTED` naming
+what was found, before any app server starts; `warn` starts it, prints what it found on
 standard error and queues an event of kind `weakened` with that text first. The feature and
 server switches apply in both. The feature list and the server list are cached together in
 the process for `tool_check_lifetime_secs` (15 minutes) by executable, `--version` output, settings (without the working
@@ -423,7 +423,7 @@ within the 15 minutes is switched off only once the cached list expires.
 With Codex 0.164.0 every model in the catalog is sent `functions.exec` and `functions.wait`
 (code mode; `tool_mode = "code_mode_only"`), and no setting this handler passes removes them,
 so in `strict` answer-only threads and assistants without scripts are refused on that
-release; `warn` starts them as a weakening (fixtures in `tests/fixtures/codex-0.164.0/`). An
+release; `warn` starts them and reports them (fixtures in `tests/fixtures/codex-0.164.0/`). An
 MCP server's tools are offered only inside `functions.exec` there, so an assistant without
 scripts also finds its server missing; one with scripts is offered exactly
 `functions.exec` and `functions.wait` (`prompt-input-scripts.json`, `exec`'s description whole)
