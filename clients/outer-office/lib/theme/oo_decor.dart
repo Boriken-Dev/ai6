@@ -54,14 +54,18 @@ class OoStatusDot extends StatelessWidget {
   );
 }
 
-/// The Outer Office wordmark: "OO" in Cinzel in the accent gradient and, unless [compact],
+/// Outer Office's mark, one colour on nothing, for a theme to tint. It is the small drawing
+/// (`tool/brand_icons.dart`), so it is shown at 48 logical pixels at most.
+const ooMarkAsset = 'assets/brand/outer-office-mark.png';
+
+/// The Outer Office wordmark: the mark in the accent gradient and, unless [compact],
 /// "OUTER OFFICE" spaced beside it.
 class OoWordmark extends StatelessWidget {
   const OoWordmark({this.compact = false, this.size = 30, super.key});
 
   final bool compact;
 
-  /// The height of "OO", in logical pixels.
+  /// The size of the lettering's line, in logical pixels; the mark stands a fifth taller.
   final double size;
 
   @override
@@ -74,15 +78,11 @@ class OoWordmark extends StatelessWidget {
         end: Alignment.bottomCenter,
         colors: tokens.accentGradient,
       ).createShader(bounds),
-      child: Text(
-        'OO',
-        style: TextStyle(
-          fontFamily: ooDisplayFamily,
-          fontWeight: FontWeight.w700,
-          fontSize: size,
-          height: 1,
-          color: tokens.accent,
-        ),
+      child: Image.asset(
+        ooMarkAsset,
+        width: size * 1.2,
+        height: size * 1.2,
+        filterQuality: FilterQuality.medium,
       ),
     );
     return Semantics(

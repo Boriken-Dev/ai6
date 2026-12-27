@@ -531,6 +531,3 @@ class _TopBar extends StatelessWidget {
     );
   }
 }
-
-/// The Outer Office app icon from the brand pack, 256 px.
-const ooAppMark = 'assets/brand/outer-office-256.png';

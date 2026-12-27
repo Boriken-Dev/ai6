@@ -23,7 +23,7 @@ void main() {
         'flutter_assets',
         'assets',
         'brand',
-        'outer-office-256.png',
+        'outer-office-notice.png',
       ].join(Platform.pathSeparator),
     );
     icon.createSync(recursive: true);
@@ -34,7 +34,7 @@ void main() {
     final path = appIconPath(executable: program().path, onWindows: true);
     expect(path, isNotNull);
     expect(File(path!).isAbsolute, isTrue);
-    expect(path, endsWith('outer-office-256.png'));
+    expect(path, endsWith('outer-office-notice.png'));
     expect(File(path).existsSync(), isTrue);
   });
 
