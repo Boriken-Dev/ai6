@@ -187,6 +187,54 @@ fn markdown_keeps_tables_and_task_lists_and_titles_are_escaped() {
     assert!(html.contains("<title>a &lt;b&gt;</title>"));
 }
 
+/// The globe is the brand's own drawing, and the documents' own policy lets the tab show it.
+#[test]
+fn the_gateways_own_documents_carry_the_globe_as_their_policy_allows() {
+    let html = frame_html(
+        &page("page-a", "p", &one("index.html", "<p>x</p>")),
+        &Viewing::Public,
+        "",
+        "f/",
+        (&AssistantPageLimits::default(), PageNetwork::None),
+        None,
+    );
+    let icon = html
+        .split_once("<link rel=\"icon\" type=\"image/svg+xml\" href=\"")
+        .and_then(|(_, rest)| rest.split_once("\">"))
+        .map(|(icon, _)| icon)
+        .expect("the document names its icon");
+    assert!(html.split_once("</head>").unwrap().0.contains(icon));
+    assert!(frame_csp("https://pages.example.net").contains("; img-src data:;"));
+    // An unescaped `#` would end the address there.
+    assert!(!icon.contains(['#', '<', '>']), "{icon}");
+    let svg = icon
+        .strip_prefix("data:image/svg+xml,")
+        .unwrap()
+        .replace("%3C", "<")
+        .replace("%3E", ">")
+        .replace("%23", "#")
+        .replace('\'', "\"");
+    assert!(!svg.contains('%'), "{svg}");
+    for (master, color) in [
+        (
+            include_str!(
+                "../../../../../clients/outer-office/assets/brand/universal-exports-small-light.svg"
+            ),
+            "#10224A",
+        ),
+        (
+            include_str!(
+                "../../../../../clients/outer-office/assets/brand/universal-exports-small-dark.svg"
+            ),
+            "#F3EAD3",
+        ),
+    ] {
+        let drawing = &master[master.find("<circle").unwrap()..master.find("</g>").unwrap()];
+        assert!(svg.contains(drawing), "{svg}");
+        assert!(master.contains(color) && svg.contains(color), "{color}");
+    }
+}
+
 #[test]
 fn a_page_is_checked_against_every_quota_before_anything_is_stored() {
     let (_dir, store) = store();
