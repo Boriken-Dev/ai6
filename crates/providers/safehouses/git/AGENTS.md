@@ -41,7 +41,8 @@ them in `[providers.git]`.
   `report.branch`, and whose `report.base` is a commit that is an ancestor of `HEAD`.
 - **In place** (`isolate = false`): the run works in `source`. The base is the commit
   checked out now, or `report.base` when re-attaching (verified as an ancestor of `HEAD`).
-  There is no branch.
+  There is no branch. `source` may be a directory within a checkout, a linked worktree or a
+  submodule. Every command reads it through a git directory of the provider's own ("In place" below).
 - **From a checkpoint** (`checkpoint = Some(saved)` with `isolate = true` and no `reopen`):
   `refs/heads/<saved.branch>` is fetched at the address `saved.remote` (a bare remote name is
   refused) in a clean bare repository, as a checkpoint is pushed, and the packs it brought are
@@ -80,7 +81,7 @@ them in `[providers.git]`.
 A new worktree's base is compared with the target branch at `spec.repository`, the address the Station
 keeps, fetched in a clean bare repository of the provider's own; with none, nothing is asked. No remote
 `source` names is ever asked, since a Run can write its configuration. Git commands that ask no remote
-(`worktree add`, `add`, `status`, `log`) run in `source` and in the copy with their configuration and
+(`worktree add`, `add`, `status`, `log`) run, for a copy, in `source` and in the copy with their configuration and
 filters, but with no hook (`core.hooksPath` names a file of the system: `/dev/null`, on Windows `kernel32.dll`) and no filesystem monitor.
 
 ## Run behaviour
@@ -105,7 +106,7 @@ filters, but with no hook (`core.hooksPath` names a file of the system: `/dev/nu
   nothing uncommitted the commit is `HEAD` itself. The worktree, its index and `HEAD` are
   untouched. Answers the remote, branch, commit and base. An in-place run has no branch
   and is refused.
-- `checkpoint(CheckpointSpec { branch: Some(b), fallback, .. })`, meant for a clone: commits
+- `checkpoint(CheckpointSpec { branch: Some(b), fallback, .. })`, for a clone (any other safe house is refused): commits
   everything in the working directory itself but paths with a name starting with `.` (`git add
   --all -- . :(exclude,glob)**/.* :(exclude,glob)**/.*/**`, `git commit --no-verify` with
   `commit.gpgsign=false`, author and committer `spec.author_*`), so `HEAD` moves, then
@@ -138,17 +139,45 @@ filters, but with no hook (`core.hooksPath` names a file of the system: `/dev/nu
   a file holding `gitdir: <that directory>` is still read the same way, and is never removed by
   `finish`, refuses a checkpoint, and is named in `finish`'s changes and `exports`' unexported
   lines with what a person does (put the one `gitdir:` line back, or move the files to a new
-  Mission). A safe house in place has no git directory of its own: only the hook, filesystem
-  monitor and filter settings are overridden there. The Station's own `GIT_DIR`, `GIT_WORK_TREE`,
+  Mission). The Station's own `GIT_DIR`, `GIT_WORK_TREE`,
   `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` and the like are dropped from every command.
+- **In place** (`isolate = false`): no Git command opens the checkout's `.git`. For each command the
+  provider makes a git directory of its own in the system's temporary directory, private and removed
+  after it, and names it, the checkout's object directory (`GIT_OBJECT_DIRECTORY`) and the working
+  tree outright.
+  - Carried over as data, afresh each time: `HEAD` with the branch it names, `packed-refs` (or the
+    reftable), the index with its time and a split index's rest, `shallow`, `info/exclude`,
+    `info/attributes`, `info/sparse-checkout`. The checkout's index, refs and stash are never
+    written. A file there that is a pipe or a device is refused.
+  - Of the checkout's configuration (`config`, `config.worktree`, what they include without a
+    condition) only these are taken: `core.` `abbrev`, `attributesFile`, `autocrlf`, `bigFileThreshold`,
+    `checkStat`, `eol`, `excludesFile`, `fileMode`, `ignoreCase`, `longPaths`, `precomposeUnicode`,
+    `quotePath`, `safecrlf`, `sparseCheckout`, `sparseCheckoutCone`, `symlinks`, `trustctime`; `diff.`
+    `algorithm`, `context`, `indentHeuristic`, `interHunkContext`, `mnemonicPrefix`, `noprefix`,
+    `renames`; `i18n.logOutputEncoding`; the object and ref format; and Git LFS's filter as
+    `git lfs install --local` writes it. So no hook, filter, `core.fsmonitor`, `core.sshCommand`,
+    `core.pager`, `diff.external`, diff driver, `gpg.program`, credential helper, remote,
+    `insteadOf` or Git LFS extension it names is used. The Station user's global and system
+    configuration apply. A repository format or extension unknown here is refused by name.
+  - Alternates of the object directory are read, as objects. An object that is missing is an error:
+    a partial clone's remote is not asked. Grafts and replacement refs are not followed.
+  - No Git runs inside a submodule by the submodule's configuration. A submodule's checked-out commit
+    is compared as usual (`--ignore-submodules=dirty`); whether its own files changed is read through a
+    git directory made for it in the same way, and submodules within it.
+  - `core.worktree` is not read: the working tree is the directory that holds `.git`.
 - **Filters**: a driver (`filter.<name>.clean`, `smudge`, `process`) that the checkout's own
   configuration defines or changes (scope `local` or `worktree` of `git config --show-scope`, what
   it includes with it) is blanked, and not required, when a copy is made (`git worktree add`),
   whenever it or the checkout in place is read, and in a checkpoint, since a Run can write that
   configuration. So the files of such a driver are in the copy as they are committed (a
-  `git-crypt` file stays encrypted). A driver the Station user's global or system configuration
+  `git-crypt` file stays encrypted); in place, a file it decoded stays as it is in the checkout, and
+  once it is changed the diff shows what the file holds, not what its driver would store. A Git LFS
+  file's change shows as its pointer in both. A driver the Station user's global or system configuration
   defines runs, and so does Git LFS as `git lfs install --local` writes it. A driver name holding
-  `=` in the checkout's configuration, which `-c` cannot spell, is refused by name.
+  `=` in the checkout's configuration, which `-c` cannot spell, is refused by name when a copy is
+  made or read.
+- `diff(bytes)`: `git diff <base>` with what is uncommitted, then the new files nothing tracks by
+  name, then, in place, the submodules whose own tracked files changed; cut to `bytes`.
 - `exports()`: for a clone, `git fetch --prune --no-tags <remote>` for every configured remote (a
   remote that cannot be reached fails the call). For a worktree it fetches the Station's address
   (`SafeHouseSpec::repository`) into a clean bare repository that borrows the copy's objects,
@@ -160,7 +189,8 @@ filters, but with no hook (`core.hooksPath` names a file of the system: `/dev/nu
   `.gitmodules` adds a line saying submodules are not checked, and `filter=lfs` in
   `.gitattributes` a line saying LFS objects are not checked: either makes the work read as
   unexported. `dirty` is a non-empty `git status --porcelain --untracked-files=all
-  --ignore-submodules=none`, whatever `status.showUntrackedFiles` says. `ignored` lists the
+  --ignore-submodules=none`, whatever `status.showUntrackedFiles` says (in place, or a submodule with
+  changed or new files). `ignored` lists the
   paths `git status --ignored` reports, a directory ignored whole as one entry (`target`), for
   the caller to judge. Each call reaches the network once (a clone: once per remote). A path that has
   disappeared exports nothing.

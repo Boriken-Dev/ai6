@@ -17,7 +17,10 @@ commits or edits is kept and reported. See the
 - A worktree per Mission under AI6's state directory, never inside the checkout.
 - Branch names from a template (`{id}`, `{slug}`, `{operation}`), made safe for Git refs.
 - Commits since the base, with author, committer and message, for cover checks.
-- Re-attaches to a kept worktree after the daemon restarts, and can work in place.
+- Re-attaches to a kept worktree after the daemon restarts.
+- Can work in place (`isolate = false`): the checkout is read through a private Git directory made
+  for each command, so nothing its configuration, hooks or submodules name is started, and its
+  index and refs are not written.
 - Clones a repository (URL or local, created bare on request) on one branch and saves to
   that shared branch by fast-forward, replaying once and falling back to a branch of its
   own; Moneypenny's personal and shared repositories use it.
