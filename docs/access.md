@@ -91,7 +91,10 @@ when typed. An apply and its dry run report a record that types a credential bes
 whatever it types, and a dry run gives it no revision.
 
 Some settings beside a provider's own say where it is reached, and count as well: an Operation's `workspace.source`
-beside `workspace.settings`, and an Agent's `env` beside `handler_settings`. An Operation under another takes its
+beside `workspace.settings`, and an Agent's `env` beside `handler_settings`. An Agent with routes gives its own
+`handler_settings` to each route that brings none, so a new route, another handler on one, or another `env` there counts
+too, and so does the Agent it `extends`. Every read of such an Agent shows `<redacted>` for what the schema of any of
+those handlers marks. An Operation under another takes its
 safe house settings, so a write of it that takes an inherited credential to a `workspace.source`, safe house or setting
 of its own is refused too: type the credential in its own `workspace.settings`.
 

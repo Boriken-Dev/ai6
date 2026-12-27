@@ -102,6 +102,7 @@ async fn rig() -> Rig {
             serde_json::from_value(json!({"operations": ["G"],
                 "providers": [account, secret("vault"), secret("other"), handler,
                     marked("vaulted", "ai6_safehouse", "operation"),
+                    marked("tracker", "ai6_source", "operation"),
                     marked("marked", "ai6_agent_handler", "agent")]}))
             .unwrap(),
         )
@@ -797,4 +798,122 @@ async fn nothing_is_put_back_in_a_routes_handler_settings() {
         assert!(!answer.contains(PLANTED), "{answer}");
         assert_eq!(rig.stored(AT_AGENT.0, AT_AGENT.1), before);
     }
+}
+
+/// An Agent whose own `handler_settings` go to its routes: `marked` says `token` is a secret, `claude` says nothing.
+fn routed_with_its_own() -> Value {
+    json!({"handler_settings": {"token": PLANTED, "remote": OLD}, "env": {"BASE": OLD},
+        "route": [{"handler": "claude"}, {"handler": "marked", "env": {"BASE": OLD}}]})
+}
+
+impl Rig {
+    async fn read(&self, path: &str) -> Value {
+        let answer = reqwest::Client::new()
+            .get(format!("{}/v1/user/{path}", self.served.base))
+            .bearer_auth(&self.served.operator)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), StatusCode::OK, "{path}");
+        answer.json().await.unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_routed_agents_own_secret_is_on_no_read_and_is_kept_by_a_write() {
+    let rig = rig().await;
+    rig.seed(AT_AGENT.0, AT_AGENT.1, &routed_with_its_own());
+    // Of an Agent that names no handler at all, any reported one may take the settings.
+    let based = json!({"extends": "007", "handler_settings": {"token": PLANTED, "remote": OLD}});
+    rig.seed(AT_AGENT.0, "008", &based);
+    let read = rig.read("roster/agents").await;
+    assert!(!read.to_string().contains(PLANTED), "{read}");
+    let mut documents = std::collections::BTreeMap::new();
+    for record in read["records"].as_array().unwrap() {
+        let settings = &record["definition"]["handler_settings"];
+        assert_eq!(settings["token"], "<redacted>", "{record}");
+        assert_eq!(settings["remote"], OLD, "{record}");
+        documents.insert(
+            record["key"].as_str().unwrap().to_owned(),
+            record["definition"].clone(),
+        );
+    }
+    for (key, stored) in [("007", routed_with_its_own()), ("008", based)] {
+        let mut sent = documents[key].clone();
+        sent["description"] = json!("described");
+        rig.accepted(&format!("agent/{key}"), &sent).await;
+        let mut after = stored;
+        after["description"] = json!("described");
+        assert_eq!(rig.stored(AT_AGENT.0, key), after);
+        let kept = rig.read(&format!("resources/agent/{key}/history")).await;
+        assert!(!kept.to_string().contains(PLANTED), "{kept}");
+    }
+    let audited = rig.served.registry.list_audit(200).unwrap();
+    assert!(audited.iter().all(|row| !row.target.contains(PLANTED)));
+}
+
+#[tokio::test]
+async fn a_routed_agents_kept_secret_goes_to_no_other_handler_or_environment() {
+    let rig = rig().await;
+    rig.seed(AT_AGENT.0, AT_AGENT.1, &routed_with_its_own());
+    let mut read = routed_with_its_own();
+    read["handler_settings"]["token"] = json!("<redacted>");
+    let changes: [(&str, fn(&mut Value)); 6] = [
+        ("env", |sent| sent["env"]["BASE"] = json!(NEW)),
+        ("route.1", |sent| {
+            sent["route"][1]["env"]["BASE"] = json!(NEW);
+        }),
+        ("route.0", |sent| {
+            sent["route"][0]["handler"] = json!("another");
+        }),
+        ("route.2", |sent| {
+            let route = json!({"handler": "marked", "env": {"BASE": NEW}});
+            sent["route"].as_array_mut().unwrap().push(route);
+        }),
+        ("extends", |sent| sent["extends"] = json!("base")),
+        ("handler_settings.remote", |sent| {
+            sent["handler_settings"]["remote"] = json!(NEW);
+        }),
+    ];
+    for (named, change) in changes {
+        let mut sent = read.clone();
+        change(&mut sent);
+        let names = ["handler_settings.token", named];
+        rig.refused(AT_AGENT, "agent/007", &sent, &names).await;
+    }
+    // A route that brings its own settings is not given the Agent's, and one taken away gives them to nobody new.
+    let mut sent = read.clone();
+    let own = json!({"handler": "marked", "model": "m", "handler_settings": {"token": "its-own"}, "env": {"BASE": NEW}});
+    sent["route"] = json!([{"handler": "marked", "env": {"BASE": OLD}}, own]);
+    rig.accepted("agent/007", &sent).await;
+    let stored = rig.stored(AT_AGENT.0, AT_AGENT.1);
+    assert_eq!(stored["handler_settings"]["token"], PLANTED);
+}
+
+/// With a route to a handler no host reports, nothing says which settings are its secrets: no text is shown.
+#[tokio::test]
+async fn a_route_to_an_unreported_handler_holds_every_text_back() {
+    let rig = rig().await;
+    let mut stored = routed_with_its_own();
+    stored["route"][0]["handler"] = json!("nowhere");
+    rig.seed(AT_AGENT.0, AT_AGENT.1, &stored);
+    let read = rig.read("roster/agents").await;
+    let settings = &read["records"][0]["definition"]["handler_settings"];
+    assert_eq!(
+        *settings,
+        json!({"token": "<redacted>", "remote": "<redacted>"})
+    );
+}
+
+/// A Source that names no provider is one of the provider its name is.
+#[tokio::test]
+async fn a_source_named_for_its_provider_shows_no_secret() {
+    let rig = rig().await;
+    let stored = json!({"sources": {"tracker": {"token": PLANTED, "remote": OLD}}});
+    rig.seed(AT_PARENT.0, AT_PARENT.1, &stored);
+    let read = rig.read("roster/operations").await;
+    let source = &read["records"][0]["definition"]["sources"]["tracker"];
+    assert_eq!(*source, json!({"token": "<redacted>", "remote": OLD}));
+    let effective = rig.read("roster/operation/G/effective").await;
+    assert!(!effective.to_string().contains(PLANTED), "{effective}");
 }

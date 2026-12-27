@@ -11,7 +11,7 @@ use ai6::directorates::m::provider_secrets::{
     REDACTED, SecretBearing, changed_beside_credentials, held_paths, keep_redacted_beside,
 };
 use ai6::directorates::q::inline_seal::moved_secrets;
-use ai6::guatiao::schema::read::{FieldRef, Kind};
+use ai6::guatiao::schema::read::{FieldRef, Kind, SchemaRef};
 use ai6::guatiao::{FromValue, List, Map, TryAsMut, TryAsRef, Value};
 
 /// Each account of a pool record that holds `settings`, with the provider and kind it names.
@@ -299,8 +299,44 @@ pub(crate) fn keep_redacted_pool(
     Ok(())
 }
 
-/// Calls `visit` with the settings of each provider `definition` chose and which of them hold a credential:
-/// those a host's schema of the provider marks, and every text of a provider no host reports.
+/// The Guatiao kind of a safe house.
+const SAFE_HOUSE: &str = "ai6_safehouse";
+
+/// The IDs of the providers that may take `held`, in one order; none when the record does not say. A Source that
+/// names no provider is one of the provider its own name is.
+fn takers(held: &ai6::providers::HeldSettings<'_>) -> Vec<String> {
+    let mut named: Vec<String> = held.providers.iter().map(|id| (*id).to_owned()).collect();
+    if named.is_empty()
+        && held.kind == "ai6_source"
+        && let Some(name) = held
+            .place
+            .as_deref()
+            .and_then(|place| place.strip_prefix("sources."))
+    {
+        named.push(name.to_owned());
+    }
+    named.sort_unstable();
+    named
+}
+
+/// The settings none of `schemas` declares.
+fn undeclared(settings: &Map, schemas: &[&Value]) -> Map {
+    let mut left = settings.clone();
+    for schema in schemas {
+        for field in SchemaRef::new(schema)
+            .into_iter()
+            .flat_map(|schema| schema.fields().collect::<Vec<_>>())
+        {
+            left.remove(field.key());
+        }
+    }
+    left
+}
+
+/// Calls `visit` with the settings of each provider `definition` holds and which of them hold a credential: those the
+/// schema of any provider that may take them marks, and every text when one of those is a provider no host reports.
+/// Of settings the record names no provider for, any reported one of the kind may take them, and a text none of them
+/// declares counts as well.
 fn each_bearing(
     record: ai6::ConfigRecord,
     definition: &mut StoredRecord,
@@ -312,13 +348,30 @@ fn each_bearing(
         return;
     };
     ai6::providers::each_settings(schema, definition.value_mut(), &mut |mut held| {
-        let schemas: Vec<&Value> = reports
+        let named = takers(&held);
+        let described: Vec<(&str, &Value)> = reports
             .iter()
             .flat_map(|(_, entries)| entries)
-            .filter(|entry| entry.id == held.provider && entry.serves(held.kind))
-            .filter_map(|entry| entry.schema.as_deref())
+            .filter(|entry| {
+                entry.serves(held.kind) && (named.is_empty() || named.contains(&entry.id))
+            })
+            .filter_map(|entry| Some((entry.id.as_str(), entry.schema.as_deref()?)))
             .collect();
-        let listed;
+        let schemas: Vec<&Value> = described.iter().map(|(_, schema)| *schema).collect();
+        let all_described = named
+            .iter()
+            .all(|named| described.iter().any(|(id, _)| id == named));
+        let mut listed = if !named.is_empty() && all_described {
+            Vec::new()
+        } else if !named.is_empty() {
+            text_keys(held.settings)
+        } else if schemas.is_empty() && held.kind == SAFE_HOUSE {
+            // Most Operations name no safe house: their branch and base stay readable while no Station reports.
+            by_name(text_keys(held.settings)).0
+        } else {
+            text_keys(&undeclared(held.settings, &schemas))
+        };
+        listed.retain(|key| !held.own.contains(&key.as_str()));
         let mut bearings: Vec<SecretBearing<'_>> = schemas
             .iter()
             .map(|schema| SecretBearing {
@@ -326,10 +379,7 @@ fn each_bearing(
                 listed: &[],
             })
             .collect();
-        if bearings.is_empty() {
-            let mut texts = text_keys(held.settings);
-            texts.retain(|key| !held.own.contains(&key.as_str()));
-            listed = texts;
+        if bearings.is_empty() || !listed.is_empty() {
             bearings.push(SecretBearing {
                 schema: None,
                 listed: &listed,
@@ -384,12 +434,22 @@ pub(crate) fn keep_redacted_settings(
     stored: &StoredRecord,
     reports: &ai6::providers::Reports,
 ) -> Result<(), Diverted> {
-    let mut kept: BTreeMap<String, (String, Map)> = BTreeMap::new();
-    each_bearing(record, &mut stored.clone(), reports, &mut |held, _| {
-        if let Some(place) = held.place.clone() {
-            kept.insert(place, (held.provider.to_owned(), held.settings.clone()));
-        }
-    });
+    // By place: the providers that may take the settings, the settings, and those held back by name.
+    let mut kept: BTreeMap<String, (Vec<String>, Map, Vec<String>)> = BTreeMap::new();
+    each_bearing(
+        record,
+        &mut stored.clone(),
+        reports,
+        &mut |held, bearings| {
+            if let Some(place) = held.place.clone() {
+                let listed = bearings
+                    .iter()
+                    .flat_map(|bearing| bearing.listed.iter().cloned())
+                    .collect();
+                kept.insert(place, (takers(held), held.settings.clone(), listed));
+            }
+        },
+    );
     let mut diverted = Diverted::default();
     let mut credentials_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
     each_bearing(
@@ -400,7 +460,7 @@ pub(crate) fn keep_redacted_settings(
             let Some(place) = held.place.as_deref() else {
                 return;
             };
-            let Some((provider, before)) = kept.get(place) else {
+            let Some((providers, before, held_back)) = kept.get(place) else {
                 return;
             };
             let at = |path: String| {
@@ -410,7 +470,8 @@ pub(crate) fn keep_redacted_settings(
                     format!("{place}.{path}")
                 }
             };
-            let changed = if provider != held.provider {
+            // An Agent's handlers are compared with what each is given ([`changed_beside_table`]).
+            let changed = if record != ai6::ConfigRecord::Agent && *providers != takers(held) {
                 vec![if place.is_empty() {
                     "the provider".to_owned()
                 } else {
@@ -421,10 +482,7 @@ pub(crate) fn keep_redacted_settings(
                     .iter()
                     .flat_map(|bearing| bearing.listed.iter().cloned())
                     .collect();
-                if bearings.iter().all(|bearing| bearing.schema.is_none()) {
-                    listed.extend(text_keys(before));
-                    listed.retain(|key| !held.own.contains(&key.as_str()));
-                }
+                listed.extend(held_back.iter().cloned());
                 let (credential_names, unsure) = by_name(listed);
                 let compared: Vec<SecretBearing<'_>> = bearings
                     .iter()
@@ -456,8 +514,7 @@ pub(crate) fn keep_redacted_settings(
         let Some(place) = held.place.as_ref() else {
             return;
         };
-        if let Some((provider, before)) = kept.get(place)
-            && provider == held.provider
+        if let Some((_, before, _)) = kept.get(place)
             && let Some(listed) = credentials_of.get(place)
         {
             let compared: Vec<SecretBearing<'_>> = bearings
@@ -474,7 +531,8 @@ pub(crate) fn keep_redacted_settings(
 }
 
 /// What a record holds beside the provider's table at `place` that says where that provider is reached, and that
-/// `definition` changes from `stored`: an Operation's `workspace.source`, and an Agent's `env`.
+/// `definition` changes from `stored`: an Operation's `workspace.source`, and the Operation above it when that one
+/// chooses the safe house; an Agent's `env`, the Agent it is based on, and the handler or routes given the settings.
 fn changed_beside_table(
     record: ai6::ConfigRecord,
     place: &str,
@@ -482,18 +540,77 @@ fn changed_beside_table(
     stored: &StoredRecord,
 ) -> Vec<String> {
     match (record, place) {
-        (ai6::ConfigRecord::Operation, "workspace.settings")
-            if text_at(definition, "workspace.source") != text_at(stored, "workspace.source") =>
-        {
-            vec!["workspace.source".to_owned()]
-        }
-        (ai6::ConfigRecord::Agent, "handler_settings")
-            if environment(definition.get("env")) != environment(stored.get("env")) =>
-        {
-            vec!["env".to_owned()]
+        (ai6::ConfigRecord::Operation, "workspace.settings") => ["workspace.source", "parent"]
+            .into_iter()
+            .filter(|path| {
+                (*path != "parent" || text_at(definition, "workspace.provider").is_none())
+                    && text_at(definition, path) != text_at(stored, path)
+            })
+            .map(str::to_owned)
+            .collect(),
+        (ai6::ConfigRecord::Agent, "handler_settings") => {
+            let mut changed = Vec::new();
+            if environment(definition.get("env")) != environment(stored.get("env")) {
+                changed.push("env".to_owned());
+            }
+            if text_at(definition, "extends") != text_at(stored, "extends") {
+                changed.push("extends".to_owned());
+            }
+            let before = given_settings(stored);
+            changed.extend(
+                given_settings(definition)
+                    .into_iter()
+                    .filter(|given| {
+                        !before
+                            .iter()
+                            .any(|held| (held.handler, &held.env) == (given.handler, &given.env))
+                    })
+                    .map(|given| given.place),
+            );
+            changed
         }
         _ => Vec::new(),
     }
+}
+
+/// One place of an Agent's record that is given the Agent's own `handler_settings`.
+struct Given<'a> {
+    place: String,
+    handler: Option<&'a str>,
+    /// The environment the place adds to the Agent's.
+    env: BTreeMap<String, String>,
+}
+
+/// Where an Agent's own `handler_settings` go: every route that brings none of its own, or the Agent's one handler.
+/// A route taken away gives them to nobody new.
+fn given_settings(agent: &StoredRecord) -> Vec<Given<'_>> {
+    let routes = agent
+        .get("route")
+        .and_then(TryAsRef::<List>::try_as_ref)
+        .filter(|routes| routes.iter().next().is_some());
+    let Some(routes) = routes else {
+        return vec![Given {
+            place: "handler".to_owned(),
+            handler: text_at(agent, "handler"),
+            env: BTreeMap::new(),
+        }];
+    };
+    routes
+        .iter()
+        .enumerate()
+        .filter_map(|(at, route)| Some((at, TryAsRef::<Map>::try_as_ref(route)?)))
+        .filter(|(_, route)| {
+            route
+                .get("handler_settings")
+                .and_then(TryAsRef::<Map>::try_as_ref)
+                .is_none_or(|own| own.iter().next().is_none())
+        })
+        .map(|(at, route)| Given {
+            place: format!("route.{at}"),
+            handler: named(route, "handler"),
+            env: environment(route.get("env")),
+        })
+        .collect()
 }
 
 /// An `env` table of a record.

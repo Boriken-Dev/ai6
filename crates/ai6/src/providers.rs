@@ -250,16 +250,18 @@ pub struct HeldSettings<'a> {
     pub place: Option<String>,
     /// The Guatiao kind of the provider.
     pub kind: &'a str,
-    /// The provider's ID.
-    pub provider: &'a str,
+    /// The IDs of the providers that may take them: the one named beside them, or, where none is, those the entries
+    /// of a list beside them name (an Agent's routes). Empty when the record names none: it takes one from
+    /// elsewhere (the Agent it extends, the Operation above it) or leaves the choice to the Station.
+    pub providers: Vec<&'a str>,
     /// The keys of `settings` that are the record's own, where it holds the settings beside them.
     pub own: Vec<&'a str>,
     /// The settings.
     pub settings: &'a mut Map,
 }
 
-/// Calls `visit` with the settings of each provider `record`, a record of `schema`, chose, found as
-/// [`check_provider_settings`] finds them. An account's settings are its kind's
+/// Calls `visit` with the settings of each provider `record`, a record of `schema`, holds, whether or not it names
+/// the provider beside them ([`HeldSettings::providers`]). An account's settings are its kind's
 /// ([`account_kind_schema`]) and are left out.
 pub fn each_settings(schema: &Value, record: &mut Value, visit: &mut dyn FnMut(HeldSettings<'_>)) {
     if let Some(field) = FieldRef::new("", schema) {
@@ -294,18 +296,21 @@ fn settings_below(
         let flat = format.strip_prefix(FLAT_SETTINGS_FORMAT);
         if let Some(sibling) = flat.or_else(|| Some(settings_of(&format)?.0))
             && let Some(kind) = provider_kind(&fields, sibling)
-            && let Some(provider) = text_of(map, sibling).map(str::to_owned)
         {
+            let providers = match text_of(map, sibling).filter(|named| !named.is_empty()) {
+                Some(named) => vec![named.to_owned()],
+                None => named_in_lists(&fields, map, sibling, &kind),
+            };
             if flat.is_some() {
                 visit(HeldSettings {
                     place: place.map(str::to_owned),
                     kind: &kind,
-                    provider: &provider,
+                    providers: providers.iter().map(String::as_str).collect(),
                     own: fields.iter().map(FieldRef::key).collect(),
                     settings: map,
                 });
             } else {
-                chosen.insert(field.key(), (kind, provider));
+                chosen.insert(field.key(), (kind, providers));
             }
         }
     }
@@ -313,14 +318,13 @@ fn settings_below(
     for (key, value) in map.iter_mut() {
         let key: &str = key;
         let place = place.map(|place| joined(place, key));
-        if let Some((kind, provider)) = chosen.get(key) {
+        if let Some((kind, providers)) = chosen.get(key) {
             if let Some(settings) = TryAsMut::<Map>::try_as_mut(value) {
-                let own = Vec::new();
                 visit(HeldSettings {
                     place,
                     kind,
-                    provider,
-                    own,
+                    providers: providers.iter().map(String::as_str).collect(),
+                    own: Vec::new(),
                     settings,
                 });
             }
@@ -330,6 +334,33 @@ fn settings_below(
             settings_below(values, value, place.as_deref(), visit);
         }
     }
+}
+
+/// The providers of `kind` that the entries of the lists in `map` name in their own field `sibling`, each once: an
+/// Agent's routes name the handlers its `handler_settings` go to.
+fn named_in_lists(fields: &[FieldRef<'_>], map: &Map, sibling: &str, kind: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for field in fields {
+        let Some(entries) = map.get(field.key()).and_then(TryAsRef::<List>::try_as_ref) else {
+            continue;
+        };
+        let inner: Vec<FieldRef<'_>> = object_of(field.kind().items())
+            .map(|object| object.fields().collect())
+            .unwrap_or_default();
+        if provider_kind(&inner, sibling).as_deref() != Some(kind) {
+            continue;
+        }
+        for entry in entries.iter() {
+            if let Some(named) = TryAsRef::<Map>::try_as_ref(entry)
+                .and_then(|entry| text_of(entry, sibling))
+                .filter(|named| !named.is_empty())
+                && !found.iter().any(|held| held == named)
+            {
+                found.push(named.to_owned());
+            }
+        }
+    }
+    found
 }
 
 /// The object a kind describes: itself, or the first object among a choice's arms.
