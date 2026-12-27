@@ -1878,8 +1878,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::super::tests::{
-        DRIP_INTERVAL, DRIP_TICKS, RECORDED_STARTS, SAFE_HOUSE_OPENS, start_test_runner,
-        test_state, ticks, wait_for_done, wait_for_state,
+        DRIP_HOLDS, DRIP_INTERVAL, DRIP_TICKS, RECORDED_STARTS, SAFE_HOUSE_OPENS,
+        start_test_runner, test_state, ticks, wait_for_done, wait_for_state,
     };
     use super::super::{
         StationConfig, mission_id_for_brief, plugins, pop_event, publish_station_check_in,
@@ -2018,7 +2018,14 @@ mod tests {
         let runner_dir = root.path().join("runner");
         let _runner = start_test_runner(&runner_dir).await;
         let field = field_theater(root.path(), &runner_dir);
-        let agents = "[agent.007]\nhandler = \"mock-drip\"\nclearance = \"field\"\n";
+        // Left alone the drip harness completes three seconds after its start, which Station B
+        // may well need to take the Run up: held, it is still running when B looks.
+        let hold = root.path().to_string_lossy().into_owned();
+        DRIP_HOLDS.lock().unwrap().insert(hold.clone(), 8);
+        let agents = &format!(
+            "[agent.007]\nhandler = \"mock-drip\"\nclearance = \"field\"\n\
+             [agent.007.env]\nAI6_DRIP_HOLD = {hold:?}\n"
+        );
         let operation = "theater = \"field\"\n";
         let a = station(
             root.path(),
@@ -2061,12 +2068,20 @@ mod tests {
         b.intake
             .put_clearance_grant(&ClearanceGrant::lower("007", "G", "desk", "ops", now))
             .unwrap();
+        // However long Station B takes: it looks when the harness has said all it ever will.
+        let link = RunnerLink::local(runner_dir.clone(), PathBuf::from("unused"));
+        until("the harness to have got as far as it goes", || {
+            let may = DRIP_HOLDS.lock().unwrap().get(&hold).copied();
+            link.status(&key).unwrap().is_some_and(|report| {
+                report.ended || may.is_some_and(|may| report.last >= u64::from(may))
+            })
+        })
+        .await;
         publish_station_check_in(&b);
         assert!(schedule_intake_once(&b));
         schedule_queued_once(&b).await;
         schedule_recovered_once(&b).await;
 
-        let link = RunnerLink::local(runner_dir.clone(), PathBuf::from("unused"));
         until("the harness on the runner to be stopped", || {
             link.status(&key).unwrap().is_none_or(|report| report.ended)
         })
