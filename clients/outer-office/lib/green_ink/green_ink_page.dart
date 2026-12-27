@@ -17,6 +17,7 @@ import '../shell/oo_freshness.dart';
 import '../shell/oo_empty.dart';
 import '../shell/oo_link.dart';
 import '../shell/oo_markdown.dart';
+import '../theme/oo_code.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import 'green_ink_moved.dart';
@@ -1555,10 +1556,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
         ),
         if (branch != null) ...[
           const SizedBox(height: 4),
-          Text(
-            request.shownTarget,
-            style: muted?.copyWith(fontFamily: 'monospace'),
-          ),
+          Text(request.shownTarget, style: muted?.merge(ooCode)),
         ],
         const SizedBox(height: 4),
         OoLinkLine([
@@ -1841,8 +1839,7 @@ class _RevisionDiff extends StatelessWidget {
                     '+' => 'Added: ${revealInvisible(line)}',
                     _ => revealInvisible(line),
                   },
-                  style: TextStyle(
-                    fontFamily: 'monospace',
+                  style: ooCode.copyWith(
                     color: switch (mark) {
                       '-' => theme.colorScheme.onErrorContainer,
                       '+' => theme.colorScheme.onTertiaryContainer,

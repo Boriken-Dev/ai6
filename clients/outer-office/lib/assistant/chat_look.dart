@@ -1,6 +1,7 @@
 import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/oo_code.dart';
 import '../theme/oo_tokens.dart';
 
 /// Outer Office's chat look: the theme's tokens as the shared chat's, so each of the six themes
@@ -37,6 +38,7 @@ ChatLook _look(OoTokens t, {required double? width, required bool centred}) =>
       notice: t.surface,
       composer: t.raised,
       code: t.bg,
+      codeFont: ooCodeFamily,
       messageWidth: width ?? double.infinity,
       gap: 10,
       padding: 10,

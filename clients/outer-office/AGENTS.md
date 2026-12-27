@@ -203,7 +203,9 @@ whose origin is not `https://` and the relying party ID is refused before the pr
   only `run_terminal_host.dart` imports (a test may). A screen lives in `board.openRuns` by view and Run while any
   `LiveRunTerminal` holds it, so never make one in a widget. `takesInput` follows the write lease, and `fixedSize` is
   the size the gateway tells (channel 3, sequence 0) for who holds none. The face is the bundled Source Code Pro,
-  loaded by `loadTerminalFont` and named in no `fonts:` entry, so it is no part of a first download.
+  loaded by `loadCodeFont` and named in no `fonts:` entry, so it is no part of a first download.
+- Code text anywhere takes `ooCode` (`lib/theme/oo_code.dart`), the same face, fetched after the first frame. A browser page has
+  no family called `monospace`, so `test/code_text_test.dart` refuses that name anywhere else in `lib/`.
 - The live terminal uses Guatiao's Dart wire receiver. A browser with X25519
   shares its Noise link with Moneypenny through `BrowserLinks`; the plain
   routes use `web_socket_channel`. Run `dart run tool/build_guatiao_wasm.dart`

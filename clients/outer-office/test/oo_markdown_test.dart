@@ -2,6 +2,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/shell/oo_markdown.dart';
+import 'package:outer_office/theme/oo_code.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
 Widget _app(Widget child) => MaterialApp(
@@ -125,7 +126,7 @@ let x = 1;
       expect(span('b').style?.fontWeight, FontWeight.bold);
       expect(span('c').style?.fontStyle, FontStyle.italic);
       expect(span('d').style?.decoration, TextDecoration.lineThrough);
-      expect(span('e*f*').style?.fontFamily, 'monospace');
+      expect(span('e*f*').style?.fontFamily, ooCodeFamily);
       expect(span('g').recognizer, isNotNull);
       expect(span('https://y.test').recognizer, isNotNull);
       expect(

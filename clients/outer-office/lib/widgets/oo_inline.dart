@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/oo_code.dart';
 import '../theme/oo_tokens.dart';
 
 /// [text] split at its backtick pairs: each part and whether it was between backticks. A backtick
@@ -65,8 +66,7 @@ class OoInline extends StatelessWidget {
     }
     final tokens = OoTokens.of(context);
     final base = DefaultTextStyle.of(context).style.merge(style);
-    final code = TextStyle(
-      fontFamily: 'monospace',
+    final code = ooCode.copyWith(
       fontSize: (base.fontSize ?? 14) * 0.92,
       color: tokens.text,
       backgroundColor: tokens.raised,

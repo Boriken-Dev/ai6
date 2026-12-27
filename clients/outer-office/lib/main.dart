@@ -118,6 +118,7 @@ import 'shell/oo_search.dart' show OoSearch, OoSearchController, OoShortcuts;
 import 'shell/top_bar.dart' hide OoSearch;
 import 'settings/settings_status.dart';
 import 'theme/oo_art.dart';
+import 'theme/oo_code.dart';
 import 'theme/oo_icon.dart';
 import 'theme/oo_theme.dart';
 import 'timeline/timeline_page.dart';
@@ -172,7 +173,8 @@ void main() {
 }
 
 /// The licences of the fonts the app ships, for its licence page: Roboto, Cinzel and the
-/// terminal's Source Code Pro everywhere, and on the [web] the Noto fallback fonts its build serves.
+/// Source Code Pro of code and terminals everywhere, and on the [web] the Noto fallback fonts
+/// its build serves.
 Stream<LicenseEntry> fontLicenses({required bool web}) async* {
   yield LicenseEntryWithLineBreaks(const [
     'Roboto',
@@ -218,6 +220,7 @@ Future<void> _startWeb() async {
   } on Object {
     // Browser storage unavailable: the deployment defaults stand.
   }
+  _loadCodeFontAfterFirstFrame();
   // The session cookie is a browser's, and the desktop app's sign-in stays in memory.
   unawaited(board.resumeSignIn());
   // Another window of the app is a view of this one where the browser starts in views mode
@@ -230,6 +233,10 @@ Future<void> _startWeb() async {
     ),
   );
 }
+
+/// The first page does not wait for the font of code text, nor compete with it.
+void _loadCodeFontAfterFirstFrame() => WidgetsBinding.instance
+    .addPostFrameCallback((_) => unawaited(loadCodeFont()));
 
 /// Loads the guatiao module; the error to show where it is needed when it cannot be.
 Future<String?> _loadTerminalRuntime() async {
@@ -262,6 +269,7 @@ Future<void> _startDesktop() async {
   } on Object {
     // Device storage unavailable: the deployment defaults stand.
   }
+  _loadCodeFontAfterFirstFrame();
   WindowsHost.run(
     OuterOfficeApp(
       board: board,

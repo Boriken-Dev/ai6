@@ -15,6 +15,7 @@ import '../shell/oo_freshness.dart';
 import '../shell/oo_notices.dart';
 import '../shell/oo_shell.dart';
 import '../shell/top_bar.dart' show attentionIcon;
+import '../theme/oo_code.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
 import 'demo_tasks.dart';
@@ -519,7 +520,7 @@ class _AssistantProposalCardState extends State<AssistantProposalCard> {
             const SizedBox(height: 4),
             Text(
               '${proposal.method} ${revealInvisible(proposal.path)}',
-              style: theme.bodySmall?.copyWith(fontFamily: 'monospace'),
+              style: theme.bodySmall?.merge(ooCode),
             ),
             if (body != null)
               Padding(
@@ -527,7 +528,7 @@ class _AssistantProposalCardState extends State<AssistantProposalCard> {
                 child: SelectableText(
                   body,
                   key: const ValueKey('proposal-body'),
-                  style: theme.bodySmall?.copyWith(fontFamily: 'monospace'),
+                  style: theme.bodySmall?.merge(ooCode),
                 ),
               ),
             if (unread)

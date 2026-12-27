@@ -4,6 +4,7 @@ import 'package:outer_office/green_ink/green_ink_page.dart'
     show GreenInkRequestSummary, GreenInkRequestView;
 import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/oo_freshness.dart' show ooClock, ooDayTime;
+import 'package:outer_office/theme/oo_code.dart';
 import 'package:outer_office/theme/oo_tokens.dart';
 
 import 'green_ink_test.dart' show FakeGreenInk, pendingRequest, signedIn;
@@ -60,7 +61,7 @@ void main() {
     await _card(tester, {...pendingRequest(), 'expires_at': _local(24, 12, 2)});
     expect(find.text('Let 007 push main'), findsOneWidget);
     final target = tester.widget<Text>(find.text('origin:refs/heads/main'));
-    expect(target.style?.fontFamily, 'monospace');
+    expect(target.style?.fontFamily, ooCodeFamily);
     expect(find.text('007\'s words'), findsOneWidget);
     _expectRow(
       tester,

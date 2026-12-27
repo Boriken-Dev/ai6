@@ -3,6 +3,7 @@ import 'dart:ui' show Tristate;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/theme/oo_code.dart';
 import 'package:outer_office/widgets/oo_inline.dart';
 import 'package:caney/shell.dart' show SegmentOption, SegmentedChoice;
 
@@ -70,7 +71,7 @@ void main() {
     final text = tester.widget<Text>(find.byType(Text));
     final spans = (text.textSpan! as TextSpan).children!.cast<TextSpan>();
     expect(spans[1].text, 'client_id');
-    expect(spans[1].style?.fontFamily, 'monospace');
+    expect(spans[1].style?.fontFamily, ooCodeFamily);
     expect(find.bySemanticsLabel('Needs client_id.'), findsOneWidget);
     expect(find.bySemanticsLabel(RegExp('`')), findsNothing);
     handle.dispose();

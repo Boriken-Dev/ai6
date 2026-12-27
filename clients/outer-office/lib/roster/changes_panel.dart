@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_tools.dart';
+import '../theme/oo_code.dart';
 
 import 'package:caney/shell.dart' show SegmentOption, SegmentedChoice;
 
@@ -34,7 +35,7 @@ class _ChangesPanelState extends State<ChangesPanel> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final mono = theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace');
+    final mono = theme.textTheme.bodySmall?.merge(ooCode);
     final count = widget.changes.length;
     return Padding(
       padding: const EdgeInsets.only(top: 12),

@@ -11,6 +11,7 @@ import '../routes/oo_route.dart';
 import '../shell/oo_markdown.dart';
 import '../shell/oo_shell.dart' show OoPage;
 import '../shell/operation_names.dart';
+import '../theme/oo_code.dart';
 import 'ai6_catalog.dart';
 import 'charts.dart';
 import 'entry_kind.dart';
@@ -1630,10 +1631,7 @@ class _DiffView extends StatelessWidget {
               '+' => theme.colorScheme.tertiaryContainer,
               _ => null,
             },
-            child: Text(
-              '$mark ${revealInvisible(line)}',
-              style: const TextStyle(fontFamily: 'monospace'),
-            ),
+            child: Text('$mark ${revealInvisible(line)}', style: ooCode),
           ),
       ],
     );

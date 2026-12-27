@@ -6,9 +6,8 @@ import 'agent_connector.dart';
 import 'agent_sources.dart';
 import 'hand_agents.dart';
 import '../settings/settings_status.dart';
+import '../theme/oo_code.dart';
 import '../theme/oo_theme.dart';
-
-const _mono = TextStyle(fontFamily: 'monospace');
 
 /// The origin of this page, which an agent's `pair-accept` must list with `--origin`.
 String _pageOrigin() {
@@ -631,7 +630,7 @@ class _HandCardState extends State<_HandCard> {
       SelectableText(
         'This browser\'s key: $id',
         key: const ValueKey('hand-browser-key'),
-        style: _mono,
+        style: ooCode,
       )
     else if (_keyNote case final note?)
       Text(
@@ -681,8 +680,9 @@ class _HandCardState extends State<_HandCard> {
               ),
             ],
           ),
-          SelectableText(entry.url.toString(), style: _mono),
-          if (entry.peerId case final peer?) SelectableText(peer, style: _mono),
+          SelectableText(entry.url.toString(), style: ooCode),
+          if (entry.peerId case final peer?)
+            SelectableText(peer, style: ooCode),
           Wrap(
             spacing: 8,
             runSpacing: 4,

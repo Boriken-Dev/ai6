@@ -34,6 +34,7 @@ import '../shell/oo_markdown.dart';
 import '../settings/oo_config.dart' show ControlSettings;
 import '../shell/oo_shell.dart' show OoPage;
 import '../settings/settings_status.dart';
+import '../theme/oo_code.dart';
 import '../theme/oo_theme.dart';
 import 'assistant_controller.dart';
 import 'browser_paste.dart';
@@ -1395,7 +1396,7 @@ class _ProposalCardState extends State<ProposalCard> {
                   (body == null
                       ? ''
                       : '\n${const JsonEncoder.withIndent('  ').convert(revealStrings(body))}'),
-              style: const TextStyle(fontFamily: 'monospace'),
+              style: ooCode,
             ),
             if (status == 'pending')
               Text(

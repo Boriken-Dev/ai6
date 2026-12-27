@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import '../assistant/chat_look.dart';
 import '../assistant/pages.dart' show PageLauncher, launchPage, openLink;
 import '../held/held_briefs_page.dart' show revealInvisible;
+import '../theme/oo_code.dart';
 import '../theme/oo_theme.dart';
 
 /// A web page a reference leads to: a linked issue or a tracker's board.
@@ -301,7 +302,7 @@ class OoMarkdown extends StatelessWidget {
       scrollDirection: Axis.horizontal,
       child: Text(
         revealInvisible(text),
-        style: TextStyle(fontFamily: 'monospace', color: tokens.text),
+        style: ooCode.copyWith(color: tokens.text),
       ),
     ),
   );
