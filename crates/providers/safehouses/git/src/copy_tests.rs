@@ -14,6 +14,7 @@ use ai6::directorates::q::safehouse::{
     CheckpointSpec, SafeHouseCheckpoint, SafeHouseClone, SafeHouseReport, SafeHouseSpec,
 };
 
+use crate::carry::Held;
 use crate::place_tests::{
     ACT, Ground, PLANTS, Plant, STOP, change_every_kind, commit_all, git, hook, init, set, text,
     try_git, work_of_every_kind,
@@ -1059,29 +1060,227 @@ fn a_submodule_is_saved_as_git_stages_it() {
     }
 }
 
+/// Makes `link` lead to the directory `to`, by what anybody may make: Windows asks no right for a
+/// junction.
+fn link_to_dir(to: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, link).unwrap();
+    #[cfg(windows)]
+    {
+        let made = Command::new("cmd")
+            .args(["/d", "/c", "mklink", "/J"])
+            .args([link, to].map(|path| path.to_string_lossy().replace('/', "\\")))
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+}
+
+/// Makes `link` another name of the file `to`: a link, or where one asks a right a hard link.
+fn link_to_file(to: &Path, link: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, link).unwrap();
+    #[cfg(windows)]
+    fs::hard_link(to, link).unwrap();
+}
+
 /// `worktrees` that is a link would have what is in another directory taken for old copies.
-#[cfg(unix)]
 #[test]
 fn a_link_in_the_repository_has_nothing_elsewhere_written_or_removed() {
-    use std::os::unix::fs::symlink;
     let ground = ground();
     let elsewhere = ground.at("elsewhere");
     fs::create_dir_all(elsewhere.join("kept")).unwrap();
     fs::write(elsewhere.join("kept/gitdir"), "/nowhere/.git\n").unwrap();
     let dot = ground.repo.join(".git");
-    symlink(&elsewhere, dot.join("worktrees")).unwrap();
+    link_to_dir(&elsewhere, &dot.join("worktrees"));
     let spec = spec(&ground.repo, &ground.at("state"), "linked", None);
     let why = Worktree::open(&spec, Runner::default()).unwrap_err();
-    assert!(why.contains("leads out"), "{why}");
+    assert!(why.contains("nothing is written there"), "{why}");
     assert_eq!(files_below(&elsewhere), [elsewhere.join("kept/gitdir")]);
-    fs::remove_file(dot.join("worktrees")).unwrap();
+    #[cfg(windows)]
+    fs::remove_dir(dot.join("worktrees")).unwrap();
     // A log that is a link to another file has nothing added to it.
-    let file = elsewhere.join("file");
-    fs::write(&file, "as it was\n").unwrap();
-    symlink(&file, dot.join("logs/refs/heads/linked")).unwrap();
-    assert!(Worktree::open(&spec, Runner::default()).is_err());
-    assert_eq!(fs::read_to_string(&file).unwrap(), "as it was\n");
-    assert!(!git(&ground.repo, &["branch"]).contains("linked"));
+    #[cfg(unix)]
+    {
+        fs::remove_file(dot.join("worktrees")).unwrap();
+        let file = elsewhere.join("file");
+        fs::write(&file, "as it was\n").unwrap();
+        link_to_file(&file, &dot.join("logs/refs/heads/linked"));
+        assert!(Worktree::open(&spec, Runner::default()).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "as it was\n");
+        assert!(!git(&ground.repo, &["branch"]).contains("linked"));
+    }
+}
+
+/// A Run replaces the lock of its index while the Station's commit runs.
+#[test]
+fn a_lock_that_is_replaced_is_not_written() {
+    let ground = ground();
+    let house = open(&clone_spec(&ground.remote, &ground.at("clone")));
+    fs::write(house.path.join("a.md"), "a\n").unwrap();
+    let elsewhere = ground.at("elsewhere");
+    fs::write(&elsewhere, "as it was\n").unwrap();
+    let lock = house.path.join(".git/index.lock");
+    let replaced = std::rc::Rc::new(std::cell::Cell::new(None));
+    let (told, to, at) = (replaced.clone(), elsewhere.clone(), lock.clone());
+    ACT.set(Some(Box::new(move |command| {
+        if command == "commit" {
+            // Windows removes no file that is held open.
+            let gone = fs::remove_file(&at).is_ok();
+            if gone {
+                link_to_file(&to, &at);
+            }
+            told.set(Some(gone));
+        }
+    })));
+    let saved = house.checkpoint(&saving("origin", Some("main")));
+    ACT.set(None);
+    assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "as it was\n");
+    if replaced.get().expect("the Station commits") {
+        let why = saved.unwrap_err();
+        assert!(why.contains("index.lock was replaced"), "{why}");
+        assert!(
+            fs::symlink_metadata(&lock).is_ok(),
+            "it is not the Station's"
+        );
+    } else {
+        saved.unwrap();
+        assert!(fs::symlink_metadata(&lock).is_err());
+    }
+}
+
+/// A Run puts a link in place of a directory the Station holds a file in.
+#[test]
+fn a_directory_that_is_replaced_is_not_written_through() {
+    let root = tempfile::tempdir().unwrap();
+    let (within, elsewhere) = (root.path().join("git"), root.path().join("elsewhere"));
+    let heads = within.join("refs/heads");
+    fs::create_dir_all(&heads).unwrap();
+    fs::create_dir_all(&elsewhere).unwrap();
+    let from = root.path().join("from");
+    fs::write(&from, "written\n").unwrap();
+    for (name, writes) in [("one", true), ("two", false)] {
+        // The Station's own is there to be removed, and another's of that name.
+        let held = Held::take(&within, &heads.join(name)).unwrap();
+        let away = within.join("refs").join(name);
+        let moved = fs::rename(&heads, &away).is_ok();
+        assert!(!(cfg!(windows) && moved), "it is held where it is");
+        let lock = elsewhere.join(format!("{name}.lock"));
+        if moved {
+            link_to_dir(&elsewhere, &heads);
+            if !writes {
+                fs::write(&lock, "another's").unwrap();
+            }
+        }
+        if writes {
+            held.put(&from).unwrap();
+        } else {
+            drop(held);
+        }
+        assert_eq!(files_below(&elsewhere).is_empty(), writes || !moved);
+        if moved {
+            fs::remove_file(&heads).unwrap();
+            fs::rename(&away, &heads).unwrap();
+        }
+        assert!(locks(&within).is_empty(), "{:?}", locks(&within));
+        assert_eq!(heads.join(name).exists(), writes);
+    }
+}
+
+/// A Run puts a link where the Station is about to make a file of a new copy.
+#[test]
+fn a_new_copys_files_are_not_written_through_a_link() {
+    let ground = ground();
+    let state = ground.at("state");
+    let elsewhere = ground.at("elsewhere");
+    fs::write(&elsewhere, "as it was\n").unwrap();
+    let mut planted = 0;
+    for name in ["gitdir", ".git"] {
+        // Git is asked to change the configuration just before those files are written.
+        set(&ground.repo, "worktree.useRelativePaths", "true");
+        try_git(
+            &ground.repo,
+            &["config", "--unset", "extensions.relativeWorktrees"],
+            "",
+        );
+        let mission = format!("made-{}", name.trim_start_matches('.'));
+        let copy = state.join("safe-houses");
+        let all = ground.repo.join(".git/worktrees");
+        let put = std::rc::Rc::new(std::cell::Cell::new(0));
+        let (to, told) = (elsewhere.clone(), put.clone());
+        ACT.set(Some(Box::new(move |command| {
+            let half_made = fs::read_dir(&all)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|entry| entry.path())
+                .find(|admin| admin.join("commondir").exists() && !admin.join("gitdir").exists());
+            let (Some(admin), "config", 0) = (half_made, command, told.get()) else {
+                return;
+            };
+            if name == "gitdir" {
+                link_to_file(&to, &admin.join(name));
+                told.set(1);
+            } else {
+                for dot in files_below(&copy)
+                    .into_iter()
+                    .filter(|file| file.file_name().unwrap() == name)
+                {
+                    fs::remove_file(&dot).unwrap();
+                    link_to_file(&to, &dot);
+                    told.set(1);
+                }
+            }
+        })));
+        let made = Worktree::open(
+            &spec(&ground.repo, &state, &mission, None),
+            Runner::default(),
+        );
+        ACT.set(None);
+        planted += put.get();
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "as it was\n");
+        if let Ok(house) = made {
+            house.discard().unwrap();
+        }
+        assert_eq!(fs::read_to_string(&elsewhere).unwrap(), "as it was\n");
+    }
+    if planted < 2 {
+        println!("skipped: this Git names no copy by a relative path");
+    }
+}
+
+/// A Run puts a link in place of the configuration while the Station waits for its lock.
+#[cfg(unix)]
+#[test]
+fn a_configuration_that_became_a_link_is_not_read_into_the_repository() {
+    let ground = ground();
+    let house = open(&spec(&ground.repo, &ground.at("state"), "work", None));
+    set(&ground.repo, "branch.work.remote", "origin");
+    let elsewhere = ground.at("elsewhere");
+    let theirs = "[secret]\n\tkey = 1\n[branch \"work\"]\n\tremote = x\n";
+    fs::write(&elsewhere, theirs).unwrap();
+    let dot = ground.repo.join(".git");
+    let (config, to) = (dot.join("config"), elsewhere.clone());
+    ACT.set(Some(Box::new(move |command| {
+        // Asked last of all: the branch is gone, its settings are not.
+        if command != "config" || dot.join("refs/heads/work").exists() {
+            return;
+        }
+        let (config, lock, to) = (dot.join("config"), dot.join("config.lock"), to.clone());
+        if fs::symlink_metadata(&config).unwrap().is_file() && !lock.exists() {
+            fs::write(&lock, "").unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                fs::remove_file(&config).unwrap();
+                link_to_file(&to, &config);
+                fs::remove_file(&lock).unwrap();
+            });
+        }
+    })));
+    house.discard().unwrap();
+    ACT.set(None);
+    assert!(fs::symlink_metadata(&config).unwrap().is_symlink());
+    assert_eq!(fs::read_to_string(&elsewhere).unwrap(), theirs);
 }
 
 /// Git LFS as `git lfs install` sets it up keeps what a checkpoint stores where the checkout keeps

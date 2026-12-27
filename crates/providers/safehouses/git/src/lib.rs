@@ -16,6 +16,7 @@ mod carry;
 mod clone;
 #[cfg(test)]
 mod copy_tests;
+mod dir;
 mod place;
 #[cfg(test)]
 mod place_tests;

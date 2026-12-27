@@ -26,6 +26,7 @@ use ai6::directorates::q::safehouse::{
 };
 
 use crate::carry::{Desk, carry_tree};
+use crate::dir::Dir;
 use crate::place::{Dirs, Of, Place, top_of, write};
 use crate::worktree::{
     Failure, Limits, Runner, Worktree, fail, git, git_limited, git_path, is_remote_name,
@@ -521,7 +522,9 @@ impl Worktree {
             .map_err(|error| fail(&objects, error))
             .and_then(|()| fill_clone(&repo, spec, clone, kind, (&parent, own.path()), &limits));
         let (address, base) = filled.map_err(made)?;
-        carry_tree(&new, &git_dir, &["objects"]).map_err(made)?;
+        Dir::make(&git_dir, &git_dir)
+            .and_then(|to| carry_tree(&new, &to, &["objects"]))
+            .map_err(made)?;
         let trial = spec.trial == Some(true);
         Ok(Self {
             repository: path.clone(),

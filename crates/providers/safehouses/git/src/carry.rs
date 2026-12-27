@@ -7,16 +7,19 @@
 //! Git does the work in the Station's own git directory ([`Place`]), with the objects written
 //! where the repository keeps them. What came of it is carried back here: a ref, an index, a
 //! log, the git directory of a new copy. Each file that others may write is held by the lock
-//! file Git itself takes, which goes when the write ends, however it ends.
+//! file Git itself takes, which goes when the write ends, however it ends. Nothing is written,
+//! renamed or removed through a link ([`Dir`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::clone::{branch_name as ref_name, remove_tree};
-use crate::place::{Dirs, Of, Place, carry_file, entries, is_id, name_in, open_file, write};
+use crate::dir::Dir;
+use crate::place::{Dirs, Of, Place, entries, is_id, name_in, open_file};
 use crate::worktree::{Failure, Runner, fail, git_path, git_with};
 
 /// How long a lock another command holds is waited for: what Git waits for `packed-refs`.
@@ -25,139 +28,119 @@ const LOCK_WAIT: Duration = Duration::from_secs(1);
 /// The name of a directory in `worktrees` that [`Place`] takes for the checkout itself.
 const OWN_PLACE: &str = "place";
 
-/// Refuses the directory `dir` when a link leads from it out of `within`.
-fn inside(within: &Path, dir: &Path) -> Result<(), Failure> {
-    let real = |path: &Path| path.canonicalize().map_err(|error| fail(path, error));
-    if real(dir)?.starts_with(real(within)?) {
-        Ok(())
-    } else {
-        Err(format!(
-            "{} leads out of {}, so nothing is written there",
-            dir.display(),
-            within.display()
-        ))
-    }
-}
-
-/// Makes `dir` and those above it that are missing, each as open to others as the one it is in.
-fn make_dirs(dir: &Path) -> Result<(), Failure> {
-    if dir.is_dir() {
-        return Ok(());
-    }
-    let above = dir.parent().ok_or("a directory with none above it")?;
-    make_dirs(above)?;
-    match fs::create_dir(dir) {
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && dir.is_dir() => {
-            return Ok(());
-        }
-        made => made.map_err(|error| fail(dir, error))?,
-    }
-    #[cfg(unix)]
-    {
-        let meta = fs::metadata(above).map_err(|error| fail(above, error))?;
-        fs::set_permissions(dir, meta.permissions()).map_err(|error| fail(dir, error))?;
-    }
-    Ok(())
-}
-
-/// Lets those read and write `file` who may do so in the directory it is in.
-fn as_its_directory(file: &Path) -> Result<(), Failure> {
-    #[cfg(unix)]
-    if let Some(above) = file.parent() {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = fs::metadata(above)
-            .map_err(|error| fail(above, error))?
-            .permissions()
-            .mode();
-        fs::set_permissions(file, fs::Permissions::from_mode(mode & 0o666))
-            .map_err(|error| fail(file, error))?;
-    }
-    #[cfg(not(unix))]
-    let _ = file;
-    Ok(())
-}
-
-/// Opens `path` to write a file nobody has made yet.
-fn new_file(path: &Path) -> std::io::Result<fs::File> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-}
-
 /// A file of a repository, held against other Git commands by the lock file they take for it.
 /// Dropped without a write, the file is as it was.
 pub(crate) struct Held {
-    path: PathBuf,
-    lock: PathBuf,
-    /// The lock file became the file: one of its name is another command's.
-    done: bool,
+    dir: Dir,
+    name: OsString,
+    lock: OsString,
+    /// The lock file, written through this alone, until it becomes the file.
+    file: Option<fs::File>,
 }
 
 impl Held {
     /// Holds `path`, a file below `within`, there or not.
     pub(crate) fn take(within: &Path, path: &Path) -> Result<Self, Failure> {
-        let above = path.parent().ok_or("a file in no directory")?;
-        make_dirs(above)?;
-        inside(within, above)?;
-        let mut lock = path.as_os_str().to_owned();
+        let (above, name) = parted(path)?;
+        let dir = Dir::make(within, above)?;
+        let mut lock = name.to_owned();
         lock.push(".lock");
-        let lock = PathBuf::from(lock);
         let until = Instant::now() + LOCK_WAIT;
         loop {
-            match new_file(&lock) {
-                Ok(_) => {
+            match dir.new_file(&lock) {
+                Ok(file) => {
                     return Ok(Self {
-                        path: path.to_owned(),
+                        dir,
+                        name: name.to_owned(),
                         lock,
-                        done: false,
+                        file: Some(file),
                     });
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
                     if Instant::now() >= until {
                         return Err(format!(
                             "{} is there: another Git command writes {}, or one that was stopped \
                              left it",
-                            lock.display(),
+                            above.join(&lock).display(),
                             path.display()
                         ));
                     }
                     std::thread::sleep(Duration::from_millis(20));
                 }
-                Err(error) => return Err(fail(&lock, error)),
+                Err(error) => return Err(fail(&above.join(&lock), error)),
             }
         }
     }
 
+    /// What the file holds, or `None` when there is none.
+    fn now(&self) -> Result<Option<Vec<u8>>, Failure> {
+        let Some(mut file) = self.dir.read(&self.name)? else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(|error| fail(&self.dir.path().join(&self.name), error))?;
+        Ok(Some(bytes))
+    }
+
     /// Puts what the file `from` holds in its place, with the time `from` was changed.
     pub(crate) fn put(self, from: &Path) -> Result<(), Failure> {
-        carry_file(from, &self.lock)?;
-        self.done()
+        let mut from = open_file(from)?.ok_or_else(|| format!("{} is gone", from.display()))?;
+        self.done(|file| {
+            std::io::copy(&mut from, file)?;
+            file.set_modified(from.metadata()?.modified()?)
+        })
     }
 
     fn put_bytes(self, bytes: &[u8]) -> Result<(), Failure> {
-        fs::write(&self.lock, bytes).map_err(|error| fail(&self.lock, error))?;
-        self.done()
+        self.done(|file| file.write_all(bytes))
     }
 
-    fn done(mut self) -> Result<(), Failure> {
-        match fs::metadata(&self.path) {
-            Ok(meta) if meta.is_file() => fs::set_permissions(&self.lock, meta.permissions())
-                .map_err(|error| fail(&self.lock, error))?,
-            _ => as_its_directory(&self.lock)?,
+    fn done(
+        mut self,
+        write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+    ) -> Result<(), Failure> {
+        let (path, lock) = (
+            self.dir.path().join(&self.name),
+            self.dir.path().join(&self.lock),
+        );
+        let file = self.file.as_mut().ok_or("a lock that was let go")?;
+        write(file)
+            .and_then(|()| self.dir.let_use(file, &self.name))
+            .map_err(|error| fail(&lock, error))?;
+        if !self.dir.is(&self.lock, file) {
+            return Err(format!(
+                "{} was replaced while the Station held it, so {} is left as it was",
+                lock.display(),
+                path.display()
+            ));
         }
-        fs::rename(&self.lock, &self.path).map_err(|error| fail(&self.path, error))?;
-        self.done = true;
-        Ok(())
+        // Windows renames no file that is open.
+        self.file = None;
+        self.dir.rename(&self.lock, &self.name).map_err(|error| {
+            let _ = self.dir.remove_file(&self.lock);
+            fail(&path, error)
+        })
     }
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
-        if !self.done {
-            let _ = fs::remove_file(&self.lock);
+        // Only its own: another that is there now is somebody else's to end.
+        if let Some(file) = self.file.take()
+            && self.dir.is(&self.lock, &file)
+        {
+            drop(file);
+            let _ = self.dir.remove_file(&self.lock);
         }
     }
+}
+
+/// The directory `path` is in, and its name there.
+fn parted(path: &Path) -> Result<(&Path, &OsStr), Failure> {
+    path.parent()
+        .zip(path.file_name())
+        .ok_or_else(|| format!("{} is no file's path", path.display()))
 }
 
 /// What a ref must hold for a [`Move`] to be made.
@@ -202,35 +185,45 @@ pub(crate) fn move_refs(place: &Place, moves: &[Move], why: &str) -> Result<(), 
             Was::Commit(commit) => now.as_ref() == Some(commit),
         };
         if !as_said {
+            // A file that holds no commit is not shown: it can be a link to another's.
+            let now = match now.as_deref() {
+                Some(now) if is_id(now) => now,
+                Some(_) => "no commit",
+                None => "nothing",
+            };
             return Err(format!(
-                "{name} is at {} now: it moved while the Station worked, and is left there",
-                now.as_deref().unwrap_or("nothing")
+                "{name} is at {now} now: it moved while the Station worked, and is left there"
             ));
         }
         if let Some(commit) = to {
             // Before the ref, as Git does: one whose log cannot be written does not move.
             carry_log(place.dir(), within, &Path::new("logs").join(name))?;
             // Git leaves the directories of refs that went.
-            remove_empty(&path);
+            held.dir.remove_empty(&held.name);
             held.put_bytes(format!("{commit}\n").as_bytes())?;
         } else {
             unpack(&place.dirs.common, name)?;
-            match fs::remove_file(&path) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound && !path.is_dir() => {
+            match held.dir.remove_file(&held.name) {
+                Err(error) if error.kind() != ErrorKind::NotFound && !path.is_dir() => {
                     return Err(fail(&path, error));
                 }
                 _ => {}
             }
             drop(held);
             let log = within.join("logs").join(name);
-            let _ = fs::remove_file(&log);
+            let (logs, own) = parted(&log)?;
+            if let Ok(Some(logs)) = Dir::open(within, logs) {
+                let _ = logs.remove_file(own);
+            }
             for (file, root) in [(path, within.join("refs")), (log, within.join("logs/refs"))] {
                 // `refs/heads` itself stays.
                 for above in file.ancestors().skip(1) {
-                    if above.parent().is_none_or(|over| over == root)
-                        || !above.starts_with(&root)
-                        || fs::remove_dir(above).is_err()
-                    {
+                    let (over, name) = parted(above)?;
+                    if over == root || !above.starts_with(&root) {
+                        break;
+                    }
+                    let over = Dir::open(within, over).ok().flatten();
+                    if over.is_none_or(|over| over.remove_dir(name).is_err()) {
                         break;
                     }
                 }
@@ -238,16 +231,6 @@ pub(crate) fn move_refs(place: &Place, moves: &[Move], why: &str) -> Result<(), 
         }
     }
     Ok(())
-}
-
-/// Removes the directory `dir` when there is no file in it at any depth.
-fn remove_empty(dir: &Path) {
-    if fs::symlink_metadata(dir).is_ok_and(|meta| meta.is_dir()) {
-        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-            remove_empty(&entry.path());
-        }
-        let _ = fs::remove_dir(dir);
-    }
 }
 
 fn packed_refs(common: &Path) -> Result<Vec<u8>, Failure> {
@@ -280,7 +263,7 @@ fn unpack(common: &Path, name: &str) -> Result<(), Failure> {
         return Ok(());
     }
     let held = Held::take(common, &common.join("packed-refs"))?;
-    let bytes = packed_refs(common)?;
+    let bytes = held.now()?.unwrap_or_default();
     let mut left = Vec::with_capacity(bytes.len());
     let mut dropping = false;
     for line in bytes.split_inclusive(|byte| *byte == b'\n') {
@@ -297,9 +280,9 @@ fn unpack(common: &Path, name: &str) -> Result<(), Failure> {
 /// held, and the tables it made are carried back before the list that names them.
 fn move_in_tables(place: &Place, moves: &[Move], why: &str) -> Result<(), Failure> {
     let common = &place.dirs.common;
-    let tables = common.join("reftable");
-    let list = tables.join("tables.list");
+    let list = common.join("reftable").join("tables.list");
     let held = Held::take(common, &list)?;
+    let tables = Dir::make(common, &common.join("reftable"))?;
     let names = |path: &Path| -> Result<BTreeSet<String>, Failure> {
         Ok(name_in(path)?
             .unwrap_or_default()
@@ -328,55 +311,59 @@ fn move_in_tables(place: &Place, moves: &[Move], why: &str) -> Result<(), Failur
     let mut carried = Vec::new();
     let result = (|| {
         for name in after.difference(&before) {
-            let to = tables.join(name);
-            carry_new(&made.join(name), &to)?;
-            carried.push(to.clone());
-            as_its_directory(&to)?;
+            let table = carry_new(&made.join(name), &tables, name.as_ref())?;
+            carried.push(name);
+            tables
+                .share(&table)
+                .map_err(|error| fail(&tables.path().join(name), error))?;
         }
         held.put(&made.join("tables.list"))
     })();
     if result.is_err() {
         for table in carried {
-            let _ = fs::remove_file(table);
+            let _ = tables.remove_file(table.as_ref());
         }
         return result;
     }
     for name in before.difference(&after) {
         // Only what is a name in this directory: the list is a file a Run may write.
         if Path::new(name).components().count() == 1 && !name.starts_with('.') {
-            let _ = fs::remove_file(tables.join(name));
+            let _ = tables.remove_file(name.as_ref());
         }
     }
     Ok(())
 }
 
-/// Copies `from` to a file `to` that must not be there, with its time and who may use it.
-fn carry_new(from: &Path, to: &Path) -> Result<(), Failure> {
+/// Copies `from` to the file `name` of `to`, which must not be there, with its time and who may use
+/// it.
+fn carry_new(from: &Path, to: &Dir, name: &OsStr) -> Result<fs::File, Failure> {
     let copied = open_file(from)?.ok_or_else(|| format!("{} is gone", from.display()))?;
     let made = (|| {
         let meta = copied.metadata()?;
-        let mut file = new_file(to)?;
+        let mut file = to.new_file(name)?;
         std::io::copy(&mut &copied, &mut file)?;
         file.set_permissions(meta.permissions())?;
-        file.set_modified(meta.modified()?)
+        file.set_modified(meta.modified()?)?;
+        Ok(file)
     })();
-    made.map_err(|error| fail(to, error))
+    made.map_err(|error| fail(&to.path().join(name), error))
 }
 
 /// Copies what `from` holds, but the names in `but`, into the directory `to`, where none of it
 /// may be yet.
-pub(crate) fn carry_tree(from: &Path, to: &Path, but: &[&str]) -> Result<(), Failure> {
+pub(crate) fn carry_tree(from: &Path, to: &Dir, but: &[&str]) -> Result<(), Failure> {
     for entry in entries(from)? {
         let name = entry.file_name();
         if but.iter().any(|but| name == *but) {
             continue;
         }
-        let (from, to) = (entry.path(), to.join(&name));
         if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            fs::create_dir(&to).map_err(|error| fail(&to, error))?;
-            carry_tree(&from, &to, &[])?;
+            let to = to
+                .new_dir(&name)
+                .map_err(|error| fail(&to.path().join(&name), error))?;
+            carry_tree(&entry.path(), &to, &[])?;
         } else {
-            carry_new(&from, &to)?;
+            carry_new(&entry.path(), to, &name)?;
         }
     }
     Ok(())
@@ -390,46 +377,20 @@ fn carry_log(from: &Path, to: &Path, name: &Path) -> Result<(), Failure> {
         return Ok(());
     }
     let lines = fs::read(&from).map_err(|error| fail(&from, error))?;
-    if let Some(above) = log.parent() {
-        make_dirs(above)?;
-        inside(to, above)?;
-    }
-    append(&log, &lines)?;
+    let (above, name) = parted(&log)?;
+    Dir::make(to, above)?.append(name, &lines)?;
     fs::remove_file(&from).map_err(|error| fail(&from, error))
-}
-
-/// Adds `lines` to the file `path`, never through a link.
-fn append(path: &Path, lines: &[u8]) -> Result<(), Failure> {
-    let strange = || format!("{} is not a file Git writes", path.display());
-    if fs::symlink_metadata(path).is_ok_and(|meta| !meta.is_file()) {
-        return Err(strange());
-    }
-    let mut options = fs::OpenOptions::new();
-    options.append(true).create(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(
-        &mut options,
-        (rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOFOLLOW)
-            .bits()
-            .cast_signed(),
-    );
-    let mut file = options.open(path).map_err(|error| fail(path, error))?;
-    if !file.metadata().is_ok_and(|meta| meta.is_file()) {
-        return Err(strange());
-    }
-    file.write_all(lines).map_err(|error| fail(path, error))
 }
 
 /// Changes the configuration of `place`'s repository by `git config` with each of `edits`, which
 /// Git makes in a copy of the file. One that is a link is left as it is. Whether it was changed.
 fn edit_config(place: &Place, edits: &[&[&str]]) -> Result<bool, Failure> {
-    let config = place.dirs.common.join("config");
-    if !fs::symlink_metadata(&config).is_ok_and(|meta| meta.is_file()) {
+    let held = Held::take(&place.dirs.common, &place.dirs.common.join("config"))?;
+    let Ok(Some(config)) = held.now() else {
         return Ok(false);
-    }
-    let held = Held::take(&place.dirs.common, &config)?;
+    };
     let copy = place.dir().join("config.edited");
-    carry_file(&config, &copy)?;
+    fs::write(&copy, config).map_err(|error| fail(&copy, error))?;
     let done = edits
         .iter()
         .all(|edit| config_file(place, &copy, edit).is_ok());
@@ -627,10 +588,23 @@ pub(crate) fn prune(common: &Path) -> Result<(), Failure> {
     for admin in admins(common)? {
         let gone = dot_git_of(&admin).is_some_and(|dot| fs::symlink_metadata(dot).is_err());
         if gone && fs::symlink_metadata(admin.join("locked")).is_err() {
-            remove_tree(&admin)?;
+            remove_admin(&admin)?;
         }
     }
     Ok(())
+}
+
+/// Removes the copy's git directory `admin`, `worktrees/<name>` of its repository.
+fn remove_admin(admin: &Path) -> Result<(), Failure> {
+    let (all, name) = parted(admin)?;
+    let (common, _) = parted(all)?;
+    let Some(all) = Dir::open(common, all)? else {
+        return Ok(());
+    };
+    match all.remove_all(name) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(fail(admin, error)),
+        _ => Ok(()),
+    }
 }
 
 /// The branches the checkout of `source`'s repository and its copies are on, or go back to when a
@@ -682,7 +656,7 @@ pub(crate) fn add_copy(
     let result = fill_copy(source, path, branch, from, &mut made);
     if result.is_err() {
         if let Some(admin) = made {
-            let _ = remove_tree(&admin);
+            let _ = remove_admin(&admin);
         }
         let _ = remove_tree(path);
     }
@@ -709,25 +683,25 @@ fn fill_copy(
         .find(|entry| entry.file_name() != OWN_PLACE)
         .ok_or("Git made no worktree")?;
     let common = &source.dirs.common;
-    let all = common.join("worktrees");
-    make_dirs(&all)?;
-    inside(common, &all)?;
-    let mut admin = all.join(own.file_name());
+    let all = Dir::make(common, &common.join("worktrees"))?;
+    let mut name = own.file_name();
     let mut next = 0_u32;
-    while let Err(error) = fs::create_dir(&admin) {
-        if error.kind() != std::io::ErrorKind::AlreadyExists {
-            return Err(fail(&admin, error));
+    let inner = loop {
+        match all.new_dir(&name) {
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                next += 1;
+                name = own.file_name();
+                name.push(next.to_string());
+            }
+            opened => break opened.map_err(|error| fail(&all.path().join(&name), error))?,
         }
-        next += 1;
-        let mut name = own.file_name();
-        name.push(next.to_string());
-        admin = all.join(name);
-    }
+    };
+    let admin = inner.path().to_owned();
     *made = Some(admin.clone());
     // As Git has it while a worktree is made: a `git worktree prune` leaves it.
-    write(&admin.join("locked"), "initializing\n")?;
-    carry_tree(&own.path(), &admin, &["gitdir", "commondir", "locked"])?;
-    write(&admin.join("commondir"), "../..\n")?;
+    inner.write_new("locked", "initializing\n")?;
+    carry_tree(&own.path(), &inner, &["gitdir", "commondir", "locked"])?;
+    inner.write_new("commondir", "../..\n")?;
     let admin = git_path(admin.canonicalize().map_err(|error| fail(&admin, error))?);
     let path = git_path(path.canonicalize().map_err(|error| fail(path, error))?);
     let dot = path.join(".git");
@@ -748,18 +722,26 @@ fn fill_copy(
             text.into_owned()
         }
     };
-    write(&admin.join("gitdir"), &format!("{}\n", named(&admin, &dot)))?;
-    write(&dot, &format!("gitdir: {}\n", named(&path, &admin)))?;
-    let own_config = source.dirs.own.join("config.worktree");
-    if source.settings.per_worktree && own_config.is_file() {
-        let to = admin.join("config.worktree");
+    inner.write_new("gitdir", &format!("{}\n", named(&admin, &dot)))?;
+    let top = Dir::make(&path, &path)?;
+    // The one Git wrote names the Station's directory.
+    top.remove_file(".git".as_ref())
+        .map_err(|error| fail(&dot, error))?;
+    top.write_new(".git", &format!("gitdir: {}\n", named(&path, &admin)))?;
+    let own_config = match Dir::open(&source.dirs.own, &source.dirs.own)? {
+        Some(own) if source.settings.per_worktree => own.read("config.worktree".as_ref())?,
+        _ => None,
+    };
+    if let Some(mut own_config) = own_config {
         let copy = source.dir().join("config.worktree.new");
-        carry_file(&own_config, &copy)?;
+        fs::File::create(&copy)
+            .and_then(|mut copy| std::io::copy(&mut own_config, &mut copy))
+            .map_err(|error| fail(&copy, error))?;
         for key in ["core.bare", "core.worktree"] {
             // One that is not set is nothing to take out.
             let _ = config_file(source, &copy, &["--unset-all", key]);
         }
-        carry_new(&copy, &to)?;
+        carry_new(&copy, &inner, "config.worktree".as_ref())?;
     }
     if let Some(from) = from {
         let made = Move {
@@ -769,8 +751,9 @@ fn fill_copy(
         };
         move_refs(source, &[made], &format!("branch: Created from {from}"))?;
     }
-    let locked = admin.join("locked");
-    fs::remove_file(&locked).map_err(|error| fail(&locked, error))?;
+    inner
+        .remove_file("locked".as_ref())
+        .map_err(|error| fail(&admin.join("locked"), error))?;
     Ok(admin)
 }
 
@@ -831,7 +814,7 @@ pub(crate) fn remove_copy(admin: &Path, path: &Path, locked: bool) -> Result<(),
         ));
     }
     remove_tree(path)?;
-    remove_tree(admin)
+    remove_admin(admin)
 }
 
 /// Removes `branch` from the repository `source` was opened on, with what its configuration says
