@@ -13,7 +13,7 @@
 
 use crate::TimelineDetailKey;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
 use crate::directorates::section_00::turn_facts::TURN_FACTS_EVENT;
@@ -93,6 +93,31 @@ pub(super) struct MissionLedger {
     redactions: Option<u64>,
     /// What the harness said of the turn that is open, for the line that ends it.
     facts: Option<TurnFacts>,
+    /// Its Run ended: the next one writing into it brings secrets of its own.
+    ended: bool,
+}
+
+/// What one write carries, taken out of its ledger so that the Registry is written without the
+/// ledger's lock.
+struct Batch {
+    mission: String,
+    operation: String,
+    header: String,
+    lines: Vec<String>,
+    oldest: Option<Instant>,
+    redactions: Option<u64>,
+}
+
+impl Batch {
+    fn send(&self, store: &dyn RunLedgerStore, at: f64) -> std::io::Result<()> {
+        store.append_run_ledger(&LedgerWrite::new(
+            &self.mission,
+            &self.operation,
+            &self.header,
+            &self.lines,
+            at,
+        ))
+    }
 }
 
 impl MissionLedger {
@@ -131,6 +156,7 @@ impl MissionLedger {
             broken: false,
             redactions: None,
             facts: None,
+            ended: false,
         };
         ledger.header.created_at = Some(stamp(unix_now()));
         match store.run_ledger(mission) {
@@ -361,32 +387,54 @@ impl MissionLedger {
                 .is_some_and(|since| since.elapsed() >= self.settings.batch_wait.0)
     }
 
-    /// Writes what is pending to `store`. A failure is logged and the lines are kept for the
-    /// next write.
-    pub(super) fn write(&mut self, store: &dyn RunLedgerStore, at: f64) {
+    /// Takes out what is to be written: the pending lines and the header as it stands. `None`
+    /// when there is nothing new.
+    fn take(&mut self) -> Option<Batch> {
         if self.pending.is_empty() && self.redactions == self.replaced() {
-            return;
+            return None;
         }
         if let (Some(redactor), true) = (&self.redactor, self.replaced().is_some_and(|n| n > 0)) {
             self.header.redacted = Some(redactor.mark());
         }
         let Ok(header) = self.header.to_line() else {
             tracing::info!("Mission {}: its ledger header is not valid", self.mission);
-            return;
+            return None;
         };
-        let write = LedgerWrite::new(&self.mission, &self.operation, &header, &self.pending, at);
-        match store.append_run_ledger(&write) {
-            Ok(()) => {
-                self.pending.clear();
-                self.oldest = None;
-                self.redactions = self.replaced();
-            }
+        Some(Batch {
+            mission: self.mission.clone(),
+            operation: self.operation.clone(),
+            header,
+            lines: std::mem::take(&mut self.pending),
+            oldest: self.oldest.take(),
+            redactions: self.replaced(),
+        })
+    }
+
+    /// Records how the write of `batch` went. A refused batch goes back before what was queued
+    /// since, so the order holds, and is kept for the next write.
+    fn settle(&mut self, batch: Batch, written: std::io::Result<()>) {
+        match written {
+            Ok(()) => self.redactions = batch.redactions,
             Err(error) => {
                 tracing::error!(
                     "Mission {}: its Run ledger was not written: {error}",
                     self.mission
                 );
+                let newer = std::mem::replace(&mut self.pending, batch.lines);
+                self.pending.extend(newer);
+                let over = self.pending.len().saturating_sub(HELD_LINES);
+                self.pending.drain(..over);
+                self.oldest = batch.oldest.or(self.oldest);
             }
+        }
+    }
+
+    /// One write of a ledger no other thread holds.
+    #[cfg(test)]
+    pub(super) fn write(&mut self, store: &dyn RunLedgerStore, at: f64) {
+        if let Some(batch) = self.take() {
+            let written = batch.send(store, at);
+            self.settle(batch, written);
         }
     }
 
@@ -664,89 +712,152 @@ enum Owner<'a> {
     Standing(&'a Standing),
 }
 
-/// Every Mission's ledger this Station is writing.
+/// Every Mission's ledger this Station is writing. No lock of the book is held over a read or
+/// a write of the Registry, so one ledger's wait is nobody else's.
 #[derive(Default)]
 pub(super) struct LedgerBook {
-    missions: Mutex<HashMap<String, MissionLedger>>,
+    missions: Mutex<HashMap<String, Arc<Slot>>>,
+}
+
+/// One ledger of the book. `writing` is taken before `held`, never while it.
+#[derive(Default)]
+struct Slot {
+    /// Held while lines are queued or taken out, and while the ledger is first read.
+    held: Mutex<Held>,
+    /// Held over one write, so batches reach the Registry in the order they were taken.
+    writing: Mutex<()>,
+}
+
+#[derive(Default)]
+enum Held {
+    #[default]
+    Unopened,
+    Open(Box<MissionLedger>),
+    /// Let go of, and out of the book: whoever still has the slot asks the book again.
+    Gone,
+}
+
+impl Slot {
+    /// Writes what is pending when `when` says so, after any write of this ledger under way.
+    fn write(&self, store: &dyn RunLedgerStore, when: impl FnOnce(&MissionLedger) -> bool) {
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        self.write_batch(store, when);
+    }
+
+    /// [`Slot::write`] for a caller that holds `writing`.
+    fn write_batch(&self, store: &dyn RunLedgerStore, when: impl FnOnce(&MissionLedger) -> bool) {
+        let batch = match self.held.lock() {
+            Ok(mut held) => match &mut *held {
+                Held::Open(ledger) if when(ledger) => ledger.take(),
+                _ => None,
+            },
+            Err(_) => None,
+        };
+        let Some(batch) = batch else { return };
+        let written = batch.send(store, unix_now());
+        if let Ok(mut held) = self.held.lock()
+            && let Held::Open(ledger) = &mut *held
+        {
+            ledger.settle(batch, written);
+        }
+    }
 }
 
 impl LedgerBook {
-    fn with<T>(
-        &self,
-        state: &DaemonState,
-        mission: &str,
-        work: impl FnOnce(&mut MissionLedger) -> T,
-    ) -> Option<T> {
-        self.with_owner(state, mission, Owner::Mission, work)
+    fn slot(&self, key: &str) -> Option<Arc<Slot>> {
+        self.missions.lock().ok()?.get(key).cloned()
     }
 
-    fn with_owner<T>(
+    /// Queues what `work` adds to the ledger `key`, opening it first, and writes the batch when
+    /// it is due.
+    fn record(
         &self,
         state: &DaemonState,
+        store: &dyn RunLedgerStore,
         key: &str,
         owner: Owner<'_>,
-        work: impl FnOnce(&mut MissionLedger) -> T,
-    ) -> Option<T> {
+        work: impl FnOnce(&mut MissionLedger),
+    ) {
         let settings = state.station.limits().ledger.clone();
         if !settings.keep {
-            return None;
+            return;
         }
         let min = state.station.limits().secrets.min_matched_bytes;
         let enough = |value: &String| !value.is_empty() && value.len() as u64 >= min;
-        let mut missions = self.missions.lock().ok()?;
-        if !missions.contains_key(key) {
-            let (operation, secrets) = match owner {
-                Owner::Standing(standing) => (
-                    standing.operation.clone(),
-                    super::credentials::masked_values(state, &standing.credentials),
-                ),
-                Owner::Mission => (
-                    state.missions.lock().ok().and_then(|missions| {
-                        missions.get(key).and_then(|m| m.operation_id.clone())
-                    })?,
-                    state
-                        .runs
-                        .lock()
-                        .ok()
-                        .and_then(|runs| {
-                            runs.get(key)
-                                .map(|run| run.environment.values().cloned().collect::<Vec<_>>())
-                        })
-                        .unwrap_or_default(),
-                ),
+        let secrets = || -> Vec<String> {
+            let mut values = match owner {
+                Owner::Standing(standing) => {
+                    super::credentials::masked_values(state, &standing.credentials)
+                }
+                Owner::Mission => state
+                    .runs
+                    .lock()
+                    .ok()
+                    .and_then(|runs| {
+                        runs.get(key)
+                            .map(|run| run.environment.values().cloned().collect::<Vec<_>>())
+                    })
+                    .unwrap_or_default(),
             };
-            let bound = state.intake.limits().ledgers.line_bytes;
-            missions.insert(
-                key.to_owned(),
-                MissionLedger::open(
-                    state.intake.as_ref(),
+            values.retain(enough);
+            values
+        };
+        loop {
+            let Some(slot) = self
+                .missions
+                .lock()
+                .ok()
+                .map(|mut missions| Arc::clone(missions.entry(key.to_owned()).or_default()))
+            else {
+                return;
+            };
+            let Ok(mut held) = slot.held.lock() else {
+                return;
+            };
+            if matches!(*held, Held::Gone) {
+                continue;
+            }
+            if matches!(*held, Held::Unopened) {
+                let operation = match owner {
+                    Owner::Standing(standing) => Some(standing.operation.clone()),
+                    Owner::Mission => state.missions.lock().ok().and_then(|missions| {
+                        missions.get(key).and_then(|m| m.operation_id.clone())
+                    }),
+                };
+                let Some(operation) = operation else { return };
+                let bound = state.intake.limits().ledgers.line_bytes;
+                *held = Held::Open(Box::new(MissionLedger::open(
+                    store,
                     key,
                     &operation,
-                    secrets.into_iter().filter(enough).collect(),
+                    secrets(),
                     &settings,
                     bound,
-                ),
-            );
+                )));
+            }
+            let Held::Open(ledger) = &mut *held else {
+                return;
+            };
+            // Each Run of a charge is issued secrets of its own, and so is a Mission's next one.
+            if ledger.ended || matches!(owner, Owner::Standing(_)) {
+                ledger.add_secrets(secrets());
+                ledger.ended = false;
+            }
+            work(ledger);
+            let due = ledger.due();
+            drop(held);
+            if due {
+                slot.write(store, MissionLedger::due);
+            }
+            return;
         }
-        let ledger = missions.get_mut(key)?;
-        // Each Run of a charge is issued secrets of its own.
-        if let Owner::Standing(standing) = owner {
-            ledger.add_secrets(
-                super::credentials::masked_values(state, &standing.credentials)
-                    .into_iter()
-                    .filter(enough),
-            );
-        }
-        Some(work(ledger))
     }
 
     /// A prompt sent to a Run of `mission`.
     pub(super) fn prompt(&self, state: &DaemonState, mission: &str, run: Option<&str>, text: &str) {
-        self.with(state, mission, |ledger| {
+        let store = state.intake.as_ref();
+        self.record(state, store, mission, Owner::Mission, |ledger| {
             ledger.prompt(run, text, unix_now());
-            if ledger.due() {
-                ledger.write(state.intake.as_ref(), unix_now());
-            }
         });
     }
 
@@ -758,27 +869,19 @@ impl LedgerBook {
         run: Option<&str>,
         event: &AgentEvent,
     ) {
-        self.with(state, mission, |ledger| {
+        let store = state.intake.as_ref();
+        self.record(state, store, mission, Owner::Mission, |ledger| {
             ledger.event(run, event, unix_now());
-            if ledger.due() {
-                ledger.write(state.intake.as_ref(), unix_now());
-            }
         });
     }
 
     /// A prompt sent to the standing Run of a charge.
     pub(super) fn standing_prompt(&self, state: &DaemonState, standing: &Standing, text: &str) {
-        self.with_owner(
-            state,
-            &standing.ledger,
-            Owner::Standing(standing),
-            |ledger| {
-                ledger.prompt(None, text, unix_now());
-                if ledger.due() {
-                    ledger.write(state.intake.as_ref(), unix_now());
-                }
-            },
-        );
+        let store = state.intake.as_ref();
+        let owner = Owner::Standing(standing);
+        self.record(state, store, &standing.ledger, owner, |ledger| {
+            ledger.prompt(None, text, unix_now());
+        });
     }
 
     /// An event of the standing Run of a charge.
@@ -788,35 +891,62 @@ impl LedgerBook {
         standing: &Standing,
         event: &AgentEvent,
     ) {
-        self.with_owner(
-            state,
-            &standing.ledger,
-            Owner::Standing(standing),
-            |ledger| {
-                ledger.event(None, event, unix_now());
-                if ledger.due() {
-                    ledger.write(state.intake.as_ref(), unix_now());
-                }
-            },
-        );
+        let store = state.intake.as_ref();
+        let owner = Owner::Standing(standing);
+        self.record(state, store, &standing.ledger, owner, |ledger| {
+            ledger.event(None, event, unix_now());
+        });
     }
 
-    /// Writes what is pending of `mission` when its wait is over, or at once with `all`.
+    /// Writes what is pending of `mission` when its wait is over, or at once with `all`. With
+    /// `all` everything queued before the call is in the Registry, or was refused, on return.
     pub(super) fn flush(&self, state: &DaemonState, mission: &str, all: bool) {
-        if let Ok(mut missions) = self.missions.lock()
-            && let Some(ledger) = missions.get_mut(mission)
-            && (all || ledger.due())
-        {
-            ledger.write(state.intake.as_ref(), unix_now());
+        self.flush_in(state.intake.as_ref(), mission, all);
+    }
+
+    fn flush_in(&self, store: &dyn RunLedgerStore, mission: &str, all: bool) {
+        if let Some(slot) = self.slot(mission) {
+            slot.write(store, |ledger| all || ledger.due());
         }
     }
 
     /// Writes what is pending of `mission` and lets go of it: its Run ended.
     pub(super) fn close(&self, state: &DaemonState, mission: &str) {
-        if let Ok(mut missions) = self.missions.lock()
-            && let Some(mut ledger) = missions.remove(mission)
+        self.close_in(state.intake.as_ref(), mission);
+    }
+
+    fn close_in(&self, store: &dyn RunLedgerStore, mission: &str) {
+        let Some(slot) = self.slot(mission) else {
+            return;
+        };
+        let _writing = slot.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Ok(mut held) = slot.held.lock()
+            && let Held::Open(ledger) = &mut *held
         {
-            ledger.write(state.intake.as_ref(), unix_now());
+            ledger.ended = true;
+        }
+        slot.write_batch(store, |_| true);
+        // It stays when it holds lines still: ones the Registry refused, or a later Run's.
+        let Ok(mut missions) = self.missions.lock() else {
+            return;
+        };
+        if !missions
+            .get(mission)
+            .is_some_and(|other| Arc::ptr_eq(other, &slot))
+        {
+            return;
+        }
+        // Never waited for under the book's lock: whoever holds it keeps the ledger.
+        let Ok(mut held) = slot.held.try_lock() else {
+            return;
+        };
+        let done = match &*held {
+            Held::Open(ledger) => ledger.ended && ledger.pending.is_empty(),
+            Held::Unopened | Held::Gone => true,
+        };
+        if done {
+            *held = Held::Gone;
+            missions.remove(mission);
         }
     }
 }
@@ -828,6 +958,8 @@ mod tests {
     use crate::directorates::registry::store::FileRegistry;
     use serde_json::Value;
     use serde_json::json;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Duration;
 
     const MISSION: &str = "0195f3a0-1111-7000-8000-000000000001";
 
@@ -1558,5 +1690,184 @@ mod tests {
         ledger.write(&registry, 3.0);
         let held = registry.run_ledger(MISSION).unwrap().unwrap();
         assert!(!held.text().contains(secret), "{}", held.text());
+    }
+
+    /// A Registry that takes a second over every ledger write of one Mission, and refuses the
+    /// next write of any when told to.
+    struct SlowStore {
+        held: FileRegistry,
+        slow: String,
+        /// Told as each slow write begins.
+        began: Mutex<std::sync::mpsc::Sender<()>>,
+        /// Slow writes that have returned.
+        answered: AtomicUsize,
+        refuse: AtomicBool,
+    }
+
+    impl SlowStore {
+        fn new(root: &std::path::Path, slow: &str) -> (Arc<Self>, std::sync::mpsc::Receiver<()>) {
+            let (began, begun) = std::sync::mpsc::channel();
+            let store = Self {
+                held: FileRegistry::open(root.join("slow")),
+                slow: slow.to_owned(),
+                began: Mutex::new(began),
+                answered: AtomicUsize::new(0),
+                refuse: AtomicBool::new(false),
+            };
+            (Arc::new(store), begun)
+        }
+
+        fn lines(&self, key: &str) -> Vec<String> {
+            self.held
+                .run_ledger(key)
+                .unwrap()
+                .map_or_else(Vec::new, |held| held.lines)
+        }
+    }
+
+    impl RunLedgerStore for SlowStore {
+        fn append_run_ledger(&self, write: &LedgerWrite<'_>) -> std::io::Result<()> {
+            let slow = write.mission == self.slow;
+            if slow {
+                let _ = self.began.lock().unwrap().send(());
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            let refused = self.refuse.swap(false, Ordering::SeqCst);
+            let written = if refused {
+                Err(std::io::Error::other("refused"))
+            } else {
+                self.held.append_run_ledger(write)
+            };
+            if slow {
+                self.answered.fetch_add(1, Ordering::SeqCst);
+            }
+            written
+        }
+
+        fn run_ledger(
+            &self,
+            mission: &str,
+        ) -> std::io::Result<Option<crate::directorates::registry::ledgers::RunLedger>> {
+            self.held.run_ledger(mission)
+        }
+    }
+
+    /// A Station whose ledgers are written only when a test says so, or with `batch_lines` lines.
+    fn batching_state(root: &std::path::Path, batch_lines: u32) -> Arc<DaemonState> {
+        Arc::new(state_with(root, |limits| {
+            limits.ledger.batch_lines = batch_lines;
+            limits.ledger.batch_wait = crate::bounds::Seconds(Duration::from_secs(600));
+        }))
+    }
+
+    fn standing(name: &str) -> Standing {
+        Standing::of(name, Some("G")).unwrap()
+    }
+
+    fn ask(state: &DaemonState, store: &SlowStore, of: &Standing, question: &str) {
+        let owner = Owner::Standing(of);
+        state
+            .ledgers
+            .record(state, store, &of.ledger, owner, |ledger| {
+                ledger.prompt(None, question, unix_now());
+            });
+    }
+
+    /// The questions a ledger's lines ask, in order.
+    fn asked(lines: &[String]) -> Vec<&str> {
+        ["first", "second", "third", "fourth"]
+            .into_iter()
+            .flat_map(|word| {
+                lines
+                    .iter()
+                    .enumerate()
+                    .filter(move |(_, line)| line.contains(&format!("{word} question")))
+                    .map(move |(at, _)| (at, word))
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into_values()
+            .collect()
+    }
+
+    #[test]
+    fn a_slow_write_of_one_runs_ledger_holds_up_no_other_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let state = batching_state(root.path(), 1);
+        let (slow, other) = (standing("charge-a"), standing("charge-b"));
+        let (store, begun) = SlowStore::new(root.path(), &slow.ledger);
+        let writer = {
+            let (state, store, slow) = (state.clone(), store.clone(), slow.clone());
+            std::thread::spawn(move || ask(&state, &store, &slow, "first question"))
+        };
+        begun.recv_timeout(Duration::from_secs(30)).unwrap();
+        // Another Run's line is queued and written, and its ledger let go of, while the slow
+        // write is still out.
+        ask(&state, &store, &other, "second question");
+        assert_eq!(asked(&store.lines(&other.ledger)), ["second"]);
+        state.ledgers.flush_in(store.as_ref(), &other.ledger, true);
+        state.ledgers.close_in(store.as_ref(), &other.ledger);
+        assert_eq!(
+            store.answered.load(Ordering::SeqCst),
+            0,
+            "they waited for it"
+        );
+        writer.join().unwrap();
+        assert_eq!(asked(&store.lines(&slow.ledger)), ["first"]);
+    }
+
+    #[test]
+    fn a_refused_write_keeps_its_lines_in_order_before_those_queued_meanwhile() {
+        let root = tempfile::tempdir().unwrap();
+        let state = batching_state(root.path(), 100);
+        let run = standing("charge-a");
+        let (store, begun) = SlowStore::new(root.path(), &run.ledger);
+        ask(&state, &store, &run, "first question");
+        store.refuse.store(true, Ordering::SeqCst);
+        let flush = || {
+            let (state, store, key) = (state.clone(), store.clone(), run.ledger.clone());
+            std::thread::spawn(move || state.ledgers.flush_in(store.as_ref(), &key, true))
+        };
+        let refused = flush();
+        begun.recv_timeout(Duration::from_secs(30)).unwrap();
+        // Queued while the first is out, and two more flushes meet on it.
+        ask(&state, &store, &run, "second question");
+        assert_eq!(store.answered.load(Ordering::SeqCst), 0, "it waited");
+        let (one, two) = (flush(), flush());
+        for flushed in [refused, one, two] {
+            flushed.join().unwrap();
+        }
+        let lines = store.lines(&run.ledger);
+        assert_eq!(asked(&lines), ["first", "second"], "{lines:?}");
+    }
+
+    #[test]
+    fn a_close_waits_for_its_own_write_and_keeps_what_the_registry_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let state = batching_state(root.path(), 100);
+        let run = standing("charge-a");
+        let (store, begun) = SlowStore::new(root.path(), &run.ledger);
+        ask(&state, &store, &run, "first question");
+        let flushed = {
+            let (state, store, key) = (state.clone(), store.clone(), run.ledger.clone());
+            std::thread::spawn(move || state.ledgers.flush_in(store.as_ref(), &key, true))
+        };
+        begun.recv_timeout(Duration::from_secs(30)).unwrap();
+        ask(&state, &store, &run, "second question");
+        state.ledgers.close_in(store.as_ref(), &run.ledger);
+        flushed.join().unwrap();
+        assert_eq!(asked(&store.lines(&run.ledger)), ["first", "second"]);
+        assert!(state.ledgers.slot(&run.ledger).is_none(), "let go of");
+
+        ask(&state, &store, &run, "third question");
+        store.refuse.store(true, Ordering::SeqCst);
+        state.ledgers.close_in(store.as_ref(), &run.ledger);
+        assert_eq!(asked(&store.lines(&run.ledger)), ["first", "second"]);
+        ask(&state, &store, &run, "fourth question");
+        state.ledgers.close_in(store.as_ref(), &run.ledger);
+        assert_eq!(
+            asked(&store.lines(&run.ledger)),
+            ["first", "second", "third", "fourth"]
+        );
+        assert!(state.ledgers.slot(&run.ledger).is_none(), "let go of");
     }
 }

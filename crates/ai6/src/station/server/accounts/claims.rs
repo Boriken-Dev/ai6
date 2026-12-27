@@ -2210,6 +2210,65 @@ secret = "codex-b"
         }
     }
 
+    /// A reader that takes a second over a copy that asks for it.
+    #[derive(Default)]
+    struct Slow {
+        began: std::sync::atomic::AtomicBool,
+        answered: std::sync::atomic::AtomicBool,
+    }
+
+    impl crate::directorates::q::logins::AccountReader for Slow {
+        fn account_of(
+            &self,
+            login: &crate::directorates::q::logins::LoginFiles,
+        ) -> Result<Option<String>, crate::directorates::q::logins::ReadFailure> {
+            use std::sync::atomic::Ordering;
+            let slow = login
+                .get(LOGIN_FILE)
+                .is_some_and(|bytes| bytes.windows(9).any(|window| window == b"slow-0451"));
+            if slow {
+                self.began.store(true, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                self.answered.store(true, Ordering::SeqCst);
+            }
+            Ok(Some("acct-a".to_owned()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slow_look_at_one_home_holds_up_no_other() {
+        use std::sync::atomic::Ordering;
+        let root = tempfile::tempdir().unwrap();
+        let slow = Arc::new(Slow::default());
+        let (state, _other, _clock) =
+            login_state_with(root.path(), &["own", "other"], Some(slow.clone()));
+        run(&state, "login-slow-a").await;
+        run(&state, "login-slow-b").await;
+        let home = |mission: &str| calls(mission)[0].2["HOME"].clone();
+        let (first, second) = (home("login-slow-a"), home("login-slow-b"));
+        fs::write(
+            Path::new(&first).join(LOGIN_FILE),
+            r#"{"refresh_token":"slow-0451","expires_at":1790200000}"#,
+        )
+        .unwrap();
+        let looking = {
+            let state = state.clone();
+            std::thread::spawn(move || super::super::super::logins::tend(&state))
+        };
+        while !slow.began.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let desk = &state.station.credentials.accounts.logins;
+        assert_eq!(desk.waiting_copy(Path::new(&second)), None);
+        assert_eq!(
+            super::super::super::logins::stale_note(&state, "login-slow-b"),
+            None
+        );
+        assert!(!slow.answered.load(Ordering::SeqCst), "they waited for it");
+        looking.join().unwrap();
+        assert_eq!(account(&state, "free", "shared").login.unwrap().revision, 2);
+    }
+
     #[tokio::test]
     async fn a_renewed_login_whose_account_could_not_be_read_outlives_its_runs_end() {
         use std::sync::atomic::Ordering;

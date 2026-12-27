@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **One Run's slow ledger write holds up no other Run.** Against a distant Registry every write of a Run ledger, and every look at the homes of harness logins, kept every other Run's events, prompts and hand-overs waiting. Each ledger and each home now waits only for itself; a ledger write the Registry refuses at the Run's end is kept for the next one, where its lines were dropped.
 - **A Run whose harness answers nothing at once costs no processor time.** Antigravity's handler answered an empty read without waiting once its agy had ended or a restricted Run was stopped, and the Station's and the field runner's pumps asked again at once, so each such Run held a core. It now takes the wait it was given, and the pumps wait out any handler that does not.
 - In Outer Office a character that renders as nothing, such as a right-to-left override or a zero-width space, is told (`<U+202E>`) wherever an Agent's words of a request or a proposal are drawn: a green ink request's title, target and options, the dialogs that sign, refuse, rework and re-arm it, the Runs rows, Mission proposals and the Timeline. Titles and dialogs drew a target as it was written, so what a person signed could read as another name.
 - In Outer Office two quick presses on **Review and sign…** open one dialog, and two on **Approve** or **Reject** send one decision. The second press could come before the button was drawn off and sent the decision again.
