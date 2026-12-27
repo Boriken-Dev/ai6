@@ -69,6 +69,27 @@ fn listen(key: &str) {
     acting(key.to_owned(), |_, _| {});
 }
 
+/// A charge that reads its board at each event. One whose turn calls no tool has not acted, and is
+/// given the events again once the wait that turn left is over.
+fn reading(key: &str) {
+    acting(key.to_owned(), |tools, _| {
+        tools.call("board", serde_json::json!({}));
+    });
+}
+
+/// Rounds of a Station that come further apart than the wait a failed turn leaves: each round finds
+/// the waits of M's charge, the Station's and `tag`'s over.
+async fn rounds_past_waits(state: &DaemonState, tag: &str, station: &str) {
+    let scopes = ["m".to_owned(), format!("station:{station}"), scope(tag)];
+    for _ in 0..40 {
+        for scope in &scopes {
+            state.charges.end_wait_of(scope);
+        }
+        charges::tend(state, true, true).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_mission_whose_run_is_lost_wakes_ms_and_its_stations_charge_once() {
     let _only = M_CHARGE.lock().await;
@@ -87,7 +108,7 @@ async fn a_mission_whose_run_is_lost_wakes_ms_and_its_stations_charge_once() {
         key(tag),
     );
     for key in [&st_key, &m_key, &op_key] {
-        listen(key);
+        reading(key);
     }
     let operation = names_of(tag);
     seed(&state, &operation, station, "lost-k1", "lost");
@@ -100,10 +121,7 @@ async fn a_mission_whose_run_is_lost_wakes_ms_and_its_stations_charge_once() {
             && !stuck_of(&m_key, "lost-k1-far").is_empty()
     })
     .await;
-    for _ in 0..40 {
-        charges::tend(&state, true, true).await;
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    rounds_past_waits(&state, tag, station).await;
     for key in [&m_key, &st_key] {
         let told = stuck_of(key, "lost-k1");
         assert_eq!(told.len(), 1, "{key}: told once: {told:?}");
@@ -139,7 +157,7 @@ async fn a_long_verifying_wakes_its_operations_charge_and_m_but_not_another_stat
         key(tag),
     );
     for key in [&st_key, &m_key, &op_key] {
-        listen(key);
+        reading(key);
     }
     seed(
         &state,
@@ -154,10 +172,7 @@ async fn a_long_verifying_wakes_its_operations_charge_and_m_but_not_another_stat
             && !stuck_of(&m_key, "verifying-k2").is_empty()
     })
     .await;
-    for _ in 0..20 {
-        charges::tend(&state, true, true).await;
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    rounds_past_waits(&state, tag, station).await;
     for key in [&op_key, &m_key] {
         let told = stuck_of(key, "verifying-k2");
         assert_eq!(told.len(), 1, "{key}: {told:?}");
