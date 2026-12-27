@@ -14,6 +14,7 @@ import 'agent_connector.dart' show McpWithheld, ProviderSession;
 import 'assistant_view.dart' show ViewLimits;
 import 'images.dart' show OutgoingImage;
 import 'provider_chat.dart';
+import 'waiting_messages.dart';
 
 /// A text channel to Universal Exports' Moneypenny socket; tests give a fake one.
 typedef AssistantChannel = LiveTextChannel;
@@ -388,6 +389,57 @@ class AssistantController extends ChangeNotifier {
 
   bool get hasReturned => _returned != null;
 
+  /// What the person wrote while a permission request waited.
+  late final waiting = WaitingMessages(notifyListeners);
+
+  /// Whether the turn waits for the person's answer to a permission request.
+  bool get requestWaits =>
+      busy &&
+      entries.any(
+        (entry) =>
+            entry.role == 'permission' && entry.data?['status'] == 'pending',
+      );
+
+  /// Whether a message was just sent whose turn Universal Exports has not begun.
+  bool _begins = false;
+
+  /// Keeps a message until the turn has ended: Universal Exports takes none while one runs.
+  void sayAfterTurn(WaitingMessage message) => waiting.add(message);
+
+  /// Sends the next message that waits, once no turn runs.
+  void _sendWaiting() {
+    if (!connected ||
+        busy ||
+        _begins ||
+        _unanswered != null ||
+        linkLost ||
+        (runner.isProvider && link != LinkStatus.connected) ||
+        waiting.held != null ||
+        waiting.isEmpty) {
+      return;
+    }
+    final next = waiting.takeNext();
+    _begins = !runner.isProvider;
+    say(next.text, route: next.route, images: next.images, notice: next.notice);
+  }
+
+  /// Lets a held queue go on, from its next message.
+  void sendNextWaiting() {
+    waiting.release();
+    _sendWaiting();
+    notifyListeners();
+  }
+
+  /// Puts what waits back in the composer: it was written for another conversation.
+  void _returnWaiting() {
+    if (waiting.isEmpty) return;
+    final all = waiting.takeAll();
+    _returned = (
+      text: [?_returned?.text, for (final each in all) each.text].join('\n'),
+      images: [...?_returned?.images, for (final each in all) ...each.images],
+    );
+  }
+
   /// The message with pictures that is in the conversation and not yet answered: when the next
   /// entry is an error (a harness that takes no picture, say) its words and pictures go back to
   /// the composer, as for a message that was refused before it was listed.
@@ -525,7 +577,9 @@ class AssistantController extends ChangeNotifier {
         problem = null;
         reconnecting = false;
         _nextRetry = retryDelay;
+        final before = conversationId;
         conversationId = message['conversation'] as String?;
+        if (before != conversationId) _returnWaiting();
         if (conversationId case final id?) onConversation?.call(id);
         busy = message['busy'] == true;
         runner = AssistantRunner.fromJson(message['runner']);
@@ -543,9 +597,10 @@ class AssistantController extends ChangeNotifier {
             AssistantEntry.fromJson((entry as Map).cast<String, Object?>()),
         ];
         _adoptProvider();
-        _resendUnanswered();
+        _begins = _resendUnanswered();
         if (_pending case final pending?) {
           _pending = null;
+          _begins = true;
           _channel?.send(
             jsonEncode({
               'type': 'message',
@@ -554,11 +609,13 @@ class AssistantController extends ChangeNotifier {
             }),
           );
         }
+        _sendWaiting();
       case 'entry':
         final entry = AssistantEntry.fromJson(
           (message['entry'] as Map).cast<String, Object?>(),
         );
         entries = [...entries, entry];
+        if (entry.role == 'error') waiting.hold('the turn failed');
         if (entry.role == 'person' && entry.text == _unanswered?['text']) {
           _unanswered = null;
           _listedWithImages = _unansweredImages.isEmpty
@@ -623,12 +680,16 @@ class AssistantController extends ChangeNotifier {
         _reveal = message['secret'] as String?;
       case 'busy':
         busy = message['busy'] == true;
+        _begins = false;
         if (!busy) stopping = false;
+        _sendWaiting();
       case 'interrupt':
         // `stopping: false` means nothing was being answered any more.
         stopping = busy && message['stopping'] == true;
       case 'error':
         problem = message['message'] as String? ?? 'Moneypenny refused that.';
+        if (_begins) waiting.hold('the last one was refused');
+        _begins = false;
         // A message not yet in the conversation was not taken: its words and pictures go back to
         // the composer instead of being lost.
         if (_unanswered case final frame?) {
@@ -692,13 +753,15 @@ class AssistantController extends ChangeNotifier {
 
   /// Sends the last message again, once, when the conversation `ready` just read does not end
   /// with it: the socket died before it was logged.
-  void _resendUnanswered() {
+  /// True when it was sent.
+  bool _resendUnanswered() {
     final frame = _unanswered;
-    if (frame == null) return;
+    if (frame == null) return false;
     _unanswered = null;
     // The same words said before are not this message: it is logged when there are more of them.
-    if (_said(frame['text']) > _saidBefore) return;
+    if (_said(frame['text']) > _saidBefore) return false;
     _channel?.send(jsonEncode(frame));
+    return true;
   }
 
   String? _noticeAfterEcho;
@@ -769,6 +832,7 @@ class AssistantController extends ChangeNotifier {
   /// Stops the answer Moneypenny is giving; the conversation shows when it has stopped.
   void interrupt() {
     if (!busy || stopping) return;
+    waiting.hold('you stopped the turn');
     if (runner.isProvider) {
       final run = _run;
       if (run == null) return;
@@ -787,6 +851,7 @@ class AssistantController extends ChangeNotifier {
   void startOver({AssistantRunner? runner, String? from}) {
     // The conversation on a provider's agent ends with this one: its token is withdrawn.
     _endProvider();
+    _returnWaiting();
     _wantedProvider = runner != null && runner.isProvider ? runner : null;
     _send({'type': 'new', 'runner': ?runner?.toJson(), 'from': ?from});
   }
@@ -1059,13 +1124,16 @@ class AssistantController extends ChangeNotifier {
             }
           })
           .catchError((Object error) {
-            if (identical(_run, run)) problem = '$error';
+            if (!identical(_run, run)) return;
+            problem = '$error';
+            waiting.hold('the turn failed');
           })
           .whenComplete(() {
             run.busy = false;
             if (!identical(_run, run)) return;
             busy = false;
             stopping = false;
+            _sendWaiting();
             notifyListeners();
           }),
     );

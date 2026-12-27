@@ -6,9 +6,8 @@ import 'dart:convert';
 import 'package:material_ui/material_ui.dart';
 
 import '../shell/oo_notices.dart';
+import '../theme/oo_code.dart';
 import 'export.dart' as exporting;
-
-const _mono = TextStyle(fontFamily: 'monospace');
 
 /// What the app reads of what was said and done in a Run: a Mission's Run context,
 /// Moneypenny's conversation log and her harnesses' contexts. Universal Exports refuses what
@@ -251,7 +250,7 @@ class _TurnView extends StatelessWidget {
         children: [
           Align(
             alignment: Alignment.centerLeft,
-            child: Text(turn.text, style: _mono),
+            child: Text(turn.text, style: ooCode),
           ),
         ],
       );
@@ -262,7 +261,7 @@ class _TurnView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label, style: Theme.of(context).textTheme.labelMedium),
-          Text(turn.text, style: turn.who == 'tool' ? _mono : null),
+          Text(turn.text, style: turn.who == 'tool' ? ooCode : null),
         ],
       ),
     );
@@ -448,7 +447,7 @@ class _LogEntry extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: Text(
               const JsonEncoder.withIndent('  ').convert(data),
-              style: _mono,
+              style: ooCode,
             ),
           ),
         ],

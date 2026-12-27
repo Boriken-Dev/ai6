@@ -6,6 +6,7 @@ import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart'
 import 'package:material_ui/material_ui.dart';
 
 import '../shell/oo_freshness.dart';
+import '../theme/oo_code.dart';
 import '../theme/oo_theme.dart';
 import 'assistant_controller.dart';
 import 'own_agent_page.dart' show AgentLink, OwnAgentApi;
@@ -779,11 +780,7 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
             ),
             Text(title, style: theme.textTheme.titleSmall),
             if (input.isNotEmpty)
-              SelectableText(
-                input,
-                maxLines: 8,
-                style: const TextStyle(fontFamily: 'monospace'),
-              ),
+              SelectableText(input, maxLines: 8, style: ooCode),
             Text(
               '${_statusWord(status)}${note == null ? '' : ': $note'}',
               key: const ValueKey('permission-status'),

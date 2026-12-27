@@ -22,6 +22,7 @@ import 'oo_document_view.dart';
 import 'oo_link.dart';
 import '../secret_prompts/board_service.dart' show promptServiceFor;
 import '../secret_prompts/prompt_panel.dart' show RunPromptsPanel;
+import '../theme/oo_code.dart';
 
 /// The Missions a Missions [route] selects from the board, in its order. A state filter looks at
 /// each Mission's state, that of its latest Run, as Overview and an Operation's counts do; a
@@ -802,10 +803,7 @@ class _RunRow extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        run.runId,
-                        style: const TextStyle(fontFamily: 'monospace'),
-                      ),
+                      Text(run.runId, style: ooCode),
                       Text(
                         'Updated at event ${run.sequence}',
                         style: Theme.of(context).textTheme.labelSmall

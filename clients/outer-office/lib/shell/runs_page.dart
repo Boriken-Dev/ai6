@@ -12,6 +12,7 @@ import 'missions_board.dart' show openRunWindow;
 import 'operation_names.dart';
 import 'run_detail.dart';
 import '../routes/oo_route.dart';
+import '../theme/oo_code.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/oo_data_table.dart';
@@ -557,10 +558,7 @@ class _RunsPageState extends State<RunsPage> {
         sortKey: (run) => run.runId,
         cell: (context, run) => Tooltip(
           message: run.runId,
-          child: Text(
-            shortRunId(run.runId),
-            style: const TextStyle(fontFamily: 'monospace'),
-          ),
+          child: Text(shortRunId(run.runId), style: ooCode),
         ),
       ),
       OoColumn(

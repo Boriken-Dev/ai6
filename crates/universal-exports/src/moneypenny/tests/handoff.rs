@@ -395,6 +395,7 @@ async fn review_another_sites_request_for_the_frame_writes_no_audit_and_mints_no
     assert_eq!(bare.status(), StatusCode::OK);
     let text = bare.text().await.unwrap();
     assert!(text.contains("Open this page"), "{text}");
+    assert!(text.contains("<link rel=\"icon\""), "{text}");
     assert!(!text.contains("<iframe"), "{text}");
     assert!(text.contains("<form method=\"post\""), "{text}");
     assert_eq!(audits(&served, "moneypenny.page.opened").len(), before);
@@ -469,6 +470,7 @@ async fn review_a_link_does_not_replace_the_person_a_browser_is_signed_in_as_wit
     assert!(asked.headers().get("set-cookie").is_none());
     let text = asked.text().await.unwrap();
     assert!(text.contains("You are signed in to pages as"), "{text}");
+    assert!(text.contains("<link rel=\"icon\""), "{text}");
     // Names are not unique: the people are told apart by their IDs.
     assert!(text.contains("(person:admin-007)"), "{text}");
     assert!(text.contains("(person:operator-007)"), "{text}");

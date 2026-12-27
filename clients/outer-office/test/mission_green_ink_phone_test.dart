@@ -3,6 +3,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/green_ink/green_ink_page.dart';
+import 'package:outer_office/routes/oo_filters.dart';
+import 'package:outer_office/routes/oo_scope.dart';
 
 import 'links_test.dart' show demoAt;
 
@@ -23,9 +25,23 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('Waiting on green ink: decide it here'), findsOneWidget);
 
-      // The request has no scroll of its own inside the page's.
+      // The Mission says which request it is: nothing of the inbox's own stands above it.
       final request = find.byType(GreenInkRequestView);
       expect(request, findsOneWidget);
+      final inbox = find.byType(GreenInkPage);
+      for (final own in [OoOperationPicker, OoFilterBar, OoAddFilter]) {
+        expect(
+          find.descendant(of: inbox, matching: find.byType(own)),
+          findsNothing,
+        );
+      }
+      expect(
+        tester.getTopLeft(request).dy - tester.getTopLeft(inbox).dy,
+        lessThan(140),
+        reason: 'the request comes first, under its heading',
+      );
+
+      // It has no scroll of its own inside the page's.
       expect(
         tester
             .stateList<ScrollableState>(
@@ -46,14 +62,15 @@ void main() {
       final brief = find.text('Brief');
       for (
         var drags = 0;
-        drags < 12 && brief.hitTestable().evaluate().isEmpty;
+        drags < 60 && brief.hitTestable().evaluate().isEmpty;
         drags++
       ) {
         await tester.drag(
           find.byKey(const ValueKey('mission-scroll')),
-          Offset(0, -size.height / 2),
+          const Offset(0, -60),
         );
         await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull, reason: 'drag $drags');
       }
       expect(brief.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);

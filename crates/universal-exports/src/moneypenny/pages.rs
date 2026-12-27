@@ -1368,6 +1368,17 @@ pub(crate) fn page_csp(base: &str, network: PageNetwork, scripts: bool) -> Strin
     csp
 }
 
+/// Universal Exports' globe as the icon of the gateway's own documents: the small drawing of
+/// `clients/outer-office/assets/brand/`, navy on a light tab and ivory on a dark one. It is in the
+/// document, since [`frame_csp`] lets a picture come from `data:` alone.
+const GLOBE_ICON: &str = "<link rel=\"icon\" type=\"image/svg+xml\" href=\"data:image/svg+xml,\
+%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E\
+%3Cstyle%3Eg{stroke:%2310224A}@media(prefers-color-scheme:dark){g{stroke:%23F3EAD3}}%3C/style%3E\
+%3Cg fill='none' stroke-width='76' stroke-linecap='butt'%3E\
+%3Ccircle cx='512' cy='512' r='440'/%3E\
+%3Cellipse cx='512' cy='512' rx='184.8' ry='440'/%3E\
+%3Cpath d='M72 512 H952'/%3E%3C/g%3E%3C/svg%3E\">";
+
 /// The CSP of the gateway's frame document: no script, only what is under the pages' base
 /// framed (`frame-src` takes a path as a prefix only with a trailing slash).
 pub(crate) fn frame_csp(base: &str) -> String {
@@ -1858,7 +1869,7 @@ fn open_link(gateway: &Gateway, id: &str, network: Option<&str>) -> Response {
         })
         .unwrap_or_default();
     let html = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Open this page</title>\
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Open this page</title>{GLOBE_ICON}\
 </head><body><form method=\"post\" action=\"{base}/p/{id}/\">{network}\
 <button type=\"submit\">Open this page</button></form></body></html>",
         id = percent(id),
@@ -2022,7 +2033,7 @@ fn swap_prompt(
             .unwrap_or_default()
     );
     let html = format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Open this page</title>\
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>Open this page</title>{GLOBE_ICON}\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>\
 body{{font:16px system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem}}\
 </style></head><body><p>You are signed in to pages as <b>{held}</b>; this link is for \
@@ -2319,7 +2330,7 @@ reads your data: {reads}.</span>\
         .collect::<Vec<_>>()
         .join("/");
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title>\
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title>{GLOBE_ICON}\
 <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><style>\
 html,body{{height:100%;margin:0}}body{{display:flex;flex-direction:column;font:14px system-ui,sans-serif}}\
 .bar{{background:#e8eef7;color:#10233f;padding:.45rem .8rem;display:flex;gap:.8rem;align-items:flex-start;\

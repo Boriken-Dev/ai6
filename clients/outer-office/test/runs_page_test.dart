@@ -873,6 +873,62 @@ void main() {
     expect(find.text('Open Green Ink'), findsOneWidget);
   });
 
+  group('a Run that waits for a signature', () {
+    Future<void> open(
+      WidgetTester tester,
+      FakeGreenInk gateway,
+      List<String> actions,
+    ) async {
+      final board = await signedIn(gateway, actions: actions);
+      addTearDown(board.dispose);
+      board.runs = [
+        _run(
+          'unseen-run-1',
+          state: 'blocked',
+          reason: 'green-ink',
+          attention: Attention.needsPerson,
+        ),
+      ];
+      await _show(tester, board, 1200);
+      await tester.tap(_row('unseen-run-1'));
+      await tester.pumpAndSettle();
+    }
+
+    for (final (who, actions) in const [
+      ('may read the Operation', ['mission.read']),
+      ('may do neither', ['station.read']),
+    ]) {
+      testWidgets('tells one who $who that somebody else has to sign, and '
+          'offers no retry', (tester) async {
+        await open(tester, FakeGreenInk(), actions);
+        expect(
+          find.text('This Run waits for somebody to sign its request.'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('(approval.decide)'), findsOneWidget);
+        expect(find.text('Its request could not be read.'), findsNothing);
+        expect(find.text('Try again'), findsNothing);
+      });
+    }
+
+    for (final (who, actions) in const [
+      ('may sign', ['mission.read', 'approval.decide']),
+      ('may only read', ['mission.read']),
+    ]) {
+      testWidgets('keeps Try again for one who $who when the read failed', (
+        tester,
+      ) async {
+        await open(tester, FakeGreenInk()..failing.add('G'), actions);
+        expect(find.text('Its request could not be read.'), findsOneWidget);
+        expect(find.text('Try again'), findsOneWidget);
+        expect(
+          find.text('This Run waits for somebody to sign its request.'),
+          findsNothing,
+        );
+      });
+    }
+  });
+
   testWidgets('an Operation is its name in the table, the filter menu and its '
       'chip, and the search finds it by that name', (tester) async {
     final board = await _board(FakeGreenInk(), [_run('named-1')]);

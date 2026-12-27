@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../assistant/chat_layout.dart' show isChatChord;
 import '../main.dart';
 import '../shell/oo_freshness.dart' show shortRunId;
+import '../theme/oo_code.dart';
 import '../widgets/oo_inline.dart';
 import 'open_runs.dart';
 import 'run_connection.dart';
@@ -17,7 +18,7 @@ var _loaded = false;
 /// Loads what draws a terminal; on the web, with the first one opened.
 Future<void> loadRunTerminal() async {
   await terminal.loadLibrary();
-  await terminal.loadTerminalFont();
+  await loadCodeFont();
   _loaded = true;
 }
 

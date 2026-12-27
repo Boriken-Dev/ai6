@@ -12,6 +12,7 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/terminal/open_runs.dart';
 import 'package:outer_office/terminal/run_terminal.dart';
+import 'package:outer_office/theme/oo_code.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
 /// A terminal of 640 by 400 over a stream the test prints into, focused: what went to the Run, the
@@ -52,7 +53,7 @@ class _Held {
     addTearDown(
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
     );
-    await tester.runAsync(loadTerminalFont);
+    await tester.runAsync(loadCodeFont);
     held.session = RunTerminalSession(
       output: held.output.stream,
       onInput: (bytes) => held.sent.add(utf8.decode(bytes)),
@@ -136,7 +137,7 @@ void main() {
   });
 
   testWidgets('a lease with nothing to send to takes no input', (tester) async {
-    await tester.runAsync(loadTerminalFont);
+    await tester.runAsync(loadCodeFont);
     const output = Stream<List<int>>.empty();
     final session = RunTerminalSession(output: output);
     addTearDown(session.dispose);
@@ -355,7 +356,7 @@ void main() {
       tester.element(find.byType(TerminalScreenView)),
     );
     final tokens = OoThemeId.nightOps.tokens;
-    expect(look.fontFamily, terminalFontFamily);
+    expect(look.fontFamily, ooCodeFamily);
     expect(look.background, tokens.bg);
     expect(look.foreground, tokens.text);
     expect(look.colors[1], tokens.danger);

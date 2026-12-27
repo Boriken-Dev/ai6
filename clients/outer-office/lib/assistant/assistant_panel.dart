@@ -34,6 +34,7 @@ import '../shell/oo_markdown.dart';
 import '../settings/oo_config.dart' show ControlSettings;
 import '../shell/oo_shell.dart' show OoPage;
 import '../settings/settings_status.dart';
+import '../theme/oo_code.dart';
 import '../theme/oo_theme.dart';
 import 'assistant_controller.dart';
 import 'browser_paste.dart';
@@ -53,6 +54,7 @@ import '../widgets/oo_copy.dart';
 import 'navigation_card.dart';
 import 'own_agent_chat.dart';
 import 'turns.dart' show SourcesChecked;
+import 'waiting_messages.dart';
 
 /// The chat with Moneypenny: her answers, the tools she used, her views and the changes she
 /// proposes, with Confirm and Cancel, and Stop while she answers. Each message carries
@@ -410,7 +412,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     final text = _message.text;
     final agents = widget.ownAgents;
     if (text.trim().isEmpty ||
-        widget.controller.busy ||
+        (widget.controller.busy && !widget.controller.requestWaits) ||
         !widget.controller.connected ||
         (agents != null && widget.controller.linkLost)) {
       return;
@@ -423,15 +425,28 @@ class _AssistantPanelState extends State<AssistantPanel> {
         typed != null &&
         known != null &&
         !known.any((command) => command.name == typed);
-    widget.controller.say(
-      text,
-      route: widget.route,
-      images: _pictures.images,
-      notice: unknown
-          ? '/$typed is not one of her commands, so she got it as text and did '
-                'not run it.'
-          : null,
-    );
+    final notice = unknown
+        ? '/$typed is not one of her commands, so she got it as text and did '
+              'not run it.'
+        : null;
+    // A request that waits is answered by its own buttons, never by a message.
+    if (widget.controller.requestWaits) {
+      widget.controller.sayAfterTurn(
+        WaitingMessage(
+          text,
+          route: widget.route,
+          images: [..._pictures.images],
+          notice: notice,
+        ),
+      );
+    } else {
+      widget.controller.say(
+        text,
+        route: widget.route,
+        images: _pictures.images,
+        notice: notice,
+      );
+    }
     _message.clear();
     _pictures.clear();
     _notice = null;
@@ -627,6 +642,21 @@ class _AssistantPanelState extends State<AssistantPanel> {
       _ => Text(data.text, style: TextStyle(color: look.danger)),
     };
   }
+
+  /// What the person wrote while a request waited, and when it goes.
+  Widget _waiting(AssistantController controller) => WaitingPanel(
+    messages: controller.waiting,
+    why: controller.requestWaits
+        ? 'Your answer to the request is waited for. What you wrote goes when '
+              'the turn has ended.'
+        : null,
+    onSendNext:
+        controller.waiting.held != null &&
+            controller.connected &&
+            !controller.busy
+        ? controller.sendNextWaiting
+        : null,
+  );
 
   /// What the conversation is doing, in the words under her name.
   String _status(AssistantController controller) => controller.reconnecting
@@ -1011,6 +1041,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                   ),
                                 ),
                               ),
+                            _column(_waiting(controller)),
                             _column(
                               _DropPictures(
                                 enabled: widget.takesImages && !lost,
@@ -1022,13 +1053,17 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                     focusNode: _composer,
                                     enabled: controller.connected && !lost,
                                     working: controller.busy,
-                                    // She answers one message at a time: none waits its turn.
-                                    canQueue: false,
+                                    // She answers one message at a time: one waits its turn only
+                                    // where the turn itself waits for the person.
+                                    canQueue: controller.requestWaits,
+                                    queueTooltip: queueWhileRequestWaits,
                                     onStop: controller.stopping
                                         ? null
                                         : controller.interrupt,
                                     onSend: _send,
-                                    hint: 'Ask Moneypenny…',
+                                    hint: controller.requestWaits
+                                        ? 'Message for after this turn'
+                                        : 'Ask Moneypenny…',
                                     suggestionLimit: 50,
                                     onSuggestions: _menuShown,
                                     commands: [
@@ -1361,7 +1396,7 @@ class _ProposalCardState extends State<ProposalCard> {
                   (body == null
                       ? ''
                       : '\n${const JsonEncoder.withIndent('  ').convert(revealStrings(body))}'),
-              style: const TextStyle(fontFamily: 'monospace'),
+              style: ooCode,
             ),
             if (status == 'pending')
               Text(

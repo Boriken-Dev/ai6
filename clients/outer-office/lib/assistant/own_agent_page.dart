@@ -7,14 +7,13 @@ import '../settings/oo_config.dart' show AgentSettings, RefreshSettings;
 import '../shell/oo_empty.dart';
 import '../shell/oo_freshness.dart';
 import '../shell/oo_notices.dart';
+import '../theme/oo_code.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
 import '../widgets/oo_copy.dart';
 import 'agent_connector.dart' show AgentSources;
 import 'mcp_tokens.dart';
 import 'agent_sources_view.dart';
-
-const _mono = TextStyle(fontFamily: 'monospace');
 
 /// A linked relay for a person's own agent, as returned by
 /// `GET /v1/user/assistant/agent-links`.
@@ -328,7 +327,7 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
               'Compare this peer ID with the ID your relay printed before '
               'confirming. A confirmed link may be given Moneypenny tools.',
             ),
-            SelectableText(link.peerId, style: _mono),
+            SelectableText(link.peerId, style: ooCode),
           ],
         ),
         actions: [
@@ -546,7 +545,7 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
                                 child: OoShownValue(
                                   text: code.code,
                                   target: _codeTarget,
-                                  style: _mono,
+                                  style: ooCode,
                                 ),
                               ),
                               OoNotCopied(target: _codeTarget),
@@ -609,7 +608,7 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
                     SelectableText(
                       dialCommand,
                       key: const ValueKey('own-agent-command'),
-                      style: _mono,
+                      style: ooCode,
                     ),
                     const Divider(height: 8),
                     Wrap(
@@ -648,7 +647,7 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
                       child: OoShownValue(
                         text: fileCommand,
                         target: _fileCommandTarget,
-                        style: _mono,
+                        style: ooCode,
                       ),
                     ),
                     OoNotCopied(target: _fileCommandTarget),
@@ -676,7 +675,7 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
                 spacing: 2,
                 children: [
                   Text(example.name, style: theme.textTheme.labelMedium),
-                  SelectableText(example.command, style: _mono),
+                  SelectableText(example.command, style: ooCode),
                   if (example.note case final note?) Text(note, style: muted),
                 ],
               ),
@@ -885,7 +884,7 @@ class _AgentLinkCard extends StatelessWidget {
                 spacing: 2,
                 children: [
                   Text('Peer ID', style: muted),
-                  SelectableText(link.peerId, style: _mono),
+                  SelectableText(link.peerId, style: ooCode),
                 ],
               ),
               Wrap(

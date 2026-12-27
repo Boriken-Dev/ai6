@@ -115,6 +115,7 @@ class MissionDetail extends StatelessWidget {
             .withField('mission_id', missionId),
         onRoute: onRoute,
         embedded: embedded,
+        heading: 'Waiting on green ink: decide it here',
       );
       return [
         OoEntityHeader(
@@ -201,22 +202,7 @@ class MissionDetail extends StatelessWidget {
             ),
             child: Card(
               key: const ValueKey('hub-green-ink'),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                    child: Text(
-                      'Waiting on green ink: decide it here',
-                      style: text.titleSmall,
-                    ),
-                  ),
-                  if (embedded)
-                    request
-                  else
-                    SizedBox(height: 460, child: request),
-                ],
-              ),
+              child: embedded ? request : SizedBox(height: 460, child: request),
             ),
           ),
       ];
@@ -377,7 +363,14 @@ class MissionDetail extends StatelessWidget {
                 ),
               ),
             ],
-            body: tabs,
+            // As high as the page from the start: the scroll view offers only the strip that
+            // is in view yet, too low for a tab's own head.
+            body: OverflowBox(
+              alignment: Alignment.topCenter,
+              minHeight: page.maxHeight,
+              maxHeight: page.maxHeight,
+              child: tabs,
+            ),
           );
         },
       ),

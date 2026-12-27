@@ -5,44 +5,13 @@ library;
 import 'dart:async';
 
 import 'package:caney/terminal.dart';
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/oo_code.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/in_terminal.dart';
 import '../widgets/oo_inline.dart';
 import 'run_connection.dart';
-
-/// The family of the bundled monospace face, which [loadTerminalFont] loads.
-const terminalFontFamily = 'OoTerminalMono';
-
-/// The bundled weights of [terminalFontFamily].
-const terminalFontAssets = [
-  'assets/fonts/SourceCodePro-Regular.otf',
-  'assets/fonts/SourceCodePro-Bold.otf',
-];
-
-Future<void>? _font;
-bool _fontPreloaded = false;
-
-/// Loads the terminal's font: a browser has no monospace face of its own.
-Future<void> loadTerminalFont() =>
-    // A future of its own each time: a test's clock runs only those made under it.
-    _fontPreloaded
-    ? Future.value()
-    : _font ??= () {
-        final loader = FontLoader(terminalFontFamily);
-        for (final asset in terminalFontAssets) {
-          loader.addFont(rootBundle.load(asset));
-        }
-        // Without it the system's faces are tried, and the next terminal asks again.
-        return loader.load().catchError((Object _) => _font = null);
-      }();
-
-/// For tests, which load the face before any of them: one that arrives during a test lays text
-/// out again after the test's widgets are gone.
-@visibleForTesting
-void terminalFontIsLoaded() => _fontPreloaded = true;
 
 /// What one open Run's terminal holds: the text, the modes and whether it may type. It is kept
 /// while the Run is open, drawn or not.
@@ -160,7 +129,7 @@ TerminalLook terminalLook(OoTokens tokens) {
     colors[at] = color;
   }
   return base.copyWith(
-    fontFamily: terminalFontFamily,
+    fontFamily: ooCodeFamily,
     background: tokens.bg,
     foreground: tokens.text,
     cursor: tokens.accent,

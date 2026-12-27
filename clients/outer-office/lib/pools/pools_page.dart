@@ -18,6 +18,7 @@ import '../shell/oo_empty.dart';
 import '../shell/oo_freshness.dart';
 import '../shell/oo_link.dart';
 import '../shell/operation_names.dart';
+import '../theme/oo_code.dart';
 
 /// How much of one provider quota window an account has used.
 @immutable
@@ -750,7 +751,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
                       ),
                       if (login.needsPersonRun case final run?) ...[
                         Text(run),
-                        CommandLine(login.needsPersonCommand!),
+                        CommandLine(login.needsPersonCommand!, style: ooCode),
                       ],
                     ],
                   ),

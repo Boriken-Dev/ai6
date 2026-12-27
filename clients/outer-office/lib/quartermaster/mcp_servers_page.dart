@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'qm_record_list.dart';
 import 'quartermaster_api.dart';
+import '../theme/oo_code.dart';
 import '../widgets/oo_inline.dart';
 
 /// The MCP servers loadouts issue: each one's command, which loadouts issue it, and, on
@@ -136,7 +137,7 @@ class _Tools extends StatelessWidget {
                   SelectableText(
                     const JsonEncoder.withIndent('  ')
                         .convert(tool.inputSchema),
-                    style: const TextStyle(fontFamily: 'monospace'),
+                    style: ooCode,
                   ),
               ],
             ),

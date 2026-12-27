@@ -19,6 +19,7 @@ import '../assistant/chat_parts.dart';
 import '../assistant/surface_text.dart';
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../assistant/turns.dart' show SourcesChecked;
+import '../assistant/waiting_messages.dart';
 import '../shell/oo_markdown.dart';
 import '../theme/oo_tokens.dart';
 import 'attach_entries.dart';
@@ -164,6 +165,7 @@ class _AttachViewState extends State<AttachView> {
                     ),
                 ],
               ),
+            chatColumn(widget.textWidth, _waiting(attachment)),
             chatColumn(
               widget.textWidth,
               Padding(
@@ -175,10 +177,15 @@ class _AttachViewState extends State<AttachView> {
                   // Interrupt is the only thing to do while a turn runs, where the person holds
                   // it; without it the box stays a box.
                   working: attachment.busy && widget.canInterrupt,
-                  canQueue: false,
+                  canQueue: attachment.requestWaits,
+                  queueTooltip: queueWhileRequestWaits,
                   onStop: widget.canInterrupt ? attachment.interrupt : null,
                   onSend: _send,
-                  hint: 'Say something to this Run',
+                  hint: !attachment.requestWaits
+                      ? 'Say something to this Run'
+                      : attachment.tellsTurns
+                      ? 'Message for after this turn'
+                      : 'Message for after the request',
                 ),
               ),
             ),
@@ -187,6 +194,31 @@ class _AttachViewState extends State<AttachView> {
       );
     },
   );
+
+  /// What the person wrote while a request waited, and when it goes.
+  Widget _waiting(Attachment attachment) {
+    final asked = attachment.requestWaits;
+    final closed = attachment.phase == AttachPhase.ended;
+    final held = attachment.waiting.held;
+    return WaitingPanel(
+      messages: attachment.waiting,
+      why: closed
+          ? 'It was not sent. Edit opens a message, to copy its words.'
+          : attachment.phase == AttachPhase.dropped
+          ? 'It is kept here until you reconnect.'
+          : !asked
+          ? null
+          : !attachment.tellsTurns
+          ? 'The Run waits for an answer to its request. What you wrote goes to '
+                'it once the request is answered.'
+          : 'The Run waits for an answer to its request. What you wrote goes '
+                'when its turn has ended.',
+      onSendNext:
+          held != null && attachment.attached && !attachment.turnRuns && !asked
+          ? attachment.sendNextWaiting
+          : null,
+    );
+  }
 
   ChatRenderers? _renderers;
   Object? _renderersRead;

@@ -167,6 +167,18 @@ class _RunDetailState extends State<RunDetail> {
     return _request!;
   }
 
+  /// Whether the request of [run] is another person's to decide: this one is told no request of
+  /// the Operation, or its questions alone, so reading again gives them no more.
+  bool _othersDecide(
+    RunSummary run,
+    AsyncSnapshot<GreenInkRequestSummary?> read,
+  ) {
+    final board = widget.board;
+    if (board.canDecideGreenInk(run.operationId)) return false;
+    return !board.canAnswerGreenInkQuestions(run.operationId) ||
+        (!read.hasError && read.data == null);
+  }
+
   Future<GreenInkRequestSummary?> _read(RunSummary run) async {
     final all = await widget.board.loadGreenInk(run.operationId);
     return all
@@ -410,6 +422,30 @@ class _RunDetailState extends State<RunDetail> {
         );
       }
       final request = read.data;
+      if (_othersDecide(run, read)) {
+        return alone(
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'This Run waits for somebody to sign its request.',
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'You may not decide requests in '
+                    '${OperationNames.of(run.operationId)}. Somebody with the '
+                    'right to decide there (approval.decide) has to sign or '
+                    'reject it; the Run goes on after that.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
       if (read.hasError || request == null) {
         return alone(
           Card(
