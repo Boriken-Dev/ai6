@@ -191,7 +191,8 @@ whose origin is not `https://` and the relying party ID is refused before the pr
   `AppWindows.attended` is read in one place, `AwayNotices.attach`; sign-in and renewal never read it.
 - A Run's terminal is caney's `TerminalScreen` and view. `lib/terminal/run_terminal.dart` is a deferred library that
   only `run_terminal_host.dart` imports (a test may). A screen lives in `board.openRuns` by view and Run while any
-  `LiveRunTerminal` holds it, so never make one in a widget. `takesInput` follows the write lease. The face is the bundled Source Code Pro,
+  `LiveRunTerminal` holds it, so never make one in a widget. `takesInput` follows the write lease, and `fixedSize` is
+  the size the gateway tells (channel 3, sequence 0) for who holds none. The face is the bundled Source Code Pro,
   loaded by `loadTerminalFont` and named in no `fonts:` entry, so it is no part of a first download.
 - The live terminal uses Guatiao's Dart wire receiver. A browser with X25519
   shares its Noise link with Moneypenny through `BrowserLinks`; the plain

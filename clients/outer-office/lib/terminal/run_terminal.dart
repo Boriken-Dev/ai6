@@ -93,8 +93,23 @@ class RunTerminalSession extends ChangeNotifier {
   /// typed goes nowhere.
   set writeLease(bool held) {
     if (_disposed) return;
+    _held = held;
     screen.takesInput = held && onInput != null && _notice == null;
+    _fit();
   }
+
+  /// The size of the program's terminal, when somebody else may have set it; null when not known.
+  set programSize(({int columns, int rows})? size) {
+    if (_disposed) return;
+    _programSize = size;
+    _fit();
+  }
+
+  bool _held = false;
+  ({int columns, int rows})? _programSize;
+
+  /// Who holds the write lease sizes the program from their view; who looks on draws its size.
+  void _fit() => screen.fixedSize = _held ? null : _programSize;
 
   /// Output was lost and the program goes on.
   void gap() => screen.gap();
@@ -121,7 +136,11 @@ RunTerminalSession openRunTerminal(
   );
   connection
     ..onGap = session.gap
-    ..addListener(() => session.writeLease = connection.writeLeaseHeld);
+    ..addListener(() {
+      session
+        ..programSize = connection.programSize
+        ..writeLease = connection.writeLeaseHeld;
+    });
   return session;
 }
 

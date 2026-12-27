@@ -144,6 +144,33 @@ void main() {
     expect(session.screen.takesInput, isFalse);
   });
 
+  testWidgets('who looks on draws the program\'s size, who types sizes it', (
+    tester,
+  ) async {
+    final run = await _Held.open(tester, lease: false);
+    final own = (columns: run.screen.columns, rows: run.screen.rows);
+    ({int columns, int rows}) drawn() =>
+        (columns: run.screen.columns, rows: run.screen.rows);
+    run.session.programSize = (columns: 132, rows: 50);
+    await tester.pumpAndSettle();
+    expect(drawn(), (columns: 132, rows: 50));
+
+    run.session.writeLease = true;
+    await tester.pumpAndSettle();
+    expect(drawn(), own);
+    expect(run.sizes, [
+      (own.columns, own.rows),
+    ], reason: 'the program takes the writer\'s size');
+
+    // That size comes back from the gateway.
+    run.session.programSize = own;
+    expect(run.screen.fixedSize, isNull);
+    run.session.writeLease = false;
+    await tester.pumpAndSettle();
+    expect(run.screen.fixedSize, own);
+    expect(run.sizes, hasLength(1));
+  });
+
   group('the terminal\'s handlers are the app\'s own', () {
     testWidgets('its clipboard', (tester) async {
       final run = await _Held.open(tester);

@@ -10,6 +10,7 @@ import 'package:http/testing.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/terminal/run_connection.dart';
+import 'package:outer_office/terminal/run_terminal.dart';
 
 void main() {
   test(
@@ -392,6 +393,73 @@ void main() {
       [2, 2, 2, 2],
       [3, 3, 3, 3],
     ]);
+  });
+
+  test('Who looks on draws the size the gateway tells', () async {
+    final frames = await _readProtocolFrames();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    Uint8List size(int columns, int rows, {String run = 'provider-run-3'}) =>
+        wire.send(3, {
+          'run_id': run,
+          // No event of the Run.
+          'sequence': 0,
+          'columns': columns,
+          'rows': rows,
+        });
+    server.listen((request) async {
+      final socket = await WebSocketTransformer.upgrade(
+        request,
+        protocolSelector: (protocols) =>
+            protocols.contains('ai6.guatiao') ? 'ai6.guatiao' : null,
+      );
+      socket.add(frames['resize_schema']!);
+      socket.add(size(100, 30));
+      socket.add(size(132, 50, run: 'another-run'));
+      socket.add(frames['terminal_schema']!);
+      socket.add(frames['terminal_value']!);
+      // Announced again with each change.
+      socket.add(frames['resize_schema']!);
+      socket.add(size(80, 24));
+    });
+    final board = _board(server);
+    const run = RunSummary(
+      operationId: 'operation-a',
+      missionId: 'mission-17',
+      runId: 'provider-run-3',
+      state: 'working',
+      sequence: 0,
+    );
+    board.runs = [run];
+    final connection = RunConnection(board: board, run: run);
+    final session = openRunTerminal(connection, scrollback: 100);
+    addTearDown(() async {
+      connection.dispose();
+      session.dispose();
+      board.dispose();
+      await server.close(force: true);
+    });
+
+    Future<void> drawn(({int columns, int rows})? expected) async {
+      final deadline = DateTime.now().add(const Duration(seconds: 60));
+      while (session.screen.fixedSize != expected &&
+          DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(session.screen.fixedSize, expected);
+    }
+
+    connection.start();
+    await drawn((columns: 80, rows: 24));
+    expect(connection.programSize, (columns: 80, rows: 24));
+    expect(session.screen.takesInput, isFalse);
+
+    await connection.setWriteLease(true);
+    await _waitUntilConnected(connection);
+    await drawn(null);
+    expect(session.screen.takesInput, isTrue);
+
+    await connection.setWriteLease(false);
+    await drawn((columns: 80, rows: 24));
   });
 
   test('A lease is held only by a connection that asked to write', () async {

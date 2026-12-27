@@ -52,6 +52,10 @@ class RunConnection extends ChangeNotifier {
   @visibleForTesting
   int get waitingBytes => _waitingBytes;
 
+  /// The columns and rows of the Run's terminal, as the gateway last told them; null while it
+  /// has told none, as an earlier gateway never does.
+  ({int columns, int rows})? get programSize => _programSize;
+  ({int columns, int rows})? _programSize;
   String? get runtimeError => board.terminalRuntimeError;
   bool get isConnected => _connected;
   bool get writeLeaseRequested => _writeRequested;
@@ -195,6 +199,11 @@ class RunConnection extends ChangeNotifier {
           _gap(frame['before']);
           return;
         }
+        // A size is no event of the Run: it has no place in the sequence.
+        if (event.channel == 3) {
+          _sized(frame['columns'], frame['rows']);
+          return;
+        }
         final sequence = frame['sequence'];
         if (sequence is! int || sequence <= _cursor) return;
         _cursor = sequence;
@@ -221,6 +230,14 @@ class RunConnection extends ChangeNotifier {
     } on Object {
       _connectionEnded(generation);
     }
+  }
+
+  void _sized(Object? columns, Object? rows) {
+    if (columns is! int || rows is! int || columns < 1 || rows < 1) return;
+    final size = (columns: columns, rows: rows);
+    if (size == _programSize) return;
+    _programSize = size;
+    notifyListeners();
   }
 
   /// Shows that events before [before] are gone, unless this connection has what came before.

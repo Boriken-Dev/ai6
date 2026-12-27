@@ -392,7 +392,9 @@ WebSocket path exchanges a Run-scoped grant for a one-use HttpOnly cookie.
 Both paths decode DipTel frames with Guatiao's Dart receiver and draw them with
 caney's terminal (`lib/terminal/`), resuming from the last event after a disconnect.
 An open Run keeps its text and scrollback while you move between its tabs, narrow
-the window or open its own page. The terminal has copy, paste, find, links and, on
+the window or open its own page. Without the input lease it is drawn at the size the
+gateway says the program has; with the lease, or where the gateway says none, your view sizes
+it. The terminal has copy, paste, find, links and, on
 a phone, a row of the keys a phone lacks; a paste of several lines asks first.
 Ctrl+Plus, Ctrl+Minus and Ctrl+0 change the size of its text, which is kept with your settings
 (`[oo.terminal] font_size`). On the web the terminal is loaded with the first one
