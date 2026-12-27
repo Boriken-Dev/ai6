@@ -2764,17 +2764,52 @@ fn theater_command(command: TheaterCommand) -> ExitCode {
     }
 }
 
-/// The `[node]` table of the `station` record this Station reads, or `None` when the provider or
-/// the record cannot be read now.
+/// The tables of the `station` record this Station reads, of which a node runs by `[node]` and by
+/// the waits of `[publisher]`; `None` when the provider or the record cannot be read now.
 fn node_record(
     located: &Located<Bootstrap>,
     state_dir: &Path,
-) -> Option<ai6::station::limits::NodeLimits> {
+) -> Option<ai6::station::limits::StationLimits> {
     let location = station_provider_location(located).ok()?;
     let provider = open_provider(&location, &located.value).ok()?;
     let station = station_in(located, state_dir);
     let snapshot = provider.load_degraded(&station).ok()?;
-    Some(snapshot.settings.station.limits().node)
+    Some(snapshot.settings.station.limits())
+}
+
+/// The Universal Exports this Station publishes to, as its node links to it by `limits`; none for a
+/// Station that does not publish. An address or a `ca_file` that cannot be used is said and leaves
+/// the node without that link, since the node still serves the ways that do not need it.
+fn node_gateway(
+    located: &Located<Bootstrap>,
+    limits: Option<ai6::station::limits::PublisherLimits>,
+) -> Option<ai6::station::node::gateway::NodeGateway> {
+    let unex = &located.value.unex;
+    let found = || -> Result<Option<ai6::station::node::gateway::NodeGateway>, String> {
+        let url = match (&unex.url, &unex.station_token) {
+            (url, Some(_)) => url.clone(),
+            (_, None) => {
+                ai6::bootstrap::local_token::local_station_channel(located)?.map(|(url, _)| url)
+            }
+        };
+        let Some(url) = url else {
+            return Ok(None);
+        };
+        let certificates = unex
+            .ca_file
+            .as_deref()
+            .map(ai6::bootstrap::read_ca_file)
+            .transpose()
+            .map_err(|error| format!("[unex] ca_file: {error}"))?
+            .unwrap_or_default();
+        let gateway = ai6::station::node::gateway::NodeGateway::try_new(&url, &certificates)
+            .map_err(|error| error.to_string())?;
+        Ok(Some(gateway.limits(limits.unwrap_or_default())))
+    };
+    found().unwrap_or_else(|why| {
+        eprintln!("ai6: warning: the node keeps no link to Universal Exports: {why}");
+        None
+    })
 }
 
 /// What the node process runs by: this Station's ID, the Registry it opens, the sealing directory
@@ -2944,13 +2979,13 @@ fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
         SystemClock, SystemService, Unreadable, failure_json,
     };
     /// What a verb printed, whether it did what it was asked, and the unit to restart after the answer.
-    type Done = (String, bool, Option<(String, std::time::Duration)>);
+    type Done = (String, bool, Option<(String, SystemService)>);
     let run = || -> Result<Done, RepairError> {
         let located = load_bootstrap(bootstrap).map_err(RepairError::failed)?;
         let state_dir = located
             .state_dir()
             .map_err(|error| RepairError::failed(error.to_string()))?;
-        let record = node_record(&located, &state_dir);
+        let record = node_record(&located, &state_dir).map(|limits| limits.node);
         let limits = ai6::station::node::settings::resolve(&state_dir, record)
             .map_err(|error| RepairError::failed(error.to_string()))?
             .limits;
@@ -2960,10 +2995,10 @@ fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
             Err(failure) => Arc::new(Unreadable::new(failure.message)),
         };
         let node_unit = limits.node_unit_name().to_owned();
-        let grace = limits.answer_grace.0;
+        let control = SystemService::new(limits.answer_grace.0).by(&limits);
         let repair = Repair::new(
             limits,
-            Arc::new(SystemService::new(grace)),
+            Arc::new(control.clone()),
             check_ins,
             Arc::new(SystemClock),
             HEALTH_POLL,
@@ -2988,15 +3023,15 @@ fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
         Ok((
             text,
             report.ok(),
-            report.restart_node().then_some((node_unit, grace)),
+            report.restart_node().then_some((node_unit, control)),
         ))
     };
     match run() {
         Ok((text, ok, restart_node)) => {
             println!("{text}");
             let _ = std::io::Write::flush(&mut std::io::stdout());
-            if let Some((unit, grace)) = restart_node
-                && let Err(error) = SystemService::new(grace).restart_after_answer(&unit)
+            if let Some((unit, control)) = restart_node
+                && let Err(error) = control.restart_after_answer(&unit)
             {
                 eprintln!("ai6: the node's own restart could not be started: {error}");
             }
@@ -3061,7 +3096,10 @@ async fn theater_serve(bootstrap: &BootstrapArg, command: Option<NodeCommand>) -
         }
         None => {}
     }
-    let record = node_record(&located, &state_dir);
+    let (record, publishing) = node_record(&located, &state_dir)
+        .map(|limits| (limits.node, limits.publisher))
+        .unzip();
+    let gateway = node_gateway(&located, publishing);
     let settings = match ai6::station::node::settings::resolve(&state_dir, record) {
         Ok(settings) => settings,
         Err(error) => {
@@ -3100,15 +3138,20 @@ async fn theater_serve(bootstrap: &BootstrapArg, command: Option<NodeCommand>) -
                 open_registry(&located).map_err(|failure| std::io::Error::other(failure.message))
             })
         },
-    );
+    )
+    .gateway(gateway);
     let served = {
         let stop = Arc::clone(&stop);
         tokio::task::spawn_blocking(move || {
             ai6::station::node::run::run(config, &stop, |node| {
+                let endpoints = match node.endpoints() {
+                    [] => "no port of its own".to_owned(),
+                    endpoints => endpoints.join(", "),
+                };
                 eprintln!(
-                    "ai6: the node {} serves on {}",
+                    "ai6: the node {} serves on {endpoints}; {}",
                     node.id(),
-                    node.endpoints().join(", ")
+                    node.gateway()
                 );
             })
         })
@@ -3151,9 +3194,11 @@ fn host_node_in_process(
         .unwrap_or_else(|| ai6::station::server::daemon_station_id(&opened.state_dir));
     // The configuration is read once for the node and the Station.
     let read = opened.provider.load_degraded(&station).ok();
-    let record = read
+    let (record, publishing) = read
         .as_ref()
-        .map(|snapshot| snapshot.settings.station.limits().node);
+        .map(|snapshot| snapshot.settings.station.limits())
+        .map(|limits| (limits.node, limits.publisher))
+        .unzip();
     let read = read.map(|snapshot| (station.clone(), snapshot));
     let settings = match ai6::station::node::settings::resolve(&opened.state_dir, record) {
         Ok(settings) => settings,
@@ -3171,7 +3216,8 @@ fn host_node_in_process(
         &located.value.station.node,
         settings.limits,
         Arc::new(move || Ok(Arc::clone(&registry))),
-    );
+    )
+    .gateway(node_gateway(located, publishing));
     let hosting = match ai6::station::node::serve::host_unless_held(&opened.state_dir, || {
         ai6::station::node::run::start_node(&config)
     }) {

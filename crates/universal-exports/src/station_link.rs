@@ -25,6 +25,10 @@
 //! asks of the Station: each control and each terminal input is a `Handed` order whose frame is
 //! carried as it is, and its answer is what the Station did. While a Station's link is up its
 //! controls and inputs go this way; when it is not, the Station polls the HTTP routes as before.
+//!
+//! `bohio-node/1`, opened by the Station, is joined to the link another Station's node holds here
+//! ([`crate::node_link`]). A node's own link is accepted on the same listeners, told apart by its
+//! path on a WebSocket and by its first sealed message on WebTransport.
 
 use std::collections::HashMap;
 use std::io;
@@ -36,8 +40,9 @@ use std::time::{Duration, Instant};
 use ai6::directorates::registry::factors::FactorStore;
 use ai6::directorates::registry::station_links::{StationLinkRecord, StationLinkStore};
 use ai6::wire::link::{
-    DIPTEL, Done, Enrolment, GUATIAO_MEDIA_TYPE, Handed, Hello, LINK_PATH, LinkDocument, ORDERS,
-    Offer, Order, Publish, Reply, Transport, Welcome, decode, encode,
+    BOHIO_NODE, DIPTEL, Done, Enrolment, GUATIAO_MEDIA_TYPE, Handed, Hello, LINK_PATH,
+    LinkDocument, NodeHello, ORDERS, Offer, Order, Publish, Reply, Transport, Welcome, decode,
+    encode,
 };
 use ai6_diptel::control_frames;
 use axum::extract::ws::WebSocketUpgrade;
@@ -53,6 +58,7 @@ use tokio::runtime::Handle;
 use super::*;
 use crate::browser_link::{message_bytes, mux_record_bytes, record_bytes, spawn_link};
 use crate::moneypenny::links::socket::SocketChannel;
+use crate::node_link::{self, Opener};
 use crate::station_auth::StationCaller;
 
 /// The least a pump waits for work, so a setting of zero cannot make it spin.
@@ -260,13 +266,13 @@ fn spawn_poller(cache: Weak<LinkCache>, gateway: &Gateway) {
 
 /// The place of a link that has not proved a key, with the one deadline that covers the proof
 /// and the Station's naming itself.
-struct Unproven {
+pub(crate) struct Unproven {
     links: Arc<StationLinks>,
     deadline: Instant,
 }
 
 impl Unproven {
-    fn left(&self) -> Duration {
+    pub(crate) fn left(&self) -> Duration {
         self.deadline.saturating_duration_since(Instant::now())
     }
 }
@@ -391,6 +397,7 @@ impl PeerStore for Binding {
         Ok((peer == self.peer && self.enrolled()).then(|| {
             PeerRecord::new(peer)
                 .granting(DIPTEL)
+                .granting(BOHIO_NODE)
                 .claiming("station", &self.station)
         }))
     }
@@ -605,9 +612,29 @@ impl Gateway {
                     let (gateway, browser, runtime) =
                         (gateway.clone(), Arc::clone(&browser), runtime.clone());
                     spawn_link(move || {
-                        if let Ok(channel) = pending.handshake() {
-                            run(&channel, &gateway, browser.proof(), &runtime, place);
-                            channel.close();
+                        let address = pending.peer_addr();
+                        let Ok(channel) = pending.handshake() else {
+                            return;
+                        };
+                        let Some((sealed, peer, first)) =
+                            opened(Box::new(channel), browser.proof(), &place)
+                        else {
+                            return;
+                        };
+                        if let Some(hello) = decode::<Hello>(&first) {
+                            run(
+                                sealed,
+                                peer,
+                                hello,
+                                Some(address),
+                                &gateway,
+                                &runtime,
+                                place,
+                            );
+                        } else if let Some(hello) = decode::<NodeHello>(&first) {
+                            node_link::serve(sealed, &peer, &hello, &gateway, place);
+                        } else {
+                            sealed.close();
                         }
                     });
                 }
@@ -663,7 +690,32 @@ impl Drop for StationWebTransport {
 /// `/v1/station/`, where every request is proved by its own header.
 pub(crate) async fn socket(
     State(gateway): State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
     upgrade: WebSocketUpgrade,
+) -> Result<Response, ApiError> {
+    let connection = connection.map(|Extension(ConnectInfo(address))| address);
+    let source = gateway.resume_guard().source(&headers, connection);
+    let address = Opener::address(source, connection);
+    accept_link(
+        gateway,
+        upgrade,
+        move |sealed, peer, first, gateway, runtime, place| match decode::<Hello>(&first) {
+            Some(hello) => run(sealed, peer, hello, address, gateway, runtime, place),
+            None => sealed.close(),
+        },
+    )
+}
+
+/// A proven link and the channel it owns.
+pub(crate) type Opened = Sealed<'static, Box<dyn Channel>>;
+
+/// Upgrades to a WebSocket that must prove a key and send its first sealed message within the
+/// time an unproven link has, and hands `serve` the link, its peer ID and that message.
+pub(crate) fn accept_link(
+    gateway: Gateway,
+    upgrade: WebSocketUpgrade,
+    serve: impl FnOnce(Opened, String, Vec<u8>, &Gateway, &Handle, Unproven) + Send + 'static,
 ) -> Result<Response, ApiError> {
     let browser = gateway
         .browser_links
@@ -688,70 +740,93 @@ pub(crate) async fn socket(
             }
             let runtime = Handle::current();
             spawn_link(move || {
-                run(&channel, &gateway, browser.proof(), &runtime, place);
-                channel.close();
+                if let Some((sealed, peer, first)) =
+                    opened(Box::new(channel), browser.proof(), &place)
+                {
+                    serve(sealed, peer, first, &gateway, &runtime, place);
+                }
             });
         }))
 }
 
-/// One link, from its proof to its end.
-fn run<C: Channel>(
-    channel: &C,
-    gateway: &Gateway,
+/// Proves the peer on `channel` and reads its first sealed message; a channel that does neither in
+/// time is closed.
+fn opened(
+    channel: Box<dyn Channel>,
     proof: &Proof,
-    runtime: &Handle,
-    unproven: Unproven,
-) {
-    let Ok(proven) = auth::prove(proof, channel, unproven.left(), mux_record_bytes()) else {
-        return;
+    unproven: &Unproven,
+) -> Option<(Opened, String, Vec<u8>)> {
+    let Ok(proven) = auth::prove(proof, &channel, unproven.left(), mux_record_bytes()) else {
+        channel.close();
+        return None;
     };
     let peer = proven.peer.to_string();
-    let sealed = Sealed::new(channel, proven.session);
-    let Ok(Some(first)) = sealed.receive(Some(unproven.left())) else {
-        return;
-    };
-    let Some(hello) = decode::<Hello>(&first) else {
-        return;
-    };
-    let station = hello.station.clone();
+    let sealed = Sealed::owning(channel, proven.session);
+    match sealed.receive(Some(unproven.left())) {
+        Ok(Some(first)) => Some((sealed, peer, first)),
+        _ => {
+            sealed.close();
+            None
+        }
+    }
+}
+
+/// Binds the link that proved `peer` to the enrolment of `station` and takes the Station's place;
+/// `None` when it may not be served, which is said in the log.
+fn bind(gateway: &Gateway, station: &str, peer: &str) -> Option<(Binding, Place)> {
     let links = Arc::clone(&gateway.station_links);
-    let Some(cache) = links.cache(gateway) else {
-        return;
-    };
+    let cache = links.cache(gateway)?;
     let limits = gateway.config.unex().gateway.clone();
-    let binding = match Binding::of(gateway, Arc::clone(&cache), &station, &peer) {
+    let binding = match Binding::of(gateway, Arc::clone(&cache), station, peer) {
         Ok(binding) => binding,
         Err(Refusal::NotEnrolled) => {
             tracing::info!(
                 "a link was refused: {peer} is not the key enrolled for Station {station}"
             );
-            return;
+            return None;
         }
         Err(Refusal::Credential) => {
             tracing::info!(
                 "a link was refused: the credential that enrolled {peer} for Station {station} \
                  no longer stands"
             );
-            return;
+            return None;
         }
         Err(Refusal::Registry(error)) => {
             cache.failed(&error, limits.station_link_staleness.0);
-            return;
+            return None;
         }
     };
-    let Some(place) = links.take_place(&station, limits.station_links) else {
+    let place = links.take_place(station, limits.station_links)?;
+    Some((binding, place))
+}
+
+/// One Station's link, from its proof to its end.
+fn run(
+    sealed: Opened,
+    peer: String,
+    hello: Hello,
+    address: Option<SocketAddr>,
+    gateway: &Gateway,
+    runtime: &Handle,
+    unproven: Unproven,
+) {
+    let station = hello.station.clone();
+    let Some((binding, place)) = bind(gateway, &station, &peer) else {
+        sealed.close();
         return;
     };
     drop(unproven);
+    let limits = gateway.config.unex().gateway.clone();
     let recheck = limits.station_recheck.0;
     let sealed = sealed
         .with_check(|| !place.ended() && binding.enrolled())
         .with_check_every(recheck);
     let max_message = message_bytes(gateway);
-    let Ok(welcome) = encode(&Welcome { max_message }) else {
-        return;
-    };
-    if sealed.send(&welcome).is_err() {
+    let welcomed =
+        encode(&Welcome { max_message }).is_ok_and(|welcome| sealed.send(&welcome).is_ok());
+    if !welcomed {
+        sealed.close();
         return;
     }
     let mut options = Options::default();
@@ -764,10 +839,26 @@ fn run<C: Channel>(
     let services = {
         let (gateway, runtime, station) = (gateway.clone(), runtime.clone(), station.clone());
         let caller = binding.caller.clone();
-        Services::default().with(
-            DIPTEL,
-            Box::new(move |stream, _| publishing(stream, &gateway, &runtime, &station, &caller)),
-        )
+        let (joining, opener) = (
+            gateway.clone(),
+            Opener {
+                name: format!("station:{station}"),
+                address,
+            },
+        );
+        Services::default()
+            .with(
+                DIPTEL,
+                Box::new(move |stream, _| {
+                    publishing(stream, &gateway, &runtime, &station, &caller);
+                }),
+            )
+            .with(
+                BOHIO_NODE,
+                Box::new(move |stream, open| {
+                    node_link::relay(&joining, stream, &open.metadata, &opener, None);
+                }),
+            )
     };
     let host = Host {
         store: &binding,

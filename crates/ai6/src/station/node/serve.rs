@@ -12,6 +12,7 @@ use bohio::node::{Grants, Keys, Node, NodeConfig, NodeEvents};
 use coqui_peer::PeerId;
 
 use super::NodeError;
+use super::gateway::GatewayStatus;
 use crate::station::limits::NodeLimits;
 
 /// What a node is made from.
@@ -74,6 +75,7 @@ pub struct Running {
     endpoints: Vec<String>,
     node: Arc<Node>,
     settings: Box<bohio_client::link::Settings>,
+    gateway: GatewayStatus,
 }
 
 impl Running {
@@ -101,6 +103,17 @@ impl Running {
     #[must_use]
     pub fn node(&self) -> &Arc<Node> {
         &self.node
+    }
+
+    /// The node's link to Universal Exports: up, or why there is none.
+    #[must_use]
+    pub fn gateway(&self) -> &GatewayStatus {
+        &self.gateway
+    }
+
+    /// The node's link to Universal Exports is told by `status`.
+    pub(crate) fn set_gateway(&mut self, status: GatewayStatus) {
+        self.gateway = status;
     }
 
     /// What a Station's own listeners give a Bohío socket to: this node.
@@ -199,6 +212,7 @@ pub fn start(parts: NodeParts) -> Result<Running, NodeError> {
         endpoints,
         node,
         settings: Box::new(settings),
+        gateway: GatewayStatus::none("this node was not given one"),
     })
 }
 

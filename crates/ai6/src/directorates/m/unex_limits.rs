@@ -246,6 +246,25 @@ pub struct UnexGatewayLimits {
     #[schema(title = "Heartbeats a Station link may miss")]
     #[map(default = UnexGatewayLimits::default().station_link_heartbeat_misses)]
     pub station_link_heartbeat_misses: u32,
+    /// Links of Stations' nodes held at once (`[node] dial = ["gateway"]`), through which a Station's
+    /// host is reached. A node holds one: a new link of the same Station's node takes the place of
+    /// its old one. They are checked and kept by the `station_*` settings above.
+    #[schema(title = "Links of Stations' nodes at once")]
+    #[map(default = UnexGatewayLimits::default().node_links)]
+    #[builder(rank = "descending")]
+    pub node_links: Limit,
+    /// Streams to Stations' nodes this gateway carries at once, each joined to one a Station or a
+    /// person opened; one past it is refused.
+    #[schema(title = "Streams to nodes at once")]
+    #[map(default = UnexGatewayLimits::default().node_joins)]
+    #[builder(rank = "descending")]
+    pub node_joins: Limit,
+    /// Streams to Stations' nodes one Station, or one person, may hold at once. A link carries at
+    /// most 16 of them whatever this says.
+    #[schema(title = "Streams to nodes for each asker")]
+    #[map(default = UnexGatewayLimits::default().node_joins_per_opener)]
+    #[builder(rank = "descending")]
+    pub node_joins_per_opener: Limit,
     /// Seconds between the gateway's checks, for each person who enrolled a Bohío client key and
     /// holds a grant to a Station's node, that the person still holds `station.host` on that
     /// Station. A person's key is accepted by a node only while the latest check says yes.
@@ -340,6 +359,9 @@ impl Default for UnexGatewayLimits {
             station_link_staleness: Seconds::new(3),
             station_link_heartbeat: Seconds::new(15),
             station_link_heartbeat_misses: 3,
+            node_links: Limit::at(64),
+            node_joins: Limit::at(32),
+            node_joins_per_opener: Limit::at(8),
             host_recheck: Seconds::new(10),
             host_answer_life: Seconds::new(60),
             bohio_key_proof_wait: Seconds::new(600),
@@ -1291,6 +1313,9 @@ impl UnexLimits {
                 ("browser_streams", gateway.browser_streams),
                 ("station_links", gateway.station_links),
                 ("station_unproven_links", gateway.station_unproven_links),
+                ("node_links", gateway.node_links),
+                ("node_joins", gateway.node_joins),
+                ("node_joins_per_opener", gateway.node_joins_per_opener),
             ],
         )?;
         for (key, value) in [

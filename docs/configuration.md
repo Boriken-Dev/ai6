@@ -158,7 +158,7 @@ listen = "0.0.0.0:7443"               # default: none, and it listens for Statio
 [station.node]                        # this host's Bohío node: what the Registry cannot change
 headquarters = ["hq-1"]               # when any is named, the only Stations this node accepts as Headquarters; default none named
 headquarters_any = true               # with none named, every Station a pinned root certified --headquarters that holds the lease is Headquarters here; default true
-in_process = false                    # `ai6 serve` serves this node too unless a running `ai6 theater serve` holds it; default true (the node dials Headquarters and opens no port); false: no node, node key or record
+in_process = false                    # `ai6 serve` serves this node too unless a running `ai6 theater serve` holds it; default true (the node links to Universal Exports and opens no port); false: no node, node key or record
 
 [station.secrets]
 dir = "secrets"                       # where loadout secret files are read; default secrets/ beside this file
@@ -1469,6 +1469,9 @@ pending_per_station = 8
 | `station_link_staleness` | 3 | **A Station link needs a Registry read within.** Seconds the gateway's copy of the Station enrolments may go without a successful read of the Registry before every Station link it serves ends: a link is served only on what the Registry said lately. At least `station_recheck`; longer is looser. |
 | `station_link_heartbeat` | 15 | **Heartbeat on a Station link.** Seconds between the gateway's heartbeats on a Station link; a link that answers none within `station_link_heartbeat_misses` of them is taken as lost and ends. |
 | `station_link_heartbeat_misses` | 3 | **Heartbeats a Station link may miss.** Heartbeats a Station link may miss before it is taken as lost. |
+| `node_links` | 64 | **Links of Stations' nodes at once.** Links of Stations' nodes held at once (`[node] dial = ["gateway"]`), through which a Station's host is reached. A node holds one: a new link of the same Station's node takes the place of its old one. They are checked and kept by the `station_*` settings above. |
+| `node_joins` | 32 | **Streams to nodes at once.** Streams to Stations' nodes this gateway carries at once, each joined to one a Station or a person opened; one past it is refused. |
+| `node_joins_per_opener` | 8 | **Streams to nodes for each asker.** Streams to Stations' nodes one Station, or one person, may hold at once. A link carries at most 16 of them whatever this says. |
 | `host_recheck` | 10 | **Check who may reach a Station's host every.** Seconds between the gateway's checks, for each person who enrolled a Bohío client key and holds a grant to a Station's node, that the person still holds `station.host` on that Station. A person's key is accepted by a node only while the latest check says yes. |
 | `host_answer_life` | 60 | **A check of who may reach a Station's host stands for.** Seconds a check that a person holds `station.host` stands once the gateway made it; a node refuses the person's keys when the newest answer is older. At least `host_recheck`. |
 | `bohio_key_proof_wait` | 600 | **A Bohío client key must prove itself within.** Seconds a Bohío client key a person enrolled waits for a node to see it complete a handshake, which proves its holder has the private key; an enrolment not proved by then lapses. |
@@ -2205,7 +2208,7 @@ Station's peer listener loop itself without restarting the Station.
 
 `[node]`: the [Bohío node](stations.md#the-stations-bohio-node) this Station's host serves
 (`ai6 theater serve`, or the Station itself when no service holds the node lock): where it listens,
-which nodes it dials (`headquarters`, or a Station ID), the service units and the release
+which nodes it keeps a link to (`gateway`, or a Station ID), the service units and the release
 directory the repair commands act on, how often it reads the grants in the Registry, and how much
 audit it spools while the Registry is dark. The node reads the table when it starts and keeps the
 last good copy in `<state>/node/settings.json`, so it starts when the configuration provider is
@@ -2215,9 +2218,11 @@ dark; a change applies at its restart.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `listen` | none | **Node listeners.** Further endpoints the node listens on, each one a Bohío endpoint (`tcp://ADDRESS:PORT`), beside the Station's own ports: a Bohío link is also accepted on the Station's API and peers ports (first byte `0x00`), so none is needed. Empty opens no port of the node's own. |
-| `dial` | `headquarters` | **Nodes this one dials.** The nodes this one keeps a link to: `headquarters` (the Station that holds the Headquarters lease now) or a Station ID. A host that cannot take inbound connections lists `headquarters` and publishes no endpoint. |
+| `dial` | `gateway` | **Nodes this one dials.** What this node keeps a link to: `gateway` (the Universal Exports this Station publishes to, through which every Station and person the node's grants let in reaches it, also while its Station is stopped) or the ID of a Station whose node listens. A host that cannot take inbound connections lists `gateway` and publishes no endpoint; a Station that does not publish keeps no such link. |
 | `station_unit` | see meaning | **Station service.** The service unit (Linux) or scheduled task (Windows) that runs the Station. Default: none, which is the platform's usual name, `ai6-station.service` or `AI6 Station`. |
 | `node_unit` | see meaning | **Node service.** The service unit (Linux) or scheduled task (Windows) that runs the node. Default: none, which is the platform's usual name, `ai6-theater.service` or `AI6 Node`. |
+| `restart_request` | see meaning | **Restart request file.** The file the node makes, empty, to have the Station's service restarted, on a Linux host where the node's account may not ask the service manager: a unit of the host's administrator watches for it, removes it and restarts the Station's service. The node's own service then has `Restart=always`, since the node restarts by ending. Default: none, which asks the service manager. |
+| `restart_request_wait` | 100 | **Restart request wait.** Seconds a restart asked for with `restart_request` has, from the file being made to the Station's service running as a new process. More than the service's stop may take, and less than `host_wait`, so that Headquarters reads the answer. |
 | `install_dir` | see meaning | **Release directory.** The directory that holds the Station's releases, `current` and `node`. Default: none, which leaves installing and rolling back a release unsupported on this host. |
 | `releases_keep` | 3 | **Releases kept.** How many releases stay installed, besides the ones `current` and `node` name. |
 | `health_wait` | 120 | **Release health wait.** Seconds a new release has to show its Station up and checking in before it is rolled back. |

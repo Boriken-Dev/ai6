@@ -105,28 +105,34 @@ impl Agents {
     }
 }
 
+/// The bare HTTPS origin, or HTTP loopback origin, that `text` is.
+pub(crate) fn origin_of(text: &str) -> Result<Url, PublisherError> {
+    let authority_has_userinfo = text
+        .split_once("://")
+        .and_then(|(_, rest)| rest.split('/').next())
+        .is_some_and(|authority| authority.contains('@'));
+    let origin = Url::parse(text).map_err(|_| PublisherError::InvalidOrigin)?;
+    if !matches!(origin.scheme(), "http" | "https")
+        || !origin.username().is_empty()
+        || origin.password().is_some()
+        || authority_has_userinfo
+        || origin.path() != "/"
+        || origin.query().is_some()
+        || origin.fragment().is_some()
+        || origin.host_str().is_none()
+    {
+        return Err(PublisherError::InvalidOrigin);
+    }
+    if origin.scheme() == "http" && !origin.host().is_some_and(is_loopback) {
+        return Err(PublisherError::InvalidOrigin);
+    }
+    Ok(origin)
+}
+
 impl Config {
     /// Validates an HTTPS origin, or an HTTP loopback origin, and its bearer token.
     pub fn try_new(origin: &str, token: impl Into<String>) -> Result<Self, PublisherError> {
-        let authority_has_userinfo = origin
-            .split_once("://")
-            .and_then(|(_, rest)| rest.split('/').next())
-            .is_some_and(|authority| authority.contains('@'));
-        let origin = Url::parse(origin).map_err(|_| PublisherError::InvalidOrigin)?;
-        if !matches!(origin.scheme(), "http" | "https")
-            || !origin.username().is_empty()
-            || origin.password().is_some()
-            || authority_has_userinfo
-            || origin.path() != "/"
-            || origin.query().is_some()
-            || origin.fragment().is_some()
-            || origin.host_str().is_none()
-        {
-            return Err(PublisherError::InvalidOrigin);
-        }
-        if origin.scheme() == "http" && !origin.host().is_some_and(is_loopback) {
-            return Err(PublisherError::InvalidOrigin);
-        }
+        let origin = origin_of(origin)?;
         let token = token.into();
         if token.is_empty() || token.chars().any(char::is_control) {
             return Err(PublisherError::InvalidToken);
@@ -854,8 +860,7 @@ impl Publisher {
         self.link.fault(limits.gateway_link, grace)
     }
 
-    /// The link's own handle, for a test that plays the dialler.
-    #[cfg(test)]
+    /// The link's own handle.
     pub(crate) fn link_handle(&self) -> &LinkHandle {
         &self.link
     }
@@ -1258,12 +1263,22 @@ impl Retry {
     pub(crate) fn pause(&mut self, running: &AtomicBool) {
         sleep_while_running(self.backoff.next_wait(), running);
     }
+
+    /// As [`pause`](Self::pause), for a holder told to stop by `stop` going true.
+    pub(crate) fn pause_unless(&mut self, stop: &AtomicBool) {
+        sleep_while(self.backoff.next_wait(), || !stop.load(Ordering::SeqCst));
+    }
 }
 
 /// Sleeps for `pause`, ending early when `running` goes false: a stopping Station waits for this.
 pub(crate) fn sleep_while_running(pause: Duration, running: &AtomicBool) {
+    sleep_while(pause, || running.load(Ordering::Acquire));
+}
+
+/// Sleeps for `pause`, ending early once `on` says no.
+fn sleep_while(pause: Duration, on: impl Fn() -> bool) {
     let until = Instant::now() + pause;
-    while running.load(Ordering::Acquire) {
+    while on() {
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return;

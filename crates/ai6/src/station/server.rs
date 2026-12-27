@@ -872,6 +872,14 @@ where
             })
             .transpose()?
     };
+    // Other Stations' nodes that keep a link to the same gateway are reached over this Station's.
+    #[cfg(feature = "publisher")]
+    if let Some(publisher) = &publisher {
+        config
+            .station
+            .node_links
+            .set_gateway(Arc::new(publisher.link_handle().clone()));
+    }
     let roster = Arc::new(roster);
     let live_config = Arc::new(
         reload::LiveConfig::builder(

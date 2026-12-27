@@ -13,15 +13,21 @@
 //! the link down, or loses it on the way, goes over HTTP: a repeat of an event the gateway
 //! already holds answers `409`, which the publisher already reads as "have it". Every message is
 //! a guatiao value, typed in [`crate::wire::link`].
+//!
+//! Another Station's node that keeps a link to the same gateway is reached over this one: the
+//! Station opens a `bohio-node/1` stream naming it and the gateway joins the two
+//! ([`crate::station::node::gateway`]).
 
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use bohio_client::link::Settings as BohioSettings;
+use bohio_client::relay::{Relay, relay_with};
 use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
 use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::{Heartbeat, LinkState, Mux, Side};
@@ -33,16 +39,19 @@ use coqui_transport_web::{
     Channel, Dialer as DialerKind, Endpoints, Failure, Kind, Limits as TransportLimits,
     NoPreflight, connect,
 };
+use guatiao::FromWalk;
 use url::Url;
 
 use crate::private_file::open_link_key;
 use crate::station::limits::{GatewayLink, PublisherLimits};
+use crate::station::node::gateway::ThroughGateway;
 use crate::station::publisher::{
     GatewayTrust, LiveLimits, Retry, gateway_agent, sleep_while_running,
 };
 use crate::wire::link::{
-    DIPTEL, DOCUMENT_PATH, Done, ENROLMENT_PATH, Enrolment, GUATIAO_MEDIA_TYPE, Handed, Hello,
-    LinkDocument, ORDERS, Offer, Order, Publish, Reply, Transport, Welcome, decode, encode,
+    BOHIO_NODE, DIPTEL, DOCUMENT_PATH, Done, ENROLMENT_PATH, Enrolment, GUATIAO_MEDIA_TYPE, Handed,
+    Hello, LinkDocument, ORDERS, Offer, Order, Publish, Reach, Reply, Transport, Welcome, decode,
+    encode,
 };
 
 /// What carries out an order the gateway gave on the link: the Station's own handling of a control
@@ -62,6 +71,12 @@ struct Call {
     answer: SyncSender<Option<Vec<u8>>>,
 }
 
+/// A stream asked for to another Station's node, and where it goes once open.
+struct Opening {
+    metadata: Vec<u8>,
+    answer: SyncSender<Result<Arc<Relay>, String>>,
+}
+
 /// What the Station's other workers see of the link. Cheap to clone.
 #[derive(Clone)]
 pub(crate) struct LinkHandle(Arc<Shared>);
@@ -74,6 +89,8 @@ struct Shared {
     /// No link of this process has yet been welcomed.
     fresh: AtomicBool,
     driver: Mutex<Option<SyncSender<Call>>>,
+    /// Who opens streams to other Stations' nodes, while the link is up.
+    openings: Mutex<Option<SyncSender<Opening>>>,
     status: Mutex<Status>,
     /// The Station's own ID, once it takes its controls: the HTTP input poll names it.
     station: Mutex<Option<String>>,
@@ -117,6 +134,7 @@ impl LinkHandle {
             ready: AtomicBool::new(false),
             fresh: AtomicBool::new(true),
             driver: Mutex::new(None),
+            openings: Mutex::new(None),
             status: Mutex::new(Status::default()),
             station: Mutex::new(None),
             down_since: Mutex::new(Instant::now()),
@@ -260,6 +278,35 @@ impl LinkHandle {
     fn detach(&self) {
         *self.0.driver.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
+
+    fn openings(&self) -> std::sync::MutexGuard<'_, Option<SyncSender<Opening>>> {
+        self.0
+            .openings
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl ThroughGateway for LinkHandle {
+    fn open(&self, station: &str, wait: Duration) -> Result<Arc<Relay>, String> {
+        let down = || {
+            let why = self.status().why.clone();
+            format!(
+                "this Station has no link to Universal Exports{}",
+                why.map(|why| format!(" ({why})")).unwrap_or_default()
+            )
+        };
+        let opener = self.openings().clone().ok_or_else(down)?;
+        let metadata = encode(&Reach {
+            station: station.to_owned(),
+        })
+        .map_err(|error| error.to_string())?;
+        let (answer, opened) = mpsc::sync_channel(1);
+        opener
+            .send(Opening { metadata, answer })
+            .map_err(|_| down())?;
+        opened.recv_timeout(wait).map_err(|_| down())?
+    }
 }
 
 /// What the dialing thread has: the Station's own and the gateway's coordinates.
@@ -318,7 +365,7 @@ impl Dialing {
             .peer
             .parse()
             .map_err(|_| "the gateway named a link key that is not a peer ID".to_owned())?;
-        let document = self.document(limits)?;
+        let document = link_document(&self.origin, &self.tls, limits.request_timeout.0)?;
         let endpoints = endpoints(&self.origin, &offer.path, &document)?;
         let proof = Proof::builder(identity)
             .responders(Trust::pinned([gateway]))
@@ -331,25 +378,6 @@ impl Dialing {
         let result = self.serve(link.channel(), &proof, &gateway, &offer, limits);
         link.channel().close();
         result
-    }
-
-    /// Reads how the gateway's link can be dialled.
-    fn document(&self, limits: &PublisherLimits) -> Result<LinkDocument, String> {
-        let agent = gateway_agent(&self.tls, limits.request_timeout.0);
-        let url = self
-            .origin
-            .join(DOCUMENT_PATH)
-            .map_err(|error| error.to_string())?;
-        let mut response = agent
-            .get(url.as_str())
-            .header("Accept", GUATIAO_MEDIA_TYPE)
-            .call()
-            .map_err(|error| format!("the gateway's link document could not be read: {error}"))?;
-        let bytes = response
-            .body_mut()
-            .read_to_vec()
-            .map_err(|error| format!("the gateway's link document could not be read: {error}"))?;
-        decode(&bytes).ok_or_else(|| "the gateway's link document was not understood".to_owned())
     }
 
     /// Enrols the link key and learns whom to dial.
@@ -439,10 +467,14 @@ impl Dialing {
         let request_wait = limits.request_timeout.0;
         handle.0.serving.store(true, Ordering::Release);
         link::serve_with(&sealed, Side::Dialed, options, None, &id, &host, |mux| {
-            drive(mux, &handle, &running, request_wait);
-            // Without its publishing stream this is not the link the Station set out to hold:
-            // end it, and dial again.
-            sealed.close();
+            thread::scope(|scope| {
+                scope.spawn(|| open_nodes(mux, &handle));
+                drive(mux, &handle, &running, request_wait);
+                // Without its publishing stream this is not the link the Station set out to hold:
+                // end it, and dial again.
+                *handle.openings() = None;
+                sealed.close();
+            });
         });
         handle.0.serving.store(false, Ordering::Release);
         handle.mark_down();
@@ -503,6 +535,46 @@ fn drive<C: Channel>(mux: &Mux<'_, C>, handle: &LinkHandle, running: &AtomicBool
     stream.close();
 }
 
+/// Opens the streams to other Stations' nodes this Station asks for, until the link ends or the
+/// handle takes the way to ask away. Each stream is carried by threads of its own, which end with
+/// the stream or the link.
+fn open_nodes<C: Channel>(mux: &Mux<'_, C>, handle: &LinkHandle) {
+    let (opener, openings) = mpsc::sync_channel::<Opening>(1);
+    *handle.openings() = Some(opener);
+    let settings = BohioSettings::default();
+    thread::scope(|scope| {
+        let mut carried: Vec<Weak<Relay>> = Vec::new();
+        while matches!(mux.link_state(), LinkState::Up) {
+            match openings.recv_timeout(Duration::from_millis(100)) {
+                Ok(Opening { metadata, answer }) => {
+                    let opened = mux
+                        .open_with(BOHIO_NODE, &metadata)
+                        .map(|stream| {
+                            relay_with(scope, Arc::new(stream), &settings, |stream| {
+                                cabuya::mux::Stream::end(stream)
+                            })
+                        })
+                        .map_err(|failure| {
+                            format!("the link to Universal Exports opened no stream: {failure}")
+                        });
+                    carried.retain(|held| held.strong_count() > 0);
+                    if let Ok(relay) = &opened {
+                        carried.push(Arc::downgrade(relay));
+                    }
+                    if let Err(mpsc::SendError(Ok(relay))) = answer.send(opened) {
+                        relay.close();
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        for relay in carried.iter().filter_map(Weak::upgrade) {
+            relay.close();
+        }
+    });
+}
+
 /// Answers each order the gateway sends on an `orders/1` stream, one at a time, until the
 /// stream ends: the order is carried out, and what the Station did is the answer.
 fn carrying(stream: &dyn cabuya::mux::LinkStream, carry: &Carry) {
@@ -524,9 +596,43 @@ fn carried(carry: &Carry, message: &[u8]) -> Option<Vec<u8>> {
     encode(&carry(order, frame.0)).ok()
 }
 
+/// The guatiao value the gateway at `origin` answers at `path`.
+pub(crate) fn fetch<T: FromWalk>(
+    origin: &Url,
+    trust: &GatewayTrust,
+    path: &str,
+    wait: Duration,
+) -> Result<T, String> {
+    let url = origin.join(path).map_err(|error| error.to_string())?;
+    let mut response = gateway_agent(trust, wait)
+        .get(url.as_str())
+        .header("Accept", GUATIAO_MEDIA_TYPE)
+        .call()
+        .map_err(|error| error.to_string())?;
+    let bytes = response
+        .body_mut()
+        .read_to_vec()
+        .map_err(|error| error.to_string())?;
+    decode(&bytes).ok_or_else(|| "its answer was not understood".to_owned())
+}
+
+/// How the links of the gateway at `origin` can be dialled.
+pub(crate) fn link_document(
+    origin: &Url,
+    trust: &GatewayTrust,
+    wait: Duration,
+) -> Result<LinkDocument, String> {
+    fetch(origin, trust, DOCUMENT_PATH, wait)
+        .map_err(|why| format!("the gateway's link document could not be read: {why}"))
+}
+
 /// The endpoints the link document offers, for the origin the Station enrols at: the origin's
 /// own address for a WebSocket, and its host with the UDP port the document names for WebTransport.
-fn endpoints(origin: &Url, path: &str, document: &LinkDocument) -> Result<Endpoints, String> {
+pub(crate) fn endpoints(
+    origin: &Url,
+    path: &str,
+    document: &LinkDocument,
+) -> Result<Endpoints, String> {
     let mut builder = Endpoints::builder();
     for transport in &document.transports {
         match transport {
@@ -552,13 +658,13 @@ fn endpoints(origin: &Url, path: &str, document: &LinkDocument) -> Result<Endpoi
 }
 
 /// The two drivers a link may open on, each built only when the endpoints use it.
-struct Dialers {
+pub(crate) struct Dialers {
     websocket: Option<websocket::Dialer>,
     webtransport: Option<webtransport::Dialer>,
 }
 
 impl Dialers {
-    fn new(endpoints: &Endpoints) -> Result<Self, String> {
+    pub(crate) fn new(endpoints: &Endpoints) -> Result<Self, String> {
         let mut transport = TransportLimits::default();
         transport.max_message = auth::MAX_PROOF_MESSAGE;
         let websocket = match endpoints.websocket() {
@@ -773,6 +879,17 @@ mod tests {
             endpoints(&origin, "v1/links/station", &document(Vec::new())).is_err(),
             "a document that offers nothing is no link"
         );
+    }
+
+    #[test]
+    fn a_node_is_not_reached_before_the_link_is_up_and_the_reason_is_said() {
+        let handle = LinkHandle::new();
+        let wait = Duration::from_millis(50);
+        let why = handle.open("worker", wait).unwrap_err();
+        assert!(why.contains("no link to Universal Exports"), "{why}");
+        handle.failed(GatewayLink::Auto, "the gateway refused the key");
+        let why = handle.open("worker", wait).unwrap_err();
+        assert!(why.contains("the gateway refused the key"), "{why}");
     }
 
     #[test]

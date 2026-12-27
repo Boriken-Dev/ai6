@@ -1410,7 +1410,68 @@ pub struct SystemService {
     #[cfg_attr(windows, allow(dead_code))]
     user: bool,
     answer_grace: Duration,
+    #[cfg_attr(windows, allow(dead_code))]
+    request: Option<Request>,
 }
+
+/// The file that asks a unit of the host's administrator to restart the Station's service.
+#[derive(Debug, Clone)]
+#[cfg_attr(windows, allow(dead_code))]
+struct Request {
+    file: PathBuf,
+    wait: Duration,
+}
+
+#[cfg(unix)]
+impl Request {
+    /// Makes the file and waits for it to be taken, then for `restarted`, `wait` in all. A request
+    /// nobody took is withdrawn, so that it restarts nothing later.
+    fn ask(&self, restarted: impl Fn() -> bool) -> Result<(), String> {
+        let shown = self.file.display();
+        fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&self.file)
+            .map_err(|error| format!("the restart could not be asked for with {shown}: {error}"))?;
+        let started = std::time::Instant::now();
+        let until = |done: &dyn Fn() -> bool| {
+            loop {
+                if done() {
+                    return true;
+                }
+                if started.elapsed() >= self.wait {
+                    return false;
+                }
+                std::thread::sleep(REQUEST_POLL);
+            }
+        };
+        let taken = || {
+            self.file
+                .symlink_metadata()
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        };
+        if !until(&taken) {
+            let _ = fs::remove_file(&self.file);
+            return Err(format!(
+                "nothing on this host took the request {shown} within {}s: the unit that watches for it does not run, or has reached its limit",
+                self.wait.as_secs()
+            ));
+        }
+        if until(&restarted) {
+            Ok(())
+        } else {
+            Err(format!(
+                "the request {shown} was taken and the service did not start again within {}s",
+                self.wait.as_secs()
+            ))
+        }
+    }
+}
+
+/// How often a request's file and the service it restarts are looked at.
+#[cfg(unix)]
+const REQUEST_POLL: Duration = Duration::from_millis(200);
 
 impl SystemService {
     /// The system manager's units, restarted `answer_grace` after the answer is out.
@@ -1419,7 +1480,19 @@ impl SystemService {
         Self {
             user: false,
             answer_grace,
+            request: None,
         }
+    }
+
+    /// Asks for the Station's restart by making `limits.restart_request`, when it names a file, and
+    /// has the node restart by ending its own process. Nothing changes on Windows.
+    #[must_use]
+    pub fn by(mut self, limits: &NodeLimits) -> Self {
+        self.request = limits.restart_request.as_ref().map(|file| Request {
+            file: PathBuf::from(file),
+            wait: limits.restart_request_wait.0,
+        });
+        self
     }
 
     /// The same, for the calling user's own units (`systemctl --user`).
@@ -1451,6 +1524,13 @@ impl SystemService {
 #[cfg(unix)]
 impl ServiceControl for SystemService {
     fn restart(&self, unit: &str) -> Result<(), String> {
+        if let Some(request) = &self.request {
+            let before = self.run_id(unit)?;
+            return request.ask(|| {
+                self.run_id(unit)
+                    .is_ok_and(|now| now.is_some() && now != before)
+            });
+        }
         let mut command = self.ctl("systemctl");
         command.args(["restart", unit]);
         let done = Self::run(command)?;
@@ -1466,10 +1546,15 @@ impl ServiceControl for SystemService {
         let user = if self.user { "--user " } else { "" };
         // The request is a process of its own, in a group of its own, so it outlives the node's
         // unit being stopped; `--no-block` leaves the restart with the service manager.
-        let script = format!(
-            "sleep {}; exec systemctl {user}--no-block restart \"$1\"",
-            self.answer_grace.as_secs_f64()
-        );
+        let grace = self.answer_grace.as_secs_f64();
+        let script = if self.request.is_some() {
+            // An account may end its own process without asking anyone; `Restart=always` starts it again.
+            format!(
+                "sleep {grace}; pid=$(systemctl {user}show --property=MainPID --value \"$1\"); [ \"${{pid:-0}}\" -gt 1 ] && kill -TERM \"$pid\""
+            )
+        } else {
+            format!("sleep {grace}; exec systemctl {user}--no-block restart \"$1\"")
+        };
         std::process::Command::new("sh")
             .args(["-c", &script, "sh", unit])
             .stdin(std::process::Stdio::null())

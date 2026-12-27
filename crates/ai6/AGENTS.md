@@ -2628,7 +2628,7 @@ pub mod theater {                          // another Station's host as a Theate
         fn held(&self, node: &PeerId) -> Option<Arc<dyn bohio_client::Open>>;  // a link this process's node holds to a node that dials in (default none)
     }
     pub struct RegistryNodes;               // StationNodes over a Registry: ::new(registry, own, state_dir).with_timeout(d).with_life(d).through(NodeLinks)
-    pub struct NodeLinks;                   // Default, Clone: the node this process serves, ::set(Arc<bohio::node::Node>); StationConfig::node_links(..)
+    pub struct NodeLinks;                   // Default, Clone: the ways in to a node that only dials: the node this process serves, ::set(Arc<bohio::node::Node>), and Universal Exports, ::set_gateway(Arc<dyn ThroughGateway>) (`ai6 serve` sets its publisher's link); StationConfig::node_links(..)
     pub struct StationHost;                 // Environment over the node: ::new(station, nodes, life); describe() is `Waiting` with the grant to make when the node grants nothing;
                                             // start() and open_terminal() are audited first (`station.host.act`, actor station:<own>) and refused when the record cannot be written; way() -> Result<Way, String>
 }
@@ -2654,7 +2654,7 @@ pub mod repair {                            // `ai6 theater repair`: releases, t
     pub trait ServiceControl { fn restart(&self, unit) -> Result<(), String>; fn restart_after_answer(&self, unit); fn active(&self, unit) -> Result<bool, String>; fn logs(&self, unit, lines) -> Result<String, String>; fn config_check(&self, binary: &Path) -> Result<CheckRun, String>; }
     pub trait CheckIns { fn last_seen(&self, within: Duration) -> Result<Option<f64>, String>; }   // the Station's newest check-in
     pub trait Clock { fn now(&self) -> f64; fn pause(&self, Duration); }
-    pub struct SystemService; pub struct SystemClock; pub struct RegistryCheckIns; pub struct Unreadable;   // systemctl/journalctl or schtasks; the Registry's `stations`; check-ins that cannot be read (never healthy)
+    pub struct SystemService /* ::new(answer_grace), .by(&NodeLimits): restarts by `restart_request` when it is set */; pub struct SystemClock; pub struct RegistryCheckIns; pub struct Unreadable;   // systemctl/journalctl or schtasks; the Registry's `stations`; check-ins that cannot be read (never healthy)
     pub struct Manifest { pub version: u32 /* 1 */, release: String, files: Vec<ManifestFile> }   pub struct ManifestFile { pub path: String /* bin/.. or lib/.. */, sha256: String, executable: bool }
     pub fn sha256_hex(bytes: &[u8]) -> String;   pub fn failure_json(&RepairError) -> String;
     pub struct Repair;                      // ::new(limits: NodeLimits, control, check_ins, clock, poll)
@@ -2667,7 +2667,15 @@ pub mod repair {                            // `ai6 theater repair`: releases, t
     pub enum Report { Status(StatusReport), Logs(LogsReport), ConfigCheck(CheckRun), Restart(RestartReport), Rollback(MoveReport), Install(MoveReport) }   // tag `verb`; ok(), restart_node()
     pub struct MoveReport { pub ok: bool, release: String, previous: Option<String>, rolled_back: bool, current: Option<String>, node_moved: bool, pruned: Vec<String>, reason: Option<String>, restart_node: bool }
 }
-pub mod dial { pub const HEADQUARTERS: &str; pub struct Target; pub fn targets(&Snapshot, entries: &[String], own_station: &str) -> Vec<Target>; pub struct Dialer; }
+pub mod dial { pub struct Target; pub fn targets(&Snapshot, entries: &[String], own_station: &str) -> Vec<Target> /* the Stations named; `gateway` is not one */; pub struct Dialer; }
+pub mod gateway {                           // a node reached through Universal Exports: streams `bohio-node/1` (ai6::wire::link), joined there
+    pub const GATEWAY: &str;                // "gateway", the word in `[node] dial`
+    pub trait ThroughGateway: Send + Sync { fn open(&self, station: &str, wait: Duration) -> Result<Arc<bohio_client::Relay>, String>; }
+    pub enum Unlinked { NoWay(String), NotAccepted }   // no way to the node now (the gateway's words when it refused); or the node does not accept this key
+    pub fn connect(gateway: &dyn ThroughGateway, station: &str, identity: Identity, node: PeerId, timeout: Duration) -> Result<Arc<Connection>, Unlinked>;   // the Bohío proof runs to the node, pinned to `node`; the gateway sees sealed records
+    pub struct NodeGateway;                 // whom a node dials: ::try_new(origin, certificates: &[Vec<u8>]) (HTTPS or loopback HTTP), .limits(PublisherLimits)
+    pub struct GatewayStatus;               // Clone, Display: ::none(why), is_up()
+}
 pub mod refresh { pub fn keep_fresh(running: &mut Running, trust: Arc<Trust>, every: Duration, dial: Vec<String>, station: String); }
 pub mod run {                               // what `ai6 theater serve` and `ai6 serve` run
     pub type OpenRegistry = Arc<dyn Fn() -> io::Result<Arc<dyn RegistryBackend>> + Send + Sync>;   // opened again after a failure
@@ -2705,10 +2713,10 @@ pub struct HostAnswer { pub person: String, station: String, allowed: bool, at: 
 // q::sealing: Purpose::HostGrants ("host-grants": the gateway's key; never M's); Trust::verify_host_statement / verify_station_statement; Signer::sign_host_statement; Vault::sign_as_station
 ```
 
-`NodeLimits` (`[node]`, `ai6::station::limits`): `listen` (none: the node opens no port of its own; endpoints listed here are bound beside the Station's ports), `first_byte_wait` 10 s, `first_byte_waiting` 256 (silent connections kept on the API port), `dial` (`["headquarters"]`), `station_unit`
+`NodeLimits` (`[node]`, `ai6::station::limits`): `listen` (none: the node opens no port of its own; endpoints listed here are bound beside the Station's ports), `first_byte_wait` 10 s, `first_byte_waiting` 256 (silent connections kept on the API port), `dial` (`["gateway"]`: Universal Exports, or a Station ID), `station_unit`
 and `node_unit` (none: `station_unit_name()` and `node_unit_name()` give the platform's usual `ai6-station.service` and
 `ai6-theater.service`, or `AI6 Station` and `AI6 Node` on Windows), `install_dir` (none),
-`releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB, `headquarters_grant` true, `file_roots` (none), `cache_life` 1 day, `clock_skew` 300 s (a document signed further ahead of the node's clock is left out), `strangers_kept` 64,
+`restart_request` (none; a file whose presence asks a root unit for the Station's restart, for an account that may not ask systemd) and `restart_request_wait` 100 s, `releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB, `headquarters_grant` true, `file_roots` (none), `cache_life` 1 day, `clock_skew` 300 s (a document signed further ahead of the node's clock is left out), `strangers_kept` 64,
 `stranger_window` 60 s, `audit_queue` 1024, `command_audit_bytes` 2048, `health_stable` 3, `host_wait` 120 s, `host_output` 256 KiB, `answer_grace` 2 s; `validate()` (also refuses a unit name or install_dir that is a command). A change applies at the node's restart
 (`StationRuntime::restart_only_differs`). The check-in carries `node: { hosting: "in-process" }` while the Station serves
 the node itself, which it does only with `[station.node] in_process = true` in its bootstrap file.
@@ -7768,14 +7776,17 @@ its events still count as activity.
 ```rust
 pub enum GatewayLink { Auto /* default */, On, Off }        // ai6::station::limits; `dials()`, `name()`
 // PublisherLimits gains: gateway_link: GatewayLink, link_proof_wait: Seconds (10), link_heartbeat: Seconds (15), link_heartbeat_misses: u32 (3)
-// UnexGatewayLimits gains: station_links: Limit (64), station_unproven_links: Limit (8), station_proof_wait: Seconds (10), station_recheck: Seconds (1), station_link_staleness: Seconds (3; at least station_recheck), station_link_heartbeat: Seconds (15), station_link_heartbeat_misses: u32 (3)
+// UnexGatewayLimits gains: station_links: Limit (64), station_unproven_links: Limit (8), station_proof_wait: Seconds (10), station_recheck: Seconds (1), station_link_staleness: Seconds (3; at least station_recheck), station_link_heartbeat: Seconds (15), station_link_heartbeat_misses: u32 (3), node_links: Limit (64), node_joins: Limit (32), node_joins_per_opener: Limit (8)
 // UnexRelayLimits::check_written() -> Result<(), String>: frames_rows within FRAMES_ROWS_LEAST (16) and FRAMES_ROWS_MOST (65536); a write of the `unex` record is held to it unless the number is the one stored, a read is not
 // UnexLimits gains `relay: UnexRelayLimits` (`[unex.relay]`; only a longer mail_ttl is a weakening, validate() refuses 0 for mail_page, mail_per_addressee, frames_rows, frames_bytes and for each duration, and presence_ttl below presence_every):
 //   poll 0.25 s, resync 60 s, presence_every 5 s, presence_ttl 15 s, mail_ttl 60 s, mail_page 256, mail_per_addressee 256, frames_flush 0.1 s, frames_rows 2000, frames_bytes 4 MiB, watch_ttl 15 s, hold_ttl 30 s, gap_wait 1 s (a frame past a gap waits this long for the one before it), catch_up 5 s (a new viewer waits this long for frames other gateways hold), registry_wait 5 s (a login try, Station proof or Liaison claim waits this long for the Registry to count it)
-// ai6::wire::link: DIPTEL = "diptel/1", ORDERS = "orders/1", ENROLMENT_PATH = "v1/station/link", LINK_PATH = "v1/links/station", DOCUMENT_PATH = "v1/links", GUATIAO_MEDIA_TYPE
-pub struct Enrolment { station, peer }  pub struct Offer { peer, path, max_message }   // serde JSON: the HTTP enrolment
+// ai6::wire::link: DIPTEL = "diptel/1", ORDERS = "orders/1", BOHIO_NODE = "bohio-node/1", ENROLMENT_PATH = "v1/station/link", LINK_PATH = "v1/links/station", NODE_LINK_PATH = "v1/links/node", NODE_OFFER_PATH = "v1/links/node/offer", DOCUMENT_PATH = "v1/links", GUATIAO_MEDIA_TYPE
+pub struct Enrolment { station, peer }  pub struct Offer { peer, path, max_message }   // serde JSON on the HTTP enrolment; Offer is a guatiao value at NODE_OFFER_PATH
 // everything below is a guatiao value (ToValue, FromValue, Schema), sent in guatiao's wire form with encode/decode
 pub struct Hello { station, fresh }  pub struct Welcome { max_message }
+pub struct NodeHello { station }                                // the first message of a node's link
+pub struct Reach { station }                                    // what a BOHIO_NODE stream is opened with by a Station or a person
+pub struct Relayed { opener: String /* station:<id> | person:<id> */, address: Option<String> }   // what the gateway opens it with on the node's link; the node decides by the key its peer proves, never by this
 pub enum Transport { WebSocket, WebTransport { port: u16 } }   // tag "kind"
 pub struct LinkDocument { transports: Vec<Transport> }          // what GET /v1/links answers, most preferred first
 pub enum Publish { Register(RunRegistration), Lifecycle { run_id, sequence, report }, Terminal { run_id, sequence, frame: Vec<u8> }, Size { run_id, columns: u16, rows: u16 } }   // a gateway that does not know Size answers 400 and keeps the link

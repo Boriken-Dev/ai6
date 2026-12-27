@@ -121,6 +121,7 @@ impl Gateway {
             agent_links: None,
             browser_links: None,
             station_links: Arc::default(),
+            node_links: Arc::default(),
             host_checks: Arc::default(),
             #[cfg(test)]
             router_builds: Arc::default(),

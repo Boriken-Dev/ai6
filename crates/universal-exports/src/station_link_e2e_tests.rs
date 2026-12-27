@@ -21,7 +21,7 @@ use crate::controls::tests::{ROLES, STATION_TOKEN, served_configured};
 const PATIENCE: Duration = Duration::from_secs(180);
 
 /// Builds with Cargo, which puts the output in the target directory this test was built into.
-fn build(args: &[&str]) {
+pub(crate) fn build(args: &[&str]) {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let status = Command::new(cargo)
         .arg("build")
@@ -33,7 +33,7 @@ fn build(args: &[&str]) {
 
 /// The profile directory (`debug` or `release`) above this test binary, where Cargo put the
 /// binaries and provider libraries built for it.
-fn profile_directory() -> PathBuf {
+pub(crate) fn profile_directory() -> PathBuf {
     let exe = std::env::current_exe().unwrap();
     exe.ancestors()
         .skip(1)
@@ -76,7 +76,7 @@ async fn refuse_http_publishing(
     next.run(request).await
 }
 
-async fn until<T>(what: &str, mut ready: impl AsyncFnMut() -> Option<T>) -> T {
+pub(crate) async fn until<T>(what: &str, mut ready: impl AsyncFnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + PATIENCE;
     loop {
         if let Some(value) = ready().await {

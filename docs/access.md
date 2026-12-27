@@ -836,16 +836,18 @@ seconds, and is spent by the time the log is read.
 
 ### Behind a reverse proxy
 
-Six paths under `/v1/` use WebSocket upgrades. They are `/v1/socket/{run_id}`
+Seven paths under `/v1/` use WebSocket upgrades. They are `/v1/socket/{run_id}`
 (a Run's terminal, subprotocol `ai6.guatiao`), `/v1/socket/attach` (a person attached to a charge's
 or a Mission's Run), `/v1/user/moneypenny` (her chat),
 `/v1/socket/browser/link` (the browser's Noise link), `/v1/assistant/agent-link` (the link a
-person's [own agent](assistant.md#your-own-agent) dials), and `/v1/links/station` (a Station's
-[link to the gateway](stations.md#the-link-to-universal-exports)). A proxy that does not pass the upgrade on `/v1/links/station`
-answers it `400`, and the Station keeps publishing over the HTTP routes instead. The first four send no ping, so the proxy's idle
+person's [own agent](assistant.md#your-own-agent) dials), `/v1/links/station` (a Station's
+[link to the gateway](stations.md#the-link-to-universal-exports)) and `/v1/links/node` (the link of
+[a Station's node](stations.md#a-node-reached-through-universal-exports)). A proxy that does not pass the upgrade on `/v1/links/station`
+answers it `400`, and the Station keeps publishing over the HTTP routes instead; on `/v1/links/node`,
+the node cannot be reached through the gateway. The first four send no ping, so the proxy's idle
 timeout closes a quiet one; give them a long one, as one location for `/v1/socket/` and one for
 `/v1/user/moneypenny`. The agent link carries its own heartbeat (`[assistant.own_agent] idle_ping`,
-30 seconds), as does a Station's link (`station_link_heartbeat`, 15 seconds), so their proxy
+30 seconds), as do a Station's link and its node's (`station_link_heartbeat`, 15 seconds), so their proxy
 timeout need only be longer than that. It is proved in-band by a key, not
 by a bearer or a cookie, so it holds through a proxy that ends TLS. For
 every request under `/v1/` the proxy must:
@@ -903,8 +905,8 @@ server {
 
     add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'" always;
 
-    # The WebSockets for browser links, plain Run and chat sockets, a person's own agent and a Station's link.
-    location ~ ^/v1/(socket/|user/moneypenny$|assistant/agent-link$|links/station$) {
+    # The WebSockets for browser links, plain Run and chat sockets, a person's own agent, a Station's link and its node's.
+    location ~ ^/v1/(socket/|user/moneypenny$|assistant/agent-link$|links/(station|node)$) {
         proxy_pass http://127.0.0.1:7082;
         proxy_http_version 1.1;
         proxy_buffering off;
