@@ -245,7 +245,9 @@ fn short(commit: &str) -> &str {
 
 /// The commit `branch` points at in the repository at `repository`, which is the Operation's own
 /// checkout. A Mission's copy is a worktree of it on its own branch, so its work is read there and
-/// not from the copy, whose `HEAD` a Run can write. `None` when the branch is not there.
+/// not from the copy, whose `HEAD` a Run can write. `None` when the branch is not there. Only the
+/// ref is read, never the commit: for one that is missing Git may ask the remote, with the programs
+/// the checkout's configuration names.
 pub(crate) fn local_branch_tip(
     repository: &Path,
     branch: &str,
@@ -254,7 +256,7 @@ pub(crate) fn local_branch_tip(
     if !is_ref_name(branch) {
         return None;
     }
-    let spec = format!("refs/heads/{branch}^{{commit}}");
+    let spec = format!("refs/heads/{branch}");
     let run = git(
         repository,
         &["rev-parse", "--verify", "--quiet", &spec],
@@ -664,6 +666,32 @@ mod tests {
         );
         let listed = remote_refs(&at, &["refs/heads/main".to_owned()], WAIT).unwrap();
         assert_eq!(listed.len(), 1);
+        assert!(!marker.exists(), "no command a checkout names ran");
+    }
+
+    #[test]
+    fn a_branch_tip_is_read_without_asking_a_partial_clones_remote_for_the_commit() {
+        let (root, work, head) = repository();
+        assert_eq!(
+            local_branch_tip(&work, "main", WAIT).as_deref(),
+            Some(&*head)
+        );
+        assert_eq!(local_branch_tip(&work, "gone", WAIT), None);
+        let marker = plant(&root, &work);
+        for (key, value) in [
+            ("core.repositoryFormatVersion", "1"),
+            ("extensions.partialClone", "origin"),
+            ("remote.origin.promisor", "true"),
+            ("remote.origin.url", "ssh://example.invalid/x"),
+        ] {
+            run(&work, &["config", key, value]);
+        }
+        let (dir, file) = head.split_at(2);
+        std::fs::remove_file(work.join(".git/objects").join(dir).join(file)).unwrap();
+        assert_eq!(
+            local_branch_tip(&work, "main", WAIT).as_deref(),
+            Some(&*head)
+        );
         assert!(!marker.exists(), "no command a checkout names ran");
     }
 
