@@ -75,8 +75,8 @@ void main() {
     await board.loadMissionIssues('G', 'mission-007');
     await openPalette(tester);
     for (final (text, title) in [
-      ('operation g', 'Operation G'),
-      ('demo#12', 'Mission mission-007'),
+      ('operation g', 'Operation harbor'),
+      ('demo#12', 'Mission flaky-login-test'),
       ('preview-run-021', 'Run preview-run-021'),
       ('station-control-01', 'Station station-control-01'),
       ('build-box', 'Theater build-box'),
@@ -116,15 +116,15 @@ void main() {
       expect(find.text(group), findsNothing);
     }
     for (final label in [
-      'New Mission in Operation G',
-      'Preview placement in Operation G',
+      'New Mission in Operation harbor',
+      'Preview placement in Operation harbor',
       'Ask Moneypenny',
       'Switch theme',
       'Refresh',
     ]) {
       expect(result(label), findsOneWidget);
     }
-    await tester.tap(result('Preview placement in Operation G'));
+    await tester.tap(result('Preview placement in Operation harbor'));
     await tester.pumpAndSettle();
     expect(find.text('PLACEMENT PREVIEW'), findsOneWidget);
   });
