@@ -381,12 +381,17 @@ class GreenInkPage extends StatefulWidget {
     required this.route,
     required this.onRoute,
     this.embedded = false,
+    this.heading,
     super.key,
   });
 
   final MissionBoard board;
   final OoRoute route;
   final ValueChanged<OoRoute> onRoute;
+
+  /// Within a page that has chosen what is shown, such as a Mission's: said in place of the
+  /// Operation picker, the filters and the inbox's own heading.
+  final String? heading;
 
   /// Within a page that scrolls as a whole: it takes the height it needs and scrolls nothing
   /// itself.
@@ -468,6 +473,7 @@ class _GreenInkPageState extends State<GreenInkPage> {
     }
     final requestId = widget.route['request_id'];
     final embedded = widget.embedded;
+    final heading = widget.heading;
     Widget fill(Widget child) => embedded ? child : Expanded(child: child);
     return Padding(
       padding: EdgeInsets.all(embedded ? 12 : 24),
@@ -475,15 +481,16 @@ class _GreenInkPageState extends State<GreenInkPage> {
         mainAxisSize: embedded ? MainAxisSize.min : MainAxisSize.max,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          picker,
-          filters,
-          const SizedBox(height: 16),
+          if (heading == null) ...[picker, filters, const SizedBox(height: 16)],
           Row(
             children: [
               Expanded(
                 child: Text(
-                  'Irreversible steps wait here for a person to sign.',
-                  style: Theme.of(context).textTheme.titleMedium,
+                  heading ??
+                      'Irreversible steps wait here for a person to sign.',
+                  style: heading == null
+                      ? Theme.of(context).textTheme.titleMedium
+                      : Theme.of(context).textTheme.titleSmall,
                 ),
               ),
               IconButton(
@@ -558,7 +565,11 @@ class _GreenInkPageState extends State<GreenInkPage> {
                         ? MainAxisSize.min
                         : MainAxisSize.max,
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [narrow, ?failures, fill(empty)],
+                    children: [
+                      if (heading == null) narrow,
+                      ?failures,
+                      fill(empty),
+                    ],
                   );
                 }
                 final list = ListView.separated(
@@ -583,7 +594,11 @@ class _GreenInkPageState extends State<GreenInkPage> {
                 return Column(
                   mainAxisSize: embedded ? MainAxisSize.min : MainAxisSize.max,
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [narrow, ?failures, fill(list)],
+                  children: [
+                    if (heading == null) narrow,
+                    ?failures,
+                    fill(list),
+                  ],
                 );
               },
             ),

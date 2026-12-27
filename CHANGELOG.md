@@ -77,6 +77,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A Mission's page that waits on green ink shows the request first: the Operation picker, filters and heading of the Green Ink page no longer stand above it, and on a phone the tabs under it are whole while the page scrolls.
 - Code, identifiers and commands are drawn in the bundled Source Code Pro on every platform; in a browser they fell back to the font of the text around them.
 - An open Run that waits for a signature tells a person who may not sign that somebody with the right to decide has to, instead of "Its request could not be read" with a **Try again** that could not help. A read that failed keeps it.
 - In Outer Office a character that renders as nothing, such as a right-to-left override or a zero-width space, is told (`<U+202E>`) wherever an Agent's words of a request or a proposal are drawn: a green ink request's title, target and options, the dialogs that sign, refuse, rework and re-arm it, the Runs rows, Mission proposals and the Timeline. Titles and dialogs drew a target as it was written, so what a person signed could read as another name.
