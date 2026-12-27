@@ -454,6 +454,108 @@ void main() {
     expect(find.text('Recorded'), findsNothing);
   });
 
+  testWidgets('two presses on Review and sign, and two on Approve, before the '
+      'page draws again are one dialog and one decision', (tester) async {
+    final gateway = FakeGreenInk();
+    final board = await _board(gateway, [
+      _run(
+        'provider-id-007',
+        state: 'blocked',
+        reason: 'green-ink',
+        attention: Attention.needsPerson,
+        at: 10,
+      ),
+    ]);
+    addTearDown(board.dispose);
+    await _show(tester, board, 1200);
+    await tester.tap(_row('provider-id-007'));
+    await tester.pumpAndSettle();
+    // Two taps here are a double click on the text of the page as well.
+    final review = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Review and sign…'),
+    );
+    review.onPressed!();
+    review.onPressed!();
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    final approve = tester.getCenter(find.text('Approve'));
+    await tester.tapAt(approve);
+    await tester.tapAt(approve);
+    await tester.pumpAndSettle();
+    expect(
+      gateway.requests.where((sent) => sent.url.path.endsWith('/approve')),
+      hasLength(1),
+    );
+    expect(find.byType(RunDetail), findsOneWidget);
+    expect(find.text('Recorded'), findsOneWidget);
+  });
+
+  for (final width in [420.0, 1200.0]) {
+    testWidgets('presses that go on at the place of Open it decide nothing of '
+        'the Run it opens, $width wide', (tester) async {
+      final gateway = FakeGreenInk();
+      final board = await _board(gateway, [
+        _run(
+          'provider-id-007',
+          state: 'blocked',
+          reason: 'green-ink',
+          attention: Attention.needsPerson,
+          at: 10,
+        ),
+        _run(
+          'nextwait-run-2',
+          state: 'blocked',
+          reason: 'green-ink',
+          attention: Attention.needsPerson,
+          at: 50,
+        ),
+      ]);
+      addTearDown(board.dispose);
+      await _show(tester, board, width);
+      final both = board.runs;
+      await tester.tap(_row('provider-id-007'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Review and sign…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+      board.runs = both;
+      // The next Run asks a question whose answers are all given: one press would send them.
+      gateway
+        ..decided = false
+        ..customRequest = {
+          ...pendingRequest(),
+          'id': 'ask-next',
+          'run_id': 'nextwait-run-2',
+          'question': true,
+          'form': {
+            'type': 'object',
+            'properties': {
+              'sure': {'type': 'boolean', 'default': true},
+            },
+          },
+        };
+      gateway.requests.clear();
+      final place = tester.getCenter(find.text('Open it'));
+      for (var press = 0; press < 6; press++) {
+        await tester.tapAt(place);
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<RunDetail>(find.byType(RunDetail)).run.runId,
+        'nextwait-run-2',
+      );
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(
+        gateway.requests.where(
+          (sent) => sent.method != 'GET' && sent.url.path.contains('green-ink'),
+        ),
+        isEmpty,
+      );
+    });
+  }
+
   for (final (what, filter) in [
     ('shows every Operation', null),
     ('is filtered to the signed Run\'s', 'G'),

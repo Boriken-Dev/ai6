@@ -69,6 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - In Outer Office a character that renders as nothing, such as a right-to-left override or a zero-width space, is told (`<U+202E>`) wherever an Agent's words of a request or a proposal are drawn: a green ink request's title, target and options, the dialogs that sign, refuse, rework and re-arm it, the Runs rows, Mission proposals and the Timeline. Titles and dialogs drew a target as it was written, so what a person signed could read as another name.
+- In Outer Office two quick presses on **Review and sign…** open one dialog, and two on **Approve** or **Reject** send one decision. The second press could come before the button was drawn off and sent the decision again.
 - A Mission's page that waits on green ink scrolls as a whole on a phone or in a short window, with the request drawn in full; it overflowed a phone of 420 by 844.
 - Opening a Run from the bell, Overview, search, a Mission, the Timeline or **Open it** no longer narrows the Runs list to the Run's Operation: the list stays as the person had it, and the Run is shown open even when the list does not hold it. An address that names an Operation and no Run filters as before.
 - A line of names and values in Outer Office, such as "Agent quill · Mission release-2-4", breaks after a dot, never before one.

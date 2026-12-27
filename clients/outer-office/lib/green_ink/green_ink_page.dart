@@ -1013,6 +1013,10 @@ class GreenInkRequestView extends StatefulWidget {
 
 class _GreenInkRequestViewState extends State<GreenInkRequestView> {
   bool _deciding = false;
+
+  /// Whether a dialog of this request is open. A button is off only once it is drawn again, so a
+  /// second press may come before that: what a press starts asks this, or [_deciding], itself.
+  bool _asking = false;
   String? _selectedOption;
   OoFormModel? _formModel;
   Map<String, String> _formProblems = const {};
@@ -1044,6 +1048,20 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
     _formModel = form == null ? null : ooFormModel(schema: form);
   }
 
+  /// Opens one dialog of this request; none while another is open.
+  Future<T?> _dialog<T>({
+    required BuildContext context,
+    required WidgetBuilder builder,
+  }) async {
+    if (_asking || _deciding) return null;
+    _asking = true;
+    try {
+      return await showDialog<T>(context: context, builder: builder);
+    } finally {
+      _asking = false;
+    }
+  }
+
   /// The note of a dialog that was closed to read a newer revision, for the next one.
   static (String, String)? _kept;
 
@@ -1052,9 +1070,10 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
     String? option,
     Map<String, Object?>? answers,
   }) async {
+    if (_asking || _deciding) return;
     final request = _request;
     // The dialog posts the revision it opened with, whatever the page behind it shows by then.
-    final closed = await showDialog<_Closed>(
+    final closed = await _dialog<_Closed>(
       context: context,
       builder: (context) => _DecisionDialog(
         request: request,
@@ -1126,6 +1145,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
     GreenInkDone done,
     String? note,
   ) async {
+    if (_deciding) return;
     setState(() => _deciding = true);
     try {
       await action();
@@ -1141,7 +1161,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
 
   Future<void> _promptRework() async {
     final request = _request;
-    final note = await showDialog<String>(
+    final note = await _dialog<String>(
       context: context,
       builder: (_) => _PromptDialog(
         title: 'Send back to Agent?',
@@ -1169,7 +1189,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
 
   Future<void> _promptSay() async {
     final request = _request;
-    final text = await showDialog<String>(
+    final text = await _dialog<String>(
       context: context,
       builder: (_) => _PromptDialog(
         title: 'Talk over request',
@@ -1944,6 +1964,8 @@ class _DecisionDialogState extends State<_DecisionDialog> {
   }
 
   Future<void> _sign() async {
+    // A second press before the button is drawn off posts nothing.
+    if (_busy) return;
     final reason = noteLimitReason(_note.text, widget.noteBytes);
     if (reason != null) {
       setState(() => _error = reason);
