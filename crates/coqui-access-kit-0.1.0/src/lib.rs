@@ -47,9 +47,10 @@ pub mod record;
 pub mod seal;
 pub mod secret;
 pub mod session;
+mod standing;
 pub mod table;
 pub mod throttle;
-mod ticket;
+pub mod ticket;
 
 #[cfg(feature = "cache")]
 pub use cache::{CacheOptions, CacheSetting, Cached};

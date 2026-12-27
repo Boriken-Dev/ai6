@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | `host_exec` | `start`, `stdin`, `stderr` (apart from standard output), `shell`, `cwd`, `env`, `exit_status` | `signals`, `listed`, `kill_tree`, `x11_forward`: `kill` ends the `adb` client and not what the device started |
 | `host_files` | `read`, `write`, `symlink`, `hard_link`, `set_mode`, `set_readonly`, `posix_paths` | `confined`, `atomic_replace`, `set_times`, `sync`, `statvfs`, `list_stats` (what a files source over a shell lacks) |
-| `host_terminal` | `read`, `write`, `programs`, `exit_status` | `resize` (the size is set once, by `stty`), `signals`, `x11_forward`, `break` |
+| `host_terminal` | `read`, `write`, `programs`, `exit_status` | `resize` (the size is set once, by `stty`), `signals`, `x11_forward`, `break`, `line` |
 
 Standard error apart, exit codes and binary-safe input and output need the shell protocol v2 of adb and of the device
 (Android 7 and later; `adb` 1.0.36 and later).

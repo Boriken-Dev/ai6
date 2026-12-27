@@ -33,7 +33,7 @@ pub const READ_LINK_DOWN: i64 = -2;
 /// programs through it, or never calls it, and destroys it when it is done.
 ///
 /// Every slot takes `&self`, so a provider may call it from several threads at once.
-#[guatiao::kind(object, name = "process_spawner")]
+#[guatiao::kind(object, name = "process_spawner", wrapper)]
 pub trait ProcessSpawner: Send + Sync {
     /// Where its programs run and what it can give them; the same on every call.
     fn describe(&self) -> Result<SpawnerInfo, ProviderError>;
@@ -136,7 +136,7 @@ impl HarnessNotice {
 ///
 /// Every slot takes `&self`, so one thread may write or kill while another waits in `read`.
 /// Destroying it kills the whole tree, as [`kill`](Self::kill) does.
-#[guatiao::kind(object, name = "spawned_process")]
+#[guatiao::kind(object, name = "spawned_process", wrapper)]
 pub trait SpawnedProcess: Send + Sync {
     /// Writes all of `bytes` to its standard input (its terminal's, with a terminal).
     /// `GUATIAO_ERR_GONE` once the input is closed or the process has ended.

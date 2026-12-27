@@ -5,12 +5,12 @@ use alloc::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value as Data;
 
-use super::error::{Class, Error};
 use super::front_matter::split_front_matter;
 use super::kinds::Runtime;
 use super::limits::{Limit, Settings};
 use super::names::{normalize_name, os_matches, valid_relative_path, valid_tool_name};
 use super::read::Document;
+use super::requirements::{carries_hash, requirement_lines};
 use super::source::Source;
 
 /// An overlay's files: every path, and the text of those a consumer has read (env files and
@@ -603,68 +603,13 @@ impl core::fmt::Display for PartialLock {
 impl core::error::Error for PartialLock {}
 
 /// Whether a requirements file is a lock: every requirement in it carries `--hash`.
-pub(crate) fn requirements_locked(text: &str, path: &str) -> Result<bool, PartialLock> {
-    let joined = text.replace("\\\r\n", " ").replace("\\\n", " ");
-    let hashed: Vec<bool> = joined
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
-            line.match_indices("--hash").any(|(at, _)| {
-                let before = at == 0 || line[..at].ends_with(char::is_whitespace);
-                let after = line[at + "--hash".len()..]
-                    .chars()
-                    .next()
-                    .is_some_and(|c| c == '=' || c.is_whitespace());
-                before && after
-            })
-        })
-        .collect();
-    if !hashed.is_empty() && hashed.iter().all(|hashed| *hashed) {
-        return Ok(true);
-    }
-    if hashed.iter().any(|hashed| *hashed) {
+fn requirements_locked(text: &str, path: &str) -> Result<bool, PartialLock> {
+    let lines = requirement_lines(text);
+    let hashed = lines.iter().filter(|(_, line)| carries_hash(line)).count();
+    if hashed > 0 && hashed < lines.len() {
         return Err(PartialLock(path.to_owned()));
     }
-    Ok(false)
-}
-
-/// Why a requirements file is refused before pip reads it: it holds only requirement lines and
-/// comments (`spec/v0/runtime.md#runtime`), since pip would otherwise follow `-r` and `-c`, change
-/// the index or install a direct URL, and in a `locked` file every requirement is pinned with `==`.
-///
-/// # Errors
-///
-/// An [`Error`] of class `invalid-requirements` on the first line that is refused, with the reason
-/// as its subject and the line's number; the line's text, which may hold a credential, is never
-/// quoted.
-pub fn check_requirements(text: &str, locked: bool) -> Result<(), Error> {
-    let joined = text.replace("\\\r\n", " ").replace("\\\n", " ");
-    for (number, line) in joined.lines().enumerate() {
-        let refused = |why: &str| Error::new(Class::InvalidRequirements, why).on_line(number + 1);
-        let line = line.split(" #").next().unwrap_or_default().trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let (requirement, options) = line.split_once(" --").unwrap_or((line, ""));
-        if requirement.starts_with('-') {
-            return Err(refused("an option, and only requirements are read"));
-        }
-        if requirement.contains("://") || requirement.contains(" @ ") {
-            return Err(refused("a direct URL"));
-        }
-        if !options.is_empty()
-            && options
-                .split(" --")
-                .any(|option| !option.trim_start_matches('-').starts_with("hash"))
-        {
-            return Err(refused("an option other than --hash"));
-        }
-        if locked && !requirement.contains("==") {
-            return Err(refused("a requirement not pinned with =="));
-        }
-    }
-    Ok(())
+    Ok(hashed > 0)
 }
 
 /// The dependency files a consumer installs on `os`, one per runtime. A selected variant that

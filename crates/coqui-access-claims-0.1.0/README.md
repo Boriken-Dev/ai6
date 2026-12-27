@@ -13,7 +13,8 @@ forwards the certificate (`coqui-access-proxy`) both build them here, so a match
 same names whichever way the certificate arrived.
 
 `forwarded` reads the other half of a proxied request: which peers' headers are believed, the
-client's address (the first hop from the right that is no trusted proxy), and the certificate chain
+client's address (the first hop from the right that is no trusted proxy, from `x-forwarded-for` or
+the RFC 7239 `forwarded` header), the scheme and host the client asked with, and the certificate chain
 a proxy forwards, in the encodings nginx, AWS ALB, Traefik, HAProxy and Envoy write it.
 
 **The front proxy must verify the client certificate and must strip these headers from what a client
@@ -62,7 +63,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 | `public_key_hash(der)` | `sha256:<hex>` of the SubjectPublicKeyInfo. |
 | `public_key_info_hash(info)` | The same for a DER `SubjectPublicKeyInfo`. |
 | `forwarded::ProxyTrust`, `Proxies`, `TrustError` | Which proxies are believed (`new` checks and says why not, `read` reads a request's headers, `forwards_certificates` says whether a certificate can arrive). |
-| `forwarded::Caller`, `Forwarded`, `Presented`, `PeerTrust` | The answer: address, certificate chain (`Absent`, `Unreadable` or a certificate), subject, `believed`. |
+| `forwarded::Caller`, `Scheme`, `Forwarded`, `Presented`, `PeerTrust` | The answer: address, scheme, host, certificate chain (`Absent`, `Unreadable` or a certificate), subject, `believed`. |
 | `forwarded::CertificateEncoding` | `auto` (default), `pem-url`, `der-base64`, `xfcc`. |
 
 ## Development

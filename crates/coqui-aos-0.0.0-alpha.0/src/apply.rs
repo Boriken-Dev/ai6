@@ -12,6 +12,7 @@ use crate::defaults::{
     dependencies_of, entry_on, env_files_of, first_variant, named,
 };
 use crate::error::{Class, Error};
+use crate::hook_env::own_variables;
 use crate::hooks::{Decision, HookEvent, HookReport, HookRun, fire_event, same_digest};
 use crate::kinds::{FailStep, NonDefaultId, Runtime, Step};
 use crate::limits::Settings;
@@ -376,16 +377,21 @@ fn is_reference(entry: &Data) -> bool {
     entry.get("provider").is_some() || entry.get("secret").is_some()
 }
 
+/// Applies an `env` mapping and gives the names it set.
 fn apply_mapping(
     env: &mut Environment,
     mapping: &Document,
     facts: &Facts,
     root: &str,
     non_defaults: &mut Vec<NonDefaultSetting>,
-) -> Result<(), Error> {
+) -> Result<Vec<String>, Error> {
     let windows = env.windows;
     let before = env.clone();
+    let mut done = Vec::new();
     for (name, entry) in mapping {
+        if !is_variable_name(name) {
+            return Err(Error::new(Class::InvalidReference, name.as_str()));
+        }
         if is_reserved_variable(name) {
             return Err(Error::new(Class::ReservedVariable, name));
         }
@@ -406,6 +412,9 @@ fn apply_mapping(
             // Mapping order carries no meaning, so no entry sees another of the same mapping.
             before.substitute(text, name)?
         } else if let Some(path) = entry.get("path").and_then(Data::as_str) {
+            if !valid_relative_path(path) {
+                return Err(Error::new(Class::InvalidReference, path));
+            }
             resolve_path(root, path, windows)
         } else {
             let Some(value) = facts.secret(&entry)? else {
@@ -430,8 +439,9 @@ fn apply_mapping(
             non_defaults.push(NonDefaultSetting::new(NonDefaultId::EnvSensitive, name));
         }
         env.set(name, value, secret);
+        done.push(name.clone());
     }
-    Ok(())
+    Ok(done)
 }
 
 fn apply_paths(
@@ -1575,4 +1585,94 @@ fn compose(
     }
     composed.env = Ok(env);
     composed
+}
+
+/// The environment one stdio MCP server starts with. Its `Debug` shows names, never a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ServerEnvironment {
+    /// All of it.
+    pub env: Environment,
+    /// The variables the server's own `env_passthrough` and `env` set in `env`: what a consumer
+    /// hands on when an agent starts the server.
+    pub names: Vec<String>,
+    /// The references not granted, sorted: `secret:<name>` or `<provider>:<key>`.
+    pub ungranted: Vec<String>,
+    /// What is reported, sorted, each once.
+    pub non_defaults: Vec<NonDefaultSetting>,
+}
+
+/// The environment the stdio MCP server named `server` of one overlay starts with.
+///
+/// `session` is the session's environment once every overlay applied, as [`composed_environment`]
+/// builds it; `manifest` and `facts` are the server's overlay's. Over the session's come the
+/// overlay's `AOS_OVERLAY_*` variables, the granted variables of `env_passthrough` that
+/// [`Facts::host_env`] holds, which no placeholder may read, then `env`, whose text is substituted
+/// against all of those and never against another entry. The process's own environment is not
+/// read.
+///
+/// # Errors
+///
+/// `unresolved-reference` naming the server when the overlay declares no stdio server of that
+/// name, and otherwise what an entry of `env` raises, naming its variable: that server does not
+/// start.
+pub fn server_environment(
+    session: &Environment,
+    manifest: &Document,
+    facts: &Facts,
+    server: &str,
+) -> Result<ServerEnvironment, Error> {
+    let entry = manifest
+        .get("mcp")
+        .and_then(|mcp| mcp.get("servers"))
+        .and_then(Data::as_array)
+        .into_iter()
+        .flatten()
+        .find(|entry| {
+            entry.get("name").and_then(Data::as_str) == Some(server)
+                && entry.get("transport").and_then(Data::as_str) == Some("stdio")
+        })
+        .ok_or_else(|| Error::new(Class::UnresolvedReference, server))?;
+    let mut env = session.clone();
+    own_variables(&mut env, facts);
+    let host = Environment::new(facts.host_env.clone(), env.windows);
+    let mut names = Vec::new();
+    let mut ungranted = BTreeSet::new();
+    let mut non_defaults = Vec::new();
+    for name in strings_of(entry, "env_passthrough") {
+        if !facts
+            .grants
+            .get("env")
+            .is_some_and(|granted| granted.contains(&name))
+        {
+            ungranted.insert(format!("env:{name}"));
+        } else if let Some(value) = host.get(&name) {
+            env.set(&name, value.to_owned(), true);
+            non_defaults.push(NonDefaultSetting::new(NonDefaultId::EnvPassthrough, &name));
+            names.push(name);
+        }
+    }
+    if let Some(mapping) = entry.get("env").and_then(Data::as_object) {
+        for value in mapping.values() {
+            if let Some(reference) = value.as_object().filter(|_| is_reference(value))
+                && !facts.granted(reference)
+            {
+                ungranted.insert(reference_name(reference));
+            }
+        }
+        let set = apply_mapping(&mut env, mapping, facts, &facts.root, &mut non_defaults)?;
+        let mut passed: BTreeSet<String> = names.iter().cloned().collect();
+        for name in set {
+            if passed.insert(name.clone()) {
+                names.push(name);
+            }
+        }
+    }
+    let non_defaults: BTreeSet<NonDefaultSetting> = non_defaults.into_iter().collect();
+    Ok(ServerEnvironment {
+        env,
+        names,
+        ungranted: ungranted.into_iter().collect(),
+        non_defaults: non_defaults.into_iter().collect(),
+    })
 }

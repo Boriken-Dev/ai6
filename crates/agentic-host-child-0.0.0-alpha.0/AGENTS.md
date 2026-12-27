@@ -36,7 +36,8 @@ impl Pump { pub fn from_settings(queue_chunks: u64, chunk: u64, kill_wait: Durat
   `Process::pid` answer the id and `Process::signal` (Unix, to the process group) reach it; otherwise `signal` is
   `UNSUPPORTED` and `pid` is `None`.
 - `ChildTerminal` (from `into_terminal`) reads both streams as the terminal's output, writes to standard input; `resize`
-  and `signal` are `UNSUPPORTED`.
+  and `signal` are `UNSUPPORTED`. `ending` is `closed` once `kill` ended a running program, else nothing: a client's end
+  does not say why the far side is over.
 - A process's exit is `code`, or `signal` on Unix when a signal ended it.
 
 ## Client sources (`agentic_host_child::{Client, CliExec, CliTerminal}`, `forward_kinds!`)
@@ -60,7 +61,8 @@ pub fn start_failure(program: &str, error: &io::Error) -> ProviderError;  // a c
   the last description (younger than `probe_ttl`) found the machine down, which is what the contract requires of an unavailable source.
 - A request's `on_host_death` (`kill`, `term`, `leave`) overrides `Pump::on_host_death`; another word is `BAD_VALUE`.
 - `forward_kinds!(Provider)` and `forward_kinds!(Provider, terminal)` implement `ExecSource` and `FilesSource` (and
-  `TerminalSource`) on a struct whose fields `exec`, `files` (and `terminal`) are `Arc`s of the sources.
+  `TerminalSource`, its `open_asking` too) on a struct whose fields `exec`, `files` (and `terminal`) are `Arc`s of the
+  sources.
 
 ## POSIX requests (`agentic_host_child::posix`)
 
@@ -103,7 +105,11 @@ Ending a client never ends what it started on its machine (`docker exec`, `adb s
 command on the machine gives a guard, and `CliExec::guarded` starts every program behind it: the keeper
 (`inside_command`, input open), then the program (`exec_command_behind` with the wrapper's words). The wrapper is an `sh`
 script that writes its id to `DIR/ah-TOKEN` and `exec`s the program, so the program keeps the id and nothing of the
-guard stays in front of it: streams, signal dispositions and the way it ends are its own. The id is its group's where
+guard stays in front of it: streams, signal dispositions and the way it ends are its own. On a machine with no `sh`
+nothing starts, and the end of standard error adds one line that names the setting `guard` (after a client that ends
+126 or 127, one more command, `sh -c :`, says whether that is why). A guarded program's standard error
+therefore ends once the client has, or `kill_wait` after the stream closed for a program that closes it and runs on; a
+read waits no longer than it was asked to, but for that one command. The id is its group's where
 the machine starts a command as a group's leader (container engines do); elsewhere `setsid` makes it one. The process the
 caller holds answers `pid` (the id on the machine, by a command that reads the file), `signal` and `kill` (a command that
 runs `kill -SIGNAL -ID`) and ends the group before the client when it is killed or dropped. The keeper reads one line

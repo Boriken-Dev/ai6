@@ -1,5 +1,6 @@
 //! Sessions a sign-in leaves behind: issued once as `<id>.<secret>`, checked by reading
-//! one record without writing, and ended by timeout, sign-out or cause.
+//! one record without writing, and ended by timeout, sign-out or cause. A token made
+//! elsewhere is carried over by its SHA-256 ([`Sessions::import`]).
 //!
 //! **A session that stands is not yet a sign-in that stands.** [`Sessions::check`] answers
 //! only that the token was issued, has not ended and has not run out. A consumer still looks
@@ -14,13 +15,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use coqui_access::guatiao::{FromValue, Schema, ToValue};
 use coqui_access::{Factor, Person, SignInContext, methods, purposes};
 use coqui_builder::Describe;
+use data_encoding::HEXLOWER;
 
 use crate::secret;
-use crate::table::{Keyed, SourceError, Table, unix_now};
-use crate::ticket::{
+use crate::standing::{
     CLOCK_SKEW_S, Clock, SWEEP_INTERVAL_S, add_secs, check_nonzero_limits, order_stamp,
     table_error_message, turn,
 };
+use crate::table::{Keyed, SourceError, Table, unix_now};
 
 /// How long a session lasts from sign-in by default, in seconds: 12 hours.
 pub const DEFAULT_LASTS_S: u64 = 43_200;
@@ -30,6 +32,13 @@ pub const DEFAULT_PER_PERSON: u32 = 20;
 
 /// Domain separation for session secret digests.
 const SECRET_DOMAIN: &str = "session";
+
+/// Domain separation for the id of an imported session, derived from its token's digest.
+const IMPORTED_ID_DOMAIN: &str = "session-imported-id";
+
+/// Domain separation for what an imported session keeps of its token's digest. It is not
+/// [`SECRET_DOMAIN`], so neither kind of record opens the way the other does.
+const IMPORTED_SECRET_DOMAIN: &str = "session-imported";
 
 /// Minimum seconds between touch retries after a failed or dropped touch, and minimum
 /// interval when `idle_s` is set.
@@ -230,7 +239,8 @@ impl SignedIn {
     }
 }
 
-/// A standing session as returned by [`Sessions::issue`] and [`Sessions::list`].
+/// A standing session as returned by [`Sessions::issue`], [`Sessions::import`] and
+/// [`Sessions::list`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     /// Random identifier, safe in a log or a list, opening nothing on its own.
@@ -571,11 +581,7 @@ impl Sessions {
     /// [`SessionError::Refused`] when [`SignedIn::person`] holds a NUL, and
     /// [`SessionError::Unavailable`] if the random source fails or the session cannot be stored.
     pub fn issue(&self, who: SignedIn) -> Result<(String, Session), SessionError> {
-        if who.person.contains('\0') {
-            return Err(SessionError::Refused(
-                "a person holds no NUL character".to_owned(),
-            ));
-        }
+        check_person(&who.person)?;
         let _guard = self
             .issue_lock
             .lock()
@@ -621,6 +627,78 @@ impl Sessions {
         Ok((token, record.into_session(now)))
     }
 
+    /// Carries over a session whose token was made elsewhere and of which `token_sha256`, the
+    /// SHA-256 of the whole token, is what is held. [`Sessions::check`] and [`Sessions::end`]
+    /// then take that token.
+    ///
+    /// **Only for tokens of at least 128 random bits.** The digest is neither salted nor slow,
+    /// and the session's id, which is written in logs and lists, is derived from it: a token
+    /// that can be guessed can be found from the id.
+    ///
+    /// The session ends at the earlier of `until` and `issued + lasts_s`. `seen` is when the
+    /// token was last used, held between `issued` and now: the idle timeout runs from it, and
+    /// `per_person` orders by it. No session of the person is evicted; the next
+    /// [`Sessions::issue`] counts this one towards `per_person`.
+    ///
+    /// A digest whose session is held is answered with that session unchanged, whatever the
+    /// other arguments say of it, so a carry-over that stopped half way can be run again. A
+    /// session signed out or swept is not remembered: importing its digest again brings it
+    /// back, so import once and then drop the old store.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Refused`] when [`SignedIn::person`] holds a NUL, `issued` is more than
+    /// 60 s ahead of the clock, or no session is held and this one has already run out, by its
+    /// end or by `idle_s` since `seen`; [`SessionError::Unavailable`] when the table cannot be
+    /// read or written.
+    pub fn import(
+        &self,
+        token_sha256: [u8; 32],
+        who: SignedIn,
+        issued: i64,
+        seen: i64,
+        until: Option<i64>,
+    ) -> Result<Session, SessionError> {
+        check_person(&who.person)?;
+        let now = (self.clock)();
+        if issued > now.saturating_add(CLOCK_SKEW_S) {
+            return Err(SessionError::Refused(
+                "a session is not issued in the future".to_owned(),
+            ));
+        }
+        let longest = self.limits.lasts_s.map(|lasts| add_secs(issued, lasts));
+        let until = [until, longest].into_iter().flatten().min();
+        // A use is neither before the issue nor after now.
+        let seen = seen.max(issued).min(now);
+        let (id, secret_hash) = imported_keys(&HEXLOWER.encode(&token_sha256));
+        let record = SessionRecord {
+            id: id.clone(),
+            secret_hash,
+            signed_in: who,
+            issued,
+            seen,
+            until,
+            order: Some(order_stamp()),
+        };
+        let run_out = !record_alive_with(&record, now, None, self.limits.idle_s);
+        let mut held = None;
+        self.table
+            .update_one(&id, &mut |current| {
+                held = current.cloned();
+                Ok((current.is_none() && !run_out).then(|| record.clone()))
+            })
+            .map_err(table_error)?;
+        // A held session is answered whatever this call says of its age.
+        if held.is_none() && run_out {
+            return Err(SessionError::Refused(
+                "the session has already run out".to_owned(),
+            ));
+        }
+        let record = held.unwrap_or(record);
+        let seen = record.seen;
+        Ok(record.into_session(seen))
+    }
+
     /// Removes what has run out of the person `new` belongs to, and their sessions of its kind past
     /// `per_person`, the one unused longest first and, of those last used in one second, the
     /// first issued.
@@ -657,23 +735,34 @@ impl Sessions {
         Ok(())
     }
 
-    /// Checks `token` (`<id>.<secret>`), reading one record and never writing.
+    /// Checks `token`, an issued `<id>.<secret>` or an imported one, reading at most two
+    /// records and never writing.
     ///
     /// # Errors
     ///
     /// [`SessionError::Unavailable`] when the table or the session record cannot be read.
     pub fn check(&self, token: &str) -> Result<Checked, SessionError> {
-        let Some((id, presented)) = parse_token(token) else {
-            return Ok(Checked::Gone);
-        };
-        let Some(record) = self.table.get(id).map_err(table_error)? else {
-            return Ok(Checked::Gone);
-        };
-        let presented_hash = secret::hash(presented, Some(SECRET_DOMAIN));
-        if !secret::same(&record.secret_hash, &presented_hash) {
-            return Ok(Checked::Gone);
+        Ok(match self.opened_by(token)? {
+            Some(record) => self.evaluate(record),
+            None => Checked::Gone,
+        })
+    }
+
+    /// The record `token` opens: the one its `<id>.<secret>` form names or, when it has not
+    /// that form or no record has that id, the one imported under its digest.
+    fn opened_by(&self, token: &str) -> Result<Option<SessionRecord>, SessionError> {
+        if let Some((id, presented)) = parse_token(token)
+            && let Some(record) = self.table.get(id).map_err(table_error)?
+        {
+            let presented = secret::hash(presented, Some(SECRET_DOMAIN));
+            return Ok(secret::same(&record.secret_hash, &presented).then_some(record));
         }
-        Ok(self.evaluate(record))
+        if token.is_empty() {
+            return Ok(None);
+        }
+        let (id, expected) = imported_keys(&secret::hash_bytes(token.as_bytes()));
+        let record = self.table.get(&id).map_err(table_error)?;
+        Ok(record.filter(|record| secret::same(&record.secret_hash, &expected)))
     }
 
     /// Checks session `id` without a secret, for a host that already verified who asks.
@@ -881,29 +970,22 @@ impl Sessions {
         Ok(standing)
     }
 
-    /// Signs out the session identified by `token`, returning `true` when it existed and the
-    /// secret matched.
+    /// Signs out the session identified by `token`, issued or imported, returning `true` when
+    /// it existed and the secret matched.
     ///
     /// # Errors
     ///
     /// [`SessionError::Unavailable`] when the table cannot be read or written.
     pub fn end(&self, token: &str) -> Result<bool, SessionError> {
-        let Some((id, presented)) = parse_token(token) else {
+        let Some(record) = self.opened_by(token)? else {
             return Ok(false);
         };
-        let Some(record) = self.table.get(id).map_err(table_error)? else {
-            return Ok(false);
-        };
-        let presented_hash = secret::hash(presented, Some(SECRET_DOMAIN));
-        if !secret::same(&record.secret_hash, &presented_hash) {
-            return Ok(false);
-        }
-        let removed = self.table.remove(id).map_err(table_error)?;
+        let removed = self.table.remove(&record.id).map_err(table_error)?;
         if removed {
             self.state
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .remove(id);
+                .remove(&record.id);
         }
         Ok(removed)
     }
@@ -992,6 +1074,24 @@ fn record_alive_with(
     true
 }
 
+fn check_person(person: &str) -> Result<(), SessionError> {
+    if person.contains('\0') {
+        return Err(SessionError::Refused(
+            "a person holds no NUL character".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// The id of the session imported under a token's digest (written as lowercase hex), and what
+/// its record keeps in place of a secret's hash.
+fn imported_keys(digest: &str) -> (String, String) {
+    (
+        secret::hash(digest, Some(IMPORTED_ID_DOMAIN)),
+        secret::hash(digest, Some(IMPORTED_SECRET_DOMAIN)),
+    )
+}
+
 fn parse_token(token: &str) -> Option<(&str, &str)> {
     if token.len() > 1024 {
         return None;
@@ -1008,6 +1108,35 @@ mod tests {
     use coqui_builder::Partial;
 
     use super::*;
+    use crate::table::MemoryTable;
+
+    #[test]
+    fn an_issued_record_is_not_opened_the_way_an_imported_one_is() {
+        // An issued record sitting under the very id a token imports to, holding the hash of
+        // that token or of its digest as issued ones do.
+        let token = "0123456789abcdef0123456789abcdef";
+        let digest = secret::hash_bytes(token.as_bytes());
+        let (id, _) = imported_keys(&digest);
+        for held in [token, digest.as_str()] {
+            let table = Arc::new(MemoryTable::<SessionRecord>::new());
+            table
+                .put(SessionRecord {
+                    id: id.clone(),
+                    secret_hash: secret::hash(held, Some(SECRET_DOMAIN)),
+                    signed_in: SignedIn::new("ana", Vec::new()),
+                    issued: 100,
+                    seen: 100,
+                    until: Some(200),
+                    order: None,
+                })
+                .unwrap();
+            let sessions = Sessions::new(table, SessionLimits::DEFAULT)
+                .unwrap()
+                .clock(|| 150);
+            assert!(matches!(sessions.check(token).unwrap(), Checked::Gone));
+            assert!(!sessions.end(token).unwrap());
+        }
+    }
 
     #[test]
     fn session_limits_describe_defaults_and_none() {

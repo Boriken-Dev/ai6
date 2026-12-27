@@ -3,6 +3,9 @@
     {
       "name": "bohio_terminal",
       "floor_hash": 4168119332,
+      "generations": [
+        3574867261
+      ],
       "object": false,
       "doc": "A source of terminals.",
       "slots": [
@@ -32,12 +35,40 @@
             "kind": "bohio_terminal_session"
           },
           "doc": "Opens a terminal. The host has already decided the grant: the request holds what the source needs and nothing\na peer may not ask.\n\n# Errors\n\n`NOT_FOUND` (the program), `BAD_VALUE` (a request the source cannot serve, as a program for a console),\n`GONE` (the source is unavailable), `BUSY`."
+        },
+        {
+          "name": "open_asking",
+          "required": false,
+          "fallible": true,
+          "since": 1,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "asker",
+              "type": "object",
+              "kind": "bohio_asker",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "bohio_terminal_session"
+          },
+          "doc": "Opens a terminal as [`TerminalSource::open`] does, asking `asker` what the source needs to know for it. What an\nanswer gave (a connection logged in, a key trusted) serves only those of the same [`Asker::who`]. A source that asks\noffers `asks`; one that does not opens without a question.\n\n# Errors\n\nAs `open`, and `REFUSED` when an answer was needed and not given, or when none that was given was right."
         }
       ]
     },
     {
       "name": "bohio_terminal_session",
       "floor_hash": 1879845119,
+      "generations": [
+        2655871301,
+        577826622
+      ],
       "object": true,
       "doc": "One open terminal. Every method takes `&self`: the host reads on one thread and writes on another.",
       "slots": [
@@ -135,12 +166,78 @@
             "type": "value"
           },
           "doc": "Delivers a signal by name (`interrupt`, `terminate`, `kill`, `hangup`, `quit`, `user1`, `user2`).\n\n# Errors\n\n`UNSUPPORTED` when the source has no program to signal (it lacks `signals`)."
+        },
+        {
+          "name": "notices",
+          "required": false,
+          "fallible": true,
+          "since": 1,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What a person should be told since this was last asked. It is asked after a read, whatever the read answered. A\nnode passes it to whoever is attached, and to who attaches later.\n\n# Errors\n\nNever, by default."
+        },
+        {
+          "name": "send_break",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [
+            {
+              "name": "millis",
+              "type": "u64"
+            }
+          ],
+          "doc": "Holds the line in the Break condition for `millis` milliseconds, and returns when it is over.\n\n# Errors\n\n`UNSUPPORTED` when it has none (the source does not offer `break`), `GONE` when the device went away."
+        },
+        {
+          "name": "line",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The settings of the serial line, those that are known.\n\n# Errors\n\n`UNSUPPORTED` when it is no line (the source does not offer `line`), `GONE` when the device went away."
+        },
+        {
+          "name": "set_line",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [
+            {
+              "name": "line",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Changes what `line` names of the serial line's settings, for everybody who uses it, and answers them all as they are\nthen. They hold until they are changed again or the source is built anew.\n\n# Errors\n\nAs `line`, and `BAD_VALUE` for a setting no line has. The line is then as it was."
+        },
+        {
+          "name": "ending",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Why the terminal is over, when the source knows more than that its program ended: the link to the machine was lost, the\ndevice is gone. `None` while it goes on, and for a program that came to its own end. It is asked after `read` answered\n`-1` and after `exit` answered; a console whose `read` answers `-1` ends with it.\n\n# Errors\n\nNever, by default."
         }
       ]
     },
     {
       "name": "bohio_desktop",
       "floor_hash": 1612473616,
+      "generations": [
+        1641418670
+      ],
       "object": false,
       "doc": "A source of desktop sessions.",
       "slots": [
@@ -164,14 +261,43 @@
             "kind": "bohio_desktop_session"
           },
           "doc": "Opens a session on the desktop.\n\n# Errors\n\n`GONE` when there is no desktop to reach (the reason is the message)."
+        },
+        {
+          "name": "open_with",
+          "required": false,
+          "fallible": true,
+          "since": 1,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "asker",
+              "type": "object",
+              "kind": "bohio_asker",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "bohio_desktop_session"
+          },
+          "doc": "Opens a session as [`DesktopSource::open`] does, the way `request` says, asking `asker` what the source needs to\nknow for it. What an answer gave serves only those of the same [`Asker::who`]. A source that asks offers `asks`.\n\n# Errors\n\nAs `open`, and `REFUSED` when an answer was needed and not given, or when none that was given was right."
         }
       ]
     },
     {
       "name": "bohio_desktop_session",
       "floor_hash": 27463504,
+      "generations": [
+        2976534216,
+        3343863912,
+        951757933
+      ],
       "object": true,
-      "doc": "One session on a desktop. The host calls it one call at a time, after its own checks of the grant, the display,\nthe region and the rates.",
+      "doc": "One session on a desktop. The host calls it one call at a time, after its own checks of the grant, the display,\nthe region and the rates. [`DesktopSession::news`] alone may wait on a thread of its own while other calls go on.",
       "slots": [
         {
           "name": "state",
@@ -274,6 +400,188 @@
             }
           ],
           "doc": "Replaces the clipboard's text.\n\n# Errors\n\nAs `clipboard_text`."
+        },
+        {
+          "name": "news",
+          "required": false,
+          "fallible": true,
+          "since": 1,
+          "args": [
+            {
+              "name": "wait_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What happened since the last call, waiting up to `wait_ms` for something; empty when nothing did.\n\nThe first call names every display whole. What was told is not told again: a host that wants it anew asks for a\n[`DesktopSession::refresh`]. Whatever happens between two calls is joined, so that a host that is slow to ask makes\nnothing grow. When an area is told its pixels are there: a picture taken afterwards has them as they were then, or\nnewer. Once the session is over every call says so at once.\n\nA source that tells offers `news`. The pictures of one that does not are taken whole and compared.\n\n# Errors\n\n`UNSUPPORTED` when the source does not tell."
+        },
+        {
+          "name": "read_pixels",
+          "required": false,
+          "fallible": true,
+          "since": 1,
+          "args": [
+            {
+              "name": "display",
+              "type": "str"
+            },
+            {
+              "name": "region",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "format",
+              "type": "str"
+            },
+            {
+              "name": "stride",
+              "type": "u64"
+            },
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Writes a picture of `region` of `display` (all of it when absent) into `dst` in the pixel format `format`\n([`crate::vocab::pixels`]), each row `stride` bytes after the one before, and answers its size. What lies between the\nrows is left as it is.\n\n# Errors\n\nAs `capture`, and `BAD_VALUE` for a format the source does not write, rows that overlap or a `dst` too small."
+        },
+        {
+          "name": "pointer_picture",
+          "required": false,
+          "fallible": true,
+          "since": 1,
+          "args": [
+            {
+              "name": "dst",
+              "type": "bytes_mut"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The pointer's picture, written into `dst` when it has room for it; the size is answered either way, so a host with\ntoo little room asks again. `None` when the source does not know it: the pointer is then in the display's picture, or\nnowhere.\n\n# Errors\n\n`GONE`."
+        },
+        {
+          "name": "resize",
+          "required": false,
+          "fallible": true,
+          "since": 1,
+          "args": [
+            {
+              "name": "display",
+              "type": "str"
+            },
+            {
+              "name": "width",
+              "type": "u64"
+            },
+            {
+              "name": "height",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "text"
+          },
+          "doc": "Asks for `display` to be `width` by `height` pixels. Answers `done`, or `later` when the answer of the far side is\nstill to come: `news` tells then that the state changed ([`crate::vocab::desktop`]).\n\n# Errors\n\n`REFUSED` when the far side does not allow it, `UNSUPPORTED` when it cannot be asked."
+        },
+        {
+          "name": "refresh",
+          "required": false,
+          "fallible": true,
+          "since": 1,
+          "args": [],
+          "doc": "Fetches everything again: `news` then names every display whole, once its picture came anew.\n\n# Errors\n\n`UNSUPPORTED` when the source always shows what is there now."
+        },
+        {
+          "name": "clipboard_formats",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Which formats the clipboard holds. `news` tells when it holds something else.\n\n# Errors\n\n`UNSUPPORTED` when the source has only the clipboard's text, or no clipboard."
+        },
+        {
+          "name": "clipboard",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [
+            {
+              "name": "formats",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "limit",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What the clipboard holds in `formats`, no more than `limit` bytes together: a format that does not fit is named with\nits size and left out, and the others are given. One it does not hold is not mentioned.\n\n# Errors\n\nAs `clipboard_formats`."
+        },
+        {
+          "name": "set_clipboard",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [
+            {
+              "name": "items",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Replaces everything the clipboard holds by `items`, the same content in several formats. Answers the formats that\nwere taken.\n\n# Errors\n\nAs `clipboard_formats`, and `UNSUPPORTED` when none of the formats can be taken: the clipboard is then as it was."
+        },
+        {
+          "name": "sound",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [
+            {
+              "name": "wanted",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "bohio_sound_session"
+          },
+          "doc": "Listens to what the desktop plays. Where the source can, the person at the desktop sees that somebody does.\n\n# Errors\n\n`UNSUPPORTED` when the source has no sound, `REFUSED` when it does not allow it, `GONE` when there is no output\ndevice to listen to."
+        },
+        {
+          "name": "video",
+          "required": false,
+          "fallible": true,
+          "since": 3,
+          "args": [
+            {
+              "name": "wanted",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "bohio_video_session"
+          },
+          "doc": "Watches a display as the video the source already has of it.\n\n# Errors\n\n`UNSUPPORTED` when the source has no video, or none in a codec that is wanted, `NOT_FOUND` for a display it does not\nhave, `REFUSED` when it does not allow it."
         }
       ]
     },
@@ -1043,6 +1351,222 @@
           "doc": "Sets the file's permission bits.\n\n# Errors\n\nA [`failure`] (`unsupported` where the system has no modes)."
         }
       ]
+    },
+    {
+      "name": "bohio_asker",
+      "floor_hash": 1507931759,
+      "object": true,
+      "doc": "Whoever opened a session, as a provider sees them.",
+      "slots": [
+        {
+          "name": "who",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "text"
+          },
+          "doc": "Whose answers these are, in the host's own naming: the person or the task, not the machine or the link that carries\nthem. A host that cannot tell those apart gives each opening a name of its own. A provider keeps what it got with\none's answers (a connection, a key it was told to trust) from every other name; an empty name is nobody's, and\nequal to no other, not even to an empty one.\n\n# Errors\n\nNever, by contract."
+        },
+        {
+          "name": "answered_by",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "text"
+          },
+          "doc": "Who would answer: `person`, `program` or `nobody` ([`crate::vocab::ask`]).\n\n# Errors\n\nNever, by contract."
+        },
+        {
+          "name": "ask",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "question",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "bohio_asked"
+          },
+          "doc": "Puts a question and answers at once, before anybody has. The question stands until its [`Asked`] is let go.\n\n# Errors\n\n`BAD_VALUE` for a question the host cannot put. That nobody is there is an outcome, not an error."
+        }
+      ]
+    },
+    {
+      "name": "bohio_asked",
+      "floor_hash": 3331450061,
+      "object": true,
+      "doc": "One question that was put. Letting go of it withdraws the question.",
+      "slots": [
+        {
+          "name": "outcome",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "wait_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "How it ended, waiting up to `wait_ms` for that; `None` while it stands. An outcome is one of\n[`crate::vocab::ask`]: `answered`, `declined`, `cancelled`, `timed_out`, `nobody`. It stays the same once given. A\nprovider takes a word it does not know as `declined`. A question whose time is over has `timed_out`, whether or not\nanybody saw it.\n\n# Errors\n\nAnything that keeps the host from telling."
+        },
+        {
+          "name": "values",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "map"
+          },
+          "sensitive": true,
+          "doc": "What was filled in, by the names the question's schema gives its fields; empty unless the outcome is `answered`.\nA provider takes it once: a host may forget the answer then.\n\n# Errors\n\nAnything that keeps the host from telling."
+        }
+      ]
+    },
+    {
+      "name": "bohio_sound_session",
+      "floor_hash": 3619929097,
+      "object": true,
+      "doc": "Somebody listening to a desktop. It is apart from the desktop's session, so that waiting for sound holds up no picture;\nit is over when that session is.",
+      "slots": [
+        {
+          "name": "format",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "How the first packets are to be read.\n\n# Errors\n\n`GONE` when it is over."
+        },
+        {
+          "name": "read",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "wait_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What was heard since the last call, waiting up to `wait_ms` for something. A source keeps no more than a second for\none that is slow to ask, and says how much it dropped. Once it is over every call says so at once.\n\n# Errors\n\n`INTERNAL`."
+        }
+      ]
+    },
+    {
+      "name": "bohio_video_session",
+      "floor_hash": 850842038,
+      "object": true,
+      "doc": "Somebody watching a desktop's video. It is apart from the desktop's session, so that waiting for a picture holds up\nnothing else; it is over when that session is.",
+      "slots": [
+        {
+          "name": "format",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "How the first packets are to be decoded. The first of them is a `key`.\n\n# Errors\n\n`GONE` when it is over."
+        },
+        {
+          "name": "read",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "wait_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What came since the last call, waiting up to `wait_ms` for something. A source keeps a bounded number of packets for\none that is slow to ask; past it, everything up to the next `key` is left out. Once it is over every call says so at\nonce.\n\n# Errors\n\n`INTERNAL`."
+        },
+        {
+          "name": "want_key",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "doc": "Asks for a `key` soon: whoever decodes lost its place. A source that cannot ask its encoder does nothing.\n\n# Errors\n\n`GONE` when it is over."
+        }
+      ]
+    },
+    {
+      "name": "bohio_discovery",
+      "floor_hash": 2414761341,
+      "object": false,
+      "doc": "A source that finds what can be reached.",
+      "slots": [
+        {
+          "name": "describe",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What this source is and can do now.\n\n# Errors\n\nOnly a source that cannot even describe itself."
+        },
+        {
+          "name": "search",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "wanted",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "asker",
+              "type": "object",
+              "kind": "bohio_asker",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "bohio_search"
+          },
+          "doc": "Begins to look, and answers before anything is found. `asker` is asked what the source needs to know, such as a\npassword it was not configured with; a source that asks offers [`crate::vocab::discovery::ASKS`].\n\n# Errors\n\n`GONE` when it cannot look at all (the reason is the message): that is no empty search."
+        }
+      ]
+    },
+    {
+      "name": "bohio_search",
+      "floor_hash": 357593116,
+      "object": true,
+      "doc": "One search. Letting go of it ends it.",
+      "slots": [
+        {
+          "name": "next",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "wait_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What it came to since the last call, waiting up to `wait_ms` for something. Once it is over every call says so at\nonce.\n\n# Errors\n\n`INTERNAL`."
+        }
+      ]
     }
   ],
   "models": {
@@ -1430,6 +1954,46 @@
           },
           "description": "The displays and their layout.",
           "default": []
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the desktop is called, when it has a name."
+        },
+        "locks": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "caps": {
+              "type": "boolean",
+              "description": "Caps Lock.",
+              "default": false
+            },
+            "num": {
+              "type": "boolean",
+              "description": "Num Lock.",
+              "default": false
+            },
+            "scroll": {
+              "type": "boolean",
+              "description": "Scroll Lock.",
+              "default": false
+            }
+          },
+          "additionalProperties": false,
+          "description": "Which locks of the keyboard are on; absent when the source cannot tell."
+        },
+        "lacks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What this one session cannot do although its source offers it, in the source's vocabulary: `input` where the far side lets it only watch.",
+          "default": []
         }
       },
       "additionalProperties": false
@@ -1570,6 +2134,24 @@
             "null"
           ],
           "description": "A key name or one character."
+        },
+        "keysym": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "The same key as an X11 keysym, when whoever sends it knows it."
+        },
+        "scan_code": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Where the key is on the keyboard, as a PC scan code (set 1; an extended key has `0xE000` added), when whoever sends it knows it."
         },
         "text": {
           "type": [
@@ -2212,6 +2794,1418 @@
         "blocks_free",
         "blocks_avail"
       ]
+    },
+    "Question": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "What kind of question it is: `identity`, `password`, `passphrase` or `prompts` ([`crate::vocab::ask`])."
+        },
+        "title": {
+          "type": "string",
+          "description": "The question in one line, in the provider's words."
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What else there is to know, in the provider's words."
+        },
+        "said": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the far machine said (a banner, the reason it gives). A host shows it as that machine's words."
+        },
+        "schema": {
+          "description": "What is to be filled in: the schema of an object, a secret field marked `x-sensitive`. In a `prompts` question the titles of the fields are the far machine's words too."
+        },
+        "identity": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "machine": {
+              "type": "string",
+              "description": "The machine, as `HOST:PORT` or what else its provider reaches it by."
+            },
+            "algorithm": {
+              "type": "string",
+              "description": "What the key is (`ssh-ed25519`, `x509`)."
+            },
+            "fingerprint": {
+              "type": "string",
+              "description": "The key's fingerprint, `sha256:HEX`."
+            },
+            "shown": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The same as the machine's own tools print it (`SHA256:BASE64` by OpenSSH), for a person who compares."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "machine",
+            "algorithm",
+            "fingerprint"
+          ],
+          "description": "Who the far machine says it is, in an `identity` question. The provider keeps to an accepted identity for as long as what it opened with it lasts; remembering it for longer is the host's."
+        },
+        "machine": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The machine the answer is for, as [`Identity::machine`] names it. What answers from a store goes by this and `account`, never by the title."
+        },
+        "account": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The account on that machine."
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The key a passphrase opens: the path of its file, on the machine the provider runs on."
+        },
+        "again": {
+          "type": "boolean",
+          "description": "The last answer to this question was wrong. What answers from a store does not give the same entry again: an account locks after a few.",
+          "default": false
+        },
+        "time_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "How long an answer is of use, in milliseconds. A host may give up sooner."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "title"
+      ]
+    },
+    "Identity": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "machine": {
+          "type": "string",
+          "description": "The machine, as `HOST:PORT` or what else its provider reaches it by."
+        },
+        "algorithm": {
+          "type": "string",
+          "description": "What the key is (`ssh-ed25519`, `x509`)."
+        },
+        "fingerprint": {
+          "type": "string",
+          "description": "The key's fingerprint, `sha256:HEX`."
+        },
+        "shown": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The same as the machine's own tools print it (`SHA256:BASE64` by OpenSSH), for a person who compares."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "machine",
+        "algorithm",
+        "fingerprint"
+      ]
+    },
+    "KeyLocks": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "caps": {
+          "type": "boolean",
+          "description": "Caps Lock.",
+          "default": false
+        },
+        "num": {
+          "type": "boolean",
+          "description": "Num Lock.",
+          "default": false
+        },
+        "scroll": {
+          "type": "boolean",
+          "description": "Scroll Lock.",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "DesktopOpen": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "display": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The display to show, as the source names it; its own choice when absent."
+        },
+        "width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "The width wanted, in pixels."
+        },
+        "height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "The height wanted, in pixels."
+        },
+        "shared": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether others who watch the same desktop stay; the source's own choice when absent."
+        },
+        "view_only": {
+          "type": "boolean",
+          "description": "The session only watches.",
+          "default": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "DesktopNews": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "changed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "display": {
+                "type": "string",
+                "description": "The display."
+              },
+              "area": {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 18446744073709551615,
+                    "description": "Left edge."
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 18446744073709551615,
+                    "description": "Top edge."
+                  },
+                  "width": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 18446744073709551615,
+                    "description": "Width."
+                  },
+                  "height": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 18446744073709551615,
+                    "description": "Height."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "x",
+                  "y",
+                  "width",
+                  "height"
+                ],
+                "description": "Where on it."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "display",
+              "area"
+            ]
+          },
+          "description": "Where the picture changed.",
+          "default": []
+        },
+        "state": {
+          "type": "boolean",
+          "description": "The state is another: a display's size, the name, a lock.",
+          "default": false
+        },
+        "pointer": {
+          "type": "boolean",
+          "description": "The pointer has another picture, or is hidden or shown.",
+          "default": false
+        },
+        "clipboard": {
+          "type": "boolean",
+          "description": "The clipboard holds something else.",
+          "default": false
+        },
+        "bell": {
+          "type": "boolean",
+          "description": "The bell rang.",
+          "default": false
+        },
+        "notices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "severity": {
+                "type": "string",
+                "description": "`info`, `warning` or `error` ([`crate::vocab::severity`])."
+              },
+              "code": {
+                "type": "string",
+                "description": "What it is about, for a program: a word that stays the same, such as `not_encrypted`."
+              },
+              "text": {
+                "type": "string",
+                "description": "The sentence for the person, with no secret in it."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "severity",
+              "code",
+              "text"
+            ]
+          },
+          "description": "What a person should be told.",
+          "default": []
+        },
+        "ended": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "why": {
+              "type": "string",
+              "description": "One of [`crate::vocab::ending`]; a host takes a word it does not know as `lost`."
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "More of it, for a person."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "why"
+          ],
+          "description": "The session is over, and why."
+        }
+      },
+      "additionalProperties": false
+    },
+    "ChangedArea": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "display": {
+          "type": "string",
+          "description": "The display."
+        },
+        "area": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "Left edge."
+            },
+            "y": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "Top edge."
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "Width."
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "Height."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "x",
+            "y",
+            "width",
+            "height"
+          ],
+          "description": "Where on it."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "display",
+        "area"
+      ]
+    },
+    "Notice": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "severity": {
+          "type": "string",
+          "description": "`info`, `warning` or `error` ([`crate::vocab::severity`])."
+        },
+        "code": {
+          "type": "string",
+          "description": "What it is about, for a program: a word that stays the same, such as `not_encrypted`."
+        },
+        "text": {
+          "type": "string",
+          "description": "The sentence for the person, with no secret in it."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "severity",
+        "code",
+        "text"
+      ]
+    },
+    "Ending": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "why": {
+          "type": "string",
+          "description": "One of [`crate::vocab::ending`]; a host takes a word it does not know as `lost`."
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "More of it, for a person."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "why"
+      ]
+    },
+    "PointerModel": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Width in pixels; 0 for a pointer that is hidden."
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Height in pixels."
+        },
+        "hot_x": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "The pixel that points, from the left edge.",
+          "default": 0
+        },
+        "hot_y": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "The pixel that points, from the top edge.",
+          "default": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "width",
+        "height"
+      ]
+    },
+    "ClipboardFormat": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "description": "Its MIME type."
+        },
+        "size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "How many bytes it is, when the source knows before it is asked for."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "format"
+      ]
+    },
+    "ClipboardFormats": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Another number whenever the clipboard holds something else."
+        },
+        "private": {
+          "type": "boolean",
+          "description": "Whoever copied it asked that it is not kept, as password managers do. A host does not hand it out by itself.",
+          "default": false
+        },
+        "formats": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "format": {
+                "type": "string",
+                "description": "Its MIME type."
+              },
+              "size": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 18446744073709551615,
+                "description": "How many bytes it is, when the source knows before it is asked for."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "format"
+            ]
+          },
+          "description": "The formats, the source's best first. None when it is empty.",
+          "default": []
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "revision"
+      ]
+    },
+    "ClipboardItem": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "format": {
+          "type": "string",
+          "description": "Its MIME type."
+        },
+        "data": {
+          "type": "bytes",
+          "description": "The content."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "format",
+        "data"
+      ]
+    },
+    "ClipboardContents": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "The number [`ClipboardFormats::revision`] had at that moment."
+        },
+        "private": {
+          "type": "boolean",
+          "description": "As [`ClipboardFormats::private`].",
+          "default": false
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "format": {
+                "type": "string",
+                "description": "Its MIME type."
+              },
+              "data": {
+                "type": "bytes",
+                "description": "The content."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "format",
+              "data"
+            ]
+          },
+          "description": "The formats asked for that it holds.",
+          "default": []
+        },
+        "left_out": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "format": {
+                "type": "string",
+                "description": "Its MIME type."
+              },
+              "size": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0,
+                "maximum": 18446744073709551615,
+                "description": "How many bytes it is, when the source knows before it is asked for."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "format"
+            ]
+          },
+          "description": "Those that did not fit the limit.",
+          "default": []
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "revision"
+      ]
+    },
+    "SoundWanted": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "codecs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The codecs whoever listens can play ([`crate::vocab::sound`]), the best first. With none, or none the source has, it gives [`crate::vocab::sound::PCM_S16LE`].",
+          "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "SoundFormat": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "codec": {
+          "type": "string",
+          "description": "The codec ([`crate::vocab::sound`])."
+        },
+        "rate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Frames a second."
+        },
+        "channels": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "How many channels a frame has, interleaved."
+        },
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Whose sound it is ([`crate::vocab::sound`]): this session's alone, or the whole computer's, programs that are not on the screen included. Absent when the source cannot tell."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "codec",
+        "rate",
+        "channels"
+      ]
+    },
+    "SoundPacket": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "at_us": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "When it begins, in microseconds since the session was opened."
+        },
+        "frames": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "How many frames it holds."
+        },
+        "data": {
+          "type": "bytes",
+          "description": "The sound in the session's codec. Empty for frames of silence."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at_us",
+        "frames",
+        "data"
+      ]
+    },
+    "SoundHeard": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "packets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at_us": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615,
+                "description": "When it begins, in microseconds since the session was opened."
+              },
+              "frames": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615,
+                "description": "How many frames it holds."
+              },
+              "data": {
+                "type": "bytes",
+                "description": "The sound in the session's codec. Empty for frames of silence."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "at_us",
+              "frames",
+              "data"
+            ]
+          },
+          "description": "The packets, in order. None when nothing came in time, which is not silence.",
+          "default": []
+        },
+        "dropped": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "How many frames were lost before these packets because nobody read in time.",
+          "default": 0
+        },
+        "format": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "codec": {
+              "type": "string",
+              "description": "The codec ([`crate::vocab::sound`])."
+            },
+            "rate": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "Frames a second."
+            },
+            "channels": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "How many channels a frame has, interleaved."
+            },
+            "scope": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "Whose sound it is ([`crate::vocab::sound`]): this session's alone, or the whole computer's, programs that are not on the screen included. Absent when the source cannot tell."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec",
+            "rate",
+            "channels"
+          ],
+          "description": "The packets are of another format from here on: the output device is another."
+        },
+        "ended": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "why": {
+              "type": "string",
+              "description": "One of [`crate::vocab::ending`]; a host takes a word it does not know as `lost`."
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "More of it, for a person."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "why"
+          ],
+          "description": "The sound is over, and why."
+        }
+      },
+      "additionalProperties": false
+    },
+    "VideoWanted": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "display": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The display; the primary one when absent."
+        },
+        "codecs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The codecs whoever watches can decode ([`crate::vocab::video`]), the best first. A source that has none of them says so and gives no other.",
+          "default": []
+        }
+      },
+      "additionalProperties": false
+    },
+    "VideoFormat": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "codec": {
+          "type": "string",
+          "description": "The codec ([`crate::vocab::video`])."
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Width of the picture in pixels."
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Height in pixels."
+        },
+        "framing": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "How the units of H.264 and HEVC are framed ([`crate::vocab::video`])."
+        },
+        "length_size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "The bytes of each length, for units framed by their length."
+        },
+        "setup": {
+          "type": [
+            "bytes",
+            "null"
+          ],
+          "description": "What the decoder is set up with before the first packet, where the packets do not carry it."
+        },
+        "rotation": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "How far the picture has to be turned clockwise to be upright: 0, 90, 180 or 270 degrees."
+        },
+        "matrix": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The matrix, range, primaries and transfer of its colours, by the names of ITU-T H.273's common use: `bt709`, `limited`."
+        },
+        "range": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "See `matrix`."
+        },
+        "primaries": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "See `matrix`."
+        },
+        "transfer": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "See `matrix`."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "codec",
+        "width",
+        "height"
+      ]
+    },
+    "VideoPacket": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "at_us": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "When it is shown, in microseconds since the video was asked for."
+        },
+        "key": {
+          "type": "boolean",
+          "description": "Decoding can begin with it.",
+          "default": false
+        },
+        "data": {
+          "type": "bytes",
+          "description": "The picture as the encoder wrote it."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "at_us",
+        "data"
+      ]
+    },
+    "VideoSeen": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "packets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at_us": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 18446744073709551615,
+                "description": "When it is shown, in microseconds since the video was asked for."
+              },
+              "key": {
+                "type": "boolean",
+                "description": "Decoding can begin with it.",
+                "default": false
+              },
+              "data": {
+                "type": "bytes",
+                "description": "The picture as the encoder wrote it."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "at_us",
+              "data"
+            ]
+          },
+          "description": "The packets, in the order they are decoded in. None when nothing came in time: a still screen sends nothing.",
+          "default": []
+        },
+        "dropped": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "How many packets were left out before these because nobody read in time. The first that follows is then a `key`.",
+          "default": 0
+        },
+        "format": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "codec": {
+              "type": "string",
+              "description": "The codec ([`crate::vocab::video`])."
+            },
+            "width": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "Width of the picture in pixels."
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "Height in pixels."
+            },
+            "framing": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "How the units of H.264 and HEVC are framed ([`crate::vocab::video`])."
+            },
+            "length_size": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "The bytes of each length, for units framed by their length."
+            },
+            "setup": {
+              "type": [
+                "bytes",
+                "null"
+              ],
+              "description": "What the decoder is set up with before the first packet, where the packets do not carry it."
+            },
+            "rotation": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "description": "How far the picture has to be turned clockwise to be upright: 0, 90, 180 or 270 degrees."
+            },
+            "matrix": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The matrix, range, primaries and transfer of its colours, by the names of ITU-T H.273's common use: `bt709`, `limited`."
+            },
+            "range": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "See `matrix`."
+            },
+            "primaries": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "See `matrix`."
+            },
+            "transfer": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "See `matrix`."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "codec",
+            "width",
+            "height"
+          ],
+          "description": "The packets are of another format from here on, and the first of them is a `key`."
+        },
+        "ended": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "why": {
+              "type": "string",
+              "description": "One of [`crate::vocab::ending`]; a host takes a word it does not know as `lost`."
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "More of it, for a person."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "why"
+          ],
+          "description": "The video is over, and why."
+        }
+      },
+      "additionalProperties": false
+    },
+    "SearchWanted": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "watch": {
+          "type": "boolean",
+          "description": "The search goes on after everything was found once, and tells what comes, changes and goes. A source that lacks [`crate::vocab::discovery::WATCH`] ends all the same.",
+          "default": false
+        },
+        "for_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "How long to look, in milliseconds, where only time tells that there is no more; the source's own choice when absent."
+        }
+      },
+      "additionalProperties": false
+    },
+    "Reachable": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": "string",
+          "description": "Its address, with a scheme and without a password: `vnc://attic:5900`."
+        },
+        "shows": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What is there ([`crate::vocab::discovery`]): a terminal or a desktop."
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A name for this way, where there are several."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "address"
+      ]
+    },
+    "Found": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "The same each time it is found, also in another search: a serial number, never a place in a list."
+        },
+        "name": {
+          "type": "string",
+          "description": "What it calls itself, for a person."
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What it is part of: a cluster's node, a network."
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "More of it, for a person: its model, its address."
+        },
+        "state": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "How it is, in the source's own word: `running`, `offline`."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What else is known of it, as `name:value` or one word: `model:R440`, `wireless`.",
+          "default": []
+        },
+        "ways": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "address": {
+                "type": "string",
+                "description": "Its address, with a scheme and without a password: `vnc://attic:5900`."
+              },
+              "shows": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What is there ([`crate::vocab::discovery`]): a terminal or a desktop."
+              },
+              "name": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A name for this way, where there are several."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "address"
+            ]
+          },
+          "description": "How it can be opened, the usual way first. None when it cannot be opened now.",
+          "default": []
+        },
+        "advice": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What a person can do so that it can be opened."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "SearchNews": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "found": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "The same each time it is found, also in another search: a serial number, never a place in a list."
+              },
+              "name": {
+                "type": "string",
+                "description": "What it calls itself, for a person."
+              },
+              "group": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What it is part of: a cluster's node, a network."
+              },
+              "detail": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "More of it, for a person: its model, its address."
+              },
+              "state": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "How it is, in the source's own word: `running`, `offline`."
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "What else is known of it, as `name:value` or one word: `model:R440`, `wireless`.",
+                "default": []
+              },
+              "ways": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "type": "string",
+                      "description": "Its address, with a scheme and without a password: `vnc://attic:5900`."
+                    },
+                    "shows": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "What is there ([`crate::vocab::discovery`]): a terminal or a desktop."
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "A name for this way, where there are several."
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "address"
+                  ]
+                },
+                "description": "How it can be opened, the usual way first. None when it cannot be opened now.",
+                "default": []
+              },
+              "advice": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What a person can do so that it can be opened."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name"
+            ]
+          },
+          "description": "What was found. One with an id that was told before takes its place.",
+          "default": []
+        },
+        "gone": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The ids of what is not there any more.",
+          "default": []
+        },
+        "notices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "severity": {
+                "type": "string",
+                "description": "`info`, `warning` or `error` ([`crate::vocab::severity`])."
+              },
+              "code": {
+                "type": "string",
+                "description": "What it is about, for a program: a word that stays the same, such as `not_encrypted`."
+              },
+              "text": {
+                "type": "string",
+                "description": "The sentence for the person, with no secret in it."
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "severity",
+              "code",
+              "text"
+            ]
+          },
+          "description": "What went wrong beside what was found: one of several machines did not answer.",
+          "default": []
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "Everything there is was told once. A search that watches goes on.",
+          "default": false
+        },
+        "ended": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "why": {
+              "type": "string",
+              "description": "One of [`crate::vocab::ending`]; a host takes a word it does not know as `lost`."
+            },
+            "text": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "More of it, for a person."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "why"
+          ],
+          "description": "The search is over, and why: `exited` when it came to its end, anything else when it could not go on."
+        }
+      },
+      "additionalProperties": false
     }
   }
 }

@@ -1,4 +1,4 @@
-# agentic-peer/crates/coqui-acp-bridge at a4530fc1a8069a4237e85139c8f50404d5e5bc00, with what it inherits written out.
+# agentic-peer/crates/coqui-acp-bridge at 0ebb95836f88747ea2b31d4aee072e5314a31a96, with what it inherits written out.
 [package]
 name = "coqui-acp-bridge"
 description = "Put a stdio Agent Client Protocol agent on the network, under a proven peer identity"
@@ -20,16 +20,16 @@ version = "4"
 features = ["derive"]
 [dependencies.cabuya]
 git = "https://github.com/Boriken-Dev/cabuya"
-rev = "75a62bcd19df197c3bc3e3b485baf80ffbb0ecaf"
+rev = "0596853f416c178d3c600ae243554953e91d9f27"
 features = ["sealed", "forward"]
 [dependencies.agentic-peer]
 path = "../agentic-peer"
 [dependencies.coqui-peer]
 git = "https://github.com/Boriken-Dev/coqui-peer"
-rev = "77490317988a2e90b72f3a877e321f16a7f6271b"
+rev = "0af42bb803bf8f8f3e1c3fa96be05e44f8436429"
 [dependencies.coqui-peer-webcrypto]
 git = "https://github.com/Boriken-Dev/coqui-peer-webcrypto"
-rev = "aeddc23835da3946f52d6ffbbe243a6352bfac55"
+rev = "7c6b7456637f0f2963657a59bdc38a3d36997b6a"
 features = ["pin"]
 [dependencies.coqui-peer-tls]
 version = "=0.0.0-alpha.1"
@@ -38,11 +38,11 @@ features = ["generate", "ca"]
 version = "=0.0.0-alpha.0"
 [dependencies.coqui-transport]
 git = "https://github.com/Boriken-Dev/coqui-transport"
-rev = "0474d3d1942c94d53f4ebf80f074faf66cb61c12"
+rev = "518f6b692f6e89fa2a22a6960c10b20984081a1f"
 default-features = false
 [dependencies.coqui-transport-web]
 git = "https://github.com/Boriken-Dev/coqui-transport-web"
-rev = "229434c420a9a55282c6b2e413cff905eb8721d8"
+rev = "e5d22ca62ff894c3285eb77e388709ac0ca32ab6"
 features = ["websocket", "webtransport"]
 [dependencies.rustls]
 version = "0.23"

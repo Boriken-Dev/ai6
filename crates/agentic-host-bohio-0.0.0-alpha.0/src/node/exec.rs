@@ -13,7 +13,7 @@ use agentic_host::exec::{STDERR, STDOUT};
 use agentic_host::guatiao::Status;
 use agentic_host::guatiao::library::{Object, ProviderError};
 use agentic_host::model::{Delivery, ExecStart, TerminalExit};
-use agentic_host::{Process, unavailable};
+use agentic_host::{Process, ProcessOffers, unavailable};
 use bohio_client::Error;
 use bohio_client::exec::{Event, Exec};
 use bohio_proto::exec::{Env, Request, Stdin};
@@ -115,10 +115,10 @@ impl Source for Frames {
                 Ok(Some(Event::Stdout(bytes))) => Ok(Some(Frame::Output(0, bytes))),
                 Ok(Some(Event::Stderr(bytes))) => Ok(Some(Frame::Output(1, bytes))),
                 Ok(Some(Event::Signalled(signalled))) => Ok(Some(Frame::Signalled(signalled))),
-                Ok(Some(Event::Exit(exit))) => Ok(Some(Frame::Exit(TerminalExit::new(
-                    exit.code.map(i64::from),
-                    exit.signal.map(i64::from),
-                )))),
+                Ok(Some(Event::Exit(exit))) => Ok(Some(Frame::Exit(
+                    TerminalExit::new(exit.code.map(i64::from), exit.signal.map(i64::from)),
+                    None,
+                ))),
                 // `Started` is read by `start`; a frame this client does not know is skipped by the client.
                 Ok(Some(_)) => continue,
                 Ok(None) => Err(None),
@@ -185,6 +185,8 @@ pub(crate) fn start(
     }
     .into_object())
 }
+
+impl ProcessOffers for Run {}
 
 impl Process for Run {
     fn read(&self, stream: u8, dst: &mut [u8], wait_ms: u64) -> Result<i64, ProviderError> {

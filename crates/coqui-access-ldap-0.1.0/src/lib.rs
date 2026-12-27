@@ -70,15 +70,22 @@ fn default_owner_attributes() -> Vec<String> {
 }
 
 /// LDAP authentication and query settings.
+///
+/// What decides who receives `bind_password` is marked a destination (`url`, `start_tls`,
+/// `ca_file` and `allow_cleartext_password`): a host that shows the settings without the
+/// password and puts the stored one back does not when one of these changed.
 #[derive(Clone, Describe)]
 #[non_exhaustive]
 pub struct LdapAccountsConfig {
     /// LDAP or LDAPS server URL.
+    #[schema(destination = "origin")]
     pub url: String,
     /// Start TLS on an LDAP connection before sending credentials.
     #[map(default = false)]
+    #[schema(destination)]
     pub start_tls: bool,
     /// Optional PEM file with the only trusted server roots.
+    #[schema(destination)]
     pub ca_file: Option<String>,
     /// Base distinguished name used for searches.
     pub base: String,
@@ -112,6 +119,7 @@ pub struct LdapAccountsConfig {
     /// local machine. Off by default, which refuses such a URL unless `start_tls` is on or
     /// no password would cross it. Reported by `non_defaults()` when on.
     #[map(default = false)]
+    #[schema(destination)]
     pub allow_cleartext_password: bool,
     /// LDAP filter with `{name}` for the escaped account name.
     #[map(default = String::from("(sAMAccountName={name})"))]

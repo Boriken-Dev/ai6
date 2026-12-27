@@ -12,7 +12,7 @@ use agentic_host::files::{failure, word};
 use agentic_host::guatiao::library::{Object, ProviderError};
 use agentic_host::model::{DirEntryModel, FileStat, OpenModel, TimeModel};
 use agentic_host::path::PathError;
-use agentic_host::{DirReader, Directory, File};
+use agentic_host::{DirReader, Directory, File, FileOffers};
 use bohio_client::Open;
 use bohio_client::fs::{Reader, Writer};
 use bohio_proto::control::Call;
@@ -387,6 +387,8 @@ impl Remote {
             .map_err(|error| provider_error(&error))
     }
 }
+
+impl FileOffers for Remote {}
 
 impl File for Remote {
     fn read_at(&self, offset: u64, dst: &mut [u8]) -> Result<u64, ProviderError> {

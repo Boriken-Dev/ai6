@@ -9,7 +9,7 @@ Development documentation lives with the source at <https://github.com/Boriken-D
 | `rs485` | `serial2/rs4xx` | `Transceiver::Rs422`, `Rs485`, `Rs485FullDuplex` (Linux only; refused with `Unsupported` otherwise) | off |
 
 MSRV Rust 1.89. A default build depends on `coqui-builder` (by git revision, `derive`), `coqui-transport` (by git revision,
-`0474d3d`, no features), `serial2` 0.2 (itself `libc` and `windows-sys`), `cobs` 0.5 and `crc` 3. Version `0.0.0-alpha.0`,
+`518f6b6`, no features), `serial2` 0.2 (itself `libc` and `windows-sys`), `cobs` 0.5 and `crc` 3. Version `0.0.0-alpha.0`,
 unreleased: depend on a git revision, and name the same `coqui-builder` and `coqui-transport` revisions if you use them directly.
 
 Imports: the crate root holds `Serial`, `SerialBuilder`, `SerialParts`, `SerialSettings`, `Connector`, `Lines`, `ReadHalf`,
@@ -47,7 +47,8 @@ impl SerialBuilder {
 // none|odd|even, stop_bits "1"|"2", flow_control none|software|hardware, transceiver default|rs422|rs485|rs485-full-duplex,
 // dtr and rts true|false|unchanged.
 pub struct Lines;                                // Clone, Debug; shares the port, usable after Serial is split
-impl Lines { pub fn set_dtr(&self, bool) / set_rts(&self, bool) -> io::Result<()>;
+impl Lines { pub fn set_dtr(&self, bool) / set_rts(&self, bool) / set_break(&self, bool) -> io::Result<()>;
+             pub fn configure(&self, SerialSettings) -> io::Result<()>;   // speed, characters and flow control of the open port
              pub fn read_cts / read_dsr / read_ri / read_cd(&self) -> io::Result<bool>; }
 pub struct Connector;                            // Clone, Debug, must_use
 impl Connector { pub fn new(path: impl Into<PathBuf>) -> Self; pub const fn settings(self, SerialSettings) -> Self; pub fn path(&self) -> &Path; }

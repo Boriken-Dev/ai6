@@ -48,19 +48,23 @@ for a request with `Stdin::Open`. Dropping an `Exec` before the exit closes the 
 pub struct Shell;                                                 // Debug; every method takes &self; Drop closes the stream: the host ends the tree
 impl Shell {
     pub fn start(link: &dyn Open, request: &bohio_proto::shell::Request, timeout: Option<Duration>) -> Result<Self, Error>;   // waits for `started`
+    #[cfg(feature = "ask")] pub fn start_asking(link: &dyn Open, request: &bohio_proto::shell::Request, asker: &dyn bohio_api::Asker, timeout: Option<Duration>) -> Result<Self, Error>;   // the asker answers what the source asks; that time is not `timeout`'s
     pub const fn pid(&self) -> u32;                               // the host's process id of the shell; 0 for a stream that attached
     pub fn session(&self) -> Option<&str>;                        // the id, when the request made a session or the stream attached to one
     pub fn attach(link: &dyn Open, session: &str, from: Option<u64>) -> Result<(Self, Attached), Error>;   // `bohio-attach/1`; Error::WrongKind { found } for an exec session; `attach_within(.., timeout)` as Exec's
     pub fn signal(&self, signal: Signal) -> Result<(), Error>;    // the host answers with Event::Signalled
     pub fn next(&self, timeout: Option<Duration>) -> Result<Option<Event>, Error>;          // Ok(None): the host closed in order
     pub fn write(&self, bytes: &[u8]) -> Result<(), Error>;       // typed input, split to the channel's message size; Enter is \r
+    pub fn serves(&self, word: &str) -> bool;                     // `line::BREAK`, `line::LINE`
+    pub fn send_break(&self, time: Duration) -> Result<u64, Error>;   // the number Event::Done carries; Error::Remote `unsupported` at once where not served
+    pub fn set_line(&self, line: line::LineSettings) -> Result<u64, Error>;   // what is absent stays; nothing named: only asks
     pub fn resize(&self, cols: u16, rows: u16) -> Result<(), Error>;
     pub fn kill(&self) -> Result<(), Error>;
     pub fn read_until(&self, needle: &[u8], timeout: Option<Duration>) -> Result<Vec<u8>, Error>;   // everything read, up to and past the match
     pub fn wait(&self, timeout: Option<Duration>) -> Result<(Vec<u8>, bohio_proto::shell::Exit), Error>;
     pub fn close(&self);
 }
-#[non_exhaustive] pub enum Event { Data(Vec<u8>), Signalled(Signalled), Exit(Exit) }
+#[non_exhaustive] pub enum Event { Data(Vec<u8>), Signalled(Signalled), Notice(notice::Notice), Done(line::Done) /* pass over a number you did not send: a console is shared */, Exit(Exit) }
 ```
 
 A refusal (`denied`, `not_found`, `busy`, `bad_request`, ...) comes from `Shell::start` as `Error::Remote`. `read_until` is
@@ -145,8 +149,17 @@ impl Gui {
     pub fn input(&self, events: &[InputEvent], timeout: Option<Duration>) -> Result<u32, Error>;            // applied; `denied`, `busy`, `unavailable`, `bad_request` are Error::Remote and the stream goes on
     pub fn settle(&self, request: &Settle, timeout: Option<Duration>) -> Result<SettleResult, Error>;
     pub fn clipboard(&self, timeout: Option<Duration>) -> Result<String, Error>;   pub fn set_clipboard(&self, text: &str, timeout: Option<Duration>) -> Result<(), Error>;
+    pub fn serves(&self, word: &str) -> bool;   // `gui::CLIPBOARD_FORMATS`, `gui::SOUND` of bohio-proto; without the word the calls below are `unsupported` here and nothing is sent
+    pub fn clipboard_formats(&self, timeout: Option<Duration>) -> Result<ClipboardHolds, Error>;   pub fn clipboard_content(&self, formats: &[&str], timeout: Option<Duration>) -> Result<ClipboardContent, Error>;   // ClipboardContent { revision, private, items: Vec<(String, Vec<u8>)>, left_out }
+    pub fn put_clipboard(&self, items: &[(&str, &[u8])], timeout: Option<Duration>) -> Result<Vec<String>, Error>;   // one content in several MIME types; the ones taken
+    pub fn set_clipboard_limit(&self, max_bytes: u64);   // more is Error::Screen at the header; default 32 MiB
+    pub fn listen(&self, codecs: &[&str], timeout: Option<Duration>) -> Result<SoundBegins, Error>;   pub fn hush(&self, timeout: Option<Duration>) -> Result<(), Error>;
+    pub fn next_sound(&self, timeout: Option<Duration>) -> Result<SoundEvent, Error>;   // SoundEvent::{Begins(SoundBegins), Piece(SoundPiece), Over(Option<String>)}; 1 MiB waits, the oldest is lost first and counted in the next piece's `dropped`
+    pub fn view(&self, display: Option<&DisplayId>, codecs: &[&str], timeout: Option<Duration>) -> Result<VideoBegins, Error>;   pub fn stop_viewing(&self, timeout: Option<Duration>) -> Result<(), Error>;   pub fn want_key(&self, timeout: Option<Duration>) -> Result<(), Error>;
+    pub fn next_video(&self, timeout: Option<Duration>) -> Result<VideoEvent, Error>;   // #[non_exhaustive] VideoEvent::{Begins(VideoBegins), Packet(VideoPacket, Vec<u8>), Over(Option<String>)}; taking a packet acknowledges it, and a caller more than a second behind goes on at a key; `set_video_limit(max_bytes)` for one packet
     pub fn watch(&self, options: &Watch) -> Result<(), Error>;   pub fn unwatch(&self) -> Result<(), Error>;   // a watch replaces the settings of a running one; the host refusal is an Error::Remote from the next `next_event`
-    pub fn next_event(&self, timeout: Option<Duration>) -> Result<WatchEvent, Error>;   // WatchEvent::{Update(UpdateInfo { header, bytes, acknowledged }), Cursor(CursorFrame)}: an update is applied to `screen()` before it is returned, and acknowledged as it is (unless `set_auto_ack(false)`), so a watch nobody takes from stops at the host's `frames_in_flight`; none is lost while another call waits for its answer; Error::Timeout when nothing came (call again), Error::Screen for an update the limits or the decoders refuse
+    pub fn resize(&self, display: Option<&DisplayId>, width: u32, height: u32, timeout: Option<Duration>) -> Result<bool, Error>;   pub fn refresh(&self, timeout: Option<Duration>) -> Result<(), Error>;   // `true`: it has the size already; `serves(RESIZE)`, `serves(REFRESH)`
+    pub fn next_event(&self, timeout: Option<Duration>) -> Result<WatchEvent, Error>;   // WatchEvent::{Update(UpdateInfo { header, bytes, acknowledged }), Cursor(CursorFrame), Told(ToldInfo { bell, clipboard, notices, pointer: Option<PointerPicture { shape, rgba }> })}, the last only with `Watch.tell`: an update is applied to `screen()` before it is returned, and acknowledged as it is (unless `set_auto_ack(false)`), so a watch nobody takes from stops at the host's `frames_in_flight`; none is lost while another call waits for its answer; Error::Timeout when nothing came (call again), Error::Screen for an update the limits or the decoders refuse
     pub fn screen(&self) -> Option<Screen>;   // Screen { width, height, rgb }: a copy of the frame the updates built (feature `screen`, on with the host crate `gui`; None without it)
     pub fn read_screen<T>(&self, read: impl FnOnce(u32, u32, &[u8]) -> T) -> Option<T>;   // width, height and RGB rows in place; no update is applied until `read` returns, so call nothing of this Gui in it
     pub fn ack(&self, frame: u64) -> Result<(), Error>;   pub fn set_auto_ack(&self, on: bool);   pub fn updates(&self) -> u64;

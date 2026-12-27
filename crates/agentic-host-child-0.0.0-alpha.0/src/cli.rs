@@ -301,6 +301,17 @@ macro_rules! forward_kinds {
             > {
                 ::agentic_host::TerminalSource::open(&*self.terminal, request)
             }
+
+            fn open_asking(
+                &self,
+                request: ::agentic_host::model::TerminalOpen,
+                asker: ::agentic_host::guatiao::library::Object<dyn ::agentic_host::Asker>,
+            ) -> Result<
+                ::agentic_host::guatiao::library::Object<dyn ::agentic_host::Terminal>,
+                ::agentic_host::guatiao::library::ProviderError,
+            > {
+                ::agentic_host::TerminalSource::open_asking(&*self.terminal, request, asker)
+            }
         }
     };
     (@exec_files $provider:ty) => {

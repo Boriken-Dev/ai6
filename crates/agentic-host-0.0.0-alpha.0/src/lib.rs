@@ -10,6 +10,8 @@ extern crate alloc;
 
 pub use guatiao;
 
+pub mod ask;
+
 #[cfg(feature = "spawner")]
 #[cfg_attr(docsrs, doc(cfg(feature = "spawner")))]
 pub mod composed;
@@ -35,16 +37,20 @@ pub mod terminal;
 pub mod testing;
 pub mod vocab;
 
+pub use ask::{Asked, Asker, Identity, Question};
 pub use environment::{Environment, EnvironmentInfo};
-pub use exec::{ExecSource, Process};
-pub use files::{DirReader, Directory, File, FilesSource};
+pub use exec::{ExecSource, Process, ProcessOffers, ProcessWrapper};
+pub use files::{DirReader, Directory, File, FileOffers, FileWrapper, FilesSource};
 pub use interval::Interval;
 pub use model::{
-    Delivery, DirEntryModel, EnvVar, ExecStart, FileStat, OpenModel, ProgramSpec, SourceInfo,
-    TerminalExit, TerminalOpen, TimeModel, VfsStat,
+    Delivery, DirEntryModel, Ending, EnvVar, ExecStart, FileStat, LineModel, Notice, OpenModel,
+    ProgramSpec, SourceInfo, TerminalExit, TerminalOpen, TimeModel, VfsStat,
 };
-pub use spawner::{ProcessSpawner, SpawnSpec, SpawnedProcess, SpawnerInfo};
-pub use terminal::{Terminal, TerminalSource};
+pub use spawner::{
+    ProcessSpawner, ProcessSpawnerOffers, ProcessSpawnerWrapper, SpawnSpec, SpawnedProcess,
+    SpawnedProcessOffers, SpawnedProcessWrapper, SpawnerInfo,
+};
+pub use terminal::{Terminal, TerminalOffers, TerminalSource, TerminalWrapper};
 
 use guatiao::Status;
 use guatiao::library::ProviderError;

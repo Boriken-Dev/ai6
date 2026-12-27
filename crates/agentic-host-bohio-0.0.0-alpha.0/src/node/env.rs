@@ -101,11 +101,25 @@ fn terminal_info(info: &Info) -> SourceInfo {
         vocab::terminal::RESIZE,
         vocab::terminal::EXIT_STATUS,
     ];
-    let mut lacks = vec![vocab::terminal::X11_FORWARD, vocab::terminal::BREAK];
+    let mut lacks = vec![vocab::terminal::X11_FORWARD];
     if info.shell.signals.is_empty() {
         lacks.push(vocab::terminal::SIGNALS);
     } else {
         offers.push(vocab::terminal::SIGNALS);
+    }
+    // A shell that names a program runs on the node's default terminal source, so it has that source's line.
+    let default = info
+        .access
+        .terminal
+        .iter()
+        .find(|source| source.default)
+        .or_else(|| info.access.terminal.first());
+    for word in [vocab::terminal::BREAK, vocab::terminal::LINE] {
+        if default.is_some_and(|source| source.offers.iter().any(|offer| offer == word)) {
+            offers.push(word);
+        } else {
+            lacks.push(word);
+        }
     }
     let source = SourceInfo::new("bohio", &offers, &lacks);
     if info.shell.enabled {

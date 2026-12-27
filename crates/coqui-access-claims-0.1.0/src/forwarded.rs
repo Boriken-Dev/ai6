@@ -3,11 +3,13 @@
 //! A reverse proxy in front of a server reports the client's address and, when it verified
 //! one, its certificate, in headers. [`Proxies`] says which peers' headers are believed and
 //! reads them: the client's address (the first hop from the right that is no trusted proxy),
-//! the certificate chain, and a subject. No CA is checked here: the proxy must verify the
-//! certificate, and must drop these headers from what a client sends.
+//! the scheme and host the client asked with, the certificate chain, and a subject. The address
+//! comes from a list of addresses such as `x-forwarded-for`, or from the `forwarded` header of
+//! RFC 7239. No CA is checked here: the proxy must verify the certificate, and must drop these
+//! headers from what a client sends.
 
 use std::fmt;
-use std::net::{IpAddr, SocketAddr};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 
 use coqui_access::Limit;
 use coqui_builder::{Describe, Partial};
@@ -17,6 +19,7 @@ use sha2::{Digest, Sha256};
 use subtle::{Choice, ConstantTimeEq};
 
 mod encoding;
+mod rfc7239;
 
 pub use encoding::CertificateEncoding;
 
@@ -44,10 +47,17 @@ pub struct ProxyTrust {
     /// it maps.
     #[map(default)]
     pub trusted: Vec<String>,
-    /// The header holding the client's address, one hop per comma (`x-forwarded-for`). The
-    /// RFC 7239 `forwarded` header is refused: it carries no list of bare addresses.
+    /// The header holding the client's address, one hop per comma (`x-forwarded-for`), each an
+    /// address with or without a port. `forwarded` is read as RFC 7239: each element's `for`,
+    /// and the scheme and host of the element the address is taken from.
     #[map(default = default_address_header())]
     pub address_header: String,
+    /// The header holding the scheme the client asked with (`x-forwarded-proto`), as one
+    /// value. None by default; refused beside `address_header = "forwarded"`.
+    pub scheme_header: Option<String>,
+    /// The header holding the host the client asked for (`x-forwarded-host`), as one value.
+    /// None by default; refused beside `address_header = "forwarded"`.
+    pub host_header: Option<String>,
     /// The header holding the client certificate the proxy verified.
     pub certificate_header: Option<String>,
     /// How `certificate_header` is written.
@@ -108,8 +118,8 @@ impl TrustError {
         }
     }
 
-    /// The setting that was refused: `trusted`, `address_header`, `certificate_header`,
-    /// `subject_header` or `secret_header`.
+    /// The setting that was refused: `trusted`, `address_header`, `scheme_header`,
+    /// `host_header`, `certificate_header`, `subject_header` or `secret_header`.
     pub fn key(&self) -> &str {
         self.key
     }
@@ -212,12 +222,44 @@ pub enum Forwarded {
     Certificate(Box<Presented>),
 }
 
+/// The scheme a client asked with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scheme {
+    /// `http`.
+    Http,
+    /// `https`.
+    Https,
+}
+
+impl Scheme {
+    /// `http` or `https`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::Https => "https",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        [Self::Http, Self::Https]
+            .into_iter()
+            .find(|scheme| text.eq_ignore_ascii_case(scheme.as_str()))
+    }
+}
+
 /// Who a request comes from, as far as it can be told.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Caller {
     /// The client's address; `None` when it is not known. For a peer that is not believed, the
     /// peer's own address.
     pub address: Option<IpAddr>,
+    /// The scheme the client asked with, as the proxy reported it; `None` when it reported none
+    /// or neither `http` nor `https`.
+    pub scheme: Option<Scheme>,
+    /// The host the client asked for, with its port if one was sent, as the proxy reported it:
+    /// a name, an IPv4 address or a bracketed IPv6 address. `None` when it reported none or
+    /// text that is no host. It is what the client asked for, not a name the server vouches for.
+    pub host: Option<String>,
     /// The client certificate forwarded with the request.
     pub certificate: Forwarded,
     /// The subject a proxy forwarded.
@@ -233,6 +275,8 @@ pub struct Caller {
 pub struct Proxies {
     trusted: Vec<IpNet>,
     address_header: String,
+    scheme_header: Option<String>,
+    host_header: Option<String>,
     certificate_header: Option<String>,
     certificate_encoding: CertificateEncoding,
     certificate_verified: bool,
@@ -250,6 +294,8 @@ impl fmt::Debug for Proxies {
             .debug_struct("Proxies")
             .field("trusted", &self.trusted)
             .field("address_header", &self.address_header)
+            .field("scheme_header", &self.scheme_header)
+            .field("host_header", &self.host_header)
             .field("certificate_header", &self.certificate_header)
             .field("certificate_encoding", &self.certificate_encoding)
             .field("certificate_verified", &self.certificate_verified)
@@ -267,10 +313,11 @@ impl Proxies {
     /// # Errors
     ///
     /// A [`TrustError`] naming the key and the entry: a `trusted` entry that is no address or network, is
-    /// `any` or a network of prefix 0, or is an IPv4-mapped network whose prefix is under 96; an
-    /// `address_header` of `forwarded`; a header name no header has; `secret_header` with no
-    /// secret, a secret with no `secret_header`, or an empty secret; a `subject_header` without
-    /// `certificate_verified`. A secret is never quoted.
+    /// `any` or a network of prefix 0, or is an IPv4-mapped network whose prefix is under 96; a
+    /// `scheme_header` or `host_header` beside an `address_header` of `forwarded`; a header name
+    /// no header has; `secret_header` with no secret, a secret with no `secret_header`, or an
+    /// empty secret; a `subject_header` without `certificate_verified`. A secret is never
+    /// quoted.
     pub fn new(trust: &ProxyTrust, secrets: &[&[u8]]) -> Result<Proxies, TrustError> {
         let trusted = trust
             .trusted
@@ -278,18 +325,27 @@ impl Proxies {
             .map(|entry| network(entry))
             .collect::<Result<Vec<_>, _>>()?;
         let address_header = header_name("address_header", &trust.address_header)?;
-        if address_header == "forwarded" {
-            return Err(TrustError::at(
-                "address_header",
-                &trust.address_header,
-                "RFC 7239 `forwarded` lists no bare addresses; name a header such as `x-forwarded-for`",
-            ));
-        }
         let optional = |key: &'static str, name: &Option<String>| {
             name.as_deref()
                 .map(|name| header_name(key, name))
                 .transpose()
         };
+        let scheme_header = optional("scheme_header", &trust.scheme_header)?;
+        let host_header = optional("host_header", &trust.host_header)?;
+        if address_header == "forwarded" {
+            for (key, given) in [
+                ("scheme_header", &trust.scheme_header),
+                ("host_header", &trust.host_header),
+            ] {
+                if let Some(name) = given {
+                    return Err(TrustError::at(
+                        key,
+                        name,
+                        "`forwarded` carries the scheme and the host itself",
+                    ));
+                }
+            }
+        }
         let subject_header = optional("subject_header", &trust.subject_header)?;
         if let (Some(name), false) = (&trust.subject_header, trust.certificate_verified) {
             return Err(TrustError::at(
@@ -321,6 +377,8 @@ impl Proxies {
         Ok(Proxies {
             trusted,
             address_header,
+            scheme_header,
+            host_header,
             certificate_header: optional("certificate_header", &trust.certificate_header)?,
             certificate_encoding: trust.certificate_encoding,
             certificate_verified: trust.certificate_verified,
@@ -346,8 +404,8 @@ impl Proxies {
     /// connection from `peer`.
     ///
     /// Nothing is believed from a peer that is not trusted, or that does not send one of the
-    /// secrets when `secret_header` is set: the caller then has `believed` false, no
-    /// certificate and no subject, and as address the peer's own (`None` for
+    /// secrets when `secret_header` is set: the caller then has `believed` false, no scheme,
+    /// host, certificate or subject, and as address the peer's own (`None` for
     /// [`PeerTrust::Untrusted`] and [`PeerTrust::Trusted`]). A caller may log a header that came
     /// from a peer it does not believe.
     pub fn read(&self, peer: PeerTrust, headers: &[(&str, &[u8])]) -> Caller {
@@ -366,8 +424,15 @@ impl Proxies {
                 ..Caller::default()
             };
         }
+        let Reported {
+            address,
+            scheme,
+            host,
+        } = self.reported(headers);
         Caller {
-            address: self.client_address(headers),
+            address,
+            scheme,
+            host,
             certificate: self.certificate(headers),
             subject: self.subject(headers),
             believed: true,
@@ -396,13 +461,49 @@ impl Proxies {
         found.into()
     }
 
+    /// What a believed proxy reported of the client.
+    fn reported(&self, headers: &[(&str, &[u8])]) -> Reported {
+        if self.address_header == "forwarded" {
+            return self.forwarded(headers).unwrap_or_default();
+        }
+        Reported {
+            address: self.client_address(headers),
+            scheme: one_value(headers, self.scheme_header.as_deref()).and_then(Scheme::parse),
+            host: one_value(headers, self.host_header.as_deref()).and_then(checked_host),
+        }
+    }
+
+    /// The walk of [`client_address`](Self::client_address) over each `for` of the `forwarded`
+    /// header, with the scheme and host of the element it stops at: the one the outermost
+    /// trusted proxy wrote. An element that is not well formed or whose `for` is no address ends
+    /// the walk, never skipped, for what stands left of it is the client's own text.
+    fn forwarded(&self, headers: &[(&str, &[u8])]) -> Option<Reported> {
+        for value in named(headers, &self.address_header).into_iter().rev() {
+            let mut rest = Some(value);
+            while let Some(text) = rest {
+                let (element, before) = rfc7239::last_element(text)?;
+                let node = std::str::from_utf8(element.node.as_deref()?).ok()?;
+                let address = node_address(node, Syntax::Forwarded)?;
+                if !self.trusts(address) {
+                    return Some(Reported {
+                        address: Some(address),
+                        scheme: as_text(&element.proto).and_then(Scheme::parse),
+                        host: as_text(&element.host).and_then(checked_host),
+                    });
+                }
+                rest = before;
+            }
+        }
+        None
+    }
+
     /// The first hop from the right of the address header that is no trusted proxy. A header
     /// sent twice is one list, in order. What stands left of that hop is the client's own text
     /// and is not read.
     fn client_address(&self, headers: &[(&str, &[u8])]) -> Option<IpAddr> {
         for value in named(headers, &self.address_header).into_iter().rev() {
             for hop in std::str::from_utf8(value).ok()?.rsplit(',') {
-                let hop = hop.trim().parse::<IpAddr>().ok()?.to_canonical();
+                let hop = node_address(hop.trim(), Syntax::List)?;
                 if !self.trusts(hop) {
                     return Some(hop);
                 }
@@ -447,6 +548,108 @@ impl Proxies {
         let subject = std::str::from_utf8(value).ok()?.trim();
         (!subject.is_empty()).then(|| subject.to_owned())
     }
+}
+
+/// The part of a [`Caller`] that the address, scheme and host headers give.
+#[derive(Default)]
+struct Reported {
+    address: Option<IpAddr>,
+    scheme: Option<Scheme>,
+    host: Option<String>,
+}
+
+/// How a header writes a hop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Syntax {
+    /// One of a list of addresses: `192.0.2.1`, `2001:db8::1`, or either with a port, the IPv6
+    /// one in brackets then.
+    List,
+    /// The `for` of RFC 7239: an IPv6 address only in brackets, and a port may be obfuscated
+    /// (`_name`).
+    Forwarded,
+}
+
+/// The address of a hop, its port left out.
+fn node_address(node: &str, syntax: Syntax) -> Option<IpAddr> {
+    if let Ok(address) = node.parse::<IpAddr>() {
+        let bare = syntax == Syntax::List || address.is_ipv4();
+        return bare.then(|| address.to_canonical());
+    }
+    let (address, port) = match node.strip_prefix('[') {
+        Some(rest) => {
+            let (address, port) = bracketed(rest)?;
+            (IpAddr::V6(address), port)
+        }
+        None => {
+            let (address, port) = node.split_once(':')?;
+            (IpAddr::V4(address.parse().ok()?), Some(port))
+        }
+    };
+    let obfuscated = |port: &str| {
+        syntax == Syntax::Forwarded
+            && port.strip_prefix('_').is_some_and(|name| {
+                !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+            })
+    };
+    port.is_none_or(|port| is_port(port) || obfuscated(port))
+        .then(|| address.to_canonical())
+}
+
+/// An IPv6 address and the port after it, from the text following the `[`.
+fn bracketed(rest: &str) -> Option<(Ipv6Addr, Option<&str>)> {
+    let (address, rest) = rest.split_once(']')?;
+    let port = match rest {
+        "" => None,
+        _ => Some(rest.strip_prefix(':')?),
+    };
+    Some((address.parse().ok()?, port))
+}
+
+fn is_port(text: &str) -> bool {
+    text.bytes().all(|byte| byte.is_ascii_digit()) && text.parse::<u16>().is_ok()
+}
+
+/// `text` when it is a host with an optional port: dot-separated labels of ASCII letters, digits,
+/// `-` and `_` (an IPv4 address among them), or an IPv6 address in brackets.
+fn checked_host(text: &str) -> Option<String> {
+    let port = match text.strip_prefix('[') {
+        Some(rest) => bracketed(rest)?.1,
+        None => {
+            let (name, port) = match text.split_once(':') {
+                Some((name, port)) => (name, Some(port)),
+                None => (text, None),
+            };
+            let label = |label: &str| {
+                !label.is_empty()
+                    && label
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+            };
+            let name = name.strip_suffix('.').unwrap_or(name);
+            if !name.split('.').all(label) {
+                return None;
+            }
+            port
+        }
+    };
+    port.is_none_or(is_port).then(|| text.to_owned())
+}
+
+/// A value of a `forwarded` element, when it has one that is text.
+fn as_text(value: &Option<Vec<u8>>) -> Option<&str> {
+    std::str::from_utf8(value.as_deref()?).ok()
+}
+
+/// The value of the header called `name` when it is sent once and is text.
+fn one_value<'a>(headers: &[(&str, &'a [u8])], name: Option<&str>) -> Option<&'a str> {
+    let values = named(headers, name?);
+    let [value] = values.as_slice() else {
+        return None;
+    };
+    Some(std::str::from_utf8(value).ok()?.trim())
 }
 
 /// The values of every header called `name`, in the order sent.
@@ -497,11 +700,15 @@ fn network(entry: &str) -> Result<IpNet, TrustError> {
     Ok(network)
 }
 
-/// A header name in lower case, which is a token as RFC 9110 section 5.6.2 has it.
+/// Whether `byte` may be in a token as RFC 9110 section 5.6.2 has it.
+fn is_token_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte)
+}
+
+/// A header name in lower case, which is a token.
 fn header_name(key: &'static str, given: &str) -> Result<String, TrustError> {
     let name = given.trim();
-    let token = |byte: u8| byte.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&byte);
-    if name.is_empty() || !name.bytes().all(token) {
+    if name.is_empty() || !name.bytes().all(is_token_byte) {
         return Err(TrustError::at(key, given, "not a header's name"));
     }
     Ok(name.to_ascii_lowercase())

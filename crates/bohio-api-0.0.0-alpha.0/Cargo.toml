@@ -1,4 +1,4 @@
-# bohio/crates/bohio-api at 25c7ff51ad8604be715544eaac8d406b6e003c61, with what it inherits written out.
+# bohio/crates/bohio-api at 47d3bc6040d1d2a6dc304bc98dc4c4c0e52c5318, with what it inherits written out.
 test = [{ name = "contract", required-features = ["testing"] }]
 [package]
 name = "bohio-api"
@@ -23,16 +23,16 @@ testing = []
 [dependencies]
 [dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "db837c57707d59e77779b903b5ba987f4c03292d"
+rev = "60dded531dc11a90329eb705c0d4b59d0886dda8"
 features = ["provider"]
 [dev-dependencies]
 [dev-dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "db837c57707d59e77779b903b5ba987f4c03292d"
+rev = "60dded531dc11a90329eb705c0d4b59d0886dda8"
 features = ["provider", "load"]
 [dev-dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "db837c57707d59e77779b903b5ba987f4c03292d"
+rev = "60dded531dc11a90329eb705c0d4b59d0886dda8"
 default-features = false
 features = ["json"]
 [lints]

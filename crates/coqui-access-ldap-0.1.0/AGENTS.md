@@ -77,6 +77,9 @@ impl Directory for LdapAccounts { /* by "name", "id" and (when allowed) "filter"
   (intermediate: TLS 1.2 with extended master secret, and 1.3; resumption off); `non_defaults()`
   reports what it allows past that default as `Tls(..)`, nothing as built. Without one, ldap3's own rustls
   defaults apply and nothing is reported.
+- **A stored password does not follow a changed server.** `url` (its scheme, host and port), `start_tls`, `ca_file` and
+  `allow_cleartext_password` carry `x-destination` in the schema: guatiao's `unredact` refuses to put a stored
+  `bind_password` back when one of them changed, and the person types it again.
 - **Bind methods.** The search account (`bind_method`): `simple` (`bind` + `bind_password`, or neither: anonymous), `gssapi` (SASL
   GSSAPI as the process's own credentials; the provider takes no keytab or ticket-cache path because libgssapi reads them from the
   environment: `KRB5CCNAME`, `KRB5_CLIENT_KTNAME`, `KRB5_CONFIG`; Windows uses the process's account; over plain `ldap://` the

@@ -8,11 +8,13 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use agentic_host::files::{failure, word};
 use agentic_host::guatiao::library::{Object, ProviderError};
-use agentic_host::model::{Delivery, TerminalExit, TerminalOpen};
-use agentic_host::{Terminal, unavailable};
+use agentic_host::model::{Delivery, Ending, LineModel, Notice, TerminalExit, TerminalOpen};
+use agentic_host::{Terminal, TerminalOffers, unavailable};
 use bohio_client::Error;
 use bohio_client::shell::{Event, Shell};
+use bohio_proto::line::{self, Done, LineSettings};
 use bohio_proto::shell::{Program, Request};
 
 use crate::node::error::{invalid, provider_error};
@@ -58,6 +60,8 @@ fn request_of(open: &TerminalOpen, core: &Core) -> Result<Request, ProviderError
         rows: open.rows,
         timeout_ms: None,
         session: None,
+        // The node's terminals take no asker here, so the host is not to send a question.
+        asks: None,
     };
     request.cwd = open.cwd.clone().or_else(|| core.settings.cwd.clone());
     request.env = environment(open.clear_env, &open.env);
@@ -73,10 +77,19 @@ impl Source for Frames {
             return match self.0.next(Some(wait)) {
                 Ok(Some(Event::Data(bytes))) => Ok(Some(Frame::Output(0, bytes))),
                 Ok(Some(Event::Signalled(signalled))) => Ok(Some(Frame::Signalled(signalled))),
-                Ok(Some(Event::Exit(exit))) => Ok(Some(Frame::Exit(TerminalExit::new(
-                    exit.code.map(i64::from),
-                    exit.signal.map(i64::from),
+                Ok(Some(Event::Notice(notice))) => Ok(Some(Frame::Notice(Notice::new(
+                    &notice.severity,
+                    &notice.code,
+                    &notice.text,
                 )))),
+                Ok(Some(Event::Done(done))) => Ok(Some(Frame::Done(done))),
+                Ok(Some(Event::Exit(exit))) => Ok(Some(Frame::Exit(
+                    TerminalExit::new(exit.code.map(i64::from), exit.signal.map(i64::from)),
+                    exit.ended.map(|ended| match ended.text {
+                        Some(text) => Ending::new(&ended.why).text(&text),
+                        None => Ending::new(&ended.why),
+                    }),
+                ))),
                 Ok(Some(_)) => continue,
                 Ok(None) => Err(None),
                 Err(Error::Timeout) => Ok(None),
@@ -124,6 +137,8 @@ pub(crate) fn open(
     .into_object())
 }
 
+impl TerminalOffers for Session {}
+
 impl Terminal for Session {
     fn read(&self, dst: &mut [u8], wait_ms: u64) -> Result<i64, ProviderError> {
         self.pump.read(0, dst, Duration::from_millis(wait_ms))
@@ -143,6 +158,7 @@ impl Terminal for Session {
         if let Some(exit) = self.pump.wait(Duration::ZERO)? {
             return Ok(exit);
         }
+        self.pump.closing();
         let _ = self.shell.kill();
         Ok(match self.pump.wait(self.kill_wait) {
             Ok(Some(exit)) => exit,
@@ -171,6 +187,99 @@ impl Terminal for Session {
             .map_err(|error| provider_error(&error))?;
         Ok(self.pump.delivery(self.kill_wait))
     }
+
+    fn notices(&self) -> Result<Vec<Notice>, ProviderError> {
+        Ok(self.pump.notices())
+    }
+
+    fn send_break(&self, millis: u64) -> Result<(), ProviderError> {
+        if !self.shell.serves(line::BREAK) {
+            return Err(ProviderError::unsupported(
+                "the node's terminal has no Break",
+            ));
+        }
+        let held = Duration::from_millis(millis);
+        let id = self
+            .shell
+            .send_break(held)
+            .map_err(|error| provider_error(&error))?;
+        self.answer(id, held).map(drop)
+    }
+
+    fn line(&self) -> Result<LineModel, ProviderError> {
+        // A request that names nothing only asks.
+        self.set_line(LineModel::default())
+    }
+
+    fn set_line(&self, line: LineModel) -> Result<LineModel, ProviderError> {
+        if !self.shell.serves(line::LINE) {
+            return Err(ProviderError::unsupported(
+                "the node's terminal is no serial line",
+            ));
+        }
+        let id = self
+            .shell
+            .set_line(settings_of(line)?)
+            .map_err(|error| provider_error(&error))?;
+        let now = self
+            .answer(id, Duration::ZERO)?
+            .line
+            .ok_or_else(|| failure(word::IO, "the node's answer could not be used"))?;
+        Ok(model_of(now))
+    }
+
+    fn ending(&self) -> Result<Option<Ending>, ProviderError> {
+        Ok(self.pump.ending())
+    }
+}
+
+impl Session {
+    /// The node's answer to request `id`, waiting `kill_wait` past the `held` it takes.
+    fn answer(&self, id: u64, held: Duration) -> Result<Done, ProviderError> {
+        let done = self.pump.done(id, self.kill_wait.saturating_add(held))?;
+        match done.error {
+            Some(body) => Err(provider_error(&Error::Remote(body))),
+            None => Ok(done),
+        }
+    }
+}
+
+/// The settings as the wire carries them; a number past its field is a setting no line has.
+fn settings_of(line: LineModel) -> Result<LineSettings, ProviderError> {
+    let no_line = |_| invalid("no serial line has such a setting");
+    Ok(LineSettings {
+        baud_rate: line
+            .baud_rate
+            .map(u32::try_from)
+            .transpose()
+            .map_err(no_line)?,
+        data_bits: line
+            .data_bits
+            .map(u8::try_from)
+            .transpose()
+            .map_err(no_line)?,
+        parity: line.parity,
+        stop_bits: line
+            .stop_bits
+            .map(u8::try_from)
+            .transpose()
+            .map_err(no_line)?,
+        flow_control: line.flow_control,
+        dtr: line.dtr,
+        rts: line.rts,
+    })
+}
+
+fn model_of(settings: LineSettings) -> LineModel {
+    let mut line = LineModel::default();
+    line.baud_rate = settings.baud_rate.map(u64::from);
+    line.data_bits = settings.data_bits.map(u64::from);
+    line.parity = settings.parity;
+    line.stop_bits = settings.stop_bits.map(u64::from);
+    line.flow_control = settings.flow_control;
+    line.dtr = settings.dtr;
+    line.rts = settings.rts;
+    line
 }
 
 impl Drop for Session {

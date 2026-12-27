@@ -1,15 +1,16 @@
-//! `reading.json`, `validation.json`, `names.json`, `source.json`, `digest.json`, `compose.json`
-//! and `effective.json`.
+//! `reading.json`, `validation.json`, `names.json`, `source.json`, `digest.json`, `archive.json`,
+//! `requirements.json`, `harness.json`, `commands.json`, `compose.json` and `effective.json`.
 
 use std::collections::BTreeMap;
 
 use super::support::{bytes_of, compare, facts_of, object, settings_of, strings};
 use super::{Report, Runner};
 use crate::{
-    Change, Document, Environment, Error, OverlayTree, Source, TreeEntry, applies, compose,
-    composed_environment, digest_entries, environments, normalize_name, preparation,
-    read_catalog_document, read_document, read_dotenv, read_env_script_output, root_variable,
-    skill_flags, valid_overlay_name, validate,
+    Change, Document, Environment, Error, OverlayTree, Source, TreeEntry, applies,
+    check_requirements, compose, composed_environment, digest_entries, environments,
+    harness_context_of, harness_delegate_of, normalize_name, preparation, read_catalog_document,
+    read_document, read_dotenv, read_env_script_output, root_variable, skill_flags,
+    valid_overlay_name, validate,
 };
 use serde_json::{Value, json};
 
@@ -113,6 +114,20 @@ pub(super) fn validation(runner: &Runner) -> Report {
     })
 }
 
+pub(super) fn requirements(runner: &Runner) -> Report {
+    runner.each("requirements.json", |case| {
+        let text = case["text"].as_str().expect("text");
+        let checked = check_requirements(text, case["locked"] == true);
+        let got = match &checked {
+            Ok(()) => json!({"valid": true}),
+            Err(error) => json!({"error": error.class.as_str()}),
+        };
+        (got == case["expect"])
+            .then_some(())
+            .ok_or(format!("{checked:?}"))
+    })
+}
+
 pub(super) fn names(runner: &Runner) -> Report {
     runner.each("names.json", |case| {
         let name = case["name"].as_str().expect("name");
@@ -144,6 +159,93 @@ pub(super) fn source(runner: &Runner) -> Report {
             Err(_) if expect.get("error").is_some() => Ok(()),
             Err(error) => Err(error.to_string()),
         }
+    })
+}
+
+pub(super) fn archive(runner: &Runner) -> Report {
+    runner.each_answered("archive.json", |case| {
+        let expect = &case["expect"];
+        if expect["error"] == "name-mismatch" {
+            return Ok(Some(
+                "no function compares the two names an archive's format holds",
+            ));
+        }
+        let mut entries = Vec::new();
+        for item in case["members"].as_array().expect("members") {
+            let name = item["name"].as_str().expect("a name");
+            let (name, entry) = match item["type"].as_str().unwrap_or("file") {
+                "dir" => (name.strip_suffix('/').unwrap_or(name), TreeEntry::Directory),
+                "symlink" | "hardlink" => (name, TreeEntry::Symlink),
+                "special" => (name, TreeEntry::Special),
+                _ => {
+                    let text = item["text"].as_str().expect("text");
+                    (name, TreeEntry::File(text.as_bytes().to_vec()))
+                }
+            };
+            entries.push((name, entry));
+        }
+        let found = digest_entries(
+            entries
+                .iter()
+                .map(|(name, entry)| (name.split('/').map(str::as_bytes).collect(), entry)),
+        );
+        let got = match found {
+            Ok(tree) => {
+                let lines: Vec<String> = tree
+                    .lines()
+                    .into_iter()
+                    .map(|line| String::from_utf8(line).expect("lines are UTF-8"))
+                    .collect();
+                json!({"digest": tree.digest.to_string(), "lines": lines})
+            }
+            Err(error) => json!({"error": error.class.as_str()}),
+        };
+        (got == *expect).then_some(None).ok_or(format!("{got}"))
+    })
+}
+
+fn valid(manifest: &Value) -> Result<Document, String> {
+    let manifest = manifest.as_object().expect("a manifest").clone();
+    let issues = validate(&manifest, None);
+    issues
+        .is_empty()
+        .then_some(manifest)
+        .ok_or(format!("{issues:?}"))
+}
+
+pub(super) fn harness(runner: &Runner) -> Report {
+    runner.each_answered("harness.json", |case| {
+        let manifest = valid(&case["manifest"])?;
+        let tree = OverlayTree::from_paths(
+            case["files"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|path| path.as_str().expect("a path").to_owned()),
+        );
+        let id = case["harness"].as_str().expect("a harness");
+        let delegate = harness_delegate_of(&manifest, id).map(|hint| {
+            json!({"default": hint.default, "sources": hint.sources, "max_running": hint.max_running})
+        });
+        let got = json!({"context": harness_context_of(&manifest, id, &tree), "delegate": delegate});
+        let expect = &case["expect"];
+        if got["context"] != expect["context"] || got["delegate"] != expect["delegate"] {
+            return Err(got.to_string());
+        }
+        Ok(Some(
+            "no function gives a harness's hints together; its context and delegate are checked",
+        ))
+    })
+}
+
+pub(super) fn commands(runner: &Runner) -> Report {
+    runner.each_answered("commands.json", |case| {
+        for manifest in case["overlays"].as_object().expect("overlays").values() {
+            valid(manifest)?;
+        }
+        Ok(Some(
+            "no function lists the commands overlays expose; the manifests are checked",
+        ))
     })
 }
 

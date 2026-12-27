@@ -45,6 +45,31 @@ pub fn verify_mac(key: &[u8], domain: &str, parts: &[&[u8]], given: &[u8]) -> bo
   made for one domain is not another's. Any key length. `verify_mac` recomputes and compares in
   constant time (`verify_slice`); a tag of another length is `false`.
 
+## Signed tickets (`coqui_access_kit::ticket`)
+
+A text a URL carries for a short while, for a player or a device that can send no header.
+
+```rust
+pub const LEAST_KEY_BYTES: usize = 32;
+pub const MOST_HOLDER_BYTES: usize = 512;
+pub struct Tickets;                       // Debug: the domain and how many keys, never one
+pub fn Tickets::new(domain: impl Into<String>, keys: &[&[u8]]) -> Result<Tickets, TicketError>;
+pub fn Tickets::issue(&self, holder: &str, scope: &str, until_ms: i64) -> Result<(String, Ticket), TicketError>;
+pub fn Tickets::open(&self, text: &str, scope: &str, now_ms: i64) -> Option<Ticket>;
+pub struct Ticket { pub holder: String, pub name: String, pub until_ms: i64 }          // non_exhaustive
+pub enum TicketError { NoKey, WeakKey { least }, LongHolder { most }, NoRandom }       // non_exhaustive
+```
+
+- Checked by its signature alone (`secret::mac` over the whole text and the scope), so any process with the key reads it and
+  nothing is kept to check one. **Signed, not sealed**: whoever sees the address reads the holder, so give an id (a
+  session's, a key's), never a person's name, with its kind first (`s:`, `k:`) where there is more than one.
+- The scope is what it opens, and is not in the text: `open` is given it, and a ticket for one thing never opens another.
+  `None` does not say why (ended, another scope, not signed here), on purpose.
+- The first key signs and every key opens: put a new key first and keep the old one until its last ticket has ended. A
+  domain a purpose, whatever the key.
+- **The host's:** the clock, the keys, how long one lasts, whether the holder still stands, and revoking: keep the `name` of a
+  revoked ticket until its `until_ms`.
+
 ## Sealed secrets (`coqui_access_kit::seal`; `Sealer`, `Sealable`, `SealError` at the root)
 
 ```rust
@@ -703,6 +728,7 @@ impl Sessions {
     pub fn new(table: Arc<dyn Table<SessionRecord>>, limits: SessionLimits) -> Result<Self, SessionError>;
     pub fn clock(self, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self;
     pub fn issue(&self, who: SignedIn) -> Result<(String, Session), SessionError>;
+    pub fn import(&self, token_sha256: [u8; 32], who: SignedIn, issued: i64, seen: i64, until: Option<i64>) -> Result<Session, SessionError>;
     pub fn check(&self, token: &str) -> Result<Checked, SessionError>;
     pub fn standing(&self, id: &str) -> Result<Checked, SessionError>;
     pub fn touch(&self, id: &str, person: &str) -> Result<(), SessionError>;
@@ -723,6 +749,21 @@ impl Sessions {
   under domain `"session"`, compared in constant time. `standing(id)` skips the secret check
   for a host that already verified who asks (its own verified bearer, or an open stream);
   never pass an id a request merely claims.
+- **A token made elsewhere** is carried over with `import`, from `token_sha256`, the SHA-256 of the whole token: `check` and
+  `end` then take the token itself. **Only for tokens of at least 128 random bits**: the digest is neither salted nor slow,
+  and the session's id, written in logs and lists, is derived from it (by a hash under a domain of its own, so the id is
+  not the digest). The record keeps a hash of the digest under another domain. `check` and `end` look for an imported
+  session when the token has not the form `<id>.<secret>` or no record has that id; an imported record is never opened by
+  `<its id>.<anything>`, nor an issued one by the digest.
+- `import` ends the session at the earlier of `until` and `issued + lasts_s` (`until` only shortens). `seen` is when the
+  token was last used (Unix seconds), held between `issued` and now: `idle_s` runs from it and `per_person` orders by it.
+  It is `Refused` for a `person` holding a NUL, an `issued` more than 60 s ahead of the clock, and, when the digest is not
+  held, a session that has already run out, by its end or by `idle_s` since `seen`. It evicts nothing; the next `issue`
+  counts it towards `per_person`, and everything else (`list`, `touch`, `standing`, `end_id`, `end_all`, `sweep`) treats
+  it as any session.
+- **Importing a digest again** answers the session held, unchanged, whatever the other arguments say of it (also when what
+  they give has run out by now), so a carry-over that stopped half way can be run again. A session signed out or swept is
+  not remembered, so importing it again brings it back: a host imports once and then drops its old store.
 - `check`, `standing` and `list` only read; any table read error (`Unavailable`, `Invalid`,
   `Unreadable`) answers `SessionError::Unavailable` (never `Gone` or `Refused`). An
   unreadable record fails its own key with `Unavailable`, is omitted from `list`, and is
@@ -756,8 +797,10 @@ impl Sessions {
 pub struct SessionCookie;               // Debug, Clone, PartialEq, Eq
 impl SessionCookie {
     pub fn new(name: &str) -> Result<Self, String>;   // "__Host-" (Path=/) or "__Secure-" only; valid cookie name
-    pub fn path(self, path: &str) -> Result<Self, String>;   // "__Secure-" only; starts with `/`, no `;` or controls
-    pub fn partitioned(self) -> Self;                 // SameSite=None; Partitioned
+    pub fn over_plain_http(name: &str) -> Result<Self, String>;   // no `Secure`; neither prefix, in any case
+    pub fn is_plain_http(&self) -> bool;              // made with `over_plain_http`: for a host to report
+    pub fn path(self, path: &str) -> Result<Self, String>;   // not on "__Host-"; starts with `/`, no `;` or controls
+    pub fn partitioned(self) -> Result<Self, String>;   // SameSite=None; Partitioned; `Err` over plain HTTP
     pub fn set(&self, token: &str, lasts: Duration) -> String;
     pub fn clear(&self) -> String;
     pub fn read<'h>(&self, headers: &[(&str, &'h [u8])]) -> Option<&'h str>;   // None if sent twice
@@ -765,8 +808,31 @@ impl SessionCookie {
 pub fn own_page(headers: &[(&str, &[u8])], own: &[&str]) -> bool;
 ```
 
-- `SessionCookie::set` and `clear` always emit `HttpOnly; Secure` and `SameSite=Strict`
-  (or `SameSite=None; Partitioned` after `partitioned()`).
+- `SessionCookie::set` and `clear` always emit `HttpOnly` and `SameSite=Strict` (or `SameSite=None; Partitioned`
+  after `partitioned()`), and `Secure` unless the cookie was made with `over_plain_http`.
+- **`over_plain_http` is for a server with no TLS**, such as one on a home network, where a browser drops a `Secure`
+  cookie. **It gives up the transport: anybody on the network can read the token and replay it**, and can set or replace
+  the cookie. A name with `__Host-` or `__Secure-`, in any letter case, is refused, since a browser refuses it without
+  `Secure`. It takes `path`, for a host served under a prefix. `own_page` takes an `http://host:port` page like any
+  other (over plain HTTP a browser sends `Origin` but no `Sec-Fetch-Site`, which `own_page` does not require).
+- **A host reached both ways** holds two cookies and picks one for each request by whether the browser sent it over
+  TLS: a believed proxy's word where it gave one (`coqui-access-claims`' `Caller::scheme`), else the host's own
+  connection. So a proxy saying `http` wins over a TLS connection from it, and one that ends TLS must report the scheme
+  (`scheme_header`, or `forwarded`), or the cookie is written without `Secure`.
+
+  ```rust
+  let secure = SessionCookie::new("__Secure-app")?.path("/app")?;
+  let plain = SessionCookie::over_plain_http("app")?.path("/app")?;
+  // caller: coqui_access_claims::forwarded::Caller; own_tls: whether the request's connection is TLS
+  let over_tls = caller.scheme.map_or(own_tls, |scheme| scheme == Scheme::Https);
+  let cookie = if over_tls { &secure } else { &plain };
+  ```
+
+  It sets, reads and clears the cookie picked and never falls back to the other, and gives `own_page` the origin of
+  that transport (`https://…` or `http://…`). The names differ, so **what was set over plain HTTP, by the host or by
+  somebody on the network, is not read as the `Secure` cookie**. That keeps the cookies apart, not the tokens: a token
+  read off the plain network opens its session over TLS too. A sign-out ends the session (`Sessions::end`), which is
+  what counts; over TLS a host may clear both cookies.
 - `read` matches `Cookie` header names without ASCII case and returns `None` if the named
   cookie is absent, empty, non-UTF-8, or appears more than once (in one header or across
   headers).

@@ -1,4 +1,4 @@
-# bohio/crates/bohio at 25c7ff51ad8604be715544eaac8d406b6e003c61, with what it inherits written out.
+# bohio/crates/bohio at 47d3bc6040d1d2a6dc304bc98dc4c4c0e52c5318, with what it inherits written out.
 bin = [{ name = "bohio", path = "src/main.rs", required-features = ["cli"], doc = false }]
 test = [{ name = "gui", required-features = ["gui"] }, { name = "gui_presence", required-features = ["gui"] }, { name = "gui_helper", required-features = ["gui"] }, { name = "gui_stream", required-features = ["gui"] }, { name = "cli", required-features = ["cli"] }, { name = "embed", required-features = ["cli"] }, { name = "link", required-features = ["cli"] }, { name = "transports", required-features = ["cli"] }, { name = "windows", required-features = ["cli"] }, { name = "pairing", required-features = ["cli"] }, { name = "tools_gui", required-features = ["gui"] }, { name = "mcp", required-features = ["cli"] }, { name = "console", required-features = ["cli"] }, { name = "power_media", required-features = ["cli"] }, { name = "plugins", required-features = ["cli"] }, { name = "ssh", required-features = ["cli", "ssh"] }, { name = "gui_helper_exec", required-features = ["gui", "cli"] }]
 [package]
@@ -21,7 +21,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = ["cli", "serial", "ssh", "zstd", "gui"]
-node = ["guatiao/load", "dep:guatiao-source-remote", "dep:bohio-client", "dep:bohio-transfer", "dep:coqui-transport", "dep:cabuya", "dep:coqui-peer", "dep:coqui-transport-pipe", "dep:coqui-transport-web", "dep:coqui-peer-tls", "dep:rustls", "dep:toml", "dep:toml_edit", "dep:anycfg", "dep:globset", "dep:regex", "dep:sysinfo", "dep:getrandom", "dep:x509-parser", "dep:serde_json", "dep:xxhash-rust"]
+node = ["guatiao/load", "dep:guatiao-source-remote", "dep:guatiao-serde", "dep:bohio-client", "dep:bohio-transfer", "dep:coqui-transport", "dep:cabuya", "dep:coqui-peer", "dep:coqui-transport-pipe", "dep:coqui-transport-web", "dep:coqui-peer-tls", "dep:rustls", "dep:toml", "dep:toml_edit", "dep:anycfg", "dep:globset", "dep:regex", "dep:sysinfo", "dep:getrandom", "dep:x509-parser", "dep:serde_json", "dep:xxhash-rust"]
 zstd = ["node", "bohio-transfer/zstd", "bohio-client/zstd"]
 zstdmt = ["zstd", "bohio-transfer/zstdmt"]
 serial = ["node", "dep:bohio-provider-serial"]
@@ -44,11 +44,16 @@ path = "providers/ssh"
 optional = true
 [dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "db837c57707d59e77779b903b5ba987f4c03292d"
+rev = "60dded531dc11a90329eb705c0d4b59d0886dda8"
 features = ["provider"]
+[dependencies.guatiao-serde]
+git = "https://github.com/Boriken-Dev/guatiao"
+rev = "60dded531dc11a90329eb705c0d4b59d0886dda8"
+default-features = false
+optional = true
 [dependencies.guatiao-source-remote]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "db837c57707d59e77779b903b5ba987f4c03292d"
+rev = "60dded531dc11a90329eb705c0d4b59d0886dda8"
 default-features = false
 optional = true
 [dependencies.bohio-proto]
@@ -62,32 +67,32 @@ default-features = false
 optional = true
 [dependencies.coqui-transport]
 git = "https://github.com/Boriken-Dev/coqui-transport"
-rev = "0474d3d1942c94d53f4ebf80f074faf66cb61c12"
+rev = "518f6b692f6e89fa2a22a6960c10b20984081a1f"
 default-features = false
 features = ["process"]
 optional = true
 [dependencies.cabuya]
 git = "https://github.com/Boriken-Dev/cabuya"
-rev = "75a62bcd19df197c3bc3e3b485baf80ffbb0ecaf"
+rev = "0596853f416c178d3c600ae243554953e91d9f27"
 features = ["sealed", "forward"]
 optional = true
 [dependencies.coqui-peer]
 git = "https://github.com/Boriken-Dev/coqui-peer"
-rev = "77490317988a2e90b72f3a877e321f16a7f6271b"
+rev = "0af42bb803bf8f8f3e1c3fa96be05e44f8436429"
 optional = true
 [dependencies.coqui-transport-pipe]
 git = "https://github.com/Boriken-Dev/coqui-transport-pipe"
-rev = "2b91122b51c2088be5003942863ee685a4ad45c4"
+rev = "2c8534d0d04714f20c0471ec8051b9ef8b1cca6c"
 features = ["channel"]
 optional = true
 [dependencies.coqui-transport-web]
 git = "https://github.com/Boriken-Dev/coqui-transport-web"
-rev = "229434c420a9a55282c6b2e413cff905eb8721d8"
+rev = "e5d22ca62ff894c3285eb77e388709ac0ca32ab6"
 features = ["websocket", "webtransport"]
 optional = true
 [dependencies.coqui-peer-tls]
 git = "https://github.com/Boriken-Dev/coqui-peer-tls"
-rev = "8244831bf9904413f0ddcd68e27bcd5528ceada1"
+rev = "427daf8d130e2a55fc9288c7953bab79ab0b13cc"
 features = ["generate", "platform-roots"]
 optional = true
 [dependencies.rustls]
@@ -169,7 +174,7 @@ optional = true
 [dependencies.image]
 version = "0.25"
 default-features = false
-features = ["png", "jpeg"]
+features = ["png", "jpeg", "bmp"]
 optional = true
 [dependencies.image-webp]
 version = "0.2"
@@ -205,6 +210,9 @@ version = "0.2"
 version = "6"
 default-features = false
 features = ["proxy", "default-rt"]
+[target."cfg(target_os = \"linux\")".dependencies.pulseaudio]
+version = "0.3"
+default-features = false
 [target."cfg(target_os = \"linux\")".dependencies.ashpd]
 version = "0.14"
 default-features = false
@@ -237,7 +245,19 @@ features = ["std", "libc", "CGDirectDisplay", "CGDisplayConfiguration", "CGError
 [target."cfg(target_os = \"macos\")".dependencies.objc2-screen-capture-kit]
 version = "0.3"
 default-features = false
-features = ["std", "block2", "SCScreenshotManager", "SCShareableContent", "SCStream", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"]
+features = ["std", "block2", "SCScreenshotManager", "SCShareableContent", "SCStream", "dispatch2", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-media"]
+[target."cfg(target_os = \"macos\")".dependencies.objc2-core-media]
+version = "0.3"
+default-features = false
+features = ["std", "CMBase", "CMBlockBuffer", "CMFormatDescription", "CMSampleBuffer", "objc2-core-audio-types"]
+[target."cfg(target_os = \"macos\")".dependencies.objc2-core-audio-types]
+version = "0.3"
+default-features = false
+features = ["std", "CoreAudioBaseTypes"]
+[target."cfg(target_os = \"macos\")".dependencies.dispatch2]
+version = "0.3"
+default-features = false
+features = ["std", "objc2"]
 [target."cfg(target_os = \"macos\")".dependencies.enigo]
 version = "0.6"
 default-features = false
@@ -255,7 +275,7 @@ features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_Foundation", "Win
 [target."cfg(windows)".dependencies.windows]
 version = "0.62"
 default-features = false
-features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_RemoteDesktop", "Win32_System_StationsAndDesktops", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"]
+features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_RemoteDesktop", "Win32_System_StationsAndDesktops", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"]
 [target."cfg(windows)".dependencies.windows-service]
 version = "0.8"
 optional = true
@@ -279,6 +299,9 @@ features = ["std", "fmt", "env-filter", "ansi"]
 [dev-dependencies.bohio-api]
 path = "crates/bohio-api"
 features = ["testing"]
+[dev-dependencies.bohio-client]
+path = "crates/bohio-client"
+features = ["ask"]
 [dev-dependencies.ctrlc]
 version = "3.5"
 default-features = false
@@ -314,7 +337,7 @@ default-features = false
 [dev-dependencies.image]
 version = "0.25"
 default-features = false
-features = ["png", "jpeg", "webp"]
+features = ["png", "jpeg", "bmp", "webp"]
 [lints]
 [lints.rust]
 missing_docs = "warn"

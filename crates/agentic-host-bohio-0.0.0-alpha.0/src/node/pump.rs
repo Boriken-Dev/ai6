@@ -10,10 +10,14 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use agentic_host::files::{failure, word};
 use agentic_host::guatiao::library::ProviderError;
-use agentic_host::model::{Delivery, TerminalExit};
+use agentic_host::model::{Delivery, Ending, Notice, TerminalExit};
+use agentic_host::{unavailable, vocab};
 use bohio_client::Error;
+use bohio_proto::line::Done;
 use bohio_proto::signal::Signalled;
+use bohio_proto::{ErrorBody, ErrorCode};
 
 use crate::node::error::provider_error;
 
@@ -21,12 +25,19 @@ use crate::node::error::provider_error;
 /// looks again.
 const LOOK: Duration = Duration::from_millis(50);
 
+/// The notices and answers kept for a caller that has not asked for them yet; the oldest goes first.
+const KEPT: usize = 64;
+
 /// One frame of the node's stream, whichever kind of stream it is.
 pub(crate) enum Frame {
     /// Output of stream 0 (standard output, or the terminal) or 1 (standard error).
     Output(usize, Vec<u8>),
     Signalled(Signalled),
-    Exit(TerminalExit),
+    Notice(Notice),
+    /// The answer to a Break or a line's settings.
+    Done(Done),
+    /// How the program ended, and why the session is over when the node says.
+    Exit(TerminalExit, Option<Ending>),
 }
 
 /// Where a pump gets its frames.
@@ -66,6 +77,38 @@ struct State {
     /// Why the stream ended without an exit, as a refusal for every later call.
     failure: Option<ProviderError>,
     signalled: VecDeque<Signalled>,
+    notices: VecDeque<Notice>,
+    done: VecDeque<Done>,
+    /// Why the node said the session is over.
+    said: Option<Ending>,
+    /// Why it is over, seen from here: the stream ended or failed.
+    broke: Option<Ending>,
+    /// The caller asked for the program to be ended.
+    closing: bool,
+}
+
+fn keep<T>(queue: &mut VecDeque<T>, item: T) {
+    if queue.len() >= KEPT {
+        queue.pop_front();
+    }
+    queue.push_back(item);
+}
+
+/// Why a stream that failed with `error` leaves its session over: refused by the node, or else lost.
+fn broken(error: &Error, told: &ProviderError) -> Ending {
+    let refused = matches!(
+        error,
+        Error::Remote(ErrorBody {
+            code: ErrorCode::Denied | ErrorCode::Refused,
+            ..
+        }) | Error::Transport(coqui_transport::Failure::Permission)
+    );
+    let why = if refused {
+        vocab::ending::REFUSED
+    } else {
+        vocab::ending::LOST
+    };
+    Ending::new(why).text(told.message())
 }
 
 /// What the reader thread shares with the handle.
@@ -116,8 +159,18 @@ impl Pump {
                     lock(&self.state).signalled.push_back(signalled);
                     self.changed.notify_all();
                 }
-                Ok(Some(Frame::Exit(exit))) => {
-                    lock(&self.state).exit = Some(exit);
+                Ok(Some(Frame::Notice(notice))) => {
+                    keep(&mut lock(&self.state).notices, notice);
+                }
+                Ok(Some(Frame::Done(done))) => {
+                    keep(&mut lock(&self.state).done, done);
+                    self.changed.notify_all();
+                }
+                Ok(Some(Frame::Exit(exit, why))) => {
+                    let mut state = lock(&self.state);
+                    state.exit = Some(exit);
+                    state.said = why;
+                    drop(state);
                     self.changed.notify_all();
                     return;
                 }
@@ -125,6 +178,10 @@ impl Pump {
                     let mut state = lock(&self.state);
                     if state.exit.is_none() {
                         state.exit = Some(TerminalExit::new(None, None));
+                        state.broke = Some(
+                            Ending::new(vocab::ending::LOST)
+                                .text("the node ended the stream without saying how"),
+                        );
                     }
                     drop(state);
                     self.changed.notify_all();
@@ -132,8 +189,10 @@ impl Pump {
                 }
                 Err(Some(Error::Timeout)) => {}
                 Err(Some(error)) => {
+                    let told = provider_error(&error);
                     let mut state = lock(&self.state);
-                    state.failure = Some(provider_error(&error));
+                    state.broke = Some(broken(&error, &told));
+                    state.failure = Some(told);
                     drop(state);
                     self.changed.notify_all();
                     return;
@@ -259,6 +318,57 @@ impl Pump {
                 .wait_timeout(state, left)
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .0;
+        }
+    }
+
+    /// The node's answer to the Break or line request numbered `id`, waiting up to `wait`.
+    pub(crate) fn done(&self, id: u64, wait: Duration) -> Result<Done, ProviderError> {
+        let until = Instant::now() + wait;
+        let mut state = lock(&self.state);
+        loop {
+            if let Some(at) = state.done.iter().position(|done| done.id == id)
+                && let Some(done) = state.done.remove(at)
+            {
+                return Ok(done);
+            }
+            if state.exit.is_some() || state.failure.is_some() {
+                return Err(unavailable("the terminal is over"));
+            }
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(failure(word::IO, "the node did not answer in time"));
+            }
+            state = self
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// The notices not yet told.
+    pub(crate) fn notices(&self) -> Vec<Notice> {
+        lock(&self.state).notices.drain(..).collect()
+    }
+
+    /// The caller asked for the program to be ended: what [`Pump::ending`] says when the node does not say more.
+    pub(crate) fn closing(&self) {
+        lock(&self.state).closing = true;
+    }
+
+    /// Why the session is over: what the node said, else that the caller ended it, else how the stream broke.
+    /// `None` while it goes on and for a program that came to its own end.
+    pub(crate) fn ending(&self) -> Option<Ending> {
+        let state = lock(&self.state);
+        if state.exit.is_none() && state.failure.is_none() {
+            return None;
+        }
+        match &state.said {
+            // The node's word for a program that just ended, with nothing more to say.
+            Some(said) if said.why == vocab::ending::EXITED && said.text.is_none() => None,
+            Some(said) => Some(said.clone()),
+            None if state.closing => Some(Ending::new(vocab::ending::CLOSED)),
+            None => state.broke.clone(),
         }
     }
 

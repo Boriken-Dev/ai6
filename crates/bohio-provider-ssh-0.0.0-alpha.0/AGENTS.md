@@ -56,7 +56,7 @@ Provider id `ssh`. `[source.<name>] provider = "ssh"` and:
 | `user` | `USER` / `USERNAME` | the account on the host; refused when it starts with `-` or holds whitespace or a control character |
 | `identity` | first of `~/.ssh/id_ed25519`, `id_ecdsa`, `id_rsa` that exists | a private key file (`~/` expanded) |
 | `agent` | `true` | try the keys an agent holds first: the OpenSSH agent's pipe `\\.\pipe\openssh-ssh-agent` (or the pipe `SSH_AUTH_SOCK` names) then Pageant on Windows, `SSH_AUTH_SOCK` elsewhere; no agent is not an error |
-| `password`, `passphrase` | none | **references** (`file:PATH` or `credential:NAME`), never the secret; the node reads them when it builds the source |
+| `password`, `passphrase` | none | **references** (`file:PATH` or `credential:NAME`), never the secret; the node reads them when it builds the source. The schema marks `host`, `port`, `host_key`, `known_hosts` and `host_key_check` as deciding who gets them (`x-destination`) |
 | `host_key` | none | `sha256:HEX` of the host's public key blob; a pinned key is the only one accepted (except under `off`) |
 | `known_hosts` | `~/.ssh/known_hosts` | read by `strict` and `tofu` |
 | `host_key_check` | `strict` | `strict` (pinned or in known_hosts), `tofu` (a host with no entry is trusted at first contact and that key is held for the life of the source), `off` (any key) |
@@ -112,6 +112,21 @@ Building the source never touches the network or a key file; the first `describe
 - A program under a program list is the one the host finds at that name on the account's own `PATH`, not the node's.
 - `describe`: asks for the connection (waiting at most `connect_timeout + operation_timeout`); `available: false` with the reason when it
   fails, and for `reconnect_after` after that without trying again.
+
+## Questions (`open_asking`)
+
+`TerminalSource::open_asking` asks the `Asker` it is given (`bohio_api::ask`) for what the settings leave open, in this order: an
+`identity` question for a host key neither `host_key` nor `known_hosts` knows (never for one that differs from the known one, and not
+with `tofu` or `off`); a `passphrase` for an encrypted key file with no `passphrase` set, up to three times; then, once agent, keys and
+the `password` setting have failed, the host's own questions (`prompts`, keyboard-interactive, its words as they are) or else a
+`password`, up to three times. A declined question leaves the ways that need no answer; `cancelled` and `timed_out` end the opening; both
+fail it with `REFUSED`, and so does a host that is reached and lets nobody in with what it was given (without an asker that is `GONE`, as
+an unreachable one is). The time a question stands does not count against `connect_timeout`; a host that closes the connection
+meanwhile withdraws it.
+
+A live connection the source made by itself is used with no question. One made with answers belongs to the asker's `who()`: it serves
+their terminals only (an empty name shares with nobody), never `open`, files, programs or the desktop, and ends with the last of them. Nothing is written to `known_hosts`:
+the host keeps what was accepted, and gives it back as `host_key` or as the next answer. With `client = "openssh"` nothing is asked.
 
 ## Files (SFTP)
 

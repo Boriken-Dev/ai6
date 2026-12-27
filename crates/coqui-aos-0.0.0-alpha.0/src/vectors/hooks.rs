@@ -1,6 +1,6 @@
 //! `hooks.json`: which hooks an overlay has and whether they are on, what each event's hook is
 //! told, what of its output applies, which calls a `match` selects, the order the hooks of an event
-//! run in, and the environment each gets.
+//! run in, and the environment each gets; and `servers.json`: the environment an MCP server gets.
 
 use std::collections::BTreeMap;
 
@@ -8,9 +8,9 @@ use super::support::{object, strings};
 use super::{Report, Runner};
 use crate::{
     EnvSet, Environment, Facts, Hook, HookEvent, HookFacts, HookRun, HookScope, Limit, OnFailure,
-    OverlayProcess, OverlayTree, Settings, composition_order, fire_event_for_call,
-    hook_environment, hook_matches, hook_order, hook_payload, hook_plan, hook_result,
-    process_environment, read_overlay, resolve, validate,
+    OverlayProcess, OverlayTree, Settings, composed_environment, composition_order,
+    fire_event_for_call, hook_environment, hook_matches, hook_order, hook_payload, hook_plan,
+    hook_result, process_environment, read_overlay, resolve, server_environment, validate,
 };
 use serde_json::{Map, Value, json};
 
@@ -251,17 +251,20 @@ fn order_case(case: &Value) -> Result<(), String> {
         .ok_or(format!("{got}"))
 }
 
-fn environment_case(case: &Value) -> Result<(), String> {
+/// The active overlays of a case, each manifest with its facts, in composition order.
+fn active_of<'a>(
+    case: &Value,
+    overlays: &'a BTreeMap<String, crate::Document>,
+) -> Result<Vec<(&'a crate::Document, Facts)>, String> {
     let raw = &case["facts"];
-    let overlays = overlays_of(case);
     let names = composition_order(
-        &overlays,
-        &resolve(&overlays, &strings(&case["requested"]))
+        overlays,
+        &resolve(overlays, &strings(&case["requested"]))
             .map_err(|cycle| cycle.to_string())?
             .install_order,
     );
     let shared = super::support::facts_of(raw);
-    let active: Vec<(&crate::Document, Facts)> = names
+    Ok(names
         .iter()
         .map(|name| {
             let mut own = shared.clone();
@@ -278,11 +281,21 @@ fn environment_case(case: &Value) -> Result<(), String> {
                 .unwrap_or_default();
             (&overlays[name], own)
         })
-        .collect();
-    let base = Environment::new(
-        shared.base_env.clone(),
+        .collect())
+}
+
+fn base_of(raw: &Value) -> Environment {
+    Environment::new(
+        super::support::facts_of(raw).base_env,
         raw["os"].as_str() == Some("windows"),
-    );
+    )
+}
+
+fn environment_case(case: &Value) -> Result<(), String> {
+    let raw = &case["facts"];
+    let overlays = overlays_of(case);
+    let active = active_of(case, &overlays)?;
+    let base = base_of(raw);
     let pre_env: BTreeMap<String, HookRun> = raw["pre_env"]
         .as_object()
         .into_iter()
@@ -333,6 +346,40 @@ fn environment_case(case: &Value) -> Result<(), String> {
     (got == case["expect"])
         .then_some(())
         .ok_or(format!("{got}"))
+}
+
+pub(super) fn servers(runner: &Runner) -> Report {
+    runner.each("servers.json", |case| {
+        let overlays = overlays_of(case);
+        let active = active_of(case, &overlays)?;
+        let composed = composed_environment(
+            &active,
+            base_of(&case["facts"]),
+            &BTreeMap::new(),
+            &mut Vec::new(),
+        );
+        let session = composed.env.map_err(|error| error.to_string())?;
+        let (manifest, facts) = active
+            .iter()
+            .find(|(_, facts)| Some(facts.identity.as_str()) == case["identity"].as_str())
+            .expect("the server's overlay");
+        let server = case["server"].as_str().expect("a server");
+        let got = match server_environment(&session, manifest, facts, server) {
+            Ok(found) => {
+                let env: Map<String, Value> = found
+                    .env
+                    .values()
+                    .iter()
+                    .map(|(name, value)| (name.clone(), Value::String(value.clone())))
+                    .collect();
+                json!({"env": env, "ungranted": found.ungranted})
+            }
+            Err(error) => json!({"error": error.class.as_str(), "subject": error.subject}),
+        };
+        (got == case["expect"])
+            .then_some(())
+            .ok_or(format!("{got}"))
+    })
 }
 
 pub(super) fn hooks(runner: &Runner) -> Report {

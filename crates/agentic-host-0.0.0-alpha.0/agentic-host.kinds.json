@@ -3,6 +3,9 @@
     {
       "name": "host_terminal",
       "floor_hash": 4168119332,
+      "generations": [
+        3574867261
+      ],
       "object": false,
       "doc": "A source of terminals.",
       "slots": [
@@ -32,12 +35,40 @@
             "kind": "host_terminal_session"
           },
           "doc": "Opens a terminal. The host has already decided the grant: the request holds what the source needs and nothing\nan agent may not ask.\n\n# Errors\n\n`NOT_FOUND` (the program), `BAD_VALUE` (a request the source cannot serve, as a program for a console),\n`GONE` (the source is unavailable), `BUSY`."
+        },
+        {
+          "name": "open_asking",
+          "required": false,
+          "fallible": true,
+          "since": 1,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "asker",
+              "type": "object",
+              "kind": "host_asker",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_terminal_session"
+          },
+          "doc": "Opens a terminal as [`TerminalSource::open`] does, asking `asker` what the source needs to know for it. What an\nanswer gave (a connection logged in, a key trusted) serves only those of the same [`Asker::who`]. A source that\nasks offers `asks`; one that does not opens without a question.\n\n# Errors\n\nAs `open`, and `REFUSED` when an answer was needed and not given, or when none that was given was right."
         }
       ]
     },
     {
       "name": "host_terminal_session",
       "floor_hash": 1879845119,
+      "generations": [
+        2655871301,
+        577826622
+      ],
       "object": true,
       "doc": "One open terminal. Every method takes `&self`: the host reads on one thread and writes on another.",
       "slots": [
@@ -135,6 +166,69 @@
             "type": "value"
           },
           "doc": "Delivers a signal by name (`interrupt`, `terminate`, `kill`, `hangup`, `quit`, `user1`, `user2`).\n\n# Errors\n\n`UNSUPPORTED` when the source has no program to signal (it lacks `signals`)."
+        },
+        {
+          "name": "notices",
+          "required": false,
+          "fallible": true,
+          "since": 1,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What a person should be told since this was last asked. It is asked after a read, whatever the read answered.\n\n# Errors\n\nNever, by default."
+        },
+        {
+          "name": "send_break",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [
+            {
+              "name": "millis",
+              "type": "u64"
+            }
+          ],
+          "doc": "Holds the line in the Break condition for `millis` milliseconds, and returns when it is over.\n\n# Errors\n\n`UNSUPPORTED` when it has none (the source does not offer `break`), `GONE` when the device went away."
+        },
+        {
+          "name": "line",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The settings of the serial line, those that are known.\n\n# Errors\n\n`UNSUPPORTED` when it is no line (the source does not offer `line`), `GONE` when the device went away."
+        },
+        {
+          "name": "set_line",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [
+            {
+              "name": "line",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Changes what `line` names of the serial line's settings, for everybody who uses it, and answers them all as\nthey are then. They hold until they are changed again or the source is built anew.\n\n# Errors\n\nAs `line`, and `BAD_VALUE` for a setting no line has. The line is then as it was."
+        },
+        {
+          "name": "ending",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Why the terminal is over, when the source knows more than that its program ended: it was closed, the link to\nthe machine was lost, the device is gone. `None` while it goes on, and for a program that came to its own end.\nIt is asked after `read` answered `-1` or failed and after `exit` answered; a console whose `read` answers `-1`\nends with it.\n\n# Errors\n\nNever, by default."
         }
       ]
     },
@@ -1057,6 +1151,85 @@
           "doc": "Whether the link to where it runs is up, and how often it has dropped."
         }
       ]
+    },
+    {
+      "name": "host_asker",
+      "floor_hash": 1507931759,
+      "object": true,
+      "doc": "Whoever opened a session, as a source sees them.",
+      "slots": [
+        {
+          "name": "who",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "text"
+          },
+          "doc": "Whose answers these are, in the host's own naming: the person or the task (a run) that opens, never the machine,\nstation or link that carries them. A host that cannot tell them apart gives each opening a name of its own. A\nsource keeps what it got with one's answers (a connection, a key it was told to trust) from every other name; an\nempty name is nobody's, and equal to no other, not even to an empty one.\n\n# Errors\n\nNever, by contract."
+        },
+        {
+          "name": "answered_by",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "text"
+          },
+          "doc": "Who would answer: `person`, `program` or `nobody` ([`crate::vocab::ask`]).\n\n# Errors\n\nNever, by contract."
+        },
+        {
+          "name": "ask",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "question",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_asked"
+          },
+          "doc": "Puts a question and answers at once, before anybody has. The question stands until its [`Asked`] is let go.\n\n# Errors\n\n`BAD_VALUE` for a question the host cannot put. That nobody is there is an outcome, not an error."
+        }
+      ]
+    },
+    {
+      "name": "host_asked",
+      "floor_hash": 3331450061,
+      "object": true,
+      "doc": "One question that was put. Letting go of it withdraws the question.",
+      "slots": [
+        {
+          "name": "outcome",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "wait_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "How it ended, waiting up to `wait_ms` for that; `None` while it stands. An outcome is one of\n[`crate::vocab::ask`]: `answered`, `declined`, `cancelled`, `timed_out`, `nobody`. It stays the same once given. A\nsource takes a word it does not know as `declined`.\n\n# Errors\n\nAnything that keeps the host from telling."
+        },
+        {
+          "name": "values",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "map"
+          },
+          "sensitive": true,
+          "doc": "What was filled in, by the names the question's schema gives its fields; empty unless the outcome is `answered`.\nA source takes it once: a host may forget the answer then.\n\n# Errors\n\nAnything that keeps the host from telling."
+        }
+      ]
     }
   ],
   "models": {
@@ -1108,7 +1281,8 @@
       "properties": {
         "name": {
           "type": "string",
-          "description": "The variable."
+          "description": "The variable.",
+          "x-identity": true
         },
         "value": {
           "type": [
@@ -1205,7 +1379,8 @@
             "properties": {
               "name": {
                 "type": "string",
-                "description": "The variable."
+                "description": "The variable.",
+                "x-identity": true
               },
               "value": {
                 "type": [
@@ -1352,7 +1527,8 @@
             "properties": {
               "name": {
                 "type": "string",
-                "description": "The variable."
+                "description": "The variable.",
+                "x-identity": true
               },
               "value": {
                 "type": [
@@ -2624,6 +2800,249 @@
       "required": [
         "kind",
         "text"
+      ]
+    },
+    "Question": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "What kind of question it is: `identity`, `password`, `passphrase` or `prompts` ([`crate::vocab::ask`])."
+        },
+        "title": {
+          "type": "string",
+          "description": "The question in one line, in the source's words."
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What else there is to know, in the source's words."
+        },
+        "said": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "What the far machine said (a banner, the reason it gives). A host shows it as that machine's words."
+        },
+        "schema": {
+          "description": "What is to be filled in: the schema of an object, a secret field marked `x-sensitive`. In a `prompts` question the titles of the fields are the far machine's words too."
+        },
+        "identity": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "machine": {
+              "type": "string",
+              "description": "The machine, as `HOST:PORT` or what else its source reaches it by."
+            },
+            "algorithm": {
+              "type": "string",
+              "description": "What the key is (`ssh-ed25519`, `x509`)."
+            },
+            "fingerprint": {
+              "type": "string",
+              "description": "The key's fingerprint, `sha256:HEX`."
+            },
+            "shown": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "The same as the machine's own tools print it (`SHA256:BASE64` by OpenSSH), for a person who compares."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "machine",
+            "algorithm",
+            "fingerprint"
+          ],
+          "description": "Who the far machine says it is, in an `identity` question. Accepting it is answering [`Question::TRUSTED`] with its fingerprint."
+        },
+        "machine": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The machine the answer is for, as [`Identity::machine`] names it. What answers from a store goes by this and `account`, never by the title."
+        },
+        "account": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The account on that machine."
+        },
+        "key": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The key a passphrase opens: the path of its file, on the machine the source runs on."
+        },
+        "again": {
+          "type": "boolean",
+          "description": "The last answer to this question was wrong. What answers from a store does not give the same entry again: an account locks after a few.",
+          "default": false
+        },
+        "time_ms": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "How long an answer is of use, in milliseconds. A host may give up sooner."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "title"
+      ]
+    },
+    "Identity": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "machine": {
+          "type": "string",
+          "description": "The machine, as `HOST:PORT` or what else its source reaches it by."
+        },
+        "algorithm": {
+          "type": "string",
+          "description": "What the key is (`ssh-ed25519`, `x509`)."
+        },
+        "fingerprint": {
+          "type": "string",
+          "description": "The key's fingerprint, `sha256:HEX`."
+        },
+        "shown": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The same as the machine's own tools print it (`SHA256:BASE64` by OpenSSH), for a person who compares."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "machine",
+        "algorithm",
+        "fingerprint"
+      ]
+    },
+    "Notice": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "severity": {
+          "type": "string",
+          "description": "`info`, `warning` or `error` ([`crate::vocab::severity`])."
+        },
+        "code": {
+          "type": "string",
+          "description": "What it is about, for a program: a word that stays the same, such as `not_encrypted`."
+        },
+        "text": {
+          "type": "string",
+          "description": "The sentence for the person, with no secret in it."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "severity",
+        "code",
+        "text"
+      ]
+    },
+    "LineModel": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "baud_rate": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Bits a second."
+        },
+        "data_bits": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "Data bits, 5 to 8."
+        },
+        "parity": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`none`, `odd` or `even`."
+        },
+        "stop_bits": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 18446744073709551615,
+          "description": "1 or 2."
+        },
+        "flow_control": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "`none`, `software` (XON/XOFF) or `hardware` (RTS/CTS)."
+        },
+        "dtr": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "The DTR line."
+        },
+        "rts": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "The RTS line."
+        }
+      },
+      "additionalProperties": false
+    },
+    "Ending": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "why": {
+          "type": "string",
+          "description": "One of [`crate::vocab::ending`]; a host takes a word it does not know as `lost`."
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "More of it, for a person."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "why"
       ]
     }
   }

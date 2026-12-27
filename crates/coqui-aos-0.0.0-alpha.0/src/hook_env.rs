@@ -52,7 +52,7 @@ fn set_all(env: &mut Environment, set: &[(String, Option<String>)]) {
     }
 }
 
-fn own_variables(env: &mut Environment, chosen: &Facts) {
+pub(crate) fn own_variables(env: &mut Environment, chosen: &Facts) {
     env.set("AOS_OVERLAY_ROOT", chosen.root.clone(), false);
     env.set("AOS_OVERLAY_NAME", normalize_name(&chosen.identity), false);
     if let Some(state) = &chosen.state {

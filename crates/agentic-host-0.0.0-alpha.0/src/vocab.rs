@@ -22,8 +22,64 @@ pub mod terminal {
     pub const EXIT_STATUS: &str = "exit_status";
     /// Programs the source starts get the host's own display: they can read its windows, type into them and set its clipboard.
     pub const X11_FORWARD: &str = "x11_forward";
+    /// Opening a terminal may ask whoever opens it (`TerminalSource::open_asking`).
+    pub const ASKS: &str = "asks";
     /// A BREAK condition can be sent.
     pub const BREAK: &str = "break";
+    /// The terminal is a serial line whose settings can be read and changed.
+    pub const LINE: &str = "line";
+}
+
+/// Why a session is over ([`crate::model::Ending`]).
+pub mod ending {
+    /// The program, or the far side's own session, came to its end.
+    pub const EXITED: &str = "exited";
+    /// Somebody closed it.
+    pub const CLOSED: &str = "closed";
+    /// The device or the link to it is gone.
+    pub const LOST: &str = "lost";
+    /// The host is stopping.
+    pub const STOPPED: &str = "stopped";
+    /// It is not allowed, or not any more.
+    pub const REFUSED: &str = "refused";
+}
+
+/// What a question is about, who answers one and how it ends ([`crate::ask`]).
+pub mod ask {
+    /// Whether the machine is the one that is meant: the question carries who it says it is.
+    pub const IDENTITY: &str = "identity";
+    /// The password of an account.
+    pub const PASSWORD: &str = "password";
+    /// The passphrase that opens a key the host holds.
+    pub const PASSPHRASE: &str = "passphrase";
+    /// What the far machine wants to know, in its own words: a one-time code, a new password.
+    pub const PROMPTS: &str = "prompts";
+
+    /// A person would answer.
+    pub const PERSON: &str = "person";
+    /// A program would answer, by itself.
+    pub const PROGRAM: &str = "program";
+    /// Nobody would; as an outcome, nobody was there to ask.
+    pub const NOBODY: &str = "nobody";
+
+    /// It was filled in.
+    pub const ANSWERED: &str = "answered";
+    /// Whoever was asked does not answer this question. The source goes on without it where it can.
+    pub const DECLINED: &str = "declined";
+    /// The opening itself is given up, or the link to whoever was asked is gone.
+    pub const CANCELLED: &str = "cancelled";
+    /// Nobody answered in time.
+    pub const TIMED_OUT: &str = "timed_out";
+}
+
+/// How much a notice matters ([`crate::model::Notice`]).
+pub mod severity {
+    /// Good to know.
+    pub const INFO: &str = "info";
+    /// Something a person should decide about, such as a session that is not encrypted.
+    pub const WARNING: &str = "warning";
+    /// Something that did not work.
+    pub const ERROR: &str = "error";
 }
 
 /// What an exec source offers and lacks.

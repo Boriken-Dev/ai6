@@ -22,8 +22,40 @@ pub mod terminal {
     pub const EXIT_STATUS: &str = "exit_status";
     /// Programs the source starts get the node's own display: they can read its windows, type into them and set its clipboard.
     pub const X11_FORWARD: &str = "x11_forward";
+    /// Opening a terminal may ask whoever opens it (`TerminalSource::open_asking`).
+    pub const ASKS: &str = "asks";
     /// A BREAK condition can be sent.
     pub const BREAK: &str = "break";
+    /// It is a serial line whose speed and framing can be read and changed.
+    pub const LINE: &str = "line";
+}
+
+/// What a question is about, who answers one and how it ends ([`crate::ask`]).
+pub mod ask {
+    /// Whether the machine is the one that is meant: the question carries who it says it is.
+    pub const IDENTITY: &str = "identity";
+    /// The password of an account.
+    pub const PASSWORD: &str = "password";
+    /// The passphrase that opens a key the host holds.
+    pub const PASSPHRASE: &str = "passphrase";
+    /// What the far machine wants to know, in its own words: a one-time code, a new password.
+    pub const PROMPTS: &str = "prompts";
+
+    /// A person would answer.
+    pub const PERSON: &str = "person";
+    /// A program would answer, by itself.
+    pub const PROGRAM: &str = "program";
+    /// Nobody would; as an outcome, nobody was there to ask.
+    pub const NOBODY: &str = "nobody";
+
+    /// It was filled in.
+    pub const ANSWERED: &str = "answered";
+    /// Whoever was asked does not answer this question. The provider goes on without it where it can.
+    pub const DECLINED: &str = "declined";
+    /// The opening itself is given up, or the link to whoever was asked is gone.
+    pub const CANCELLED: &str = "cancelled";
+    /// Nobody answered in time.
+    pub const TIMED_OUT: &str = "timed_out";
 }
 
 /// What a desktop source offers and lacks.
@@ -34,10 +66,122 @@ pub mod desktop {
     pub const INPUT: &str = "input";
     /// The clipboard's text.
     pub const CLIPBOARD: &str = "clipboard";
+    /// The clipboard in the formats it holds (`DesktopSession::clipboard_formats`).
+    pub const CLIPBOARD_FORMATS: &str = "clipboard_formats";
+    /// What the desktop plays can be heard (`DesktopSession::sound`).
+    pub const SOUND: &str = "sound";
+    /// The picture can be had as the video the source has it in (`DesktopSession::video`).
+    pub const VIDEO: &str = "video";
     /// The screen's lock can be told.
     pub const LOCK_DETECTION: &str = "lock_detection";
     /// More than one display.
     pub const MULTI_DISPLAY: &str = "multi_display";
+    /// What changed is told, area by area (`DesktopSession::news`).
+    pub const NEWS: &str = "news";
+    /// The pointer's own picture, which the display's then leaves out.
+    pub const POINTER_PICTURE: &str = "pointer_picture";
+    /// The size of a display can be asked for.
+    pub const RESIZE: &str = "resize";
+    /// Everything can be asked for again.
+    pub const REFRESH: &str = "refresh";
+    /// Opening a session may ask whoever opens it (`DesktopSource::open_with`).
+    pub const ASKS: &str = "asks";
+
+    /// The answer to a resize: the display has the new size.
+    pub const DONE: &str = "done";
+    /// The answer to a resize: it was asked for, and `news` tells when the size changed, if it does.
+    pub const LATER: &str = "later";
+}
+
+/// The formats of a clipboard ([`crate::clipboard`]).
+pub mod clipboard {
+    /// Text.
+    pub const TEXT: &str = "text/plain;charset=utf-8";
+    /// Text as a web page has it, a fragment of one, in UTF-8.
+    pub const HTML: &str = "text/html";
+    /// Formatted text.
+    pub const RTF: &str = "text/rtf";
+    /// A picture.
+    pub const PNG: &str = "image/png";
+}
+
+/// What a source of discovery offers, and what is found ([`crate::discovery`]).
+pub mod discovery {
+    /// A search can go on and tell what comes, changes and goes.
+    pub const WATCH: &str = "watch";
+    /// Searching may ask whoever searches.
+    pub const ASKS: &str = "asks";
+
+    /// There is a terminal.
+    pub const TERMINAL: &str = "terminal";
+    /// There is a desktop.
+    pub const DESKTOP: &str = "desktop";
+}
+
+/// How sound is written, and whose it is ([`crate::sound`]).
+pub mod sound {
+    /// Samples of 16 bits, signed, the low byte first. Every source has it.
+    pub const PCM_S16LE: &str = "pcm_s16le";
+    /// Opus, a packet of it in each packet.
+    pub const OPUS: &str = "opus";
+
+    /// What the whole computer plays.
+    pub const COMPUTER: &str = "computer";
+    /// What this session plays, and nothing else.
+    pub const SESSION: &str = "session";
+}
+
+/// How video is coded ([`crate::video`]).
+pub mod video {
+    /// H.264.
+    pub const H264: &str = "h264";
+    /// H.265.
+    pub const HEVC: &str = "hevc";
+    /// AV1.
+    pub const AV1: &str = "av1";
+    /// VP8.
+    pub const VP8: &str = "vp8";
+    /// VP9.
+    pub const VP9: &str = "vp9";
+
+    /// Each unit after a start code (`00 00 01`), its setup in the stream: ITU-T H.264, Annex B.
+    pub const ANNEX_B: &str = "annexb";
+    /// Each unit after its length, big-endian, its setup apart in the form MP4 has.
+    pub const LENGTH: &str = "length";
+}
+
+/// How the pixels of a picture lie in memory, in the order of their bytes.
+pub mod pixels {
+    /// Red, green, blue: three bytes.
+    pub const RGB8: &str = "rgb8";
+    /// Red, green, blue, opacity: four bytes.
+    pub const RGBA8: &str = "rgba8";
+    /// Blue, green, red, opacity: four bytes.
+    pub const BGRA8: &str = "bgra8";
+}
+
+/// Why a session is over ([`crate::model::Ending`]).
+pub mod ending {
+    /// The program, or the far side's own session, came to its end.
+    pub const EXITED: &str = "exited";
+    /// Somebody closed it.
+    pub const CLOSED: &str = "closed";
+    /// The device or the link to it is gone.
+    pub const LOST: &str = "lost";
+    /// The host is stopping.
+    pub const STOPPED: &str = "stopped";
+    /// It is not allowed, or not any more.
+    pub const REFUSED: &str = "refused";
+}
+
+/// How much a notice matters ([`crate::model::Notice`]).
+pub mod severity {
+    /// Good to know.
+    pub const INFO: &str = "info";
+    /// Something a person should decide about, such as a session that is not encrypted.
+    pub const WARNING: &str = "warning";
+    /// Something that did not work.
+    pub const ERROR: &str = "error";
 }
 
 /// What a power source offers: the actions it takes.

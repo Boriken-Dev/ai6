@@ -29,9 +29,12 @@ the caller hands it.
   counts tries atomically before checking a provider (`begin_try` / `not_judged`), merges concurrent right steps
   (`Next::Again`), protects certificate marks, and hands the completed `SignedIn` to `session::Sessions::issue`.
 - **Sessions and cookies** - `session::Sessions` issues `<id>.<secret>` tokens once (keeping only domain-separated
-  digests), checks by reading one record without writing, sweeps expired sessions, and ends sessions by id, token,
-  or sign-in step (`Which`). `cookie::SessionCookie` formats `__Host-`/`__Secure-` `Set-Cookie` headers and refuses
-  duplicate cookies; `cookie::own_page` checks `Origin` and `Sec-Fetch-Site` on state-changing browser requests.
+  digests), checks by reading without writing, sweeps expired sessions, and ends sessions by id, token,
+  or sign-in step (`Which`). `Sessions::import` carries over a token made elsewhere (at least 128 random bits) from its
+  SHA-256, so a host that moves to these sessions signs nobody out. `cookie::SessionCookie` formats
+  `__Host-`/`__Secure-` `Set-Cookie` headers (or, for a server with no TLS, `over_plain_http`'s without `Secure`,
+  whose token anybody on the network can read and replay) and refuses duplicate cookies; `cookie::own_page` checks
+  `Origin` and `Sec-Fetch-Site` on state-changing browser requests.
 - **Hashing** - `sha256:<hex>` or Argon2id, self-describing, constant-time verification.
 - **Secrets** - a prefix plus 256 random bits, SHA-256 with optional domain separation,
   constant-time comparison, HMAC-SHA256 tags with domain and length framing (`mac`, `verify_mac`).

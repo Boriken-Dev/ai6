@@ -329,7 +329,7 @@ pub trait DirReader: Send + Sync {
 }
 
 /// An open file. Reads and writes carry their offset, so one handle serves threads that read different places.
-#[guatiao::kind(object, name = "host_file")]
+#[guatiao::kind(object, name = "host_file", wrapper)]
 pub trait File: Send + Sync {
     /// Reads at `offset` into `dst` and answers the bytes read; fewer than `dst` only at the end, `0` at it.
     ///

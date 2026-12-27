@@ -12,11 +12,11 @@ use coqui_builder::Describe;
 
 use crate::secret;
 pub use crate::session::{Marks, SignedIn};
-use crate::table::{Keyed, SourceError, Table, unix_now};
-use crate::ticket::{
+use crate::standing::{
     CLOCK_SKEW_S, Clock, SWEEP_INTERVAL_S, add_secs, check_nonzero_limits, order_stamp,
     table_error_message, turn,
 };
+use crate::table::{Keyed, SourceError, Table, unix_now};
 
 /// How long a waiting sign-in lasts from its first step by default, in seconds: 5 minutes.
 pub const DEFAULT_LASTS_S: u64 = 300;

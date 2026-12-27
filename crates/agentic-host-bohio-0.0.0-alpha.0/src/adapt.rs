@@ -9,6 +9,9 @@
 //! holds), so an adapter forwards every call and converts each model through its guatiao value. A word a source
 //! offers or lacks, a status and an error message pass through unchanged.
 //!
+//! A host's asker reaches a Bohío source through [`TerminalBridge`]: whose answers it gives and who would give them
+//! pass as the host says them, and each question reaches the host cleaned (`bohio_api::Question::plain`).
+//!
 //! The adapters take what a host already holds: a source Bohío built, one loaded from a Bohío provider library, or
 //! an embedder's own. The providers of this crate's features are these adapters over Bohío's providers.
 
@@ -16,7 +19,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use agentic_host::guatiao::library::{Object, ProviderError};
-use agentic_host::guatiao::{FromValue, Status, ToValue};
+use agentic_host::guatiao::{FromValue, Map, Status, ToValue};
 use agentic_host::model as host;
 use bohio_api::model as bohio;
 
@@ -95,6 +98,8 @@ impl agentic_host::ExecSource for ExecBridge {
 }
 
 struct ProcessBridge(Object<dyn bohio_api::Process>);
+
+impl agentic_host::ProcessOffers for ProcessBridge {}
 
 impl agentic_host::Process for ProcessBridge {
     fn read(&self, stream: u8, dst: &mut [u8], wait_ms: u64) -> Result<i64, ProviderError> {
@@ -276,6 +281,8 @@ impl agentic_host::DirReader for DirReaderBridge {
 
 struct FileBridge(Object<dyn bohio_api::File>);
 
+impl agentic_host::FileOffers for FileBridge {}
+
 impl agentic_host::File for FileBridge {
     fn read_at(&self, offset: u64, dst: &mut [u8]) -> Result<u64, ProviderError> {
         self.0.read_at(offset, dst)
@@ -339,9 +346,59 @@ impl agentic_host::TerminalSource for TerminalBridge {
             terminal,
         )))
     }
+
+    fn open_asking(
+        &self,
+        mut request: host::TerminalOpen,
+        asker: Object<dyn agentic_host::Asker>,
+    ) -> Result<Object<dyn agentic_host::Terminal>, ProviderError> {
+        last_change_of_each(&mut request.env);
+        let asker = bohio_api::Asker::into_object(AskerBridge(asker));
+        let terminal = self.0.open_asking(convert(&request)?, asker)?;
+        Ok(agentic_host::Terminal::into_object(TerminalSessionBridge(
+            terminal,
+        )))
+    }
+}
+
+/// A host's asker as Bohío's. `who` passes as the host says it: Bohío's sources keep what one's answers got them from
+/// every other name, so a name the bridge made up would join openers the host keeps apart.
+struct AskerBridge(Object<dyn agentic_host::Asker>);
+
+impl bohio_api::Asker for AskerBridge {
+    fn who(&self) -> Result<String, ProviderError> {
+        self.0.who()
+    }
+
+    fn answered_by(&self) -> Result<String, ProviderError> {
+        self.0.answered_by()
+    }
+
+    fn ask(
+        &self,
+        question: bohio_api::Question,
+    ) -> Result<Object<dyn bohio_api::Asked>, ProviderError> {
+        let asked = self.0.ask(convert(&question.plain())?)?;
+        Ok(bohio_api::Asked::into_object(AskedBridge(asked)))
+    }
+}
+
+/// Letting go of it lets go of the host's question, which withdraws it.
+struct AskedBridge(Object<dyn agentic_host::Asked>);
+
+impl bohio_api::Asked for AskedBridge {
+    fn outcome(&self, wait_ms: u64) -> Result<Option<String>, ProviderError> {
+        self.0.outcome(wait_ms)
+    }
+
+    fn values(&self) -> Result<Map, ProviderError> {
+        self.0.values()
+    }
 }
 
 struct TerminalSessionBridge(Object<dyn bohio_api::Terminal>);
+
+impl agentic_host::TerminalOffers for TerminalSessionBridge {}
 
 impl agentic_host::Terminal for TerminalSessionBridge {
     fn read(&self, dst: &mut [u8], wait_ms: u64) -> Result<i64, ProviderError> {
@@ -370,6 +427,26 @@ impl agentic_host::Terminal for TerminalSessionBridge {
 
     fn signal(&self, name: &str) -> Result<host::Delivery, ProviderError> {
         convert(&self.0.signal(name)?)
+    }
+
+    fn notices(&self) -> Result<Vec<host::Notice>, ProviderError> {
+        convert_all(&self.0.notices()?)
+    }
+
+    fn send_break(&self, millis: u64) -> Result<(), ProviderError> {
+        self.0.send_break(millis)
+    }
+
+    fn line(&self) -> Result<host::LineModel, ProviderError> {
+        convert(&self.0.line()?)
+    }
+
+    fn set_line(&self, line: host::LineModel) -> Result<host::LineModel, ProviderError> {
+        convert(&self.0.set_line(convert(&line)?)?)
+    }
+
+    fn ending(&self) -> Result<Option<host::Ending>, ProviderError> {
+        convert_some(self.0.ending()?.as_ref())
     }
 }
 
@@ -478,6 +555,17 @@ macro_rules! forward_kinds {
                 ::agentic_host::guatiao::library::ProviderError,
             > {
                 ::agentic_host::TerminalSource::open(&self.kinds.terminal, request)
+            }
+
+            fn open_asking(
+                &self,
+                request: ::agentic_host::model::TerminalOpen,
+                asker: ::agentic_host::guatiao::library::Object<dyn ::agentic_host::Asker>,
+            ) -> Result<
+                ::agentic_host::guatiao::library::Object<dyn ::agentic_host::Terminal>,
+                ::agentic_host::guatiao::library::ProviderError,
+            > {
+                ::agentic_host::TerminalSource::open_asking(&self.kinds.terminal, request, asker)
             }
         }
     };

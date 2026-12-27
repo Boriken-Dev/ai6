@@ -1,5 +1,10 @@
 //! The desktop a host serves: what a backend (or an application) implements, and what it hands the engine back.
 
+use bohio_api::guatiao::library::Object;
+use bohio_api::{
+    ClipboardContents, ClipboardFormats, ClipboardItem, Notice, SoundSession, SoundWanted,
+    VideoSession, VideoWanted,
+};
 use bohio_proto::gui::{Display, DisplayId, InputEvent, Rect, State};
 use bohio_proto::{ErrorBody, ErrorCode};
 
@@ -162,6 +167,39 @@ impl Frame {
     }
 }
 
+/// What happened to a desktop since it was last asked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Changes {
+    /// Where the picture changed, by display. It may reach past the display's edge.
+    pub areas: Vec<(DisplayId, Rect)>,
+    /// The state is another.
+    pub state: bool,
+    /// The pointer looks another way: [`Desktop::pointer_picture`].
+    pub pointer: bool,
+    /// The clipboard holds something else.
+    pub clipboard: bool,
+    /// The bell rang.
+    pub bell: bool,
+    /// What a person should be told.
+    pub notices: Vec<Notice>,
+    /// The desktop is over, and why, for a person.
+    pub ended: Option<String>,
+}
+
+/// The pointer's own picture.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pointer {
+    /// Width in pixels; 0 for a pointer that is hidden.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// The pixel that points, from the left and the top edge.
+    pub hot: (u32, u32),
+    /// `width * height * 4` bytes: red, green, blue and opacity, rows from the top.
+    pub rgba: Vec<u8>,
+}
+
 /// What a desktop can do, as `info` reports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -174,6 +212,16 @@ pub struct Capabilities {
     pub clipboard: bool,
     /// The backend can tell a locked screen.
     pub lock_detection: bool,
+    /// The clipboard can be had in the formats it holds.
+    pub clipboard_formats: bool,
+    /// What the desktop plays can be heard.
+    pub sound: bool,
+    /// Its picture can be had as video.
+    pub video: bool,
+    /// It tells what happens ([`Desktop::changes`]).
+    pub news: bool,
+    /// A display can be given another size.
+    pub resize: bool,
 }
 
 impl Capabilities {
@@ -190,6 +238,11 @@ impl Capabilities {
             input,
             clipboard,
             lock_detection,
+            clipboard_formats: false,
+            sound: false,
+            video: false,
+            news: false,
+            resize: false,
         }
     }
 }
@@ -201,9 +254,16 @@ impl Default for Capabilities {
             input: true,
             clipboard: true,
             lock_detection: false,
+            clipboard_formats: false,
+            sound: false,
+            video: false,
+            news: false,
+            resize: false,
         }
     }
 }
+
+const ONLY_TEXT: &str = "this desktop has no clipboard but its text, if any";
 
 /// A desktop session a node serves: an application's own, or a platform backend.
 ///
@@ -250,6 +310,93 @@ pub trait Desktop: Send + Sync {
     ///
     /// As [`Desktop::clipboard_text`].
     fn set_clipboard_text(&self, text: &str) -> Result<(), GuiError>;
+
+    /// Which formats the clipboard holds. Only where [`Capabilities::clipboard_formats`] says so, as the two that follow.
+    ///
+    /// # Errors
+    ///
+    /// `unsupported`, as by default, from a desktop that has only the clipboard's text.
+    fn clipboard_formats(&self) -> Result<ClipboardFormats, GuiError> {
+        Err(GuiError::unsupported(ONLY_TEXT))
+    }
+
+    /// What the clipboard holds in `formats`, no more than `limit` bytes together.
+    ///
+    /// # Errors
+    ///
+    /// As [`Desktop::clipboard_formats`].
+    fn clipboard(&self, formats: Vec<String>, limit: u64) -> Result<ClipboardContents, GuiError> {
+        let _ = (formats, limit);
+        Err(GuiError::unsupported(ONLY_TEXT))
+    }
+
+    /// Replaces everything the clipboard holds by `items`, and answers the formats it took.
+    ///
+    /// # Errors
+    ///
+    /// As [`Desktop::clipboard_formats`].
+    fn set_clipboard(&self, items: Vec<ClipboardItem>) -> Result<Vec<String>, GuiError> {
+        let _ = items;
+        Err(GuiError::unsupported(ONLY_TEXT))
+    }
+
+    /// Listens to what the desktop plays, where [`Capabilities::sound`] says that it can be heard.
+    ///
+    /// # Errors
+    ///
+    /// `unsupported`, as by default, from a desktop without sound.
+    fn sound(&self, wanted: SoundWanted) -> Result<Object<dyn SoundSession>, GuiError> {
+        let _ = wanted;
+        Err(GuiError::unsupported("this desktop has no sound"))
+    }
+
+    /// Watches a display as the video the desktop already has of it, where [`Capabilities::video`] says that it has one.
+    ///
+    /// # Errors
+    ///
+    /// `unsupported`, as by default, from a desktop without video, or with none in a codec that is wanted.
+    fn video(&self, wanted: VideoWanted) -> Result<Object<dyn VideoSession>, GuiError> {
+        let _ = wanted;
+        Err(GuiError::unsupported("this desktop has no video"))
+    }
+
+    /// What happened since the last call, without waiting for anything; the first call names every display whole. The engine
+    /// then takes only the pictures of what changed. `None`, as by default, from a desktop that does not tell, or that serves
+    /// several sessions at once: the engine takes its whole picture each time and compares.
+    fn changes(&self) -> Option<Changes> {
+        None
+    }
+
+    /// How the pointer looks, from a desktop that does not draw it into its pictures. `None`, as by default, from any other.
+    ///
+    /// # Errors
+    ///
+    /// `unavailable` when it cannot be told now.
+    fn pointer_picture(&self) -> Result<Option<Pointer>, GuiError> {
+        Ok(None)
+    }
+
+    /// Asks for `display` to be `width` by `height` pixels, where [`Capabilities::resize`] says that it can be, and answers
+    /// whether it is so already. When it is not, [`Desktop::changes`] or the state tells once it is.
+    ///
+    /// # Errors
+    ///
+    /// `unsupported`, as by default, from a desktop whose size cannot be asked for; `denied` when it was refused.
+    fn resize(&self, display: &DisplayId, width: u32, height: u32) -> Result<bool, GuiError> {
+        let _ = (display, width, height);
+        Err(GuiError::unsupported(
+            "the size of this desktop cannot be changed",
+        ))
+    }
+
+    /// Fetches everything again. A desktop whose pictures always show what is there now, as by default, has nothing to do.
+    ///
+    /// # Errors
+    ///
+    /// `unavailable` when it cannot be asked for.
+    fn refresh(&self) -> Result<(), GuiError> {
+        Ok(())
+    }
 
     /// What the backend can do; a custom desktop that does everything needs not say.
     fn capabilities(&self) -> Capabilities {

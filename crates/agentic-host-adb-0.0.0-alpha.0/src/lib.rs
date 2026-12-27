@@ -132,6 +132,7 @@ impl Client for AdbClient {
                 terminal::SIGNALS,
                 terminal::X11_FORWARD,
                 terminal::BREAK,
+                terminal::LINE,
             ],
         ))
     }

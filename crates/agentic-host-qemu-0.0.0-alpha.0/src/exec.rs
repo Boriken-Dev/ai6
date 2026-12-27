@@ -19,7 +19,7 @@ use agentic_host::guatiao::Status;
 use agentic_host::guatiao::library::{Object, ProviderError};
 use agentic_host::model::{Delivery, ExecStart, SourceInfo, TerminalExit};
 use agentic_host::vocab::exec;
-use agentic_host::{ExecSource, Process, unavailable};
+use agentic_host::{ExecSource, Process, ProcessOffers, unavailable};
 use agentic_host_child::posix::{Invocation, refuse};
 use data_encoding::BASE64;
 use serde_json::{Value, json};
@@ -455,6 +455,8 @@ impl QProcess {
         }
     }
 }
+
+impl ProcessOffers for QProcess {}
 
 impl Process for QProcess {
     fn read(&self, stream: u8, dst: &mut [u8], wait_ms: u64) -> Result<i64, ProviderError> {

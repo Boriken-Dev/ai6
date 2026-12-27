@@ -16,17 +16,25 @@ no providers, no async runtime. `#![forbid(unsafe_code)]`: guatiao's macros gene
 `0.0.0-alpha.0`, not published.
 
 Imports: the root re-exports the source traits (`ExecSource`, `FilesSource`, `TerminalSource`), the object kinds
-(`Process`, `Directory`, `File`, `DirReader`, `Terminal`), `Environment`, `EnvironmentInfo`, `ProcessSpawner`,
-`SpawnedProcess`, `SpawnSpec`, `SpawnerInfo`, the models, and `unavailable(msg)` (the `ProviderError` of a source that cannot be used now; a method not implemented answers
-guatiao's `ProviderError::unsupported`). Modules: `exec`, `files`, `terminal`, `environment`, `spawner`, `model`,
-`vocab`, `path`, `interval`, and the feature modules above.
+(`Process`, `Directory`, `File`, `DirReader`, `Terminal`, `Asker`, `Asked`), `Environment`, `EnvironmentInfo`,
+`ProcessSpawner`, `SpawnedProcess`, `SpawnSpec`, `SpawnerInfo`, the `Offers` and `Wrapper` traits of the wrapper kinds,
+the models, `Question`, `Identity`, and `unavailable(msg)` (the `ProviderError` of a source that cannot be used now; a
+method not implemented answers guatiao's `ProviderError::unsupported`). Modules: `ask`, `exec`, `files`, `terminal`,
+`environment`, `spawner`, `model`, `vocab`, `path`, `interval`, and the feature modules above.
 
 ## Kinds
 
-Every method takes `&self` and answers `Result<_, ProviderError>`; nothing is async. A defaulted method is optional and
-answers `unsupported`. A kind grows only by appending defaulted methods; each kind's `FLOOR_HASH` is pinned by
-`tests/kinds.rs`, and `agentic-host.kinds.json` (shipped) describes every kind and model for a provider in another
-language. A source kind is offered by a registry; an `object` kind is a handle one caller owns.
+Every method takes `&self` and answers `Result<_, ProviderError>`; nothing is async. A defaulted method is optional.
+A kind grows only by appending defaulted methods, each marked with the generation that added it (`since = 1`); each
+kind's `FLOOR_HASH` and later generations' hashes are pinned by `tests/kinds.rs`, and `agentic-host.kinds.json`
+(shipped) describes every kind and model for a provider in another language. A source kind is offered by a registry; an
+`object` kind is a handle one caller owns.
+
+`ProcessSpawner`, `SpawnedProcess`, `Process`, `Terminal` and `File` are guatiao wrapper kinds. An implementation that
+answers every slot itself also writes `impl <Kind>Offers for X {}`. One that passes calls on to another of the same
+kind implements `<Kind>Wrapper` in place of the kind: `const KNOWS: u32` (the newest generation it was written against;
+a later slot runs the kind's default over the wrapper), `fn inner(&self) -> &dyn Kind`, and only the methods it
+changes.
 
 ```rust
 #[guatiao::kind(name = "host_exec")]
@@ -41,7 +49,12 @@ pub trait Process: Send + Sync {
     fn pid(&self) -> Result<Option<u64>, _> { Ok(None) }
     fn signal(&self, name: &str) -> Result<Delivery, _> { unsupported }
 }
-#[guatiao::kind(name = "host_terminal")]          pub trait TerminalSource: Send + Sync { fn describe(..); fn open(&self, TerminalOpen) -> Result<Object<dyn Terminal>, _>; }
+#[guatiao::kind(name = "host_terminal")]
+pub trait TerminalSource: Send + Sync {
+    fn describe(..);
+    fn open(&self, TerminalOpen) -> Result<Object<dyn Terminal>, _>;
+    fn open_asking(&self, TerminalOpen, asker: Object<dyn Asker>) -> Result<Object<dyn Terminal>, _> { self.open(request) }  // since 1
+}
 #[guatiao::kind(object, name = "host_terminal_session")]
 pub trait Terminal: Send + Sync {
     fn read(&self, dst: &mut [u8], wait_ms: u64) -> Result<i64, _>;   // bytes; 0 = none in time; -1 = ended for good
@@ -51,12 +64,44 @@ pub trait Terminal: Send + Sync {
     fn pid(&self) -> Result<Option<u64>, _> { Ok(None) }
     fn resize(&self, cols: u16, rows: u16) -> Result<(), _> { unsupported }
     fn signal(&self, name: &str) -> Result<Delivery, _> { unsupported }
+    fn notices(&self) -> Result<Vec<Notice>, _> { Ok(vec![]) }         // since 1; asked after a read; each told once
+    fn send_break(&self, millis: u64) -> Result<(), _> { unsupported } // since 2; returns when the Break is over
+    fn line(&self) -> Result<LineModel, _> { unsupported }             // since 2; a serial line's settings
+    fn set_line(&self, line: LineModel) -> Result<LineModel, _> { unsupported }  // since 2; changes what is named
+    fn ending(&self) -> Result<Option<Ending>, _> { Ok(None) }         // since 2; why it is over, when more than an exit
 }
 ```
 
 `ExecSource::start` errors carry a `files::word` at the start of the message (`not_found: ...`, `denied: ...`, `io: ...`)
 so the host tells a missing program from a refused one. The host decides the grant (which programs, which environment
 changes, whether a script may run) before a source sees a request.
+
+## Asking (`agentic_host::ask`)
+
+A terminal source that needs an answer to open something (a password, a passphrase, whether to trust a machine) takes
+the `Asker` the host gives `open_asking`; such a source offers `asks`.
+
+```rust
+#[guatiao::kind(object, name = "host_asker")]
+pub trait Asker: Send + Sync {
+    fn who(&self) -> Result<String, _>;            // the person or the run that opens, never the machine or station
+    fn answered_by(&self) -> Result<String, _>;    // vocab::ask::{PERSON, PROGRAM, NOBODY}
+    fn ask(&self, question: Question) -> Result<Object<dyn Asked>, _>;   // answers at once; dropping the handle withdraws
+}
+#[guatiao::kind(object, name = "host_asked")]
+pub trait Asked: Send + Sync {
+    fn outcome(&self, wait_ms: u64) -> Result<Option<String>, _>;   // answered, declined, cancelled, timed_out, nobody
+    #[sensitive] fn values(&self) -> Result<Map, _>;                // by the schema's field names; taken once
+}
+```
+
+`who()` is what a source keeps answers apart by: a connection logged in or a key trusted with one's answers serves no
+other name, and an empty name is nobody's and equal to none. `Question { kind, title, detail, said, schema, identity,
+machine, account, key, again, time_ms }` (`Question::new(kind, title)`, `Question::TRUSTED` = `"fingerprint"`, the field
+an identity is accepted with); `Identity { machine, algorithm, fingerprint, shown }` (`Identity::new`). `title` and
+`detail` are the source's words, `said` the far machine's. `ask::Nobody` answers every question `nobody`. The bridge to
+Bohío's sources cleans each question (control characters, reading-direction marks, length); a host shows any other
+source's texts as it shows a stranger's. A machine whose key is not the known one is refused, never asked about.
 
 ## Files kind (`agentic_host::files`)
 
@@ -152,7 +197,9 @@ returns it), never a struct literal. Fields stay public for reading.
   `term` or `leave`, absent `kill`; `reset_signals` absent `true`; `cgroup` absent `false`, a cgroup of its own that ends with the program's tree (Linux, cgroup v2; a source that cannot ignores it). Its `Debug` shows how many words `argv` has and how long `script`
   is, never their text.
 - `EnvVar { name, value: Option<Secret<String>> }`: `EnvVar::set(name, value)`, `EnvVar::remove(name)`. The value is a guatiao
-  `Secret`: wiped on drop, `[redacted]` in `Debug`, marked sensitive in the schema; read it with `.expose()`.
+  `Secret`: wiped on drop, `[redacted]` in `Debug`, marked sensitive in the schema; read it with `.expose()`. `name` is
+  marked as what names a variable in a list (`x-identity`), so a form's redacted copy of the list takes each value back
+  to its own name.
 - `TerminalOpen { program, cwd, clear_env, env, path, on_host_death, cols, rows }`: `Default` (80x24, no program), then `program`,
   `cwd`, `clear_env`, `env`, `path`, `on_host_death`, `size(cols, rows)`. `ProgramSpec { kind, argv, listed }`:
   `ProgramSpec::argv(words)`, `.shell(kind)`, `.listed(bool)`; `Debug` counts `argv`.
@@ -166,6 +213,13 @@ returns it), never a struct literal. Fields stay public for reading.
   field.
 - `TimeModel { secs, nanos }` (`new`); `VfsStat` (`new(block_size, blocks, blocks_free, blocks_avail)`, `.files(total, free)`,
   `.name_max`).
+- `LineModel { baud_rate, data_bits, parity, stop_bits, flow_control, dtr, rts }`: `Default` (nothing named), then a setter per
+  field. What is absent stays as it is when set and is unknown when read. `parity` is `none`, `odd` or `even`,
+  `flow_control` `none`, `software` or `hardware`.
+- `Ending { why, text }` (`Ending::new(why)`, `.text(text)`): `why` is one of `vocab::ending`. `None` while the terminal goes
+  on and for a program that came to its own end.
+- `Notice { severity, code, text }` (`Notice::new`): `severity` is `vocab::severity::{INFO, WARNING, ERROR}`, `code` a word
+  that stays the same, `text` the sentence for the person, with no secret in it.
 
 `exec::READ_NONE` (0) and `exec::READ_ENDED` (-1) name an exec read's answers; `exec::ReadCount::{Bytes(n), Nothing, Ended,
 LinkDown}` (`#[non_exhaustive]`) reads either kind's count (`of_exec`, `of_spawned`) and writes it back (`to_exec`, `to_spawned`).
@@ -179,8 +233,11 @@ seconds (`5`) or text with a unit (`500ms`, `30s`, `5m`, `1h`); `Interval::parse
 Text, so a provider in another language sends the same words and a host carries one it does not know. `exec`: `start`, `stdin`,
 `stderr`, `signals`, `shell`, `cwd`, `env`, `listed`, `kill_tree`, `exit_status`, `x11_forward`. `files`: `read`, `write`,
 `confined`, `symlink`, `hard_link`, `set_times`, `set_mode`, `set_readonly`, `statvfs`, `atomic_replace`, `sync`, `list_stats`,
-`posix_paths`. `terminal`: `read`, `write`, `programs`, `resize`, `signals`, `exit_status`, `x11_forward`, `break`. `file_kind`,
-`signal` (`interrupt`, `terminate`, `hangup`, `quit`, `user1`, `user2`, `kill`; `ALL`).
+`posix_paths`. `terminal`: `read`, `write`, `programs`, `resize`, `signals`, `exit_status`, `x11_forward`, `break`, `line`, `asks`.
+`ending`: `exited`, `closed` (somebody closed it), `lost` (the device or the link is gone), `stopped` (the host is
+stopping), `refused`; a host takes a word it does not know as `lost`. `file_kind`, `signal` (`interrupt`, `terminate`, `hangup`, `quit`, `user1`, `user2`, `kill`; `ALL`). `ask`: the question
+kinds `identity`, `password`, `passphrase`, `prompts`; who answers `person`, `program`, `nobody`; the outcomes
+`answered`, `declined`, `cancelled`, `timed_out`, `nobody`. `severity`: `info`, `warning`, `error`.
 
 ## Paths (`agentic_host::path`)
 
@@ -212,7 +269,7 @@ rules do not) and the edges where Windows' case table differs from Unicode's (th
 `exec(&dyn ExecSource, &ExecStart, &ContractSettings)` (the request is a program that prints and ends by itself),
 `files(&dyn FilesSource, root, &ContractSettings)` (works inside an empty directory the caller made and leaves it empty) and
 `terminal(&dyn TerminalSource, TerminalOpen, &ContractSettings)` and `environment(&dyn Environment, start: Option<&ExecStart>,
-files_root: Option<&str>, &ContractSettings)` (a usable description, the spawner it describes being the one `spawner()` hands out, a part it does not describe, spawner included, answering `unsupported` or
+files_root: Option<&str>, &ContractSettings)` (a usable description, the spawner it describes being the one `spawner()` hands out, a Break and a line's settings only where offered, no `ending` while the terminal goes on; a part it does not describe, spawner included, answering `unsupported` or
 `GONE`, an undeclared capability refused, then the exec and files suites over the parts it describes and the caller gave a
 program or a root for): each panics with a message naming what the source got wrong. They
 check `describe` against behaviour (what it offers it does; what it `lacks` it answers `unsupported`), the failure words, that a
@@ -268,7 +325,8 @@ impl Environment for Composed { /* describe, spawner, start, open_dir, open_term
 
 `library` (register with `Registry::register_local("agentic-host-testing", testing::library)`) holds the provider `fake_terminal`,
 configured with the name of an in-memory link a test reaches with `terminal_link(name)` to play the far end
-(`device_writes`, `typed`, `typed_within`, `set_available`). The links are process-wide by name: give each test its own.
+(`device_writes`, `typed`, `typed_within`, `set_available`, `device_closes`, `device_reopens`). Its session's `ending` is
+`closed` once killed and `lost` once the device closed. The links are process-wide by name: give each test its own.
 
 ## Errors
 

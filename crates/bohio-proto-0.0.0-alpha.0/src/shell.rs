@@ -11,19 +11,28 @@
 //! | host to client | `0x08` | [`Output::Signalled`] | CBOR [`Signalled`] |
 //! | host to client | `0x04` | [`Output::Exit`] | CBOR [`Exit`] |
 //! | host to client | `0x05` | [`Output::Error`] | CBOR [`ErrorBody`] |
+//! | host to client | `0x0a` | [`Output::Question`] | CBOR [`Question`] |
+//! | host to client | `0x0b` | [`Output::Withdrawn`] | CBOR [`Withdrawn`] |
+//! | host to client | `0x0c` | [`Output::Notice`] | CBOR [`Notice`] |
+//! | host to client | `0x0d` | [`Output::Done`] | CBOR [`Done`] |
 //! | client to host | `0x10` | [`Input::Data`] | raw bytes |
 //! | client to host | `0x11` | [`Input::Resize`] | CBOR [`Size`] |
 //! | client to host | `0x12` | [`Input::Kill`] | empty |
 //! | client to host | `0x15` | [`Input::Signal`] | CBOR [`SignalRequest`] |
+//! | client to host | `0x16` | [`Input::Answer`] | CBOR [`Answer`] |
+//! | client to host | `0x17` | [`Input::Break`] | CBOR [`Break`] |
+//! | client to host | `0x18` | [`Input::Line`] | CBOR [`SetLine`] |
 
 use serde::{Deserialize, Serialize};
 
 use crate::codec::{split, tagged};
 use crate::error::{Error, ErrorBody};
 use crate::exec::Env;
+use crate::line::{Break, Done, SetLine};
+use crate::notice::Notice;
 use crate::session::SessionRequest;
 pub use crate::signal::{Signal, SignalRequest, Signalled};
-use crate::{decode, encode};
+use crate::{Document, decode, encode};
 
 /// A shell a host may offer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -138,6 +147,50 @@ pub struct Request {
     /// `bohio-attach/1` picks the terminal up again. Needs the peer's `session` permission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<SessionRequest>,
+    /// Somebody answers what the source asks while it opens: the host may send [`Output::Question`]. Absent, nothing is
+    /// asked. A console of a source that asks is then this stream's own, not the one the node's peers share. A request with
+    /// a `session` is not asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<Asks>,
+}
+
+/// Who answers what is asked while a terminal opens.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asks {
+    /// `person` or `program`.
+    pub answered_by: String,
+    /// Whose answers these are, by the client's own naming. What one's answers gave (a login, a trusted machine) serves later
+    /// opens of the same name of the same peer, and nobody else. Absent, each open is somebody else's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub who: Option<String>,
+}
+
+/// A question that stands until it is answered or withdrawn.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    /// Its number on this stream.
+    pub id: u64,
+    /// The question: a map with `kind`, `title` and what else its kind has.
+    pub question: Document,
+}
+
+/// A question needs no answer any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Withdrawn {
+    /// Its number.
+    pub id: u64,
+}
+
+/// How a question ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Answer {
+    /// The number of the question.
+    pub id: u64,
+    /// `answered`, `declined`, `cancelled`, `timed_out` or `nobody`. The host takes another word as `declined`.
+    pub outcome: String,
+    /// What was filled in, when it was answered: a map by the names of the question's fields. It may hold secrets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub values: Option<Document>,
 }
 
 impl Request {
@@ -173,6 +226,7 @@ impl Request {
             rows: DEFAULT_ROWS,
             timeout_ms: None,
             session: None,
+            asks: None,
         }
     }
 
@@ -204,6 +258,9 @@ pub struct Started {
     /// The session's id (128 bits as hex), when the request asked for a session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// What the stream serves beyond the first version of the protocol: [`crate::line::BREAK`], [`crate::line::LINE`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub serves: Vec<String>,
 }
 
 impl Started {
@@ -212,12 +269,24 @@ impl Started {
         Self {
             pid: Some(pid),
             session: None,
+            serves: Vec::new(),
         }
     }
 }
 
+/// Why a session is over.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Ended {
+    /// `exited` (the program came to its end), `closed` (somebody closed it), `lost` (the device or the link to it is gone),
+    /// `stopped` (the host stopped it) or `refused` (it is not allowed any more). A word that is not known counts as `lost`.
+    pub why: String,
+    /// More of it, for a person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
 /// How the session ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Exit {
     /// The exit code, when the program ended by itself.
@@ -228,6 +297,9 @@ pub struct Exit {
     pub timed_out: bool,
     /// The host ended the tree because the client asked, closed the stream or the deadline passed.
     pub killed: bool,
+    /// Why it is over; absent from a host that does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended: Option<Ended>,
 }
 
 /// A terminal size.
@@ -254,6 +326,14 @@ pub enum Output {
     Exit(Exit),
     /// The session could not start or failed; the last frame.
     Error(ErrorBody),
+    /// The source asks something before it opens: only before [`Output::Started`], and only when the request has `asks`.
+    Question(Question),
+    /// A question is withdrawn: an answer to it is dropped.
+    Withdrawn(Withdrawn),
+    /// A person should be told this. It is not of the terminal's output.
+    Notice(Notice),
+    /// The answer to a Break or to new line settings.
+    Done(Done),
 }
 
 /// A frame from the client.
@@ -268,6 +348,12 @@ pub enum Input {
     Kill,
     /// Deliver a signal to the program; the host answers with a `signalled` frame.
     Signal(Signal),
+    /// The answer to a question.
+    Answer(Answer),
+    /// Hold the serial line in the Break condition.
+    Break(Break),
+    /// Change the serial line's settings, or ask for them.
+    Line(SetLine),
 }
 
 const STARTED: u8 = 0x01;
@@ -279,6 +365,13 @@ const RESIZE: u8 = 0x11;
 const KILL: u8 = 0x12;
 const SIGNALLED: u8 = 0x08;
 const SIGNAL: u8 = 0x15;
+const QUESTION: u8 = 0x0a;
+const WITHDRAWN: u8 = 0x0b;
+const NOTICE: u8 = 0x0c;
+const DONE: u8 = 0x0d;
+const ANSWER: u8 = 0x16;
+const BREAK: u8 = 0x17;
+const LINE: u8 = 0x18;
 
 impl Output {
     /// The frame as one stream message.
@@ -293,6 +386,10 @@ impl Output {
             Self::Signalled(body) => tagged(SIGNALLED, &encode(body)?),
             Self::Exit(body) => tagged(EXIT, &encode(body)?),
             Self::Error(body) => tagged(ERROR, &encode(body)?),
+            Self::Question(body) => tagged(QUESTION, &encode(body)?),
+            Self::Withdrawn(body) => tagged(WITHDRAWN, &encode(body)?),
+            Self::Notice(body) => tagged(NOTICE, &encode(body)?),
+            Self::Done(body) => tagged(DONE, &encode(body)?),
         })
     }
 
@@ -310,6 +407,10 @@ impl Output {
             SIGNALLED => decode(body).map(Self::Signalled),
             EXIT => decode(body).map(Self::Exit),
             ERROR => decode(body).map(Self::Error),
+            QUESTION => decode(body).map(Self::Question),
+            WITHDRAWN => decode(body).map(Self::Withdrawn),
+            NOTICE => decode(body).map(Self::Notice),
+            DONE => decode(body).map(Self::Done),
             other => Err(Error::Tag(other)),
         }
     }
@@ -327,6 +428,9 @@ impl Input {
             Self::Resize(size) => tagged(RESIZE, &encode(size)?),
             Self::Kill => tagged(KILL, &[]),
             Self::Signal(signal) => tagged(SIGNAL, &encode(&SignalRequest { signal: *signal })?),
+            Self::Answer(body) => tagged(ANSWER, &encode(body)?),
+            Self::Break(body) => tagged(BREAK, &encode(body)?),
+            Self::Line(body) => tagged(LINE, &encode(body)?),
         })
     }
 
@@ -343,6 +447,9 @@ impl Input {
             RESIZE => decode(body).map(Self::Resize),
             KILL => Ok(Self::Kill),
             SIGNAL => decode::<SignalRequest>(body).map(|request| Self::Signal(request.signal)),
+            ANSWER => decode(body).map(Self::Answer),
+            BREAK => decode(body).map(Self::Break),
+            LINE => decode(body).map(Self::Line),
             other => Err(Error::Tag(other)),
         }
     }

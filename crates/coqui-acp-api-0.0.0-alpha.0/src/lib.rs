@@ -54,9 +54,10 @@ pub use account::{
     is_account_id,
 };
 pub use account_provider::{
-    AccountModelsQuery, AccountOffer, AccountProvider, AccountProviderInfo, AccountProviderSlot,
-    AccountProviderVtable, AccountUsage, AccountUsageQuery, AccountWatch, AccountWatchSlot,
-    AccountWatchVtable, SignedInCheck, SignedInQuery, SignedInState, WatchRequest,
+    AccountModelsQuery, AccountOffer, AccountProvider, AccountProviderInfo, AccountProviderOffers,
+    AccountProviderSlot, AccountProviderVtable, AccountProviderWrapper, AccountUsage,
+    AccountUsageQuery, AccountWatch, AccountWatchSlot, AccountWatchVtable, SignedInCheck,
+    SignedInQuery, SignedInState, WatchRequest,
 };
 pub use account_standards::{AccountStandards, StandardSettings};
 pub use address::is_http_url;
@@ -78,8 +79,9 @@ pub use requirement::{
 pub use roots::{PathRefusal, PathStyle, WorkingRoots, is_plain_absolute, is_session_id};
 pub use spawner::{
     ErrorOutput, FileInfo, HarnessNotice, LinkState, NoticeKind, ProcessExit, ProcessSpawner,
-    ProcessSpawnerSlot, ProcessSpawnerVtable, READ_LINK_DOWN, READ_TIMED_OUT, SecretBytes,
-    SpawnSpec, SpawnedProcess, SpawnedProcessSlot, SpawnedProcessVtable, SpawnerInfo, TerminalSize,
+    ProcessSpawnerOffers, ProcessSpawnerSlot, ProcessSpawnerVtable, ProcessSpawnerWrapper,
+    READ_LINK_DOWN, READ_TIMED_OUT, SecretBytes, SpawnSpec, SpawnedProcess, SpawnedProcessOffers,
+    SpawnedProcessSlot, SpawnedProcessVtable, SpawnedProcessWrapper, SpawnerInfo, TerminalSize,
 };
 pub use usage::{
     Bucket, Coverage, DEFAULT_LIMIT_PHRASES, LIMIT_META_KEY, LimitHit, LimitKind, ModelSpend,

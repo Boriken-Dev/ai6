@@ -38,6 +38,9 @@ Items: `Container` (the provider), `ContainerSettings`, `ID` (`"container"`), `l
   nothing for `leave`) within seconds. Either way the keeper removes the file. A kill the second `exec` does not confirm
   within `inside_wait` plus `kill_wait`, and a client that a signal ended, close the pipe without `end` too. A start is
   three `exec`s where it was one, each costing what the engine takes for one; a file operation is one, not guarded.
+  In an image with no `sh` a guarded start ends 126 or 127 with the engine's words, and the end of standard error
+  adds `agentic-host: sh cannot be run there: set guard = false to run a program without it` (found by one more
+  `exec` of `sh -c :`, run only after a 126 or 127).
 - **Ending.** `Process::kill` and a drop end the group through the guard (a second kill answers the same), then the
   engine's client; `signal` takes `interrupt terminate hangup quit user1 user2 kill`; `kill_tree` is offered because
   the group is. With `guard = false` the client alone is ended, `signal` is `UNSUPPORTED` and `pid` is `None`.

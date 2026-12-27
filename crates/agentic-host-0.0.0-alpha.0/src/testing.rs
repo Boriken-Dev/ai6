@@ -18,8 +18,8 @@ use std::time::Instant;
 use guatiao::library::{Object, ProviderError};
 use guatiao::{FromValue, Provider, Schema, Status, ToValue};
 
-use crate::model::{Delivery, SourceInfo, TerminalExit, TerminalOpen};
-use crate::terminal::{Terminal, TerminalSource};
+use crate::model::{Delivery, Ending, SourceInfo, TerminalExit, TerminalOpen};
+use crate::terminal::{Terminal, TerminalOffers, TerminalSource};
 use crate::vocab;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -193,6 +193,7 @@ impl TerminalSource for FakeTerminal {
                     vocab::terminal::EXIT_STATUS,
                     vocab::terminal::PROGRAMS,
                     vocab::terminal::BREAK,
+                    vocab::terminal::LINE,
                 ],
             )
         } else {
@@ -205,7 +206,7 @@ impl TerminalSource for FakeTerminal {
                     vocab::terminal::SIGNALS,
                     vocab::terminal::PROGRAMS,
                 ],
-                &[vocab::terminal::BREAK],
+                &[vocab::terminal::BREAK, vocab::terminal::LINE],
             )
         };
         Ok(if link.available.load(Ordering::Acquire) {
@@ -243,6 +244,8 @@ struct FakeSession {
     done: AtomicBool,
     size: Mutex<(u16, u16)>,
 }
+
+impl TerminalOffers for FakeSession {}
 
 impl Terminal for FakeSession {
     fn read(&self, dst: &mut [u8], wait_ms: u64) -> Result<i64, ProviderError> {
@@ -315,6 +318,16 @@ impl Terminal for FakeSession {
             delivered: matches!(name, "interrupt" | "terminate" | "hangup" | "quit" | "kill"),
             ended: false,
             message: None,
+        })
+    }
+
+    fn ending(&self) -> Result<Option<Ending>, ProviderError> {
+        Ok(if self.done.load(Ordering::Acquire) {
+            Some(Ending::new(vocab::ending::CLOSED))
+        } else if self.link.ended.load(Ordering::Acquire) {
+            Some(Ending::new(vocab::ending::LOST))
+        } else {
+            None
         })
     }
 }

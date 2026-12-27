@@ -23,7 +23,8 @@ under `state_dir` (`/tmp`) and then becomes the program. A signal, a kill and `p
 `exec`, so a cancel, a time limit and `kill_tree` end the program and everything it started; and a third `exec`, the
 keeper, holds a pipe that the host's death closes, and then ends the group within seconds. The program's standard input,
 output, exit status and terminal (there is none) are what they were: a program killed by a signal still ends with the
-status 128 plus the signal, as the engines report it. A container with no `sh` runs programs with `guard = false`.
+status 128 plus the signal, as the engines report it. A container with no `sh` runs programs with `guard = false`;
+guarded, a start there ends 126 or 127 with the engine's words and one line on standard error that names `guard`.
 What a host that was killed before this version left behind is not looked for.
 
 ## Installation

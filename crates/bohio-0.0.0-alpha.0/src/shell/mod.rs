@@ -8,6 +8,9 @@
 
 #![forbid(unsafe_code)]
 
+mod ask;
+mod line;
+
 use std::ffi::OsStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -15,11 +18,13 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use bohio_api::guatiao::library::Object;
-use bohio_api::model::{EnvVar, ProgramSpec, TerminalExit, TerminalOpen};
-use bohio_api::{Terminal, TerminalSource};
+use bohio_api::model::{Ending, EnvVar, ProgramSpec, TerminalExit, TerminalOpen};
+use bohio_api::vocab::ending;
+use bohio_api::{Asker, Terminal, TerminalSource};
 use bohio_proto::exec::Env;
 use bohio_proto::shell::{
-    Exit, Input, MAX_DIMENSION, Output, Program, Request, ShellKind, Signal, Signalled, Started,
+    Asks, Ended, Exit, Input, MAX_DIMENSION, Output, Program, Request, ShellKind, Signal,
+    Signalled, Started,
 };
 use bohio_proto::{ErrorBody, ErrorCode};
 use coqui_transport::{Channel, Failure};
@@ -47,12 +52,24 @@ pub struct Context<'a> {
     pub sources: &'a Sources,
 }
 
+/// A session that began.
+struct Begun<'a> {
+    open: Open,
+    /// What the client sent while its terminal was opened.
+    early: Vec<Vec<u8>>,
+    /// The slot it holds until it ends.
+    permit: Permit<'a>,
+    timeout: Option<Duration>,
+}
+
 /// What the engine drives: the open terminal and the source it came from.
 struct Open {
     terminal: Object<dyn Terminal>,
     source: Source<dyn TerminalSource>,
     /// The request was for the node's console: a client's `kill` only lets go, the source is never ended by a peer.
     console: bool,
+    /// What the stream serves beyond the first version of the protocol.
+    serves: Vec<String>,
 }
 
 impl Open {
@@ -62,6 +79,15 @@ impl Open {
             .kill()
             .map(|exit| exit_of(&exit))
             .unwrap_or_default()
+    }
+
+    /// Why the source says it is over, when it says so.
+    fn ending(&self) -> Option<Ended> {
+        let ending = self.terminal.ending().ok().flatten()?.plain();
+        Some(Ended {
+            why: ending.why,
+            text: ending.text,
+        })
     }
 
     /// How the program ended, `None` while it runs; `Err` when it cannot be looked at, or the source was reconfigured
@@ -105,7 +131,12 @@ pub fn serve(
     context: &Context<'_>,
 ) -> Result<Exit, ErrorBody> {
     let shared = Arc::new(Shared::new(channel, context.config.poll_interval.0));
-    let (open, _permit, timeout) = match start(metadata, context) {
+    let Begun {
+        open,
+        early,
+        permit: _permit,
+        timeout,
+    } = match start(metadata, context, &shared) {
         Ok(started) => started,
         Err(error) => {
             let _ = shared.send(&encode(&Output::Error(error.clone())));
@@ -122,7 +153,9 @@ pub fn serve(
         .unwrap_or(0);
     tracing::debug!(pid, "shell started");
 
-    if !shared.send(&encode(&Output::Started(Started::new(pid)))) {
+    let mut started = Started::new(pid);
+    started.serves.clone_from(&open.serves);
+    if !shared.send(&encode(&Output::Started(started))) {
         let _ = open.kill();
         return Ok(Exit {
             killed: true,
@@ -154,6 +187,9 @@ pub fn serve(
         return Err(abandon(&shared, &open));
     };
 
+    for frame in early {
+        apply(&shared, &open, &frame);
+    }
     receive_frames(&shared, &open);
     Ok(finish(monitor, &open))
 }
@@ -201,6 +237,8 @@ struct Shared {
     sending: AtomicBool,
     /// When the terminal last produced output.
     last_output: Mutex<Instant>,
+    /// Why the terminal could not be read any more.
+    lost: Mutex<Option<String>>,
 }
 
 impl Shared {
@@ -215,6 +253,7 @@ impl Shared {
             reader_done: AtomicBool::new(false),
             sending: AtomicBool::new(false),
             last_output: Mutex::new(Instant::now()),
+            lost: Mutex::new(None),
         }
     }
 
@@ -237,6 +276,17 @@ impl Shared {
             .last_output
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Instant::now();
+    }
+
+    /// That the terminal failed, in the words of its source.
+    fn lost(&self) -> Option<Ended> {
+        let lost = self.lost.lock().unwrap_or_else(PoisonError::into_inner);
+        let ending = Ending {
+            why: ending::LOST.to_owned(),
+            text: Some(lost.clone()?),
+        }
+        .plain();
+        Some(ended(&ending.why, ending.text.as_deref()))
     }
 
     fn quiet_for(&self) -> Duration {
@@ -262,7 +312,8 @@ fn refuse(code: ErrorCode, message: &'static str) -> ErrorBody {
 fn start<'a>(
     metadata: &[u8],
     context: &Context<'a>,
-) -> Result<(Open, Permit<'a>, Option<Duration>), ErrorBody> {
+    shared: &Arc<Shared>,
+) -> Result<Begun<'a>, ErrorBody> {
     let request = Request::from_metadata(metadata)
         .map_err(|_| refuse(ErrorCode::BadRequest, "the request cannot be read"))?;
     if !context.config.enabled {
@@ -286,7 +337,13 @@ fn start<'a>(
             "this peer may not use that terminal source",
         ));
     }
-    crate::access::refuse_display_forward(context.grant, source.get().describe())?;
+    let described = source.get().describe();
+    let asks = request
+        .asks
+        .as_ref()
+        .filter(|_| described.as_ref().is_ok_and(asks_while_opening));
+    let serves = described.as_ref().map_or_else(|_| Vec::new(), line::serves);
+    crate::access::refuse_display_forward(context.grant, described)?;
     let program = resolve(&request.program, &request.env, context)?;
     if !console
         && let Ok(described) = source.get().describe()
@@ -308,12 +365,7 @@ fn start<'a>(
             "a terminal is 1 to 32767 columns and rows",
         ));
     }
-    let permit = context.slots.acquire_for(context.peer).ok_or_else(|| {
-        refuse(
-            ErrorCode::Busy,
-            "the host is running as many shell sessions as it allows",
-        )
-    })?;
+    let permit = Some(context.slots.acquire_for(context.peer).ok_or_else(full)?);
     let env: &Env = &request.env;
     let mut changes: Vec<EnvVar> = env
         .set
@@ -337,19 +389,119 @@ fn start<'a>(
         cols: request.cols,
         rows: request.rows,
     };
-    let terminal = source
-        .get()
-        .open(open)
+    let (opened, early, permit) = match asks {
+        Some(asks) => open_asking(shared, &source, open, asks, context, permit)?,
+        None => (source.get().open(open), Vec::new(), permit),
+    };
+    let terminal = opened
         .map_err(|error| ErrorBody::new(code_of(error.status), error.message().to_string()))?;
-    Ok((
-        Open {
-            terminal,
-            source,
-            console,
-        },
+    let open = Open {
+        terminal,
+        source,
+        // What was opened with a peer's answers is that peer's.
+        console: console && asks.is_none(),
+        serves,
+    };
+    let Some(permit) = permit.or_else(|| context.slots.acquire_for(context.peer)) else {
+        let _ = open.kill();
+        return Err(full());
+    };
+    Ok(Begun {
+        open,
+        early,
         permit,
-        request.timeout_ms.map(Duration::from_millis),
-    ))
+        timeout: request.timeout_ms.map(Duration::from_millis),
+    })
+}
+
+fn full() -> ErrorBody {
+    refuse(
+        ErrorCode::Busy,
+        "the host is running as many shell sessions as it allows",
+    )
+}
+
+fn asks_while_opening(described: &bohio_api::SourceInfo) -> bool {
+    described
+        .offers
+        .iter()
+        .any(|word| word == bohio_api::vocab::terminal::ASKS)
+}
+
+/// Whether a request for a console is for one of the peer's own: it says that somebody answers, and the source asks.
+pub(crate) fn opens_own(metadata: &[u8], grant: &Grant, sources: &Sources) -> bool {
+    Request::from_metadata(metadata).is_ok_and(|request| match &request.program {
+        Program::Console { source } if request.asks.is_some() && request.session.is_none() => {
+            sources.terminal(source.as_deref()).is_ok_and(|source| {
+                sources.permits(grant, source.name())
+                    && source
+                        .get()
+                        .describe()
+                        .is_ok_and(|described| asks_while_opening(&described))
+            })
+        }
+        _ => false,
+    })
+}
+
+/// The most frames kept that a client sent before its terminal was open.
+const MAX_EARLY: usize = 16;
+
+type Opened<'a> = (
+    Result<Object<dyn Terminal>, bohio_api::guatiao::library::ProviderError>,
+    Vec<Vec<u8>>,
+    Option<Permit<'a>>,
+);
+
+/// Opens a terminal whose source may ask the peer, and reads the stream meanwhile: its answers, and that it gave up. The
+/// second half is what else it sent. A slot is not held while a question stands, so the permit comes back only when there
+/// was none.
+fn open_asking<'a>(
+    shared: &Arc<Shared>,
+    source: &Source<dyn TerminalSource>,
+    request: TerminalOpen,
+    asks: &Asks,
+    context: &Context<'a>,
+    mut permit: Option<Permit<'a>>,
+) -> Result<Opened<'a>, ErrorBody> {
+    let desk = ask::Desk::new(Arc::clone(shared), context.config.ask_timeout.0);
+    let asker = ask::PeerAsker::new(Arc::clone(&desk), context.peer, asks)?.into_object();
+    let mut early = Vec::new();
+    thread::scope(|scope| {
+        let opening = thread::Builder::new()
+            .name("bohio-shell-open".to_owned())
+            .spawn_scoped(scope, || source.get().open_asking(request, asker))
+            .map_err(|_| refuse(ErrorCode::Internal, "a thread could not be started"))?;
+        while !opening.is_finished() {
+            if desk.has_asked() {
+                permit = None;
+            }
+            if shared.gone.load(Ordering::Acquire) {
+                desk.close();
+                break;
+            }
+            match shared.channel.receive(Some(shared.poll)) {
+                Ok(Some(frame)) => match Input::decode(&frame) {
+                    Ok(Input::Answer(answer)) => desk.answer(answer),
+                    Ok(Input::Kill | Input::Signal(Signal::Kill)) => {
+                        desk.close();
+                        shared.kill_asked.store(true, Ordering::Release);
+                    }
+                    Ok(_) if early.len() < MAX_EARLY => early.push(frame),
+                    Ok(_) | Err(_) => {}
+                },
+                Err(Failure::Timeout) => {}
+                Ok(None) | Err(_) => shared.gone.store(true, Ordering::Release),
+            }
+        }
+        let opened = opening
+            .join()
+            .map_err(|_| refuse(ErrorCode::Internal, "the source failed while it opened"))?;
+        if desk.has_asked() {
+            permit = None;
+        }
+        Ok((opened, early, permit))
+    })
 }
 
 /// The program a request names, checked against the grant. Finding it on the host is the source's.
@@ -416,6 +568,7 @@ fn resolve(
 /// Copies the terminal's output to the stream in frames until it ends, then reports so.
 fn read_output(shared: &Shared, open: &Open, chunk: usize) {
     let mut buffer = vec![0_u8; chunk];
+    let mut tells = true;
     let wait = u64::try_from(shared.poll.as_millis())
         .unwrap_or(u64::MAX)
         .max(1);
@@ -423,20 +576,42 @@ fn read_output(shared: &Shared, open: &Open, chunk: usize) {
         if shared.gone.load(Ordering::Acquire) || shared.done.load(Ordering::Acquire) {
             break;
         }
-        match open.terminal.read(&mut buffer, wait) {
-            Ok(0) => {}
+        let more = match open.terminal.read(&mut buffer, wait) {
+            Ok(0) => true,
             Ok(count) if count > 0 => {
                 let count = usize::try_from(count).unwrap_or(0).min(buffer.len());
                 shared.touch();
-                if !deliver(shared, buffer[..count].to_vec()) {
-                    break;
-                }
+                deliver(shared, buffer[..count].to_vec())
             }
-            // The terminal ended for good, or its device is gone.
-            Ok(_) | Err(_) => break,
+            // The terminal ended for good.
+            Ok(_) => false,
+            Err(error) => {
+                *shared.lost.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some(error.message().to_string());
+                false
+            }
+        };
+        if tells {
+            tells = tell(shared, open);
+        }
+        if !more {
+            break;
         }
     }
     shared.reader_done.store(true, Ordering::Release);
+}
+
+/// Passes on what the source has to say. `false` from a source that never says anything.
+fn tell(shared: &Shared, open: &Open) -> bool {
+    let Ok(notices) = open.terminal.notices() else {
+        return false;
+    };
+    for notice in notices {
+        if !shared.send(&encode(&Output::Notice(crate::access::said(notice)))) {
+            break;
+        }
+    }
+    true
 }
 
 /// Sends one chunk of output, saying while it waits that the reader is not idle.
@@ -445,6 +620,13 @@ fn deliver(shared: &Shared, output: Vec<u8>) -> bool {
     let sent = shared.send(&encode(&Output::Data(output)));
     shared.sending.store(false, Ordering::Release);
     sent
+}
+
+fn ended(why: &str, text: Option<&str>) -> Ended {
+    Ended {
+        why: why.to_owned(),
+        text: text.map(str::to_owned),
+    }
 }
 
 /// Watches the program until it has ended and its output is sent, then sends the last frame.
@@ -457,6 +639,7 @@ fn monitor(
 ) -> Exit {
     let started = Instant::now();
     let mut timed_out = false;
+    let mut why = None;
     let natural = loop {
         if shared.gone.load(Ordering::Acquire) || shared.channel.is_closed() {
             shared.gone.store(true, Ordering::Release);
@@ -465,18 +648,36 @@ fn monitor(
         }
         if timeout.is_some_and(|limit| started.elapsed() >= limit) {
             timed_out = true;
+            why = Some(ended(ending::STOPPED, Some("its time is over")));
             shared.killed.store(true, Ordering::Release);
             break false;
         }
         if shared.kill_asked.load(Ordering::Acquire) {
             shared.killed.store(true, Ordering::Release);
+            why = Some(ended(ending::CLOSED, None));
             break false;
         }
         match open.exited() {
-            Ok(Some(_)) => break true,
-            Ok(None) => thread::sleep(shared.poll),
+            Ok(Some(_)) => {
+                why = open.ending().or_else(|| Some(ended(ending::EXITED, None)));
+                break true;
+            }
+            Ok(None) => {
+                // Nothing more comes from a terminal whose device is gone, whether or not a program could end on it.
+                if shared.reader_done.load(Ordering::Acquire) {
+                    why = open.ending().or_else(|| shared.lost());
+                    if why.is_some() {
+                        break true;
+                    }
+                }
+                thread::sleep(shared.poll);
+            }
             Err(()) => {
                 shared.killed.store(true, Ordering::Release);
+                why = Some(ended(
+                    ending::STOPPED,
+                    Some("the source of this terminal was changed or taken away"),
+                ));
                 break false;
             }
         }
@@ -495,7 +696,7 @@ fn monitor(
             thread::sleep(shared.poll);
         }
     }
-    let ended = open.kill();
+    let left = open.kill();
 
     // The tree is gone, so the terminal's output ends; a reader still waiting for the stream to
     // take a frame is given all the time it needs, one that is not is given `kill_wait`.
@@ -508,12 +709,13 @@ fn monitor(
     }
 
     let exit = Exit {
-        code: ended.code,
-        signal: ended.signal,
+        code: left.code,
+        signal: left.signal,
         timed_out,
         killed: shared.killed.load(Ordering::Acquire),
+        ended: why,
     };
-    shared.send(&encode(&Output::Exit(exit)));
+    shared.send(&encode(&Output::Exit(exit.clone())));
     shared.done.store(true, Ordering::Release);
     exit
 }
@@ -522,60 +724,74 @@ fn monitor(
 fn receive_frames(shared: &Shared, open: &Open) {
     while !shared.done.load(Ordering::Acquire) {
         match shared.channel.receive(Some(shared.poll)) {
-            Ok(Some(frame)) => match Input::decode(&frame) {
-                Ok(Input::Data(bytes)) => {
-                    // A failed write means the program is gone; the monitor sees that.
-                    let _ = open.terminal.write(&bytes);
-                }
-                Ok(Input::Resize(size)) => {
-                    let sized = |n: u16| (1..=MAX_DIMENSION).contains(&n);
-                    if sized(size.cols) && sized(size.rows) {
-                        let _ = open.terminal.resize(size.cols, size.rows);
-                    }
-                }
-                // A console is the source's, not the peer's: asking to end it only detaches.
-                Ok(Input::Kill | Input::Signal(Signal::Kill)) if open.console => {}
-                Ok(Input::Kill | Input::Signal(Signal::Kill)) => {
-                    shared.kill_asked.store(true, Ordering::Release);
-                    if let Ok(Input::Signal(signal)) = Input::decode(&frame) {
-                        let _ = shared.send(&encode(&Output::Signalled(Signalled {
-                            signal,
-                            delivered: true,
-                            message: None,
-                        })));
-                    }
-                }
-                Ok(Input::Signal(signal)) => {
-                    let delivery = open.terminal.signal(signal.name());
-                    let signalled = match delivery {
-                        Ok(delivery) => {
-                            if delivery.ended {
-                                shared.killed.store(true, Ordering::Release);
-                            }
-                            Signalled {
-                                signal,
-                                delivered: delivery.delivered,
-                                message: delivery.message,
-                            }
-                        }
-                        Err(error) => Signalled {
-                            signal,
-                            delivered: false,
-                            message: Some(error.message().to_string()),
-                        },
-                    };
-                    let _ = shared.send(&encode(&Output::Signalled(signalled)));
-                }
-                // A frame this version does not know, or a body that is not what its tag says,
-                // is skipped: the session goes on.
-                Ok(_) | Err(_) => {}
-            },
+            Ok(Some(frame)) => apply(shared, open, &frame),
             Err(Failure::Timeout) => {}
             Ok(None) | Err(_) => {
                 shared.gone.store(true, Ordering::Release);
                 return;
             }
         }
+    }
+}
+
+/// Applies one frame of the client's.
+fn apply(shared: &Shared, open: &Open, frame: &[u8]) {
+    match Input::decode(frame) {
+        Ok(Input::Data(bytes)) => {
+            // A failed write means the program is gone; the monitor sees that.
+            let _ = open.terminal.write(&bytes);
+        }
+        Ok(Input::Resize(size)) => {
+            let sized = |n: u16| (1..=MAX_DIMENSION).contains(&n);
+            if sized(size.cols) && sized(size.rows) {
+                let _ = open.terminal.resize(size.cols, size.rows);
+            }
+        }
+        // A console is the source's, not the peer's: asking to end it only detaches.
+        Ok(Input::Kill | Input::Signal(Signal::Kill)) if open.console => {}
+        Ok(Input::Kill | Input::Signal(Signal::Kill)) => {
+            shared.kill_asked.store(true, Ordering::Release);
+            if let Ok(Input::Signal(signal)) = Input::decode(frame) {
+                let _ = shared.send(&encode(&Output::Signalled(Signalled {
+                    signal,
+                    delivered: true,
+                    message: None,
+                })));
+            }
+        }
+        Ok(Input::Signal(signal)) => {
+            let delivery = open.terminal.signal(signal.name());
+            let signalled = match delivery {
+                Ok(delivery) => {
+                    if delivery.ended {
+                        shared.killed.store(true, Ordering::Release);
+                    }
+                    Signalled {
+                        signal,
+                        delivered: delivery.delivered,
+                        message: delivery.message,
+                    }
+                }
+                Err(error) => Signalled {
+                    signal,
+                    delivered: false,
+                    message: Some(error.message().to_string()),
+                },
+            };
+            let _ = shared.send(&encode(&Output::Signalled(signalled)));
+        }
+        // The Break and the settings of a line are of the same right as typing at it.
+        Ok(Input::Break(asked)) => {
+            let done = line::send_break(&*open.terminal, asked);
+            let _ = shared.send(&encode(&Output::Done(done)));
+        }
+        Ok(Input::Line(asked)) => {
+            let done = line::set(&*open.terminal, asked);
+            let _ = shared.send(&encode(&Output::Done(done)));
+        }
+        // A frame this version does not know, or a body that is not what its tag says,
+        // is skipped: the session goes on.
+        Ok(_) | Err(_) => {}
     }
 }
 

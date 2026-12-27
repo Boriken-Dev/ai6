@@ -9,10 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- `coqui-transport` and `coqui-builder` are at revisions 0474d3d and 8b640c3.
+- `coqui-transport` and `coqui-builder` are at revisions 518f6b6 and c51fa94.
 
 ### Added
 
+- `Lines::set_break` holds the line in the Break condition; `Lines::configure` changes speed, characters and flow control of an
+  open port.
 - Tests of `coqui-transport`'s versioned frame (`mux::Mux`) over `Cobs`: through a wire that damages a frame, where a message channel
   ends with `Failure::Protocol` and a datagram is lost and counted, and over a pseudo-terminal pair.
 

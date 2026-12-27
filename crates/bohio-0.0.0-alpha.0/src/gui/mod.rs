@@ -12,6 +12,7 @@
 
 #[cfg(feature = "gui")]
 mod adapt;
+mod carried;
 mod encode;
 pub mod helper;
 pub mod helper_approve;
@@ -24,6 +25,8 @@ pub mod presence;
 mod settle;
 #[cfg(feature = "gui")]
 mod stream;
+mod told;
+mod video;
 /// Without the `gui` feature a watch is `unsupported`: there are no encoders for its rectangles.
 #[cfg(not(feature = "gui"))]
 mod stream {
@@ -54,6 +57,8 @@ mod stream {
         pub(super) fn tick(&mut self) -> bool {
             true
         }
+
+        pub(super) fn whole_again(&mut self) {}
     }
 }
 
@@ -68,7 +73,7 @@ pub use crate::platform::gui::{
 pub use crate::platform::gui::{Persist, WaylandDesktop, WaylandSettings};
 #[cfg(windows)]
 pub use crate::platform::gui::{WindowsDesktop, WindowsSettings};
-pub use bohio_x11::{Capabilities, Desktop, DesktopState, Frame, GuiError};
+pub use bohio_x11::{Capabilities, Changes, Desktop, DesktopState, Frame, GuiError, Pointer};
 #[cfg(target_os = "linux")]
 pub use bohio_x11::{X11Desktop, X11Settings};
 #[cfg(feature = "notify")]
@@ -320,6 +325,10 @@ impl GuiState {
                 return info;
             }
         };
+        let can = self.call(|| desktop.capabilities());
+        info.clipboard_formats = can.clipboard_formats;
+        info.sound = can.sound;
+        info.video = can.video;
         match self.call(|| desktop.state()) {
             Ok(state) => {
                 info.available = true;
@@ -376,13 +385,18 @@ pub struct Ended {
     pub clipboard_writes: u64,
 }
 
-/// Whether `grant` holds what `want` needs: `gui.view`, `gui.input`, or `gui.clipboard` beside one of them.
+/// Whether `grant` holds what `want` needs: `gui.view`, `gui.input`, or `gui.clipboard` or `gui.sound` beside one of
+/// them.
 fn permits(grant: &Grant, want: Want) -> bool {
     match want {
         Want::View => grant.allows(Permission::GuiView),
         Want::Input => grant.allows(Permission::GuiInput),
         Want::Clipboard => {
             grant.allows(Permission::GuiClipboard)
+                && (grant.allows(Permission::GuiView) || grant.allows(Permission::GuiInput))
+        }
+        Want::Sound => {
+            grant.allows(Permission::GuiSound)
                 && (grant.allows(Permission::GuiView) || grant.allows(Permission::GuiInput))
         }
         _ => false,
@@ -560,11 +574,16 @@ fn open(
         chunk: chunk_size(channel.as_ref(), config.chunk_size),
         watch: None,
         held: Held::default(),
+        putting: None,
+        hearing: None,
+        viewing: None,
+        filmed: 0,
     };
     let ready = GuiOutput::Ready(Ready {
         session: context.session.to_owned(),
         granted: wants.clone(),
         state: state.wire(),
+        serves: carried::serves(desktop.as_ref(), &wants),
     });
     if !stream.send(&ready) {
         return Err(ErrorBody::new(
@@ -578,6 +597,7 @@ fn open(
         change: GuiChange::Started { granted: wants },
     });
     stream.run();
+    stream.quiet("the stream ended");
     stream.let_go();
     let ended = stream.counts;
     context.events.event(&NodeEvent::Gui {
@@ -700,6 +720,14 @@ struct Stream<'a> {
     )]
     watch: Option<stream::Watching>,
     held: Held,
+    /// What the client is putting on the clipboard.
+    putting: Option<carried::Putting>,
+    /// The sound it listens to.
+    hearing: Option<carried::Hearing>,
+    /// The video it watches.
+    viewing: Option<video::Viewing>,
+    /// How many packets of video were sent, over all that were watched.
+    filmed: u64,
 }
 
 type Reply = Result<(), ErrorBody>;
@@ -738,7 +766,8 @@ impl Stream<'_> {
         let mut last_request = Instant::now();
         let mut next_state = Instant::now() + interval;
         loop {
-            match self.channel.receive(Some(self.wake_in(poll))) {
+            let wait = self.looking(self.listening(self.wake_in(poll)));
+            match self.channel.receive(Some(wait)) {
                 Ok(Some(frame)) => {
                     last_request = Instant::now();
                     if !self.handle(&frame) {
@@ -746,13 +775,15 @@ impl Stream<'_> {
                     }
                 }
                 Err(Failure::Timeout) => {
-                    if self.channel.is_closed() || last_request.elapsed() >= idle {
+                    // Somebody who only listens, or watches a still picture, says nothing.
+                    let quiet = self.hearing.is_none() && self.viewing.is_none();
+                    if self.channel.is_closed() || (quiet && last_request.elapsed() >= idle) {
                         return;
                     }
                 }
                 Ok(None) | Err(_) => return,
             }
-            if !self.tick() {
+            if !self.tick() || !self.hear_sound() || !self.show_video() {
                 return;
             }
             if Instant::now() >= next_state {
@@ -799,6 +830,18 @@ impl Stream<'_> {
             GuiInput::Ack(request) => (0, self.ack(&request)),
             GuiInput::ClipboardGet(request) => (request.seq, self.clipboard_get(&request)),
             GuiInput::ClipboardSet(request) => (request.seq, self.clipboard_set(&request)),
+            GuiInput::ClipboardAsk(request) => (request.seq, self.clipboard_ask(request)),
+            GuiInput::ClipboardFetch(request) => (request.seq, self.clipboard_fetch(request)),
+            GuiInput::ClipboardPut(request) => (request.seq, self.clipboard_put(request)),
+            GuiInput::Data(data) => self.clipboard_data(&data),
+            GuiInput::SoundOn(request) => (request.seq, self.sound_on(request)),
+            GuiInput::SoundOff(request) => (request.seq, self.sound_off(request)),
+            GuiInput::VideoOn(request) => (request.seq, self.video_on(request)),
+            GuiInput::VideoOff(request) => (request.seq, self.video_off(request)),
+            GuiInput::VideoAck(request) => (0, self.video_ack(request)),
+            GuiInput::VideoKey(request) => (request.seq, self.video_key(request)),
+            GuiInput::Resize(request) => (request.seq, self.resize(&request)),
+            GuiInput::Refresh(request) => (request.seq, self.refresh(request)),
             _ => return true,
         };
         match result {

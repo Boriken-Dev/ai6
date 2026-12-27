@@ -13,6 +13,7 @@ use super::error::{Class, Error};
 use super::kinds::{LeftState, Runtime};
 use super::names::{normalize_name, root_variable};
 use super::read::Document;
+use super::requirements::pinned_versions;
 use super::skills::{Delivery, Held};
 
 /// A cycle among `requires`, as the chain `a -> b -> a`.
@@ -267,63 +268,7 @@ fn pins(runtime: Runtime, text: Option<&str>) -> BTreeMap<String, String> {
             })
             .collect();
     }
-    let joined = text.replace("\\\r\n", " ").replace("\\\n", " ");
-    let mut out = BTreeMap::new();
-    for line in joined.lines() {
-        if let Some((name, version)) = pinned_requirement(line.trim()) {
-            out.insert(name, version);
-        }
-    }
-    out
-}
-
-/// `name[extras] == version` at the start of a requirement line: the name normalized as
-/// PEP 503 does, and the version.
-fn pinned_requirement(line: &str) -> Option<(String, String)> {
-    let bytes = line.as_bytes();
-    if !bytes.first().is_some_and(u8::is_ascii_alphanumeric) {
-        return None;
-    }
-    let mut end = 0;
-    while bytes
-        .get(end)
-        .is_some_and(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-    {
-        end += 1;
-    }
-    let mut name = &line[..end];
-    while name.ends_with(['.', '_', '-']) {
-        name = &name[..name.len() - 1];
-    }
-    let mut rest = line[name.len()..].trim_start();
-    if !line[name.len()..].starts_with(|c: char| c.is_whitespace() || matches!(c, '[' | '=')) {
-        return None;
-    }
-    if let Some(extras) = rest.strip_prefix('[') {
-        rest = extras.split_once(']')?.1.trim_start();
-    }
-    let rest = rest
-        .strip_prefix("===")
-        .or_else(|| rest.strip_prefix("=="))?
-        .trim_start();
-    let version: String = rest
-        .chars()
-        .take_while(|c| !c.is_whitespace() && !matches!(c, ';' | '\\'))
-        .collect();
-    if version.is_empty() {
-        return None;
-    }
-    let mut normalized = String::new();
-    for c in name.chars() {
-        if matches!(c, '-' | '_' | '.') {
-            if !normalized.ends_with('-') {
-                normalized.push('-');
-            }
-        } else {
-            normalized.push(c.to_ascii_lowercase());
-        }
-    }
-    Some((normalized, version))
+    pinned_versions(text).into_iter().collect()
 }
 
 type GroupKey = (Runtime, String, String);

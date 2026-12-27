@@ -2223,6 +2223,42 @@ fn report_undelivered(answer: &bohio_proto::signal::Signalled) {
     }
 }
 
+/// Says why a terminal is over, unless its program came to its end or the person closed it.
+fn report_ended(ended: bohio_proto::shell::Ended) {
+    let ended = bohio_api::Ending {
+        why: ended.why,
+        text: ended.text,
+    }
+    .plain();
+    let what = match ended.why.as_str() {
+        bohio_api::vocab::ending::EXITED | bohio_api::vocab::ending::CLOSED => return,
+        bohio_api::vocab::ending::STOPPED => "the host ended the session",
+        bohio_api::vocab::ending::REFUSED => "the session is not allowed any more",
+        _ => "the session was lost",
+    };
+    match ended.text {
+        Some(text) => output::note(&format!("{what}: {text}")),
+        None => output::note(what),
+    }
+}
+
+/// Says what the far source has to say on standard error, on a line of its own where the terminal is raw.
+fn report_notice(notice: bohio_proto::notice::Notice, raw: bool) {
+    let notice = bohio_api::Notice {
+        severity: notice.severity,
+        code: notice.code,
+        text: notice.text,
+    }
+    .plain();
+    if raw {
+        eprint!("\r\n");
+    }
+    output::note(&format!("{}: {}", notice.severity, notice.text));
+    if raw {
+        eprint!("\r");
+    }
+}
+
 fn exec_command(
     link: &dyn Open,
     args: &RemoteExecArgs,
@@ -2543,7 +2579,17 @@ fn console_command(
         Shell::start(link, &request, Some(client.reply)).map_err(|error| explain(&error))?
     };
     if interactive {
-        eprintln!("bohio: connected to the console; Ctrl-] then q leaves it");
+        let also = if shell.serves(bohio_proto::line::BREAK) {
+            ", Ctrl-] then b sends a Break"
+        } else {
+            ""
+        };
+        eprintln!("bohio: connected to the console; Ctrl-] then q leaves it{also}");
+    }
+    if let Some(line) = &args.line {
+        shell
+            .set_line(line.clone())
+            .map_err(|error| explain(&error))?;
     }
     drive_terminal(
         &Arc::new(shell),
@@ -2594,7 +2640,8 @@ fn drive_terminal(
     client: &Client,
     escape: bool,
 ) -> Result<ExitCode, String> {
-    // A console is left with Ctrl-] then q (telnet's pair); what is typed after Ctrl-] and is not q goes to the host.
+    // A console is left with Ctrl-] then q (telnet's pair), and Ctrl-] then b is a serial line's Break; what else is typed
+    // after Ctrl-] goes to the host.
     let leave = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let mut size = size;
     // Typed keys go to the host as they are, so the local terminal must not echo or edit them, and a typed Ctrl-C is the
@@ -2631,6 +2678,14 @@ fn drive_terminal(
                             leave.store(true, std::sync::atomic::Ordering::Release);
                             return;
                         }
+                        if byte == b'b' && shell.serves(bohio_proto::line::BREAK) {
+                            if !typed.is_empty() && shell.write(&typed).is_err() {
+                                return;
+                            }
+                            typed.clear();
+                            let _ = shell.send_break(super::line::BREAK);
+                            continue;
+                        }
                         typed.push(0x1d);
                     }
                     if escape && byte == 0x1d {
@@ -2661,6 +2716,8 @@ fn drive_terminal(
             }
             Ok(Some(ShellEvent::Exit(exit))) => break Ok(exit),
             Ok(Some(ShellEvent::Signalled(answer))) => report_undelivered(&answer),
+            Ok(Some(ShellEvent::Notice(notice))) => report_notice(notice, raw),
+            Ok(Some(ShellEvent::Done(done))) => super::line::report(&done, raw),
             Ok(Some(_)) => {}
             Ok(None) => break Err("the stream ended before the shell's exit".to_owned()),
             Err(Error::Timeout) => {
@@ -2681,6 +2738,8 @@ fn drive_terminal(
     let exit = result?;
     if output::json() {
         output::status(&serde_json::json!({ "done": { "exit": exit } }));
+    } else if let Some(ended) = exit.ended.clone() {
+        report_ended(ended);
     }
     Ok(status_of(exit.code, exit.signal, exit.timed_out))
 }

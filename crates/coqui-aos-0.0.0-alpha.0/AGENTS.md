@@ -156,7 +156,7 @@ pub fn Source::parse(text: &str) -> Result<Source, Error>   // [git+]<location>[
 pub fn Source::shown(&self) -> String              // no user information or query; Debug shows the same
 pub fn Source::is_local / holds_credentials / is_web_url(&self) -> bool
 pub struct Digest(..)                              // Copy, Ord, Display `sha256:<hex>`, FromStr, Digest::of(bytes), Digest::parse(text)
-pub fn digest_entries<'a, I>(entries: I) -> Result<TreeDigest, Error>   // I: (Vec<&[u8]> components, &TreeEntry); order does not matter; a path twice is `duplicate-member`
+pub fn digest_entries<'a, I>(entries: I) -> Result<TreeDigest, Error>   // I: (Vec<&[u8]> components, &TreeEntry); order does not matter; a path twice is `duplicate-member`; an entry of any kind that leaves the root is `invalid-name`, so give it an archive's directories too
 pub fn tree_digest(files: &dyn FileSystem, root: &Path, settings: &Settings) -> Result<TreeDigest, Error>
 pub fn read_tree(files: &dyn FileSystem, root: &Path, settings: &Settings) -> Result<(OverlayTree, TreeDigest), Error>   // every member's bytes and the digest of one walk
 pub enum TreeEntry { File(Vec<u8>), Directory, Symlink, Special }
@@ -201,8 +201,10 @@ pub fn context_ignored(manifest, tree) -> Vec<String>;  pub fn harness_context_o
 pub fn harness_delegate_of(manifest: &Document, harness: &str) -> Option<DelegateHint>   // `[harness.ID.delegate]`: suggestions that only choose among what the consumer allows; a key of the wrong type is left out, so validate first
 pub fn skill_entries(manifest, tree) -> Vec<SkillEntry>   // SkillEntry { name, origin: SkillOrigin, source, key, pin }
 pub fn dependencies_of(manifest, tree, os: &str) -> Result<Vec<Dependency>, PartialLock>
-pub fn check_requirements(text: &str, locked: bool) -> Result<(), Error>   // `invalid-requirements`; never quotes the line
+pub fn check_requirements(text: &str, locked: bool) -> Result<(), Error>   // `invalid-requirements` unless every line is a requirement or a comment, as pip reads them; never quotes the line
 ```
+
+A requirements file's line is `name[extras] versions ; marker` with `--hash` options (`--hash=alg:digest` or `--hash alg:digest`), versions bare or in parentheses, extras possibly empty, a marker's strings holding any character. A byte-order mark that opens the text is dropped, and a `coding:` comment is a comment like any other. `locked` also wants exactly one `==` clause and at least one hash on each, every hash `sha256:` and 64 hexadecimal digits. Check the text of every requirements file, a default one included, before pip gets it: reading the dependencies does not.
 
 `with_text` ignores a path the tree does not hold; `with_bytes` adds it. The body of `OVERLAY.md` is the context default when its text was read into the tree.
 
@@ -274,8 +276,12 @@ pub fn hook_order(overlays: &BTreeMap<String, Document>, requested: &[String], h
 pub fn hook_environment(event: HookEvent, active: &[(&Document, Facts)], base: &Environment, pre_env: &BTreeMap<String, HookRun>, identity: Option<&str>, earlier: &[EnvSet]) -> Result<Environment, Error>   // `None`: a user's or a project's own hook; `earlier`: what each earlier hook of the event set, in run order
 pub fn process_environment(process: OverlayProcess, active: &[(&Document, Facts)], base: &Environment, pre_env: &BTreeMap<String, HookRun>, identity: &str) -> Result<Environment, Error>   // an overlay's setup, server, command or env script
 pub type EnvSet = Vec<(String, Option<String>)>;   // `None` unsets
+pub fn server_environment(session: &Environment, manifest: &Document, facts: &Facts, server: &str) -> Result<ServerEnvironment, Error>   // one stdio MCP server of the overlay
+#[non_exhaustive] pub struct ServerEnvironment { pub env: Environment, pub names: Vec<String>, pub ungranted: Vec<String>, pub non_defaults: Vec<NonDefaultSetting> }
 pub enum OverlayProcess { Setup, Server, Command, EnvScript }   // #[non_exhaustive]
 ```
+
+`server_environment` takes the environment `composed_environment` built (all overlays applied) and leaves it alone, so build that once and call it for each server. `names` are the variables the server's own `env_passthrough` and `env` set: a consumer whose agent starts the server passes those with `env`'s values. An ungranted or unset optional reference is left out; a required one is `unresolved-reference` naming the variable, and that server does not start. A name that is no stdio server of the overlay is `unresolved-reference` naming it. `env` holds secrets: print names only.
 
 Running a hook is the caller's: it builds a `HookRun` (`HookRun::new(source, stdout)` and its public fields: exit status, seconds, `timed_out`, payload size, `sets`, `select` (its entry's `match`), `on_failure`) from what the process did, and the core checks it in a fixed order (started, payload, time, size, exit, output), combines the runs of one event to the tightest decision (a block or deny beats an ask, an ask beats an allow; `Decision::Allow` is a `pre-tool` hook approving the call, which never lifts the user's own refusals), and reports what could not be applied. A hook is off until the user allows it at the overlay's digest (`HookFacts::allowed`; `HookFacts::tree` is a project's files by path and bytes, and its digest replaces `digest`); call `validate` first: a `run` that is no file of the overlay is a validation problem, not something `hooks_of` filters. `Debug` of a run, an output or an event shows no output text or value; `HookPlan::activates` is false for a guard that is off, so it never fails open. `composed_environment` takes the runs of each overlay's `pre-env` hook and returns a `ComposedEnvironment { env: Result<Environment, Error>, hook_reports, hook_non_defaults, script_reports }`; a guard that failed is `HookRefused`. The hooks' bounds are `Settings::hook_*`. Context a hook adds counts in UTF-8 bytes against `Settings::context_bytes`: a part that would pass it is not added, whole, and is reported `hook-not-applied`, and a later part that fits still is. `hook_order` is the overlays that have a hook in composition order, then the user's, then the project's; `hook_environment` is the session's environment as one hook sees it: every overlay's declarations stacked in composition order with the top layer winning, every overlay's `pre-env` output, and what the earlier hooks of the event set; a `pre-env` hook sees the root and state variables and the `pre-env` output before it, and no declaration. `composed_environment_running` also runs env scripts, which `composed_environment` never does: after each overlay's `env_files`, `env` and `paths` it calls `run` with a `ScriptCall` (the overlay, the script's place, the `ScriptRun`, and the environment the script gets: the stack so far, what every earlier script set, and the overlay's `AOS_OVERLAY_*`) for each script `effective` lists, and the caller starts the process and returns its standard output or a `ScriptFailure` (`NotRun`, `Timeout`, `Exit`, `TooLarge`). The core reads the output as `read_env_script_output` does, applies it unsubstituted on top of the stack (`null` unsets), reports a sensitive variable as `env-sensitive`, bounds it by `Settings::hook_output_bytes`, and for a failure of any kind (or an output that is not the specification's: `ScriptFailure::Output`) applies nothing and goes on; each is a `ScriptReport { identity, path, failure, set }` (names only, never a value), in run order. An overlay whose digest is not the allowed one has no script to run. `process_environment` is the same for an overlay's `Setup`, `Server` or `Command` (the finished stack) and `EnvScript` (the stack as it stands at that overlay's step). A `pre-tool` hook may print `decision = "allow"` with an `input` object that replaces the call's (`HookOutput::input`); `fire_event_for_call` tracks it: a later hook is given the rewritten input (`FiredEvent::seen`), and `FiredEvent::input` is what the call runs with, set only for a combined allow, since an ask or a deny beats a rewrite (an ask reports it `hook-not-applied` `input`). An `allow` or an `input` outside `applies` is not applied and is reported; so is the allow of a hook whose `select` is given and does not name `other`, on a call of kind `other` (its deny and ask still count). Any decision the event does not take is an `Output` failure; there is no `Grant` cause.
 
@@ -283,7 +289,7 @@ Running a hook is the caller's: it builds a `HookRun` (`HookRun::new(source, std
 
 ```rust
 pub struct vectors::Runner;   pub struct vectors::Report { pub file: String, pub passed: usize, pub skipped: Vec<String>, pub failed: Vec<String> }
-pub const Runner::FILES: [&str; 14]
+pub const Runner::FILES: [&str; 20]
 pub fn Runner::new(dir: impl Into<PathBuf>) -> Runner       // the specification's tests/vectors/ or a copy
 pub fn Runner::skip(self, f: impl Fn(&str /*file*/, &Value /*case*/) -> Option<&'static str /*reason*/>) -> Runner
 pub fn Runner::effective(self, f: impl Fn(&Document, &Facts) -> Result<Effective, Error>) -> Runner   // a host's wrapper of `effective`
@@ -292,7 +298,7 @@ pub fn Runner::run_file(&self, file: &str) -> Option<Report>;  Runner::run_all(&
 pub fn Report::is_clean(&self) -> bool;  Report::assert_clean(&self)   // panics naming each failing case
 ```
 
-`Runner` runs every case of the vector files in a directory the caller names against this crate and reports; nothing is read but those files. `unrun` lists the `.json` files there that have no runner here (a specification change nothing checks yet). A setting the wrapper adds that `host_non_defaults` does not name fails the `effective.json` cases, so a host cannot add a non-default unnamed.
+`Runner` runs every case of the vector files in a directory the caller names against this crate and reports; nothing is read but those files. `Report::skipped` also holds the cases that ask for an answer this crate has no function for. `unrun` lists the `.json` files there that have no runner here (a specification change nothing checks yet). A setting the wrapper adds that `host_non_defaults` does not name fails the `effective.json` cases, so a host cannot add a non-default unnamed.
 
 ## Gotchas
 

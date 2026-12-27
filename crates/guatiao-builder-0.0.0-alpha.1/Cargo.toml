@@ -1,4 +1,4 @@
-# guatiao/crates/guatiao-builder at db837c57707d59e77779b903b5ba987f4c03292d, with what it inherits written out.
+# guatiao/crates/guatiao-builder at 60dded531dc11a90329eb705c0d4b59d0886dda8, with what it inherits written out.
 [package]
 name = "guatiao-builder"
 description = "guatiao's side of coqui-builder: a schema, a filled Partial and a checked value made from a description, so any struct built field by field can be shown in a form, held as a guatiao value or read from one"
@@ -26,12 +26,12 @@ path = "../guatiao-intake"
 version = "=0.0.0-alpha.1"
 [dependencies.coqui-builder]
 git = "https://github.com/Boriken-Dev/coqui-builder"
-rev = "8b640c314b7a08abaf7e58c66c04c818b4f32ad9"
+rev = "c51fa9448ba0ea33826528b3fdd27d0a22512c63"
 [dev-dependencies]
 serde_json = "1"
 [dev-dependencies.coqui-builder]
 git = "https://github.com/Boriken-Dev/coqui-builder"
-rev = "8b640c314b7a08abaf7e58c66c04c818b4f32ad9"
+rev = "c51fa9448ba0ea33826528b3fdd27d0a22512c63"
 features = ["derive", "zeroize"]
 [dev-dependencies.guatiao]
 path = "../guatiao"

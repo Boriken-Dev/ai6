@@ -33,7 +33,9 @@ use xkeysym::{Keysym, key};
 use crate::desktop::{Capabilities, Desktop, DesktopState, Frame, GuiError};
 #[cfg(all(target_os = "linux", feature = "logind"))]
 use crate::logind::Logind;
-use crate::x11_clipboard::Selection;
+use crate::x11_clipboard::{self, Selection};
+use bohio_api::guatiao::library::Object;
+use bohio_api::{ClipboardContents, ClipboardFormats, ClipboardItem, SoundSession, SoundWanted};
 
 /// What a node says of a Wayland session when it is asked for the X display.
 pub(crate) const WAYLAND_SESSION: &str = "this is a Wayland session: an X11 connection reaches only the X11 windows in it. \
@@ -82,6 +84,8 @@ pub struct X11Settings {
     /// How to reach the X server when it is not a display this machine names (the server of another machine, over an SSH
     /// channel): when set, `display` is only a name for messages and every connection comes from it.
     pub connector: Option<Arc<dyn Connector>>,
+    /// What the desktop plays; `None` for a desktop without sound, as X11 has none of its own.
+    pub speaker: Option<Arc<dyn Speaker>>,
 }
 
 impl Default for X11Settings {
@@ -103,6 +107,7 @@ impl Default for X11Settings {
             selection: "CLIPBOARD".to_owned(),
             max_repeat: 1000,
             connector: None,
+            speaker: None,
         }
     }
 }
@@ -164,6 +169,19 @@ pub trait Connector: Send + Sync + std::fmt::Debug {
     ///
     /// Why the server cannot be reached.
     fn connect(&self) -> std::io::Result<Wire>;
+}
+
+/// The sound of the session a display belongs to.
+pub trait Speaker: Send + Sync + std::fmt::Debug {
+    /// There is something to listen to now.
+    fn is_there(&self) -> bool;
+
+    /// Listens to what the session plays from now on.
+    ///
+    /// # Errors
+    ///
+    /// `unavailable` with the reason when it cannot be captured.
+    fn listen(&self, wanted: SoundWanted) -> Result<Object<dyn SoundSession>, GuiError>;
 }
 
 /// A connection to `display`, by the settings' connector when it has one, else by the display's name.
@@ -1266,23 +1284,49 @@ impl Desktop for X11Desktop {
     }
 
     fn clipboard_text(&self) -> Result<String, GuiError> {
-        self.with_link(|link| self.selection.read(&link.display, &self.settings))
+        self.with_link(|link| x11_clipboard::text(&link.display, &self.settings))
     }
 
     fn set_clipboard_text(&self, text: &str) -> Result<(), GuiError> {
-        self.with_link(|link| self.selection.write(&link.display, &self.settings, text))
+        self.with_link(|link| {
+            self.selection
+                .write_text(&link.display, &self.settings, text)
+        })
+    }
+
+    fn clipboard_formats(&self) -> Result<ClipboardFormats, GuiError> {
+        self.with_link(|link| x11_clipboard::formats(&link.display, &self.settings))
+    }
+
+    fn clipboard(&self, formats: Vec<String>, limit: u64) -> Result<ClipboardContents, GuiError> {
+        self.with_link(|link| {
+            x11_clipboard::contents(&link.display, &self.settings, &formats, limit)
+        })
+    }
+
+    fn set_clipboard(&self, items: Vec<ClipboardItem>) -> Result<Vec<String>, GuiError> {
+        self.with_link(|link| self.selection.write(&link.display, &self.settings, items))
+    }
+
+    fn sound(&self, wanted: SoundWanted) -> Result<Object<dyn SoundSession>, GuiError> {
+        match &self.settings.speaker {
+            Some(speaker) => speaker.listen(wanted),
+            None => Err(GuiError::unsupported("this desktop has no sound")),
+        }
     }
 
     fn capabilities(&self) -> Capabilities {
         let input = lock(&self.link).as_ref().is_none_or(|link| link.input);
-        Capabilities {
-            backend: "x11".to_owned(),
-            input,
-            clipboard: true,
-            lock_detection: !self.settings.headless
-                && !self.settings.lock_unknown
-                && self.locked().is_some(),
-        }
+        let lock_detection =
+            !self.settings.headless && !self.settings.lock_unknown && self.locked().is_some();
+        let mut can = Capabilities::new("x11", input, true, lock_detection);
+        can.clipboard_formats = true;
+        can.sound = self
+            .settings
+            .speaker
+            .as_ref()
+            .is_some_and(|speaker| speaker.is_there());
+        can
     }
 }
 

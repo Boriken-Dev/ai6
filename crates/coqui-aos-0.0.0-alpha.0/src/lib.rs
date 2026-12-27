@@ -28,6 +28,7 @@ mod limits;
 mod names;
 mod overlay;
 mod read;
+mod requirements;
 mod skills;
 mod source;
 mod subst;
@@ -38,9 +39,9 @@ pub mod vectors;
 
 pub use apply::{
     Change, ComposedEnvironment, Effective, Environment, Facts, Needs, NonDefaultSetting, Phase,
-    Preparation, ScriptCall, ScriptFailure, ScriptReport, ScriptResult, ScriptRun, SetupRecord,
-    SetupRun, composed_environment, composed_environment_running, effective, preparation,
-    read_dotenv, setup_phase,
+    Preparation, ScriptCall, ScriptFailure, ScriptReport, ScriptResult, ScriptRun,
+    ServerEnvironment, SetupRecord, SetupRun, composed_environment, composed_environment_running,
+    effective, preparation, read_dotenv, server_environment, setup_phase,
 };
 pub use catalog::{
     Catalog, CatalogEntry, CatalogForm, CatalogSection, EntryRefusal, Icon, IconFormat,
@@ -54,9 +55,9 @@ pub use compose::{
 pub use context::{ContextFiles, ProjectContext, context_files};
 pub use defaults::{
     DEFAULT_KEYS, DelegateHint, Dependency, INTERPRETERS, OverlayTree, PartialLock, SkillEntry,
-    SkillOrigin, bundled_skills, check_requirements, context_ignored, context_of, default_on,
-    default_paths, dependencies_of, env_files_of, harness_context_of, harness_delegate_of,
-    paths_of, rules_of, skill_entries, skills_of,
+    SkillOrigin, bundled_skills, context_ignored, context_of, default_on, default_paths,
+    dependencies_of, env_files_of, harness_context_of, harness_delegate_of, paths_of, rules_of,
+    skill_entries, skills_of,
 };
 pub use digest::{Digest, TreeDigest, TreeEntry, digest_entries, read_tree, tree_digest};
 pub use error::{Class, Error};
@@ -91,6 +92,7 @@ pub use overlay::{OverlayRead, read_overlay};
 pub use read::{
     Document, DotenvLine, ScriptOutput, parse_dotenv, read_document, read_env_script_output,
 };
+pub use requirements::check_requirements;
 pub use serde_json;
 pub use skills::{
     Fetch, FetchedPlanned, FetchedSkill, PlannedOrigin, PlannedSkill, SkillPlan, SkillSource,

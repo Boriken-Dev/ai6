@@ -59,6 +59,7 @@ These keep their spelling and meaning on a field, a variant or a type:
 | `#[map(tag = "k")]`, `#[map(untagged)]`, `#[map(other)]` | see "A setting written as a flag or a table" |
 | `#[map(as_text)]` | `Display` out, `FromStr` in |
 | `#[schema(title, description, sensitive, ..)]` | and a doc comment is the description |
+| `#[schema(destination)]`, `#[schema(destination = "origin")]`, `#[schema(identity)]`, `#[schema(secret_name)]` | marks for the settings that decide who receives secrets, identify list elements or name secrets stored elsewhere |
 | `#[schema(min_length, max_length, multiple_of, min_items, max_items)]` | bounds checked when a key is set |
 | `#[leaf(display)]` | on a unit-only enum that has its own `Display` and `FromStr` |
 | `#[builder(rank = "ascending")]`, `#[builder(setter = "name")]` | the rank a profile reads; the setter's Rust name |

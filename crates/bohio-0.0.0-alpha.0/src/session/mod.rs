@@ -90,6 +90,9 @@ enum Registered {
     Held(Arc<Entry>),
 }
 
+/// The most notices a session keeps.
+const NOTICES: usize = 16;
+
 /// A piece of the program's output.
 struct Chunk {
     offset: u64,
@@ -109,9 +112,15 @@ struct State {
     delivered: u64,
     /// The program has not been seen to exit yet.
     exit: Option<Exit>,
+    /// Why a shell is over, as its engine said.
+    why: Option<shell::Ended>,
     exited_at: Option<Instant>,
     /// Answers to signal frames, for the attached stream.
     replies: VecDeque<Vec<u8>>,
+    /// The last notices as frames, each with its number: every stream that attaches is sent them.
+    notices: VecDeque<(u64, Vec<u8>)>,
+    /// The number of the last notice.
+    noticed: u64,
     /// Which attach is current; a newer one makes an older one end.
     generation: u64,
     attached: bool,
@@ -137,6 +146,8 @@ struct Entry {
     linger: Duration,
     /// What the program's kind needs besides `session`.
     needs: Permission,
+    /// What a stream on its terminal serves ([`shell::Started::serves`]).
+    serves: Vec<String>,
     state: Mutex<State>,
     changed: Condvar,
     /// The session layer's end of the engine's channel.
@@ -247,13 +258,17 @@ impl Entry {
         match self.kind {
             Kind::Shell => match shell::Output::decode(frame) {
                 Ok(shell::Output::Data(bytes)) => self.push(false, bytes),
-                Ok(shell::Output::Signalled(_)) => self.reply(frame),
-                Ok(shell::Output::Exit(exit)) => self.exited(Exit {
-                    code: exit.code,
-                    signal: exit.signal,
-                    timed_out: exit.timed_out,
-                    killed: exit.killed,
-                }),
+                Ok(shell::Output::Signalled(_) | shell::Output::Done(_)) => self.reply(frame),
+                Ok(shell::Output::Notice(_)) => self.notice(frame),
+                Ok(shell::Output::Exit(exit)) => {
+                    self.lock().why = exit.ended;
+                    self.exited(Exit {
+                        code: exit.code,
+                        signal: exit.signal,
+                        timed_out: exit.timed_out,
+                        killed: exit.killed,
+                    });
+                }
                 _ => {}
             },
             _ => match exec::Output::decode(frame) {
@@ -272,6 +287,17 @@ impl Entry {
             state.replies.push_back(frame.to_vec());
             self.changed.notify_all();
         }
+    }
+
+    fn notice(&self, frame: &[u8]) {
+        let mut state = self.lock();
+        state.noticed += 1;
+        let number = state.noticed;
+        state.notices.push_back((number, frame.to_vec()));
+        if state.notices.len() > NOTICES {
+            state.notices.pop_front();
+        }
+        self.changed.notify_all();
     }
 
     fn exited(&self, exit: Exit) {
@@ -748,6 +774,7 @@ impl Sessions {
                 "the request asks for no session",
             ))
         })?;
+        request.asks = None;
         self.admit(host.grant, peer, Permission::Shell)
             .map_err(refuse)?;
         let (scrollback, on_full, linger) =
@@ -825,12 +852,14 @@ impl Sessions {
             let _ = channel.send(&encode_error_shell(&error));
             error
         };
-        let request = shell::Request::from_metadata(metadata).map_err(|_| {
+        let mut request = shell::Request::from_metadata(metadata).map_err(|_| {
             refuse(ErrorBody::new(
                 ErrorCode::BadRequest,
                 "the request cannot be read",
             ))
         })?;
+        // The console is every peer's: nobody's answers open it.
+        request.asks = None;
         let shell::Program::Console { source } = &request.program else {
             return Err(refuse(ErrorBody::new(
                 ErrorCode::BadRequest,
@@ -922,6 +951,7 @@ impl Sessions {
         let started = shell::Output::Started(shell::Started {
             pid: None,
             session: Some(entry.id.clone()),
+            serves: entry.serves.clone(),
         })
         .encode()
         .unwrap_or_default();
@@ -960,9 +990,9 @@ impl Sessions {
             Some(id) => Ok(id.clone()),
             None => Self::id(),
         };
-        let (pid, id) = match starting.kind {
+        let (pid, id, serves) = match starting.kind {
             Kind::Shell => match shell::Output::decode(&first) {
-                Ok(shell::Output::Started(started)) => (started.pid, fresh_id()?),
+                Ok(shell::Output::Started(started)) => (started.pid, fresh_id()?, started.serves),
                 Ok(shell::Output::Error(error)) => {
                     let _ = channel.send(&first);
                     return Err(error);
@@ -975,7 +1005,7 @@ impl Sessions {
                 }
             },
             _ => match exec::Output::decode(&first) {
-                Ok(exec::Output::Started(started)) => (Some(started.pid), Self::id()?),
+                Ok(exec::Output::Started(started)) => (Some(started.pid), Self::id()?, Vec::new()),
                 Ok(exec::Output::Error(error)) => {
                     let _ = channel.send(&first);
                     return Err(error);
@@ -1004,6 +1034,7 @@ impl Sessions {
             scrollback,
             linger,
             needs: starting.needs,
+            serves,
             state: Mutex::new(State {
                 chunks: VecDeque::new(),
                 base: 0,
@@ -1011,8 +1042,11 @@ impl Sessions {
                 buffered: 0,
                 delivered: 0,
                 exit: None,
+                why: None,
                 exited_at: None,
                 replies: VecDeque::new(),
+                notices: VecDeque::new(),
+                noticed: 0,
                 generation: 0,
                 attached: false,
                 detached_at: Instant::now(),
@@ -1060,6 +1094,7 @@ impl Sessions {
             Kind::Shell => shell::Output::Started(shell::Started {
                 pid,
                 session: Some(id),
+                serves: entry.serves.clone(),
             })
             .encode(),
             _ => exec::Output::Started(exec::Started {
@@ -1158,6 +1193,7 @@ impl Sessions {
             kind: entry.kind,
             from,
             lost,
+            serves: entry.serves.clone(),
         };
         let frame = attached
             .encode()
@@ -1228,6 +1264,7 @@ impl Sessions {
             .map_or(usize::MAX, |max| max.saturating_sub(1))
             .max(1);
         let mut cursor = from;
+        let mut noticed = 0;
         loop {
             let mut frames: Vec<Vec<u8>> = Vec::new();
             let mut last = false;
@@ -1245,6 +1282,9 @@ impl Sessions {
                     }
                     cursor = cursor.max(state.base);
                     frames.extend(state.replies.drain(..));
+                    let new = state.notices.iter().filter(|(number, _)| *number > noticed);
+                    frames.extend(new.map(|(_, frame)| frame.clone()));
+                    noticed = state.noticed;
                     let from = cursor;
                     for chunk in state
                         .chunks
@@ -1268,7 +1308,7 @@ impl Sessions {
                         && state.finished
                     {
                         // Every byte is before the exit: the exit is the last frame.
-                        frames.push(entry.exit_frame(exit));
+                        frames.push(entry.exit_frame(exit, state.why.clone()));
                         last = true;
                     }
                     if !frames.is_empty() {
@@ -1313,13 +1353,14 @@ impl Entry {
         }
     }
 
-    fn exit_frame(&self, exit: Exit) -> Vec<u8> {
+    fn exit_frame(&self, exit: Exit, why: Option<shell::Ended>) -> Vec<u8> {
         match self.kind {
             Kind::Shell => shell::Output::Exit(shell::Exit {
                 code: exit.code,
                 signal: exit.signal,
                 timed_out: exit.timed_out,
                 killed: exit.killed,
+                ended: why,
             })
             .encode()
             .unwrap_or_default(),
@@ -1467,6 +1508,7 @@ mod tests {
             scrollback: 1024,
             linger: Duration::from_secs(60),
             needs: Permission::Exec,
+            serves: Vec::new(),
             state: Mutex::new(State {
                 chunks: VecDeque::new(),
                 base: 0,
@@ -1474,8 +1516,11 @@ mod tests {
                 buffered: 0,
                 delivered: 0,
                 exit: None,
+                why: None,
                 exited_at: None,
                 replies: VecDeque::new(),
+                notices: VecDeque::new(),
+                noticed: 0,
                 generation: 0,
                 attached: false,
                 detached_at: Instant::now(),

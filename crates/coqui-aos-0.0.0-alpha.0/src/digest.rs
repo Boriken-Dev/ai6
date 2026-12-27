@@ -158,6 +158,9 @@ where
     let mut files = BTreeMap::new();
     for (components, entry) in entries {
         let directory = matches!(entry, TreeEntry::Directory);
+        if leaves_root(&components) {
+            return Err(refused(Class::InvalidName, shown(&components)));
+        }
         if directory || excluded(&components, directory) {
             continue;
         }
@@ -175,6 +178,19 @@ where
     }
     check_case(&files)?;
     Ok(finish(files))
+}
+
+/// Whether unpacking an entry could write outside the folder: a part that is empty, `.` or `..`,
+/// or a drive. A backslash separates too, as it does on Windows.
+fn leaves_root(components: &[&[u8]]) -> bool {
+    let drive = components
+        .first()
+        .is_some_and(|first| first.len() > 1 && first[0].is_ascii_alphabetic() && first[1] == b':');
+    drive
+        || components
+            .iter()
+            .flat_map(|component| component.split(|byte| matches!(byte, b'/' | b'\\')))
+            .any(|part| matches!(part, b"" | b"." | b".."))
 }
 
 /// The path of a member from its components, refused when it is not a relative path.

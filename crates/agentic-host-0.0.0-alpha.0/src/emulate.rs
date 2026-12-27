@@ -22,7 +22,7 @@ use guatiao::library::{Object, ProviderError};
 use guatiao::{FromValue, Schema, ToValue};
 
 use crate::exec::{ExecSource, Process, STDERR, STDOUT};
-use crate::files::{DirReader, Directory, File, FilesSource, failure, word};
+use crate::files::{DirReader, Directory, File, FileOffers, FilesSource, failure, word};
 use crate::model::{DirEntryModel, ExecStart, FileStat, OpenModel, SourceInfo, TimeModel, VfsStat};
 use crate::vocab;
 
@@ -621,6 +621,8 @@ fn block_for(offset: u64) -> u64 {
     }
     block
 }
+
+impl FileOffers for ShellFile {}
 
 impl File for ShellFile {
     fn read_at(&self, offset: u64, dst: &mut [u8]) -> Result<u64, ProviderError> {

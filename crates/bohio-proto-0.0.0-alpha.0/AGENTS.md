@@ -7,7 +7,7 @@ with the source at <https://github.com/Boriken-Dev/bohio>.
 No Cargo features. MSRV Rust 1.89. Depends on `serde`, `ciborium` and `thiserror`. Version `0.0.0-alpha.0`, not published.
 
 Imports: the root holds `decode`, `decode_with_depth`, `encode`, `DEFAULT_DEPTH`, `Error`, `ErrorBody`, `ErrorCode` and
-`PROTOCOL_VERSION`. Public modules: `codec`, `compress`, `control`, `error`, `exec`, `forward`, `fs`, `gui`, `hash`, `info`, `local`, `media`, `power`, `protocol`, `search`, `session`, `shell`, `signal`, `vscode`, `walk`. No `unsafe` code
+`PROTOCOL_VERSION`. Public modules: `codec`, `compress`, `control`, `error`, `exec`, `forward`, `fs`, `gui`, `hash`, `info`, `line`, `local`, `media`, `notice`, `power`, `protocol`, `search`, `session`, `shell`, `signal`, `vscode`, `walk`. No `unsafe` code
 (`#![forbid(unsafe_code)]`); no I/O; no process-wide state.
 
 ## Protocols (`bohio_proto::protocol`)
@@ -163,10 +163,10 @@ pub struct AcceptRequest { pub token: String, pub id: u64 }                     
 ```rust
 pub const GUI: &str = "bohio-gui/1";   // in `protocol`
 pub struct GuiRequest { pub session: Option<String>, pub want: Option<Vec<Want>> }   // `new(want)`, `wants()` (default [View], sorted), to_metadata / from_metadata
-#[non_exhaustive] pub enum Want { View, Input, Clipboard, Other }   // "view", "input", "clipboard"; a value a newer peer sends decodes as `Other`
+#[non_exhaustive] pub enum Want { View, Input, Clipboard, Sound, Other }   // "view", "input", "clipboard", "sound"; a value a newer peer sends decodes as `Other`
 pub struct DisplayId(pub String);   pub struct Rect { x, y, width, height: u32 }  // `fits(w, h)`, `area()`
 pub struct Display { id, name, primary, x, y: i32, width, height, scale: f64, rotation }   pub struct State { active, locked: Option<bool>, displays }
-pub struct Ready { session, granted: Vec<Want>, state: State }
+pub struct Ready { session, granted: Vec<Want>, state: State, serves: Vec<String> }   // `serves(word)`: CLIPBOARD_FORMATS ("clipboard_formats"), SOUND ("sound"), VIDEO ("video"); the frames below that need a word are never answered by a host without it
 #[non_exhaustive] pub enum ImageFormat { Png, Jpeg, Webp, Other }   // ALL (the three), name(), from_name(); an unknown name decodes as `Other`
 pub struct Snapshot { seq, display, region, format, quality, max_width, max_height, cursor: bool, settle: Option<SettleOptions> }   // Default
 pub struct ImageHeader { seq, display, format, width, height, region, scale: f64, cursor: Option<Point>, length: u64, settled: Option<Settled> }
@@ -174,15 +174,22 @@ pub struct ImageHeader { seq, display, format, width, height, region, scale: f64
 pub const KEY_NAMES: &[&str];   pub fn is_key(key: &str) -> bool;  // a listed name or exactly one character
 pub struct Input { seq, events }   pub struct InputDone { seq, applied }   pub struct Settle { seq, display, region, quiet_ms, timeout_ms }   pub struct SettledFrame { seq, settled, waited_ms }
 #[non_exhaustive] pub enum WatchEncoding { Auto /* default */, Lossless, Jpeg, Other }   #[non_exhaustive] pub enum RectEncoding { ZstdRgb, RawRgb, Jpeg, Png, Other }   // `name()`, `lossless()`; "zstd_rgb", "raw_rgb", "jpeg", "png"; an unknown value decodes as `Other`
-pub struct Watch { seq, display, region, fps, encoding, quality, max_width, max_height, max_rate: Option<u64>, cursor: bool, refine: Option<bool>, key: bool }   // Default; an absent field is the host default
+pub struct Watch { seq, display, region, fps, encoding, quality, max_width, max_height, max_rate: Option<u64>, cursor: bool, refine: Option<bool>, key: bool, tell: bool }   // Default; an absent field is the host default
 pub struct Unwatch { seq }   pub struct Ack { frame: u64 }   pub struct UpdateRect { x, y, width, height, encoding: RectEncoding, length: u64 }   // `rect()`
 pub struct UpdateHeader { frame, display, width, height, scale: f64, key: bool, rects: Vec<UpdateRect>, cursor: Option<Point>, level: u32, ack_ms: Option<u64> }   pub struct CursorFrame { display, x, y, visible }
 pub struct ClipboardGet { seq }   pub struct ClipboardSet { seq, text }   pub struct ClipboardText { seq, text }   pub struct RequestError { seq, code, message }   // `new(seq, body)`, `body()`
-#[non_exhaustive] pub enum GuiOutput { Ready, Image, Data(Vec<u8>), Update, Cursor, Error, InputDone, Settled, Clipboard, State, RequestError }   // encode / decode; tags 0x01 0x02 0x03 0x04 0x05 0x06 0x07 0x08 0x09 0x0a 0x0b
-#[non_exhaustive] pub enum GuiInput { Snapshot, Watch, Unwatch, Ack, Input, Settle, ClipboardGet, ClipboardSet }                                  // tags 0x10 0x11 0x12 0x13 0x14 0x15 0x16 0x17
-pub struct GuiInfo { enabled, available, reason, backend, input, clipboard, lock_detection, formats, sessions: Vec<GuiSession> }   // `info.gui`
+#[non_exhaustive] pub enum GuiOutput { Ready, Image, Data(Vec<u8>), Update, Cursor, Error, InputDone, Settled, Clipboard, State, RequestError, ClipboardHolds, ClipboardHeader, ClipboardTaken, SoundBegins, SoundOver, SoundPiece, Told, Done, VideoBegins, VideoPacket, VideoOver }   // encode / decode; tags 0x01 0x02 0x03 0x04 0x05 0x06 0x07 0x08 0x09 0x0a 0x0b 0x0c 0x0d 0x0e 0x20 0x22 0x21 0x0f 0x23 0x24 0x25 0x26
+#[non_exhaustive] pub enum GuiInput { Snapshot, Watch, Unwatch, Ack, Input, Settle, ClipboardGet, ClipboardSet, ClipboardAsk, ClipboardFetch, ClipboardPut, SoundOn, SoundOff, Data(Vec<u8>), Resize, Refresh, VideoOn, VideoOff, VideoAck, VideoKey }                                  // tags 0x10 0x11 0x12 0x13 0x14 0x15 0x16 0x17 0x18 0x19 0x1a 0x1c 0x1d 0x1b 0x1e 0x1f 0x30 0x31 0x32 0x33
+pub struct ClipboardAsk { seq }   pub struct ClipboardFetch { seq, formats }   pub struct ClipboardPut { seq, items: Vec<ClipboardPart> }   pub struct ClipboardPart { format, length: u64 }   pub struct ClipboardFormat { format, size: Option<u64> }
+pub struct ClipboardHolds { seq, revision, private, formats: Vec<ClipboardFormat> }   pub struct ClipboardHeader { seq, revision, private, items: Vec<ClipboardPart>, left_out }   pub struct ClipboardTaken { seq, formats }   // MIME types; the parts' bytes follow the header in `Data`
+pub struct SoundOn { seq, codecs }   pub struct SoundOff { seq }   pub struct SoundBegins { seq, codec, rate: u32, channels: u32, scope }   pub struct SoundPiece { at_us: u64, frames: u32, dropped: u32, data }   pub struct SoundOver { seq, reason }
+pub struct VideoOn { seq, display: Option<DisplayId>, codecs }   pub struct VideoOff { seq }   pub struct VideoAck { packet: u64 }   pub struct VideoKey { seq }   // Default on VideoOn; VideoKey is answered by Done
+pub struct VideoBegins { seq, codec, width: u32, height: u32, framing, length_size: Option<u32>, setup: Vec<u8>, rotation: Option<u32>, matrix, range, primaries, transfer }   pub struct VideoPacket { packet: u64, at_us: u64, key, dropped: u32, length: u64 }   pub struct VideoOver { seq, reason }   // a packet's bytes follow in `Data`
+pub struct Told { bell, clipboard, notices: Vec<notice::Notice>, pointer: Option<PointerShape> }   pub struct PointerShape { width, height, hot_x, hot_y, known }   // `length()`; the pointer's RGBA bytes follow in `Data`; at most `POINTER_SIDE` (512) a side
+pub struct Resize { seq, display: Option<DisplayId>, width: u32, height: u32 }   pub struct Refresh { seq }   pub struct Done { seq, later: bool }   // the words of `Ready.serves`: `NEWS`, `RESIZE`, `REFRESH`
+pub struct GuiInfo { enabled, available, reason, backend, input, clipboard, lock_detection, clipboard_formats, sound, video, formats, sessions: Vec<GuiSession> }   // `info.gui`
 #[non_exhaustive] pub enum ApproveOutput { Pending { requests: Vec<PendingRequest> }, Decided { id, found } }   #[non_exhaustive] pub enum ApproveInput { Decide { id, allow } }   // `bohio-gui-approve/1` (`local::GUI_APPROVE`)
-pub struct HelperHello { session, user, state }   pub struct HelperPolicy { indicator_notify, input_when_locked, input_when_lock_unknown, max_input_rate, max_snapshot_pixels, max_batch_events, max_text, clipboard_max_bytes, max_fps }
+pub struct HelperHello { session, user, state }   pub struct HelperPolicy { indicator_notify, input_when_locked, input_when_lock_unknown, max_input_rate, max_snapshot_pixels, max_batch_events, max_text, clipboard_max_bytes, clipboard_max_content: Option<u64>, max_fps }
 pub struct HelperOpen { request: GuiRequest, peer, session, granted: Vec<Want>, policy }   #[non_exhaustive] pub enum HelperMessage { State { state }, Event { peer, change: HelperChange } }   #[non_exhaustive] pub enum HelperChange { Started, Ended, ClipboardRead, ClipboardWritten, Refused }
                                                        // `bohio-gui-helper/1` (`local::GUI_HELPER`): the helper's first stream, and the open metadata of the `bohio-gui/1` streams a node opens on it
 ```
@@ -240,22 +247,31 @@ impl ShellKind { pub const KNOWN: [Self; 6]; pub const fn program(self) -> &'sta
 pub const DEFAULT_COLS: u16 = 80;  pub const DEFAULT_ROWS: u16 = 24;  pub const MAX_DIMENSION: u16 = 32_767;   // ConPTY holds sizes as i16
 
 pub struct Request { pub program: Program, pub cwd: Option<String>, pub env: exec::Env, pub cols: u16 /* 80 */, pub rows: u16 /* 24 */,
-                     pub timeout_ms: Option<u64> /* the deadline: `Exit::timed_out` */, pub session: Option<session::SessionRequest> }
+                     pub timeout_ms: Option<u64> /* the deadline: `Exit::timed_out` */, pub session: Option<session::SessionRequest>,
+                     pub asks: Option<Asks> /* somebody answers questions; absent: none is asked */ }
+pub struct Asks { pub answered_by: String /* person, program */, pub who: Option<String> /* whose answers; absent: each open is somebody else's */ }
+pub struct Question { pub id: u64, pub question: Document /* bohio_api::Question, as CBOR */ }   pub struct Withdrawn { pub id: u64 }
+pub struct notice::Notice { pub severity: String /* info, warning, error */, pub code: String, pub text: String }
+pub struct Answer { pub id: u64, pub outcome: String, pub values: Option<Document> /* a map; may hold secrets */ }
 impl Request { pub fn kind(ShellKind) -> Self; pub fn argv(argv) -> Self;
                pub fn to_metadata(&self) -> Result<Vec<u8>, Error>; pub fn from_metadata(&[u8]) -> Result<Self, Error>; }
 #[non_exhaustive] pub enum Program { Kind { kind: ShellKind }, Argv { argv: Vec<String> } }       // tagged by "type"
-pub struct Started { pub pid: Option<u32> /* none for a console */, pub session: Option<String> }   // Started::new(pid)
-pub struct Exit { pub code: Option<i32>, pub signal: Option<i32>, pub timed_out: bool, pub killed: bool }   // Default
+pub mod line { pub const BREAK: &str = "break"; pub const LINE: &str = "line"; pub const MAX_BREAK_MS: u64 = 5_000; pub struct Break { id: u64, millis: u64 }   pub struct SetLine { id: u64, line: LineSettings }
+    pub struct LineSettings { baud_rate: Option<u32>, data_bits: Option<u8>, parity: Option<String>, stop_bits: Option<u8>, flow_control: Option<String>, dtr: Option<bool>, rts: Option<bool> }   pub struct Done { id: u64, error: Option<ErrorBody>, line: Option<LineSettings> } }   // sent only where `serves` has the word
+pub struct Started { pub pid: Option<u32> /* none for a console */, pub session: Option<String>, pub serves: Vec<String> /* line::BREAK, line::LINE */ }   // Started::new(pid)
+pub struct Exit { pub code: Option<i32>, pub signal: Option<i32>, pub timed_out: bool, pub killed: bool, pub ended: Option<Ended> }   // Default
+pub struct Ended { pub why: String /* exited, closed, lost, stopped, refused */, pub text: Option<String> }
 pub struct Size { pub cols: u16, pub rows: u16 }
-#[non_exhaustive] pub enum Output { Started(Started), Data(Vec<u8>), Signalled(Signalled) /* 0x08 */, Exit(Exit), Error(ErrorBody) }   // host to client
-#[non_exhaustive] pub enum Input { Data(Vec<u8>), Resize(Size), Kill, Signal(Signal) /* 0x15 */ }                                       // client to host
+#[non_exhaustive] pub enum Output { Started(Started), Data(Vec<u8>), Signalled(Signalled) /* 0x08 */, Exit(Exit), Error(ErrorBody), Question(Question) /* 0x0a */, Withdrawn(Withdrawn) /* 0x0b */, Notice(notice::Notice) /* 0x0c */, Done(line::Done) /* 0x0d */ }   // host to client
+#[non_exhaustive] pub enum Input { Data(Vec<u8>), Resize(Size), Kill, Signal(Signal) /* 0x15 */, Answer(Answer) /* 0x16 */, Break(line::Break) /* 0x17 */, Line(line::SetLine) /* 0x18 */ }                                       // client to host
 impl Output { pub fn encode(&self) -> Result<Vec<u8>, Error>; pub fn decode(&[u8]) -> Result<Self, Error>; }
 impl Input  { pub fn encode(&self) -> Result<Vec<u8>, Error>; pub fn decode(&[u8]) -> Result<Self, Error>; }
 ```
 
 `bohio-shell/1`: one stream is one session; the open's metadata is the `Request`. Tags: host to client `0x01` started (CBOR),
 `0x02` data (raw terminal bytes, escape sequences included), `0x04` exit (CBOR), `0x05` error (CBOR), `0x08` signalled (CBOR); client to host `0x10` data
-(raw; Enter is `\r`), `0x11` resize (CBOR `Size`), `0x12` kill, `0x15` signal (CBOR `SignalRequest`). With `argv` the request is `exec` on a terminal, `timeout_ms` its deadline. `Started` is the first frame; `Exit` and `Error` are the last
+(raw; Enter is `\r`), `0x11` resize (CBOR `Size`), `0x12` kill, `0x15` signal (CBOR `SignalRequest`). With `argv` the request is `exec` on a terminal, `timeout_ms` its deadline. `Started` is the first frame, but for the
+questions a request with `asks` allows (`0x0a` question, `0x0b` withdrawn, `0x16` answer, all CBOR); `Exit` and `Error` are the last
 the host sends, and `Exit` follows every output byte. `Output::decode` and `Input::decode` return `Error::Tag` for a tag this
 version does not know, which a reader may skip.
 
@@ -298,7 +314,7 @@ pub struct SessionRequest { pub name: Option<String>, pub scrollback: Option<u64
 #[non_exhaustive] pub enum OnFull { DropOldest, Pause }                       // snake_case; the host's default is `Pause` for an exec, `DropOldest` for a shell
 #[non_exhaustive] pub enum Kind { Exec, Shell, Other }
 pub struct Attach { pub session: String, pub from: Option<u64> }             // the open's metadata of `bohio-attach/1`: to_metadata(), from_metadata()
-pub struct Attached { pub kind: Kind, pub from: u64, pub lost: u64 }         // the host's first frame, tag 0x09: encode(), decode(); frames of `kind` follow
+pub struct Attached { pub kind: Kind, pub from: u64, pub lost: u64, pub serves: Vec<String> /* as in shell::Started */ }         // the host's first frame, tag 0x09: encode(), decode(); frames of `kind` follow
 pub struct Listed { id, name: Option<String>, kind, program: String, started: Timestamp, attached: bool, exit: Option<exec::Exit>, next: u64, buffered: u64, peer: Option<String> }
 ```
 

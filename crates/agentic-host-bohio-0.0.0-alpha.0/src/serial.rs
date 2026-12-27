@@ -64,6 +64,14 @@ impl TerminalSource for Serial {
     ) -> Result<Object<dyn agentic_host::Terminal>, ProviderError> {
         self.terminal.open(request)
     }
+
+    fn open_asking(
+        &self,
+        request: TerminalOpen,
+        asker: Object<dyn agentic_host::Asker>,
+    ) -> Result<Object<dyn agentic_host::Terminal>, ProviderError> {
+        self.terminal.open_asking(request, asker)
+    }
 }
 
 agentic_host::guatiao::local_providers!(

@@ -7,9 +7,12 @@
 //! A pseudo-terminal that starts a program and a serial line that is a console are the same kind. What differs is
 //! `describe`: a serial console lacks `resize`, `signals`, `exit_status` and `programs`.
 
+use alloc::vec::Vec;
+
 use guatiao::library::{Object, ProviderError};
 
-use crate::model::{Delivery, SourceInfo, TerminalExit, TerminalOpen};
+use crate::ask::Asker;
+use crate::model::{Delivery, Ending, LineModel, Notice, SourceInfo, TerminalExit, TerminalOpen};
 
 /// A source of terminals.
 #[guatiao::kind(name = "host_terminal")]
@@ -29,10 +32,27 @@ pub trait TerminalSource: Send + Sync {
     /// `NOT_FOUND` (the program), `BAD_VALUE` (a request the source cannot serve, as a program for a console),
     /// `GONE` (the source is unavailable), `BUSY`.
     fn open(&self, request: TerminalOpen) -> Result<Object<dyn Terminal>, ProviderError>;
+
+    /// Opens a terminal as [`TerminalSource::open`] does, asking `asker` what the source needs to know for it. What an
+    /// answer gave (a connection logged in, a key trusted) serves only those of the same [`Asker::who`]. A source that
+    /// asks offers `asks`; one that does not opens without a question.
+    ///
+    /// # Errors
+    ///
+    /// As `open`, and `REFUSED` when an answer was needed and not given, or when none that was given was right.
+    #[guatiao(since = 1)]
+    fn open_asking(
+        &self,
+        request: TerminalOpen,
+        asker: Object<dyn Asker>,
+    ) -> Result<Object<dyn Terminal>, ProviderError> {
+        let _ = asker;
+        self.open(request)
+    }
 }
 
 /// One open terminal. Every method takes `&self`: the host reads on one thread and writes on another.
-#[guatiao::kind(object, name = "host_terminal_session")]
+#[guatiao::kind(object, name = "host_terminal_session", wrapper)]
 pub trait Terminal: Send + Sync {
     /// Reads output into `dst`, waiting up to `wait_ms` for some. Answers the bytes read; `0` when none came in
     /// time; `-1` when the terminal has ended and nothing more will come.
@@ -97,4 +117,64 @@ pub trait Terminal: Send + Sync {
             "this terminal has no program to signal",
         ))
     }
+
+    /// What a person should be told since this was last asked. It is asked after a read, whatever the read answered.
+    ///
+    /// # Errors
+    ///
+    /// Never, by default.
+    #[guatiao(since = 1)]
+    fn notices(&self) -> Result<Vec<Notice>, ProviderError> {
+        Ok(Vec::new())
+    }
+
+    /// Holds the line in the Break condition for `millis` milliseconds, and returns when it is over.
+    ///
+    /// # Errors
+    ///
+    /// `UNSUPPORTED` when it has none (the source does not offer `break`), `GONE` when the device went away.
+    #[guatiao(since = 2)]
+    fn send_break(&self, millis: u64) -> Result<(), ProviderError> {
+        let _ = millis;
+        Err(ProviderError::unsupported("this terminal has no Break"))
+    }
+
+    /// The settings of the serial line, those that are known.
+    ///
+    /// # Errors
+    ///
+    /// `UNSUPPORTED` when it is no line (the source does not offer `line`), `GONE` when the device went away.
+    #[guatiao(since = 2)]
+    fn line(&self) -> Result<LineModel, ProviderError> {
+        Err(no_line())
+    }
+
+    /// Changes what `line` names of the serial line's settings, for everybody who uses it, and answers them all as
+    /// they are then. They hold until they are changed again or the source is built anew.
+    ///
+    /// # Errors
+    ///
+    /// As `line`, and `BAD_VALUE` for a setting no line has. The line is then as it was.
+    #[guatiao(since = 2)]
+    fn set_line(&self, line: LineModel) -> Result<LineModel, ProviderError> {
+        let _ = line;
+        Err(no_line())
+    }
+
+    /// Why the terminal is over, when the source knows more than that its program ended: it was closed, the link to
+    /// the machine was lost, the device is gone. `None` while it goes on, and for a program that came to its own end.
+    /// It is asked after `read` answered `-1` or failed and after `exit` answered; a console whose `read` answers `-1`
+    /// ends with it.
+    ///
+    /// # Errors
+    ///
+    /// Never, by default.
+    #[guatiao(since = 2)]
+    fn ending(&self) -> Result<Option<Ending>, ProviderError> {
+        Ok(None)
+    }
+}
+
+fn no_line() -> ProviderError {
+    ProviderError::unsupported("this terminal is no serial line")
 }

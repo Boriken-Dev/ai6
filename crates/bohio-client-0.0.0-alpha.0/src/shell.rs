@@ -1,7 +1,11 @@
 //! An interactive shell on a host: `bohio-shell/1`.
 
+mod line;
+
 use std::time::{Duration, Instant};
 
+use bohio_proto::line::Done;
+use bohio_proto::notice::Notice;
 use bohio_proto::protocol;
 use bohio_proto::session::{Attached, Kind};
 use bohio_proto::shell::{Exit, Input, Output, Request, Signal, Signalled, Size};
@@ -17,6 +21,10 @@ pub enum Event {
     Data(Vec<u8>),
     /// The host's answer to a signal: whether it was delivered.
     Signalled(Signalled),
+    /// What the terminal's source has to say to a person. The host's words: show them as text, without control characters.
+    Notice(Notice),
+    /// The answer to a [`Shell::send_break`] or a [`Shell::set_line`].
+    Done(Done),
     /// The shell ended; the last event.
     Exit(Exit),
 }
@@ -27,6 +35,8 @@ pub struct Shell {
     channel: Box<dyn Channel>,
     pid: u32,
     session: Option<String>,
+    serves: Vec<String>,
+    numbers: line::Numbers,
 }
 
 impl core::fmt::Debug for Shell {
@@ -59,16 +69,46 @@ impl Shell {
             };
             match Output::decode(&frame) {
                 Ok(Output::Started(started)) => {
-                    return Ok(Self {
-                        channel,
-                        pid: started.pid.unwrap_or(0),
-                        session: started.session,
-                    });
+                    return Ok(Self::on(channel, started));
                 }
                 Ok(Output::Error(body)) => return Err(Error::Remote(body)),
                 Ok(_) | Err(bohio_proto::Error::Tag(_)) => {}
                 Err(error) => return Err(error.into()),
             }
+        }
+    }
+
+    /// As [`Shell::start`], with `asker` answering what the terminal's source asks before it opens: whether a machine is
+    /// the one that is meant, a password, what a far machine wants to know. The time a question stands does not count
+    /// against `timeout`. An asker behind whom nobody is ([`bohio_api::ask::Nobody`]) makes this [`Shell::start`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Shell::start`]; [`Error::Remote`] also when an answer was needed and not given.
+    #[cfg(feature = "ask")]
+    pub fn start_asking(
+        link: &dyn Open,
+        request: &Request,
+        asker: &dyn bohio_api::Asker,
+        timeout: Option<Duration>,
+    ) -> Result<Self, Error> {
+        let Some(asks) = crate::ask::asks(asker) else {
+            return Self::start(link, request, timeout);
+        };
+        let mut request = request.clone();
+        request.asks = Some(asks);
+        let channel = link.open(protocol::SHELL, &request.to_metadata()?)?;
+        crate::ask::answering(channel, asker, timeout)
+    }
+
+    /// A shell on a channel whose host answered `started`.
+    pub(crate) fn on(channel: Box<dyn Channel>, started: bohio_proto::shell::Started) -> Self {
+        Self {
+            channel,
+            pid: started.pid.unwrap_or(0),
+            session: started.session,
+            serves: started.serves,
+            numbers: line::Numbers::default(),
         }
     }
 
@@ -108,7 +148,8 @@ impl Shell {
                 found: attached.kind,
             });
         }
-        Ok((Self::attached_to(channel, session), attached))
+        let serves = attached.serves.clone();
+        Ok((Self::attached_to(channel, session, serves), attached))
     }
 
     /// The id of the console session of the terminal source `source`, or of the host's default terminal source when `None`:
@@ -143,11 +184,17 @@ impl Shell {
     }
 
     /// A shell on a channel that attached to the session `session`.
-    pub(crate) fn attached_to(channel: Box<dyn Channel>, session: &str) -> Self {
+    pub(crate) fn attached_to(
+        channel: Box<dyn Channel>,
+        session: &str,
+        serves: Vec<String>,
+    ) -> Self {
         Self {
             channel,
             pid: 0,
             session: Some(session.to_owned()),
+            serves,
+            numbers: line::Numbers::default(),
         }
     }
 
@@ -178,6 +225,8 @@ impl Shell {
             match Output::decode(&frame) {
                 Ok(Output::Data(bytes)) => return Ok(Some(Event::Data(bytes))),
                 Ok(Output::Signalled(answer)) => return Ok(Some(Event::Signalled(answer))),
+                Ok(Output::Notice(notice)) => return Ok(Some(Event::Notice(notice))),
+                Ok(Output::Done(done)) => return Ok(Some(Event::Done(done))),
                 Ok(Output::Exit(exit)) => return Ok(Some(Event::Exit(exit))),
                 Ok(Output::Error(body)) => return Err(Error::Remote(body)),
                 Ok(_) | Err(bohio_proto::Error::Tag(_)) => {}
@@ -250,7 +299,7 @@ impl Shell {
             let left = deadline.map(|at| at.saturating_duration_since(Instant::now()));
             match self.next(left)? {
                 Some(Event::Data(bytes)) => seen.extend_from_slice(&bytes),
-                Some(Event::Signalled(_)) => {}
+                Some(Event::Signalled(_) | Event::Notice(_) | Event::Done(_)) => {}
                 Some(Event::Exit(_)) | None => return Err(Error::Closed),
             }
         }
@@ -270,7 +319,7 @@ impl Shell {
             let left = deadline.map(|at| at.saturating_duration_since(Instant::now()));
             match self.next(left)? {
                 Some(Event::Data(bytes)) => output.extend_from_slice(&bytes),
-                Some(Event::Signalled(_)) => {}
+                Some(Event::Signalled(_) | Event::Notice(_) | Event::Done(_)) => {}
                 Some(Event::Exit(exit)) => return Ok((output, exit)),
                 None => return Err(Error::Closed),
             }

@@ -14,14 +14,21 @@ mod exec;
 use std::time::{Duration, Instant};
 
 use guatiao::Status;
-use guatiao::library::ProviderError;
+use guatiao::library::{Object, ProviderError};
 
 pub use self::exec::exec;
-use crate::desktop::DesktopSource;
+use crate::ask::{Asker, Nobody};
+use crate::clipboard::ClipboardItem;
+use crate::desktop::{DesktopSession, DesktopSource};
+use crate::discovery::{DiscoverySource, SearchWanted};
 use crate::media::MediaSource;
-use crate::model::{InputModel, ProgramSpec, SourceInfo, TerminalOpen};
+use crate::model::{
+    FrameHeader, InputModel, LineModel, ProgramSpec, SourceInfo, StateModel, TerminalOpen,
+};
 use crate::power::PowerSource;
-use crate::terminal::TerminalSource;
+use crate::sound::SoundWanted;
+use crate::terminal::{Terminal, TerminalSource};
+use crate::video::VideoWanted;
 use crate::vocab;
 
 /// What the suite waits, takes and bounds, as parameters rather than constants.
@@ -44,6 +51,8 @@ pub struct ContractSettings {
     pub terminal_output: Option<&'static [u8]>,
     /// How long the suite waits for `terminal_output`.
     pub terminal_output_wait: Duration,
+    /// How long a search that does not watch may take to come to its end.
+    pub search_wait: Duration,
     /// The power actions the suite may take of a source that offers them. Taking one acts on the system, so the
     /// default takes none and a real host is never powered off; a source over a test system names them all.
     pub power_actions: &'static [&'static str],
@@ -60,6 +69,7 @@ impl Default for ContractSettings {
             terminal_input: b"echo bohio\n",
             terminal_output: None,
             terminal_output_wait: Duration::from_secs(10),
+            search_wait: Duration::from_secs(30),
             power_actions: &[],
         }
     }
@@ -222,10 +232,16 @@ pub fn terminal(source: &dyn TerminalSource, open: TerminalOpen, settings: &Cont
             "terminal: offers `signals` and did not deliver `interrupt`: {delivery:?}"
         );
     }
+    terminal_line(&terminal, &info);
     // A size no terminal has, and a signal no one knows, are refused or ignored, never a panic.
     let _ = terminal.resize(0, 0);
     let _ = terminal.signal("no-such-signal");
 
+    let ending = terminal.ending();
+    assert!(
+        matches!(ending, Ok(None)),
+        "terminal: it goes on and says it is over: {ending:?}"
+    );
     let exit = terminal.exit();
     assert!(exit.is_ok(), "terminal: exit failed: {exit:?}");
     if info.lacks(vocab::terminal::EXIT_STATUS)
@@ -256,6 +272,313 @@ pub fn terminal(source: &dyn TerminalSource, open: TerminalOpen, settings: &Cont
             "terminal: lacks `programs` and opened one: {answer:?}"
         );
     }
+}
+
+/// A serial line's Break and settings, or that there are none.
+fn terminal_line(terminal: &Object<dyn Terminal>, info: &SourceInfo) {
+    let unsupported = |what: &str, error: Option<&ProviderError>| {
+        assert_eq!(
+            error.map(status_of),
+            Some(Status::GUATIAO_ERR_UNSUPPORTED),
+            "terminal: does not offer `{what}` and does not answer unsupported: {error:?}"
+        );
+    };
+    let broke = terminal.send_break(1);
+    if offered(info, vocab::terminal::BREAK) {
+        broke.unwrap_or_else(|error| panic!("terminal: offers `break` and fails it: {error:?}"));
+    } else {
+        unsupported(vocab::terminal::BREAK, broke.err().as_ref());
+    }
+    let line = terminal.line();
+    if !offered(info, vocab::terminal::LINE) {
+        unsupported(vocab::terminal::LINE, line.err().as_ref());
+        let set = terminal.set_line(LineModel::default());
+        unsupported(vocab::terminal::LINE, set.err().as_ref());
+        return;
+    }
+    let line = line.unwrap_or_else(|error| panic!("terminal: offers `line`: {error:?}"));
+    let set = terminal
+        .set_line(line.clone())
+        .unwrap_or_else(|error| panic!("terminal: refuses the line it has: {error:?}"));
+    assert_eq!(set, line, "terminal: setting the line it has changed it");
+    let refused = terminal.set_line(LineModel {
+        parity: Some("no-such-parity".to_owned()),
+        ..LineModel::default()
+    });
+    assert_eq!(
+        refused.as_ref().err().map(status_of),
+        Some(Status::GUATIAO_ERR_BAD_VALUE),
+        "terminal: took a parity no line has: {refused:?}"
+    );
+    assert_eq!(
+        terminal.line().ok(),
+        Some(line),
+        "terminal: a refused setting changed the line"
+    );
+}
+
+/// A picture in the formats a host shows, and with rows further apart than they are long.
+fn desktop_pixels(session: &Object<dyn DesktopSession>, display: &str, size: FrameHeader) {
+    let row = size.width * 4;
+    let stride = row + 8;
+    let room = usize::try_from(stride * size.height).expect("a picture fits memory");
+    let mut picture = vec![7_u8; room];
+    let written = session
+        .read_pixels(display, None, vocab::pixels::BGRA8, stride, &mut picture)
+        .unwrap_or_else(|error| panic!("desktop: read_pixels failed: {error:?}"));
+    assert_eq!(
+        written, size,
+        "desktop: read_pixels wrote a picture other than frame_size said"
+    );
+    let row = usize::try_from(row).expect("a row fits memory");
+    assert_eq!(
+        picture[row..row + 8],
+        [7; 8],
+        "desktop: read_pixels wrote between the rows"
+    );
+    for (what, format, stride, room) in [
+        ("a format nobody has", "no-such-format", stride, room),
+        ("overlapping rows", vocab::pixels::BGRA8, 1, room),
+        ("no room", vocab::pixels::BGRA8, stride, 0),
+    ] {
+        let answer = session.read_pixels(display, None, format, stride, &mut picture[..room]);
+        assert_eq!(
+            answer.as_ref().err().map(status_of),
+            Some(Status::GUATIAO_ERR_BAD_VALUE),
+            "desktop: read_pixels with {what} is not bad_value: {answer:?}"
+        );
+    }
+}
+
+/// What a desktop tells, and what it answers when it offers none of that.
+fn desktop_news(
+    session: &Object<dyn DesktopSession>,
+    info: &SourceInfo,
+    state: &StateModel,
+    settings: &ContractSettings,
+) {
+    let unsupported = |what: &str, error: Option<&ProviderError>| {
+        assert_eq!(
+            error.map(status_of),
+            Some(Status::GUATIAO_ERR_UNSUPPORTED),
+            "desktop: does not offer `{what}` and does not answer unsupported: {error:?}"
+        );
+    };
+    if offered(info, vocab::desktop::NEWS) {
+        let mut untold: Vec<_> = state.displays.iter().collect();
+        let until = Instant::now() + settings.slack;
+        while !untold.is_empty() {
+            assert!(
+                Instant::now() < until,
+                "desktop: the first news do not name every display whole: {untold:?}"
+            );
+            let news = session
+                .news(100)
+                .unwrap_or_else(|error| panic!("desktop: offers `news` and fails it: {error:?}"));
+            untold.retain(|display| {
+                !news.changed.iter().any(|changed| {
+                    changed.display == display.id
+                        && (changed.area.x, changed.area.y) == (0, 0)
+                        && (changed.area.width, changed.area.height)
+                            == (display.width, display.height)
+                })
+            });
+        }
+        let started = Instant::now();
+        session
+            .news(0)
+            .unwrap_or_else(|error| panic!("desktop: news failed the second time: {error:?}"));
+        assert!(
+            started.elapsed() <= settings.slack,
+            "desktop: news that were not to be waited for took {:?}",
+            started.elapsed()
+        );
+    } else {
+        unsupported(vocab::desktop::NEWS, session.news(0).err().as_ref());
+    }
+    if let Some(display) = state.displays.first()
+        && !offered(info, vocab::desktop::RESIZE)
+    {
+        let answer = session.resize(&display.id, display.width, display.height);
+        unsupported(vocab::desktop::RESIZE, answer.err().as_ref());
+    }
+    if offered(info, vocab::desktop::REFRESH) {
+        session
+            .refresh()
+            .unwrap_or_else(|error| panic!("desktop: offers `refresh` and fails it: {error:?}"));
+    } else {
+        unsupported(vocab::desktop::REFRESH, session.refresh().err().as_ref());
+    }
+    let picture = session
+        .pointer_picture(&mut [])
+        .unwrap_or_else(|error| panic!("desktop: pointer_picture failed: {error:?}"));
+    assert!(
+        picture.is_none() || offered(info, vocab::desktop::POINTER_PICTURE),
+        "desktop: has a picture of the pointer and does not offer `pointer_picture`"
+    );
+}
+
+/// Whether the source offers `word` and this session of it does not lack it.
+fn has(info: &SourceInfo, state: &StateModel, word: &str) -> bool {
+    offered(info, word) && !state.lacks.iter().any(|lack| lack == word)
+}
+
+/// The clipboard in its formats, and what a desktop answers that has only the text of it.
+fn desktop_clipboard(session: &Object<dyn DesktopSession>, info: &SourceInfo, state: &StateModel) {
+    if !has(info, state, vocab::desktop::CLIPBOARD_FORMATS) {
+        for answer in [
+            session.clipboard_formats().map(drop),
+            session.clipboard(Vec::new(), 0).map(drop),
+            session.set_clipboard(Vec::new()).map(drop),
+        ] {
+            assert_eq!(
+                answer.as_ref().err().map(status_of),
+                Some(Status::GUATIAO_ERR_UNSUPPORTED),
+                "desktop: does not offer `clipboard_formats` and does not answer unsupported: {answer:?}"
+            );
+        }
+        return;
+    }
+    let held = session
+        .clipboard_formats()
+        .unwrap_or_else(|error| panic!("desktop: clipboard_formats failed: {error:?}"));
+    let names: Vec<_> = held
+        .formats
+        .iter()
+        .map(|format| format.format.clone())
+        .collect();
+    let none = session
+        .clipboard(vec!["application/x-bohio-contract".to_owned()], 1 << 20)
+        .unwrap_or_else(|error| panic!("desktop: clipboard failed: {error:?}"));
+    assert!(
+        none.items.is_empty() && none.left_out.is_empty(),
+        "desktop: clipboard gave a format nobody has: {none:?}"
+    );
+    let limit = 1 << 20;
+    let given = session
+        .clipboard(names.clone(), limit)
+        .unwrap_or_else(|error| panic!("desktop: clipboard failed: {error:?}"));
+    let size: u64 = given
+        .items
+        .iter()
+        .map(|item| item.data.0.len() as u64)
+        .sum();
+    assert!(
+        size <= limit,
+        "desktop: clipboard gave {size} bytes where {limit} were allowed"
+    );
+    assert!(
+        given.items.iter().all(|item| names.contains(&item.format)),
+        "desktop: clipboard gave a format that was not asked for"
+    );
+    let taken = session.set_clipboard(vec![ClipboardItem::new(
+        "application/x-bohio-contract",
+        vec![0],
+    )]);
+    assert!(
+        taken.as_ref().map_or(true, Vec::is_empty),
+        "desktop: took a format nobody knows: {taken:?}"
+    );
+}
+
+/// Listening, which ends when the listener is let go of.
+fn desktop_sound(
+    session: &Object<dyn DesktopSession>,
+    info: &SourceInfo,
+    state: &StateModel,
+    settings: &ContractSettings,
+) {
+    let answer = session.sound(SoundWanted::default());
+    if !has(info, state, vocab::desktop::SOUND) {
+        let status = answer.as_ref().err().map(status_of);
+        assert_eq!(
+            status,
+            Some(Status::GUATIAO_ERR_UNSUPPORTED),
+            "desktop: does not offer `sound` and does not answer unsupported"
+        );
+        return;
+    }
+    let heard = answer.unwrap_or_else(|error| panic!("desktop: sound failed: {error:?}"));
+    let format = heard
+        .format()
+        .unwrap_or_else(|error| panic!("desktop: the format of the sound failed: {error:?}"));
+    assert_eq!(
+        format.codec,
+        vocab::sound::PCM_S16LE,
+        "desktop: sound was wanted in no codec and is not plain samples"
+    );
+    assert!(
+        format.rate > 0 && format.channels > 0,
+        "desktop: sound without a rate or without channels: {format:?}"
+    );
+    let started = Instant::now();
+    let read = heard
+        .read(0)
+        .unwrap_or_else(|error| panic!("desktop: reading sound failed: {error:?}"));
+    assert!(
+        started.elapsed() <= settings.slack,
+        "desktop: sound that was not to be waited for took {:?}",
+        started.elapsed()
+    );
+    for packet in &read.packets {
+        let size = packet.frames * format.channels * 2;
+        let given = packet.data.0.len() as u64;
+        assert!(
+            given == size || given == 0,
+            "desktop: {} frames of sound are {given} bytes and not {size}",
+            packet.frames
+        );
+    }
+}
+
+/// Watching the video, which ends when the viewer is let go of.
+fn desktop_video(
+    session: &Object<dyn DesktopSession>,
+    info: &SourceInfo,
+    state: &StateModel,
+    settings: &ContractSettings,
+) {
+    use vocab::video::{AV1, H264, HEVC, VP8, VP9};
+    let unknown = session.video(VideoWanted::of(None, &["no-such-codec"]));
+    assert_eq!(
+        unknown.as_ref().err().map(status_of),
+        Some(Status::GUATIAO_ERR_UNSUPPORTED),
+        "desktop: video in a codec nobody knows is not refused as unsupported"
+    );
+    let codecs = [H264, HEVC, AV1, VP9, VP8];
+    let answer = session.video(VideoWanted::of(None, &codecs));
+    if !has(info, state, vocab::desktop::VIDEO) {
+        assert_eq!(
+            answer.as_ref().err().map(status_of),
+            Some(Status::GUATIAO_ERR_UNSUPPORTED),
+            "desktop: does not offer `video` and does not answer unsupported"
+        );
+        return;
+    }
+    let video = answer.unwrap_or_else(|error| panic!("desktop: video failed: {error:?}"));
+    let format = video
+        .format()
+        .unwrap_or_else(|error| panic!("desktop: the format of the video failed: {error:?}"));
+    assert!(
+        codecs.contains(&&*format.codec) && format.width > 0 && format.height > 0,
+        "desktop: video in a codec that was not wanted, or of no size: {format:?}"
+    );
+    video
+        .want_key()
+        .unwrap_or_else(|error| panic!("desktop: asking for a key failed: {error:?}"));
+    let started = Instant::now();
+    let seen = video
+        .read(0)
+        .unwrap_or_else(|error| panic!("desktop: reading video failed: {error:?}"));
+    assert!(
+        started.elapsed() <= settings.slack,
+        "desktop: video that was not to be waited for took {:?}",
+        started.elapsed()
+    );
+    assert!(
+        seen.packets.first().is_none_or(|packet| packet.key),
+        "desktop: the first packet of a video is no key"
+    );
 }
 
 /// The suite of the desktop kind.
@@ -307,7 +630,12 @@ pub fn desktop(source: &dyn DesktopSource, settings: &ContractSettings) {
             written, header,
             "desktop: capture wrote a frame other than frame_size said"
         );
+        desktop_pixels(&session, &display.id, header);
     }
+    desktop_news(&session, &info, &state, settings);
+    desktop_clipboard(&session, &info, &state);
+    desktop_sound(&session, &info, &state, settings);
+    desktop_video(&session, &info, &state, settings);
     // A display no desktop has is `not_found`, never a panic.
     let missing = session.frame_size("no-such-display", None);
     assert_eq!(
@@ -529,3 +857,86 @@ pub fn media(source: &dyn MediaSource, settings: &ContractSettings) {
 
 mod files;
 pub use files::files;
+
+/// The suite of the discovery kind: one search that does not watch, with nobody to ask. What it finds depends on what is
+/// there, so the suite checks how it is told.
+///
+/// # Panics
+///
+/// With a message naming what the source got wrong.
+pub fn discovery(source: &dyn DiscoverySource, settings: &ContractSettings) {
+    let info = describe_of("discovery", source.describe(), source.describe());
+    let started = Instant::now();
+    let answer = source.search(SearchWanted::default(), Nobody.into_object());
+    assert!(
+        started.elapsed() <= settings.slack,
+        "discovery: search took {:?}: it answers before anything is found",
+        started.elapsed()
+    );
+    if !info.available {
+        assert!(answer.is_err(), "discovery: an unavailable source searched");
+        return;
+    }
+    let search = answer.unwrap_or_else(|error| panic!("discovery: search failed: {error:?}"));
+    let next = |wait: Duration| {
+        let asked = Instant::now();
+        let wait_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
+        let news = search
+            .next(wait_ms)
+            .unwrap_or_else(|error| panic!("discovery: next failed: {error:?}"));
+        assert!(
+            asked.elapsed() <= wait + settings.slack,
+            "discovery: next was given {wait:?} and took {:?}",
+            asked.elapsed()
+        );
+        news
+    };
+    let mut complete = false;
+    let ended = loop {
+        assert!(
+            started.elapsed() <= settings.search_wait,
+            "discovery: a search that does not watch is not over after {:?}",
+            started.elapsed()
+        );
+        let news = next(settings.read_wait);
+        let mut ids: Vec<_> = news.found.iter().map(|found| &found.id).collect();
+        ids.extend(&news.gone);
+        ids.sort_unstable();
+        let told = ids.len();
+        ids.dedup();
+        assert_eq!(ids.len(), told, "discovery: one id was told twice at once");
+        for found in &news.found {
+            assert!(
+                !found.id.is_empty() && !found.name.is_empty(),
+                "discovery: something without an id or a name: {found:?}"
+            );
+            for way in &found.ways {
+                assert!(
+                    way.address.contains("://"),
+                    "discovery: an address without a scheme: {:?}",
+                    way.address
+                );
+            }
+        }
+        complete |= news.complete;
+        if let Some(ended) = news.ended {
+            break ended;
+        }
+    };
+    assert_eq!(
+        complete,
+        ended.why == vocab::ending::EXITED,
+        "discovery: a search is complete when it came to its end, and only then"
+    );
+    let again = Instant::now();
+    assert_eq!(
+        next(settings.search_wait).ended,
+        Some(ended),
+        "discovery: a search that is over says so every time"
+    );
+    assert!(
+        again.elapsed() <= settings.slack,
+        "discovery: a search that is over took {:?} to say so",
+        again.elapsed()
+    );
+}

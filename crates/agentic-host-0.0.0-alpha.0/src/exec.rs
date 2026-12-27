@@ -104,7 +104,7 @@ pub trait ExecSource: Send + Sync {
 
 /// One running program. Every method takes `&self`: the host reads both outputs, writes the input and watches the
 /// exit from threads of its own.
-#[guatiao::kind(object, name = "host_exec_process")]
+#[guatiao::kind(object, name = "host_exec_process", wrapper)]
 pub trait Process: Send + Sync {
     /// Reads `stream` ([`STDOUT`] or [`STDERR`]) into `dst`, waiting up to `wait_ms` for some. Answers the bytes
     /// read; `0` ([`READ_NONE`]) when none came in time; `-1` ([`READ_ENDED`]) when that stream has ended and nothing more will come. A source that

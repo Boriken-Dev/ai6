@@ -11,15 +11,17 @@
 //! pipe and ends the group when that pipe closes without being released, which is what the host's death does.
 //!
 //! The machine needs `sh`; where it does not start a command as the leader of a group, `setsid` too (without it only
-//! the program itself is signalled, not what it started).
+//! the program itself is signalled, not what it started). On a machine without `sh` nothing starts: the client says
+//! so in its own words, and one line more on standard error names the setting that runs a program without a guard.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use agentic_host::exec::{READ_ENDED, READ_NONE, STDERR};
 use agentic_host::guatiao::library::{Object, ProviderError};
 use agentic_host::model::{Delivery, ExecStart, TerminalExit};
-use agentic_host::{Process, unavailable};
+use agentic_host::{Process, ProcessWrapper, unavailable};
 use agentic_host_process::{OnHostDeath, Signal};
 
 use crate::{Child, Client, Pump, capture, start_failure};
@@ -68,6 +70,16 @@ exit 0
 
 /// Exit status of the inside script when the file never held an id.
 const NO_ID: i32 = 3;
+
+/// The line added to a program's standard error when the machine has no `sh` to start it behind: what the client says
+/// about that names `sh`, which the caller never asked for.
+const NO_SH: &[u8] =
+    b"agentic-host: sh cannot be run there: set guard = false to run a program without it\n";
+
+/// Whether a client's end says it could not run the program at all (the statuses a shell and the engines use).
+const fn not_run(exit: &TerminalExit) -> bool {
+    matches!(exit.code, Some(126 | 127))
+}
 
 /// Where a client keeps a running program's group id on its machine, and how long to wait for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -181,6 +193,18 @@ struct Guarded<C: Client> {
     keeper: Mutex<Option<Child>>,
     /// The first end's answer; later ones answer the same.
     ended: Mutex<Option<TerminalExit>>,
+    /// What follows the program's standard error.
+    after: Mutex<After>,
+}
+
+/// What follows the program's standard error.
+enum After {
+    /// The stream has not ended.
+    Open,
+    /// It ended then, and how the program ended is not known yet.
+    Closed(Instant),
+    /// What is still to be read before the end.
+    Left(Vec<u8>),
 }
 
 impl<C: Client> std::fmt::Debug for Guarded<C> {
@@ -219,6 +243,65 @@ impl<C: Client> Guarded<C> {
             )));
         }
         Ok((code, answer.out_text()))
+    }
+
+    /// Whether the machine cannot run `sh` at all, asked with a script that does nothing.
+    fn lacks_sh(&self) -> bool {
+        let words = ["sh", "-c", ":"].map(str::to_owned);
+        let Ok(command) = self.client.inside_command(&words, false) else {
+            return false;
+        };
+        let Ok(child) = Child::spawn(command, false, false, self.pump) else {
+            return false;
+        };
+        capture(&child, Some(self.guard.wait + self.pump.kill_wait), 4096)
+            .ok()
+            .and_then(|answer| answer.exit)
+            .is_some_and(|exit| not_run(&exit))
+    }
+
+    /// Reads what follows the program's standard error into `dst`: the line of [`NO_SH`] when that is why it did not
+    /// run, then the end.
+    ///
+    /// Only how the client ended says whether there is a line, so the end waits for that: within the read's own wait,
+    /// and no longer than `kill_wait` after the stream closed, for a program that closes it and runs on.
+    fn after_stderr(&self, dst: &mut [u8], wait_ms: u64) -> i64 {
+        let closed = {
+            let mut after = self.after.lock().unwrap_or_else(PoisonError::into_inner);
+            match *after {
+                After::Open => {
+                    let now = Instant::now();
+                    *after = After::Closed(now);
+                    Some(now)
+                }
+                After::Closed(at) => Some(at),
+                After::Left(_) => None,
+            }
+        };
+        let mut known = None;
+        if let Some(at) = closed {
+            let left = self.pump.kill_wait.saturating_sub(at.elapsed());
+            let ended = self.main.wait_for(left.min(Duration::from_millis(wait_ms)));
+            if ended.is_none() && at.elapsed() < self.pump.kill_wait {
+                return READ_NONE;
+            }
+            known = ended;
+        }
+        let mut after = self.after.lock().unwrap_or_else(PoisonError::into_inner);
+        if !matches!(*after, After::Left(_)) {
+            let line = known.as_ref().is_some_and(not_run) && self.lacks_sh();
+            *after = After::Left(if line { NO_SH.to_vec() } else { Vec::new() });
+        }
+        let After::Left(left) = &mut *after else {
+            return READ_ENDED;
+        };
+        if left.is_empty() {
+            return READ_ENDED;
+        }
+        let count = left.len().min(dst.len());
+        dst[..count].copy_from_slice(&left[..count]);
+        left.drain(..count);
+        i64::try_from(count).unwrap_or(i64::MAX)
     }
 
     /// Ends the keeper: released (`gone`, the program's group is known to have ended) it signals nothing, otherwise
@@ -278,17 +361,23 @@ impl<C: Client> Drop for Guarded<C> {
     }
 }
 
-impl<C: Client> Process for Guarded<C> {
+/// The client's process, with the calls that end it or name it answered on the machine; its streams pass as they are,
+/// but for the one line a machine without `sh` adds to standard error.
+impl<C: Client> ProcessWrapper for Guarded<C> {
+    /// The newest generation of the kind this was written against: a slot added later runs the kind's default over the
+    /// guard, so it cannot end or signal the client without ending or signalling the program on the machine.
+    const KNOWS: u32 = 0;
+
+    fn inner(&self) -> &dyn Process {
+        &self.main
+    }
+
     fn read(&self, stream: u8, dst: &mut [u8], wait_ms: u64) -> Result<i64, ProviderError> {
-        Process::read(&self.main, stream, dst, wait_ms)
-    }
-
-    fn write(&self, data: &[u8]) -> Result<u64, ProviderError> {
-        Process::write(&self.main, data)
-    }
-
-    fn close_input(&self) -> Result<(), ProviderError> {
-        Process::close_input(&self.main)
+        let count = Process::read(&self.main, stream, dst, wait_ms)?;
+        if stream == STDERR && count == READ_ENDED {
+            return Ok(self.after_stderr(dst, wait_ms));
+        }
+        Ok(count)
     }
 
     fn wait(&self, wait_ms: u64) -> Result<Option<TerminalExit>, ProviderError> {
@@ -375,5 +464,6 @@ pub(crate) fn start<C: Client>(
         main,
         keeper: Mutex::new(Some(keeper)),
         ended: Mutex::new(None),
+        after: Mutex::new(After::Open),
     }))
 }

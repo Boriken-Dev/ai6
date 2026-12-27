@@ -71,7 +71,7 @@ pub struct NodeSettings {
     /// once. Default `10s`.
     #[map(default = Interval::from_secs(10))]
     pub open_retry: Interval,
-    /// How long `kill` and `signal` wait for the node to answer. Default `5s`.
+    /// How long `kill`, `signal`, a Break and a line's settings wait for the node to answer. Default `5s`.
     #[map(default = Interval::from_secs(5))]
     pub kill_wait: Interval,
     /// Chunks of output a program or terminal holds ahead of the reader; the link waits when they are full, so

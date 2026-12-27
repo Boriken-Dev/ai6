@@ -25,8 +25,9 @@ use crate::files::{self, Directory};
 use crate::model::{EnvVar, ExecStart, OpenModel, ProgramSpec, TerminalExit, TerminalOpen};
 use crate::path::Rules;
 use crate::spawner::{
-    ErrorOutput, FileInfo, HarnessNotice, LinkState, ProcessExit, ProcessSpawner, READ_TIMED_OUT,
-    SecretBytes, SpawnSpec, SpawnedProcess, SpawnerInfo, TerminalSize,
+    ErrorOutput, FileInfo, HarnessNotice, LinkState, ProcessExit, ProcessSpawner,
+    ProcessSpawnerOffers, READ_TIMED_OUT, SecretBytes, SpawnSpec, SpawnedProcess,
+    SpawnedProcessOffers, SpawnerInfo, TerminalSize,
 };
 use crate::terminal::{Terminal, TerminalSource};
 use crate::vocab;
@@ -168,6 +169,8 @@ fn exit_of(exit: Option<TerminalExit>) -> ProcessExit {
 fn spawner_count(count: i64) -> i64 {
     crate::exec::ReadCount::of_exec(count).to_spawned()
 }
+
+impl ProcessSpawnerOffers for ExecSpawner {}
 
 impl ProcessSpawner for ExecSpawner {
     fn describe(&self) -> Result<SpawnerInfo, ProviderError> {
@@ -371,6 +374,8 @@ impl OnExec {
     }
 }
 
+impl SpawnedProcessOffers for OnExec {}
+
 impl SpawnedProcess for OnExec {
     fn write(&self, bytes: &[u8]) -> Result<(), ProviderError> {
         let mut at = 0;
@@ -479,6 +484,8 @@ struct OnTerminal {
     terminal: Object<dyn Terminal>,
     poll: Duration,
 }
+
+impl SpawnedProcessOffers for OnTerminal {}
 
 impl SpawnedProcess for OnTerminal {
     fn write(&self, bytes: &[u8]) -> Result<(), ProviderError> {

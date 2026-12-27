@@ -1,4 +1,4 @@
-# bohio/crates/bohio-transfer at 25c7ff51ad8604be715544eaac8d406b6e003c61, with what it inherits written out.
+# bohio/crates/bohio-transfer at 47d3bc6040d1d2a6dc304bc98dc4c4c0e52c5318, with what it inherits written out.
 test = [{ name = "screen", required-features = ["screen"] }]
 [package]
 name = "bohio-transfer"
@@ -62,7 +62,7 @@ features = ["rust_backend"]
 [dependencies.image]
 version = "0.25"
 default-features = false
-features = ["png", "jpeg"]
+features = ["png", "jpeg", "bmp"]
 optional = true
 [dev-dependencies]
 [dev-dependencies.lz4_flex]
