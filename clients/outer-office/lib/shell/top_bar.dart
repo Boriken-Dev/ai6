@@ -117,7 +117,8 @@ List<OoAttention> attentionItems(MissionBoard board, OoTokens tokens) {
           _
               when entry.kind == 'station_dark' ||
                   entry.kind == 'charge_failed' ||
-                  entry.kind == 'charge_missing' =>
+                  entry.kind == 'charge_missing' ||
+                  entry.kind == 'revocation_unread' =>
             tokens.danger,
           _ => tokens.warning,
         },

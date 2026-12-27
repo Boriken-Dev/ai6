@@ -26,6 +26,21 @@ pub(super) fn gateway_settings(gateway: &Gateway) -> ai6_diptel::station::Settin
     gateway.policy.status(ceiling)
 }
 
+/// The `kind` of the gateway's degradation for a revocation it cannot read.
+pub(super) const REVOCATION: &str = "revocation";
+
+/// A revocation record the gateway's trust cannot read, which stops every use of a sealed secret.
+/// Stations are still believed by the revocations read before. It names the record and what ends
+/// it, and holds no key.
+fn revocation_degradation(name: String) -> ai6::Degradation {
+    ai6::Degradation::new(
+        REVOCATION,
+        name.clone(),
+        ai6::directorates::q::sealing::VaultError::RevocationUnread(name).to_string(),
+        vec!["every login, key and value sealed in the Registry".to_owned()],
+    )
+}
+
 pub(super) async fn stations(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -33,23 +48,35 @@ pub(super) async fn stations(
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let authorizer = gateway.authorizer()?;
-    let (station_records, headquarters, dark, stops) = tokio::task::spawn_blocking(move || {
-        let stations = registry
-            .stations(Duration::MAX)
-            .map_err(|_| ApiError::internal())?;
-        let headquarters = registry.headquarters().map_err(|_| ApiError::internal())?;
-        let dark = registry.limits().stations.gone_dark_after.0;
-        let stops = registry.station_stops().map_err(|_| ApiError::internal())?;
-        Ok::<_, ApiError>((stations, headquarters, dark, stops))
-    })
-    .await
-    .map_err(|_| ApiError::internal())??;
+    let (trust, now) = (gateway.secret_trust.clone(), crate::unix_timestamp()?);
+    let (station_records, headquarters, dark, stops, unread) =
+        tokio::task::spawn_blocking(move || {
+            // A Registry that does not answer leaves what was read before; a record that reads again
+            // ends what is said of it.
+            let _ = trust.refresh_revocations(registry.as_ref(), now);
+            let stations = registry
+                .stations(Duration::MAX)
+                .map_err(|_| ApiError::internal())?;
+            let headquarters = registry.headquarters().map_err(|_| ApiError::internal())?;
+            let dark = registry.limits().stations.gone_dark_after.0;
+            let stops = registry.station_stops().map_err(|_| ApiError::internal())?;
+            Ok::<_, ApiError>((
+                stations,
+                headquarters,
+                dark,
+                stops,
+                trust.unread_revocation(),
+            ))
+        })
+        .await
+        .map_err(|_| ApiError::internal())??;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| ApiError::internal())?
         .as_secs_f64();
     let tree = OperationTree::from_check_ins(&station_records);
-    let degraded = gateway.degraded.clone();
+    let mut degraded = gateway.degraded.as_ref().clone();
+    degraded.extend(unread.map(revocation_degradation));
     let gateway_settings = gateway_settings(&gateway);
     let visible = tokio::task::spawn_blocking(move || {
         let mut stations = Vec::new();
@@ -156,7 +183,7 @@ pub(super) async fn stations(
             })
             .map(|lease| lease.station().to_owned());
         let gateway_degraded = if reads_any_station {
-            degraded.as_ref().clone()
+            degraded
         } else {
             Vec::new()
         };
