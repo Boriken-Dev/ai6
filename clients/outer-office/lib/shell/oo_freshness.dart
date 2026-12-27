@@ -72,6 +72,26 @@ String ooExactTime(double seconds) {
       '(UTC${offset.isNegative ? '-' : '+'}${_two(minutes ~/ 60)}:${_two(minutes % 60)})';
 }
 
+/// [seconds] (Unix time) by its day from [now] and its minute, in local time: `today at
+/// 12:02`, `tomorrow at 12:02`, `yesterday at 12:02`, else `2026-10-30 at 12:02`.
+String ooDayTime(double seconds, {DateTime? now}) {
+  final at = _at(seconds);
+  final today = (now ?? ooClock()).toLocal();
+  // In UTC, where every day has 24 hours.
+  final days = DateTime.utc(
+    at.year,
+    at.month,
+    at.day,
+  ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
+  final day = switch (days) {
+    0 => 'today',
+    1 => 'tomorrow',
+    -1 => 'yesterday',
+    _ => '${at.year}-${_two(at.month)}-${_two(at.day)}',
+  };
+  return '$day at ${ooClockMinute(at)}';
+}
+
 /// How long before [now] [seconds] was: `just now`, `12 s ago`, `5 min ago`, `3 h ago` or
 /// `2 d ago`; a time ahead of [now] (a deadline) reads `in 12 s`, `in 5 min` and so on.
 /// Within five seconds either way (clocks differ) it is `just now`.

@@ -285,7 +285,7 @@ void main() {
     await tester.tap(_row('provider-id-007'));
     await tester.pumpAndSettle();
     expect(find.text('Review and sign…'), findsOneWidget);
-    expect(find.text('push · origin:refs/heads/main'), findsOneWidget);
+    expect(find.text('Let 007 push main'), findsOneWidget);
     expect(find.text('Approve…'), findsNothing);
 
     await tester.tap(find.text('Review and sign…'));

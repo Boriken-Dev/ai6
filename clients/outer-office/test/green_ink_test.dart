@@ -317,10 +317,10 @@ void main() {
     await tester.tap(tabOf('Inbox'));
     await tester.pumpAndSettle();
 
-    expect(find.text('push · origin:refs/heads/main'), findsOneWidget);
+    expect(find.text('Let 007 push main'), findsOneWidget);
     expect(find.text('Agent 007'), findsOneWidget);
     expect(find.text('Mission mission-007'), findsOneWidget);
-    expect(find.textContaining('expires in '), findsOneWidget);
+    expect(find.text('If nobody signs'), findsOneWidget);
     expect(find.text('The release branch passed review.'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Review and sign…'));
@@ -614,12 +614,12 @@ void main() {
     await tester.tap(find.text('mission-007'));
     await tester.pumpAndSettle();
     expect(find.text('Mission: mission-007'), findsOneWidget);
-    expect(find.text('push · origin:refs/heads/main'), findsOneWidget);
+    expect(find.text('Let 007 push main'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Remove this filter'));
     await tester.pumpAndSettle();
     expect(find.text('Mission: mission-007'), findsNothing);
-    expect(find.text('push · origin:refs/heads/main'), findsOneWidget);
+    expect(find.text('Let 007 push main'), findsOneWidget);
   });
 
   testWidgets('an operator rejects a step with a reason', (tester) async {
@@ -748,6 +748,8 @@ void main() {
     expect(find.text('- origin:refs/heads/main'), findsOneWidget);
     expect(find.text('+ origin:refs/heads/staging'), findsOneWidget);
 
+    await tester.ensureVisible(find.text('Talk it over…'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Talk it over…'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'Check CI first.');
@@ -815,10 +817,10 @@ void main() {
       await openAdministration(tester, board);
 
       expect(
-        find.textContaining('on expiry: option staging is enacted'),
+        find.textContaining('Option staging is enacted, '),
         findsOneWidget,
       );
-      expect(find.textContaining('recommended: staging'), findsOneWidget);
+      expect(find.text('Recommended'), findsOneWidget);
       // A request that names no mode is parked, and says so.
       expect(
         GreenInkRequestSummary.fromJson(pendingRequest()).onExpiryText,

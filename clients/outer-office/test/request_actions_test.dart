@@ -98,9 +98,7 @@ void main() {
       final request = find.byType(GreenInkRequestView);
       Finder within(Finder finder) =>
           find.descendant(of: request, matching: finder);
-      final left = tester
-          .getTopLeft(within(find.text('push · origin:refs/heads/main')))
-          .dx;
+      final left = tester.getTopLeft(within(find.text('Let 007 push main'))).dx;
       final separators = within(
         find.byWidgetPredicate(
           (widget) =>

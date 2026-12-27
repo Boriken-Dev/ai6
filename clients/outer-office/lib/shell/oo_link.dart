@@ -227,18 +227,11 @@ class _OoLinkState extends State<OoLink> {
 /// neither, such as a time. They are kept apart by [separator], wrapping as the width needs; a
 /// separator stays with what is before it, so no line begins with one.
 class OoLinkLine extends StatelessWidget {
-  const OoLinkLine(
-    this.items, {
-    this.style,
-    this.separator = ' · ',
-    this.more = const [],
-    super.key,
-  });
+  const OoLinkLine(this.items, {this.style, this.separator = ' · ', super.key});
 
   final List<(String, OoRoute?)> items;
   final TextStyle? style;
   final String separator;
-  final List<Widget> more;
 
   @override
   Widget build(BuildContext context) {
@@ -246,7 +239,7 @@ class OoLinkLine extends StatelessWidget {
         style ??
         Theme.of(context).textTheme.bodySmall
             ?.copyWith(color: OoTokens.of(context).muted);
-    final count = items.length + more.length;
+    final count = items.length;
     final pieces = [
       for (final (index, (word, route)) in items.indexed)
         if (route != null)
@@ -254,7 +247,6 @@ class OoLinkLine extends StatelessWidget {
         else
           // A word with a separator after it may have to wrap to leave the separator room.
           Text(word, style: text, softWrap: index < count - 1),
-      ...more,
     ];
     final after = Text(separator.trimRight(), style: text);
     return Wrap(

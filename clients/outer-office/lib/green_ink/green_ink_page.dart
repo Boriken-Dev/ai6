@@ -232,6 +232,22 @@ class GreenInkRequestSummary {
       _ => 'parked, not refused',
     };
   }
+
+  /// The branch a push names, when the request says surely what it lets its Agent do: a push of
+  /// one branch, with no options that name targets of their own. Otherwise `null`.
+  String? get pushedBranch => kind == 'push' && !question && options.isEmpty
+      ? _branchTarget.firstMatch(target)?.group(1)
+      : null;
+
+  static final _branchTarget = RegExp(r'^[^:\s*]+:refs/heads/([^\s*]+)$');
+
+  /// What happens if no one decides, and when.
+  String get unsigned {
+    // The Station gives every request a deadline; one without any is not said to have one.
+    if (expiresAt <= 0) return 'It waits: there is no deadline';
+    final then = onExpiryText;
+    return '${then[0].toUpperCase()}${then.substring(1)}, ${ooDayTime(expiresAt)}';
+  }
 }
 
 /// A request that expired with no decision.
@@ -1362,8 +1378,18 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
   Widget build(BuildContext context) {
     final actions = _actions();
     final content = _content(context);
+    // A request that waits has a border of the green ink colour.
+    final base = Theme.of(context).cardTheme.shape;
+    final side = BorderSide(color: OoTokens.of(context).warning);
+    final shape = base is OutlinedBorder
+        ? base.copyWith(side: side)
+        : RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: side,
+          );
     if (!widget.pinned) {
       return Card(
+        shape: shape,
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -1387,6 +1413,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Card(
+                  shape: shape,
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: content,
@@ -1422,6 +1449,8 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
     final waitingOnAgent = request.awaiting == 'agent';
     final canDecide = widget.board.canDecideGreenInk(request.operationId);
     final busy = _busy;
+    final branch = request.pushedBranch;
+    final muted = theme.textTheme.bodySmall?.copyWith(color: tokens.muted);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1456,6 +1485,8 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
             Text(
               request.question
                   ? 'Question · ${revealInvisible(request.title ?? request.target)}'
+                  : branch != null
+                  ? 'Let ${request.agent} push ${revealInvisible(branch)}'
                   : '${request.kind} · ${request.target}',
               style: theme.textTheme.titleMedium,
             ),
@@ -1481,45 +1512,41 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
               ),
           ],
         ),
+        if (branch != null) ...[
+          const SizedBox(height: 4),
+          Text(
+            revealInvisible(request.target),
+            style: muted?.copyWith(fontFamily: 'monospace'),
+          ),
+        ],
         const SizedBox(height: 4),
-        OoLinkLine(
-          [
-            if (widget.operationId == null)
-              (
-                'Operation ${OperationNames.of(request.operationId)}',
-                OoLinkTo.operation(request.operationId),
-              ),
+        OoLinkLine([
+          if (widget.operationId == null)
             (
-              'Agent ${request.agent}',
-              OoLinkTo.agent(request.agent, operation: request.operationId),
+              'Operation ${OperationNames.of(request.operationId)}',
+              OoLinkTo.operation(request.operationId),
             ),
+          (
+            'Agent ${request.agent}',
+            OoLinkTo.agent(request.agent, operation: request.operationId),
+          ),
+          (
+            'Mission ${widget.board.handleOf(request.operationId, request.missionId)}',
+            OoLinkTo.mission(request.operationId, request.missionId),
+          ),
+          if (widget.showRun)
             (
-              'Mission ${widget.board.handleOf(request.operationId, request.missionId)}',
-              OoLinkTo.mission(request.operationId, request.missionId),
+              'Run ${shortRunId(request.runId)}',
+              OoLinkTo.run(request.operationId, request.runId),
             ),
-            if (widget.showRun)
-              (
-                'Run ${shortRunId(request.runId)}',
-                OoLinkTo.run(request.operationId, request.runId),
-              ),
-          ],
-          style: DefaultTextStyle.of(context).style,
-          more: [
-            OoTime(
-              request.expiresAt,
-              prefix: 'expires ',
-              style: DefaultTextStyle.of(context).style,
-            ),
-            Text('on expiry: ${request.onExpiryText}'),
-            if (request.recommended != null)
-              Text('recommended: ${request.recommended}'),
-          ],
-        ),
+        ], style: DefaultTextStyle.of(context).style),
         if (_showDiff && request.earlier.isNotEmpty) ...[
           const SizedBox(height: 8),
           _RevisionDiff(previous: request.earlier.last, current: request),
         ],
         const SizedBox(height: 8),
+        Text('${request.agent}\'s words', style: muted),
+        const SizedBox(height: 2),
         GreenInkReason(
           reason: request.reason,
           links: request.links,
@@ -1531,6 +1558,15 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
                 )
               : null,
         ),
+        const SizedBox(height: 8),
+        _RequestFact(
+          request.question ? 'If nobody answers' : 'If nobody signs',
+          request.unsigned,
+          exact: request.expiresAt > 0 ? ooExactTime(request.expiresAt) : null,
+        ),
+        _RequestFact('Revision', '${request.revision}'),
+        if (request.recommended case final recommended?)
+          _RequestFact('Recommended', recommended),
         if (request.options.isNotEmpty) ...[
           const SizedBox(height: 12),
           Text(
@@ -1627,6 +1663,50 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
             ),
         ],
       ],
+    );
+  }
+}
+
+/// One row of a request's card: what it is about, and what it says, under a rule.
+class _RequestFact extends StatelessWidget {
+  const _RequestFact(this.name, this.value, {this.exact});
+
+  final String name;
+  final String value;
+
+  /// The whole date and time behind [value], where it names one.
+  final String? exact;
+
+  @override
+  Widget build(BuildContext context) {
+    final said = Text(value);
+    return MergeSemantics(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 144,
+                  child: Text(
+                    name,
+                    style: TextStyle(color: OoTokens.of(context).muted),
+                  ),
+                ),
+                Expanded(
+                  child: exact == null
+                      ? said
+                      : Tooltip(message: exact, child: said),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
