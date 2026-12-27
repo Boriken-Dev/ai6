@@ -1340,3 +1340,108 @@ fn a_client_that_does_not_declare_form_elicitation_is_never_sent_a_form() {
     assert!(received.is_empty(), "{received:?}");
     assert!(outcome.is_none(), "{outcome:?}");
 }
+
+/// A session that answers "nothing" without waiting, as one whose harness is gone may: its
+/// script, then quiet, then `late` once its time has come.
+struct Eager {
+    events: Mutex<VecDeque<AgentEvent>>,
+    late: Mutex<Option<(Instant, AgentEvent)>>,
+    reads: Arc<AtomicUsize>,
+}
+
+struct EagerHandler {
+    script: Vec<AgentEvent>,
+    late: Duration,
+    reads: Arc<AtomicUsize>,
+}
+
+impl AgentHandler for EagerHandler {
+    fn start(
+        &self,
+        _request: AgentStart,
+        _terminal: Object<dyn AgentTerminal>,
+    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        Ok(Eager {
+            events: Mutex::new(self.script.iter().cloned().collect()),
+            late: Mutex::new(Some((
+                Instant::now() + self.late,
+                event("text", Some("late")),
+            ))),
+            reads: self.reads.clone(),
+        }
+        .into_object())
+    }
+
+    fn resume(
+        &self,
+        _request: AgentResume,
+        _terminal: Object<dyn AgentTerminal>,
+    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        Err(ProviderError::new(
+            Status::GUATIAO_ERR_INTERNAL,
+            "not resumed in this test",
+        ))
+    }
+}
+
+impl AgentSession for Eager {
+    fn session_id(&self) -> Result<Option<String>, ProviderError> {
+        Ok(Some("eager".to_owned()))
+    }
+
+    fn send_message(&self, _message: AgentMessage) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
+    fn next_event(&self, _timeout_ms: i64) -> Result<Option<AgentEvent>, ProviderError> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        if let Some(next) = self.events.lock().unwrap().pop_front() {
+            return Ok(Some(next));
+        }
+        let mut late = self.late.lock().unwrap();
+        if late.as_ref().is_some_and(|(at, _)| Instant::now() >= *at) {
+            return Ok(late.take().map(|(_, event)| event));
+        }
+        Ok(None)
+    }
+
+    fn interrupt(&self) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
+    fn close(&self) -> Result<(), ProviderError> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_session_that_answers_nothing_at_once_is_not_spun_on_and_loses_nothing() {
+    let script = vec![
+        event("text", Some("one")),
+        event("text", Some("two")),
+        event("completed", None),
+    ];
+    let reads = Arc::new(AtomicUsize::new(0));
+    let handler = EagerHandler {
+        script: script.clone(),
+        late: Duration::from_secs(2),
+        reads: reads.clone(),
+    };
+    let facade = AcpFacade::new(Arc::new(handler), Arc::new(|| Ok(NoTerminal.into_object())));
+    let run = connect_facade(&facade, options_for(&start()), None).unwrap();
+    assert_eq!(until(&run, &["completed"]), script);
+    // Quiet for a while: a spinning reader makes millions of reads of this.
+    let before = reads.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_secs(1));
+    let quiet = reads.load(Ordering::SeqCst) - before;
+    assert!(
+        quiet < 100,
+        "{quiet} reads of a session with nothing to say"
+    );
+    assert_eq!(until(&run, &["text"]), [event("text", Some("late"))]);
+    run.close().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let closed = reads.load(Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(reads.load(Ordering::SeqCst), closed, "the pump has ended");
+}

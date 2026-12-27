@@ -37,6 +37,8 @@ pub use coqui_acp::{
     Field as ElicitationField, FieldKind as ElicitationFieldKind, PermissionOption,
     PermissionRequest, RefuseAll, RpcFailure,
 };
+#[cfg_attr(not(feature = "daemon"), allow(unused_imports))]
+pub(crate) use facade::Pace;
 pub use facade::{AcpFacade, Credential, FacadeAuth, TerminalFactory, ToolGate};
 #[cfg(feature = "daemon")]
 pub(crate) use facade::{prompt_text, reply};

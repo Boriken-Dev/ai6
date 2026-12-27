@@ -737,6 +737,12 @@ fn an_exit_without_a_result_is_a_failure_that_quotes_the_tail() {
     let text = events.last().unwrap().text.clone().unwrap();
     assert!(text.contains("exited with code 1"), "{text}");
     assert!(text.contains("authentication required"), "{text}");
+    // agy is gone: a read finds nothing, and not sooner than it was told to wait.
+    for _ in 0..2 {
+        let asked = Instant::now();
+        assert_eq!(run.next_event(100).unwrap(), None);
+        assert!(asked.elapsed() >= Duration::from_millis(100));
+    }
 }
 
 #[test]
@@ -943,7 +949,16 @@ fn a_restricted_run_that_calls_anything_else_is_ended() {
             "{tool}"
         );
         assert_eq!(fake.kills(), 1, "{tool}");
-        assert_eq!(run.next_event(10).unwrap(), None, "nothing read after that");
+        let asked = Instant::now();
+        assert_eq!(
+            run.next_event(100).unwrap(),
+            None,
+            "nothing read after that"
+        );
+        assert!(
+            asked.elapsed() >= Duration::from_millis(100),
+            "{tool}: an empty answer takes the wait asked for"
+        );
     }
 }
 
