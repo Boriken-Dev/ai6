@@ -23,6 +23,8 @@ pub(super) struct Asked {
     pub(super) messages: Vec<String>,
     /// The session commands it was sent: `compact` or `clear`.
     pub(super) commands: Vec<&'static str>,
+    /// While set, a turn does not end: the harness goes on writing.
+    pub(super) held: bool,
     pub(super) interrupts: usize,
     /// A read of [`Script::ReadsLong`] ran out with no output.
     pub(super) read_ran_out: bool,
@@ -311,6 +313,16 @@ impl AgentSession for ScriptedRun {
     }
 
     fn next_event(&self, _timeout_ms: i64) -> Result<Option<AgentEvent>, ProviderError> {
+        let ending = self
+            .events
+            .lock()
+            .unwrap()
+            .front()
+            .is_some_and(|next| next.kind == "completed");
+        if ending && self.asked.lock().unwrap().held {
+            std::thread::sleep(Duration::from_millis(20));
+            return Ok(Some(event("system", None)));
+        }
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             let next = self.events.lock().unwrap().pop_front();
@@ -1381,6 +1393,9 @@ pub(super) async fn hold_a_cable(fixture: &Fixture, conversation: &str, key: &st
         asked.starts.len() + asked.resumes.len()
     };
     let before = launches();
+    // Her harness closes soon after its turn, and the Cable endpoint with it: the turn is held
+    // open until the Cable is held, however long connecting takes.
+    fixture.asked.lock().unwrap().held = true;
     fixture.desk.handle(granted).await;
     until(|| launches() > before).await;
     let environment = {
@@ -1407,6 +1422,7 @@ pub(super) async fn hold_a_cable(fixture: &Fixture, conversation: &str, key: &st
         .await
         .unwrap();
     client.cancel().await.unwrap();
+    fixture.asked.lock().unwrap().held = false;
     let proposal = || {
         fixture
             .reports

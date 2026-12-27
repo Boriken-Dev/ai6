@@ -37,7 +37,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use guatiao::library::Object;
 use serde::{Deserialize, Serialize};
@@ -45,6 +45,7 @@ use serde::{Deserialize, Serialize};
 use crate::directorates::m::identity::RunId;
 use crate::directorates::q::terminal::{HarnessStdio, TerminalBridge};
 use crate::directorates::section_00::acp::HandlerSpec;
+use crate::directorates::section_00::acp::Pace;
 use crate::directorates::section_00::acp::ends_turn;
 use crate::directorates::section_00::agent::{AgentResume, AgentStart, checked_run_id};
 use crate::provider_settings::ChosenSettings;
@@ -833,6 +834,8 @@ impl Hosted {
 
     /// Moves the harness's events to the spool until it ends or the Run is closed.
     fn pump(self: Arc<Self>, harness: Harness, poll_ms: i64) {
+        let wait = Duration::from_millis(u64::try_from(poll_ms).unwrap_or(0));
+        let mut pace = Pace::default();
         loop {
             if self.closing.load(Ordering::Acquire) {
                 break;
@@ -840,11 +843,13 @@ impl Hosted {
             while self.waiting.load(Ordering::Acquire) > 0 {
                 std::thread::sleep(Duration::from_millis(1));
             }
+            let begun;
             let result = {
                 let Ok(guard) = harness.lock() else {
                     self.append(event("failed", "the harness lock was poisoned"));
                     break;
                 };
+                begun = Instant::now();
                 let polled = guard.next_event(poll_ms);
                 match checked_run_id(guard.session_id().ok().flatten()) {
                     Ok(run_id) => (polled, run_id),
@@ -862,6 +867,7 @@ impl Hosted {
                     self.persist();
                 }
             }
+            let found = matches!(result.0, Ok(Some(_)));
             match result.0 {
                 Ok(Some(event)) => {
                     let last = ends_turn(&event);
@@ -881,6 +887,8 @@ impl Hosted {
                     break;
                 }
             }
+            // Outside the harness lock: whoever waits for it goes on meanwhile.
+            pace.after(begun, wait, found);
         }
         // The harness has said its last word; a Station closes it only after reading that,
         // so a harness that keeps running is stopped here instead.

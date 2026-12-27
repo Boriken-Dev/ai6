@@ -477,14 +477,32 @@ impl AntigravityRun {
     }
 
     fn read_event(&self, timeout_ms: i64) -> Result<Option<AgentEvent>, ProviderError> {
+        let deadline = std::time::Instant::now().checked_add(std::time::Duration::from_millis(
+            u64::try_from(timeout_ms).unwrap_or(0),
+        ));
+        let left = || {
+            deadline.map_or(std::time::Duration::MAX, |deadline| {
+                deadline.saturating_duration_since(std::time::Instant::now())
+            })
+        };
+        // Once nothing more can come of this agy a read still takes its time, as `next_event`
+        // promises, and looks again: a later message may run agy anew.
+        let spent = || {
+            self.tripped.load(Ordering::Acquire)
+                || (self.eof.load(Ordering::Acquire) && self.ended.load(Ordering::Acquire))
+        };
+        let wait_out = || {
+            while spent() && !left().is_zero() {
+                std::thread::sleep(left().min(std::time::Duration::from_millis(20)));
+            }
+        };
         if self.tripped.load(Ordering::Acquire) {
+            wait_out();
             return Ok(None);
         }
         if let Some(event) = lock(&self.pending)?.pop_front() {
             return Ok(Some(event));
         }
-        let deadline = std::time::Instant::now()
-            + std::time::Duration::from_millis(u64::try_from(timeout_ms).unwrap_or(0));
         loop {
             let at_end = self.eof.load(Ordering::Acquire);
             let next = {
@@ -511,11 +529,12 @@ impl AntigravityRun {
             }
             if at_end {
                 if self.ended.load(Ordering::Acquire) {
+                    wait_out();
                     return Ok(None);
                 }
                 return self.on_end().map(Some);
             }
-            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            let remaining = left();
             if remaining.is_zero() {
                 return Ok(None);
             }

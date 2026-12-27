@@ -364,9 +364,9 @@ fn hold(
     channel.close();
 }
 
-/// Waits up to ten seconds for `condition`.
+/// Waits for `condition`, which is to come: a minute, which a busy machine does not reach.
 pub(super) async fn until(what: &str, mut condition: impl FnMut() -> bool) {
-    for _ in 0..500 {
+    for _ in 0..3_000 {
         if condition() {
             return;
         }

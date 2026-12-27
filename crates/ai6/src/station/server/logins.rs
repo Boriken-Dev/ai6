@@ -35,12 +35,17 @@ pub(super) use claude_account::ClaudeAccountReader;
 /// The timeline kind of an account's event.
 const TIMELINE_KIND: &str = "account";
 
+/// A home's login, locked on its own, so a look at one home holds up no other. Empty while its
+/// first login is being written.
+type HomeLogin = Arc<Mutex<Option<RunLogin>>>;
+
 /// The Station's vault, the homes it keeps current, and where its renewals stand.
 #[derive(Clone, Default)]
 pub(crate) struct LoginDesk {
     vault: Option<Arc<Vault>>,
-    /// Every home this Station wrote a login to, by path.
-    homes: Arc<Mutex<BTreeMap<PathBuf, RunLogin>>>,
+    /// Every home this Station wrote a login to, by path. The list's lock is never held over a
+    /// look at a home, nor is it waited for while a home's is held.
+    homes: Arc<Mutex<BTreeMap<PathBuf, HomeLogin>>>,
     /// What each home last failed with, so a failure that lasts is logged once.
     failed: Arc<Mutex<BTreeMap<PathBuf, String>>>,
     /// When this Station last ran the Headquarters round.
@@ -58,6 +63,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl LoginDesk {
     pub(crate) fn vault(&self) -> Option<&Arc<Vault>> {
         self.vault.as_ref()
+    }
+
+    /// The homes `wanted` picks, taken from the list so that each is locked without it.
+    fn homes_where(&self, wanted: impl Fn(&Path) -> bool) -> Vec<(PathBuf, HomeLogin)> {
+        lock(&self.homes)
+            .iter()
+            .filter(|(home, _)| wanted(home))
+            .map(|(home, login)| (home.clone(), Arc::clone(login)))
+            .collect()
     }
 
     /// What tells which account a login copy belongs to.
@@ -278,7 +292,7 @@ pub(super) fn recover(state: &DaemonState) {
             if let Some(login) = RunLogin::recall(&home.path())
                 && login.home == home.path()
             {
-                homes.insert(home.path(), login);
+                homes.insert(home.path(), Arc::new(Mutex::new(Some(login))));
             }
         }
     }
@@ -313,38 +327,35 @@ pub(super) fn hand_over(
         .private_home(mission_id, pool, account)
         .map_err(|error| format!("account {name}'s home could not be made: {error}"))?;
     let reference = AccountRef::new(pool.id(), account.name());
-    let mut homes = lock(&desk.logins.homes);
-    let login = match homes.remove(&home) {
-        Some(mut login) => {
-            let now = state.clock.now() as f64;
-            let held = vault
-                .registry()
-                .sealed_value(&sealed_name(&reference))
-                .ok()
-                .flatten()
-                .map(|record| record.revision);
-            let retry = state.station.limits().accounts.login_read_retry.0;
-            match login.sync_read(vault, held, now, desk.logins.reader(), retry) {
-                Ok(synced) => report_sync(state, &mut login, &synced),
-                Err(error) => {
-                    homes.insert(home, login);
-                    return Err(format!("account {name}'s login could not be read: {error}"));
-                }
-            }
-            login
-        }
-        None => RunLogin::materialize_read(
+    let entry = Arc::clone(lock(&desk.logins.homes).entry(home.clone()).or_default());
+    let mut held_login = lock(&entry);
+    if let Some(login) = held_login.as_mut() {
+        let now = state.clock.now() as f64;
+        let held = vault
+            .registry()
+            .sealed_value(&sealed_name(&reference))
+            .ok()
+            .flatten()
+            .map(|record| record.revision);
+        let retry = state.station.limits().accounts.login_read_retry.0;
+        let synced = login
+            .sync_read(vault, held, now, desk.logins.reader(), retry)
+            .map_err(|error| format!("account {name}'s login could not be read: {error}"))?;
+        report_sync(state, login, &synced);
+        login.harness_starts();
+    } else {
+        let mut login = RunLogin::materialize_read(
             vault,
             &reference,
             account.login_files(),
             &home,
             desk.logins.reader(),
         )
-        .map_err(|error| format!("account {name}'s login could not be written: {error}"))?,
-    };
-    let mut login = login;
-    login.harness_starts();
-    homes.insert(home.clone(), login);
+        .map_err(|error| format!("account {name}'s login could not be written: {error}"))?;
+        login.harness_starts();
+        *held_login = Some(login);
+    }
+    drop(held_login);
     let home = home.display().to_string();
     environment.insert("HOME".to_owned(), home.clone());
     if cfg!(windows) {
@@ -404,8 +415,8 @@ pub(super) fn tend(state: &DaemonState) {
     let Some(vault) = desk.vault() else {
         return;
     };
-    let mut homes = lock(&desk.homes);
-    homes.retain(|home, _| home.exists());
+    lock(&desk.homes).retain(|home, _| home.exists());
+    let homes = desk.homes_where(|_| true);
     if homes.is_empty() {
         return;
     }
@@ -418,22 +429,27 @@ pub(super) fn tend(state: &DaemonState) {
     };
     let now = state.clock.now() as f64;
     let retry = state.station.limits().accounts.login_read_retry.0;
-    let mut failed = lock(&desk.failed);
-    for (home, login) in homes.iter_mut() {
+    for (home, entry) in homes {
+        let mut entry = lock(&entry);
+        // Its Mission's end may have removed it since the list was taken.
+        let Some(login) = entry.as_mut().filter(|_| home.exists()) else {
+            continue;
+        };
         let held = revisions.get(&sealed_name(&login.account)).copied();
         match login.sync_read(vault, held, now, desk.reader(), retry) {
             Ok(synced) => {
-                failed.remove(home);
+                lock(&desk.failed).remove(&home);
                 report_sync(state, login, &synced);
             }
             Err(error) => {
                 let text = error.to_string();
-                if failed.get(home) != Some(&text) {
+                let mut failed = lock(&desk.failed);
+                if failed.get(&home) != Some(&text) {
                     tracing::info!(
                         "account {}'s login was not kept current: {text}",
                         login.account
                     );
-                    failed.insert(home.clone(), text);
+                    failed.insert(home, text);
                 }
             }
         }
@@ -480,13 +496,13 @@ impl LoginDesk {
     /// The account whose renewed copy, in a home under `dir`, waits on an account read that could
     /// not be answered, and since when (Unix seconds).
     pub(super) fn waiting_copy(&self, dir: &Path) -> Option<(String, f64)> {
-        lock(&self.homes).values().find_map(|login| {
-            let since = login.deferred_since()?;
-            login
-                .home
-                .starts_with(dir)
-                .then(|| (login.account.to_string(), since))
-        })
+        self.homes_where(|home| home.starts_with(dir))
+            .into_iter()
+            .find_map(|(_, entry)| {
+                let entry = lock(&entry);
+                let login = entry.as_ref()?;
+                Some((login.account.to_string(), login.deferred_since()?))
+            })
     }
 }
 
@@ -596,15 +612,20 @@ pub(super) fn end_renewals(state: &DaemonState) {
 /// A line for a Run that failed while the login it started with was renewed from under it: a
 /// harness may hold its token in memory and be refused, and a resume takes the current login.
 pub(super) fn stale_note(state: &DaemonState, mission_id: &str) -> Option<String> {
-    let homes = lock(&state.station.credentials.accounts.logins.homes);
     let wanted = super::accounts::path_component(mission_id);
-    let login = homes.values().find(|login| {
-        login
-            .home
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|name| name.to_string_lossy() == wanted)
-    })?;
+    let homes = state
+        .station
+        .credentials
+        .accounts
+        .logins
+        .homes_where(|home| {
+            home.parent()
+                .and_then(Path::file_name)
+                .is_some_and(|name| name.to_string_lossy() == wanted)
+        });
+    let login = homes
+        .into_iter()
+        .find_map(|(_, entry)| lock(&entry).clone())?;
     let account = &login.account;
     let started = login.started;
     (login.revision > started).then(|| {

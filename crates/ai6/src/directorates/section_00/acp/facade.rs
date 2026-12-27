@@ -442,6 +442,38 @@ fn send_or_start(
 /// How often a held start looks at the harness and at the gate.
 const HOLD_POLL: Duration = Duration::from_millis(50);
 
+/// How long the pump's read of the harness waits.
+const PUMP_POLL: Duration = Duration::from_millis(100);
+
+/// Paces a loop over [`AgentSession::next_event`] against a session that answers "nothing"
+/// without waiting, which would otherwise hold a core.
+#[derive(Default)]
+pub(crate) struct Pace {
+    /// Reads in a row that came back empty well before their wait.
+    early: u32,
+}
+
+impl Pace {
+    /// Early empty answers that cost nothing: a session that drops events of its own answers so a
+    /// few times in a row.
+    const FREE: u32 = 16;
+
+    /// Takes the outcome of a read that began at `begun` and was given `wait`, and sleeps before
+    /// the next one when the session keeps answering nothing at once: longer each time, up to
+    /// what was left of the wait.
+    pub(crate) fn after(&mut self, begun: Instant, wait: Duration, found: bool) {
+        let left = wait.saturating_sub(begun.elapsed());
+        if found || left < wait / 2 {
+            self.early = 0;
+            return;
+        }
+        self.early = self.early.saturating_add(1);
+        if let Some(step) = self.early.checked_sub(Self::FREE + 1) {
+            std::thread::sleep(Duration::from_millis(1 << step.min(20)).min(left));
+        }
+    }
+}
+
 /// Under a gate, waits until the harness's tools are taken over, answering the events that arrive meanwhile
 /// (to be told after the start). Ends `run` and fails when the harness calls a tool first, when it fails, or
 /// when the wait ends; no message has reached it.
@@ -453,6 +485,7 @@ fn hold(inner: &Inner, run: &Arc<Object<dyn AgentSession>>) -> Result<Vec<AgentE
         .wait()
         .and_then(|wait| Instant::now().checked_add(wait));
     let mut backlog = Vec::new();
+    let mut pace = Pace::default();
     let refused = |why: String| {
         tracing::info!("{why}");
         let _ = run.interrupt();
@@ -467,7 +500,10 @@ fn hold(inner: &Inner, run: &Arc<Object<dyn AgentSession>>) -> Result<Vec<AgentE
                     .to_owned(),
             ));
         }
-        match run.next_event(HOLD_POLL.as_millis() as i64) {
+        let begun = Instant::now();
+        let polled = run.next_event(HOLD_POLL.as_millis() as i64);
+        let found = matches!(polled, Ok(Some(_)));
+        match polled {
             Ok(Some(event)) if !event.tools.is_empty() || event.kind == "tool" => {
                 return Err(refused(format!(
                     "the harness called {} before the take-over of its tools was in force; the \
@@ -488,6 +524,7 @@ fn hold(inner: &Inner, run: &Arc<Object<dyn AgentSession>>) -> Result<Vec<AgentE
             Ok(None) => {}
             Err(error) => return Err(refused(error.to_string())),
         }
+        pace.after(begun, HOLD_POLL, found);
     }
     Ok(backlog)
 }
@@ -619,11 +656,14 @@ fn attach(
         .name("ai6-acp-pump".to_owned())
         .spawn(move || {
             let mut backlog = backlog.into_iter();
+            let mut pace = Pace::default();
             while !operation.stop.load(Ordering::SeqCst) {
+                let begun = Instant::now();
                 let polled = match backlog.next() {
                     Some(event) => Ok(Some(event)),
-                    None => run.next_event(100),
+                    None => run.next_event(PUMP_POLL.as_millis() as i64),
                 };
+                let found = matches!(polled, Ok(Some(_)));
                 // After the read: a harness's first event may be what reports its Run, and
                 // nothing else may follow it for a whole model turn.
                 let provider = run.session_id().ok().flatten();
@@ -647,6 +687,7 @@ fn attach(
                         break;
                     }
                 }
+                pace.after(begun, PUMP_POLL, found);
             }
             if let Ok(mut operations) = inner.operations.lock() {
                 operations.remove(&operation.id);
