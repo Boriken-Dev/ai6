@@ -98,6 +98,30 @@ those handlers marks. An Operation under another takes its
 safe house settings, so a write of it that takes an inherited credential to a `workspace.source`, safe house or setting
 of its own is refused too: type the credential in its own `workspace.settings`.
 
+### Naming a stored secret
+
+A record that names a stored secret has its value sent somewhere: to an account's address, to a Run, to a secret
+provider. So writing the name needs `config.manage` on `config:secret`, besides the right to the record it is written in.
+That holds for every form (`{ secret = "<name>" }`, `{ provider = "...", key = "..." }`, a `secrets` list, an account's
+`secret`, and an account that names none and so reads the secret of its own name), every family, and every way in: the
+Roster page, `ai6ctl` (`apply`, `edit`, `set`, `restore`), Moneypenny's proposals and the sign-in policy.
+
+- A name that stood at the same place of the stored record needs nothing more, so a person who may edit a pool but not
+  the secrets still changes its title, a priority or a duration.
+- Beside a name that stays, a change of where the value goes needs the right too: the account's provider, kind, address
+  or any other setting but a number or a duration, the pool's `handler`, a route's handler or `env`, a loadout's `env`,
+  `mcp`, `overlays`, `sandbox` and `operation`, an overlay's `source`. An Agent that `extends` another is judged with
+  what it takes from it.
+- Without the right the answer is `403`, starts with the place, and names the secret and the right. It is the same
+  whether or not there is such a secret, and is audited (`roster.refused`). Taking a name away needs no right.
+- Outer Office offers the names of the stored secrets only to a person who may write them there.
+
+A credential the gateway moved out of an account pool ([Account pools](agents.md#account-pools)) belongs to the pool,
+account and setting it came from, and a Station gives it to nothing else on the name alone. When a person with the right
+names it somewhere else, the gateway adds that place to `named_by` in the secret's record, and the Station gives it there
+too. A record that already named one elsewhere gets no value until a person with the right saves that record once; until
+then its Runs say that the secret was moved out of an account pool.
+
 ## Several sign-in providers
 
 The `unex` record's `authenticators` is an ordered list; each entry is a provider and its

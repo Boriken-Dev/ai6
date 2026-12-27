@@ -13,15 +13,18 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::directorates::m::compartments::FieldPrincipal;
+use crate::directorates::m::config::ConfigRecord;
 use crate::directorates::m::mission::Mission;
 use crate::directorates::m::roster::Agent;
 use crate::directorates::medical::exposure::{ExposureGate, Restriction};
 use crate::directorates::q::outbound::{self, SecretSet};
+use crate::directorates::q::overlays::OverlayRecord;
 use crate::directorates::q::sealing::{ReadGuard, Scope};
 use crate::directorates::q::secret_kind::{REGISTRY_PROVIDER, SecretFields, SecretKeeper};
+use crate::directorates::q::secret_use::SecretUser;
 use crate::directorates::q::{
-    CREDENTIAL_VARIABLES, Loadout, LoadoutCatalog, SecretBroker, SecretDefinition, SecretLease,
-    SecretLeaseRequest,
+    CREDENTIAL_VARIABLES, Loadout, LoadoutCatalog, SecretBroker, SecretDefinition, SecretError,
+    SecretLease, SecretLeaseRequest,
 };
 use crate::directorates::registry::approvals::{Approval, ApprovalStatus};
 use crate::directorates::registry::backend::RegistryBackend;
@@ -372,7 +375,10 @@ impl Finder {
                         .map_err(|_| {
                             format!("its setting `{name}` is a credential: a secret reference")
                         })?;
-                let read = self.read(&reference, within)?;
+                // The instance whose settings these are is the last one entered.
+                let instance = within.last().cloned().unwrap_or_default();
+                let user = SecretUser::Record(ConfigRecord::SecretProvider, &instance);
+                let read = self.read(&reference, user, within)?;
                 let alloc = guatiao::Alloc::wiping();
                 *value = guatiao::Value::from(
                     guatiao::Text::new_in(alloc, read.as_str())
@@ -385,12 +391,22 @@ impl Finder {
         Ok(())
     }
 
-    /// What `reference` reads, for an instance's own credential.
+    /// What `reference` reads for `user`, the record that names it.
     fn read(
         &self,
         reference: &crate::bootstrap::SecretRef,
+        user: SecretUser<'_>,
         within: &mut Vec<String>,
     ) -> Result<zeroize::Zeroizing<String>, String> {
+        let named = match reference {
+            crate::bootstrap::SecretRef::Named(name) => Some(name),
+            crate::bootstrap::SecretRef::Provider(source) => {
+                (source.provider == REGISTRY_PROVIDER).then_some(&source.key)
+            }
+        };
+        if named.is_some_and(|name| !self.catalog.secret(name).given_to(user)) {
+            return Err(SecretError::NotNamedHere.to_string());
+        }
         let source = match reference {
             crate::bootstrap::SecretRef::Provider(source) => source.clone(),
             crate::bootstrap::SecretRef::Named(name) => self.catalog.secret(name).source().clone(),
@@ -425,10 +441,11 @@ fn built_error(provider: &str, error: &PluginBuildError) -> String {
     }
 }
 
-/// The value of the `[secret.<name>]` a private overlay source is fetched with, read for this
+/// The value of the `[secret.<name>]` the private source of `overlay` is fetched with, read for this
 /// fetch alone: no Run sees it.
 pub(super) fn read_for_overlay(
     state: &DaemonState,
+    overlay: &OverlayRecord,
     name: &str,
 ) -> Result<zeroize::Zeroizing<String>, String> {
     let desk = &state.station.credentials;
@@ -439,6 +456,7 @@ pub(super) fn read_for_overlay(
     desk.finder(state.plugins.clone(), catalog.clone())
         .read(
             &crate::bootstrap::SecretRef::Named(name.to_owned()),
+            SecretUser::Record(ConfigRecord::Overlay, overlay.name()),
             &mut Vec::new(),
         )
         .map_err(|why| format!("secret {name:?}: {why}"))

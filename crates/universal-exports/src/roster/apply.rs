@@ -260,6 +260,23 @@ pub(crate) async fn apply(
             }
         }
     }
+    let naming = crate::naming::check(
+        &gateway,
+        &person,
+        |record| {
+            records
+                .iter()
+                .find(|(family, _, _)| family.record == record)
+                .map(|(family, _, _)| family.resource.clone())
+                .unwrap_or_default()
+        },
+        (&source, &scope),
+        records
+            .iter()
+            .map(|(family, key, definition)| (family.record, key.clone(), definition.clone()))
+            .collect(),
+    )
+    .await?;
     for (family, key, definition) in &records {
         if let Some(refused) = placeholder_refusal(definition) {
             let target = format!("{} {key}", family.record.name());
@@ -441,7 +458,8 @@ pub(crate) async fn apply(
     let mut sealed: Vec<crate::SealedCredential> = Vec::new();
     let mut moved_secrets: Vec<(Family, String, StoredRecord)> = Vec::new();
     // What the stored records must still be for the move to hold: each moved pool as it was read, each secret new.
-    let mut expected: Vec<(ConfigRecord, String, Option<StoredRecord>)> = Vec::new();
+    // Each record that keeps a secret's name without the right to it, as it was read, too.
+    let mut expected: Vec<(ConfigRecord, String, Option<StoredRecord>)> = naming.kept.clone();
     let mut notes: Vec<String> = Vec::new();
     for (family, key, definition) in &mut records {
         if family.record != ConfigRecord::Pool || !crate::inline_seal::allows(definition) {
@@ -973,6 +991,7 @@ pub(crate) async fn apply(
             }
             let mut said = said;
             said.extend(notes);
+            said.extend(crate::naming::mark(&gateway, &person, &stored_source, naming).await);
             Ok(Json(Applied {
                 applied: true,
                 revision: revision.map(|revision| revision.get().to_string()),

@@ -14,7 +14,7 @@ const PLANTED: &str = "sk-planted-destination-0451";
 const SEALED: &str = "pool.gw.a.api_key.0badc0de";
 const OLD: &str = "https://old.example";
 const NEW: &str = "https://new.example";
-const ROLES: &str = r#"
+pub(crate) const ROLES: &str = r#"
     [role.managers]
     actions = ["config.read", "config.manage", "roster.read", "roster.manage"]
 
@@ -49,19 +49,24 @@ const ROLES: &str = r#"
     role = "managers"
 "#;
 
-struct Rig {
-    served: Served,
-    source: Arc<SqlProvider>,
+pub(crate) struct Rig {
+    pub(crate) served: Served,
+    pub(crate) source: Arc<SqlProvider>,
     _directory: CaseDir,
 }
 
 /// A gateway over a roster in SQLite whose one host reports the account kind `test-gateway` and the secret
 /// providers `vault` and `other`.
 async fn rig() -> Rig {
+    rig_as(ROLES).await
+}
+
+/// [`rig`] with `roles` for its people.
+pub(crate) async fn rig_as(roles: &str) -> Rig {
     let directory = CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
-    let served = served_configured(ROLES, Some(source.clone()), None, |gateway| gateway).await;
+    let served = served_configured(roles, Some(source.clone()), None, |gateway| gateway).await;
     let account = json!({"id": "gateway_accounts", "name": "g", "version": "0", "digest": "",
     "kinds": ["account_provider"],
     "account_kinds": [{"id": "test-gateway", "title": "t", "provides": ["anthropic-api"],
@@ -115,7 +120,7 @@ async fn rig() -> Rig {
 }
 
 impl Rig {
-    fn seed(&self, record: ConfigRecord, key: &str, definition: &Value) {
+    pub(crate) fn seed(&self, record: ConfigRecord, key: &str, definition: &Value) {
         self.source
             .put(
                 record,
@@ -138,13 +143,22 @@ impl Rig {
         serde_json::to_value(&found.1).unwrap()
     }
 
-    async fn put(&self, path: &str, definition: &Value) -> (StatusCode, String) {
+    pub(crate) async fn put(&self, path: &str, definition: &Value) -> (StatusCode, String) {
+        self.put_as(&self.served.operator, path, definition).await
+    }
+
+    pub(crate) async fn put_as(
+        &self,
+        token: &str,
+        path: &str,
+        definition: &Value,
+    ) -> (StatusCode, String) {
         let answer = reqwest::Client::new()
             .put(format!(
                 "{}/v1/user/roster/{path}?confirm=true",
                 self.served.base
             ))
-            .bearer_auth(&self.served.operator)
+            .bearer_auth(token)
             .json(definition)
             .send()
             .await
@@ -176,7 +190,7 @@ impl Rig {
         assert_eq!(self.refusals(), audited + 1);
     }
 
-    fn refusals(&self) -> usize {
+    pub(crate) fn refusals(&self) -> usize {
         self.served
             .registry
             .list_audit(200)
@@ -325,13 +339,13 @@ async fn a_moved_credential_named_by_its_reference_does_not_follow_a_changed_add
     sent["account"]["a"]["priority"] = json!(4);
     let (status, answer) = rig.put("pool/gw", &sent).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    // A secret a person named is written as before.
+    // A secret a person named goes elsewhere only with the right to it.
     let named = pool(json!({"secret": "team"}));
     rig.seed(AT_POOL.0, AT_POOL.1, &named);
     let mut sent = named.clone();
     sent["account"]["a"]["settings"]["base_url"] = json!(NEW);
     let (status, answer) = rig.put("pool/gw", &sent).await;
-    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
 }
 
 #[tokio::test]

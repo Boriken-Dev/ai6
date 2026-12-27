@@ -491,8 +491,9 @@ fn is_retired(record: &StoredRecord) -> bool {
 }
 
 /// The fields of a `[secret]` record that are the gateway's.
-const MARKS: [&str; 6] = [
+const MARKS: [&str; 7] = [
     "moved_from",
+    "named_by",
     "put_request",
     "retired",
     "remove_request",
@@ -521,14 +522,14 @@ pub(crate) fn mark_change(
         .find(|field| value(Some(definition), field) != value(stored, field))
         .map(|field| {
             format!(
-                "`{field}` is set by the gateway when it moves a credential out of a pool, and is not changed by a write: leave it as it is{}",
+                "`{field}` is set by the gateway for a credential it moved out of a pool, and is not changed by a write: leave it as it is{}",
                 if stored.is_some() { "" } else { " (or leave it out of a new record)" }
             )
         })
 }
 
-/// Every name a record of any scope may use for a secret or a Registry value, read once: the text of every pool, loadout and
-/// overlay, and the `key` of every `[secret]` record that reads a Registry value under another name (an alias). A pass
+/// Every name a record of any scope may use for a secret or a Registry value, read once: the text of every pool, loadout,
+/// overlay, Agent and secret provider, and the `key` of every `[secret]` record that reads a Registry value under another name (an alias). A pass
 /// over many secrets asks this set, not the source, for each.
 struct Named(BTreeSet<String>);
 
@@ -550,6 +551,8 @@ impl Named {
                 ConfigRecord::Pool,
                 ConfigRecord::Loadout,
                 ConfigRecord::Overlay,
+                ConfigRecord::Agent,
+                ConfigRecord::SecretProvider,
             ] {
                 match source.definitions(family, &scope) {
                     Ok(held) => held

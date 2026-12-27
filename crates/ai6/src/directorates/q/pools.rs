@@ -77,6 +77,11 @@ pub(crate) const LEGACY_AUTH_TOKEN: &str = "anthropic-auth-token";
 /// The credential key the old kind held its token under.
 const LEGACY_TOKEN_KEY: &str = "auth_token";
 
+/// The name the setting `written` of an old record has now, for one that was renamed.
+pub(super) fn renamed_setting(written: &str) -> Option<&'static str> {
+    (written == LEGACY_TOKEN_KEY).then_some(GATEWAY_KEY)
+}
+
 /// The credential key `api-gateway` holds its key under.
 const GATEWAY_KEY: &str = "api_key";
 

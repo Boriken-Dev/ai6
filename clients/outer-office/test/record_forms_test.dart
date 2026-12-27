@@ -2198,6 +2198,42 @@ void main() {
       expect(shown(), contains('description: x'));
     });
 
+    for (final (label, actions, offered) in [
+      (
+        'who may name a stored secret is offered them',
+        ['config.read', 'config.manage'],
+        findsOneWidget,
+      ),
+      (
+        'who may only list the secrets is offered none',
+        ['config.read'],
+        findsNothing,
+      ),
+    ]) {
+      testWidgets(label, (tester) async {
+        final board = _signedIn(
+          FakeRoster(
+            records: {
+              'secrets/team-key': {'provider': 'file', 'key': 'team'},
+            },
+          ),
+          config: {..._allFamilies, 'secrets': actions},
+        );
+        await _open(tester, board, OoRecordHome.loadout);
+        await tester.tap(find.text('Add'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(_field('secrets'));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: _field('secrets'),
+            matching: find.text('team-key'),
+          ),
+          offered,
+        );
+      });
+    }
+
     testWidgets('a reference field is searched by what is typed', (
       tester,
     ) async {

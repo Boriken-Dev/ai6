@@ -887,7 +887,7 @@ pub(crate) fn family_schema(record: ai6::ConfigRecord) -> std::sync::Arc<Option<
 /// Whether a setting called `name` says it holds a credential: its last word does (`bind_password`,
 /// `GITHUB_TOKEN`, `apiKey`), so what only speaks of one (`context_tokens`, `token_budget`,
 /// `password_file`) does not.
-fn credential_name(name: &str) -> bool {
+pub(crate) fn credential_name(name: &str) -> bool {
     let mut words = vec![String::new()];
     let mut lower = false;
     for letter in name.chars() {

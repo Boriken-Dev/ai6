@@ -26,6 +26,7 @@ pub mod safehouse;
 #[cfg(feature = "daemon")]
 pub mod sealing;
 pub mod secret_kind;
+pub mod secret_use;
 #[cfg(feature = "daemon")]
 pub mod sign_in;
 pub mod terminal;
@@ -258,6 +259,8 @@ pub struct Loadout {
     id: String,
     /// The catalog entries it is made of, in the order combined: itself alone for an entry.
     parts: Vec<String>,
+    /// What names its secrets when it is no catalog entry.
+    names: Named,
     sandbox: Option<String>,
     mcp: Vec<String>,
     overlays: Vec<String>,
@@ -265,6 +268,22 @@ pub struct Loadout {
     accept: Vec<String>,
     env: RunEnv,
     operation_env: BTreeMap<String, RunEnv>,
+}
+
+/// The record that names the secrets of a [`Loadout`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+enum Named {
+    /// The catalog entries the loadout is made of.
+    #[default]
+    Entries,
+    /// An account of a pool, with each secret its settings name by the setting.
+    Account {
+        pool: String,
+        account: String,
+        settings: BTreeMap<String, String>,
+    },
+    /// A route of an Agent.
+    Route(String),
 }
 
 impl Loadout {
@@ -349,6 +368,14 @@ impl Loadout {
         Self {
             id: format!("pool:{}/{}", pool.id(), account.name()),
             parts: vec![format!("pool:{}/{}", pool.id(), account.name())],
+            names: Named::Account {
+                pool: pool.id().to_owned(),
+                account: account.name().to_owned(),
+                settings: account
+                    .provided()
+                    .map(|provided| provided.credential_secrets().clone())
+                    .unwrap_or_default(),
+            },
             sandbox: None,
             mcp: Vec::new(),
             overlays: Vec::new(),
@@ -365,6 +392,7 @@ impl Loadout {
         Self {
             id: format!("route:{agent}"),
             parts: vec![format!("route:{agent}")],
+            names: Named::Route(agent.to_owned()),
             sandbox: None,
             mcp: Vec::new(),
             overlays: Vec::new(),
@@ -456,6 +484,8 @@ pub struct SecretDefinition {
     targets: Vec<String>,
     operations: Vec<String>,
     source: SecretSource,
+    /// Who may be given it, when it was moved out of an account pool.
+    moved: Option<secret_use::MovedValue>,
 }
 
 impl SecretDefinition {
@@ -479,6 +509,7 @@ impl SecretDefinition {
             kinds: Vec::new(),
             targets: Vec::new(),
             operations: Vec::new(),
+            moved: None,
         }
     }
 
@@ -496,6 +527,12 @@ impl SecretDefinition {
                     .iter()
                     .any(|listed| listed == operation || lineage.contains(listed))
             })
+    }
+
+    /// Whether `user` may be given it: anybody whose record names it, but a credential moved out of an account
+    /// pool, which serves the setting it came from and the places a person with the right to it named it at.
+    pub fn given_to(&self, user: secret_use::SecretUser<'_>) -> bool {
+        self.moved.as_ref().is_none_or(|moved| moved.serves(user))
     }
 
     /// The secret's name in loadouts.
@@ -818,6 +855,41 @@ impl LoadoutCatalog {
         }
         combined.id = combined.parts.join("+");
         Ok(Some(combined))
+    }
+
+    /// Whether a lease for `loadout` may hold the secret `name` it declares ([`SecretDefinition::given_to`]).
+    pub(crate) fn may_give(&self, loadout: &Loadout, name: &str) -> bool {
+        use crate::directorates::m::config::ConfigRecord;
+        use secret_use::SecretUser;
+        let definition = self.secret(name);
+        match &loadout.names {
+            Named::Entries => loadout.parts.iter().any(|part| {
+                self.loadouts
+                    .get(part)
+                    .is_some_and(|entry| entry.secrets.iter().any(|held| held == name))
+                    && definition.given_to(SecretUser::Record(ConfigRecord::Loadout, part))
+            }),
+            Named::Account {
+                pool,
+                account,
+                settings,
+            } => {
+                let user = |key| SecretUser::Account { pool, account, key };
+                let mut keys = settings
+                    .iter()
+                    .filter(|(_, secret)| *secret == name)
+                    .map(|(key, _)| Some(key.as_str()))
+                    .peekable();
+                if keys.peek().is_none() {
+                    definition.given_to(user(None))
+                } else {
+                    keys.any(|key| definition.given_to(user(key)))
+                }
+            }
+            Named::Route(agent) => {
+                definition.given_to(SecretUser::Record(ConfigRecord::Agent, agent))
+            }
+        }
     }
 
     /// Returns the named sandbox profile, or `None` when the loadout has none.
@@ -1387,6 +1459,10 @@ struct RawSecret {
     key: Option<String>,
     /// `pool:<pool>/<account>/<setting>` for a secret the gateway made from a credential written in a pool.
     moved_from: Option<String>,
+    /// The other places a person with the right to a moved credential named it ([`secret_use::SecretPlace`]).
+    #[serde(default)]
+    #[map(default)]
+    named_by: Vec<String>,
     /// The request that put the value, which the sweep reads the answer of.
     put_request: Option<String>,
     /// Replaced or orphaned: kept until its value is removed.
@@ -1796,6 +1872,7 @@ fn build_catalog_parts(
             name.clone(),
             Loadout {
                 parts: vec![name.clone()],
+                names: Named::Entries,
                 id: name,
                 sandbox: raw.sandbox,
                 mcp: raw.mcp,
@@ -2012,6 +2089,14 @@ fn build_catalog_parts(
             chars,
         )?;
         definition.operations = raw.operations;
+        definition.moved = raw.moved_from.map(|mark| secret_use::MovedValue {
+            from: inline_seal::parse_mark(&mark),
+            named_by: raw
+                .named_by
+                .iter()
+                .filter_map(|place| secret_use::SecretPlace::parse(place))
+                .collect(),
+        });
         secrets.insert(name, definition);
     }
 

@@ -383,7 +383,7 @@ pub(super) async fn require(
 }
 
 /// The audit target of a record: `charge operation:G`, or with a Station's own `loadout 007 (station:x)`.
-pub(super) fn target_of(record: ConfigRecord, scope: &ai6::ConfigScope, key: &str) -> String {
+pub(crate) fn target_of(record: ConfigRecord, scope: &ai6::ConfigScope, key: &str) -> String {
     match scope {
         ai6::ConfigScope::Global => format!("{} {key}", record.name()),
         scope => format!("{} {key} ({scope})", record.name()),
@@ -1471,7 +1471,11 @@ mod tests {
     async fn naming_a_secret_field_hides_it_in_the_versions_kept_before() {
         use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 
-        let roles = CONFIG_ROLES.replace("config:charge", "config:unex");
+        // The record names a stored secret, which takes the right to it.
+        let roles = format!(
+            "{}\n[[rule]]\nsubject = \"person:operator-007\"\nscope = \"config:secret\"\nrole = \"config-managers\"\n",
+            CONFIG_ROLES.replace("config:charge", "config:unex")
+        );
         let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());

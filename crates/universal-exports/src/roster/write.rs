@@ -342,6 +342,14 @@ pub(crate) async fn put_record(
                 );
             }
         };
+    let named = crate::naming::check(
+        &gateway,
+        &person,
+        |_| family.resource.clone(),
+        (&source, &scope),
+        vec![(record, key.clone(), definition.clone())],
+    )
+    .await?;
     // A new Operation that names no charge is given one, kept by an Agent that holds 00 on it; that
     // needs the Operation's clearance ceiling to allow 00, which a root Operation that says nothing
     // of it is given. A child that says nothing takes its parent's ceiling, which may be locked, so
@@ -550,7 +558,13 @@ pub(crate) async fn put_record(
         .map(|found| found.notes.clone())
         .unwrap_or_default();
     let (reverting, reverting_scope) = (source.clone(), scope.clone());
-    let expected = expected_revision(&headers);
+    // A name kept without the right to it is one the stored record has: only while that is what is stored.
+    let expected = expected_revision(&headers).or_else(|| {
+        named
+            .kept
+            .first()
+            .map(|(_, _, stored)| token(stored.as_ref()))
+    });
     let pool_key = key.clone();
     let theater_key = key.clone();
     let actor = crate::actor_of(&person);
@@ -678,6 +692,7 @@ pub(crate) async fn put_record(
         let mut changes = changes;
         changes.extend(notes);
         changes.extend(seeding_notes);
+        changes.extend(crate::naming::mark(&gateway, &person, &reverting, named).await);
         if record == ConfigRecord::Theater {
             changes.extend(
                 crate::node_grants::reconcile_theater(
@@ -1137,7 +1152,11 @@ mod tests {
     async fn a_unex_record_is_shown_without_its_credentials_and_written_back_keeps_them() {
         use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 
-        let roles = CONFIG_ROLES.replace("config:charge", "config:unex");
+        // The record names a stored secret, which takes the right to it.
+        let roles = format!(
+            "{}\n[[rule]]\nsubject = \"person:operator-007\"\nscope = \"config:secret\"\nrole = \"config-managers\"\n",
+            CONFIG_ROLES.replace("config:charge", "config:unex")
+        );
         let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());

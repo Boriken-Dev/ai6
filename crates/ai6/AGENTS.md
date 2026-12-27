@@ -5798,6 +5798,12 @@ pub fn sealed_name(pool: &str, account: &str, key: &str) -> String;   // the ste
 pub fn moved_from(scope: &str, pool: &str, account: &str, key: &str) -> String;   // the mark `pool:<scope>/<pool>/<account>/<key>` (scope `global` or `station:<id>`), each part with `%` and `/` written `%25` and `%2F`, never cut
 pub struct Mark { pub scope: String, pub pool: String, pub account: String, pub key: String }
 pub fn parse_mark(mark: &str) -> Option<Mark>;   // what moved_from wrote, and nothing else
+// directorates::q::secret_use: where a record names a secret, and who may be given one moved out of a pool. Such a secret's record
+// has `moved_from` and lists in `named_by` the other places a person with config.manage on config:secret named it at.
+pub struct SecretPlace { pub record: ConfigRecord, pub scope: String, pub key: String, pub steps: Vec<String> }
+    // Display and parse: `<family>:<scope>/<key>/<step>/...`, a part's `%` and `/` as `%25` and `%2F`; of a pool the steps are the account and the setting
+impl SecretPlace { pub fn parse(text: &str) -> Option<Self>; pub fn same_record(&self, other: &Self) -> bool; }
+pub enum SecretUser<'a> { Account { pool: &'a str, account: &'a str, key: Option<&'a str> /* None: the account's `secret` */ }, Record(ConfigRecord, &'a str) }
 pub fn is_sealed_name(name: &str, pool: &str, account: &str, key: &str) -> bool;   // exactly the stem, `.` and 8 lowercase hex
 pub fn rewrite(definition: &mut StoredRecord, account: &str, path: &[String], secret: &str);   // the setting at `path` becomes `{ secret = secret }`
 pub fn secret_record(name: &str, scope: &str, operations: &[String], moved_from: &str, put_request: &str) -> StoredRecord;   // `[secret.<name>]`: provider `registry`, key, `scope`, `moved_from`, `put_request`
@@ -5990,6 +5996,7 @@ impl SecretDefinition {
     pub fn targets(&self) -> &[String];                   // globs on the approval's target; empty: any
     pub fn unlocked_by(&self, kind: &str, target: &str) -> bool;
     pub fn source(&self) -> &SecretSource;
+    pub fn given_to(&self, user: secret_use::SecretUser<'_>) -> bool;   // false only for one moved out of a pool: its origin and its `named_by` alone
 }
 pub struct SecretInstance;   // name(), provider() (a loaded provider, never another instance), settings() -> &SecretFields
 pub struct SecretSource { pub provider: String, pub key: String, pub fields: SecretFields }  // Debug: names only
@@ -6187,7 +6194,8 @@ impl SecretLease {
     pub fn revoke(&self) -> Result<(), SecretError>;   // each provider lease; a failed one is retried next call
 }
 #[non_exhaustive]
-pub enum SecretError { InvalidIdentity, InvalidTtl, Backend, InvalidResponse, AccessDenied, OutsideOperation, Expired }
+pub enum SecretError { InvalidIdentity, InvalidTtl, Backend, InvalidResponse, AccessDenied, OutsideOperation, Expired,
+    NotNamedHere /* moved out of a pool, and this loadout is neither its origin nor in its `named_by` */ }
 ```
 
 Backends receive only the configured loadout's secret names, Station, Mission ID, an

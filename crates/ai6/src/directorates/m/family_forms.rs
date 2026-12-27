@@ -370,6 +370,11 @@ pub(crate) struct SecretForm {
     /// The pool setting a credential was moved from, as `pool:<pool>/<account>/<setting>`: the gateway sets it.
     #[schema(title = "Moved from", advanced)]
     moved_from: Option<String>,
+    /// The other places a person with the right to a moved credential named it, each as
+    /// `<family>:<scope>/<key>/<place>`: the gateway sets it.
+    #[schema(title = "Named by", advanced)]
+    #[map(default)]
+    named_by: Vec<String>,
     /// The request that put the value: the gateway sets it.
     #[schema(title = "Put request", advanced)]
     put_request: Option<String>,

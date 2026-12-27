@@ -111,6 +111,8 @@ pub enum SecretError {
     Expired,
     /// The secret is not leased to the Operation the request is for.
     OutsideOperation,
+    /// The secret was moved out of an account pool, and nobody with the right to it named it here.
+    NotNamedHere,
 }
 
 impl fmt::Display for SecretError {
@@ -123,6 +125,10 @@ impl fmt::Display for SecretError {
             Self::AccessDenied => "secret is not declared by this Agent loadout",
             Self::Expired => "secret lease is revoked or expired",
             Self::OutsideOperation => "secret is not leased to this Operation",
+            Self::NotNamedHere => {
+                "secret was moved out of an account pool and is given only to the account it came from and to \
+                 the records a person with config.manage on config:secret names it in: one of them saves this record"
+            }
         })
     }
 }
@@ -208,7 +214,8 @@ impl SecretBroker {
     }
 
     /// Acquires some of the loadout's named values; a name the loadout does not declare is
-    /// [`SecretError::AccessDenied`] and nothing is acquired. A provider that leases is asked
+    /// [`SecretError::AccessDenied`], one moved out of a pool that is not this loadout's
+    /// [`SecretError::NotNamedHere`], and nothing is acquired. A provider that leases is asked
     /// for a lease of the request's time, and any other is read; whatever was leased is revoked
     /// when one fails.
     pub fn lease_names(
@@ -230,6 +237,12 @@ impl SecretBroker {
     ) -> Result<SecretLease, NamedSecretError> {
         if let Some(name) = names.iter().find(|name| !loadout.secrets.contains(name)) {
             return Err(NamedSecretError::of(name, SecretError::AccessDenied));
+        }
+        if let Some(name) = names
+            .iter()
+            .find(|name| !self.catalog.may_give(loadout, name))
+        {
+            return Err(NamedSecretError::of(name, SecretError::NotNamedHere));
         }
         validate_ttl(request.ttl, self.max_ttl).map_err(NamedSecretError::none)?;
         if let Some((operation, lineage)) = &request.scope {

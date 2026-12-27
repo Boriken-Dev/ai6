@@ -191,8 +191,9 @@ pub(crate) struct Store {
     limits: OverlayLimits,
 }
 
-/// Reads a `[secret.<name>]` for fetching a private source.
-pub(crate) type SecretRead<'a> = &'a dyn Fn(&str) -> Result<zeroize::Zeroizing<String>, String>;
+/// Reads a `[secret.<name>]` for fetching the private source of the overlay it is given.
+pub(crate) type SecretRead<'a> =
+    &'a dyn Fn(&OverlayRecord, &str) -> Result<zeroize::Zeroizing<String>, String>;
 
 fn hex_of(digest: &Digest) -> String {
     digest.to_string()["sha256:".len()..].to_owned()
@@ -662,7 +663,7 @@ impl Git {
                 ));
             }
             use base64::Engine;
-            let token = secret(name)?;
+            let token = secret(record, name)?;
             let basic = base64::engine::general_purpose::STANDARD
                 .encode(format!("x-access-token:{}", token.as_str()));
             // In the environment, so it is on no command line.
