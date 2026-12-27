@@ -3310,9 +3310,11 @@ pub fn ai6::directorates::m::provider_secrets::SecretBearing<'a>::literals(&self
 pub fn ai6::directorates::m::provider_secrets::SecretBearing<'a>::redact(&self, &mut guatiao::value::types::map::Map)
 pub fn ai6::directorates::m::provider_secrets::SecretBearing<'a>::resolve(&self, &mut guatiao::value::types::map::Map, &dyn core::ops::function::Fn(&ai6::bootstrap::SecretRef) -> core::result::Result<zeroize::Zeroizing<alloc::string::String>, alloc::string::String>) -> core::result::Result<(), alloc::string::String>
 pub const ai6::directorates::m::provider_secrets::REDACTED: &str
+pub fn ai6::directorates::m::provider_secrets::changed_beside_credentials(&[ai6::directorates::m::provider_secrets::SecretBearing<'_>], &[alloc::string::String], &guatiao::value::types::map::Map, &guatiao::value::types::map::Map, &[&str]) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::directorates::m::provider_secrets::changed_destinations(&guatiao::value::types::map::Map, &guatiao::value::types::map::Map, &[&str]) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::directorates::m::provider_secrets::held_paths(&guatiao::value::types::map::Map, &[&str]) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::directorates::m::provider_secrets::keep_redacted(&mut guatiao::value::types::map::Map, &guatiao::value::types::map::Map)
+pub fn ai6::directorates::m::provider_secrets::keep_redacted_beside(&[ai6::directorates::m::provider_secrets::SecretBearing<'_>], &mut guatiao::value::types::map::Map, &guatiao::value::types::map::Map)
 pub fn ai6::directorates::m::provider_secrets::set_at(&mut guatiao::value::types::map::Map, &[alloc::string::String], guatiao::value::value::Value) -> bool
 pub mod ai6::directorates::m::records
 pub enum ai6::directorates::m::records::EditorForm

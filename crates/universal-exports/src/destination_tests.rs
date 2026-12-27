@@ -52,6 +52,7 @@ async fn rig() -> Rig {
     "account_kinds": [{"id": "test-gateway", "title": "t", "provides": ["anthropic-api"],
         "settings": {"properties": {
             "api_key": {"type": "string", "x-sensitive": true},
+            "session_token": {"type": "string", "x-sensitive": true},
             "base_url": {"type": "string"},
             "timeout": {"type": "integer"},
             "port": {"type": "integer"},
@@ -61,6 +62,8 @@ async fn rig() -> Rig {
         json!({"id": id, "name": id, "version": "0", "digest": "", "kinds": ["ai6_secret"],
         "schema": {"type": "object", "properties": {
             "unlock": {"type": "string", "x-sensitive": true},
+            "second": {"type": "string", "x-sensitive": true},
+            "tokens": {"type": "array", "items": {"type": "string", "x-sensitive": true}},
             "server": {"type": "string"},
             "port": {"type": "integer"},
             "tries": {"type": "integer"}
@@ -367,4 +370,277 @@ async fn an_apply_that_would_send_a_stored_credential_on_stores_none_of_its_reco
     assert_eq!(rig.stored(AT_VAULT.0, AT_VAULT.1)["server"], OLD);
     assert!(rig.stored(AT_UNEX.0, AT_UNEX.1)["login_tries_per_address"].is_null());
     assert_eq!(rig.refusals(), 2);
+}
+
+const SECOND: &str = "sk-planted-second-0452";
+
+/// What a write was answered with, and the audit rows it left.
+#[derive(Debug, PartialEq)]
+struct Answered {
+    status: StatusCode,
+    body: Value,
+    audited: Vec<(String, String, String)>,
+}
+
+impl Rig {
+    async fn answered(&self, request: reqwest::RequestBuilder) -> Answered {
+        let answer = request
+            .bearer_auth(&self.served.operator)
+            .send()
+            .await
+            .unwrap();
+        let status = answer.status();
+        // An error that is not a refusal answers in plain text.
+        let text = answer.text().await.unwrap();
+        let body = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        let mut audited: Vec<_> = self
+            .served
+            .registry
+            .list_audit(200)
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.action, row.resource.unwrap_or_default(), row.target))
+            .collect();
+        audited.sort();
+        Answered {
+            status,
+            body,
+            audited,
+        }
+    }
+}
+
+/// `definition` written over `stored` at `path`, on a gateway of its own.
+async fn written(
+    at: (ConfigRecord, &str),
+    stored: &Value,
+    path: &str,
+    definition: &Value,
+) -> (Answered, Value) {
+    let rig = rig().await;
+    rig.seed(at.0, at.1, stored);
+    let request = reqwest::Client::new()
+        .put(format!(
+            "{}/v1/user/roster/{path}?confirm=true",
+            rig.served.base
+        ))
+        .json(definition);
+    let answered = rig.answered(request).await;
+    (answered, rig.stored(at.0, at.1))
+}
+
+/// The one record `definition` of `kind` applied over `stored`, on a gateway of its own.
+async fn applied(
+    at: (ConfigRecord, &str),
+    stored: &Value,
+    kind: &str,
+    definition: &Value,
+    dry_run: bool,
+) -> Answered {
+    let rig = rig().await;
+    rig.seed(at.0, at.1, stored);
+    rig.apply(kind, at.1, definition, dry_run).await
+}
+
+impl Rig {
+    async fn apply(&self, kind: &str, key: &str, definition: &Value, dry_run: bool) -> Answered {
+        let request = reqwest::Client::new()
+            .post(format!("{}/v1/user/resources/apply", self.served.base))
+            .json(&json!({"dry_run": dry_run, "confirm": true,
+                "records": [{"kind": kind, "key": key, "definition": definition}]}));
+        self.answered(request).await
+    }
+}
+
+fn vault_of_two() -> Value {
+    json!({"provider": "vault", "unlock": PLANTED, "second": SECOND, "server": OLD,
+        "tokens": ["token-one", SECOND, "token-three"]})
+}
+
+/// `vault_of_two` read and written back with `second` typed.
+fn typing_second(typed: &str) -> Value {
+    let mut sent = vault_of_two();
+    sent["unlock"] = json!("<redacted>");
+    sent["second"] = json!(typed);
+    sent["tokens"] = json!(["<redacted>", typed, "token-new"]);
+    sent
+}
+
+fn unex_of_two() -> Value {
+    json!({"secret_fields": ["bind_password", "client_secret"], "directory": "ldap",
+        "directory_config": {"url": OLD, "bind_password": PLANTED, "client_secret": SECOND}})
+}
+
+fn pool_of_two() -> Value {
+    let mut stored = pool(json!(PLANTED));
+    stored["allow_inline_credentials"] = json!(true);
+    stored["account"]["a"]["settings"]["session_token"] = json!(SECOND);
+    stored
+}
+
+#[tokio::test]
+async fn a_typed_credential_beside_a_kept_one_is_answered_alike_whatever_it_is() {
+    let mut pool_sent = [pool_of_two(), pool_of_two()];
+    let mut unex_sent = [unex_of_two(), unex_of_two()];
+    for (at, typed) in [SECOND, "a-guess"].into_iter().enumerate() {
+        pool_sent[at]["account"]["a"]["settings"]["api_key"] = json!("<redacted>");
+        pool_sent[at]["account"]["a"]["settings"]["session_token"] = json!(typed);
+        unex_sent[at]["directory_config"]["bind_password"] = json!("<redacted>");
+        unex_sent[at]["directory_config"]["client_secret"] = json!(typed);
+    }
+    let cases = [
+        (
+            AT_VAULT,
+            "secret_provider/v",
+            vault_of_two(),
+            [typing_second(SECOND), typing_second("a-guess")],
+            StatusCode::OK,
+        ),
+        // A typed credential of a pool is moved into a secret, which takes a right on secrets: refused either way.
+        (
+            AT_POOL,
+            "pool/gw",
+            pool_of_two(),
+            pool_sent,
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            AT_UNEX,
+            "unex/settings",
+            unex_of_two(),
+            unex_sent,
+            StatusCode::OK,
+        ),
+    ];
+    for (at, path, stored, [right, wrong], status) in cases {
+        let (answered, kept) = written(at, &stored, path, &right).await;
+        assert_eq!(answered.status, status, "{path}: {answered:?}");
+        let after = if status == StatusCode::OK {
+            stored_with_tokens(&stored)
+        } else {
+            stored.clone()
+        };
+        assert_eq!(kept, after, "{path}");
+        let (other, _) = written(at, &stored, path, &wrong).await;
+        assert_eq!(answered, other, "{path}");
+    }
+}
+
+/// `stored` after `typing_second` wrote its list: only the vault's record has one.
+fn stored_with_tokens(stored: &Value) -> Value {
+    let mut after = stored.clone();
+    if after.get("tokens").is_some() {
+        after["tokens"] = json!(["token-one", SECOND, "token-new"]);
+    }
+    after
+}
+
+#[tokio::test]
+async fn a_changed_address_beside_a_typed_credential_is_refused_and_does_not_name_it() {
+    let mut answers = Vec::new();
+    for typed in [SECOND, "a-guess"] {
+        let mut sent = typing_second(typed);
+        sent["server"] = json!(NEW);
+        let (answered, kept) = written(AT_VAULT, &vault_of_two(), "secret_provider/v", &sent).await;
+        assert_eq!(answered.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let refused = answered.body["refused"].as_str().unwrap();
+        assert!(refused.contains("changes server,"), "{refused}");
+        assert_eq!(kept, vault_of_two());
+        answers.push(answered);
+    }
+    assert_eq!(answers[0], answers[1]);
+}
+
+/// Of a provider no host reports, and of a name `secret_fields` holds that says nothing of a credential, nothing
+/// tells a credential from an address: what is typed there counts as a change, the same as stored or not.
+#[tokio::test]
+async fn a_held_setting_that_may_be_an_address_counts_as_changed_when_typed() {
+    let stored = json!({"provider": "nowhere", "password": PLANTED, "unlock": SECOND});
+    let listed = json!({"secret_fields": ["bind_password", "url"], "directory": "ldap",
+        "directory_config": {"url": OLD, "bind_password": PLANTED}});
+    let mut elsewhere = [Vec::new(), Vec::new()];
+    for typed in [SECOND, "a-guess"] {
+        let sent = json!({"provider": "nowhere", "password": "<redacted>", "unlock": typed});
+        let (answered, kept) = written(AT_VAULT, &stored, "secret_provider/v", &sent).await;
+        assert_eq!(answered.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(kept, stored);
+        elsewhere[0].push(answered);
+    }
+    for typed in [OLD, NEW] {
+        let mut sent = listed.clone();
+        sent["directory_config"]["bind_password"] = json!("<redacted>");
+        sent["directory_config"]["url"] = json!(typed);
+        let (answered, kept) = written(AT_UNEX, &listed, "unex/settings", &sent).await;
+        assert_eq!(answered.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let refused = answered.body["refused"].as_str().unwrap();
+        assert!(refused.contains("directory_config.url"), "{refused}");
+        assert_eq!(kept, listed);
+        elsewhere[1].push(answered);
+    }
+    for answers in elsewhere {
+        assert_eq!(answers[0], answers[1]);
+    }
+}
+
+#[tokio::test]
+async fn an_apply_and_its_dry_run_answer_alike_whatever_a_typed_credential_is() {
+    let mut unlisting = [unex_of_two(), unex_of_two()];
+    let mut listed = [unex_of_two(), unex_of_two()];
+    for (at, typed) in [SECOND, "a-guess"].into_iter().enumerate() {
+        for sent in [&mut unlisting[at], &mut listed[at]] {
+            sent["directory_config"]["bind_password"] = json!("<redacted>");
+            sent["directory_config"]["client_secret"] = json!(typed);
+        }
+        // The write that takes a name off the list still types what a read held back.
+        unlisting[at]["secret_fields"] = json!(["bind_password"]);
+    }
+    let cases = [
+        (
+            AT_VAULT,
+            "secret_provider",
+            vault_of_two(),
+            [typing_second(SECOND), typing_second("a-guess")],
+        ),
+        (AT_UNEX, "unex", unex_of_two(), listed),
+        (AT_UNEX, "unex", unex_of_two(), unlisting),
+    ];
+    for (at, kind, stored, [right, wrong]) in cases {
+        let answered = applied(at, &stored, kind, &right, true).await;
+        assert_eq!(answered.status, StatusCode::OK, "{kind}: {answered:?}");
+        assert_eq!(answered.body["records"][0]["change"], "changed", "{kind}");
+        assert_eq!(answered.body["records"][0]["revision"], "", "{kind}");
+        assert_eq!(answered, applied(at, &stored, kind, &wrong, true).await);
+
+        let mut real = applied(at, &stored, kind, &right, false).await;
+        let mut other = applied(at, &stored, kind, &wrong, false).await;
+        assert_eq!(real.body["applied"], true, "{kind}: {real:?}");
+        // Stored, each record has the revision of what it now holds.
+        for answered in [&mut real, &mut other] {
+            answered.body["records"][0]["revision"] = json!("");
+        }
+        assert_eq!(real, other, "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn the_same_document_applied_again_is_unchanged() {
+    let rig = rig().await;
+    rig.seed(AT_VAULT.0, AT_VAULT.1, &vault_of_two());
+    let mut shown = vault_of_two();
+    shown["unlock"] = json!("<redacted>");
+    shown["second"] = json!("<redacted>");
+    shown["tokens"] = json!(["<redacted>", "<redacted>", "<redacted>"]);
+    // Written with its credentials, and as a read shows it.
+    for document in [vault_of_two(), shown] {
+        for dry_run in [false, false, true] {
+            let answered = rig.apply("secret_provider", "v", &document, dry_run).await;
+            assert_eq!(answered.status, StatusCode::OK, "{answered:?}");
+            assert_eq!(answered.body["records"][0]["change"], "unchanged");
+            assert!(answered.body["revision"].is_null(), "{answered:?}");
+            assert!(
+                !answered.audited.iter().any(|row| row.0 == "roster.update"),
+                "{answered:?}"
+            );
+        }
+    }
 }

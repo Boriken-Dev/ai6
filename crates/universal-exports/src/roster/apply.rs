@@ -224,6 +224,9 @@ pub(crate) async fn apply(
         }
     }
     // A record read and written back sends `<redacted>` where a credential was: that leaves the stored one as it was.
+    // Where a record types a credential beside one it keeps, what it is answered must not tell whether the typed one
+    // is the stored one, so it counts as a change.
+    let mut typed: Vec<(ConfigRecord, String, Vec<String>)> = Vec::new();
     for (family, key, definition) in &mut records {
         let restored = restore_redacted(
             &gateway,
@@ -235,7 +238,12 @@ pub(crate) async fn apply(
         )
         .await?;
         match restored {
-            Ok(restored) => *definition = restored,
+            Ok(restored) => {
+                *definition = restored.definition;
+                if !restored.typed.is_empty() {
+                    typed.push((family.record, key.clone(), restored.typed));
+                }
+            }
             Err(refused) => {
                 let refused = format!("{} {key}: {refused}", family.record.name());
                 audit(
@@ -529,6 +537,10 @@ pub(crate) async fn apply(
         }
     }
     let actor = crate::actor_of(&person);
+    let typing: Vec<(ConfigRecord, String)> = typed
+        .iter()
+        .map(|(record, key, _)| (*record, key.clone()))
+        .collect();
     let (diffs, outcome) = tokio::task::spawn_blocking(move || {
         let _acting = ai6::acting_as(&actor);
         let mut diffs: Vec<(ConfigRecord, String, crate::apply_diff::FieldDiff)> = Vec::new();
@@ -561,9 +573,13 @@ pub(crate) async fn apply(
             .map(|(_, _, definition)| definition.clone());
         for (record, key, definition) in &held {
             let now = stored_record(source.as_ref(), *record, &read_scope, key)?;
+            let beside = typed
+                .iter()
+                .find(|(kind, held, _)| kind == record && held == key)
+                .map(|(_, _, paths)| paths);
             let change = match &now {
                 None => "created",
-                Some(now) if now == definition => "unchanged",
+                Some(now) if now == definition && beside.is_none() => "unchanged",
                 Some(_) => "changed",
             };
             changes.push((*record, key.clone(), change, token(Some(definition))));
@@ -581,6 +597,9 @@ pub(crate) async fn apply(
                 Some(was) => crate::apply_diff::diff(was, definition),
                 None => crate::apply_diff::FieldDiff::default(),
             };
+            if let (Some(_), Some(paths)) = (was, beside) {
+                fields.also_changed(paths);
+            }
             if *record == ConfigRecord::Operation && change != "unchanged" {
                 if let Some(was) = was {
                     let (sources, sleepers) = crate::apply_diff::lost_by(was, definition);
@@ -843,7 +862,16 @@ pub(crate) async fn apply(
             .await?;
             Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response())
         }
-        Ok(Applying::Held(changes, mut said)) => {
+        Ok(Applying::Held(mut changes, mut said)) => {
+            // The revision of such a record is a digest of what it typed: nothing is stored, so none is told.
+            for (record, key, _, revision) in &mut changes {
+                if typing
+                    .iter()
+                    .any(|(kind, held)| kind == record && held == key)
+                {
+                    revision.clear();
+                }
+            }
             crate::inline_seal::revert_all(
                 &gateway,
                 &person,

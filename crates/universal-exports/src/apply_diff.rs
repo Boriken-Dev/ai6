@@ -29,6 +29,15 @@ pub(crate) struct FieldDiff {
     pub(crate) exposure: Option<ExposureChange>,
 }
 
+impl FieldDiff {
+    /// Counts `paths` as changed whatever they held, in an order that does not say which of them did differ.
+    pub(crate) fn also_changed(&mut self, paths: &[String]) {
+        self.changed.extend_from_slice(paths);
+        self.changed.sort_unstable();
+        self.changed.dedup();
+    }
+}
+
 /// The restrictions an Operation holds an exposed Run to, as the roster enforces them, before the
 /// apply and after it; `before` is absent for an Operation the apply creates.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
