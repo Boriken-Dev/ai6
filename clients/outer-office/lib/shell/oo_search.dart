@@ -1,10 +1,9 @@
 import 'package:caney/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:xterm2/xterm.dart' show TerminalView;
-
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
+import '../widgets/in_terminal.dart';
 
 enum OoSearchGroup {
   pages('Pages'),
@@ -132,9 +131,8 @@ class OoShortcuts extends StatelessWidget {
       {'palette': search.open},
       leaveTo: (focused) =>
           focused.widget is EditableText ||
-          focused.widget is TerminalView ||
           focused.findAncestorWidgetOfExactType<EditableText>() != null ||
-          focused.findAncestorWidgetOfExactType<TerminalView>() != null,
+          inTerminal(focused),
     ),
     child: child,
   );
@@ -171,9 +169,8 @@ bool focusTakesKeys(FocusNode? focused) {
   final context = focused?.context;
   if (context == null) return false;
   return context.widget is EditableText ||
-      context.widget is TerminalView ||
       context.findAncestorWidgetOfExactType<EditableText>() != null ||
-      context.findAncestorWidgetOfExactType<TerminalView>() != null;
+      inTerminal(context);
 }
 
 class _OoSearchState extends State<OoSearch> {

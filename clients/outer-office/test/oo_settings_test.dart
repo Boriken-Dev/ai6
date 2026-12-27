@@ -77,6 +77,8 @@ Map<String, Object?> _held(OoConfig config) {
     'terminal.connect_timeout': terminal.connectTimeout,
     'terminal.retry_delay': terminal.retryDelay,
     'terminal.retry_max_delay': terminal.retryMaxDelay,
+    'terminal.waiting_output_bytes': terminal.waitingOutputBytes,
+    'terminal.font_size': terminal.fontSize,
     'limits.mission_title_chars': inputs.missionTitleChars,
     'limits.mission_prompt_chars': inputs.missionPromptChars,
     'limits.reason_chars': inputs.reasonChars,

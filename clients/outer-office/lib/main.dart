@@ -59,6 +59,7 @@ import 'quartermaster/overlays_page.dart';
 import 'quartermaster/quartermaster_api.dart';
 import 'sleepers/sleeper_summary.dart';
 import 'sleepers/sleepers_page.dart';
+import 'terminal/open_runs.dart';
 import 'wire/board.g.dart';
 import 'wire/mission.g.dart';
 import 'wire/station.g.dart';
@@ -170,8 +171,8 @@ void main() {
   unawaited(_startDesktop());
 }
 
-/// The licences of the fonts the app ships, for its licence page: Roboto and Cinzel
-/// everywhere, and on the [web] the Noto fallback fonts its build serves.
+/// The licences of the fonts the app ships, for its licence page: Roboto, Cinzel and the
+/// terminal's Source Code Pro everywhere, and on the [web] the Noto fallback fonts its build serves.
 Stream<LicenseEntry> fontLicenses({required bool web}) async* {
   yield LicenseEntryWithLineBreaks(const [
     'Roboto',
@@ -179,6 +180,9 @@ Stream<LicenseEntry> fontLicenses({required bool web}) async* {
   yield LicenseEntryWithLineBreaks(const [
     'Cinzel',
   ], await rootBundle.loadString('assets/fonts/LICENSE-Cinzel.txt'));
+  yield LicenseEntryWithLineBreaks(const [
+    'Source Code Pro',
+  ], await rootBundle.loadString('assets/fonts/LICENSE-SourceCodePro.txt'));
   if (web) {
     yield LicenseEntryWithLineBreaks(const [
       'Noto fonts',
@@ -725,6 +729,28 @@ class MissionBoard extends ChangeNotifier
 
   /// `ai6.cfg`'s refresh, control, page, terminal and input settings.
   OoLimits get limits => _personalConfig?.limits ?? _defaultLimits;
+
+  /// The open Runs' terminals, kept while a view of each is open.
+  final openRuns = OpenRuns();
+
+  /// The size of the terminal's text: what the person chose last, else `[oo.terminal] font_size`.
+  double get terminalFontSize =>
+      _chosenFontSize ?? limits.terminal.fontSize.toDouble();
+  double? _chosenFontSize;
+
+  /// Takes the person's size at once and stores it with their settings.
+  void setTerminalFontSize(double size) {
+    final whole = size.round();
+    if (whole == terminalFontSize) return;
+    _chosenFontSize = whole.toDouble();
+    notifyListeners();
+    if (deploymentConfig != null && accessToken != null) {
+      _storeChoice({
+        'terminal': {'font_size': whole},
+      });
+    }
+  }
+
   final OoLimits _defaultLimits;
 
   /// The public configuration at startup. The signed-in person's record takes over when available.
@@ -2812,6 +2838,7 @@ class MissionBoard extends ChangeNotifier
     themeId = priorTheme;
     _preferencesReady = false;
     _editorVersion = null;
+    _chosenFontSize = null;
     appearanceError = null;
     OoTablePreferences.release(this);
     _tokenTimer?.cancel();
@@ -2976,6 +3003,7 @@ class MissionBoard extends ChangeNotifier
     accessToken = null;
     _away?.dispose();
     OoTablePreferences.release(this);
+    openRuns.dispose();
     _poll?.cancel();
     browserLinks.reset();
     _tokenTimer?.cancel();

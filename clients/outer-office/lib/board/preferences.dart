@@ -214,6 +214,7 @@ extension MissionBoardBoardPreferences on MissionBoard {
     final effective = _readPersonalConfig(personal);
     _personalConfig = personal == null ? null : effective;
     if (showChoices) {
+      _chosenFontSize = null;
       themeId = effective.defaultTheme();
       backdrop = effective.backdrop;
       if (accessToken != null) {

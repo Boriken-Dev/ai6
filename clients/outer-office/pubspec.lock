@@ -958,7 +958,7 @@ packages:
     source: hosted
     version: "7.0.1"
   xterm2:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: xterm2
       sha256: "712b3a75685fee29a7f536f8cff51dc2558c279a804ab4e4ca94a7fa02b1f7d4"

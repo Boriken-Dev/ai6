@@ -14,6 +14,7 @@ import 'mission_draft.dart' show MissionDraftReads;
 import 'transcripts.dart' show TranscriptReads;
 import '../shell/app_window.dart';
 import '../shell/oo_shell.dart';
+import '../widgets/in_terminal.dart';
 import 'assistant_controller.dart';
 import 'chat_scope.dart';
 import 'chat_commands.dart' show ChatCommands;
@@ -797,16 +798,8 @@ class MoneypennyChat extends ChangeNotifier {
       }
       return true;
     }
-    final mac = defaultTargetPlatform == TargetPlatform.macOS;
-    final chord = mac
-        ? keyboard.isControlPressed && keyboard.isMetaPressed
-        : keyboard.isControlPressed && keyboard.isAltPressed;
-    if (!chord) return false;
     final key = event.logicalKey;
-    if (key != LogicalKeyboardKey.keyI && key != LogicalKeyboardKey.keyO) {
-      return false;
-    }
-    if (keyTypesCharacter(event, focused)) return false;
+    if (!_chordOfChat(key) || keyTypesCharacter(event, focused)) return false;
     if (key == LogicalKeyboardKey.keyO) {
       if (!canPopOut) return false;
       togglePopOut();
@@ -841,14 +834,34 @@ class MoneypennyChat extends ChangeNotifier {
   }
 }
 
-/// Whether [event] would type a character into the focused text field. A browser reports
+/// Whether [key] with the modifiers held is a chord of the chat's: Ctrl+Alt (Ctrl+Cmd on a Mac)
+/// with I or O.
+bool _chordOfChat(LogicalKeyboardKey key) {
+  final keyboard = HardwareKeyboard.instance;
+  final held =
+      keyboard.isControlPressed &&
+      (defaultTargetPlatform == TargetPlatform.macOS
+          ? keyboard.isMetaPressed
+          : keyboard.isAltPressed);
+  return held &&
+      (key == LogicalKeyboardKey.keyI || key == LogicalKeyboardKey.keyO);
+}
+
+/// Whether [event] is the chat's, which a terminal leaves to the app. One that types another
+/// character there is the program's: AltGr arrives as Ctrl+Alt.
+bool isChatChord(KeyEvent event) =>
+    _chordOfChat(event.logicalKey) &&
+    !keyTypesCharacter(event, FocusManager.instance.primaryFocus);
+
+/// Whether [event] would type a character into the focused text field or terminal. A browser reports
 /// Ctrl+Alt+I with the character `i`; only a character other than the key's own counts.
 bool keyTypesCharacter(KeyEvent event, FocusNode? focused) {
   final character = event.character;
   if (character == null || focused?.context == null) return false;
   final editing =
       focused!.context!.widget is EditableText ||
-      focused.context!.findAncestorWidgetOfExactType<EditableText>() != null;
+      focused.context!.findAncestorWidgetOfExactType<EditableText>() != null ||
+      inTerminal(focused.context!);
   if (!editing) return false;
   return character.toLowerCase() != event.logicalKey.keyLabel.toLowerCase();
 }

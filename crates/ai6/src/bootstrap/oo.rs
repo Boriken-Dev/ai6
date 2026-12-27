@@ -53,6 +53,29 @@ mod seconds_more_than_zero {
     }
 }
 
+/// The sizes a terminal's text may have.
+mod text_size {
+    use super::{Alloc, FromValue, KindBuilder, MapError, ToValue, Value, ValueError};
+
+    const LEAST: u64 = 6;
+    const MOST: u64 = 40;
+
+    pub(super) fn to_value_in(value: &u64, alloc: Alloc) -> Result<Value, ValueError> {
+        value.to_value_in(alloc)
+    }
+
+    pub(super) fn from_value(value: &Value) -> Result<u64, MapError> {
+        match u64::from_value(value)? {
+            number @ LEAST..=MOST => Ok(number),
+            _ => Err(MapError::bad_value("a size from 6 to 40")),
+        }
+    }
+
+    pub(super) fn kind(alloc: Alloc) -> KindBuilder {
+        KindBuilder::int_bounds_in(alloc, Some(6), Some(40))
+    }
+}
+
 /// A whole number of 1 or more.
 mod one_or_more {
     use super::{Alloc, FromValue, KindBuilder, MapError, ToValue, Value, ValueError};
@@ -468,6 +491,15 @@ pub struct OoTerminal {
     #[schema(title = "Lines kept")]
     #[map(with = one_or_more, default = OoTerminal::default().scrollback_lines)]
     pub scrollback_lines: u64,
+    /// Bytes of output kept while the terminal has not drawn them yet; of more, the oldest is
+    /// dropped and the terminal says that output is missing.
+    #[schema(title = "Output kept while it waits to be drawn, in bytes")]
+    #[map(with = one_or_more, default = OoTerminal::default().waiting_output_bytes)]
+    pub waiting_output_bytes: u64,
+    /// The size of the text, from 6 to 40. A person who changes it in a terminal keeps their own.
+    #[schema(title = "Text size")]
+    #[map(with = text_size, default = OoTerminal::default().font_size)]
+    pub font_size: u64,
     /// How long the socket may take to open.
     #[schema(title = "The socket opens within", format = "seconds")]
     #[map(with = seconds_more_than_zero, default = OoTerminal::default().connect_timeout)]
@@ -486,6 +518,8 @@ impl Default for OoTerminal {
     fn default() -> Self {
         Self {
             scrollback_lines: 10_000,
+            waiting_output_bytes: 4 * 1024 * 1024,
+            font_size: 13,
             connect_timeout: 10.0,
             retry_delay: 1.0,
             retry_max_delay: 16.0,

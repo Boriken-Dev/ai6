@@ -11,9 +11,8 @@ import '../main.dart';
 import '../operations/operation_tree.dart';
 import '../routes/oo_route.dart';
 import 'oo_shell.dart' show OoPage;
-import '../terminal/run_connection.dart';
 import 'mission_pending.dart';
-import '../terminal/run_terminal.dart';
+import '../terminal/run_terminal_host.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import 'app_window.dart';
@@ -979,7 +978,7 @@ Widget runTabsFor(MissionBoard board, RunSummary run) => OoTabs(
           ? const _RunPreviewPanel(
               message: 'Sign in to Universal Exports to attach to this Run.',
             )
-          : _LiveRunTerminal(run: run, board: board),
+          : LiveRunTerminal(run: run, board: board),
     ),
     (
       'context',
@@ -1020,92 +1019,6 @@ class _RunPreviewPanel extends StatelessWidget {
           ],
         ),
       ),
-    ),
-  );
-}
-
-class _LiveRunTerminal extends StatefulWidget {
-  const _LiveRunTerminal({required this.run, required this.board});
-
-  final RunSummary run;
-  final MissionBoard board;
-
-  @override
-  State<_LiveRunTerminal> createState() => _LiveRunTerminalState();
-}
-
-class _LiveRunTerminalState extends State<_LiveRunTerminal> {
-  late final RunConnection _connection;
-
-  @override
-  void initState() {
-    super.initState();
-    _connection = RunConnection(board: widget.board, run: widget.run)
-      ..addListener(_changed);
-    _connection.start();
-  }
-
-  @override
-  void dispose() {
-    _connection.removeListener(_changed);
-    _connection.dispose();
-    super.dispose();
-  }
-
-  void _changed() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  Widget build(BuildContext context) => Card(
-    clipBehavior: Clip.antiAlias,
-    child: Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            children: [
-              Text(_connection.status),
-              TextButton.icon(
-                onPressed: _connection.isConnected
-                    ? () => _connection.setWriteLease(
-                        !_connection.writeLeaseRequested,
-                      )
-                    : null,
-                icon: Icon(
-                  _connection.writeLeaseRequested
-                      ? Icons.lock_open
-                      : Icons.lock_outline,
-                ),
-                label: Text(
-                  _connection.writeLeaseRequested
-                      ? 'Release input lease'
-                      : 'Request input lease',
-                ),
-              ),
-            ],
-          ),
-        ),
-        const Divider(height: 1),
-        Expanded(
-          child: _connection.runtimeError == null
-              ? RunTerminal(
-                  output: _connection.output,
-                  onInput: _connection.sendInput,
-                  onResize: _connection.sendResize,
-                  writeLeaseHeld: _connection.writeLeaseHeld,
-                  maxLines: widget.board.limits.terminal.scrollbackLines,
-                )
-              : Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(_connection.runtimeError!),
-                  ),
-                ),
-        ),
-      ],
     ),
   );
 }

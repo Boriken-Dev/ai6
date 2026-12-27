@@ -501,6 +501,8 @@ class PageSettings {
 class TerminalSettings {
   const TerminalSettings({
     this.scrollbackLines = OoDefaults.terminalScrollbackLines,
+    this.waitingOutputBytes = OoDefaults.terminalWaitingOutputBytes,
+    this.fontSize = OoDefaults.terminalFontSize,
     this.connectTimeout = OoDefaults.terminalConnectTimeout,
     this.retryDelay = OoDefaults.terminalRetryDelay,
     this.retryMaxDelay = OoDefaults.terminalRetryMaxDelay,
@@ -508,6 +510,12 @@ class TerminalSettings {
 
   /// `scrollback_lines`: lines the terminal keeps.
   final int scrollbackLines;
+
+  /// `waiting_output_bytes`: output kept while the terminal has not drawn it.
+  final int waitingOutputBytes;
+
+  /// `font_size`: the size of the terminal's text.
+  final int fontSize;
 
   /// `connect_timeout`: how long the socket may take to open.
   final Duration connectTimeout;
@@ -619,6 +627,9 @@ class OoLimits {
       terminal: TerminalSettings(
         scrollbackLines:
             terminal.scrollbackLines ?? terminalDefaults.scrollbackLines,
+        waitingOutputBytes:
+            terminal.waitingOutputBytes ?? terminalDefaults.waitingOutputBytes,
+        fontSize: terminal.fontSize ?? terminalDefaults.fontSize,
         connectTimeout: _duration(
           terminal.connectTimeout,
           terminalDefaults.connectTimeout,

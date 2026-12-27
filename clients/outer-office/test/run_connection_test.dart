@@ -8,6 +8,7 @@ import 'package:guatiao/wire.dart' as wire;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:outer_office/main.dart';
+import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/terminal/run_connection.dart';
 
 void main() {
@@ -325,10 +326,125 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(shown, hasLength(2), reason: 'a gap behind the position is no news');
   });
+  test('What waits for a terminal that is behind is bounded', () async {
+    final frames = await _readProtocolFrames();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final socket = await WebSocketTransformer.upgrade(
+        request,
+        protocolSelector: (protocols) =>
+            protocols.contains('ai6.guatiao') ? 'ai6.guatiao' : null,
+      );
+      socket.add(frames['terminal_schema']!);
+      for (var sequence = 1; sequence <= 3; sequence++) {
+        socket.add(
+          wire.send(2, {
+            'run_id': 'provider-run-3',
+            'sequence': sequence,
+            'direction': 'output',
+            'bytes': Uint8List.fromList(List.filled(4, sequence)),
+          }),
+        );
+      }
+      // After the output, so the board tells when all of it has arrived.
+      socket.add(frames['lifecycle_schema']!);
+      socket.add(frames['lifecycle_value']!);
+    });
+    final board = _board(
+      server,
+      limits: const OoLimits(terminal: TerminalSettings(waitingOutputBytes: 8)),
+    );
+    const run = RunSummary(
+      operationId: 'operation-a',
+      missionId: 'mission-17',
+      runId: 'provider-run-3',
+      state: 'working',
+      sequence: 0,
+    );
+    board.runs = [run];
+    final connection = RunConnection(board: board, run: run);
+    var holes = 0;
+    connection.onGap = () => holes++;
+    final shown = <List<int>>[];
+    final subscription = connection.output.listen(shown.add)..pause();
+    addTearDown(() async {
+      connection.dispose();
+      await subscription.cancel();
+      board.dispose();
+      await server.close(force: true);
+    });
+
+    connection.start();
+    final deadline = DateTime.now().add(const Duration(seconds: 60));
+    while (board.runs.single.sequence < 4 &&
+        DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(board.runs.single.sequence, 4);
+    expect(shown, isEmpty);
+    expect(connection.waitingBytes, 8);
+
+    subscription.resume();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(holes, 1);
+    expect(utf8.decode(shown.first), contains('output is missing here'));
+    expect(shown.skip(1), [
+      [2, 2, 2, 2],
+      [3, 3, 3, 3],
+    ]);
+  });
+
+  test('A lease is held only by a connection that asked to write', () async {
+    final frames = await _readProtocolFrames();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      final socket = await WebSocketTransformer.upgrade(
+        request,
+        protocolSelector: (protocols) =>
+            protocols.contains('ai6.guatiao') ? 'ai6.guatiao' : null,
+      );
+      socket.add(frames['terminal_schema']!);
+    });
+    final board = _board(server);
+    const run = RunSummary(
+      operationId: 'operation-a',
+      missionId: 'mission-17',
+      runId: 'provider-run-3',
+      state: 'working',
+      sequence: 0,
+    );
+    board.runs = [run];
+    final connection = RunConnection(board: board, run: run);
+    final subscription = connection.output.listen((_) {});
+    addTearDown(() async {
+      connection.dispose();
+      await subscription.cancel();
+      board.dispose();
+      await server.close(force: true);
+    });
+
+    connection.start();
+    await _waitUntilConnected(connection);
+    final told = <bool>[];
+    connection.addListener(() => told.add(connection.writeLeaseHeld));
+    final asked = connection.setWriteLease(true);
+    expect(told, [
+      false,
+    ], reason: 'the socket still open is the one that reads');
+    await asked;
+    await _waitUntilConnected(connection);
+    expect(connection.writeLeaseHeld, isTrue);
+
+    told.clear();
+    final given = connection.setWriteLease(false);
+    expect(told, [false], reason: 'given up at once');
+    await given;
+  });
 }
 
-MissionBoard _board(HttpServer server) {
+MissionBoard _board(HttpServer server, {OoLimits limits = const OoLimits()}) {
   final board = MissionBoard(
+    limits: limits,
     apiOrigin: Uri.parse('http://127.0.0.1:${server.port}'),
     pollInterval: null,
     client: MockClient((request) async {

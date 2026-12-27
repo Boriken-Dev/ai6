@@ -12,6 +12,7 @@ import '../routes/oo_filters.dart'
 import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoBreakpoints;
 import '../theme/oo_tokens.dart';
+import 'in_terminal.dart';
 
 /// How tall a table's rows are.
 enum OoDensity {
@@ -447,13 +448,14 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     if (mounted) setState(() {});
   }
 
-  /// `/` outside a text field moves to the search.
+  /// `/` outside a text field and a terminal moves to the search.
   bool _slash(KeyEvent event) {
     if (event is! KeyDownEvent || !mounted) return false;
     if (event.logicalKey != LogicalKeyboardKey.slash) return false;
     final focused = FocusManager.instance.primaryFocus?.context;
     if (focused?.widget is EditableText ||
-        focused?.findAncestorWidgetOfExactType<EditableText>() != null) {
+        focused?.findAncestorWidgetOfExactType<EditableText>() != null ||
+        (focused != null && inTerminal(focused))) {
       return false;
     }
     if (ModalRoute.of(context)?.isCurrent == false) return false;
