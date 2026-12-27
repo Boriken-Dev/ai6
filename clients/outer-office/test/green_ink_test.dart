@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart'
     show
+        AlertDialog,
         Card,
         Dialog,
         Key,
@@ -953,6 +954,152 @@ void main() {
       });
     },
   );
+
+  testWidgets('the dialog shows the reason and the answers that are sent', (
+    tester,
+  ) async {
+    final reason = 'Push after\u200B review. ${'a-very-long-word-' * 40}';
+    final gateway = FakeGreenInk()
+      ..customRequest = {
+        ...pendingRequest(),
+        'reason': reason,
+        'form': {
+          'type': 'object',
+          'properties': {
+            'branch': {'type': 'string', 'title': 'Branch', 'default': 'main'},
+            'token': {
+              'type': 'string',
+              'title': 'Deploy token',
+              'x-sensitive': true,
+            },
+          },
+        },
+      };
+    final board = await signedIn(
+      gateway,
+      actions: const ['mission.read', 'approval.decide'],
+    );
+    addTearDown(board.dispose);
+    final semantics = tester.ensureSemantics();
+    for (final size in const [Size(1400, 1000), Size(360, 640)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(size),
+          home: Scaffold(
+            body: GreenInkPage(
+              board: board,
+              route: const OoRoute(OoPage.greenInk),
+              onRoute: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const Key('form-field-token')),
+        'sk-never-shown',
+      );
+      await tester.ensureVisible(find.text('Review and sign…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Review and sign…'));
+      await tester.pumpAndSettle();
+
+      final dialog = find.byType(AlertDialog);
+      Finder within(String text) =>
+          find.descendant(of: dialog, matching: find.textContaining(text));
+      expect(within('Push after<U+200B> review.'), findsOneWidget);
+      expect(within('Your answers, as sent'), findsOneWidget);
+      expect(within('Branch'), findsOneWidget);
+      expect(within('main'), findsWidgets);
+      expect(within('Deploy token'), findsOneWidget);
+      expect(within('given'), findsOneWidget);
+      expect(within('sk-never-shown'), findsNothing);
+      expect(
+        find.bySemanticsLabel(RegExp('Deploy token\ngiven')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull, reason: '$size');
+
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+    }
+    semantics.dispose();
+  });
+
+  testWidgets('the comparison names the options and form fields that changed', (
+    tester,
+  ) async {
+    Map<String, Object?> option(String id, String title, String detail) => {
+      'id': id,
+      'title': title,
+      'target': 'origin:refs/heads/$id',
+      'detail': detail,
+    };
+    Map<String, Object?> form(Map<String, Object?> properties) => {
+      'type': 'object',
+      'properties': properties,
+    };
+    final gateway = FakeGreenInk()
+      ..customRequest = {
+        ...pendingRequest(),
+        'revision': 2,
+        'options': [
+          option('main', 'Release', 'Tag and publish.'),
+          option('next', 'Preview', 'Publish a preview.'),
+        ],
+        'form': form({
+          'env': {'type': 'string', 'title': 'Environment', 'default': 'prod'},
+          'note': {'type': 'string', 'title': 'Release note'},
+        }),
+        'earlier': [
+          {
+            'revision': 1,
+            'target': 'origin:refs/heads/main',
+            'reason': 'The release branch passed review.',
+            'options': [
+              option('main', 'Release', 'Tag only.'),
+              option('hold', 'Wait', 'Do nothing.'),
+            ],
+            'form': form({
+              'env': {
+                'type': 'string',
+                'title': 'Environment',
+                'default': 'staging',
+              },
+              'window': {'type': 'string', 'title': 'Window'},
+            }),
+            'at': 1_798_000_000.0,
+          },
+        ],
+      };
+    final board = await signedIn(
+      gateway,
+      actions: const ['mission.read', 'approval.decide'],
+    );
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+    await tester.tap(find.text('What changed'));
+    await tester.pumpAndSettle();
+
+    for (final heading in const [
+      'Changed option: Release',
+      'New option: Preview',
+      'Removed option: Wait',
+      'Changed form field: Environment',
+      'New form field: Release note',
+      'Removed form field: Window',
+    ]) {
+      expect(find.text(heading), findsOneWidget, reason: heading);
+    }
+    expect(find.text('- Tag only.'), findsOneWidget);
+    expect(find.text('+ Tag and publish.'), findsOneWidget);
+    expect(find.textContaining('"default": "prod"'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('approving a step with a form includes validated form answers', (
     tester,

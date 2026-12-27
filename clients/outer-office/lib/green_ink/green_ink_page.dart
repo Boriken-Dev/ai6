@@ -2,6 +2,7 @@ import '../shell/oo_notices.dart';
 import '../shell/operation_names.dart';
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -63,6 +64,7 @@ class GreenInkRevision {
     required this.target,
     required this.reason,
     this.options = const [],
+    this.form,
     this.at = 0,
   });
 
@@ -70,6 +72,9 @@ class GreenInkRevision {
   final String target;
   final String reason;
   final List<GreenInkOption> options;
+
+  /// The schema of the form asked then.
+  final Map<String, Object?>? form;
   final double at;
 
   factory GreenInkRevision.fromJson(Map<String, dynamic> json) =>
@@ -81,6 +86,7 @@ class GreenInkRevision {
           for (final option in json['options'] as List<dynamic>? ?? const [])
             GreenInkOption.fromJson(option as Map<String, dynamic>),
         ],
+        form: (json['form'] as Map?)?.cast<String, Object?>(),
         at: (json['at'] as num?)?.toDouble() ?? 0,
       );
 }
@@ -1079,6 +1085,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
         request: request,
         approve: approve,
         option: option,
+        answers: approve ? answers : null,
         noteBytes: widget.board.limits.inputs.noteBytes,
         initialNote: _kept?.$1 == request.id ? _kept?.$2 : null,
         post: (decision) => widget.board.decideGreenInk(
@@ -1785,6 +1792,18 @@ class _RevisionDiff extends StatelessWidget {
       if (previous.target != current.target)
         ('Target', diffLines(previous.target, current.target)),
       ('Reason', diffLines(previous.reason, current.reason)),
+      ..._namedChanges(
+        'option',
+        _optionsRead(previous.options),
+        _optionsRead(current.options),
+      ),
+      ..._namedChanges(
+        'form field',
+        _fieldsRead(previous.form),
+        _fieldsRead(current.form),
+      ),
+      if (_formRest(previous.form) != _formRest(current.form))
+        ('Form', diffLines(_formRest(previous.form), _formRest(current.form))),
     ];
     return Container(
       width: double.infinity,
@@ -1802,7 +1821,10 @@ class _RevisionDiff extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           for (final (heading, lines) in sections) ...[
-            Text(heading, style: theme.textTheme.labelSmall),
+            Semantics(
+              header: true,
+              child: Text(heading, style: theme.textTheme.labelSmall),
+            ),
             for (final (mark, line) in lines)
               Container(
                 color: switch (mark) {
@@ -1813,6 +1835,12 @@ class _RevisionDiff extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                 child: Text(
                   '$mark ${revealInvisible(line)}',
+                  // The mark and the colour are not said aloud as what they mean.
+                  semanticsLabel: switch (mark) {
+                    '-' => 'Removed: ${revealInvisible(line)}',
+                    '+' => 'Added: ${revealInvisible(line)}',
+                    _ => revealInvisible(line),
+                  },
                   style: TextStyle(
                     fontFamily: 'monospace',
                     color: switch (mark) {
@@ -1827,6 +1855,185 @@ class _RevisionDiff extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// What was added, changed and removed between two sets of an Agent's named things, each
+/// given by ID as its name and the text it reads as.
+Iterable<(String, List<(String, String)>)> _namedChanges(
+  String what,
+  Map<String, (String, String)> before,
+  Map<String, (String, String)> after,
+) sync* {
+  for (final MapEntry(key: id, value: (name, text)) in after.entries) {
+    final was = before[id]?.$2;
+    final heading = '$what: ${revealInvisible(name)}';
+    if (was == null) {
+      yield (
+        'New $heading',
+        [for (final line in text.split('\n')) ('+', line)],
+      );
+    } else if (was != text) {
+      yield ('Changed $heading', diffLines(was, text));
+    }
+  }
+  for (final MapEntry(key: id, value: (name, text)) in before.entries) {
+    if (after.containsKey(id)) continue;
+    yield (
+      'Removed $what: ${revealInvisible(name)}',
+      [for (final line in text.split('\n')) ('-', line)],
+    );
+  }
+}
+
+Map<String, (String, String)> _optionsRead(List<GreenInkOption> options) => {
+  for (final option in options)
+    option.id: (
+      option.title,
+      [
+        'Title: ${option.title}',
+        'Target: ${option.target}',
+        if (option.detail.isNotEmpty) option.detail,
+      ].join('\n'),
+    ),
+};
+
+/// [value] with the keys of every map in order, so the same schema reads the same.
+Object? _inOrder(Object? value) => switch (value) {
+  Map() => {
+    for (final key in value.keys.cast<String>().toList()..sort())
+      key: _inOrder(value[key]),
+  },
+  List() => [for (final item in value) _inOrder(item)],
+  _ => value,
+};
+
+String _schemaRead(Object? schema) =>
+    const JsonEncoder.withIndent('  ').convert(_inOrder(schema));
+
+/// Each field of a form, by its key: its title and what its schema says of it.
+Map<String, (String, String)> _fieldsRead(Map<String, Object?>? form) {
+  final fields = form?['properties'];
+  final required = form?['required'];
+  if (fields is! Map) return const {};
+  return {
+    for (final MapEntry(:key, :value) in fields.entries)
+      '$key': (
+        value is Map && value['title'] is String
+            ? value['title'] as String
+            : '$key',
+        'Required: ${required is List && required.contains(key) ? 'yes' : 'no'}\n'
+            '${_schemaRead(value)}',
+      ),
+  };
+}
+
+/// What a form says beside its fields.
+String _formRest(Map<String, Object?>? form) => form == null
+    ? ''
+    : _schemaRead(
+        {...form}
+          ..remove('properties')
+          ..remove('required'),
+      );
+
+/// Whether [schema], a field's, marks anything in it a secret. One that refers elsewhere is
+/// taken for one: what it refers to is not read here.
+bool _marksSecret(Object? schema) => switch (schema) {
+  Map() =>
+    schema['x-sensitive'] == true ||
+        schema['writeOnly'] == true ||
+        schema['format'] == 'password' ||
+        schema.containsKey(r'$ref') ||
+        schema.values.any(_marksSecret),
+  List() => schema.any(_marksSecret),
+  _ => false,
+};
+
+/// An answer as the signer is told it is sent.
+String _answerRead(Object? value) => switch (value) {
+  null || '' => 'nothing',
+  true => 'yes',
+  false => 'no',
+  Map() =>
+    value.entries
+        .map(
+          (entry) =>
+              '${revealInvisible('${entry.key}')}: ${_answerRead(entry.value)}',
+        )
+        .join('\n'),
+  List() => value.isEmpty ? 'nothing' : value.map(_answerRead).join(', '),
+  _ => revealInvisible('$value'),
+};
+
+/// What a signature goes with: the Agent's reason, and the answers to its form that are sent.
+/// A secret answer is told as given, never by its value.
+class _SignedWith extends StatelessWidget {
+  const _SignedWith({required this.request, required this.answers});
+
+  final GreenInkRequestSummary request;
+  final Map<String, Object?>? answers;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = TextStyle(color: OoTokens.of(context).muted);
+    final form = request.form;
+    final fields = form?['properties'];
+    (String, String) told(String key, Object? value) {
+      final field = fields is Map ? fields[key] : null;
+      final title = field is Map ? field['title'] : null;
+      final secret =
+          form?['x-sensitive'] == true ||
+          form?['writeOnly'] == true ||
+          _marksSecret(field);
+      return (
+        revealInvisible(title is String && title.isNotEmpty ? title : key),
+        !secret
+            ? _answerRead(value)
+            : value == null || value == ''
+            ? 'not given'
+            : 'given',
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('${request.shownAgent}\'s words', style: muted),
+        const SizedBox(height: 2),
+        Container(
+          key: const ValueKey('signing-reason'),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            border: Border.all(color: theme.colorScheme.outlineVariant),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(revealInvisible(request.reason)),
+        ),
+        if (answers case final answers? when answers.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Semantics(
+            header: true,
+            child: Text('Your answers, as sent', style: muted),
+          ),
+          for (final MapEntry(:key, :value) in answers.entries)
+            if (told(key, value) case (final name, final said))
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: MergeSemantics(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(name, style: theme.textTheme.labelMedium),
+                      Text(said),
+                    ],
+                  ),
+                ),
+              ),
+        ],
+      ],
     );
   }
 }
@@ -1920,11 +2127,15 @@ class _DecisionDialog extends StatefulWidget {
     required this.check,
     this.initialNote,
     this.option,
+    this.answers,
   });
 
   final GreenInkRequestSummary request;
   final bool approve;
   final String? option;
+
+  /// The answers to the request's form that [post] sends.
+  final Map<String, Object?>? answers;
 
   /// The note of an earlier dialog on this request, kept when the person went to read what
   /// changed.
@@ -2080,40 +2291,50 @@ class _DecisionDialogState extends State<_DecisionDialog> {
         ? request.shownTarget
         : '${revealInvisible(chosen.title)} (${revealInvisible(chosen.target)})';
     return AlertDialog(
+      scrollable: true,
       title: Text(approve ? 'Sign in green ink?' : 'Reject this step?'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '${approve ? 'Let' : 'Refuse'} ${request.shownAgent} '
-            '${request.shownKind} $targetText in Mission ${request.missionId}.',
-          ),
-          const SizedBox(height: 4),
-          Text('Revision ${request.revision}'),
-          if (_checked != null) ...[const SizedBox(height: 4), Text(_checked!)],
-          const SizedBox(height: 12),
-          if (approve)
-            DropdownButtonFormField<int>(
-              initialValue: _lifetime,
-              decoration: const InputDecoration(labelText: 'Approval lasts'),
-              items: [
-                for (final (label, seconds) in approvalLifetimes)
-                  DropdownMenuItem(value: seconds, child: Text(label)),
-              ],
-              onChanged: (seconds) =>
-                  setState(() => _lifetime = seconds ?? _lifetime),
+      // A long reason wraps here; without a width the dialog would grow to its longest line.
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${approve ? 'Let' : 'Refuse'} ${request.shownAgent} '
+              '${request.shownKind} $targetText in Mission ${request.missionId}.',
             ),
-          TextField(
-            controller: _note,
-            decoration: InputDecoration(
-              labelText: approve
-                  ? 'Note for the Agent (optional)'
-                  : 'Reason for the Agent (optional)',
-              errorText: _error,
+            const SizedBox(height: 4),
+            Text('Revision ${request.revision}'),
+            const SizedBox(height: 12),
+            _SignedWith(request: request, answers: widget.answers),
+            if (_checked != null) ...[
+              const SizedBox(height: 4),
+              Text(_checked!),
+            ],
+            const SizedBox(height: 12),
+            if (approve)
+              DropdownButtonFormField<int>(
+                initialValue: _lifetime,
+                decoration: const InputDecoration(labelText: 'Approval lasts'),
+                items: [
+                  for (final (label, seconds) in approvalLifetimes)
+                    DropdownMenuItem(value: seconds, child: Text(label)),
+                ],
+                onChanged: (seconds) =>
+                    setState(() => _lifetime = seconds ?? _lifetime),
+              ),
+            TextField(
+              controller: _note,
+              decoration: InputDecoration(
+                labelText: approve
+                    ? 'Note for the Agent (optional)'
+                    : 'Reason for the Agent (optional)',
+                errorText: _error,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
       actions: [
         TextButton(
