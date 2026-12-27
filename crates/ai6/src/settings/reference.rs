@@ -537,7 +537,7 @@ mod tests {
 
     /// The sections that have settings of their own and no generated table in any doc yet: their
     /// keys are narrated in the prose of `docs/` or reached by the record forms, and a table for each
-    /// is owed (`works_by_default`). A new settings struct is not on it: the test below fails until
+    /// is still owed. A new settings struct is not on it: the test below fails until
     /// it has a table in a doc (a `<!-- schema:SECTION:begin -->` pair, written by this program) or is
     /// named here.
     const UNTABLED: &[&str] = &[
