@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ai6::StoredRecord;
 use ai6::directorates::m::provider_secrets::{
-    REDACTED, SecretBearing, Zeroizing, changed_beside_credentials, held_paths,
+    REDACTED, SecretBearing, Zeroizing, changed_beside_credentials, held_paths, is_secret,
     keep_redacted_beside,
 };
 use ai6::directorates::q::inline_seal::moved_secrets;
@@ -993,7 +993,7 @@ fn declared<'a>(kind: Kind<'a>, key: &str) -> Option<FieldRef<'a>> {
     let mut found = None;
     let mut take = |field: Option<FieldRef<'a>>| {
         if let Some(field) = field
-            && (found.is_none() || field.is_sensitive())
+            && (found.is_none() || is_secret(&field))
         {
             found = Some(field);
         }
@@ -1035,7 +1035,7 @@ pub(crate) fn redact_family(record: ai6::ConfigRecord, definition: &mut StoredRe
             };
             for (name, inner) in fields.iter_mut() {
                 match kind.and_then(|kind| declared(kind, name)) {
-                    Some(field) => walk(inner, Some(field.kind()), field.is_sensitive()),
+                    Some(field) => walk(inner, Some(field.kind()), is_secret(&field)),
                     None if reference && ["provider", "key", "secret"].contains(&&**name) => {
                         walk(inner, None, false);
                     }
@@ -1333,7 +1333,7 @@ mod tests {
             for field in fields {
                 let path = format!("{path}.{}", field.key());
                 let text = matches!(field.kind(), Kind::Str { .. } | Kind::Union(_));
-                if text && credential_name(field.key()) && !field.is_sensitive() {
+                if text && credential_name(field.key()) && !is_secret(&field) {
                     found.push(path.clone());
                 }
                 collect(field.kind(), &path, found);

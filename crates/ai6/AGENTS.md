@@ -1492,6 +1492,8 @@ interpreters may never read; the state and secrets directories always are, sent 
 stored text back at the same place. A caller asks first what else the write changes:
 
 ```rust
+pub fn is_secret(field: &guatiao::schema::read::FieldRef<'_>) -> bool   // `x-sensitive` or `writeOnly`, by itself, on what an optional wraps or on a member of an `allOf`
+pub fn holds_literal(value: &guatiao::Value) -> bool   // a text that is no part of a secret reference, at any depth
 pub fn held_paths(sent: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_destinations(sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_beside_credentials(credentials: &[SecretBearing<'_>], held: &[String], sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
@@ -5786,7 +5788,7 @@ pub trait AccountLogin: Send + Sync {
 // makes when it moves each into a Registry secret (universal-exports' write of a pool; `credential_scope` picks the scope key).
 pub struct InlineCredential { pub account: String, pub key: String /* path joined with `.` */, pub path: Vec<String> /* from the record's root: `account`, the account, `settings`, ... */, pub value: Zeroizing<String> }   // no Debug of the value
 pub fn inline_credentials(definition: &StoredRecord, reports: &Reports) -> Result<Vec<InlineCredential>, String>;
-    // each setting its kind's schema marks `x-sensitive`, at any depth and in a list (`SecretBearing::literal_paths`, the one walk `redact`, `resolve`
+    // each setting its kind's schema marks a secret (`provider_secrets::is_secret`), at any depth and in a list (`SecretBearing::literal_paths`, the one walk `redact`, `resolve`
     // and the move share; a position in a list is a decimal step of the path, and `set_at` takes it; the walk `redact_pool`
     // makes; an old `anthropic-auth-token`'s `auth_token`) holding a text but `<redacted>`; a reference and a harness kind are
     // skipped. Err (never a value) names the kind and provider of an account no host reports that holds a text, and an account

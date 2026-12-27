@@ -1710,7 +1710,7 @@ provider, never to whichever offers it:
 A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is refused, and the message names
 `openai-api-key`. A Station that does not load a provider cannot use its accounts, and says so when a Run would draw one.
 
-- **Credentials.** A setting the kind's schema marks `x-sensitive` is a credential. It holds `{ secret = "<name>" }`,
+- **Credentials.** A setting the kind's schema marks `x-sensitive` or `writeOnly` is a credential. It holds `{ secret = "<name>" }`,
   a `[secret.<name>]` leased for each Run like any loadout secret. A kind with one credential and none named reads the
   account's `secret`, else the secret named like the account. A credential written in the record is refused
   unless the pool says `allow_inline_credentials = true`, which is off by default; a reference of any other form (an

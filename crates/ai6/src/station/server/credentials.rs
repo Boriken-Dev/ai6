@@ -8,6 +8,7 @@
 //! is revoked as soon as that approval expires or is revoked.
 
 use crate::TimelineDetailKey;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,6 +16,7 @@ use std::time::Duration;
 use crate::directorates::m::compartments::FieldPrincipal;
 use crate::directorates::m::config::ConfigRecord;
 use crate::directorates::m::mission::Mission;
+use crate::directorates::m::provider_secrets::{SecretBearing, holds_literal};
 use crate::directorates::m::roster::Agent;
 use crate::directorates::medical::exposure::{ExposureGate, Restriction};
 use crate::directorates::q::outbound::{self, SecretSet};
@@ -346,49 +348,23 @@ impl Finder {
             .as_map()
             .clone_in(guatiao::Alloc::wiping())
             .map_err(|_| format!("the settings of {provider:?} cannot be handed to it"))?;
-        if let Some(schema) = self
-            .plugins
-            .config_schema(provider)
-            .and_then(guatiao::schema::read::SchemaRef::new)
-        {
-            self.resolve(schema.fields().collect(), &mut settings, within)?;
+        let schema = self.plugins.config_schema(provider);
+        if let Some(schema) = schema.and_then(guatiao::schema::read::SchemaRef::new) {
+            refuse_literals(schema.fields().collect(), &settings)?;
         }
+        // The instance whose settings these are is the last one entered.
+        let instance = within.last().cloned().unwrap_or_default();
+        let within = RefCell::new(within);
+        SecretBearing {
+            schema,
+            listed: &[],
+        }
+        .resolve(&mut settings, &|reference| {
+            let user = SecretUser::Record(ConfigRecord::SecretProvider, &instance);
+            self.read(reference, user, &mut within.borrow_mut())
+        })
+        .map_err(|why| format!("its setting {why}"))?;
         Ok(settings.into())
-    }
-
-    /// Replaces each value in `settings` that its field marks `x-sensitive` with what its secret
-    /// reference reads, at any depth of nested fields.
-    fn resolve(
-        &self,
-        fields: Vec<guatiao::schema::read::FieldRef<'_>>,
-        settings: &mut guatiao::Map,
-        within: &mut Vec<String>,
-    ) -> Result<(), String> {
-        for field in fields {
-            let name = field.key();
-            let Some(value) = settings.get_mut(name) else {
-                continue;
-            };
-            if field.is_sensitive() {
-                let reference =
-                    <crate::bootstrap::SecretRef as guatiao::FromValue>::from_value(value)
-                        .map_err(|_| {
-                            format!("its setting `{name}` is a credential: a secret reference")
-                        })?;
-                // The instance whose settings these are is the last one entered.
-                let instance = within.last().cloned().unwrap_or_default();
-                let user = SecretUser::Record(ConfigRecord::SecretProvider, &instance);
-                let read = self.read(&reference, user, within)?;
-                let alloc = guatiao::Alloc::wiping();
-                *value = guatiao::Value::from(
-                    guatiao::Text::new_in(alloc, read.as_str())
-                        .map_err(|_| format!("its setting `{name}` cannot be held"))?,
-                );
-            } else if let Some(inner) = guatiao::TryAsMut::<guatiao::Map>::try_as_mut(value) {
-                self.resolve(field.kind().fields().collect(), inner, within)?;
-            }
-        }
-        Ok(())
     }
 
     /// What `reference` reads for `user`, the record that names it.
@@ -423,6 +399,31 @@ impl Finder {
                 )
             })
     }
+}
+
+/// Refuses a credential written into the settings themselves, in a field marked `x-sensitive`. One in a field marked
+/// a secret in another way, or in a list, is used as it is until the record is saved, which moves it into a secret.
+fn refuse_literals(
+    fields: Vec<guatiao::schema::read::FieldRef<'_>>,
+    settings: &guatiao::Map,
+) -> Result<(), String> {
+    for field in fields {
+        let name = field.key();
+        let Some(value) = settings.get(name) else {
+            continue;
+        };
+        let table = guatiao::TryAsRef::<guatiao::Map>::try_as_ref(value);
+        if field.is_sensitive() {
+            if table.is_none() || holds_literal(value) {
+                return Err(format!(
+                    "its setting `{name}` is a credential: a secret reference (saving the record moves the value into a secret)"
+                ));
+            }
+        } else if let Some(inner) = table {
+            refuse_literals(field.kind().fields().collect(), inner)?;
+        }
+    }
+    Ok(())
 }
 
 /// Why a provider could not be built, without the provider's own words where they could quote

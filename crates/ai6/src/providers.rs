@@ -7,7 +7,7 @@ use guatiao::{Alloc, FromValue, List, Map, TryAsMut, TryAsRef, Value};
 use guatiao_serde::SerdeValue;
 use serde::{Deserialize, Serialize};
 
-use crate::directorates::m::provider_secrets::SecretBearing;
+use crate::directorates::m::provider_secrets::{SecretBearing, is_secret};
 use crate::directorates::q::SecretProvider;
 use crate::provider_settings::ChosenSettings;
 
@@ -671,7 +671,7 @@ fn check_account_kind(
 }
 
 /// Judges the settings of an account against its kind's schema as the hosts report it. A property the
-/// schema marks `x-sensitive` is a credential: it holds `{ secret = "<name>" }`, and a value written in
+/// schema marks a secret ([`is_secret`]) is a credential: it holds `{ secret = "<name>" }`, and a value written in
 /// the record, or an inline `{ provider, key }` reference, is refused unless `inline` allows it.
 fn check_kind_settings(
     path: &str,
@@ -727,7 +727,7 @@ fn refuse_credentials_of_a_sign_in(
         return Ok(());
     };
     for (key, _) in settings.iter() {
-        if schema.find(key).is_some_and(|field| field.is_sensitive()) {
+        if schema.find(key).is_some_and(|field| is_secret(&field)) {
             return Err(format!(
                 "{path}: {key:?} of provider {provider:?} kind {kind:?} is a credential, and the account takes its credentials from the provider's sign-in (credentials = \"sign-in\"): leave it out of the settings"
             ));
@@ -774,14 +774,15 @@ fn named_secret(value: &Value) -> bool {
     })
 }
 
-/// The keys of `schema`, a kind's settings schema, that hold a credential: the properties it marks `x-sensitive`.
+/// The keys of `schema`, a kind's settings schema, that hold a credential: the properties it marks a secret
+/// ([`is_secret`]).
 #[must_use]
 pub fn credential_keys(schema: &Value) -> Vec<String> {
     SchemaRef::new(schema)
         .map(|schema| {
             schema
                 .fields()
-                .filter(FieldRef::is_sensitive)
+                .filter(|field| is_secret(field))
                 .map(|field| field.key().to_owned())
                 .collect()
         })
@@ -839,7 +840,7 @@ pub fn check_kind_schema(
                 "{path}: provider {provider:?} kind {kind:?} has no setting {key:?} ({has})"
             ));
         };
-        if field.is_sensitive() {
+        if is_secret(field) {
             check_credential(path, provider, kind, key, value, inline)?;
         } else {
             validate_value(*field, value).map_err(|error| {
@@ -941,7 +942,7 @@ fn check_settings(
         };
         // Whether what a reference names is long enough, or of the right form, is seen when it is read.
         if kind == <dyn SecretProvider>::NAME
-            && field.is_sensitive()
+            && is_secret(field)
             && given_by_reference(settings.get(key))
         {
             continue;

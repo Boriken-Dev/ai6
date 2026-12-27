@@ -19,6 +19,7 @@ use coqui_acp_api::{
 use coqui_acp_harness::LocalSpawner;
 use guatiao::schema::SchemaRef;
 
+use crate::directorates::m::provider_secrets::is_secret;
 use crate::directorates::q::Account;
 use crate::directorates::q::sign_in::SignedIn;
 use crate::provider_settings::ChosenSettings;
@@ -208,7 +209,7 @@ pub fn sign_in(
                     }
                 )));
             }
-            Some(field) if field.is_sensitive() => {
+            Some(field) if is_secret(&field) => {
                 return Err(SignInError::Input(format!(
                     "{key:?} is a secret: it is typed at the prompt and never given as `--input`, which shell history and process lists show"
                 )));
@@ -421,7 +422,7 @@ impl<I: BufRead + Send + 'static, O: Write + Send + 'static> LoginPrompter for T
             } else {
                 field.title()
             };
-            let secret = field.is_sensitive();
+            let secret = is_secret(&field);
             let hidden = secret.then(self.hide);
             let note = match (secret, hidden.as_ref().is_some_and(Hidden::is_hidden)) {
                 (false, _) => "",

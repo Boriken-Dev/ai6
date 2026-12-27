@@ -61,7 +61,7 @@ The reference is `{ provider = "file", key = "..." }` (also `env`, and any loade
 `{ secret = "name" }` for a `[secret.<name>]`. The gateway reads it when it builds the provider and
 holds the value in memory only, wiped as it is handed over; it never writes it back. A secret kept
 in the Registry is sealed to Stations and the gateway is none, so name another provider. Which fields
-are credentials is the provider's own schema (a field it marks `x-sensitive`) and the `unex` record's
+are credentials is the provider's own schema (a field it marks `x-sensitive` or `writeOnly`) and the `unex` record's
 `secret_fields`; no name is assumed, so a field neither names is read as written. A literal in such a
 field still works and is reported as a weakening that names the reference as the fix.
 
@@ -69,7 +69,8 @@ Wherever the `unex` record is shown (`GET /v1/user/roster/unex`, so `ai6ctl` and
 literal in `secret_fields` reads `<redacted>` and a reference is shown as it is. A record read and written
 back keeps the stored literal where it sends `<redacted>`. The same holds for every record that holds a
 provider's settings (a secret provider, a Source, a Theater's transport, an Agent's handler, a pool's
-account): what the provider's schema marks `x-sensitive` is never read back, in the entries of a list
+account): what the provider's schema marks a secret (`x-sensitive` or `writeOnly`, on the setting or on what an
+optional one wraps) is never read back, in the entries of a list
 too, and of a provider no host reports no text is. The stored literal is kept at its own place: in a list by
 its position, while the list is as long as it was and at most one entry was changed. A list changed further
 is refused where it sends `<redacted>`: write its credentials again.
