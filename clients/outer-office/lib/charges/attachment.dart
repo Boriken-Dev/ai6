@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../assistant/waiting_messages.dart';
 import '../routes/browser_link.dart';
 import '../routes/socket_uri.dart';
 
@@ -195,6 +196,27 @@ class Attachment extends ChangeNotifier {
   /// What the gateway last refused, in its words; cleared by the next thing that works.
   String? refusal;
 
+  /// What the person wrote while a permission request waited.
+  late final waiting = WaitingMessages(notifyListeners);
+
+  /// The permission requests nobody has answered and whose turn goes on.
+  final _asked = <String>{};
+
+  /// Whether the Run says when a turn begins and ends; a Mission's Run does not.
+  bool get tellsTurns => target is! MissionTarget;
+
+  /// Whether a message has to wait for the turn under way.
+  bool get turnRuns => busy && tellsTurns;
+
+  /// Whether the Run waits for an answer to a permission request.
+  bool get requestWaits => _asked.isNotEmpty;
+
+  /// The message of [waiting] sent last, until the Run shows it.
+  WaitingMessage? _handed;
+
+  /// Whether the turn of [_handed] is still to begin: the next one waits for it.
+  bool _begins = false;
+
   /// The answer to each permission request, by request ID, once one came.
   final Map<String, AttachFrame> answers = {};
 
@@ -263,8 +285,10 @@ class Attachment extends ChangeNotifier {
       case 'frame':
         final raw = body['frame'];
         if (raw is Map) _frame(AttachFrame.fromJson(raw.cast()));
+        _sendWaiting();
       case 'error':
         refusal = body['message'] as String? ?? 'The gateway refused.';
+        _handedRefused();
         // A refusal before the Run is attached to, or of the right to be, is final.
         final code = body['code'];
         if (client == null ||
@@ -286,15 +310,35 @@ class Attachment extends ChangeNotifier {
       case 'ready':
         busy = frame.data['busy'] == true;
         phase = AttachPhase.live;
+        _begins = false;
+        // The history is told before this: a message that is not in it did not arrive.
+        if (_handed case final lost?) waiting.putBack(lost);
+        _handed = null;
       case 'turn':
         busy = frame.data['state'] == 'begun';
+        if (busy) _begins = false;
+        if (!busy) _asked.clear();
+      case 'prompt':
+        if (_handed != null && frame.text('text') == _handed!.text) {
+          _handed = null;
+          if (!tellsTurns) _begins = false;
+        }
+      case 'permission':
+        final request = frame.text('request');
+        if (!answers.containsKey(request)) _asked.add(request);
+      case 'interrupted':
+        waiting.hold('the turn was interrupted');
       case 'answered':
+        _asked.remove(frame.text('request'));
         answers[frame.text('request')] ??= frame;
       case 'closed':
         phase = AttachPhase.ended;
         busy = false;
+        _asked.clear();
+        waiting.hold('this Run has closed');
       case 'error':
         refusal = frame.text('reason');
+        if (frame.text('refused') == 'prompt') _handedRefused();
     }
     if (_drawn.contains(frame.kind)) frames.add(frame);
   }
@@ -326,10 +370,63 @@ class Attachment extends ChangeNotifier {
   /// Whether the person may type and answer now.
   bool get attached => _canSend;
 
-  /// Sends [text] to the Run as this person's prompt.
+  /// Sends [text] to the Run as this person's prompt. While a permission request waits it is
+  /// kept in [waiting] and answers nothing: the Station takes a prompt at once and cannot give
+  /// it back.
   void prompt(String text) {
     if (!_canSend || text.trim().isEmpty) return;
-    _channel!.send(jsonEncode({'type': 'prompt', 'text': text}));
+    if (requestWaits || (waiting.isNotEmpty && waiting.held == null)) {
+      waiting.add(WaitingMessage(text));
+      return;
+    }
+    _sendPrompt(text);
+  }
+
+  void _sendPrompt(String text) =>
+      _channel!.send(jsonEncode({'type': 'prompt', 'text': text}));
+
+  /// Sends the next message that waits, once the turn has ended. A Mission's Run tells no turns
+  /// and is over with its work, so there a message goes when the request is answered.
+  void _sendWaiting() {
+    if (_channel == null ||
+        phase != AttachPhase.live ||
+        turnRuns ||
+        requestWaits ||
+        _begins ||
+        waiting.held != null ||
+        waiting.isEmpty) {
+      return;
+    }
+    final next = waiting.takeNext();
+    _handed = next;
+    _begins = true;
+    _sendPrompt(next.text);
+  }
+
+  /// Lets a held queue go on, from its next message.
+  void sendNextWaiting() {
+    waiting.release();
+    _sendWaiting();
+    notifyListeners();
+  }
+
+  /// The Run or the gateway refused the message sent last: it waits again, for the person.
+  void _handedRefused() {
+    final refused = _handed;
+    if (refused == null) return;
+    _handed = null;
+    _begins = false;
+    waiting
+      ..putBack(refused)
+      ..hold('the last one was refused');
+  }
+
+  /// Gives what waits to the Station as the person leaves: it keeps each for a turn of its own.
+  void _handOver() {
+    if (!_canSend || waiting.held != null) return;
+    for (final message in waiting.takeAll()) {
+      _sendPrompt(message.text);
+    }
   }
 
   /// Answers permission [request] with [option]; the Run takes the first answer.
@@ -357,6 +454,7 @@ class Attachment extends ChangeNotifier {
     final channel = _channel;
     if (channel != null && _canSend) {
       try {
+        _handOver();
         channel.send(jsonEncode({'type': 'detach'}));
       } on Object {
         // The socket is gone already; the gateway lets the attachment go.
@@ -382,6 +480,7 @@ class Attachment extends ChangeNotifier {
       final channel = _channel;
       if (channel != null && _canSend) {
         try {
+          _handOver();
           channel.send(jsonEncode({'type': 'detach'}));
         } on Object {
           // As in detach.

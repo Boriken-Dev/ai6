@@ -771,6 +771,242 @@ void main() {
     expect(find.byKey(const ValueKey('attach-reconnect')), findsNothing);
   });
 
+  group('a message written while a permission request waits', () {
+    const request = {
+      'request': 7,
+      'tool': 'Run a command',
+      'detail': 'git push',
+      'options': [
+        {'id': 'allow', 'label': 'Allow once'},
+        {'id': 'deny', 'label': 'Deny'},
+      ],
+    };
+
+    Future<FakeAttach> asked(
+      WidgetTester tester, {
+      bool interrupt = false,
+    }) async {
+      final socket = await _attach(tester, interrupt: interrupt);
+      socket.attached();
+      socket.frame(1, 'turn', {'state': 'begun'});
+      socket.frame(2, 'permission', request);
+      socket.frame(3, 'ready', {'busy': true});
+      await _flush(tester);
+      return socket;
+    }
+
+    Future<void> queue(WidgetTester tester, String words) async {
+      await tester.enterText(_field, words);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await _flush(tester);
+    }
+
+    List<Object?> said(FakeAttach socket) => [
+      for (final prompt in socket.ofType('prompt')) prompt['text'],
+    ];
+
+    testWidgets(
+      'waits with the reason, answers nothing, and goes when the turn has ended',
+      (tester) async {
+        final socket = await asked(tester);
+        await queue(tester, 'then run the tests');
+        await queue(tester, 'and tell me');
+
+        expect(said(socket), isEmpty);
+        expect(socket.ofType('answer'), isEmpty);
+        expect(find.byType(PermissionCard), findsOneWidget);
+        expect(_textOf(tester, _field), '');
+        expect(find.text('then run the tests'), findsOneWidget);
+        expect(
+          find.text(
+            'The Run waits for an answer to its request. What you wrote goes '
+            'when its turn has ended.',
+          ),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.byKey(const ValueKey('permission-primary')));
+        socket.frame(4, 'answered', {
+          'request': 7,
+          'by': 'operator',
+          'option': 'allow',
+        });
+        await _flush(tester);
+        expect(socket.ofType('answer').single['option'], 'allow');
+        expect(said(socket), isEmpty, reason: 'its turn still runs');
+
+        socket.frame(5, 'turn', {'state': 'ended'});
+        await _flush(tester);
+        expect(said(socket), ['then run the tests']);
+        // The next one waits for the turn the first one starts.
+        socket.frame(6, 'prompt', {'text': 'then run the tests'});
+        await _flush(tester);
+        expect(said(socket), hasLength(1));
+        socket.frame(7, 'turn', {'state': 'begun'});
+        socket.frame(8, 'turn', {'state': 'ended'});
+        await _flush(tester);
+        expect(said(socket), ['then run the tests', 'and tell me']);
+        expect(find.byKey(const ValueKey('waiting-why')), findsNothing);
+      },
+    );
+
+    testWidgets('can be edited and taken back while it waits', (tester) async {
+      final socket = await asked(tester);
+      await queue(tester, 'first');
+      await queue(tester, 'second');
+      await tester.tap(find.byTooltip('Edit queued message').first);
+      await _flush(tester);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.enterText(find.byKey(const Key('queued-text')), 'changed');
+      await tester.tap(find.text('Save'));
+      await _flush(tester);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.byTooltip('Remove queued message').last);
+      await _flush(tester);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('second'), findsNothing);
+
+      socket.frame(4, 'turn', {'state': 'ended'});
+      await _flush(tester);
+      expect(said(socket), ['changed']);
+    });
+
+    testWidgets('stays after an interrupt until the person sends it', (
+      tester,
+    ) async {
+      final socket = await asked(tester, interrupt: true);
+      await queue(tester, 'go on with this');
+      await tester.tap(find.byTooltip('Stop'));
+      socket.frame(4, 'interrupted', {'by': 'operator'});
+      socket.frame(5, 'turn', {'state': 'ended'});
+      await _flush(tester);
+      expect(said(socket), isEmpty);
+      expect(find.textContaining('the turn was interrupted'), findsOneWidget);
+      await tester.tap(find.text('Send next'));
+      await _flush(tester);
+      expect(said(socket), ['go on with this']);
+    });
+
+    testWidgets('waits again when the Run refuses it', (tester) async {
+      final socket = await asked(tester);
+      await queue(tester, 'too much');
+      socket.frame(4, 'turn', {'state': 'ended'});
+      await _flush(tester);
+      expect(said(socket), ['too much']);
+      socket.frame(0, 'error', {
+        'reason': 'too many prompts wait',
+        'refused': 'prompt',
+      });
+      await _flush(tester);
+      expect(find.text('Refused: too many prompts wait'), findsOneWidget);
+      expect(find.byTooltip('Edit queued message'), findsOneWidget);
+      expect(said(socket), hasLength(1), reason: 'the person sends it again');
+    });
+
+    testWidgets('is handed to the Station when the person leaves', (
+      tester,
+    ) async {
+      final socket = await asked(tester);
+      await queue(tester, 'for later');
+      await tester.pumpWidget(const SizedBox());
+      await _flush(tester);
+      expect(
+        [for (final frame in socket.sent) frame['type']],
+        ['hello', 'prompt', 'detach'],
+      );
+      expect(socket.ofType('answer'), isEmpty);
+    });
+
+    testWidgets('to a Mission says that the answer sends it', (tester) async {
+      final socket = FakeAttach();
+      await _show(
+        tester,
+        AttachView(
+          token: 't',
+          target: const MissionTarget('G', 'm1'),
+          connect: () => socket,
+          canInterrupt: true,
+        ),
+      );
+      socket.attached();
+      socket.frame(1, 'permission', request);
+      socket.frame(2, 'ready', {'busy': false});
+      await _flush(tester);
+      await queue(tester, 'use the other branch');
+      expect(
+        find.text(
+          'The Run waits for an answer to its request. What you wrote goes to '
+          'it once the request is answered.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('until you say'), findsNothing);
+      expect(find.text('Send next'), findsNothing);
+    });
+
+    test('goes to a Mission once the request is answered', () async {
+      final socket = FakeAttach();
+      final attachment = Attachment(
+        token: 't',
+        target: const MissionTarget('G', 'm1'),
+        connect: () => socket,
+      )..connect();
+      addTearDown(attachment.dispose);
+      socket.attached();
+      socket.frame(1, 'permission', request);
+      socket.frame(2, 'ready', {'busy': true});
+      await pumpEventQueue();
+      attachment.prompt('use the other branch');
+      expect(said(socket), isEmpty);
+      // A Mission's Run says nothing of its turns, so the end of one is not waited for.
+      socket.frame(3, 'answered', {'request': 7, 'by': 'bo', 'option': 'deny'});
+      await pumpEventQueue();
+      expect(said(socket), ['use the other branch']);
+    });
+
+    test(
+      'is sent again when the connection was lost before it arrived',
+      () async {
+        final sockets = <FakeAttach>[];
+        final attachment = Attachment(
+          token: 't',
+          target: const ChargeTarget('m'),
+          connect: () {
+            sockets.add(FakeAttach());
+            return sockets.last;
+          },
+        )..connect();
+        addTearDown(attachment.dispose);
+        sockets.last.attached();
+        sockets.last.frame(1, 'permission', request);
+        sockets.last.frame(2, 'ready', {'busy': true});
+        await pumpEventQueue();
+        attachment.prompt('hello');
+        sockets.last.frame(3, 'turn', {'state': 'ended'});
+        await pumpEventQueue();
+        expect(said(sockets.last), ['hello']);
+        await sockets.last.drop();
+        await pumpEventQueue();
+        expect(attachment.phase, AttachPhase.dropped);
+
+        attachment.reconnect();
+        sockets.last.attached();
+        sockets.last.frame(4, 'ready', {'busy': false});
+        await pumpEventQueue();
+        expect(said(sockets.last), ['hello']);
+        // Once the Run has shown it, it is not sent again.
+        sockets.last.frame(5, 'prompt', {'text': 'hello'});
+        await sockets.last.drop();
+        await pumpEventQueue();
+        attachment.reconnect();
+        sockets.last.attached();
+        sockets.last.frame(6, 'ready', {'busy': false});
+        await pumpEventQueue();
+        expect(said(sockets.last), isEmpty);
+      },
+    );
+  });
+
   testWidgets('a command the Run refused is shown and the attachment stands', (
     tester,
   ) async {

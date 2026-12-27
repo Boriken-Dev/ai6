@@ -83,6 +83,11 @@ kinds that are Outer Office's own (views, proposals, cards, her avatar and Markd
 renderer in each of the two files. `chat_look.dart` makes the `ChatLook` of each theme from `OoTokens`.
 A widget the package provides is not kept here; a gap is a change in coqui-acp.
 
+A message written while a permission request waits is held in the app (`WaitingMessages`, `lib/assistant/waiting_messages.dart`;
+`Attachment.waiting` and `AssistantController.waiting`), since neither the Station nor the gateway can give one back. It is
+drawn by the package's `QueuePanel`, and only the end of the turn sends it. A Mission's Run sends no `turn` frame
+(`Attachment.tellsTurns`): there the answer to the request does.
+
 The transcript draws again only what changed, so what a renderer reads has to reach it:
 - An entry of the chat carries a key (its role and ID, else its place) and a version (`OoVersion`: role, text, time and the
   whole tree of the entry's `data`, maps and lists compared by what they hold), so `ooChatEntries` can make them again at each

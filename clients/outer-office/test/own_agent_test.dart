@@ -1259,6 +1259,116 @@ void ownAgentChatTests() {
       expect(find.text('Allowed'), findsOneWidget);
     });
 
+    group('a message written while a request waits', () {
+      Future<({_Chan channel, MoneypennyChat chat, _Links api})> asked(
+        WidgetTester tester,
+      ) async {
+        final run = await _pumpChat(tester);
+        run.channel.answer({
+          ..._ready(
+            entries: [
+              {
+                'role': 'permission',
+                'text': 'Run the tests',
+                'at': 1.0,
+                'data': {
+                  'id': 'p1',
+                  'title': 'Run the tests',
+                  'status': 'pending',
+                  'allow_label': 'Allow once',
+                  'refuse_label': 'Refuse',
+                },
+              },
+            ],
+          ),
+          'busy': true,
+        });
+        await tester.pump();
+        await tester.pump();
+        await tester.enterText(
+          find.descendant(
+            of: find.byType(Composer),
+            matching: find.byType(TextField),
+          ),
+          'then the docs',
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        return run;
+      }
+
+      List<Object?> of(_Chan channel, String type) => [
+        for (final frame in channel.sent)
+          if (frame['type'] == type) frame['text'] ?? frame['request'],
+      ];
+
+      testWidgets('waits, answers nothing, and goes when the turn has ended', (
+        tester,
+      ) async {
+        final run = await asked(tester);
+        expect(of(run.channel, 'message'), isEmpty);
+        expect(of(run.channel, 'permission'), isEmpty);
+        expect(find.text('Allow once'), findsOneWidget);
+        expect(find.byTooltip('Edit queued message'), findsOneWidget);
+        expect(
+          find.text(
+            'Your answer to the request is waited for. What you wrote goes '
+            'when the turn has ended.',
+          ),
+          findsOneWidget,
+        );
+        run.channel.answer({
+          'type': 'permission',
+          'permission': {'id': 'p1', 'status': 'allowed'},
+        });
+        await tester.pump();
+        await tester.pump();
+        expect(of(run.channel, 'message'), isEmpty);
+        run.channel.answer({'type': 'busy', 'busy': false});
+        await tester.pump();
+        await tester.pump();
+        expect(of(run.channel, 'message'), ['then the docs']);
+        expect(find.byTooltip('Edit queued message'), findsNothing);
+      });
+
+      testWidgets('stays when the person stops the turn, until they send it', (
+        tester,
+      ) async {
+        final run = await asked(tester);
+        await tester.tap(find.byTooltip('Stop'));
+        run.channel.answer({'type': 'busy', 'busy': false});
+        await tester.pump();
+        await tester.pump();
+        expect(of(run.channel, 'message'), isEmpty);
+        await tester.tap(find.text('Send next'));
+        await tester.pump();
+        expect(of(run.channel, 'message'), ['then the docs']);
+      });
+
+      testWidgets('is back in the composer in a new conversation', (
+        tester,
+      ) async {
+        final run = await asked(tester);
+        run.chat.controller.startOver();
+        await tester.pump();
+        await tester.pump();
+        expect(of(run.channel, 'message'), isEmpty);
+        expect(find.byTooltip('Edit queued message'), findsNothing);
+        expect(
+          tester
+              .widget<TextField>(
+                find.descendant(
+                  of: find.byType(Composer),
+                  matching: find.byType(TextField),
+                ),
+              )
+              .controller!
+              .text,
+          'then the docs',
+        );
+      });
+    });
+
     testWidgets('a request with no deadline from the gateway shows no time '
         'left of its own', (tester) async {
       ooClock = () => DateTime.fromMillisecondsSinceEpoch(1_800_000_000 * 1000);

@@ -2025,7 +2025,9 @@ checked" row and her Markdown with its references. The chat's look is a preset o
 `ChatLook`, made from each theme's tokens, so the six themes colour it as they colour the rest of the
 app. Where the chat takes the page, messages keep to a centred column and a view takes the whole
 width. She answers one message at a time, so while she does the composer offers Stop and no Send or
-Queue. The app's demo build
+Queue; only while a permission request of her agent waits is a message queued. It answers nothing,
+stands above the box where it can be edited or removed, and goes when the turn has ended, or after a
+stop or a failure when you press **Send next**. The app's demo build
 (`OO_DEMO=true`) shows a scripted sample conversation instead, labelled as one; it reaches no
 network and its proposals change nothing.
 
