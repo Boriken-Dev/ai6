@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Outer Office
+Comment=Operator app for AI6
+Exec=outer_office
+Icon=Dev.Boriken.OuterOffice
+Terminal=false
+Categories=Development;
+StartupWMClass=Dev.Boriken.OuterOffice

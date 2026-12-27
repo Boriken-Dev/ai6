@@ -113,7 +113,8 @@ flutter:
   assets:
     - assets/backdrops/
     - assets/brand/moneypenny-128.png
-    - assets/brand/outer-office-256.png
+    - assets/brand/outer-office-mark.png
+    - assets/brand/outer-office-notice.png
     - assets/record_forms.json
     - assets/fonts/LICENSE-Cinzel.txt
     - assets/fonts/LICENSE-Noto.txt
