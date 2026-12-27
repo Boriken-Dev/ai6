@@ -112,7 +112,7 @@ fn print_compartment(view: &CompartmentView) {
         println!("limit\t{}\t{}", name.as_str(), plain(&json(bound)));
     }
     for weakening in &view.weakenings {
-        println!("outside policy\t{}", plain(weakening));
+        println!("differs from default\t{}", plain(weakening));
     }
     for cover in entries(&view.covers) {
         println!("cover\t{cover}");
