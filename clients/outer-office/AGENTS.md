@@ -155,6 +155,11 @@ whose origin is not `https://` and the relying party ID is refused before the pr
   (`OoSettingsSection`, `away.ask()` before any `await`); `ooAppName` and `ooAppId` (`lib/app_name.dart`) are the
   app's one name and its stable Windows id. `MissionBoard.closeNotices()` runs from `didRequestAppExit`, so a toast
   is withdrawn before the app ends. A click id is looked up (`ApprovalsTarget`, `ConversationTarget`), never trusted.
+- A Runs address that names a Run does not filter the list: its `operation_id` says where the Run is, and the list is
+  `runsListRoute` (what the board remembers of the person's last list with no Run open). Read and write the list through it.
+- A word an Agent wrote is drawn through `revealInvisible` (a request's `shownAgent`, `shownKind`, `shownTarget`).
+  An Agent's form keeps its own words, which are sent back, and says above itself what hides in them. A test that puts
+  such a character in a fake gateway's answer sends it as UTF-8 bytes: `http.Response` from a string is Latin-1.
 - On a phone an open Run takes the top bar: `OoShell.barFor` with `RunPhoneBar` (`lib/shell/run_phone_bar.dart`), while
   the page heading and `RunDetail`'s own are not drawn (`openRunOf` decides for all three). Buttons that become two and a
   menu where they do not fit in one line are `OoOneRowOr` (`lib/widgets/oo_one_row.dart`); a test finds an entry of one of

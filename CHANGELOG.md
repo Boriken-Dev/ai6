@@ -68,7 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- **Open it**, which offers the next waiting Run after a decision, no longer narrows the Runs list to that Run's Operation.
+- In Outer Office a character that renders as nothing, such as a right-to-left override or a zero-width space, is told (`<U+202E>`) wherever an Agent's words of a request or a proposal are drawn: a green ink request's title, target and options, the dialogs that sign, refuse, rework and re-arm it, the Runs rows, Mission proposals and the Timeline. Titles and dialogs drew a target as it was written, so what a person signed could read as another name.
+- A Mission's page that waits on green ink scrolls as a whole on a phone or in a short window, with the request drawn in full; it overflowed a phone of 420 by 844.
+- Opening a Run from the bell, Overview, search, a Mission, the Timeline or **Open it** no longer narrows the Runs list to the Run's Operation: the list stays as the person had it, and the Run is shown open even when the list does not hold it. An address that names an Operation and no Run filters as before.
 - A line of names and values in Outer Office, such as "Agent quill · Mission release-2-4", breaks after a dot, never before one.
 - Outer Office's Runs table, its Operation filter and its search show and find an Operation by its name, as the group rows do; they showed and matched the ID.
 - In the reason of a green ink request, a word after "branch" is linked as a branch only when its name holds a `/`, a `_` or letters with digits. "Pushing this branch starts the public build" linked `starts`, and every other use of the word, to a branch page that does not exist. A branch with a plain name, such as `main`, links when written as `refs/heads/main`.
