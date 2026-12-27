@@ -168,6 +168,7 @@ pub ai6::bootstrap::oo::OoAgents::unverified: bool
 #[non_exhaustive] pub struct ai6::bootstrap::oo::OoAppearance
 pub ai6::bootstrap::oo::OoAppearance::backdrop: bool
 pub ai6::bootstrap::oo::OoAppearance::missions_as_table: bool
+pub ai6::bootstrap::oo::OoAppearance::runs_as_table: bool
 pub ai6::bootstrap::oo::OoAppearance::table_density: ai6::bootstrap::oo::OoTableDensity
 pub ai6::bootstrap::oo::OoAppearance::theme: core::option::Option<alloc::string::String>
 impl core::default::Default for ai6::bootstrap::oo::OoAppearance
@@ -2810,6 +2811,10 @@ pub ai6::directorates::m::policies::facts::PoolFacts::plain_http_beyond_loopback
 impl ai6::directorates::m::policies::facts::PoolFacts
 pub fn ai6::directorates::m::policies::facts::PoolFacts::of(&ai6::directorates::q::LoadoutCatalog) -> Self
 pub fn ai6::directorates::m::policies::facts::PoolFacts::of_pools<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a ai6::AccountPool>) -> Self
+#[non_exhaustive] pub struct ai6::directorates::m::policies::facts::RecordFacts
+pub ai6::directorates::m::policies::facts::RecordFacts::inline_credentials: alloc::vec::Vec<alloc::string::String>
+impl ai6::directorates::m::policies::facts::RecordFacts
+pub fn ai6::directorates::m::policies::facts::RecordFacts::of(&ai6::directorates::m::roster::Roster, &ai6::directorates::m::theaters::Theaters, core::option::Option<&ai6::directorates::q::LoadoutCatalog>) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::policies::facts::RepairFacts
 pub ai6::directorates::m::policies::facts::RepairFacts::permitted: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::policies::facts::RepairFacts::unattended: alloc::vec::Vec<alloc::string::String>
@@ -2854,6 +2859,7 @@ pub ai6::directorates::m::policies::facts::StationFacts::operations: ai6::direct
 pub ai6::directorates::m::policies::facts::StationFacts::peer: ai6::directorates::m::policies::facts::PeerFacts
 pub ai6::directorates::m::policies::facts::StationFacts::plugins: ai6::directorates::m::policies::facts::PluginFacts
 pub ai6::directorates::m::policies::facts::StationFacts::pools: ai6::directorates::m::policies::facts::PoolFacts
+pub ai6::directorates::m::policies::facts::StationFacts::records: ai6::directorates::m::policies::facts::RecordFacts
 pub ai6::directorates::m::policies::facts::StationFacts::repair: ai6::directorates::m::policies::facts::RepairFacts
 pub ai6::directorates::m::policies::facts::StationFacts::route: ai6::directorates::m::policies::facts::RouteFacts
 pub ai6::directorates::m::policies::facts::StationFacts::runner: ai6::directorates::m::policies::facts::RunnerFacts
@@ -2864,6 +2870,7 @@ impl ai6::directorates::m::policies::facts::StationFacts
 pub fn ai6::directorates::m::policies::facts::StationFacts::of(&ai6::directorates::m::roster::Roster, core::option::Option<&ai6::directorates::q::LoadoutCatalog>, core::option::Option<&ai6::directorates::registry::bona_fides::PinSet>, core::option::Option<&std::path::Path>, bool) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFacts::with_gateway(self, ai6::directorates::m::policies::facts::GatewayFacts) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFacts::with_inline_pool_credentials(self, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::directorates::m::policies::facts::StationFacts::with_record_credentials(self, &ai6::directorates::m::roster::Roster, &ai6::directorates::m::theaters::Theaters, core::option::Option<&ai6::directorates::q::LoadoutCatalog>) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFacts::with_sealing(self, ai6::directorates::m::policies::facts::SealingFacts) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFacts::with_unex(self, &ai6::directorates::m::config::UnexRecord) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::policies::facts::UnexFacts
@@ -2915,6 +2922,8 @@ pub trait ai6::directorates::m::policies::facts::PoolFactsSetters: coqui_builder
 pub fn ai6::directorates::m::policies::facts::PoolFactsSetters::inline_credentials(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub fn ai6::directorates::m::policies::facts::PoolFactsSetters::login_on_disk(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub fn ai6::directorates::m::policies::facts::PoolFactsSetters::plain_http_beyond_loopback(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub trait ai6::directorates::m::policies::facts::RecordFactsSetters: coqui_builder::builder::Holds<ai6::directorates::m::policies::facts::RecordFacts> + core::marker::Sized
+pub fn ai6::directorates::m::policies::facts::RecordFactsSetters::inline_credentials(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub trait ai6::directorates::m::policies::facts::RepairFactsSetters: coqui_builder::builder::Holds<ai6::directorates::m::policies::facts::RepairFacts> + core::marker::Sized
 pub fn ai6::directorates::m::policies::facts::RepairFactsSetters::permitted(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub fn ai6::directorates::m::policies::facts::RepairFactsSetters::unattended(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
@@ -2949,6 +2958,7 @@ pub fn ai6::directorates::m::policies::facts::StationFactsSetters::operations(se
 pub fn ai6::directorates::m::policies::facts::StationFactsSetters::peer(self, impl core::convert::Into<ai6::directorates::m::policies::facts::PeerFacts>) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFactsSetters::plugins(self, impl core::convert::Into<ai6::directorates::m::policies::facts::PluginFacts>) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFactsSetters::pools(self, impl core::convert::Into<ai6::directorates::m::policies::facts::PoolFacts>) -> Self
+pub fn ai6::directorates::m::policies::facts::StationFactsSetters::records(self, impl core::convert::Into<ai6::directorates::m::policies::facts::RecordFacts>) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFactsSetters::repair(self, impl core::convert::Into<ai6::directorates::m::policies::facts::RepairFacts>) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFactsSetters::route(self, impl core::convert::Into<ai6::directorates::m::policies::facts::RouteFacts>) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFactsSetters::runner(self, impl core::convert::Into<ai6::directorates::m::policies::facts::RunnerFacts>) -> Self
@@ -3202,6 +3212,7 @@ pub ai6::directorates::m::policies::StationFacts::operations: ai6::directorates:
 pub ai6::directorates::m::policies::StationFacts::peer: ai6::directorates::m::policies::facts::PeerFacts
 pub ai6::directorates::m::policies::StationFacts::plugins: ai6::directorates::m::policies::facts::PluginFacts
 pub ai6::directorates::m::policies::StationFacts::pools: ai6::directorates::m::policies::facts::PoolFacts
+pub ai6::directorates::m::policies::StationFacts::records: ai6::directorates::m::policies::facts::RecordFacts
 pub ai6::directorates::m::policies::StationFacts::repair: ai6::directorates::m::policies::facts::RepairFacts
 pub ai6::directorates::m::policies::StationFacts::route: ai6::directorates::m::policies::facts::RouteFacts
 pub ai6::directorates::m::policies::StationFacts::runner: ai6::directorates::m::policies::facts::RunnerFacts
@@ -3212,6 +3223,7 @@ impl ai6::directorates::m::policies::facts::StationFacts
 pub fn ai6::directorates::m::policies::facts::StationFacts::of(&ai6::directorates::m::roster::Roster, core::option::Option<&ai6::directorates::q::LoadoutCatalog>, core::option::Option<&ai6::directorates::registry::bona_fides::PinSet>, core::option::Option<&std::path::Path>, bool) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFacts::with_gateway(self, ai6::directorates::m::policies::facts::GatewayFacts) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFacts::with_inline_pool_credentials(self, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::directorates::m::policies::facts::StationFacts::with_record_credentials(self, &ai6::directorates::m::roster::Roster, &ai6::directorates::m::theaters::Theaters, core::option::Option<&ai6::directorates::q::LoadoutCatalog>) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFacts::with_sealing(self, ai6::directorates::m::policies::facts::SealingFacts) -> Self
 pub fn ai6::directorates::m::policies::facts::StationFacts::with_unex(self, &ai6::directorates::m::config::UnexRecord) -> Self
 pub struct ai6::directorates::m::policies::SystemFile
@@ -3298,6 +3310,8 @@ pub fn ai6::directorates::m::provider_secrets::SecretBearing<'a>::literals(&self
 pub fn ai6::directorates::m::provider_secrets::SecretBearing<'a>::redact(&self, &mut guatiao::value::types::map::Map)
 pub fn ai6::directorates::m::provider_secrets::SecretBearing<'a>::resolve(&self, &mut guatiao::value::types::map::Map, &dyn core::ops::function::Fn(&ai6::bootstrap::SecretRef) -> core::result::Result<zeroize::Zeroizing<alloc::string::String>, alloc::string::String>) -> core::result::Result<(), alloc::string::String>
 pub const ai6::directorates::m::provider_secrets::REDACTED: &str
+pub fn ai6::directorates::m::provider_secrets::changed_destinations(&guatiao::value::types::map::Map, &guatiao::value::types::map::Map, &[&str]) -> alloc::vec::Vec<alloc::string::String>
+pub fn ai6::directorates::m::provider_secrets::held_paths(&guatiao::value::types::map::Map, &[&str]) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::directorates::m::provider_secrets::keep_redacted(&mut guatiao::value::types::map::Map, &guatiao::value::types::map::Map)
 pub fn ai6::directorates::m::provider_secrets::set_at(&mut guatiao::value::types::map::Map, &[alloc::string::String], guatiao::value::value::Value) -> bool
 pub mod ai6::directorates::m::records
@@ -5418,6 +5432,7 @@ pub fn ai6::directorates::q::logins::add_login(&ai6::directorates::q::sealing::V
 pub fn ai6::directorates::q::logins::assign_renewals(&dyn ai6::directorates::registry::backend::RegistryBackend, &[(ai6::directorates::registry::accounts::AccountRef, &ai6::Account)], &dyn ai6::directorates::q::logins::LoginRenewer, &str, &[alloc::string::String], &ai6::station::limits::AccountLimits, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::q::logins::LoginNotice>>
 pub fn ai6::directorates::q::logins::login_accounts<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a ai6::AccountPool>) -> alloc::vec::Vec<(ai6::directorates::registry::accounts::AccountRef, &'a ai6::Account)>
 pub fn ai6::directorates::q::logins::renewal_due(&ai6::directorates::registry::accounts::LoginState, &ai6::station::limits::AccountLimits, f64) -> bool
+pub fn ai6::directorates::q::logins::round_clock(&dyn ai6::directorates::registry::backend::RegistryBackend, f64) -> f64
 pub fn ai6::directorates::q::logins::run_leases(&ai6::directorates::q::sealing::Vault, &[(ai6::directorates::registry::accounts::AccountRef, &ai6::Account)], &dyn ai6::directorates::q::logins::LoginRenewer, &std::path::Path, &ai6::station::limits::AccountLimits, f64) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::q::logins::LoginNotice>>
 pub fn ai6::directorates::q::logins::seal_login(&ai6::directorates::q::sealing::Vault, &ai6::directorates::registry::accounts::AccountRef, &ai6::directorates::q::logins::LoginFiles, &[ai6::directorates::q::sealing::Recipient], ai6::directorates::registry::sealed::SealedExpect, f64) -> core::result::Result<u64, ai6::directorates::q::logins::LoginError>
 pub fn ai6::directorates::q::logins::sealed_name(&ai6::directorates::registry::accounts::AccountRef) -> alloc::string::String
@@ -7171,6 +7186,7 @@ pub fn ai6::directorates::registry::accounts::AccountStore::limit_account(&self,
 pub fn ai6::directorates::registry::accounts::AccountStore::limit_account_for(&self, &ai6::directorates::registry::accounts::AccountRef, core::option::Option<f64>, core::time::Duration, core::time::Duration, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::accounts::AccountStore::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::accounts::AccountStore::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::accounts::AccountStore::registry_clock(&self, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::accounts::AccountStore::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::accounts::AccountStore::renew_account_claims(&self, &str, &mut dyn core::ops::function::FnMut() -> alloc::vec::Vec<ai6::directorates::registry::accounts::AccountUse>, core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::accounts::AccountStore::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
@@ -7189,6 +7205,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account(&self, &ai6:
 pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account_for(&self, &ai6::directorates::registry::accounts::AccountRef, core::option::Option<f64>, core::time::Duration, core::time::Duration, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::registry_clock(&self, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_account_claims(&self, &str, &mut dyn core::ops::function::FnMut() -> alloc::vec::Vec<ai6::directorates::registry::accounts::AccountUse>, core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
@@ -7207,6 +7224,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::limit_account(&self, &a
 pub fn ai6::directorates::registry::store::FileRegistry::limit_account_for(&self, &ai6::directorates::registry::accounts::AccountRef, core::option::Option<f64>, core::time::Duration, core::time::Duration, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::registry_clock(&self, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::store::FileRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_account_claims(&self, &str, &mut dyn core::ops::function::FnMut() -> alloc::vec::Vec<ai6::directorates::registry::accounts::AccountUse>, core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
@@ -7981,6 +7999,7 @@ pub fn ai6::directorates::registry::backend::AccountStore::limit_account(&self, 
 pub fn ai6::directorates::registry::backend::AccountStore::limit_account_for(&self, &ai6::directorates::registry::accounts::AccountRef, core::option::Option<f64>, core::time::Duration, core::time::Duration, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::backend::AccountStore::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::AccountStore::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::backend::AccountStore::registry_clock(&self, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::backend::AccountStore::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::AccountStore::renew_account_claims(&self, &str, &mut dyn core::ops::function::FnMut() -> alloc::vec::Vec<ai6::directorates::registry::accounts::AccountUse>, core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::AccountStore::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
@@ -7999,6 +8018,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account(&self, &ai6:
 pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account_for(&self, &ai6::directorates::registry::accounts::AccountRef, core::option::Option<f64>, core::time::Duration, core::time::Duration, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::registry_clock(&self, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_account_claims(&self, &str, &mut dyn core::ops::function::FnMut() -> alloc::vec::Vec<ai6::directorates::registry::accounts::AccountUse>, core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
@@ -8017,6 +8037,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::limit_account(&self, &a
 pub fn ai6::directorates::registry::store::FileRegistry::limit_account_for(&self, &ai6::directorates::registry::accounts::AccountRef, core::option::Option<f64>, core::time::Duration, core::time::Duration, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::registry_clock(&self, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::store::FileRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_account_claims(&self, &str, &mut dyn core::ops::function::FnMut() -> alloc::vec::Vec<ai6::directorates::registry::accounts::AccountUse>, core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
@@ -12820,6 +12841,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account(&self, &ai6:
 pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account_for(&self, &ai6::directorates::registry::accounts::AccountRef, core::option::Option<f64>, core::time::Duration, core::time::Duration, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::registry_clock(&self, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_account_claims(&self, &str, &mut dyn core::ops::function::FnMut() -> alloc::vec::Vec<ai6::directorates::registry::accounts::AccountUse>, core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
@@ -13355,6 +13377,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::limit_account(&self, &a
 pub fn ai6::directorates::registry::store::FileRegistry::limit_account_for(&self, &ai6::directorates::registry::accounts::AccountRef, core::option::Option<f64>, core::time::Duration, core::time::Duration, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::registry_clock(&self, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::store::FileRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_account_claims(&self, &str, &mut dyn core::ops::function::FnMut() -> alloc::vec::Vec<ai6::directorates::registry::accounts::AccountUse>, core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
@@ -19161,6 +19184,9 @@ pub ai6::wire::trials::QueuedTrial::baseline: alloc::string::String
 pub ai6::wire::trials::QueuedTrial::handle: core::option::Option<alloc::string::String>
 pub ai6::wire::trials::QueuedTrial::mission_id: alloc::string::String
 pub ai6::wire::trials::QueuedTrial::trial: ai6::directorates::registry::trials::Trial
+pub enum ai6::wire::Attention
+pub ai6::wire::Attention::NeedsPerson
+pub ai6::wire::Attention::WorthALook
 pub enum ai6::wire::CoverageState
 pub ai6::wire::CoverageState::Held
 pub ai6::wire::CoverageState::HeldElsewhere
@@ -19232,6 +19258,7 @@ pub ai6::wire::BoardQueueEntry::state: alloc::string::String
 pub ai6::wire::BoardQueueEntry::waiting: core::option::Option<alloc::string::String>
 pub struct ai6::wire::BoardRun
 pub ai6::wire::BoardRun::agent: core::option::Option<alloc::string::String>
+pub ai6::wire::BoardRun::attention: core::option::Option<ai6::wire::Attention>
 pub ai6::wire::BoardRun::exposure: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::BoardRun::mission_id: alloc::string::String
 pub ai6::wire::BoardRun::operation_id: alloc::string::String
@@ -22338,6 +22365,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::limit_account(&self, &a
 pub fn ai6::directorates::registry::store::FileRegistry::limit_account_for(&self, &ai6::directorates::registry::accounts::AccountRef, core::option::Option<f64>, core::time::Duration, core::time::Duration, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::registry_clock(&self, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::store::FileRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_account_claims(&self, &str, &mut dyn core::ops::function::FnMut() -> alloc::vec::Vec<ai6::directorates::registry::accounts::AccountUse>, core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
@@ -24890,6 +24918,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account(&self, &ai6:
 pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account_for(&self, &ai6::directorates::registry::accounts::AccountRef, core::option::Option<f64>, core::time::Duration, core::time::Duration, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::registry_clock(&self, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_account_claims(&self, &str, &mut dyn core::ops::function::FnMut() -> alloc::vec::Vec<ai6::directorates::registry::accounts::AccountUse>, core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
@@ -26338,6 +26367,7 @@ pub fn ai6::AccountStore::limit_account(&self, &ai6::directorates::registry::acc
 pub fn ai6::AccountStore::limit_account_for(&self, &ai6::directorates::registry::accounts::AccountRef, core::option::Option<f64>, core::time::Duration, core::time::Duration, f64) -> core::io::error::Result<f64>
 pub fn ai6::AccountStore::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::AccountStore::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
+pub fn ai6::AccountStore::registry_clock(&self, f64) -> core::io::error::Result<f64>
 pub fn ai6::AccountStore::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::AccountStore::renew_account_claims(&self, &str, &mut dyn core::ops::function::FnMut() -> alloc::vec::Vec<ai6::directorates::registry::accounts::AccountUse>, core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::AccountStore::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
@@ -26356,6 +26386,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account(&self, &ai6:
 pub fn ai6::directorates::registry::sql::SqlRegistry::limit_account_for(&self, &ai6::directorates::registry::accounts::AccountRef, core::option::Option<f64>, core::time::Duration, core::time::Duration, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::sql::SqlRegistry::registry_clock(&self, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::sql::SqlRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew_account_claims(&self, &str, &mut dyn core::ops::function::FnMut() -> alloc::vec::Vec<ai6::directorates::registry::accounts::AccountUse>, core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
@@ -26374,6 +26405,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::limit_account(&self, &a
 pub fn ai6::directorates::registry::store::FileRegistry::limit_account_for(&self, &ai6::directorates::registry::accounts::AccountRef, core::option::Option<f64>, core::time::Duration, core::time::Duration, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::store::FileRegistry::mark_sign_in_needed(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::record_account_usage(&self, &ai6::directorates::registry::accounts::AccountRef, u64, i64) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::store::FileRegistry::registry_clock(&self, f64) -> core::io::error::Result<f64>
 pub fn ai6::directorates::registry::store::FileRegistry::release_account(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::renew_account_claims(&self, &str, &mut dyn core::ops::function::FnMut() -> alloc::vec::Vec<ai6::directorates::registry::accounts::AccountUse>, core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
