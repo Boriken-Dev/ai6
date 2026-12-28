@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::borrowed::Lenders;
 use crate::carry::{add_copy, admin_of, branches_in_use, prune, remove_branch, remove_copy};
 use crate::clone::branch_name as is_branch_name;
 use crate::place::{Allowance, Dirs, Of, Place, name_in, open_file, top_of};
@@ -98,6 +99,8 @@ pub(crate) struct Worktree {
     /// The address of the repository, as the Station keeps it, for a clone the one it was made
     /// from: what `exports` asks.
     pub(crate) address: Option<String>,
+    /// The directories a person named to borrow objects from.
+    pub(crate) alternates: Vec<String>,
     /// How its Git commands run.
     pub(crate) run: Runner,
 }
@@ -222,6 +225,7 @@ impl Worktree {
             admin: Some(admin),
             top: None,
             address: spec.repository.clone(),
+            alternates: Vec::new(),
             run: *run,
         })
     }
@@ -262,6 +266,7 @@ impl Worktree {
             admin: Some(admin),
             top: None,
             address,
+            alternates: Vec::new(),
             run: *run,
         }))
     }
@@ -285,6 +290,8 @@ impl Worktree {
             return Err(wrong);
         }
         let place = self.place()?.with_refs()?.with_large_files(None)?;
+        let lenders = self.lenders(&spec.remote);
+        lenders.only(&place)?;
         let head = place
             .run(&["rev-parse", "--verify", "HEAD^{commit}"], &[])?
             .trim()
@@ -339,6 +346,8 @@ impl Worktree {
             let exec = |args: &[&str]| clean.git(args);
             publish_checks(&exec, "origin", target, &commit, branch, &checks)?;
         }
+        // What was borrowed may have changed since.
+        lenders.only(&place)?;
         // Each checkpoint replaces the last on the branch; it holds everything the last did.
         let refspec = format!("{commit}:refs/heads/{branch}");
         clean.git(&[
@@ -356,6 +365,14 @@ impl Worktree {
             commit,
             base: Some(self.base.clone()),
         })
+    }
+
+    /// Those whose objects may be read while work is pushed to `address`.
+    pub(crate) fn lenders<'a>(&'a self, address: &'a str) -> Lenders<'a> {
+        Lenders {
+            address,
+            named: &self.alternates,
+        }
     }
 
     /// What a push of this work onto `branch` of `remote` is checked for, or `None` when nothing
@@ -419,6 +436,7 @@ impl Worktree {
             admin: Some(admin),
             top: None,
             address: spec.repository.clone(),
+            alternates: Vec::new(),
             run: *run,
         })
     }
@@ -446,6 +464,7 @@ impl Worktree {
             git_dir: None,
             admin: None,
             address: spec.repository.clone(),
+            alternates: Vec::new(),
             run: *run,
         };
         house.base = match reopen.and_then(|report| report.base.as_deref()) {

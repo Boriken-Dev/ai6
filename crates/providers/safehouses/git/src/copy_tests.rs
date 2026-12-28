@@ -1498,3 +1498,195 @@ fn a_clone_is_as_git_makes_it() {
             .success()
     );
 }
+
+/// A repository beside `ground`'s with a commit of its own, which lists `address` as its remote.
+fn another(ground: &Ground, name: &str, address: Option<&str>) -> PathBuf {
+    let other = ground.at(name);
+    init(&other, &[]);
+    fs::write(other.join("theirs.md"), "of another repository\n").unwrap();
+    commit_all(&other, "another");
+    if let Some(address) = address {
+        git(&other, &["remote", "add", "origin", address]);
+    }
+    other
+}
+
+fn borrow(repo: &Path, objects: &str) -> PathBuf {
+    let list = repo.join(".git/objects/info/alternates");
+    fs::create_dir_all(list.parent().unwrap()).unwrap();
+    fs::write(&list, format!("# borrowed\n{objects}\n")).unwrap();
+    list
+}
+
+/// What a copy or a clone borrows from another repository is not pushed, however it is named, and
+/// the work stays.
+#[test]
+fn objects_of_another_repository_are_not_pushed() {
+    type Lead = fn(&Ground, &Path, &Path);
+    let leads: [(&str, Lead); 5] = [
+        ("named", |_, repo, other| {
+            borrow(repo, &text(&other.join(".git/objects")));
+        }),
+        ("named from where it is", |_, repo, _| {
+            borrow(repo, "../../../other/.git/objects");
+        }),
+        ("through one that lends", |ground, repo, other| {
+            let lender = another(ground, "lender", Some(&text(&ground.remote)));
+            borrow(&lender, &text(&other.join(".git/objects")));
+            borrow(repo, &text(&lender.join(".git/objects")));
+        }),
+        ("a link to its packs", |_, repo, other| {
+            git(other, &["repack", "--quiet", "-a", "-d"]);
+            let packs = repo.join(".git/objects/pack");
+            let _ = crate::clone::remove_tree(&packs);
+            link_to_dir(&other.join(".git/objects/pack"), &packs);
+        }),
+        ("the packs in the lists' directory", |_, repo, other| {
+            link_to_dir(
+                &other.join(".git/objects"),
+                &repo.join(".git/objects/info/more"),
+            );
+        }),
+    ];
+    for cloned in [false, true] {
+        for (what, lead) in leads {
+            let ground = ground();
+            let other = another(&ground, "other", None);
+            let (house, saving) = if cloned {
+                let house = open(&clone_spec(&ground.remote, &ground.at("clone")));
+                (house, saving("origin", Some("main")))
+            } else {
+                let state = ground.at("state");
+                let house = open(&spec(&ground.repo, &state, "work", Some(&ground.remote)));
+                (house, saving(&text(&ground.remote), None))
+            };
+            let repo = if cloned { &house.path } else { &ground.repo };
+            // Loose, so that a link in place of the packs takes nothing away.
+            let packs = git(repo, &["count-objects", "-v"]).contains("packs: 0");
+            fs::write(house.path.join("new.txt"), "new\n").unwrap();
+            if what == "a link to its packs" && !packs {
+                continue;
+            }
+            fs::create_dir_all(repo.join(".git/objects/info")).unwrap();
+            lead(&ground, repo, &other);
+            let before = git(&ground.remote, &["for-each-ref"]);
+            let refused = house.checkpoint(&saving).unwrap_err();
+            assert!(
+                refused.contains("where another repository keeps its objects")
+                    && refused.contains("`alternates` of the `git` safe house")
+                    && refused.contains("other"),
+                "{what}: {refused}"
+            );
+            assert_eq!(git(&ground.remote, &["for-each-ref"]), before, "{what}");
+            let work = fs::read_to_string(house.path.join("new.txt")).unwrap();
+            assert_eq!(work, "new\n", "{what}");
+        }
+    }
+}
+
+/// One that is named only once the work is made ready is seen before the push.
+#[test]
+fn objects_borrowed_meanwhile_are_not_pushed() {
+    let ground = ground();
+    let other = another(&ground, "other", None);
+    let state = ground.at("state");
+    let house = open(&spec(&ground.repo, &state, "work", Some(&ground.remote)));
+    fs::write(house.path.join("new.txt"), "new\n").unwrap();
+    let (repo, objects) = (ground.repo.clone(), text(&other.join(".git/objects")));
+    ACT.set(Some(Box::new(move |command| {
+        if command == "commit-tree" {
+            borrow(&repo, &objects);
+        }
+    })));
+    let refused = house.checkpoint(&saving(&text(&ground.remote), None));
+    ACT.set(None);
+    let refused = refused.unwrap_err();
+    assert!(refused.contains("another repository"), "{refused}");
+}
+
+/// `git clone --reference` and `--shared` leave a checkout that borrows: of the same repository it
+/// is saved as any, of another once a person named it.
+#[test]
+fn a_checkout_that_borrows_from_its_own_project_is_saved() {
+    let ground = ground();
+    let beside = |name: &str, args: &[&str]| {
+        let dir = ground.at(name);
+        git(
+            ground.root.path(),
+            &[&["clone", "--quiet", "-b", "main"], args, &[&text(&dir)]].concat(),
+        );
+        assert!(dir.join(".git/objects/info/alternates").exists(), "{name}");
+        dir
+    };
+    let remote = text(&ground.remote);
+    let lender = text(&ground.at("theirs"));
+    let stranger = another(
+        &ground,
+        "stranger",
+        Some("https://example.invalid/other.git"),
+    );
+    let cases = [
+        beside("referenced", &["--reference", &lender, &remote]),
+        beside("shared", &["--shared", &remote]),
+        beside("named", &["--reference", &text(&stranger), &remote]),
+    ];
+    for repo in cases {
+        let state = ground.at("state");
+        let mission = repo.file_name().unwrap().to_str().unwrap();
+        let mut house = open(&spec(&repo, &state, mission, Some(&ground.remote)));
+        fs::write(house.path.join("new.txt"), "new\n").unwrap();
+        if mission == "named" {
+            let refused = house.checkpoint(&saving(&remote, None)).unwrap_err();
+            assert!(refused.contains("stranger"), "{refused}");
+            house.alternates = vec![text(&stranger)];
+        }
+        let saved = house.checkpoint(&saving(&remote, None)).unwrap();
+        let new = format!("{}:new.txt", saved.commit);
+        assert_eq!(git(&ground.remote, &["show", &new]), "new\n", "{mission}");
+    }
+}
+
+/// A submodule whose `.git` names a repository elsewhere is not read, and the work with it is not
+/// saved; one that `git submodule` made is.
+#[test]
+fn a_submodule_of_another_repository_is_not_read() {
+    let ground = ground();
+    let other = another(&ground, "other", None);
+    let state = ground.at("state");
+    let house = open(&spec(&ground.repo, &state, "sub", None));
+    let sub = house.path.join("sub");
+    fs::write(
+        sub.join(".git"),
+        format!("gitdir: {}\n", text(&other.join(".git"))),
+    )
+    .unwrap();
+    let refused = house.checkpoint(&saving(&text(&ground.remote), None));
+    let refused = refused.unwrap_err();
+    assert!(
+        refused.contains("outside this checkout's repository") && refused.contains("other"),
+        "{refused}"
+    );
+    // It counts as changed, so nothing takes the copy for saved.
+    assert!(house.exports().unwrap().dirty);
+    assert!(house.finish().unwrap().kept);
+
+    let commit = git(&ground.repo.join("sub"), &["rev-parse", "HEAD"]);
+    let own = git(&house.path, &["rev-parse", "--absolute-git-dir"]);
+    let own = Path::new(own.trim()).join("modules/sub");
+    fs::create_dir_all(own.parent().unwrap()).unwrap();
+    fs::remove_file(sub.join(".git")).unwrap();
+    git(
+        ground.root.path(),
+        &[
+            "clone",
+            "--quiet",
+            "--separate-git-dir",
+            &text(&own),
+            &text(&ground.repo.join("sub")),
+            &text(&sub),
+        ],
+    );
+    let saved = house.checkpoint(&saving(&text(&ground.remote), None));
+    let listed = git(&ground.remote, &["ls-tree", &saved.unwrap().commit, "sub"]);
+    assert!(listed.contains(commit.trim()), "{listed}");
+}

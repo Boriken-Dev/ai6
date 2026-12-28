@@ -130,7 +130,7 @@ impl Allowance {
     }
 
     /// Takes `bytes` of `path` off what is left.
-    fn take(&mut self, path: &Path, bytes: u64) -> Result<(), Failure> {
+    pub(crate) fn take(&mut self, path: &Path, bytes: u64) -> Result<(), Failure> {
         if Instant::now() >= self.until {
             return Err(format!(
                 "reading {} timed out after {} seconds (`git_timeout_ms` of the `git` safe house); \
@@ -988,7 +988,12 @@ impl Place {
             let Some(sub) = self.submodule_at(&path) else {
                 continue;
             };
-            if Dirs::of(&sub)?.is_none() {
+            let Some(dirs) = Dirs::of(&sub)? else {
+                continue;
+            };
+            // Another repository's is not looked at, so what is there is not known to be saved.
+            if self.not_ours(&sub, &dirs).is_some() {
+                changed.push(path);
                 continue;
             }
             let inner = Self::open(&sub, &sub, self.run)?;
@@ -1037,6 +1042,25 @@ impl Place {
         (within && sub != top && sub.starts_with(&top)).then_some(sub)
     }
 
+    /// Why the submodule at `sub`, whose `.git` names `dirs`, is not read: they are neither in this
+    /// repository, where `git submodule` keeps them, nor in the working tree.
+    fn not_ours(&self, sub: &Path, dirs: &Dirs) -> Option<Failure> {
+        let ours: Vec<PathBuf> = [&self.dirs.common, &self.top]
+            .into_iter()
+            .filter_map(|dir| dir.canonicalize().ok().map(git_path))
+            .collect();
+        let strange = [&dirs.own, &dirs.common]
+            .into_iter()
+            .find(|dir| !ours.iter().any(|ours| dir.starts_with(ours)))?;
+        Some(format!(
+            "{} names {}, which is outside this checkout's repository: nothing is saved, and the \
+             work is left where it is. Have the submodule keep its repository here (`git \
+             submodule absorbgitdirs`), or remove that `.git`",
+            sub.join(".git").display(),
+            strange.display()
+        ))
+    }
+
     /// Stages all that changed in the working tree, as `git add --all` does, but what `left_out`
     /// (pathspecs) names. Git asks a second Git in a submodule, by the configuration there,
     /// whether it changed: so each is left out, and its commit is read as data.
@@ -1056,10 +1080,17 @@ impl Place {
             let update = |args: &[&str]| self.run_in(&self.top, args, &[]).map(drop);
             match fs::symlink_metadata(self.top.join(path)) {
                 Ok(meta) if meta.is_dir() => {
-                    let commit = self
-                        .submodule_at(path)
-                        .filter(|sub| matches!(Dirs::of(sub), Ok(Some(_))))
-                        .and_then(|sub| Self::open(&sub, &sub, self.run).ok())
+                    let sub = match self.submodule_at(path) {
+                        Some(sub) => Dirs::of(&sub).ok().flatten().map(|dirs| (sub, dirs)),
+                        None => None,
+                    };
+                    if let Some((sub, dirs)) = &sub
+                        && let Some(why) = self.not_ours(sub, dirs)
+                    {
+                        return Err(why);
+                    }
+                    let commit = sub
+                        .and_then(|(sub, _)| Self::open(&sub, &sub, self.run).ok())
                         .and_then(|sub| sub.run(&["rev-parse", "--verify", "HEAD"], &[]).ok());
                     if let Some(commit) = commit.as_deref().map(str::trim)
                         && commit != listed

@@ -384,6 +384,9 @@ pub(crate) const PLANTS: [Plant; 19] = [
             let other = beside.join("other");
             if !other.exists() {
                 init(&other, &[]);
+                // A repository of the same project lends its objects.
+                let (_, address) = try_git(repo, &["config", "--get", "remote.origin.url"], "");
+                set(&other, "remote.origin.url", address.trim());
                 fs::write(other.join("other.md"), "other\n").unwrap();
                 commit_all(&other, "other");
             }

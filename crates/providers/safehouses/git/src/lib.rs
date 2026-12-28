@@ -12,6 +12,7 @@
 
 ai6::guatiao::providers!(Git);
 
+mod borrowed;
 mod carry;
 mod clone;
 #[cfg(test)]
@@ -81,6 +82,11 @@ pub struct GitConfig {
     #[schema(format = "bytes")]
     #[map(default = OUTPUT_BYTES)]
     pub output_bytes: u64,
+    /// Directories of repositories on this machine a checkout may borrow objects from
+    /// (`git clone --reference`) while its work is pushed. One that lists the address the work
+    /// goes to as a remote of its own need not be named. Default none.
+    #[map(default)]
+    pub alternates: Vec<String>,
     /// Refuse to push work that shares no history with the branch it is based on or saved to,
     /// which is what a Mission started before a history reset would push back. Set `false` to
     /// push such work anyway. Default true.
@@ -106,6 +112,7 @@ impl Default for GitConfig {
             measure_every_ms: 250,
             carry_bytes: CARRY_BYTES,
             output_bytes: OUTPUT_BYTES,
+            alternates: Vec::new(),
             require_shared_root: true,
             allow_rewritten_base: false,
         }
@@ -144,7 +151,7 @@ impl SafeHouseProvider for Git {
     fn open(&self, spec: &Value) -> Result<Object<dyn SafeHouseRun>, ProviderError> {
         let spec = SafeHouseSpec::from_value(spec)
             .map_err(|error| refuse(Status::GUATIAO_ERR_BAD_VALUE, error))?;
-        let worktree = Worktree::open(
+        let mut worktree = Worktree::open(
             &spec,
             Runner {
                 timeout: std::time::Duration::from_millis(self.config.git_timeout_ms),
@@ -156,6 +163,7 @@ impl SafeHouseProvider for Git {
             },
         )
         .map_err(|error| refuse(Status::GUATIAO_ERR_INTERNAL, error))?;
+        worktree.alternates.clone_from(&self.config.alternates);
         Ok(GitSafeHouse(worktree).into_object())
     }
 }
