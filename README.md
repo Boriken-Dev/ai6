@@ -12,7 +12,7 @@ reaches nobody until the lock moves to it.
 
 It holds the packages from `pub.dev` (`pub/hosted/`, with their hashes in
 `pub/hosted-hashes/`) and the `guatiao` repository's files at the pinned revision
-(`pub/git/guatiao-<revision>/`), the `coqui-acp` repository's `bindings/dart` and the `coqui-aos` repository's `dart` at the pinned revisions (`pub/git/coqui-acp-<revision>/`, `pub/git/coqui-aos-<revision>/`, those directories alone), and the `cabuya` repository's `bindings/dart/cabuya` and the `coqui-transport-web` repository's `bindings/dart/coqui_transport_web` (`pub/git/cabuya-<revision>/`, `pub/git/coqui-transport-web-<revision>/`, those packages alone, without their tests) and the `caney` repository's package at its root (`pub/git/caney-<revision>/`: `lib/`, `bin/`, `macos/`, `tool/web/`, `pubspec.yaml` and the licence and docs, without its tests, goldens and other tools), at the versions `clients/outer-office/pubspec.lock` names on `main`
+(`pub/git/guatiao-<revision>/`), the `coqui-acp` repository's `bindings/dart` and the `coqui-aos` repository's `dart` at the pinned revisions (`pub/git/coqui-acp-<revision>/`, `pub/git/coqui-aos-<revision>/`, those directories alone), and the `cabuya` repository's `bindings/dart/cabuya` and the `coqui-transport-web` repository's `bindings/dart/coqui_transport_web` (`pub/git/cabuya-<revision>/`, `pub/git/coqui-transport-web-<revision>/`, those packages alone, without their tests) and the `caney` repository's package at its root (`pub/git/caney-<revision>/`: `lib/`, `bin/`, `macos/`, `android/`, `packages/caney_core/`, `tool/web/`, `pubspec.yaml` and the licence and docs, without its tests, goldens and other tools), at the versions `clients/outer-office/pubspec.lock` names on `main`
 at the commit below. There is no `pub/git/cache/`: an offline `pub get` takes a git package from
 its checkout and needs no clone, once the checkout has a `.git/pub-packages` file (empty is enough;
 pub fills it in). Git cannot carry a `.git` path, so whoever copies `pub/` adds it, as below,
@@ -22,7 +22,7 @@ package (the DevTools extension's prebuilt web app, wasm included); the rest of 
 hooks compile guatiao's crates from it. The Flutter SDK's own packages (`flutter`,
 `flutter_test`) come with the SDK and are not here.
 
-Built from `main` with guatiao a3ba8258 for the Dart packages, with the Flutter commit `sdk.lock` names (Dart 3.15 dev).
+Built from `main` with guatiao ef106208 for the Dart packages, with the Flutter commit `sdk.lock` names (Dart 3.15 dev).
 
 ## Use it
 
