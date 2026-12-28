@@ -103,6 +103,8 @@ pool_size = 2                         # connections of the one database the Regi
 url = "https://ai6.example"           # its origin; ai6ctl reads this, ca_file and client_cert
 ca_file = "enterprise-ca.pem"         # certificate authorities to trust for it, besides the system's; default: the system's alone
 client_cert = "auto"                  # ai6ctl: auto, none, a certificate thumbprint or subject query
+negotiate = "auto"                    # Outer Office signs in with the computer's Kerberos ticket: auto, after_success or off
+# spn = "HTTP/ai6.example"            # the service that ticket is asked for, by ai6ctl and the Windows app; default: HTTP/ and url's host
 # Both sides of the Station channel.
 station_token = { provider = "file", key = "station-token" }   # a Station publishes with it, and the gateway requires it
 # The gateway.
@@ -794,8 +796,10 @@ limit) bounds each HTTP request and the control commands take `--poll-interval S
 else `[unex] url` of the `ai6.cfg` found as above (`--config` included), else
 `http://127.0.0.1:7082`. Besides the system's roots it trusts the authorities of `--ca-file`, else
 `UNEX_CA_FILE`, else `[unex] ca_file` of that `ai6.cfg`; one that cannot be read or holds no
-certificate is refused before any request, naming the path. Its user token comes only from
-`UNEX_ACCESS_TOKEN`; it never reads `[unex] station_token`.
+certificate is refused before any request, naming the path. Its user token comes from
+`UNEX_ACCESS_TOKEN`, else with `--negotiate` (or `UNEX_AUTH=negotiate`) from [the computer's Kerberos
+ticket](access.md#signing-in-with-the-computers-account), asked for the service `[unex] spn` names; it
+never reads `[unex] station_token`.
 
 `--client-cert`, else `UNEX_CLIENT_CERT`, else `[unex] client_cert` selects the operator CLI's
 keystore certificate for HTTPS and WebSocket attachments. The default `auto` sends a sole
@@ -809,7 +813,8 @@ included, is end to end with Universal Exports.
 ### Outer Office: `[unex]` and `[oo]`
 
 Outer Office on the desktop reads the same `ai6.cfg`, found the same way, and takes `[unex] url`,
-`[unex] ca_file` and `[oo]`; another section is another program's, so it is left alone. A missing
+`[unex] ca_file`, [`[unex] negotiate` and `spn`](access.md#signing-in-with-the-computers-account)
+and `[oo]`; another section is another program's, so it is left alone. A missing
 or unreadable file is logged, by path and never quoting it, and the defaults apply. Saving an
 address in the app edits only the `url` line of `[unex]` and keeps everything else, comments
 included; a file spelled so that this cannot be done safely is refused and edited by hand.
@@ -823,6 +828,7 @@ ai6 config public --config /etc/ai6/ai6.cfg --output /opt/ai6/web/ai6.cfg
 ```
 
 It keeps an allow list, so a new key is private until someone says otherwise: the gateway's address,
+`[unex] negotiate`,
 and of `[oo]` its tables' numbers and booleans, `[oo.assets] cdn`,
 and the declared choices for `[oo.appearance] look`, `mode` and `table_density` and `[oo.chat] layout`. The address is written as the page's `[unex] url`: the host's `[unex]
 public_origin`, where browsers reach the gateway, else its `[unex] url`, since a host's own
@@ -856,6 +862,8 @@ server to serve the file, or to answer `404` for it.
 [unex]
 url = "https://ai6.example"           # desktop; on the web the page's own origin is the API
 ca_file = "enterprise-ca.pem"         # desktop: trusted as well as the system's roots, beside this file when relative
+negotiate = "auto"                    # sign in with the computer's ticket: auto, after_success or off
+# spn = "HTTP/ai6.example"            # desktop on Windows: the service a ticket is asked for
 
 [oo.appearance]
 look = "office"                       # office, dossier, black-ops, red-file or contrast; each has a light and a dark side

@@ -10,6 +10,11 @@ description = "Operator command for the AI6 Universal Exports API"
 readme = "README.md"
 exclude = [".*", "*.local.*"]
 
+[features]
+# `--negotiate` outside Windows, by the system's GSSAPI: building it needs the Kerberos development
+# files and libclang. On Windows it is always there and needs neither.
+negotiate = ["coqui-syshttp/negotiate"]
+
 [dependencies]
 # The bootstrap file's [unex] url and ca_file; no features, so none of the Station comes with it.
 ai6 = { path = "../ai6" }
@@ -20,7 +25,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "que
 coqui-syshttp = { workspace = true, features = ["reqwest"] }
 serde = { workspace = true, features = ["std"] }
 serde_json = { workspace = true }
-tokio = { workspace = true, features = ["io-std", "io-util", "net", "time"] }
+tokio = { workspace = true, features = ["io-std", "io-util", "net", "signal", "time"] }
 # `attach`: the WebSocket to the gateway, over TLS the way the HTTP client is (public roots and
 # the bootstrap file's `ca_file`).
 tokio-rustls = { workspace = true }
@@ -49,6 +54,9 @@ base64 = { workspace = true }
 data-encoding = { workspace = true, features = ["std"] }
 zeroize = { workspace = true }
 rpassword = "7"
+
+[target.'cfg(windows)'.dependencies]
+coqui-syshttp = { workspace = true, features = ["negotiate", "reqwest"] }
 
 [dev-dependencies]
 coqui-sslcontext = { workspace = true, features = ["issue"] }

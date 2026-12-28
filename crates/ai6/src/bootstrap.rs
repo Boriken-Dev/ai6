@@ -711,6 +711,35 @@ pub struct UnexLinkSettings {
 pub const DEFAULT_PAGES_LISTEN: SocketAddr =
     SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 7083);
 
+/// When Outer Office signs in by itself with the Kerberos ticket the person's computer holds.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub enum SignInByTicket {
+    /// Once when the sign-in page opens, and in a browser not again after a refusal until the
+    /// button has worked.
+    #[default]
+    #[map(rename = "auto")]
+    Auto,
+    /// As `auto`, but only where the button has worked before.
+    #[map(rename = "after_success")]
+    AfterSuccess,
+    /// Never, and the page has no button for it.
+    #[map(rename = "off")]
+    Off,
+}
+
+impl SignInByTicket {
+    /// The word a file spells it with.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::AfterSuccess => "after_success",
+            Self::Off => "off",
+        }
+    }
+}
+
 /// `[unex]`: where Universal Exports is, for its clients, and how it runs, for itself.
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, ToValue, FromValue, Schema)]
@@ -733,6 +762,17 @@ pub struct UnexSettings {
     /// certificate whose issuer the server asks for.
     #[schema(title = "Operator CLI client certificate")]
     pub client_cert: Option<String>,
+    /// When Outer Office signs in by itself with the Kerberos ticket the person's computer
+    /// holds, where the gateway takes one: `auto` tries once when the sign-in page opens,
+    /// `after_success` only where the page's button has worked before, `off` never, and shows
+    /// no button. Default: `auto`.
+    #[schema(title = "Sign in with the computer's ticket")]
+    pub negotiate: Option<SignInByTicket>,
+    /// The Kerberos service `ai6ctl --negotiate` and Outer Office on Windows ask a ticket for,
+    /// `HTTP/NAME`. A browser chooses its own. Default: `HTTP/` and the host of `url` as it is
+    /// written, no DNS alias followed.
+    #[schema(title = "Universal Exports' Kerberos service")]
+    pub spn: Option<String>,
     /// The credential of the Station channel: a Station publishes with it, and Universal Exports
     /// accepts it. `ai6ctl` never reads it. Default: none. A gateway that listens on loopback
     /// then makes one in its state directory, for its owner alone, and a Station of the same user
@@ -2883,6 +2923,14 @@ mod tests {
         (
             ".unex.client_cert",
             "the certificate ai6ctl presents when it reaches the gateway",
+        ),
+        (
+            ".unex.negotiate",
+            "whether a client signs in by ticket, read before anybody is signed in",
+        ),
+        (
+            ".unex.spn",
+            "the service a client asks a ticket for, read before anybody is signed in",
         ),
         (
             ".unex.station_token",

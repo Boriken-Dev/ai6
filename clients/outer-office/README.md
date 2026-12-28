@@ -540,7 +540,11 @@ How often each page asks again (`[oo.refresh]`), how a Mission control is follow
 scrollback and reconnects (`[oo.terminal]`) and how much a text field takes (`[oo.limits]`) are
 `ai6.cfg` tables too; every key is optional and the example shows the defaults. On the desktop the
 app reads the same `ai6.cfg` as the other programs on the machine (`AI6_CONFIG`, else the user's
-then the system's configuration directory), and takes `[unex] url`, `[unex] ca_file` and `[oo]`.
+then the system's configuration directory), and takes `[unex] url`, `ca_file`, `negotiate` and `spn`
+and `[oo]`. `[unex] negotiate` says when the app signs in by itself with the Kerberos ticket the computer
+holds (`lib/sso/`): a browser sends it for sites it trusts, the Windows app takes it from the logon
+session, and other desktops have none ([Single
+sign-on](https://boriken-dev.github.io/ai6/access/#signing-in-with-the-computers-account)).
 
 Open **Account → Preferences → Outer Office settings** to edit these settings. The web app
 starts from the deployment's settings and saves your edits with your account in Universal
