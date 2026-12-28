@@ -552,8 +552,8 @@ async fn a_grant_keeps_the_forward_rules_it_was_made_with() {
     assert_eq!(served.registry.node_grants().unwrap().len(), 1);
 }
 
-/// Who may write a Theater record besides what [`ROLES`] says: the operator, and the viewer who
-/// holds no right to grant on the host.
+/// Who may write a Theater record, and with it where credentials go, besides what [`ROLES`] says: the operator, and
+/// the viewer who holds no right to grant on the host.
 const THEATER_ROLES: &str = r#"
     [role.theaters]
     actions = ["config.read", "config.manage"]
@@ -566,6 +566,16 @@ const THEATER_ROLES: &str = r#"
     [[rule]]
     subject = "person:viewer-007"
     scope = "config:theater"
+    role = "theaters"
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:secret"
+    role = "theaters"
+
+    [[rule]]
+    subject = "person:viewer-007"
+    scope = "config:secret"
     role = "theaters"
 "#;
 

@@ -827,8 +827,8 @@ pub(super) fn intake_gap(
     })
 }
 
-/// `unreviewed` are the variables of `environment` that no harness's own login is handed over beside
-/// ([`super::moved_requests`]).
+/// `unreviewed` are the variables of `environment` that no harness's own login is handed over beside, nor the secrets
+/// of a loadout joined with the one that sets them ([`super::moved_requests`]).
 fn issue_for(
     state: &DaemonState,
     holder: Holder<'_>,
@@ -871,6 +871,7 @@ fn issue_for(
     let mut leases = Leases::default();
     let mut withheld = Vec::new();
     if let Some((mission, exposure)) = loadout_of.filter(|_| !trial) {
+        super::moved_requests::check_joined(catalog, loadouts, unreviewed, environment)?;
         withheld = issue_loadout(
             state,
             (catalog, &broker),

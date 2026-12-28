@@ -607,7 +607,8 @@ fn judge_turn(
     let mut read_with = BTreeSet::new();
     for (key, definition) in turn.after.family(record) {
         let written = changed((record, key.as_str()));
-        let mine = written && here;
+        // A family that is global alone is written in every Station's view as in the global one.
+        let mine = written && (here || !record.station_scoped());
         let sent = turn.after.view(record, key, definition);
         let mut named = names_in(record, &sent.whole);
         named.extend(named_by_settings(record, &sent.whole, reports));
@@ -682,7 +683,7 @@ fn judge_turn(
                 read_with.insert((record, key.clone()));
             }
         }
-        if asked.is_empty() && !mine {
+        if asked.is_empty() && !(mine && here) {
             continue;
         }
         let at = if turn.is_own(record, key) {
@@ -690,7 +691,10 @@ fn judge_turn(
         } else {
             &ConfigScope::Global
         };
-        named_at.push(places((record, at, key), &named));
+        let places = places((record, at, key), &named);
+        if !named_at.contains(&places) {
+            named_at.push(places);
+        }
         if !asked.is_empty()
             && !found
                 .asked
@@ -989,7 +993,13 @@ fn sent_beside(refused: &Refused, shown: bool) -> String {
                 "an Agent which extends this one is sent a secret"
             }
             (ConfigRecord::Agent, _) => "an Agent which draws from this pool is sent a secret",
-            (ConfigRecord::Operation, _) => "an Operation under this one is sent a secret",
+            (ConfigRecord::Operation, ConfigRecord::Operation) => {
+                "an Operation under this one is sent a secret"
+            }
+            (ConfigRecord::Operation, _) => {
+                "an Operation whose Runs get this overlay is sent a secret"
+            }
+            (ConfigRecord::Theater, _) => "a Theater is sent the credentials of its Runs",
             _ => "a loadout which names this one is sent a secret",
         }
         .to_owned()

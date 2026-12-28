@@ -1,7 +1,8 @@
 //! A record as it takes effect: with what other records say of where its secrets go.
 //!
 //! An Agent takes settings from the one it extends and an address from its pool, an Operation from the ones above it, a
-//! loadout from the servers, overlays and sandbox it names. A write or a removal of one of those changes where the
+//! loadout from the servers, overlays and sandbox it names. An Operation adds overlays to every Run of its Missions, and a
+//! Theater is where Runs are placed with all they hold. A write or a removal of one of those changes where the
 //! secrets of the others go, so each is judged in every view it is read in: the global one and each Station's, whose
 //! own records replace the global ones.
 
@@ -21,9 +22,10 @@ pub(super) type Change = (ConfigRecord, String, Option<StoredRecord>);
 type Family = BTreeMap<String, StoredRecord>;
 
 /// The families read together: the first holds the names, the others say where its secrets go.
-const GROUPS: [&[ConfigRecord]; 3] = [
+const GROUPS: [&[ConfigRecord]; 4] = [
     &[ConfigRecord::Agent, ConfigRecord::Pool],
-    &[ConfigRecord::Operation],
+    &[ConfigRecord::Operation, ConfigRecord::Overlay],
+    &[ConfigRecord::Theater],
     &[
         ConfigRecord::Loadout,
         ConfigRecord::Sandbox,
@@ -165,6 +167,54 @@ fn moving_loadout(loadout: &StoredRecord) -> Vec<Naming> {
     found
 }
 
+/// Fields of a Theater's `access` and `runner` that say how long something takes or is kept, not where a Run goes.
+const PLAIN_OF_THEATER: [&str; 9] = [
+    "connect_timeout_secs",
+    "exit_grace_ms",
+    "keepalive_secs",
+    "keepalive_max",
+    "keep_failed",
+    "keep_failed_hours",
+    "connect_timeout_ms",
+    "initialize_timeout_ms",
+    "request_timeout_ms",
+];
+
+/// Where a Theater has a Run go with all it holds: the host and how it is known, the proxy its harness is sent
+/// through, the program that takes it there. None for one on the Station's own host that sets none of these.
+fn moving_theater(theater: &StoredRecord) -> Vec<Naming> {
+    let mut found = Vec::new();
+    for field in ["access", "egress", "runner"] {
+        // A mode that is a word alone names no host: `local`, `direct`, `station`.
+        let Some(held) = theater.get(field).and_then(table) else {
+            continue;
+        };
+        let mut goes = Map::new();
+        let mut take = |at: &str, held: &Map| {
+            for entry in held
+                .iter()
+                .filter(|entry| !PLAIN_OF_THEATER.contains(&entry.key()))
+            {
+                goes.set(&format!("{at}.{}", entry.key()), addresses(entry.value()));
+            }
+        };
+        if field == "access" {
+            for way in held.iter() {
+                match table(way.value()) {
+                    Some(settings) => take(&format!("{field}.{}", way.key()), settings),
+                    None => take(field, held),
+                }
+            }
+        } else {
+            take(field, held);
+        }
+        if !goes.is_empty() {
+            found.push(moving(vec![field.to_owned()], goes));
+        }
+    }
+    found
+}
+
 /// The texts of the list `value`.
 fn texts(value: Option<&ai6::guatiao::Value>) -> Vec<String> {
     value
@@ -243,6 +293,11 @@ impl World {
             ConfigRecord::Agent => self.agent(definition),
             ConfigRecord::Operation => self.operation(key, definition),
             ConfigRecord::Loadout => self.loadout(definition),
+            ConfigRecord::Theater => {
+                let mut view = View::alone(definition);
+                view.told = moving_theater(definition);
+                view
+            }
             _ => View::alone(definition),
         }
     }
@@ -356,6 +411,20 @@ impl World {
                 .insert((ConfigRecord::Operation, parent.to_owned()))
         {
             current = operations.get(parent);
+        }
+        // Its overlays' programs, rules and environment are in every Run of its Missions, beside all that one holds.
+        for name in texts(view.whole.get("overlays")) {
+            let mut goes = Map::new();
+            goes.set(
+                "overlay",
+                self.get(ConfigRecord::Overlay, &name)
+                    .and_then(|held| table(held.value()))
+                    .map(said_of)
+                    .unwrap_or_default(),
+            );
+            view.told
+                .push(moving(vec!["overlays".to_owned(), name.clone()], goes));
+            view.read.insert((ConfigRecord::Overlay, name));
         }
         view
     }

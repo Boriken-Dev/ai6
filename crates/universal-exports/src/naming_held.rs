@@ -76,7 +76,7 @@ pub(super) fn held(source: &dyn ConfigProvider) -> Result<Vec<HeldBack>, ai6::Ro
 }
 
 /// The records of one view that hold a Run back: only where a pool gives a harness's own login or token, since the key
-/// of a gateway goes to the address its account names.
+/// of a gateway goes to the address its account names, or where a loadout without secrets is joined with one that has.
 fn in_world(world: &World) -> Vec<(ConfigRecord, String, Vec<String>)> {
     let own_logins: BTreeSet<(&str, &str)> = world
         .family(ConfigRecord::Pool)
@@ -122,8 +122,17 @@ fn in_world(world: &World) -> Vec<(ConfigRecord, String, Vec<String>)> {
             }
         }
     }
+    let has_secrets = |loadout: &StoredRecord| {
+        loadout
+            .get("secrets")
+            .and_then(TryAsRef::<List>::try_as_ref)
+            .is_some_and(|names| !names.is_empty())
+    };
+    let any_has = world
+        .family(ConfigRecord::Loadout)
+        .any(|(_, loadout)| has_secrets(loadout));
     for (key, loadout) in world.family(ConfigRecord::Loadout) {
-        if !own_logins.is_empty() {
+        if !own_logins.is_empty() || (any_has && !has_secrets(loadout)) {
             note(ConfigRecord::Loadout, key, loadout);
         }
     }

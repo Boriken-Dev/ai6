@@ -360,6 +360,13 @@ impl Loadout {
         &self.reviewed
     }
 
+    /// Whether it gives the variable `name` the value `value`, in every Operation or in one.
+    pub(crate) fn sets(&self, name: &str, value: &str) -> bool {
+        std::iter::once(&self.env)
+            .chain(self.operation_env.values())
+            .any(|env| env.values().get(name).is_some_and(|held| held == value))
+    }
+
     /// The loadout that declares only a pool account's secret, so a broker leases it and
     /// nothing else; `None` for an account that reads no secret.
     ///

@@ -22,7 +22,7 @@ fn roles() -> String {
             "\n[[rule]]\nsubject = \"person:{person}\"\nscope = \"config:{scope}\"\nrole = \"managers\"\n"
         ));
     };
-    for scope in ["loadout", "overlay", "mcp", "sandbox"] {
+    for scope in ["loadout", "overlay", "mcp", "sandbox", "theater"] {
         rule("operator-007", scope);
     }
     for scope in [
@@ -34,6 +34,7 @@ fn roles() -> String {
         "overlay",
         "mcp",
         "sandbox",
+        "theater",
         "secret",
     ] {
         rule("viewer-007", scope);
@@ -896,6 +897,97 @@ async fn an_overlays_pin_is_judged_where_a_loadout_with_secrets_names_it() {
     titled["private"] = json!(true);
     rig.without_right("overlay/wiki", &titled).await;
     rig.with_right("overlay/wiki", &overlay(&pin("3"))).await;
+}
+
+/// What an Operation adds to every Run of its Missions, whatever secrets those hold.
+#[tokio::test]
+async fn an_operations_overlays_need_the_right_and_the_rest_of_it_does_not() {
+    let rig = rig().await;
+    let source = |host: &str| json!({"source": format!("git+https://{host}.example/wiki@main")});
+    rig.seed(ConfigRecord::Overlay, "wiki", &source("old"));
+    rig.seed(ConfigRecord::Overlay, "other", &source("old"));
+    let refused = |(status, answer): (StatusCode, String), said: &[&str]| {
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        for said in said.iter().chain([&"config.manage on config:secret"]) {
+            assert!(answer.contains(said), "{said}: {answer}");
+        }
+    };
+    let mut operation = json!({"path": "/srv/g", "overlays": ["wiki"]});
+    refused(rig.put("operation/G", &operation).await, &["overlays.wiki"]);
+    rig.with_right("operation/G", &operation).await;
+    operation["description"] = json!("Reads the wiki.");
+    operation["path"] = json!("/srv/other");
+    rig.without_right("operation/G", &operation).await;
+    // One put under it has the same overlays, and is asked nothing.
+    rig.without_right("operation/H", &json!({"parent": "G"}))
+        .await;
+    let mut more = operation.clone();
+    more["overlays"] = json!(["wiki", "other"]);
+    refused(rig.put("operation/G", &more).await, &["overlays.other"]);
+    // The overlay itself is then what the Operation's Runs get, at a Station too.
+    for path in ["overlay/wiki", "overlay/wiki?station=borr"] {
+        refused(
+            rig.put(path, &source("new")).await,
+            &["operation G", "overlays.wiki"],
+        );
+    }
+    rig.without_right("overlay/other", &source("new")).await;
+    // Taking an overlay out gives a Run nothing.
+    operation["overlays"] = json!([]);
+    rig.without_right("operation/G", &operation).await;
+    rig.without_right("overlay/wiki", &source("new")).await;
+}
+
+/// A Theater is sent a Run with all it holds.
+#[tokio::test]
+async fn where_a_theater_is_needs_the_right_and_the_rest_of_it_does_not() {
+    let rig = rig().await;
+    let theater = |access: Value| json!({"access": access, "labels": {"site": "a"}});
+    let host_key = |digit: &str| format!("sha256:{}", digit.repeat(64));
+    let ssh = |host: &str| {
+        json!({"ssh": {"host": host, "user": "field", "host_key": host_key("0"),
+            "connect_timeout_secs": 15}})
+    };
+    rig.without_right("theater/here", &theater(json!("local")))
+        .await;
+    let refused = |(status, answer): (StatusCode, String), place: &str| {
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        assert!(answer.contains(place), "{place}: {answer}");
+        assert!(
+            answer.contains("config.manage on config:secret"),
+            "{answer}"
+        );
+        assert!(!answer.contains("example"), "{answer}");
+    };
+    let held = theater(ssh("old.example"));
+    refused(rig.put("theater/lab", &held).await, "access");
+    rig.with_right("theater/lab", &held).await;
+    let mut edited = held.clone();
+    edited["labels"] = json!({"site": "b"});
+    edited["access"]["ssh"]["connect_timeout_secs"] = json!(60);
+    rig.without_right("theater/lab", &edited).await;
+    for (field, value) in [
+        ("host", json!("new.example")),
+        ("user", json!("other")),
+        ("port", json!(2222)),
+        ("host_key", json!(host_key("1"))),
+        ("trust_on_first_use", json!(true)),
+    ] {
+        let mut moved = edited.clone();
+        moved["access"]["ssh"][field] = value;
+        refused(rig.put("theater/lab", &moved).await, "access");
+    }
+    for (field, value) in [
+        ("egress", json!({"proxy": "http://new.example"})),
+        ("runner", json!({"command": "/opt/other"})),
+    ] {
+        let mut moved = edited.clone();
+        moved[field] = value;
+        refused(rig.put("theater/lab", &moved).await, field);
+    }
+    let mut waits = edited.clone();
+    waits["runner"] = json!({"request_timeout_ms": 60000});
+    rig.without_right("theater/lab", &waits).await;
 }
 
 fn forge(settings: Value) -> Value {
