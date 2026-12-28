@@ -33,9 +33,11 @@ fn example_documents() -> Vec<(String, serde_json::Value)> {
 }
 
 /// What a snapshot says, for comparing two: the roster and the settings as they print. A pin's
-/// origin is told by its record alone, since each store counts revisions its own way.
+/// origin is told by its record alone, since each store counts revisions its own way; that the
+/// records are written through Universal Exports is true of a database alone.
 fn shape(snapshot: &ConfigSnapshot) -> String {
     let mut settings = snapshot.settings.clone();
+    settings.reviewed_writes = false;
     let origins: Vec<_> = std::mem::take(&mut settings.pin_origins)
         .into_iter()
         .map(|(file, origin)| (file, origin.scope, origin.global))
@@ -263,6 +265,8 @@ fn every_family_reads_alike_from_a_directory_and_sqlite() {
         !sql.load("").unwrap().settings.pin_origins.is_empty(),
         "the records pin a library"
     );
+    assert!(sql.load("").unwrap().settings.reviewed_writes);
+    assert!(!file.load("").unwrap().settings.reviewed_writes);
     // Skill paths and the like resolve beside a directory; these records have none.
     assert_eq!(
         shape(&sql.load("").unwrap()),

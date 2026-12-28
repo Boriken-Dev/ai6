@@ -65,6 +65,7 @@ pub struct PublicFile {
 
 /// What to write in place of `[oo.appearance] theme`, when `oo` has it: its value is quoted only when
 /// it is one of the themes there were.
+// typed-boundary: free-form Outer Office's own `[oo]` settings, read for one key of an earlier form
 fn instead_of_theme(oo: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
     let theme = oo.get("appearance")?.get("theme")?;
     Some(
