@@ -12,6 +12,7 @@ pub fn ai6_agent_acp::AcpHandler::start_options(&self, alloc::collections::btree
 pub fn ai6_agent_acp::AcpHandler::stdio(&self) -> core::result::Result<ai6::directorates::q::terminal::HarnessStdio, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_acp::AcpHandler::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_acp::AcpHandler::weakenings(&self) -> core::result::Result<alloc::vec::Vec<ai6_diptel::station::SettingsNotice>, guatiao::library::kind::ProviderError>
+impl ai6::directorates::section_00::agent::AgentHandlerOffers for ai6_agent_acp::AcpHandler
 impl core::convert::TryFrom<ai6_agent_acp::AcpSettings> for ai6_agent_acp::AcpHandler
 pub type ai6_agent_acp::AcpHandler::Error = guatiao::library::kind::ProviderError
 pub fn ai6_agent_acp::AcpHandler::try_from(ai6_agent_acp::AcpSettings) -> core::result::Result<Self, Self::Error>

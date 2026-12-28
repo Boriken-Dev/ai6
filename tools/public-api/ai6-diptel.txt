@@ -80,9 +80,11 @@ pub ai6_diptel::station::SettingFinding::response: alloc::string::String
 pub ai6_diptel::station::SettingFinding::rule: ai6_diptel::station::RuleView
 pub ai6_diptel::station::SettingFinding::section: alloc::string::String
 pub ai6_diptel::station::SettingFinding::value: alloc::string::String
+pub ai6_diptel::station::SettingFinding::written: alloc::string::String
 impl ai6_diptel::station::SettingFinding
 pub fn ai6_diptel::station::SettingFinding::line(&self) -> alloc::string::String
 pub fn ai6_diptel::station::SettingFinding::refusal_line(&self) -> alloc::string::String
+pub fn ai6_diptel::station::SettingFinding::written_value(&self) -> &str
 pub struct ai6_diptel::station::SettingsNotice
 pub ai6_diptel::station::SettingsNotice::class: ai6_diptel::station::SettingsClass
 pub ai6_diptel::station::SettingsNotice::default: core::option::Option<alloc::string::String>

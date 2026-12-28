@@ -38,6 +38,7 @@ pub fn ai6_agent_antigravity::AntigravityHandler::stdio(&self) -> core::result::
 pub fn ai6_agent_antigravity::AntigravityHandler::usage(&self, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::result::Result<coqui_acp_api::usage::UsageReport, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_antigravity::AntigravityHandler::usage_support(&self) -> core::result::Result<coqui_acp_api::usage::UsageSupport, guatiao::library::kind::ProviderError>
 pub fn ai6_agent_antigravity::AntigravityHandler::weakenings(&self) -> core::result::Result<alloc::vec::Vec<ai6_diptel::station::SettingsNotice>, guatiao::library::kind::ProviderError>
+impl ai6::directorates::section_00::agent::AgentHandlerOffers for ai6_agent_antigravity::AntigravityHandler
 impl core::convert::TryFrom<ai6_agent_antigravity::AntigravityConfig> for ai6_agent_antigravity::AntigravityHandler
 pub type ai6_agent_antigravity::AntigravityHandler::Error = guatiao::library::kind::ProviderError
 pub fn ai6_agent_antigravity::AntigravityHandler::try_from(ai6_agent_antigravity::AntigravityConfig) -> core::result::Result<Self, Self::Error>

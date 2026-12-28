@@ -487,6 +487,7 @@ pub async fn universal_exports::Gateway::issue_attach_token(&self, &str, univers
 pub async fn universal_exports::Gateway::next_sequence(&self, &str, &ai6_diptel::RunId) -> core::result::Result<u64, universal_exports::GatewayError>
 pub async fn universal_exports::Gateway::publish_lifecycle(&self, &str, ai6_diptel::LifecycleEvent) -> core::result::Result<(), universal_exports::GatewayError>
 pub async fn universal_exports::Gateway::publish_terminal_output(&self, &str, ai6_diptel::RunId, u64, alloc::vec::Vec<u8>) -> core::result::Result<(), universal_exports::GatewayError>
+pub async fn universal_exports::Gateway::publish_terminal_size(&self, &str, &ai6_diptel::RunId, u16, u16) -> core::result::Result<(), universal_exports::GatewayError>
 pub async fn universal_exports::Gateway::receive_agent_input(&self) -> core::option::Option<universal_exports::AgentInput>
 pub async fn universal_exports::Gateway::receive_agent_input_for(&self, &str, core::time::Duration) -> core::option::Option<universal_exports::AgentInput>
 pub async fn universal_exports::Gateway::receive_agent_input_within(&self, core::time::Duration) -> core::option::Option<universal_exports::AgentInput>
@@ -733,6 +734,7 @@ pub universal_exports::RosterRecords::writable: bool
 #[non_exhaustive] pub struct universal_exports::SealedCredential
 pub universal_exports::SealedCredential::account: alloc::string::String
 pub universal_exports::SealedCredential::key: alloc::string::String
+pub universal_exports::SealedCredential::record: alloc::string::String
 pub universal_exports::SealedCredential::request: alloc::string::String
 pub universal_exports::SealedCredential::secret: alloc::string::String
 pub struct universal_exports::StationWebTransport
