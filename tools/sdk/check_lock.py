@@ -121,6 +121,15 @@ def library_pin_errors(pubspec: str, cargo: str, allowed: str) -> list[str]:
     return errors
 
 
+def pub_git_errors(packages: list[Package], listed: str) -> list[str]:
+    """What differs between pubspec.lock's git packages and deps' pub-git/list (`<url> <revision>` a line)."""
+    wanted = {f"{p.url} {p.resolved_ref}" for p in packages if p.source == "git"}
+    found = {" ".join(line.split()) for line in listed.splitlines() if line.strip() and not line.startswith("#")}
+    return [f"pub-git/list lacks {line}" for line in sorted(wanted - found)] + [
+        f"pub-git/list names {line}, which pubspec.lock does not" for line in sorted(found - wanted)
+    ]
+
+
 class Checker:
     def __init__(self, lock: Path, pubspec_lock: Path = PUBSPEC_LOCK) -> None:
         self.lock = lock
@@ -267,9 +276,9 @@ class Checker:
         """Every package pubspec.lock names is in deps' pub cache, or the offline build stops there.
 
         A package from the Flutter SDK comes with it, and a path package is the checkout's. A git
-        package is pub's checkout of its repository at the locked revision, with no clone beside it
-        (no pack file belongs on the branch); the bootstrap gives the checkout the `.git/pub-packages`
-        an offline `pub get` reads, which git cannot carry.
+        package is pub's checkout of its repository at the locked revision. What pub reads beside
+        that, and git cannot carry, deps' pub-git/ makes on the machine from pub-git/list, which
+        names the same repositories and revisions.
         """
         packages = locked_packages(self.pubspec_lock.read_text(encoding="utf-8"))
         if not packages:
@@ -292,6 +301,12 @@ class Checker:
                     f"but deps at {deps.version} has no {where}; refresh the deps branch",
                     deps.line,
                 )
+        for script in ("pub-git/prepare.sh", "pub-git/prepare.ps1"):
+            if self.git_show(deps.version, script) is None:
+                self.error(f"deps at {deps.version} has no {script}", deps.line)
+        listed = self.git_show(deps.version, "pub-git/list") or ""
+        for message in pub_git_errors(packages, listed):
+            self.error(f"deps at {deps.version}: {message}; refresh the deps branch", deps.line)
 
     def tree_holds(self, ref: str, path: str) -> bool:
         """Whether a commit holds `path`; a `*` matches the last part's end."""

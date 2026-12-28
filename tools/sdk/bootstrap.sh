@@ -462,12 +462,9 @@ install_deps() {
     mkdir -p "$prefix/pub-cache"
     rm -rf "$pub_cache.partial" "$pub_cache"
     cp -R "$deps_dir/pub" "$pub_cache.partial"
-    # Pub takes a git package from its checkout once the checkout has .git/pub-packages, which
-    # it fills in itself; git cannot carry a .git path, so deps has none.
-    for checkout in "$pub_cache.partial"/git/*/; do
-      [ -d "$checkout" ] || continue
-      mkdir -p "$checkout.git" && : > "$checkout.git/pub-packages"
-    done
+    # deps makes what an offline `pub get` reads and git cannot carry.
+    sh "$deps_dir/pub-git/prepare.sh" "$pub_cache.partial" ||
+      die "deps $deps_commit: pub-git/prepare.sh failed"
     mv "$pub_cache.partial" "$pub_cache"
   fi
   report "deps $deps_commit" ok
