@@ -1754,7 +1754,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `codex` | those of `claude` but `initialize_wait_ms`, and `context_file_bytes`, `start_timeout_ms`, `request_timeout_ms`, `mcp_start_wait_ms` (how long a granted MCP server may take to start, 30000), `sandbox_probe_timeout_ms`, `sandbox_probe_lifetime_secs`, `sandbox_error_chars`, `tool_check_lifetime_secs`, `tool_command_timeout_ms`, and `escalation_under_sandbox` (`refuse` or `allow`), and `limit_kinds` (a list of `usage_quota`, `rate_limit`, `credit` and `context_window`; all four by default) |
 | `pipe` | `stderr`, `read_chunk_bytes`, `drain_quiet_ms`, `kill_wait_ms`, `stderr_tail_bytes`, `swept_fds`, `tree_scans` |
 | `pty` | `read_chunk_bytes`, `drain_quiet_ms`, `kill_wait_ms`, `tree_scans` |
-| `git` | `git_timeout_ms`, `measure_every_ms` |
+| `git` | `git_timeout_ms`, `measure_every_ms`, `carry_bytes` and `output_bytes` (the most one Git command reads of a repository's own files, 1 GiB, and prints, 512 MiB), `alternates` (directories of repositories a checkout may borrow objects from; one with the same remote need not be named) |
 | `copy` | `name_chars` |
 | `local` (transport) | `reader_grace_ms` |
 | `adb`, `container` (transport settings) | `reader_grace_ms` |

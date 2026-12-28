@@ -13,13 +13,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::clone::{branch_name as ref_name, remove_tree};
-use crate::dir::Dir;
-use crate::place::{Dirs, Of, Place, entries, is_id, name_in, open_file};
+use crate::dir::{Dir, open_in};
+use crate::place::{Allowance, Dirs, Of, Place, entries, is_id, name_in, open_file};
 use crate::worktree::{Failure, Runner, fail, git_path, git_with};
 
 /// How long a lock another command holds is waited for: what Git waits for `packed-refs`.
@@ -73,14 +73,11 @@ impl Held {
     }
 
     /// What the file holds, or `None` when there is none.
-    fn now(&self) -> Result<Option<Vec<u8>>, Failure> {
-        let Some(mut file) = self.dir.read(&self.name)? else {
-            return Ok(None);
-        };
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)
-            .map_err(|error| fail(&self.dir.path().join(&self.name), error))?;
-        Ok(Some(bytes))
+    fn now(&self, run: &Runner) -> Result<Option<Vec<u8>>, Failure> {
+        self.dir
+            .read(&self.name)?
+            .map(|file| Allowance::of(run).bytes(&self.dir.path().join(&self.name), &file))
+            .transpose()
     }
 
     /// Puts what the file `from` holds in its place, with the time `from` was changed.
@@ -175,9 +172,9 @@ pub(crate) fn move_refs(place: &Place, moves: &[Move], why: &str) -> Result<(), 
         };
         let path = within.join(name);
         let held = Held::take(within, &path)?;
-        let now = match name_in(&path)? {
+        let now = match name_in(within, &path)? {
             Some(now) => Some(now),
-            None => packed(&place.dirs.common, name)?,
+            None => packed(&place.run, &place.dirs.common, name)?,
         };
         let as_said = match was {
             Was::Anything => true,
@@ -202,7 +199,7 @@ pub(crate) fn move_refs(place: &Place, moves: &[Move], why: &str) -> Result<(), 
             held.dir.remove_empty(&held.name);
             held.put_bytes(format!("{commit}\n").as_bytes())?;
         } else {
-            unpack(&place.dirs.common, name)?;
+            unpack(&place.run, &place.dirs.common, name)?;
             match held.dir.remove_file(&held.name) {
                 Err(error) if error.kind() != ErrorKind::NotFound && !path.is_dir() => {
                     return Err(fail(&path, error));
@@ -233,13 +230,12 @@ pub(crate) fn move_refs(place: &Place, moves: &[Move], why: &str) -> Result<(), 
     Ok(())
 }
 
-fn packed_refs(common: &Path) -> Result<Vec<u8>, Failure> {
+fn packed_refs(run: &Runner, common: &Path) -> Result<Vec<u8>, Failure> {
     let path = common.join("packed-refs");
-    let mut bytes = Vec::new();
-    if let Some(mut file) = open_file(&path)? {
-        std::io::copy(&mut file, &mut bytes).map_err(|error| fail(&path, error))?;
+    match open_in(common, &path)? {
+        Some(file) => Allowance::of(run).bytes(&path, &file),
+        None => Ok(Vec::new()),
     }
-    Ok(bytes)
 }
 
 /// Whether `line` of `packed-refs` is that of the ref `name`.
@@ -250,20 +246,20 @@ fn is_of(line: &[u8], name: &str) -> bool {
 }
 
 /// The commit `packed-refs` has for `name`.
-fn packed(common: &Path, name: &str) -> Result<Option<String>, Failure> {
-    Ok(packed_refs(common)?
+fn packed(run: &Runner, common: &Path, name: &str) -> Result<Option<String>, Failure> {
+    Ok(packed_refs(run, common)?
         .split(|byte| *byte == b'\n')
         .find(|line| is_of(line, name))
         .map(|line| String::from_utf8_lossy(&line[..line.len() - name.len() - 1]).into_owned()))
 }
 
 /// Takes `name` out of `packed-refs`, with the line that says what its tag names.
-fn unpack(common: &Path, name: &str) -> Result<(), Failure> {
-    if packed(common, name)?.is_none() {
+fn unpack(run: &Runner, common: &Path, name: &str) -> Result<(), Failure> {
+    if packed(run, common, name)?.is_none() {
         return Ok(());
     }
     let held = Held::take(common, &common.join("packed-refs"))?;
-    let bytes = held.now()?.unwrap_or_default();
+    let bytes = held.now(run)?.unwrap_or_default();
     let mut left = Vec::with_capacity(bytes.len());
     let mut dropping = false;
     for line in bytes.split_inclusive(|byte| *byte == b'\n') {
@@ -283,14 +279,14 @@ fn move_in_tables(place: &Place, moves: &[Move], why: &str) -> Result<(), Failur
     let list = common.join("reftable").join("tables.list");
     let held = Held::take(common, &list)?;
     let tables = Dir::make(common, &common.join("reftable"))?;
-    let names = |path: &Path| -> Result<BTreeSet<String>, Failure> {
-        Ok(name_in(path)?
+    let names = |within: &Path, path: &Path| -> Result<BTreeSet<String>, Failure> {
+        Ok(name_in(within, path)?
             .unwrap_or_default()
             .lines()
             .map(str::to_owned)
             .collect())
     };
-    let before = names(&list)?;
+    let before = names(common, &list)?;
     let now = Place::open_on(&place.dirs, place.top(), place.top(), place.run, Of::Bare)?;
     let mut lines = String::new();
     for Move { name, was, to } in moves {
@@ -307,7 +303,7 @@ fn move_in_tables(place: &Place, moves: &[Move], why: &str) -> Result<(), Failur
         lines.as_bytes(),
     )?;
     let made = now.dir().join("reftable");
-    let after = names(&made.join("tables.list"))?;
+    let after = names(now.dir(), &made.join("tables.list"))?;
     let mut carried = Vec::new();
     let result = (|| {
         for name in after.difference(&before) {
@@ -386,7 +382,7 @@ fn carry_log(from: &Path, to: &Path, name: &Path) -> Result<(), Failure> {
 /// Git makes in a copy of the file. One that is a link is left as it is. Whether it was changed.
 fn edit_config(place: &Place, edits: &[&[&str]]) -> Result<bool, Failure> {
     let held = Held::take(&place.dirs.common, &place.dirs.common.join("config"))?;
-    let Ok(Some(config)) = held.now() else {
+    let Ok(Some(config)) = held.now(&place.run) else {
         return Ok(false);
     };
     let copy = place.dir().join("config.edited");
@@ -556,7 +552,7 @@ fn admins(common: &Path) -> Result<Vec<PathBuf>, Failure> {
 /// The `.git` the copy of `admin` has, there or not, as the file in `admin` that names it says.
 fn dot_git_of(admin: &Path) -> Option<PathBuf> {
     // Named outright or relative to that directory.
-    let named = name_in(&admin.join("gitdir")).ok()??;
+    let named = name_in(admin, &admin.join("gitdir")).ok()??;
     (!named.is_empty()).then(|| admin.join(named))
 }
 
@@ -625,16 +621,16 @@ pub(crate) fn branches_in_use(source: &Place) -> Result<BTreeSet<String>, Failur
             let head = Place::open_on(&dirs, source.top(), source.top(), source.run, Of::Bare)
                 .and_then(|place| place.run(&["symbolic-ref", "--quiet", "HEAD"], &[]));
             used.extend(head.ok().map(|head| head.trim().to_owned()));
-        } else if let Ok(Some(head)) = name_in(&own.join("HEAD"))
+        } else if let Ok(Some(head)) = name_in(&own, &own.join("HEAD"))
             && let Some(branch) = head.strip_prefix("ref:")
         {
             used.insert(branch.trim().to_owned());
         }
         for left in ["rebase-merge/head-name", "rebase-apply/head-name"] {
-            used.extend(name_in(&own.join(left)).ok().flatten());
+            used.extend(name_in(&own, &own.join(left)).ok().flatten());
         }
         if own.join("BISECT_LOG").exists()
-            && let Ok(Some(branch)) = name_in(&own.join("BISECT_START"))
+            && let Ok(Some(branch)) = name_in(&own, &own.join("BISECT_START"))
         {
             used.insert(format!("refs/heads/{branch}"));
         }
@@ -706,7 +702,7 @@ fn fill_copy(
     let path = git_path(path.canonicalize().map_err(|error| fail(path, error))?);
     let dot = path.join(".git");
     // As Git named them, which an older one does outright whatever is asked.
-    let relative = name_in(&own.path().join("gitdir"))?
+    let relative = name_in(&own.path(), &own.path().join("gitdir"))?
         .is_some_and(|named| !Path::new(&named).is_absolute())
         && say_relative(source)?;
     let named = |from: &Path, to: &Path| {
@@ -732,11 +728,12 @@ fn fill_copy(
         Some(own) if source.settings.per_worktree => own.read("config.worktree".as_ref())?,
         _ => None,
     };
-    if let Some(mut own_config) = own_config {
+    if let Some(own_config) = own_config {
         let copy = source.dir().join("config.worktree.new");
-        fs::File::create(&copy)
-            .and_then(|mut copy| std::io::copy(&mut own_config, &mut copy))
-            .map_err(|error| fail(&copy, error))?;
+        let mut file = fs::File::create(&copy).map_err(|error| fail(&copy, error))?;
+        let from = source.dirs.own.join("config.worktree");
+        Allowance::of(&source.run).copy(&from, &own_config, &mut file)?;
+        drop(file);
         for key in ["core.bare", "core.worktree"] {
             // One that is not set is nothing to take out.
             let _ = config_file(source, &copy, &["--unset-all", key]);
@@ -837,9 +834,11 @@ pub(crate) fn remove_branch(source: &Place, branch: &str) -> Result<(), Failure>
         to: None,
     };
     move_refs(source, &[gone], "branch: deleted")?;
-    let config = source.dirs.common.join("config");
     let section = format!("branch.{branch}");
-    let listed = config_file(source, &config, &["--name-only", "--list"]).unwrap_or_default();
+    let listed = source
+        .config_now()
+        .and_then(|config| config_file(source, &config, &["--name-only", "--list"]))
+        .unwrap_or_default();
     if listed
         .lines()
         .any(|key| key.starts_with(&format!("{section}.")))

@@ -9,12 +9,16 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::borrowed::Lenders;
 use crate::carry::{add_copy, admin_of, branches_in_use, prune, remove_branch, remove_copy};
 use crate::clone::branch_name as is_branch_name;
-use crate::place::{Dirs, Of, Place, carry_file, name_in, top_of};
+use crate::dir::open_in;
+use crate::place::{Allowance, Dirs, Of, Place, carry_shallow, name_in, top_of};
 use ai6::directorates::q::safehouse::{
     Change, CheckpointSpec, SafeHouseCheckpoint, SafeHouseDiff, SafeHouseExports, SafeHouseReport,
     SafeHouseSpec,
@@ -32,6 +36,10 @@ pub(crate) struct Runner {
     /// Whether work is refused at its push when its target branch was rewritten since it began
     /// or its history no longer descends from its base.
     pub(crate) require_ancestry: bool,
+    /// The most bytes read of a repository for one command.
+    pub(crate) carry_bytes: u64,
+    /// The most bytes one command may print.
+    pub(crate) output_bytes: u64,
 }
 
 impl Default for Runner {
@@ -41,6 +49,8 @@ impl Default for Runner {
             measure_every: Duration::from_millis(250),
             require_shared_root: true,
             require_ancestry: true,
+            carry_bytes: crate::CARRY_BYTES,
+            output_bytes: crate::OUTPUT_BYTES,
         }
     }
 }
@@ -53,6 +63,8 @@ impl Runner {
             measure_every: self.measure_every,
             charge: Vec::new(),
             max_bytes: None,
+            output: usize::try_from(self.output_bytes).unwrap_or(usize::MAX),
+            cut: false,
         }
     }
 }
@@ -88,6 +100,8 @@ pub(crate) struct Worktree {
     /// The address of the repository, as the Station keeps it, for a clone the one it was made
     /// from: what `exports` asks.
     pub(crate) address: Option<String>,
+    /// The directories a person named to borrow objects from.
+    pub(crate) alternates: Vec<String>,
     /// How its Git commands run.
     pub(crate) run: Runner,
 }
@@ -212,6 +226,7 @@ impl Worktree {
             admin: Some(admin),
             top: None,
             address: spec.repository.clone(),
+            alternates: Vec::new(),
             run: *run,
         })
     }
@@ -252,6 +267,7 @@ impl Worktree {
             admin: Some(admin),
             top: None,
             address,
+            alternates: Vec::new(),
             run: *run,
         }))
     }
@@ -275,6 +291,8 @@ impl Worktree {
             return Err(wrong);
         }
         let place = self.place()?.with_refs()?.with_large_files(None)?;
+        let lenders = self.lenders(&spec.remote);
+        lenders.only(&place)?;
         let head = place
             .run(&["rev-parse", "--verify", "HEAD^{commit}"], &[])?
             .trim()
@@ -329,6 +347,8 @@ impl Worktree {
             let exec = |args: &[&str]| clean.git(args);
             publish_checks(&exec, "origin", target, &commit, branch, &checks)?;
         }
+        // What was borrowed may have changed since.
+        lenders.only(&place)?;
         // Each checkpoint replaces the last on the branch; it holds everything the last did.
         let refspec = format!("{commit}:refs/heads/{branch}");
         clean.git(&[
@@ -346,6 +366,14 @@ impl Worktree {
             commit,
             base: Some(self.base.clone()),
         })
+    }
+
+    /// Those whose objects may be read while work is pushed to `address`.
+    pub(crate) fn lenders<'a>(&'a self, address: &'a str) -> Lenders<'a> {
+        Lenders {
+            address,
+            named: &self.alternates,
+        }
     }
 
     /// What a push of this work onto `branch` of `remote` is checked for, or `None` when nothing
@@ -409,6 +437,7 @@ impl Worktree {
             admin: Some(admin),
             top: None,
             address: spec.repository.clone(),
+            alternates: Vec::new(),
             run: *run,
         })
     }
@@ -436,6 +465,7 @@ impl Worktree {
             git_dir: None,
             admin: None,
             address: spec.repository.clone(),
+            alternates: Vec::new(),
             run: *run,
         };
         house.base = match reopen.and_then(|report| report.base.as_deref()) {
@@ -502,10 +532,11 @@ impl Worktree {
         if self.path.join(".gitmodules").exists() {
             unexported.push("submodules: their own work is not checked".to_owned());
         }
-        if fs::read_to_string(self.path.join(".gitattributes"))
-            .is_ok_and(|attributes| attributes.contains("filter=lfs"))
-        {
-            unexported.push("Git LFS objects: whether they were pushed is not checked".to_owned());
+        match self.names_large_files() {
+            Ok(false) => {}
+            Ok(true) => unexported
+                .push("Git LFS objects: whether they were pushed is not checked".to_owned()),
+            Err(why) => unexported.push(format!("Git LFS objects: not known, for {why}")),
         }
         let dirty = !self
             .here(&[
@@ -534,6 +565,21 @@ impl Worktree {
             dirty,
             ignored,
         })
+    }
+
+    /// Whether the copy's `.gitattributes` gives files to Git LFS. One that is a link is none, as
+    /// for Git.
+    pub(crate) fn names_large_files(&self) -> Result<bool, Failure> {
+        let path = self.path.join(".gitattributes");
+        if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_symlink()) {
+            return Ok(false);
+        }
+        let Some(file) = open_in(&self.path, &path)? else {
+            return Ok(false);
+        };
+        let attributes = Allowance::of(&self.run).bytes(&path, &file)?;
+        let wanted = b"filter=lfs";
+        Ok(attributes.windows(wanted.len()).any(|at| at == wanted))
     }
 
     /// The commits since the base that the repository's address does not hold, one line each.
@@ -693,10 +739,9 @@ impl Worktree {
         let found = fs::symlink_metadata(self.path.join(".git"))
             .ok()
             .filter(|meta| meta.is_file())
-            .and_then(|_| fs::read_to_string(self.path.join(".git")).ok())
+            .and_then(|_| name_in(&self.path, &self.path.join(".git")).ok().flatten())
             .and_then(|text| {
-                text.trim()
-                    .strip_prefix("gitdir:")
+                text.strip_prefix("gitdir:")
                     .map(|dir| dir.trim().to_owned())
             });
         // Git may write it relative to the copy (`worktree.useRelativePaths`).
@@ -742,16 +787,17 @@ impl Worktree {
 
     /// The working tree against the base, what is uncommitted included, then the names of new
     /// files nothing tracks and of submodules whose own files changed; cut to `bytes`
-    /// on a character boundary.
+    /// on a character boundary, or to what one command may print when that is less.
     pub(crate) fn diff(&self, bytes: usize) -> Result<SafeHouseDiff, Failure> {
+        let bytes = bytes.min(self.run.limits().output);
         let base = if self.base.is_empty() {
             "HEAD"
         } else {
             self.base.as_str()
         };
-        let mut text =
-            self.here(&["diff", "--no-color", "--no-ext-diff", "--no-textconv", base])?;
-        let untracked = self.here(&["ls-files", "--others", "--exclude-standard"])?;
+        let first = |args: &[&str]| self.place()?.run_first(args, bytes);
+        let mut text = first(&["diff", "--no-color", "--no-ext-diff", "--no-textconv", base])?;
+        let untracked = first(&["ls-files", "--others", "--exclude-standard"])?;
         if !untracked.trim().is_empty() {
             text.push_str("\nNew files, not committed:\n");
             text.push_str(&untracked);
@@ -1171,7 +1217,7 @@ fn free_branch(
 /// the repository's own worktree records, though none of them names it. Anything else at a
 /// Mission's path is not this provider's to move.
 fn was_worktree_of(common: &Path, path: &Path) -> bool {
-    let Ok(Some(pointer)) = name_in(&path.join(".git")) else {
+    let Ok(Some(pointer)) = name_in(path, &path.join(".git")) else {
         return false;
     };
     let normal = |text: &str| text.trim().replace('\\', "/").to_lowercase();
@@ -1195,8 +1241,8 @@ fn set_aside(path: &Path) -> Result<(), Failure> {
 #[derive(Clone)]
 struct Borrow {
     objects: PathBuf,
-    /// Where a shallow history ends, when it does.
-    shallow: PathBuf,
+    /// The repository, whose history may be shallow.
+    common: PathBuf,
     format: String,
     /// The commits offered as known when something is fetched, one on a line. Left to itself Git
     /// asks the repository the objects are in for its refs, with a command that reads the
@@ -1213,7 +1259,7 @@ impl Borrow {
         }
         Ok(Self {
             objects: place.objects(),
-            shallow: place.shallow(),
+            common: place.dirs.common.clone(),
             format: place.format().to_owned(),
             tips,
         })
@@ -1255,7 +1301,7 @@ impl CleanRemote {
         }
         let Borrow {
             objects,
-            shallow,
+            common,
             format,
             tips,
         } = borrowed.clone();
@@ -1293,7 +1339,8 @@ impl CleanRemote {
         fs::write(&file, format!("{}\n", clean.objects.to_string_lossy()))
             .map_err(|error| fail(&file, error))?;
         // A shallow checkout's history ends where this file says.
-        carry_file(&shallow, &clean.dir.path().join("shallow"))?;
+        let shallow = clean.dir.path().join("shallow");
+        carry_shallow(&common, &shallow, &mut Allowance::of(run))?;
         clean.git(&["remote", "add", "origin", address])?;
         Ok(clean)
     }
@@ -1499,7 +1546,8 @@ pub(crate) fn git_with(
     git_input(run, cwd, args, env, None)
 }
 
-/// How long a Git command may run, and how large the directories it fills may grow.
+/// How long a Git command may run, how much it may print, and how large the directories it fills
+/// may grow.
 pub(crate) struct Limits {
     /// Past it the command is killed.
     pub(crate) timeout: Duration,
@@ -1508,6 +1556,10 @@ pub(crate) struct Limits {
     /// The command is killed once these directories hold more than `max_bytes` together.
     pub(crate) charge: Vec<PathBuf>,
     pub(crate) max_bytes: Option<u64>,
+    /// The command is killed once it has printed more bytes than these.
+    pub(crate) output: usize,
+    /// What it printed until then is its answer; else it failed.
+    pub(crate) cut: bool,
 }
 
 /// The bytes of the files under `paths`, never following a link.
@@ -1637,12 +1689,20 @@ pub(crate) fn git_limited(
         .stderr
         .take()
         .ok_or("git stderr pipe was unavailable")?;
-    let stdout_reader = thread::spawn(move || read_pipe(stdout_pipe));
-    let stderr_reader = thread::spawn(move || read_pipe(stderr_pipe));
+    let (most, over) = (limits.output, Arc::new(AtomicBool::new(false)));
+    let past = Arc::clone(&over);
+    let stdout_reader = thread::spawn(move || read_first(stdout_pipe, most, &past));
+    let stderr_reader = thread::spawn(move || read_last(stderr_pipe, SAID_BYTES));
+    let too_much = || {
+        format!(
+            "git {name} was stopped: it printed more than {most} bytes (`output_bytes` of the \
+             `git` safe house); the work is left where it is"
+        )
+    };
     let deadline = Instant::now() + limits.timeout;
     let mut measured = Instant::now();
     let status = loop {
-        let over = limits
+        let grown = limits
             .max_bytes
             .filter(|_| measured.elapsed() >= limits.measure_every)
             .and_then(|max| {
@@ -1652,11 +1712,20 @@ pub(crate) fn git_limited(
             });
         let stopped = match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if over.is_none() && Instant::now() < deadline => {
+            Ok(None) if over.load(Ordering::SeqCst) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                // The reader ended when it was full.
+                return match stdout_reader.join() {
+                    Ok(Ok(first)) if limits.cut => Ok(text_of(first)),
+                    _ => Err(too_much()),
+                };
+            }
+            Ok(None) if grown.is_none() && Instant::now() < deadline => {
                 thread::sleep(Duration::from_millis(10));
                 continue;
             }
-            Ok(None) => match over {
+            Ok(None) => match grown {
                 Some(max) => format!("git {name} was stopped: it wrote more than {max} bytes"),
                 None => format!(
                     "git {name} timed out after {} seconds",
@@ -1684,6 +1753,14 @@ pub(crate) fn git_limited(
         .join()
         .map_err(|_| "git stdout reader panicked".to_owned())?
         .map_err(|error| format!("git stdout: {error}"))?;
+    // Git may have ended because nobody read on, which it calls a failure.
+    if stdout.len() > most {
+        return if limits.cut {
+            Ok(text_of(stdout))
+        } else {
+            Err(too_much())
+        };
+    }
     let stderr = stderr_reader
         .join()
         .map_err(|_| "git stderr reader panicked".to_owned())?
@@ -1692,13 +1769,46 @@ pub(crate) fn git_limited(
         let stderr = String::from_utf8_lossy(&stderr).trim().to_owned();
         return Err(format!("git {name} failed in {}: {stderr}", cwd.display()));
     }
-    Ok(String::from_utf8_lossy(&stdout).into_owned())
+    Ok(text_of(stdout))
 }
 
-fn read_pipe(mut pipe: impl Read) -> std::io::Result<Vec<u8>> {
+/// How much of what a command says of a failure is kept, its end, where Git says why.
+const SAID_BYTES: usize = 64 * 1024;
+
+fn text_of(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
+}
+
+/// What `pipe` gives until it has given more than `most` bytes, which `over` then says.
+fn read_first(pipe: impl Read, most: usize, over: &AtomicBool) -> std::io::Result<Vec<u8>> {
     let mut output = Vec::new();
-    pipe.read_to_end(&mut output)?;
+    let mut pipe = pipe.take((most as u64).saturating_add(1));
+    let read = pipe.read_to_end(&mut output);
+    if output.len() > most {
+        over.store(true, Ordering::SeqCst);
+    }
+    read?;
     Ok(output)
+}
+
+/// The last `most` bytes `pipe` gives.
+fn read_last(mut pipe: impl Read, most: usize) -> std::io::Result<Vec<u8>> {
+    let (mut kept, mut chunk) = (Vec::new(), [0; 4096]);
+    loop {
+        let read = match pipe.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        kept.extend_from_slice(&chunk[..read]);
+        if kept.len() > 2 * most {
+            kept.drain(..kept.len() - most);
+        }
+    }
+    kept.drain(..kept.len().saturating_sub(most));
+    Ok(kept)
 }
 
 pub(crate) fn fail(path: &Path, error: std::io::Error) -> Failure {
@@ -1802,6 +1912,17 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// What is past the bound is not read, so it is never in memory.
+    #[test]
+    fn output_past_the_bound_is_not_read() {
+        let printed = vec![b'a'; 1024 * 1024];
+        let over = AtomicBool::new(false);
+        let first = read_first(printed.as_slice(), 4096, &over).unwrap();
+        assert_eq!((first.len(), over.load(Ordering::SeqCst)), (4097, true));
+        let last = read_last(printed.as_slice(), 4096).unwrap();
+        assert_eq!(last.len(), 4096);
     }
 
     #[test]

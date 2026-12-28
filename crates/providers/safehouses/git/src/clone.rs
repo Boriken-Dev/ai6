@@ -517,6 +517,7 @@ impl Worktree {
             measure_every: run.measure_every,
             charge: vec![path.clone(), git_dir.clone()],
             max_bytes: clone.max_bytes,
+            ..run.limits()
         };
         let filled = fs::create_dir_all(&objects)
             .map_err(|error| fail(&objects, error))
@@ -539,6 +540,7 @@ impl Worktree {
             admin: None,
             top: None,
             address,
+            alternates: Vec::new(),
             run,
         })
     }
@@ -573,7 +575,7 @@ impl Worktree {
     /// The remotes the clone's configuration lists, each with its address, read as data.
     pub(crate) fn remotes(&self) -> Result<Vec<(String, String)>, Failure> {
         let place = self.place()?;
-        let config = place.dirs.common.join("config");
+        let config = place.config_now()?;
         let listed = crate::carry::config_file(
             &place,
             &config,
@@ -627,6 +629,8 @@ impl Worktree {
             }
         }
         let address = self.address_of(&spec.remote)?;
+        let lenders = self.lenders(&address);
+        lenders.only(&self.place()?)?;
         let remote = (spec.remote.as_str(), address.as_str());
         if let Some(files) = &spec.files {
             let mut asked = self.desk(remote, false)?;
@@ -672,6 +676,8 @@ impl Worktree {
             let mut args = vec!["push", "--quiet", "--no-recurse-submodules"];
             args.extend(more);
             args.extend([spec.remote.as_str(), target]);
+            // What was borrowed may have changed since.
+            lenders.only(&desk.place)?;
             let pushed = desk.place.run(&args, &env).map(drop);
             desk.give_back("update by push")?;
             pushed

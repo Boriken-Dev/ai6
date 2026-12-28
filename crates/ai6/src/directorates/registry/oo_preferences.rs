@@ -12,7 +12,7 @@ use crate::directorates::m::records;
 use crate::wire::{OpaqueJson, Ordered};
 
 use super::principals::PrincipalRecord;
-use super::store::{FileRegistry, invalid_data};
+use super::store::FileRegistry;
 
 /// The tables of `[oo]` as written, or the keys of one, in the order written.
 type Members = Ordered<OpaqueJson>;
@@ -20,12 +20,16 @@ type Members = Ordered<OpaqueJson>;
 /// The keys of `[oo.chat]` whose values are checked against each other.
 const CHAT_WIDTHS: [&str; 3] = ["width", "min_width", "max_width"];
 
+/// Where a record that is no JSON object is kept, as text. No version has a table of this name.
+const UNREAD: &str = "unread_record";
+
 /// A validated `[oo]` definition. It keeps the keys the person actually set, in the order they
 /// set them, so newly added settings can still take their defaults.
 ///
 /// A stored record may hold a key this version does not know, or a value it does not take, because
 /// another version wrote it. Such a key is not in force, is kept as written, and goes back into the
-/// store with whatever the person saves next.
+/// store with whatever the person saves next. So does a record that cannot be read at all, as text
+/// in `unread_record`, and nothing of it is in force.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OoPreferences {
     /// What is in force: every table and key of it is one [`OoSettings`] reads.
@@ -76,12 +80,17 @@ impl OoPreferences {
         serde_json::to_string(&self.record()).unwrap_or_default()
     }
 
-    /// Reads a stored record. A key this version cannot read costs that key, and the log names it
-    /// once.
-    pub(super) fn read(text: &str) -> io::Result<Self> {
-        let json: OpaqueJson =
-            serde_json::from_str(text).map_err(|error| invalid_data(error.to_string()))?;
-        let mut record = members(&json).map_err(invalid_data)?;
+    /// Reads a stored record. A key this version cannot read costs that key, and a record that is
+    /// no JSON object all of it; the log names each once.
+    pub(super) fn read(text: &str) -> Self {
+        let mut record = serde_json::from_str(text)
+            .map_err(|error| error.to_string())
+            .and_then(|json: OpaqueJson| members(&json))
+            .unwrap_or_else(|_| {
+                let mut unread = Members::default();
+                unread.set(UNREAD, OpaqueJson::capture(text).unwrap_or_default());
+                unread
+            });
         let moved = move_theme(&mut record);
         let mut read = Self::sorted(record);
         read.moved = moved;
@@ -94,7 +103,7 @@ impl OoPreferences {
                 fresh.join(", ")
             );
         }
-        Ok(read)
+        read
     }
 
     /// These preferences saved over `stored`: they replace what was in force there, and what this
@@ -264,15 +273,16 @@ fn take_key(from: &mut Members, table: &str, key: &str) -> Option<OpaqueJson> {
 
 /// The preferences a person has saved for Outer Office.
 pub trait OoPreferenceStore {
-    /// Reads `person`'s preferences, if they have a record.
+    /// Reads `person`'s preferences, if they have a record. Of one that cannot be read nothing is
+    /// in force.
     ///
     /// # Errors
     ///
-    /// I/O errors or an invalid stored record.
+    /// I/O errors.
     fn oo_preferences(&self, person: &str) -> io::Result<Option<OoPreferences>>;
 
     /// Atomically replaces `person`'s preferences. What the stored record holds that this version
-    /// cannot read stays in it, here and in [`compare_oo_preferences`](Self::compare_oo_preferences).
+    /// cannot read stays in it, the whole of one that is no JSON object included, here and in [`compare_oo_preferences`](Self::compare_oo_preferences).
     ///
     /// # Errors
     ///
@@ -283,7 +293,7 @@ pub trait OoPreferenceStore {
     ///
     /// # Errors
     ///
-    /// I/O errors or an invalid stored record.
+    /// I/O errors.
     fn compare_oo_preferences(
         &self,
         person: &str,
@@ -302,8 +312,8 @@ impl FileRegistry {
 
 impl OoPreferenceStore for FileRegistry {
     fn oo_preferences(&self, person: &str) -> io::Result<Option<OoPreferences>> {
-        match fs::read_to_string(self.oo_preferences_path(person)) {
-            Ok(text) => OoPreferences::read(&text).map(Some),
+        match fs::read(self.oo_preferences_path(person)) {
+            Ok(text) => Ok(Some(OoPreferences::read(&String::from_utf8_lossy(&text)))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
@@ -311,10 +321,7 @@ impl OoPreferenceStore for FileRegistry {
 
     fn put_oo_preferences(&self, person: &str, preferences: &OoPreferences) -> io::Result<()> {
         let _lock = self.lock()?;
-        let stored = match self.oo_preferences(person) {
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => None,
-            stored => stored?,
-        };
+        let stored = self.oo_preferences(person)?;
         self.write_atomic(
             &self.oo_preferences_path(person),
             preferences.over(stored.as_ref()).text().as_bytes(),
@@ -375,9 +382,8 @@ mod tests {
     fn oo_preferences_compare_and_replace(store: &dyn Store) {
         let first = store.handle();
         let other = store.handle();
-        let light =
-            OoPreferences::read(r#"{"appearance":{"look":"office","backdrop":false}}"#).unwrap();
-        let dusk = OoPreferences::read(r#"{"appearance":{"look":"dossier"}}"#).unwrap();
+        let light = OoPreferences::read(r#"{"appearance":{"look":"office","backdrop":false}}"#);
+        let dusk = OoPreferences::read(r#"{"appearance":{"look":"dossier"}}"#);
         assert!(
             first
                 .compare_oo_preferences("person", None, &light)
@@ -408,7 +414,7 @@ mod tests {
 
     fn a_key_another_version_wrote_costs_that_key_and_is_never_lost(store: &dyn Store) {
         let registry = store.handle();
-        let other = OoPreferences::read(FROM_ANOTHER_VERSION).unwrap();
+        let other = OoPreferences::read(FROM_ANOTHER_VERSION);
         assert_eq!(stored(&other.text()), stored(FROM_ANOTHER_VERSION));
         registry.put_oo_preferences("person", &other).unwrap();
 
@@ -486,16 +492,39 @@ mod tests {
         );
     }
 
+    fn a_record_nobody_can_read_is_kept_by_every_save(store: &dyn Store) {
+        let registry = store.handle();
+        for (person, text) in [("one", "not json"), ("other", "[1,2]")] {
+            registry
+                .put_oo_preferences(person, &OoPreferences::read(text))
+                .unwrap();
+            let read = store.handle().oo_preferences(person).unwrap().unwrap();
+            assert_eq!(read.clone().into_json().json(), json!({}));
+            let light =
+                OoPreferences::from_json(json!({"appearance": {"look": "office"}})).unwrap();
+            assert!(
+                registry
+                    .compare_oo_preferences(person, Some(&read), &light)
+                    .unwrap()
+            );
+            registry.put_oo_preferences(person, &light).unwrap();
+            let after = store.handle().oo_preferences(person).unwrap().unwrap();
+            assert_eq!(after.clone().into_json(), light.into_json());
+            assert_eq!(stored(&after.text())["unread_record"], json!(text));
+        }
+    }
+
     backend_tests!(
         a_stored_theme_is_a_look_and_a_mode_and_goes_with_the_next_save,
         oo_preferences_survive_reopen_and_stay_with_their_person,
         oo_preferences_compare_and_replace,
-        a_key_another_version_wrote_costs_that_key_and_is_never_lost
+        a_key_another_version_wrote_costs_that_key_and_is_never_lost,
+        a_record_nobody_can_read_is_kept_by_every_save
     );
 
     #[test]
     fn a_width_another_version_wrote_never_undoes_one_the_person_sets() {
-        let bounds = OoPreferences::read(r#"{"chat":{"min_width":900,"max_width":950}}"#).unwrap();
+        let bounds = OoPreferences::read(r#"{"chat":{"min_width":900,"max_width":950}}"#);
         assert_eq!(bounds.clone().into_json().json(), json!({}));
         let width = OoPreferences::from_json(json!({"chat": {"width": 500}})).unwrap();
         assert_eq!(
@@ -529,7 +558,7 @@ mod tests {
             ),
             (r#"{"appearance":{"theme":7}}"#, json!(null), json!(null)),
         ] {
-            let read = OoPreferences::read(record).unwrap();
+            let read = OoPreferences::read(record);
             assert!(read.moved(), "{record}");
             assert!(!read.text().contains("theme"), "{record}");
             let read = read.into_json().json();
@@ -540,7 +569,7 @@ mod tests {
 
     #[test]
     fn the_log_names_each_key_it_does_not_use_once_and_no_value() {
-        let read = OoPreferences::read(FROM_ANOTHER_VERSION).unwrap();
+        let read = OoPreferences::read(FROM_ANOTHER_VERSION);
         let mut said = BTreeSet::new();
         assert_eq!(
             read.unsaid(&mut said),
@@ -585,7 +614,7 @@ mod tests {
             let line = match kept {
                 Ok(kept) => {
                     let stored = kept.text();
-                    let again = OoPreferences::read(&stored).unwrap();
+                    let again = OoPreferences::read(&stored);
                     assert_eq!(again, kept);
                     format!(
                         "{stored} -> {}",
@@ -615,9 +644,7 @@ mod tests {
         for stored in ["", "[]", "not json", r#"{"assets":1}"#] {
             text.push_str(&format!(
                 "read {stored:?}\n  {:?}\n",
-                OoPreferences::read(stored)
-                    .map(|kept| kept.text())
-                    .map_err(|error| error.to_string())
+                OoPreferences::read(stored).text()
             ));
         }
         crate::golden::check("oo_preferences_documents.txt", &text);

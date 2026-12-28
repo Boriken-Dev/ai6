@@ -67,6 +67,37 @@ async fn settings_another_version_stored_are_served_and_kept() {
     assert!(added.text().await.unwrap().contains("orbit"));
 }
 
+/// A person whose record cannot be read has the defaults, saves as anybody does, and loses nothing.
+#[tokio::test]
+async fn a_record_nobody_can_read_is_kept_when_its_person_saves() {
+    let served = served().await;
+    let directory = served.registry.root().join("oo-preferences");
+    let client = Client::new();
+    let url = format!("{}/v1/user/oo-preferences", served.base);
+    let put = |settings: Value| client.put(&url).bearer_auth(&served.viewer).json(&settings);
+    let first = json!({"appearance": {"look": "office"}});
+    assert_eq!(put(first).send().await.unwrap().status(), StatusCode::OK);
+    let file = std::fs::read_dir(&directory).unwrap().next().unwrap();
+    let file = file.unwrap().path();
+    let broken = r#"{"appearance":{"look":"dos"#;
+    std::fs::write(&file, broken).unwrap();
+
+    let read = client.get(&url).bearer_auth(&served.viewer);
+    let read = read.send().await.unwrap();
+    assert_eq!(read.status(), StatusCode::OK);
+    let tag = read.headers()["etag"].clone();
+    assert_eq!(read.json::<Value>().await.unwrap(), json!({"settings": {}}));
+    let dusk = json!({"appearance": {"look": "dossier"}});
+    for saved in [put(dusk.clone()).header("if-match", tag), put(dusk)] {
+        assert_eq!(saved.send().await.unwrap().status(), StatusCode::OK);
+        let stored = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&stored).unwrap(),
+            json!({"appearance": {"look": "dossier"}, "unread_record": broken})
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_stored_theme_is_answered_as_a_look_and_a_mode_and_written_so_once() {
     let served = served().await;

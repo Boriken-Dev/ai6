@@ -25,10 +25,10 @@ null
 {"chat":{"width":1,"min_width":5}}
   Err("oo.chat.width must be between min_width and max_width")
 read ""
-  Err("EOF while parsing a value at line 1 column 0")
+  "{\"unread_record\":\"\"}"
 read "[]"
-  Err("Outer Office settings must be an object")
+  "{\"unread_record\":\"[]\"}"
 read "not json"
-  Err("expected ident at line 1 column 2")
+  "{\"unread_record\":\"not json\"}"
 read "{\"assets\":1}"
-  Ok("{\"assets\":1}")
+  "{\"assets\":1}"

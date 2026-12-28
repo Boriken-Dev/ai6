@@ -17,7 +17,7 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use ai6::directorates::registry::node_grants::{NodeGrantStore as _, Role, StationNode, check};
@@ -34,6 +34,7 @@ use coqui_transport_web::{Channel as _, Failure};
 
 use super::*;
 use crate::browser_link::message_bytes;
+use crate::moneypenny::mcp::shown_name;
 use crate::station_link::{Opened, Unproven, accept_link};
 
 /// The audit action of a join: one record when it is made and one when it ends.
@@ -48,6 +49,8 @@ pub(crate) struct NodeLinks {
     held: Mutex<HashMap<String, Arc<NodeLink>>>,
     joins: Mutex<HashMap<String, usize>>,
     records: Mutex<Records>,
+    /// Told when a read of the Registry ends.
+    read: Condvar,
     /// What passed through the joins, as this process held it.
     #[cfg(test)]
     pub(crate) tapped: Arc<Mutex<Vec<u8>>>,
@@ -65,7 +68,12 @@ struct Records {
     nodes: HashMap<String, StationNode>,
     /// The newest signing time seen of each Station's record: an older one is a copy put back.
     floors: HashMap<String, f64>,
+    /// When the last read that ended began.
     tried_at: Option<Instant>,
+    /// When the read `nodes` is of began.
+    read_at: Option<Instant>,
+    /// Whether a link reads the Registry now. The lock is not held meanwhile.
+    reading: bool,
     /// Why the last read failed; `None` when it did not.
     failed: Option<String>,
 }
@@ -76,63 +84,151 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Whether a node's key is the one its Station's record names.
 enum Standing {
-    /// It is, by a record read within the time a read stands.
-    Stands,
+    /// It is, by a record read at this moment.
+    Stands(Instant),
     /// It is not, and why.
     Refused(String),
     /// The Registry could not be read.
     Unread(String),
 }
 
+/// How a link takes the copy of the node records while another link reads the Registry.
+#[derive(Clone, Copy)]
+enum Patience {
+    /// A new one waits this long for the read to end.
+    Wait(Duration),
+    /// One that is held goes by the copy as it is.
+    AsItIs,
+}
+
+/// The one read of the Registry, ended when dropped, however the read went.
+struct Reading<'a>(&'a NodeLinks);
+
+impl Drop for Reading<'_> {
+    fn drop(&mut self) {
+        lock(&self.0.records).reading = false;
+        self.0.read.notify_all();
+    }
+}
+
 impl NodeLinks {
-    /// Whether `peer` is the node of `station`, by a read of the Registry no older than `life`.
-    fn standing(&self, gateway: &Gateway, station: &str, peer: &str, life: Duration) -> Standing {
+    /// Has the copy of the node records be one that `read` answered no longer than `life` ago.
+    /// One link at a time reads, and none waits for a lock meanwhile. Whether the copy is that
+    /// new.
+    fn refresh(
+        &self,
+        life: Duration,
+        patience: Patience,
+        read: impl FnOnce() -> io::Result<Vec<StationNode>>,
+    ) -> bool {
+        let asked = Instant::now();
+        let mut records = lock(&self.records);
+        loop {
+            if records.tried_at.is_some_and(|at| at.elapsed() < life) {
+                return true;
+            }
+            if !records.reading {
+                break;
+            }
+            let left = match patience {
+                Patience::Wait(wait) => wait.saturating_sub(asked.elapsed()),
+                Patience::AsItIs => Duration::ZERO,
+            };
+            if left.is_zero() {
+                return false;
+            }
+            records = self
+                .read
+                .wait_timeout(records, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        records.reading = true;
+        drop(records);
+        let reading = Reading(self);
+        let began = Instant::now();
+        let answered = read();
+        let mut records = lock(&self.records);
+        records.tried_at = Some(began);
+        match answered {
+            Ok(nodes) => {
+                records.nodes = nodes
+                    .into_iter()
+                    .map(|node| (node.station.clone(), node))
+                    .collect();
+                records.read_at = Some(began);
+                records.failed = None;
+            }
+            Err(error) => records.failed = Some(error.to_string()),
+        }
+        drop(records);
+        drop(reading);
+        true
+    }
+
+    /// Whether `peer` is the node of `station`, by a read of the Registry no older than `life`,
+    /// or for a link that is held by the last one while another is under way.
+    fn standing(
+        &self,
+        gateway: &Gateway,
+        station: &str,
+        peer: &str,
+        life: Duration,
+        patience: Patience,
+    ) -> Standing {
         let Some(registry) = &gateway.registry else {
             return Standing::Refused("this gateway has no Registry".to_owned());
         };
         let Ok(now) = unix_timestamp() else {
             return Standing::Unread("the clock is unreadable".to_owned());
         };
-        let mut records = lock(&self.records);
-        if records.tried_at.is_none_or(|at| at.elapsed() >= life) {
-            records.tried_at = Some(Instant::now());
-            match registry.station_nodes() {
-                Ok(nodes) => {
-                    records.nodes = nodes
-                        .into_iter()
-                        .map(|node| (node.station.clone(), node))
-                        .collect();
-                    records.failed = None;
-                }
-                Err(error) => records.failed = Some(error.to_string()),
+        let fresh = self.refresh(life, patience, || registry.station_nodes());
+        if !fresh && matches!(patience, Patience::Wait(_)) {
+            return Standing::Unread("the Registry has not answered yet".to_owned());
+        }
+        let shown = shown_name(station);
+        let (node, read_at) = {
+            let records = lock(&self.records);
+            if let Some(why) = &records.failed {
+                return Standing::Unread(why.clone());
             }
-        }
-        if let Some(why) = &records.failed {
-            return Standing::Unread(why.clone());
-        }
-        let Some(node) = records.nodes.get(station).cloned() else {
-            return Standing::Refused(format!("Station {station:?} has published no node"));
+            let Some(read_at) = records.read_at else {
+                return Standing::Unread("the Registry has not answered yet".to_owned());
+            };
+            let Some(node) = records.nodes.get(station).cloned() else {
+                return Standing::Refused(format!("Station {shown} has published no node"));
+            };
+            (node, read_at)
         };
         let checker = TrustChecker(gateway.secret_trust.clone());
         let role = Role::Station(station.to_owned());
         if let Err(why) = check(&node, station, &role, &checker, now) {
             return Standing::Refused(format!(
-                "the node record of Station {station:?} is not believed ({why})"
+                "the node record of Station {shown} is not believed ({why})"
             ));
         }
         let at = node.seal.as_ref().map_or(0.0, |seal| seal.at);
+        let mut records = lock(&self.records);
+        // A read that ended meanwhile brought a newer one, which another link may have looked at.
+        let newest = records
+            .nodes
+            .get(station)
+            .and_then(|node| node.seal.as_ref());
+        if newest.is_some_and(|seal| seal.at > at) {
+            return Standing::Unread("its record was replaced as it was looked at".to_owned());
+        }
         let floor = records.floors.entry(station.to_owned()).or_insert(f64::MIN);
         if at < *floor {
             return Standing::Refused(format!(
-                "the node record of Station {station:?} is older than one already seen"
+                "the node record of Station {shown} is older than one already seen"
             ));
         }
         *floor = at;
         if node.node_id == peer {
-            Standing::Stands
+            Standing::Stands(read_at)
         } else {
             Standing::Refused(format!(
-                "{peer} is not the key the node record of Station {station:?} names"
+                "{peer} is not the key the node record of Station {shown} names"
             ))
         }
     }
@@ -269,14 +365,20 @@ pub(crate) fn serve(
     let links = Arc::clone(&gateway.node_links);
     // The copy of the enrolments also has the gateway's trust read the revocations.
     let _ = gateway.station_links.cache(gateway);
-    match links.standing(gateway, station, peer, recheck) {
-        Standing::Stands => {}
+    let mut read_at = match links.standing(
+        gateway,
+        station,
+        peer,
+        recheck,
+        Patience::Wait(unproven.left()),
+    ) {
+        Standing::Stands(read_at) => read_at,
         Standing::Refused(why) | Standing::Unread(why) => {
             tracing::info!("a node's link was refused: {why}");
             sealed.close();
             return;
         }
-    }
+    };
     let ended = Arc::new(AtomicBool::new(false));
     let max_message = message_bytes(gateway);
     let sealed = {
@@ -310,7 +412,6 @@ pub(crate) fn serve(
     }
     drop(unproven);
     tracing::info!("the node of Station {station} is linked ({peer})");
-    let mut read_at = Instant::now();
     let mut looked_at = Instant::now();
     while !link.ended.load(Ordering::SeqCst) {
         match link.mux.accept(Some(LOOK)) {
@@ -324,20 +425,22 @@ pub(crate) fn serve(
             continue;
         }
         looked_at = Instant::now();
-        match links.standing(gateway, station, peer, recheck) {
-            Standing::Stands => read_at = Instant::now(),
+        let unread = match links.standing(gateway, station, peer, recheck, Patience::AsItIs) {
+            Standing::Stands(at) => {
+                read_at = at;
+                "it has not answered".to_owned()
+            }
             Standing::Refused(why) => {
                 tracing::info!("the link of Station {station}'s node ends: {why}");
                 break;
             }
-            Standing::Unread(why) => {
-                if read_at.elapsed() > limits.station_link_staleness.0 {
-                    tracing::warn!(
-                        "the link of Station {station}'s node ends: the Registry cannot be read ({why})"
-                    );
-                    break;
-                }
-            }
+            Standing::Unread(why) => why,
+        };
+        if read_at.elapsed() > limits.station_link_staleness.0 {
+            tracing::warn!(
+                "the link of Station {station}'s node ends: the Registry cannot be read ({unread})"
+            );
+            break;
         }
     }
     link.ended.store(true, Ordering::SeqCst);
