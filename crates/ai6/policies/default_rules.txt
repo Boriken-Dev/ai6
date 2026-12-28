@@ -486,6 +486,9 @@ unex gateway.clients_per_run
 unex gateway.compartment_audit
 unex gateway.frame_bytes
 unex gateway.input_frames_per_second
+unex gateway.node_joins
+unex gateway.node_joins_per_opener
+unex gateway.node_links
 unex gateway.origin_bytes
 unex gateway.runs
 unex gateway.scrollback_events

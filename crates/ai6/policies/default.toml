@@ -85,6 +85,9 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "gateway.station_proof_wait" = { expect = "at_least", value = "10s", note = "A Station link must prove itself within: a value above 10s, or no bound, lets more through than the default does" }
 "gateway.station_recheck" = { expect = "at_least", value = "1s", note = "Check a Station link every: a value above 1s, or no bound, lets more through than the default does" }
 "gateway.station_link_staleness" = { expect = "at_least", value = "3s", note = "A Station link needs a Registry read within: a value above 3s, or no bound, lets more through than the default does" }
+"gateway.node_links" = { expect = "at_least", value = "64", note = "Links of Stations' nodes at once: a value above 64, or no bound, lets more through than the default does" }
+"gateway.node_joins" = { expect = "at_least", value = "32", note = "Streams to nodes at once: a value above 32, or no bound, lets more through than the default does" }
+"gateway.node_joins_per_opener" = { expect = "at_least", value = "8", note = "Streams to nodes for each asker: a value above 8, or no bound, lets more through than the default does" }
 "controls.controls" = { expect = "at_least", value = "1024", note = "Controls held: a value above 1024, or no bound, lets more through than the default does" }
 "controls.pending_per_station" = { expect = "at_least", value = "64", note = "Open controls per Station: a value above 64, or no bound, lets more through than the default does" }
 "controls.ttl" = { expect = "at_least", value = "120s", note = "An open control waits: a value above 120s, or no bound, lets more through than the default does" }
