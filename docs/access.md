@@ -111,7 +111,7 @@ Roster page, `ai6ctl` (`apply`, `edit`, `set`, `restore`), Moneypenny's proposal
   the secrets still changes its title, a priority or a duration.
 - Beside a name that stays, a change of where the value goes needs the right too: the account's provider, kind, address
   or any other setting but a number or a duration, the pool's `handler`, a route's handler or `env`, a loadout's `env`,
-  `mcp`, `overlays`, `sandbox` and `operation`, an overlay's `source`. An Agent that `extends` another is judged with
+  `mcp`, `overlays`, `sandbox` and `operation`, an overlay's `source`, `path` and `hooks`, and its `pin` where a loadout names it. An Agent that `extends` another is judged with
   what it takes from it, an Operation with what it takes from the ones above it.
 - Where a secret goes may be said by another record than the one that names it. So a write or a removal of that one needs
   the right too when it changes the answer: an Agent (or its aliases) for every Agent that extends it, at any depth; the
@@ -120,6 +120,19 @@ Roster page, `ai6ctl` (`apply`, `edit`, `set`, `restore`), Moneypenny's proposal
   record in place of the global one too. The credentials those Agents and Operations hold as values count as well. The
   answer names the other record and its secret to a person who may read that family, and else says only that, for
   example, an Agent which extends this one is sent a secret.
+- The environment variable a Source reads its token from (a setting its provider's schema marks `x-secret-name`) is a
+  secret's name too, with the settings that schema marks as a destination. The provider's own variable at its own address
+  needs nothing. Of a provider no Station describes, every change needs the right.
+- Some settings say where credentials go that the record does not name: a login a pool gives, or all that a Run holds.
+  These need the right as well: a variable of an Agent's or a loadout's `env` that says where requests go (an endpoint, a
+  proxy, a trusted certificate), an Operation's `overlays`, and a Theater's `access`, `egress` and `runner`. Titles,
+  labels, waits and every other variable need nothing.
+- The gateway notes in an Agent's or a loadout's `reviewed_env` which of those variables a person with the right has
+  saved; what a write says there itself counts for nothing. A Station holds back a harness's own login or token beside one
+  that is not noted, and the secrets of a loadout that a Mission joins with a loadout that sets one: the Run says which
+  variable of which record, and Overview lists the record (`environment_unreviewed`). A person with the right saves it once,
+  as it is. The key of a gateway goes to the address its account names, so its Runs are not held back; and a Station whose
+  records are files on its own host holds nothing back.
 - Without the right the answer is `403`, starts with the place, and names the secret and the right. It is the same
   whether or not there is such a secret, and is audited (`roster.refused`). Taking a name away needs no right.
 - Outer Office offers the names of the stored secrets only to a person who may write them there.
