@@ -8,7 +8,8 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/theme/oo_backdrop.dart';
-import 'package:outer_office/theme/oo_theme.dart';
+
+import 'looks.dart';
 
 /// Lets the asset be read and the picture drawn.
 Future<void> _draw(WidgetTester tester) async {
@@ -57,12 +58,12 @@ Future<void> _shrinkAndGrow(WidgetTester tester) async {
 
 Future<void> _backdrop(
   WidgetTester tester, {
-  OoThemeId theme = OoThemeId.nightOps,
+  OoSide side = OoSide.officeDark,
   ThemeData? data,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
-      theme: data ?? ooTheme(theme),
+      theme: data ?? ooTheme(side),
       themeAnimationDuration: Duration.zero,
       // Filled, as the Overview header's is: a loose one is only as large as its panel.
       home: const Scaffold(
@@ -164,7 +165,7 @@ void main() {
     final dark = _picture(tester).clone();
     addTearDown(dark.dispose);
 
-    await _backdrop(tester, theme: OoThemeId.light);
+    await _backdrop(tester, side: OoSide.officeLight);
     final light = _picture(tester);
     expect(light.isCloneOf(dark), isFalse);
     final (darkPixel, lightPixel) = (await tester.runAsync(() async {
@@ -202,8 +203,8 @@ void main() {
   });
 
   for (final (name, tokens) in [
-    ('wallpaper off', OoThemeId.nightOps.tokens.copyWith(clearBackdrop: true)),
-    ('high contrast', OoThemeId.nightOps.tokens.highContrast()),
+    ('wallpaper off', OoSide.officeDark.tokens.copyWith(clearBackdrop: true)),
+    ('high contrast', OoSide.officeDark.tokens.plain),
   ]) {
     testWidgets('$name paints no picture and frees the one there was', (
       tester,
@@ -215,7 +216,7 @@ void main() {
 
       await _backdrop(
         tester,
-        data: ooTheme(OoThemeId.nightOps).copyWith(extensions: [tokens]),
+        data: ooTheme(OoSide.officeDark).copyWith(extensions: [tokens]),
       );
       _window(tester, 2000, 1400);
       await tester.pump(const Duration(seconds: 1));

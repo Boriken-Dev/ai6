@@ -13,9 +13,10 @@ import 'package:outer_office/theme/oo_icon.dart';
 
 import 'package:outer_office/agents/agent_hub.dart';
 import 'package:outer_office/agents/agents_page.dart';
-import 'package:outer_office/theme/oo_theme.dart';
+import 'package:outer_office/theme/oo_tokens.dart';
 
 import 'attention_fake.dart';
+import 'looks.dart';
 import 'pools_test.dart' show account;
 import 'routes_test.dart' show locations;
 import 'work_views_test.dart' show openAt;
@@ -186,7 +187,7 @@ void main() {
     addTearDown(board.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        theme: ooTheme(OoThemeId.light),
+        theme: ooTheme(OoSide.officeLight),
         home: Scaffold(
           body: AgentRoutes(
             board: board,
