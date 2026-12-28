@@ -40,7 +40,10 @@ class _SignInPageState extends State<SignInPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      OoWallpaperBuilder(tokens: OoTokens.of(context), builder: _flow);
+
+  Widget _flow(BuildContext context, ImageProvider? wallpaper) {
     final tokens = OoTokens.of(context);
     final why = widget.board.loginError;
     return SignInFlow(
@@ -50,7 +53,7 @@ class _SignInPageState extends State<SignInPage> {
       onSignedIn: () {},
       strings: _strings,
       reasonText: _reasonText,
-      background: signInBackground(tokens),
+      background: signInBackground(tokens, wallpaper),
       // The account is a directory name or an e-mail address.
       accountHints: const [AutofillHints.username, AutofillHints.email],
       notice: why == null ? null : SignInNotice(message: why),
@@ -121,18 +124,13 @@ String _reasonText(String reason, SignInMethodKind? method) {
   };
 }
 
-/// The theme's wallpaper as the sign-in screen's background: the drawing, its sentinel colours
-/// mapped to the wallpaper's, behind a panel at [ooArtPanelOpacity]; null when the theme has no
-/// wallpaper, it is turned off, or high contrast is on.
-SignInBackground? signInBackground(OoTokens tokens) {
-  final wallpaper = tokens.decorated ? tokens.backdrop : null;
-  if (wallpaper == null) return null;
-  return SignInBackground.svgAsset(
-    ooWallpaperAsset,
-    colours: {
-      for (final colour in ooWallpaperColours(wallpaper).entries)
-        colour.key: (_) => colour.value,
-    },
+/// The theme's wallpaper as the sign-in screen's background: its [picture], from
+/// [OoWallpaperBuilder], behind a panel at [ooArtPanelOpacity]; null when there is none.
+SignInBackground? signInBackground(OoTokens tokens, ImageProvider? picture) {
+  final wallpaper = tokens.backdrop;
+  if (picture == null || wallpaper == null) return null;
+  return SignInBackground(
+    image: picture,
     scrim: 0,
     panelOpacity: ooArtPanelOpacity,
     label: ooWallpaperLabel(wallpaper),

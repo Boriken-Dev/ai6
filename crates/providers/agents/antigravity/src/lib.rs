@@ -52,8 +52,16 @@ impl AgySettingsExtras {
 struct RunSettings<'a> {
     #[serde(flatten)]
     extras: &'a AgySettingsExtras,
+    /// Always [`TOOL_PERMISSION`].
+    #[serde(rename = "toolPermission")]
+    tool_permission: &'static str,
     permissions: Permissions<'a>,
 }
+
+/// What agy does with a tool no rule names: ask, which a Run without a terminal cannot, so the
+/// call is refused. It is agy's default, stated because the host user's own `always-proceed`
+/// otherwise lets a Run call that user's MCP servers.
+const TOOL_PERMISSION: &str = "request-review";
 
 #[derive(Serialize)]
 struct Permissions<'a> {
@@ -966,6 +974,7 @@ impl AntigravityHandler {
         deny.push(format!("write_file({})", files.path_text()));
         RunSettings {
             extras: &self.settings.settings,
+            tool_permission: TOOL_PERMISSION,
             permissions: Permissions {
                 allow: &plan.allow,
                 deny,

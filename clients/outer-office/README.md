@@ -458,10 +458,11 @@ banners' lossless crops with the `realesrgan-x4plus-anime` model, the paper from
 with `realesrgan-x4plus`. Each is blended 70% with a bicubic enlargement to keep the art's tone,
 then resized and saved at JPEG quality 92. The model invents the added detail, so it is decoration
 and shows no real geography or building.
-The wallpaper in `assets/backdrops/` is one drawing, `wallpaper.svg`, painted at the window's size
-in each theme's colours: its graph and circles were measured from the AI6 brand pack's pictures,
+The wallpaper in `assets/backdrops/` is one drawing, `wallpaper.svg`, made into a picture for the window
+in each theme's colours (scaled while the window changes size, made again once it has outgrown the
+picture and stands still): its graph and circles were measured from the AI6 brand pack's pictures,
 which it replaces, and its label, `wallpaper-label.svg`, is outlined from Roboto, so no font is
-involved. It draws crisp at any size, and the label is left out where it would not fit whole.
+involved. It is crisp once the window rests, and the label is left out where it would not fit whole.
 
 The fallback fonts are the 727 Noto files the Flutter web engine can ask for (SIL Open
 Font License 1.1, `assets/fonts/LICENSE-Noto.txt`, on the licence page of the web app):
