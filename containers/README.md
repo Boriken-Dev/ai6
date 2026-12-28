@@ -71,7 +71,9 @@ web engines 1.5 GiB. A base with its own Flutter adds what that one weighs.
   the day of the build. Pin them by the base's digest and a package snapshot if that matters.
 - **Flutter's engine downloads carry no checksum**: `flutter precache` fetches them from
   storage.googleapis.com, or `FLUTTER_STORAGE_BASE_URL`. A fork's engine changes have no artifacts
-  there unless you host them.
+  there unless you host them. The default `FLUTTER_REF` patches the web engine and names its own web
+  SDK, a GitHub release, in `bin/internal/flutter_web_sdk.version`: the build fetches that one from
+  `github.com`, and the image holds it.
 
 A ref that does not exist fails the build, naming it. So does a ref whose Flutter does not run,
 since the build ends with `flutter --version`.

@@ -52,7 +52,7 @@ RUN Invoke-WebRequest -UseBasicParsing \"https://static.rust-lang.org/rustup/arc
 # deps' pub/ is the pub cache, its cdn/ is what tool/cdn_files.dart fill --deps reads, and its
 # crates/ is the vendor directory that `crates.py use "$AI6_SDK_DEPS"` points cargo at.
 ARG DEPS_GIT_URL=https://github.com/Boriken-Dev/ai6.git
-ARG DEPS_REF=97fec1d1be2c9c20294224bf2cc99885b64c39fa
+ARG DEPS_REF=0eb3a1b232524c391a84f4e0a2dcdb1c73d7ab95
 RUN git init -q C:\deps; `
     git -C C:\deps fetch -q --depth 1 $env:DEPS_GIT_URL $env:DEPS_REF; `
     if ($LASTEXITCODE -ne 0) { throw \"DEPS_REF $env:DEPS_REF is not in $env:DEPS_GIT_URL\" }; `
@@ -67,7 +67,7 @@ RUN git init -q C:\deps; `
 
 # Last, so another ref reuses every layer above it. Flutter refuses to run without its .git.
 ARG FLUTTER_GIT_URL=https://github.com/Boriken-Dev/flutter.git
-ARG FLUTTER_REF=33d7f282aaef7665096e5acd368d3c2ee226f6bb
+ARG FLUTTER_REF=e54f9a8d5d2a7dacf7c004bc4f424e17a2ba21b2
 ENV FLUTTER_GIT_URL=${FLUTTER_GIT_URL}
 LABEL ai6.flutter.git-url="${FLUTTER_GIT_URL}" ai6.flutter.ref="${FLUTTER_REF}"
 RUN git -c core.autocrlf=false -c core.longpaths=true clone -q -c core.autocrlf=false -c core.longpaths=true --filter=tree:0 --no-checkout $env:FLUTTER_GIT_URL $env:FLUTTER_ROOT; `
