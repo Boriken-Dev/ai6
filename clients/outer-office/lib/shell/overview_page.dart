@@ -20,6 +20,7 @@ import 'oo_link.dart';
 import 'oo_shell.dart';
 import 'top_bar.dart';
 import '../widgets/oo_inline.dart';
+import '../widgets/oo_search_field.dart';
 
 /// The command overview, all from what the board has loaded. Four columns, each a count that
 /// opens its page with the list behind it under it: every Operation and every Station (each
@@ -660,13 +661,9 @@ class _FilteredListState extends State<_FilteredList> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
-              key: ValueKey('overview-search-${widget.noun}'),
-              decoration: InputDecoration(
-                isDense: true,
-                prefixIcon: const Icon(Icons.search),
-                hintText: 'Search ${widget.noun}',
-              ),
+            OoSearchField(
+              fieldKey: ValueKey('overview-search-${widget.noun}'),
+              hint: 'Search ${widget.noun}',
               onChanged: (value) => setState(() => _query = value),
             ),
             const SizedBox(height: 8),

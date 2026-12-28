@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_host.dart';
 import '../forms/form_tools.dart';
+import '../widgets/oo_search_field.dart';
 
 /// What narrows a record's form: a box for words in a setting's name or help, a switch for the
 /// settings that differ from their defaults (with how many, and a way back to the default for
@@ -62,26 +63,16 @@ class _FormToolbarState extends State<FormToolbar> {
                       minWidth: 200,
                       maxWidth: 320,
                     ),
-                    child: TextField(
-                      key: const Key('form-filter'),
+                    child: OoSearchField(
+                      fieldKey: const Key('form-filter'),
                       controller: _query,
-                      decoration: InputDecoration(
-                        isDense: true,
-                        prefixIcon: const Icon(Icons.search),
-                        hintText: 'Search settings',
-                        border: const OutlineInputBorder(),
-                        suffixIcon: _query.text.isEmpty
-                            ? null
-                            : IconButton(
-                                tooltip: 'Clear the search',
-                                icon: const Icon(Icons.clear),
-                                onPressed: () {
-                                  _query.clear();
-                                  model.query = '';
-                                  setState(() {});
-                                },
-                              ),
-                      ),
+                      hint: 'Search settings',
+                      border: const OutlineInputBorder(),
+                      onClear: () {
+                        _query.clear();
+                        model.query = '';
+                        setState(() {});
+                      },
                       onChanged: (text) {
                         model.query = text;
                         setState(() {});
