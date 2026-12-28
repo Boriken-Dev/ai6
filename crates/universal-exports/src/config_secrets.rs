@@ -90,8 +90,8 @@ fn pool_bearing(
     settings: &[&Map],
     reports: &ai6::providers::Reports,
 ) -> PoolBearing {
-    // An old `anthropic-auth-token` record holds its token as `auth_token`, which the gateway's schema (that
-    // marks `api_key`) does not know: the record is judged as it is stored.
+    // An old `anthropic-auth-token` record holds its token as `auth_token` or `api_key`, the first of which the
+    // gateway's schema (that marks `api_key`) does not know: the record is judged as it is stored.
     if let Some(keys) = ai6::directorates::q::legacy_credential_keys(provider, kind) {
         return PoolBearing {
             schema: None,
@@ -1684,6 +1684,7 @@ mod tests {
                 "legacy": {"kind": "anthropic-auth-token", "settings": {
                     "base_url": "http://gateway.example",
                     "auth_token": PLANTED,
+                    "api_key": PLANTED,
                 }},
             },
         }))
@@ -1723,6 +1724,7 @@ mod tests {
         );
         // The old kind holds its token as `auth_token`, which the gateway kind's schema does not mark.
         assert_eq!(settings("legacy")["auth_token"], "<redacted>");
+        assert_eq!(settings("legacy")["api_key"], "<redacted>");
         assert_eq!(settings("legacy")["base_url"], "http://gateway.example");
         // A kind no host reports: every text is taken for a credential, and a number is none.
         assert_eq!(settings("unreported")["token"], "<redacted>");

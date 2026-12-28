@@ -855,7 +855,8 @@ mod migration_rig {
             ))
             .unwrap(),
         );
-        let record = json!({"env": "FORGE_TOKEN", "operations": ["alpha"], "green_ink": true});
+        let record = json!({"env": "FORGE_TOKEN", "operations": ["alpha"], "green_ink": true,
+            "moved_from": "pool:global/gw/a/api_key", "named_by": ["loadout:global/007/secrets"]});
         config
             .put(ConfigRecord::Secret, &ConfigScope::Global, "token", &record)
             .unwrap();
@@ -1003,6 +1004,11 @@ fn a_migration_keeps_scope_and_verifies_a_lease() {
     assert_eq!(record.get_str("key"), Some("token"));
     assert_eq!(record.get_str("scope"), Some("operation:alpha"));
     assert_eq!(record.get_str("env"), Some("FORGE_TOKEN"));
+    // A credential moved out of a record is still given only where it was named.
+    assert!(rig.record.get("moved_from").is_some());
+    for mark in ["moved_from", "named_by"] {
+        assert_eq!(record.get(mark), rig.record.get(mark), "{mark}");
+    }
     assert_eq!(
         record
             .get("operations")

@@ -38,9 +38,17 @@ const ROTATE_NOTE: &str = "the value sat in a file, and the file, its backups an
      still hold it: rotate it at its issuer, then seal the new value with \
      `ai6ctl secret rotate {name}` (the new value on standard input)";
 
-/// The keys of a `[secret.<name>]` record that say how a Run is given the secret rather than where
-/// it is read from: they stay as they were.
-const KEPT: [&str; 5] = ["env", "green_ink", "kinds", "targets", "operations"];
+/// The keys of a `[secret.<name>]` record that say how a Run is given the secret, and which records may name it,
+/// rather than where it is read from: they stay as they were.
+const KEPT: [&str; 7] = [
+    "env",
+    "green_ink",
+    "kinds",
+    "targets",
+    "operations",
+    "moved_from",
+    "named_by",
+];
 
 /// The mover of a Station that has a broker over its providers and the configuration it reads,
 /// which it may change.

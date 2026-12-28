@@ -379,6 +379,8 @@ struct Asked {
     naming: Naming,
     /// What the write changes beside a name that stood there before.
     changed: Vec<String>,
+    /// Whether the record takes the place from the one it extends or is under, and says nothing of it itself.
+    inherited: bool,
 }
 
 /// The places among `named` of `sent` that need the right to the secret they name. One that a view of `known`, the
@@ -416,9 +418,26 @@ fn asked(
             Some(Asked {
                 naming: naming.clone(),
                 changed,
+                inherited: false,
             })
         })
         .collect()
+}
+
+/// Whether `definition` itself holds what `steps` lead to. A list is taken whole or not at all, and a Source is never
+/// inherited.
+fn holds_itself(definition: &StoredRecord, steps: &[String]) -> bool {
+    if steps.first().is_some_and(|step| step == "sources") {
+        return true;
+    }
+    let mut at = Some(definition.value());
+    for step in steps {
+        match at.and_then(table) {
+            Some(held) => at = held.get(step),
+            None => break,
+        }
+    }
+    at.is_some()
 }
 
 /// The place `naming` of the record `key` as a secret's `named_by` writes it.
@@ -678,7 +697,10 @@ fn judge_turn(
                     }),
             );
         }
-        let asked = asked(record, (&sent, &named), &known);
+        let mut asked = asked(record, (&sent, &named), &known);
+        for asked in &mut asked {
+            asked.inherited = !holds_itself(definition, &asked.naming.steps);
+        }
         if here {
             read_with.extend(sent.read.iter().cloned());
             if mine {
@@ -858,6 +880,19 @@ async fn judge(
             ..found.named
         });
     }
+    // The families whose records the person may read: a refusal says what those hold and nothing of another's.
+    let mut readable = BTreeSet::new();
+    for record in found
+        .asked
+        .iter()
+        .map(|refused| refused.record)
+        .chain(TAKEN_FROM)
+        .collect::<BTreeSet<_>>()
+    {
+        if may_read(gateway, person, record).await? {
+            readable.insert(record);
+        }
+    }
     // What the write itself names or moves is said first; the records it changes that for only when it does neither.
     let own: Vec<&Refused> = found
         .asked
@@ -870,7 +905,7 @@ async fn judge(
             (
                 refused.record,
                 target_of(refused.record, &refused.scope, &refused.key),
-                refusal(&refused.asked),
+                refusal(refused, &readable),
             )
         })
         .collect();
@@ -878,8 +913,7 @@ async fn judge(
         // One write is refused once, whatever number of records it changes that for.
         let mut beside: Vec<(&Refused, Vec<String>)> = Vec::new();
         for refused in &found.asked {
-            let shown = may_read(gateway, person, refused.record).await?;
-            let sent = sent_beside(refused, shown);
+            let sent = sent_beside(refused, &readable);
             match beside.iter_mut().find(|(first, _)| first.by == refused.by) {
                 Some((_, said)) if said.contains(&sent) => {}
                 Some((_, said)) => said.push(sent),
@@ -921,13 +955,50 @@ async fn judge(
     Err(ApiError::refused(StatusCode::FORBIDDEN, said.join("; ")))
 }
 
-/// The sentence that refuses a write. It starts with the place, where a form shows it.
-fn refusal(asked: &[Asked]) -> String {
-    let each: Vec<String> = asked
+/// The families another record takes from, whose fields a refusal may list ([`shown_changes`]).
+const TAKEN_FROM: [ConfigRecord; 4] = [
+    ConfigRecord::Pool,
+    ConfigRecord::Mcp,
+    ConfigRecord::Sandbox,
+    ConfigRecord::Overlay,
+];
+
+/// `changed` for a person who may read the records of `readable`: a field of another family's record is told as that
+/// record's alone.
+fn shown_changes(changed: &[String], readable: &BTreeSet<ConfigRecord>) -> String {
+    let mut shown: Vec<String> = Vec::new();
+    for field in changed {
+        let from = TAKEN_FROM.iter().find(|record| {
+            field
+                .strip_prefix(record.name())
+                .is_some_and(|rest| rest.starts_with('.'))
+        });
+        let said = match from {
+            Some(record) if !readable.contains(record) => format!("the {record} it names"),
+            _ => field.clone(),
+        };
+        if !shown.contains(&said) {
+            shown.push(said);
+        }
+    }
+    shown.join(", ")
+}
+
+/// The sentence that refuses a write. It starts with the place, where a form shows it. What the record inherits is
+/// named only when the records it may take that from are `readable`.
+fn refusal(refused: &Refused, readable: &BTreeSet<ConfigRecord>) -> String {
+    let each: Vec<String> = refused
+        .asked
         .iter()
         .map(|asked| {
             let place = asked.naming.steps.join(".");
-            let changed = asked.changed.join(", ");
+            let changed = shown_changes(&asked.changed, readable);
+            if asked.inherited && !readable.contains(&refused.record) {
+                return format!(
+                    "sending a credential that this record takes from another {} somewhere else",
+                    refused.record
+                );
+            }
             match asked.naming.told.as_ref().map(|told| told.why) {
                 Some(Why::Unread) if changed.is_empty() => {
                     return format!("{place}: a Source of a provider no Station describes, which may name any variable,");
@@ -962,9 +1033,9 @@ fn refusal(asked: &[Asked]) -> String {
     )
 }
 
-/// What a write changes of another record, which is named only when it is `shown` to the person.
-fn sent_beside(refused: &Refused, shown: bool) -> String {
-    if shown {
+/// What a write changes of another record, which is named only when the person may read its family.
+fn sent_beside(refused: &Refused, readable: &BTreeSet<ConfigRecord>) -> String {
+    if readable.contains(&refused.record) {
         let other = target_of(refused.record, &refused.scope, &refused.key);
         let each: Vec<String> = refused
             .asked
@@ -987,7 +1058,7 @@ fn sent_beside(refused: &Refused, shown: bool) -> String {
                 } else {
                     format!(
                         "sends {what} at {place} where {} may say",
-                        asked.changed.join(", ")
+                        shown_changes(&asked.changed, readable)
                     )
                 }
             })

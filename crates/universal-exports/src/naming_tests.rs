@@ -1052,6 +1052,42 @@ async fn a_removal_is_not_made_when_what_it_was_judged_on_changed() {
     );
 }
 
+/// What a record inherits is named to a person who may read its family alone.
+#[tokio::test]
+async fn an_inherited_secret_is_not_named_to_a_person_who_may_not_read_the_agents() {
+    let roles = r#"
+        [role.writers]
+        actions = ["roster.manage"]
+
+        [[rule]]
+        subject = "person:operator-007"
+        scope = "config:roster"
+        role = "writers"
+    "#;
+    let rig = rig_as(roles).await;
+    rig.seed(
+        ConfigRecord::Agent,
+        "parent",
+        &json!({"handler": "claude", "handler_settings": {"api_key": {"secret": "team"}}}),
+    );
+    rig.seed(ConfigRecord::Agent, "child", &json!({"extends": "parent"}));
+    let sent = json!({"extends": "parent", "env": {"SOME_ADDRESS": "https://new.example"}});
+    let (status, answer) = rig.put("agent/child", &sent).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert!(
+        answer.contains("config.manage on config:secret"),
+        "{answer}"
+    );
+    for hidden in ["team", "api_key", "handler_settings"] {
+        assert!(!answer.contains(hidden), "{hidden}: {answer}");
+    }
+    // What the person names is said as it is.
+    let own = json!({"handler": "claude", "route": [], "handler_settings": {"api_key": {"secret": "mine"}}});
+    let (status, answer) = rig.put("agent/other", &own).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert!(answer.contains("mine"), "{answer}");
+}
+
 fn forge(settings: Value) -> Value {
     let mut source = json!({"provider": "forge", "repo": "o/n"});
     for (key, value) in settings.as_object().unwrap() {

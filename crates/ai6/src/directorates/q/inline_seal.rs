@@ -65,7 +65,7 @@ fn accounts(definition: &StoredRecord) -> impl Iterator<Item = (&str, &Map)> {
 /// account then setting order, found with the walk that shows a pool's credentials as `<redacted>`.
 ///
 /// A setting is a credential when its kind's schema, as `reports` give it, marks it `x-sensitive`, at any depth
-/// (an old `anthropic-auth-token` account's is `auth_token`). Skipped: a value that is a reference
+/// (an old `anthropic-auth-token` account's are `auth_token` and `api_key`). Skipped: a value that is a reference
 /// (`{ secret = ... }`), the placeholder a read shows ([`REDACTED`]), an account of one of the harness's own kinds,
 /// and an account that signs in and holds none.
 ///
@@ -582,6 +582,13 @@ mod tests {
         let found = inline_credentials(&record, &reports()).unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].key, "auth_token");
+        // One typed under the name a gateway's account has is a credential as well.
+        let record = rec(json!({"handler": "claude", "account": {"t": {
+            "kind": "anthropic-auth-token",
+            "settings": {"base_url": "http://gateway.example", "api_key": PLANTED}}}}));
+        let found = inline_credentials(&record, &reports()).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].key, "api_key");
     }
 
     #[test]

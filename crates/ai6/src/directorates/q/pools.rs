@@ -119,14 +119,15 @@ pub(crate) fn provider_kind<'a>(provider: Option<&str>, kind: &'a str) -> &'a st
 }
 
 /// The settings of a record of the old `anthropic-auth-token` kind that hold a credential, as the record spells them
-/// (`auth_token`, which the gateway keeps as `api_key`); `None` for any other kind. A record is shown and written back
-/// as it is stored, so a reader that judges its settings by the gateway's schema must name these too.
+/// (`auth_token`, which the gateway keeps as `api_key`, and an `api_key` typed there as in a gateway's account); `None`
+/// for any other kind. A record is shown and written back as it is stored, so a reader that judges its settings by the
+/// gateway's schema must name these too.
 #[must_use]
 pub fn legacy_credential_keys(
     provider: Option<&str>,
     kind: &str,
 ) -> Option<&'static [&'static str]> {
-    is_legacy(provider, kind).then_some(&[LEGACY_TOKEN_KEY][..])
+    is_legacy(provider, kind).then_some(&[LEGACY_TOKEN_KEY, GATEWAY_KEY][..])
 }
 
 /// The settings its provider reads for an account of `kind` whose record holds `settings`: the record's own, except
