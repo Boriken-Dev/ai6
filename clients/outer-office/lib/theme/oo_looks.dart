@@ -34,6 +34,7 @@ List<AppLook> ooLooks({
       description: 'look.$id.line',
       light: _side(light.$1, light.$2, density, wallpaper),
       dark: _side(dark.$1, dark.$2, density, wallpaper),
+      componentThemes: false,
       refine: _refine,
     ),
   AppLook(
@@ -43,6 +44,7 @@ List<AppLook> ooLooks({
     brandable: false,
     light: _contrast(BasicLooks.contrast.light, ooOfficeLight, density),
     dark: _contrast(BasicLooks.contrast.dark, ooOfficeDark, density),
+    componentThemes: false,
     refine: _refine,
   ),
 ];
@@ -125,7 +127,8 @@ ShellLook _shell(ShellLook shell) => shell.copyWith(
   rowGap: 4,
 );
 
-/// What Outer Office draws otherwise than caney's theme, in the colours of the side in force.
+/// Outer Office's own themes of Flutter's widgets, in the colours of the side in force. What has none here is Material's
+/// own in the scheme's colours: icons, rows, fields and segments.
 ThemeData _refine(
   ThemeData theme,
   Brightness brightness, {
@@ -133,10 +136,14 @@ ThemeData _refine(
 }) {
   final look = theme.extension<LookTokens>()!;
   final tokens = theme.extension<OoTokens>()!.copyWith(look: look);
-  final icons = ThemeData(brightness: brightness).iconTheme;
   final shape = RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(tokens.controlRadius),
   );
+  final card = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(tokens.radius),
+    side: BorderSide(color: tokens.border),
+  );
+  final menu = shape.copyWith(side: BorderSide(color: tokens.border));
   return theme.copyWith(
     // Cards and panels are `surface`, what is raised on them `raised`: accent edges and glow mark
     // only the selection and the primary action.
@@ -155,13 +162,35 @@ ThemeData _refine(
       ),
     ),
     canvasColor: tokens.surface,
-    cardTheme: theme.cardTheme.copyWith(margin: EdgeInsets.zero),
-    appBarTheme: theme.appBarTheme.copyWith(
+    dividerColor: tokens.border,
+    dividerTheme: DividerThemeData(color: tokens.border),
+    cardTheme: CardThemeData(
+      color: tokens.surface,
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      shape: card,
+    ),
+    appBarTheme: AppBarThemeData(
+      backgroundColor: tokens.surface,
+      foregroundColor: tokens.text,
+      surfaceTintColor: Colors.transparent,
       shape: Border(bottom: BorderSide(color: tokens.border)),
+    ),
+    drawerTheme: DrawerThemeData(backgroundColor: tokens.surface),
+    // Dialogs and menus have an edge: in high contrast their ground is hardly another than the page's.
+    dialogTheme: DialogThemeData(backgroundColor: tokens.surface, shape: card),
+    popupMenuTheme: PopupMenuThemeData(shape: menu),
+    menuTheme: MenuThemeData(
+      style: MenuStyle(shape: WidgetStatePropertyAll(menu)),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      backgroundColor: tokens.text,
+      contentTextStyle: TextStyle(color: tokens.bg),
     ),
     // Primary buttons are the accent gradient; disabled ones are flat.
     filledButtonTheme: FilledButtonThemeData(
-      style: theme.filledButtonTheme.style!.copyWith(
+      style: ButtonStyle(
+        shape: WidgetStatePropertyAll(shape),
         backgroundColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.disabled)
               ? tokens.raised
@@ -218,17 +247,14 @@ ThemeData _refine(
       color: tokens.accent,
       linearTrackColor: tokens.border,
     ),
-    tabBarTheme: theme.tabBarTheme.copyWith(labelColor: tokens.accent),
-    // Icons, rows, fields and segments are Material's own, in the scheme's colours, and so is their
-    // density: the look's is the tables', the rail's and the panels'.
+    tabBarTheme: TabBarThemeData(
+      labelColor: tokens.accent,
+      unselectedLabelColor: tokens.muted,
+      indicatorColor: tokens.accent,
+      dividerColor: tokens.border,
+    ),
+    // The look's density is the tables', the rail's and the panels', not that of Material's widgets.
     visualDensity: VisualDensity.adaptivePlatformDensity,
-    iconTheme: icons,
-    listTileTheme: const ListTileThemeData(),
-    inputDecorationTheme: const InputDecorationThemeData(),
-    dropdownMenuTheme: const DropdownMenuThemeData(),
-    iconButtonTheme: const IconButtonThemeData(),
-    segmentedButtonTheme: const SegmentedButtonThemeData(),
-    popupMenuTheme: theme.popupMenuTheme.copyWith(iconColor: icons.color),
     extensions: [
       ...theme.extensions.values,
       tokens,
@@ -288,16 +314,11 @@ class OoAppearance extends Appearance {
     wallpaper: _wallpaper,
   );
 
-  /// Says `system` in so many words: an empty mode is one the person has not chosen.
   @override
   void choose({String? look, ThemeMode? mode, String? language}) {
-    final next = AppearanceChoice(
-      look: look ?? choice.look,
-      mode: mode?.name ?? choice.mode,
-    );
-    if (next == choice) return;
-    choice = next;
-    onChosen?.call({'look': ?look, 'mode': ?mode?.name});
+    final before = choice;
+    super.choose(look: look, mode: mode);
+    if (choice != before) onChosen?.call({'look': ?look, 'mode': ?mode?.name});
   }
 
   @override
