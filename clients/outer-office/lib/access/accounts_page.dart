@@ -211,12 +211,11 @@ class _AccountsTabState extends State<AccountsTab> {
                 id: 'status',
                 label: 'Source and status',
                 flex: 2,
-                sortKey: (row) =>
-                    '${row.source} ${row.account?.disabled ?? false}',
+                sortKey: (row) => '${row.source} ${row.account?.state ?? ''}',
                 cell: (context, row) => Text(
                   row.account == null
                       ? 'Directory'
-                      : 'Local, ${row.account!.disabled ? 'disabled' : 'enabled'}',
+                      : 'Local, ${row.account!.state}',
                 ),
               ),
               OoColumn(
@@ -232,13 +231,15 @@ class _AccountsTabState extends State<AccountsTab> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Switch(
-                        value: !account.disabled,
-                        onChanged: (enabled) => _run(
-                          () => widget.api.putAccount(
-                            account.name,
-                            disabled: !enabled,
-                          ),
-                        ),
+                        value: !account.disabled && account.unreadable == null,
+                        onChanged: account.unreadable != null
+                            ? null
+                            : (enabled) => _run(
+                                () => widget.api.putAccount(
+                                  account.name,
+                                  disabled: !enabled,
+                                ),
+                              ),
                       ),
                       if (_canGroups)
                         IconButton(

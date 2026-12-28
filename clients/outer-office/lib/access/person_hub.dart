@@ -266,7 +266,7 @@ class _PersonOverviewState extends State<PersonOverview> {
                   style: TextStyle(color: tokens.muted),
                 )
               else ...[
-                Text(account.disabled ? 'Account disabled' : 'Account enabled'),
+                Text('Account ${account.state}'),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 6,

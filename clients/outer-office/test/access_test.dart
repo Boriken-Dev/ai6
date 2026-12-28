@@ -561,6 +561,34 @@ void main() {
     },
   );
 
+  testWidgets(
+    'an account that cannot be used says why, beside those that can',
+    (tester) async {
+      final controller = board([], ['account.manage'], (request) {
+        return json([
+          {'name': 'ann', 'groups': <String>[], 'disabled': false},
+          {
+            'name': 'bob',
+            'groups': <String>[],
+            'disabled': false,
+            'unreadable': 'the password hash is damaged',
+          },
+        ]);
+      });
+      await openAccess(tester, controller);
+      expect(find.text('Local, enabled'), findsOneWidget);
+      expect(
+        find.text('Local, cannot be used: the password hash is damaged'),
+        findsOneWidget,
+      );
+      final switches = tester.widgetList<Switch>(find.byType(Switch));
+      expect(
+        [for (final one in switches) (one.value, one.onChanged != null)],
+        [(true, true), (false, false)],
+      );
+    },
+  );
+
   testWidgets('an account manager unlocks an account held off by wrong tries', (
     tester,
   ) async {

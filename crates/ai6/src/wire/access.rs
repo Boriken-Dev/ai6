@@ -203,11 +203,21 @@ pub struct AccountView {
     #[serde(skip_serializing_if = "Option::is_none")]
     /// When it expires, when there is an expiry.
     pub expires_unix: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    /// Why nobody can sign in to it, for an account whose record the provider cannot use; `name` is then the key the
+    /// record is kept under.
+    pub unreadable: Option<String>,
 }
 
 impl From<AccountInfo> for AccountView {
     fn from(info: AccountInfo) -> Self {
+        let unreadable = info.is_unreadable().then(|| {
+            info.unreadable_reason
+                .clone()
+                .unwrap_or_else(|| "its record cannot be read".to_owned())
+        });
         Self {
+            unreadable,
             id: info.id,
             name: info.name,
             groups: info.groups,
@@ -215,6 +225,29 @@ impl From<AccountInfo> for AccountView {
             made_unix: info.made_unix,
             expires_unix: info.expires_unix,
         }
+    }
+}
+
+#[cfg(test)]
+mod account_view_tests {
+    use super::{AccountInfo, AccountView};
+
+    #[test]
+    fn an_account_that_cannot_be_used_says_why_and_no_other_does() {
+        let view = |info: AccountInfo| serde_json::to_value(AccountView::from(info)).unwrap();
+        let usable = view(AccountInfo {
+            name: "ann".to_owned(),
+            ..AccountInfo::default()
+        });
+        assert!(usable.get("unreadable").is_none(), "{usable}");
+        let damaged = view(AccountInfo {
+            unreadable_reason: Some("the password hash is damaged".to_owned()),
+            ..AccountInfo::unreadable_at("bob")
+        });
+        assert_eq!(damaged["name"], "bob");
+        assert_eq!(damaged["unreadable"], "the password hash is damaged");
+        let sealed = view(AccountInfo::unreadable_at("eve"));
+        assert_eq!(sealed["unreadable"], "its record cannot be read");
     }
 }
 

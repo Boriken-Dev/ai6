@@ -837,11 +837,13 @@ pub(crate) async fn run_accounts(
             .await?;
             println!("NAME\tGROUPS\tDISABLED");
             for account in answer {
+                let unreadable = account.unreadable.as_deref().map(plain);
                 println!(
-                    "{}\t{}\t{}",
+                    "{}\t{}\t{}{}",
                     plain(&account.name),
                     joined(&account.groups),
-                    account.disabled
+                    account.disabled,
+                    unreadable.map_or_else(String::new, |why| format!("\tcannot be used: {why}"))
                 );
             }
         }

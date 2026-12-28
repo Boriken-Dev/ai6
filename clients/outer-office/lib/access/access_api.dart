@@ -223,17 +223,28 @@ class AccountEntry {
     required this.name,
     required this.groups,
     required this.disabled,
+    this.unreadable,
   });
 
   final String name;
   final List<String> groups;
   final bool disabled;
 
+  /// Why nobody can sign in to it, when its record cannot be used.
+  final String? unreadable;
+
   factory AccountEntry.fromJson(Map<String, dynamic> json) => AccountEntry(
     name: json['name'] as String,
     groups: (json['groups'] as List<dynamic>? ?? const []).cast<String>(),
     disabled: json['disabled'] as bool? ?? false,
+    unreadable: json['unreadable'] as String?,
   );
+
+  /// Whether it can be signed in to, in a word or two; [unreadable] in full.
+  String get state => switch (unreadable) {
+    final why? => 'cannot be used: $why',
+    null => disabled ? 'disabled' : 'enabled',
+  };
 }
 
 /// A certificate field value that names an account, such as `san.email` and an address.
