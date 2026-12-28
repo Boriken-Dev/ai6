@@ -23,12 +23,19 @@ use coqui_transport_web::{Channel as _, Limits};
 
 const WAIT: Duration = Duration::from_secs(60);
 
+/// A port nothing listens on, given once: the system may offer it again before its test listens there.
 #[cfg(unix)]
 fn free_addr() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
+    static GIVEN: std::sync::Mutex<Vec<SocketAddr>> = std::sync::Mutex::new(Vec::new());
+    let mut given = GIVEN.lock().unwrap();
+    loop {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        if !given.contains(&address) {
+            given.push(address);
+            return address;
+        }
+    }
 }
 
 fn identity(dir: &Path, name: &str) -> (std::path::PathBuf, String) {
