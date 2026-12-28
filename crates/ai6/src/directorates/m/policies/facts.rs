@@ -11,7 +11,7 @@ use guatiao::{FromValue, Map, Schema, ToValue, TryAsRef, Value};
 
 use crate::bounds::Seconds;
 use crate::directorates::m::assistant::{AssistantSettings, NetworkPolicy};
-use crate::directorates::m::config::UnexRecord;
+use crate::directorates::m::config::{SignInProvider, UnexRecord};
 use crate::directorates::m::roster::Roster;
 use crate::directorates::m::source_instance::Reopen;
 use crate::directorates::m::theaters::{TheaterAccess, Theaters};
@@ -406,6 +406,11 @@ fn inline_texts(
 pub struct UnexFacts {
     /// Inline credential paths in `[unex]` provider configs (e.g. `directory_config.password`).
     pub inline_credentials: Vec<String>,
+    /// The Negotiate sign-in providers whose `channel_binding` is something other than `required`,
+    /// each as the entry of `authenticators` and the value.
+    pub negotiate_binding: Vec<String>,
+    /// The Negotiate sign-in providers that accept NTLM, by their entry of `authenticators`.
+    pub negotiate_ntlm: Vec<String>,
 }
 
 impl UnexFacts {
@@ -447,8 +452,31 @@ impl UnexFacts {
                 inline_texts(name, config.value(), &unex.secret_fields, true, &mut found);
             }
         }
+        let mut negotiate_binding = Vec::new();
+        let mut negotiate_ntlm = Vec::new();
+        for (index, entry) in unex.authenticators.iter().enumerate() {
+            let Some(config) = entry
+                .config
+                .as_ref()
+                .filter(|_| entry.provider == SignInProvider::NEGOTIATE)
+            else {
+                continue;
+            };
+            if let Some(binding) = config
+                .get("channel_binding")
+                .and_then(TryAsRef::<str>::try_as_ref)
+                .filter(|binding| *binding != "required")
+            {
+                negotiate_binding.push(format!("authenticators[{index}]: {binding}"));
+            }
+            if config.get("ntlm").and_then(TryAsRef::<bool>::try_as_ref) == Some(&true) {
+                negotiate_ntlm.push(format!("authenticators[{index}]"));
+            }
+        }
         Self {
             inline_credentials: found,
+            negotiate_binding,
+            negotiate_ntlm,
         }
     }
 }

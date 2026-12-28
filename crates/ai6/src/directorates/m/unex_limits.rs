@@ -43,6 +43,8 @@ pub struct UnexLimits {
     pub relay: UnexRelayLimits,
     /// `[moved_credentials]`: the sweep of credentials the gateway moved out of pool records.
     pub moved_credentials: UnexMovedCredentialLimits,
+    /// `[negotiate]`: single sign-on with the browser's own Kerberos ticket.
+    pub negotiate: UnexNegotiate,
 }
 
 /// `[gateway]`.
@@ -1212,6 +1214,53 @@ impl Default for UnexMovedCredentialLimits {
     }
 }
 
+/// `[negotiate]`: `POST /v1/auth/negotiate`, where a client signs in with the Kerberos ticket its machine already
+/// holds. It answers when `authenticators` names a provider that negotiates, and the sign-in policy judges it as it does
+/// a password.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
+#[map(deny_unknown_fields)]
+pub struct UnexNegotiate {
+    /// The PEM file of the certificate clients see, its own certificate first: the proxy's where a proxy ends TLS. A
+    /// client binds its ticket to that certificate, so a ticket relayed from another server is refused. Read when the
+    /// gateway starts. Without it the provider's `channel_binding` must be `off`, or this way in is left out.
+    #[schema(title = "Certificate clients see", format = "path")]
+    pub binding_certificate: Option<String>,
+    /// Longest time the first token of such a sign-in lasts, however long the ticket or the gateway would let it;
+    /// `none` leaves those two alone.
+    #[schema(title = "Longest first token")]
+    #[map(default = UnexNegotiate::default().max_ttl)]
+    #[builder(rank = "descending")]
+    pub max_ttl: TimeLimit,
+    /// Seconds the cookie of a sign-in that takes a second round trip lasts, more than 0.
+    #[schema(title = "A second round trip waits")]
+    #[map(default = UnexNegotiate::default().context_seconds)]
+    #[builder(rank = "descending")]
+    pub context_seconds: Seconds,
+    /// Longest `Authorization` header read, in bytes, at least 1. A ticket that lists many groups is long; a proxy in
+    /// front has a limit of its own.
+    #[schema(title = "Longest ticket header", format = "bytes")]
+    #[map(default = UnexNegotiate::default().header_bytes)]
+    #[builder(rank = "descending")]
+    pub header_bytes: Limit,
+    /// Whether a request that did not come over HTTPS may sign in this way.
+    #[schema(title = "Accept requests without HTTPS")]
+    #[map(default)]
+    pub plain: bool,
+}
+
+impl Default for UnexNegotiate {
+    fn default() -> Self {
+        Self {
+            binding_certificate: None,
+            max_ttl: TimeLimit::UNBOUNDED,
+            context_seconds: Seconds::new(30),
+            header_bytes: Limit::at(90_000),
+            plain: false,
+        }
+    }
+}
+
 impl UnexRelayLimits {
     /// Checks what a write of the record may hold that a stored one may not have been held to:
     /// `frames_rows` within [`FRAMES_ROWS_LEAST`] and [`FRAMES_ROWS_MOST`].
@@ -1486,6 +1535,21 @@ impl UnexLimits {
         if self.moved_credentials.sweep_every.0.is_zero() {
             return Err("moved_credentials.sweep_every: more than 0".to_owned());
         }
+        at_least_one(
+            "negotiate",
+            &[("header_bytes", self.negotiate.header_bytes)],
+        )?;
+        if self.negotiate.context_seconds.0.is_zero() {
+            return Err("negotiate.context_seconds: more than 0".to_owned());
+        }
+        if self
+            .negotiate
+            .max_ttl
+            .get()
+            .is_some_and(|most| most.is_zero())
+        {
+            return Err("negotiate.max_ttl: more than 0".to_owned());
+        }
         for (key, value) in [
             (
                 "device_certificate_lifetime",
@@ -1541,6 +1605,7 @@ mod tests {
             secret_prompts: limits.secret_prompts.clone(),
             relay: limits.relay.clone(),
             moved_credentials: limits.moved_credentials.clone(),
+            negotiate: limits.negotiate.clone(),
             ..UnexRecord::default()
         };
         crate::directorates::m::policies::EffectivePolicy::shipped_default()
@@ -1778,6 +1843,42 @@ mod tests {
             heartbeat.validate(),
             Err("gateway.station_link_heartbeat_misses: at least 1".to_owned())
         );
+    }
+
+    #[test]
+    fn negotiate_keeps_its_defaults_refuses_what_cannot_work_and_reports_what_differs() {
+        let limits = UnexLimits::default();
+        assert_eq!(limits.negotiate.binding_certificate, None);
+        assert_eq!(limits.negotiate.max_ttl, TimeLimit::UNBOUNDED);
+        assert_eq!(limits.negotiate.context_seconds, Seconds::new(30));
+        assert_eq!(limits.negotiate.header_bytes, Limit::at(90_000));
+        assert!(!limits.negotiate.plain);
+        assert!(limits.validate().is_ok());
+        assert!(unex_findings(&limits).is_empty());
+
+        let read = |text: &str| UnexLimits {
+            negotiate: crate::directorates::m::records::from_toml(text).unwrap(),
+            ..UnexLimits::default()
+        };
+        for key in ["max_ttl", "context_seconds", "header_bytes"] {
+            let refused = read(&format!("{key} = 0")).validate().unwrap_err();
+            assert!(refused.contains(&format!("negotiate.{key}")), "{refused}");
+        }
+        for (key, text) in [
+            ("context_seconds", "context_seconds = 300"),
+            ("header_bytes", "header_bytes = \"none\""),
+            ("plain", "plain = true"),
+        ] {
+            let found = unex_findings(&read(text));
+            assert!(
+                found.iter().any(|f| f.key == format!("negotiate.{key}")),
+                "{key}: {found:?}"
+            );
+        }
+        // A certificate, and a shorter token than the ticket allows, are no departure.
+        let bound = read("binding_certificate = \"front.pem\"\nmax_ttl = 3600");
+        assert!(bound.validate().is_ok());
+        assert!(unex_findings(&bound).is_empty());
     }
 
     #[test]

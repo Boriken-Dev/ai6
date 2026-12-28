@@ -30,6 +30,22 @@ pub struct LoginRequest {
     pub session_cookie: Option<bool>,
 }
 
+/// The body of `POST /v1/auth/negotiate`, `{}` at least; the ticket travels in the `Authorization`
+/// header.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NegotiateRequest {
+    /// The pending sign-in this is the next step of, as `202` gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending: Option<String>,
+    /// How long the token is to last, in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttl_seconds: Option<u64>,
+    /// `false` asks a browser's sign-in not to get a session cookie.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_cookie: Option<bool>,
+}
+
 /// What a `201` sign-in answers: the token and its times.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IssuedAccessToken {

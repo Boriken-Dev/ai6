@@ -245,6 +245,14 @@ pub(super) fn remaining_operation_agent_pool_unex_sealing_and_gateway_facts() {
 
     // Unex inline credentials.
     let unex = StoredRecord::from_serde(&serde_json::json!({
+        "authenticators": [
+            { "provider": "coqui_access_negotiate" },
+            { "provider": "coqui_access_negotiate",
+              "config": { "channel_binding": "when-sent", "ntlm": true } },
+            { "provider": "coqui_access_negotiate",
+              "config": { "channel_binding": "required", "ntlm": false } },
+            { "provider": "other", "config": { "channel_binding": "off", "ntlm": true } }
+        ],
         "directory_config": { "api_token": "raw-secret" }
     }))
     .unwrap()
@@ -252,6 +260,8 @@ pub(super) fn remaining_operation_agent_pool_unex_sealing_and_gateway_facts() {
     .unwrap();
     let ufacts = UnexFacts::of(&unex);
     assert_eq!(ufacts.inline_credentials, ["directory_config.api_token"]);
+    assert_eq!(ufacts.negotiate_binding, ["authenticators[1]: when-sent"]);
+    assert_eq!(ufacts.negotiate_ntlm, ["authenticators[1]"]);
 
     // Sealing facts.
     let trust = Trust::unsigned()
@@ -295,6 +305,8 @@ pub(super) fn remaining_operation_agent_pool_unex_sealing_and_gateway_facts() {
         "sealing.uncertified_stations",
         "sealing.unsigned",
         "unex.inline_credentials",
+        "unex.negotiate_binding",
+        "unex.negotiate_ntlm",
     ] {
         assert!(
             k.contains(&expected.to_owned()),

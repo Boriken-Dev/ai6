@@ -543,6 +543,9 @@ pub(super) fn explicit_cases(policy: &Judges) {
         &["key_ttl"],
     );
     unex.case(policy, &["key_ttl"], &5.0f64.to_value().unwrap(), &[]);
+    let plain = ["negotiate", "plain"];
+    unex.case(policy, &plain, &flag(true), &["negotiate.plain"]);
+    unex.case(policy, &plain, &flag(false), &[]);
 
     let registry = Family::<RegistryRecord> {
         record: ConfigRecord::Registry,

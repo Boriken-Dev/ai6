@@ -45,7 +45,7 @@ use crate::providers::{
 use crate::station::settings_status::{NoticeKind, SettingsNotice};
 
 use crate::directorates::m::access::{
-    Accounts, Authenticator, Authorizer, Directory, KIND_PREFIX, SignInPolicy,
+    Accounts, Authenticator, Authorizer, Directory, KIND_PREFIX, Negotiator, SignInPolicy,
 };
 use crate::directorates::q::ephemeral::TheaterProvider;
 #[cfg(feature = "host-providers")]
@@ -1463,6 +1463,16 @@ impl Plugins {
         config: Option<&Value>,
     ) -> Result<Box<dyn Authenticator>, PluginBuildError> {
         self.build::<dyn Authenticator>(provider, config)
+    }
+
+    /// Constructs a Negotiator, which signs in over several round trips, from its provider ID and
+    /// optional Guatiao config.
+    pub fn negotiator(
+        &self,
+        provider: &str,
+        config: Option<&Value>,
+    ) -> Result<Box<dyn Negotiator>, PluginBuildError> {
+        self.build::<dyn Negotiator>(provider, config)
     }
 
     /// Constructs a sign-in policy from its provider ID and optional Guatiao config.
