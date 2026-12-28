@@ -484,6 +484,11 @@ install_flutter() {
       "$flutter_url" "$root.partial" || die "could not clone $flutter_url"
     git -C "$root.partial" checkout -q --detach "$flutter_rev" ||
       die "$flutter_url has no commit $flutter_rev"
+    # With no version tag on the commit, Flutter names it after the clone's newest one, ancestor or
+    # not, so a later release would rename it. Such tags are dropped from this new clone only.
+    git -C "$root.partial" for-each-ref --no-merged="$flutter_rev" --format='delete %(refname)' \
+      'refs/tags/[0-9]*' | git -C "$root.partial" update-ref --stdin ||
+      die "could not drop the version tags that $flutter_rev does not descend from"
     rm -rf "$root"
     mv "$root.partial" "$root"
   fi
@@ -517,7 +522,8 @@ verify_flutter() {
   [ -e "$version_file" ] || die "flutter wrote no $version_file"
   got=$(json_field "$version_file" frameworkVersion)
   want=$(lock_field app flutter-version 3)
-  [ "$got" = "$want" ] || die "flutter reports version $got, sdk.lock says $want"
+  [ "$got" = "$want" ] ||
+    die "flutter reports version $got, sdk.lock says $want; to install it again, remove $1"
   got=$(cat "$1/bin/cache/engine.stamp")
   want=$(lock_field app flutter-engine 3)
   [ "$got" = "$want" ] || die "flutter's engine is $got, sdk.lock says $want"

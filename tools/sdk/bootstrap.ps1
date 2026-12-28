@@ -416,7 +416,9 @@ function VerifyFlutter([string] $root) {
     if (-not (Test-Path -LiteralPath $file)) { Die "flutter wrote no $file" }
     $reported = Get-Content -LiteralPath $file -Raw | ConvertFrom-Json
     $want = (LockItem app flutter-version).Version
-    if ($reported.frameworkVersion -ne $want) { Die "flutter reports version $($reported.frameworkVersion), sdk.lock says $want" }
+    if ($reported.frameworkVersion -ne $want) {
+        Die "flutter reports version $($reported.frameworkVersion), sdk.lock says $want; to install it again, remove $root"
+    }
     $engine = (Get-Content -LiteralPath (Join-Path $root 'bin\cache\engine.stamp') -Raw).Trim()
     $want = (LockItem app flutter-engine).Version
     if ($engine -ne $want) { Die "flutter's engine is $engine, sdk.lock says $want" }
@@ -438,6 +440,10 @@ function InstallFlutter {
         # commit-only clone gives it both and fetches just the trees and files of this revision.
         Run git -c core.autocrlf=false -c core.longpaths=true clone -q -c core.autocrlf=false -c core.longpaths=true --filter=tree:0 --no-checkout $url $partial
         Run git -C $partial checkout -q --detach $item.Version
+        # With no version tag on the commit, Flutter names it after the clone's newest one, ancestor or
+        # not, so a later release would rename it. Such tags are dropped from this new clone only.
+        $later = @(Capture git -C $partial for-each-ref "--no-merged=$($item.Version)" '--format=%(refname:strip=2)' 'refs/tags/[0-9]*')
+        if ($later) { Run git -C $partial tag -d @later | Out-Null }
         if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force }
         Move-Item -LiteralPath $partial -Destination $root
     }

@@ -83,6 +83,11 @@ Running it again does nothing when the versions match.
 Flutter's engine downloads carry no checksum of their own: `flutter` fetches them from
 storage.googleapis.com, or `FLUTTER_STORAGE_BASE_URL`, unverified.
 
+Flutter names a commit with no version tag of its own after the newest version tag in its clone,
+whether or not the commit descends from it. So that `flutter-version` stays what the pinned commit
+says after later releases are tagged, the bootstrap drops from the clone it makes the version tags
+the commit does not descend from.
+
 A download goes to a new empty directory and is checked before anything unpacks it. A mismatch
 stops with both hashes and keeps nothing, and so does a kept archive that no longer matches.
 
