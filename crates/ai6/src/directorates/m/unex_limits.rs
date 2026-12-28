@@ -1223,7 +1223,7 @@ impl Default for UnexMovedCredentialLimits {
 pub struct UnexNegotiate {
     /// The PEM file of the certificate clients see, its own certificate first: the proxy's where a proxy ends TLS. A
     /// client binds its ticket to that certificate, so a ticket relayed from another server is refused. Read when the
-    /// gateway starts. Without it the provider's `channel_binding` must be `off`, or this way in is left out.
+    /// gateway starts. Default: none, and then the provider's `channel_binding` must be `off`, or this way in is left out.
     #[schema(title = "Certificate clients see", format = "path")]
     pub binding_certificate: Option<String>,
     /// Longest time the first token of such a sign-in lasts, however long the ticket or the gateway would let it;

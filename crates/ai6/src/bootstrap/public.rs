@@ -700,7 +700,7 @@ reason_chars = 512
     fn the_check_accepts_what_the_writer_writes() {
         let public = public_file(&bootstrap(&whole())).unwrap();
         let kept = check_public(public.text.as_bytes(), Some("text/plain")).unwrap();
-        assert_eq!(kept, 7, "{}", public.text);
+        assert_eq!(kept, 8, "{}", public.text);
         assert_eq!(check_public(b"", None), Ok(0));
     }
 

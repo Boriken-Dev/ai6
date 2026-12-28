@@ -1393,7 +1393,7 @@ takes tickets. All of it applies as soon as the record changes but `binding_cert
 <!-- schema:record.unex.negotiate:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `binding_certificate` | none | **Certificate clients see.** The PEM file of the certificate clients see, its own certificate first: the proxy's where a proxy ends TLS. A client binds its ticket to that certificate, so a ticket relayed from another server is refused. Read when the gateway starts. Without it the provider's `channel_binding` must be `off`, or this way in is left out. |
+| `binding_certificate` | none | **Certificate clients see.** The PEM file of the certificate clients see, its own certificate first: the proxy's where a proxy ends TLS. A client binds its ticket to that certificate, so a ticket relayed from another server is refused. Read when the gateway starts. Default: none, and then the provider's `channel_binding` must be `off`, or this way in is left out. |
 | `max_ttl` | none | **Longest first token.** Longest time the first token of such a sign-in lasts, however long the ticket or the gateway would let it; `none` leaves those two alone. |
 | `context_seconds` | 30 | **A second round trip waits.** Seconds the cookie of a sign-in that takes a second round trip lasts, more than 0. |
 | `header_bytes` | 90,000 | **Longest ticket header.** Longest `Authorization` header read, in bytes, at least 1. A ticket that lists many groups is long; a proxy in front has a limit of its own. |

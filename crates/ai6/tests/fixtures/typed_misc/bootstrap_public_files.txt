@@ -1,6 +1,7 @@
 == text
 [unex]
 url = "https://ai6.example"
+negotiate = "after_success"
 
 [oo.appearance]
 look = "dossier"
