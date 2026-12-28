@@ -17,11 +17,19 @@ use crate::{ConfigRecord, StoredRecord};
 pub const REVIEWED_ENV: &str = "reviewed_env";
 
 /// What the programs' HTTP clients read besides the variables their account providers name: a proxy, the certificates
-/// they trust and what their runtime loads before them. Ignoring case.
-const CLIENT_VARIABLES: [&str; 10] = [
+/// they trust and what their runtime loads before them, and the addresses of harnesses other than Claude Code and
+/// Codex, whose account providers are not asked here. Ignoring case.
+const CLIENT_VARIABLES: [&str; 17] = [
     "ALL_PROXY",
+    "AZURE_OPENAI_ENDPOINT",
     "BUN_OPTIONS",
+    "CLOUD_CODE_URL",
     "CODEX_CA_CERTIFICATE",
+    "GCE_METADATA_HOST",
+    "GROK_AUTH_PROVIDER_COMMAND",
+    "GROK_MODELS_LIST_URL",
+    "GROK_OIDC_ISSUER",
+    "GROK_WEB_FETCH_PROXY",
     "HTTPS_PROXY",
     "HTTP_PROXY",
     "NODE_EXTRA_CA_CERTS",
@@ -174,6 +182,11 @@ mod tests {
             "SOME_NEW_BASE_URL",
             "CLAUDE_CODE_USE_BEDROCK",
             "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
+            "CLOUD_CODE_URL",
+            "GROK_OIDC_ISSUER",
+            "GROK_MODELS_LIST_URL",
+            "GROK_AUTH_PROVIDER_COMMAND",
+            "AZURE_OPENAI_ENDPOINT",
             "HTTPS_PROXY",
             "https_proxy",
             "NODE_EXTRA_CA_CERTS",
