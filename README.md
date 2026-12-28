@@ -13,10 +13,13 @@ reaches nobody until the lock moves to it.
 It holds the packages from `pub.dev` (`pub/hosted/`, with their hashes in
 `pub/hosted-hashes/`) and the `guatiao` repository's files at the pinned revision
 (`pub/git/guatiao-<revision>/`), the `coqui-acp` repository's `bindings/dart` and the `coqui-aos` repository's `dart` at the pinned revisions (`pub/git/coqui-acp-<revision>/`, `pub/git/coqui-aos-<revision>/`, those directories alone), and the `cabuya` repository's `bindings/dart/cabuya` and the `coqui-transport-web` repository's `bindings/dart/coqui_transport_web` (`pub/git/cabuya-<revision>/`, `pub/git/coqui-transport-web-<revision>/`, those packages alone, without their tests) and the `caney` repository's package at its root (`pub/git/caney-<revision>/`: `lib/`, `bin/`, `macos/`, `android/`, `packages/caney_core/`, `tool/web/`, `pubspec.yaml` and the licence and docs, without its tests, goldens and other tools), at the versions `clients/outer-office/pubspec.lock` names on `main`
-at the commit below. There is no `pub/git/cache/`: an offline `pub get` takes a git package from
-its checkout and needs no clone, once the checkout has a `.git/pub-packages` file (empty is enough;
-pub fills it in). Git cannot carry a `.git` path, so whoever copies `pub/` adds it, as below,
-`tools/sdk/bootstrap` and `containers/` do.
+at the commit below. There is no `pub/git/cache/`, and no `.git` in a checkout: git cannot carry a
+`.git` path, and a clone would be git objects. An offline `pub get` reads both, so whoever copies
+`pub/` runs `pub-git/prepare.sh` or `pub-git/prepare.ps1` on the copy, as below,
+`tools/sdk/bootstrap` and `containers/` do. It adds each checkout's `.git/pub-packages` (pub fills it
+in) and, for each repository of `pub-git/list`, a small clone under `git/cache/` whose one commit,
+made on the spot from the checkout's `pubspec.yaml` files, stands for the locked one
+(`refs/replace`). A later `pub get` with a network fetches into that clone and gets the real commits.
 The Dart packages' tests are left out, and so is any `extension/*/build` directory of a hosted
 package (the DevTools extension's prebuilt web app, wasm included); the rest of the checkout stays, because the packages' build
 hooks compile guatiao's crates from it. The Flutter SDK's own packages (`flutter`,
@@ -26,23 +29,23 @@ Built from `main` with guatiao ef106208 for the Dart packages, with the Flutter 
 
 ## Use it
 
+Pub writes into the cache it uses, so give it a copy of `pub/`:
+
 ```sh
 git clone --branch deps --depth 1 --single-branch https://github.com/Boriken-Dev/ai6 ai6-deps
-for c in ai6-deps/pub/git/*/; do mkdir -p "$c.git" && : > "$c.git/pub-packages"; done
-cd ai6/clients/outer-office
-PUB_CACHE=/path/to/ai6-deps/pub flutter pub get --offline
+cp -R ai6-deps/pub pub-cache
+sh ai6-deps/pub-git/prepare.sh pub-cache
+export PUB_CACHE=$PWD/pub-cache
+cd ai6/clients/outer-office && flutter pub get --offline --enforce-lockfile
 ```
 
 PowerShell:
 
 ```powershell
-Get-ChildItem ai6-deps\pub\git -Directory | ForEach-Object {
-  New-Item -ItemType File -Force (Join-Path $_.FullName '.git\pub-packages') | Out-Null }
-$env:PUB_CACHE = 'C:\path\to\ai6-deps\pub'; flutter pub get --offline
+Copy-Item ai6-deps\pub pub-cache -Recurse
+.\ai6-deps\pub-git\prepare.ps1 pub-cache
+$env:PUB_CACHE = "$PWD\pub-cache"; Set-Location ai6\clients\outer-office; flutter pub get --offline --enforce-lockfile
 ```
-
-Pub writes into the cache it uses (a checkout of `guatiao` under `pub/git/`), so point
-`PUB_CACHE` at a copy, or `git clean -fdx` the branch afterwards.
 
 ## Refresh it
 
@@ -56,9 +59,11 @@ for c in /tmp/ai6-pub/git/guatiao-*; do rm -rf "$c/.git" "$c"/bindings/dart/*/te
 ```
 
 Then replace `pub/` on this branch with `/tmp/ai6-pub`, leaving out each hosted package's `test`,
-`example` and `benchmark` directories, update the commit named above, and commit. No pack file
-or other git object belongs on this branch. Point `app deps` in `tools/sdk/sdk.lock` on `main` and `DEPS_REF` in `containers/` at that
-commit.
+`example` and `benchmark` directories, update the commit named above, give `pub-git/list` each git
+package's URL and `resolved-ref` from `pubspec.lock`, and commit. No pack file or other git object
+belongs on this branch. Point `app deps` in `tools/sdk/sdk.lock` on `main` and `DEPS_REF` in
+`containers/` at that commit; `tools/sdk/check_lock.py` fails when `pub-git/list` and `pubspec.lock`
+differ.
 
 The packages keep their own licences, which are in each package's directory.
 
