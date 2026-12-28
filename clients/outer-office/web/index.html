@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <script src="oo_base.js"></script>
+    <meta name="caney-looks" content='[["office","#F1F3F1","#07111B"],["dossier","#E6D6BB","#180E17"],["black-ops","#E4E7E9","#080A0D"],["red-file","#F5EFEC","#17090E"],["contrast","#FFFFFF","#000000"]]'>
     <script src="caney_mode.js"></script>
     <meta charset="UTF-8">
     <meta content="IE=Edge" http-equiv="X-UA-Compatible">
@@ -23,26 +24,18 @@
     <style>
       html, body { width: 100%; min-width: 320px; height: 100%; margin: 0; }
       body { color: var(--caney-splash-fg); font: 15px system-ui, sans-serif; }
-      /* The sign-in page in the Office look until the app draws over it: the side of the mode kept in
-         this browser (caney_mode.js), else the system's. */
+      /* The mark and the words in the Office look's colours, on the side of the mode kept in this browser, else the
+         system's. The ground is the chosen look's own: caney_mode.js takes it from the list above. */
       :root, :root[data-caney-mode="light"] {
-        --caney-splash-bg: #ece6d9; --caney-splash-fg: #152530; --caney-splash-mark: #2a6d84;
-        --caney-splash-track: #d4dfe2; --caney-splash-bar: #2a6d84; --oo-splash-centre: #efe9db; --oo-splash-edge: #e8e2d6;
+        --caney-splash-fg: #152530; --caney-splash-mark: #2a6d84; --caney-splash-track: #d4dfe2; --caney-splash-bar: #2a6d84;
       }
       @media (prefers-color-scheme: dark) {
         :root {
-        --caney-splash-bg: #091b29; --caney-splash-fg: #f1e9d8; --caney-splash-mark: #d6a958;
-        --caney-splash-track: #24404e; --caney-splash-bar: #d6a958; --oo-splash-centre: #0b2230; --oo-splash-edge: #06121d;
+        --caney-splash-fg: #f1e9d8; --caney-splash-mark: #d6a958; --caney-splash-track: #24404e; --caney-splash-bar: #d6a958;
         }
       }
       :root[data-caney-mode="dark"] {
-        --caney-splash-bg: #091b29; --caney-splash-fg: #f1e9d8; --caney-splash-mark: #d6a958;
-        --caney-splash-track: #24404e; --caney-splash-bar: #d6a958; --oo-splash-centre: #0b2230; --oo-splash-edge: #06121d;
-      }
-      #caney-splash {
-        background: radial-gradient(
-          circle at 50% 40%, var(--oo-splash-centre), var(--caney-splash-bg) 55%, var(--oo-splash-edge)
-        );
+        --caney-splash-fg: #f1e9d8; --caney-splash-mark: #d6a958; --caney-splash-track: #24404e; --caney-splash-bar: #d6a958;
       }
       #caney-splash button { font: inherit; }
     </style>
