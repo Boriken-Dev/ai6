@@ -80,7 +80,7 @@ impl Live {
                 .unwrap_or_else(|_| required("AI6_TEST_LIVE_JIRA_SITE")),
             project: required("AI6_TEST_LIVE_JIRA_PROJECT"),
             authorization: format!("Basic {}", BASE64.encode(pair.as_bytes())),
-            agent: ureq::Agent::new_with_defaults(),
+            agent: ai6::http::agent(ureq::config::Config::default()),
             stamp: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

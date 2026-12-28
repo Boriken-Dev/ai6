@@ -58,6 +58,9 @@ pub fn system_roots() -> TlsConfig {
                 .collect();
             TlsConfig::builder()
                 .root_certs(RootCerts::Specific(std::sync::Arc::new(roots)))
+                .unversioned_rustls_crypto_provider(std::sync::Arc::new(
+                    rustls::crypto::ring::default_provider(),
+                ))
                 .build()
         })
         .clone()

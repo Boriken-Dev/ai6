@@ -12,6 +12,7 @@ import '../routes/oo_filters.dart'
 import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoBreakpoints;
 import '../theme/oo_tokens.dart';
+import 'in_one_piece.dart';
 import 'in_terminal.dart';
 import 'oo_search_field.dart';
 
@@ -713,16 +714,22 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
           ?addFilter,
           ?clear,
           countText,
-          SegmentedChoice<OoDensity>(
-            key: const ValueKey('density'),
-            label: 'Row density',
-            compact: true,
-            options: const [
-              SegmentOption(value: OoDensity.compact, label: 'Compact'),
-              SegmentOption(value: OoDensity.comfortable, label: 'Comfortable'),
-            ],
-            selected: density,
-            onChanged: (chosen) => unawaited(OoTablePreferences.choose(chosen)),
+          InOnePiece(
+            child: SegmentedChoice<OoDensity>(
+              key: const ValueKey('density'),
+              label: 'Row density',
+              compact: true,
+              options: const [
+                SegmentOption(value: OoDensity.compact, label: 'Compact'),
+                SegmentOption(
+                  value: OoDensity.comfortable,
+                  label: 'Comfortable',
+                ),
+              ],
+              selected: density,
+              onChanged: (chosen) =>
+                  unawaited(OoTablePreferences.choose(chosen)),
+            ),
           ),
           viewMode,
           MenuAnchor(

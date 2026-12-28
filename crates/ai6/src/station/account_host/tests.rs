@@ -795,6 +795,89 @@ fn an_environment_proxy_is_never_used_and_a_denied_address_is_still_refused() {
     assert_eq!(origin.requests().len(), 1);
 }
 
+/// An https server on loopback that answers every request `200`, and the PEM of the authority its certificate is from.
+fn https_server() -> (String, String) {
+    use std::io::{Read, Write};
+    let ca_key = rcgen::KeyPair::generate().unwrap();
+    let mut ca = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let authority = ca.self_signed(&ca_key).unwrap().pem();
+    let issuer = rcgen::Issuer::new(ca, ca_key);
+    let key = rcgen::KeyPair::generate().unwrap();
+    let leaf = rcgen::CertificateParams::new(vec!["127.0.0.1".to_owned()])
+        .unwrap()
+        .signed_by(&key, &issuer)
+        .unwrap();
+    let config = Arc::new(
+        rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![leaf.der().clone()],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+        )
+        .unwrap(),
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("https://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming().map_while(Result::ok) {
+            let connection = rustls::ServerConnection::new(config.clone()).unwrap();
+            let mut tls = rustls::StreamOwned::new(connection, stream);
+            // A client that trusts another authority ends the handshake here.
+            if tls.read(&mut [0; 4096]).is_ok() {
+                let _ = tls.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nsealed",
+                );
+                let _ = tls.flush();
+            }
+        }
+    });
+    (origin, authority)
+}
+
+#[test]
+fn an_https_address_is_fetched_by_the_systems_roots_alone() {
+    const ORIGIN: &str = "AI6_TEST_HTTPS_ORIGIN";
+    // The child: the system's roots are read once in a process, from the file its environment names.
+    if let Ok(origin) = std::env::var(ORIGIN) {
+        let (audit, _) = audit_log();
+        let (object, _) = host(audit, &[&origin]);
+        let answer = object.egress("").unwrap().fetch(get(&origin));
+        match answer {
+            Ok(answer) => println!("FETCHED {}", String::from_utf8_lossy(&answer.body)),
+            Err(error) => println!("REFUSED {}", error.message()),
+        }
+        return;
+    }
+    let (origin, authority) = https_server();
+    let (_, another) = https_server();
+    let directory = tempfile::tempdir().unwrap();
+    let fetched_with = |roots: &str| {
+        let file = directory.path().join("roots.pem");
+        std::fs::write(&file, roots).unwrap();
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "station::account_host::tests::an_https_address_is_fetched_by_the_systems_roots_alone",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(ORIGIN, &origin)
+            .env("SSL_CERT_FILE", &file)
+            .env_remove("SSL_CERT_DIR")
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&ran.stdout).into_owned() + &String::from_utf8_lossy(&ran.stderr)
+    };
+    let trusted = fetched_with(&authority);
+    assert!(trusted.contains("FETCHED sealed"), "{trusted}");
+    let untrusted = fetched_with(&another);
+    assert!(untrusted.contains("REFUSED the "), "{untrusted}");
+}
+
 #[test]
 fn the_other_metadata_and_translated_addresses_are_never_reached() {
     let (audit, _) = audit_log();

@@ -24,30 +24,30 @@ publish = false
 
 [workspace.dependencies]
 # guatiao main, pinned until a release carries what these crates use.
-guatiao = { git = "https://github.com/Boriken-Dev/guatiao", rev = "60dded531dc11a90329eb705c0d4b59d0886dda8" }
-guatiao-intake = { git = "https://github.com/Boriken-Dev/guatiao", rev = "60dded531dc11a90329eb705c0d4b59d0886dda8", features = ["derive"] }
-guatiao-serde = { git = "https://github.com/Boriken-Dev/guatiao", rev = "60dded531dc11a90329eb705c0d4b59d0886dda8", default-features = false }
+guatiao = { git = "https://github.com/Boriken-Dev/guatiao", rev = "ff2fb24a349155f6fb4f9ca7a9012fe189083470" }
+guatiao-intake = { git = "https://github.com/Boriken-Dev/guatiao", rev = "ff2fb24a349155f6fb4f9ca7a9012fe189083470", features = ["derive"] }
+guatiao-serde = { git = "https://github.com/Boriken-Dev/guatiao", rev = "ff2fb24a349155f6fb4f9ca7a9012fe189083470", default-features = false }
 # A guatiao value read through a coqui-builder description, so a profile judges it.
-guatiao-builder = { git = "https://github.com/Boriken-Dev/guatiao", rev = "60dded531dc11a90329eb705c0d4b59d0886dda8" }
+guatiao-builder = { git = "https://github.com/Boriken-Dev/guatiao", rev = "ff2fb24a349155f6fb4f9ca7a9012fe189083470" }
 # The Agent Overlay Spec: reading, validating, composing and the tree digest of overlays, on the
 # same guatiao revision as above.
-coqui-aos = { git = "https://github.com/Boriken-Dev/coqui-aos", rev = "a43d778d3fcdbb2f1f488fcd4b459ca7a14513b5" }
+coqui-aos = { git = "https://github.com/Boriken-Dev/coqui-aos", rev = "6d0856eaf0336e13f7dc6eda63abbcacbaae61c5" }
 # Chooses a configuration document's format and hands it to a codec over guatiao's value.
 anycfg = { git = "https://github.com/jose-pr/anycfg-rs", rev = "bf71f7097a550037972a0651e8bd35747b8dcd11" }
 # Shared access kinds, models, role authorizer and the five access providers, pinned to the
 # same guatiao revision as above so kinds and plugins agree.
-coqui-access = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "16dc4e1bbb7c02dfeebf1fc4fbe24d42ef2793b0" }
-coqui-roles = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "16dc4e1bbb7c02dfeebf1fc4fbe24d42ef2793b0" }
+coqui-access = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
+coqui-roles = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
 # Short-lived caches in front of the Directory and Authorizer a gateway loads.
-coqui-access-kit = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "16dc4e1bbb7c02dfeebf1fc4fbe24d42ef2793b0", features = ["cache"] }
+coqui-access-kit = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15", features = ["cache"] }
 # Which proxies are believed about a client's address, certificate and subject.
-coqui-access-claims = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "16dc4e1bbb7c02dfeebf1fc4fbe24d42ef2793b0" }
+coqui-access-claims = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
 # One-time codes (TOTP) as a second step, with enrolment and recovery codes.
-coqui-access-totp = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "16dc4e1bbb7c02dfeebf1fc4fbe24d42ef2793b0" }
+coqui-access-totp = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
 # Passkeys (WebAuthn) as a first or a second step, with registration.
-coqui-access-passkey = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "16dc4e1bbb7c02dfeebf1fc4fbe24d42ef2793b0" }
+coqui-access-passkey = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
 # The sign-in policy: which methods a sign-in may use, from where, and what it still needs.
-coqui-access-signin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "16dc4e1bbb7c02dfeebf1fc4fbe24d42ef2793b0" }
+coqui-access-signin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 clap = { version = "4", default-features = false, features = ["derive", "help", "std", "usage"] }
 serde = { version = "1", default-features = false, features = ["derive"] }
@@ -86,8 +86,9 @@ zeroize = { version = "1", default-features = false, features = ["alloc"] }
 # Structured log events from the libraries; the `ai6` and `universal-exports` commands install the subscriber.
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std"] }
-# Blocking HTTP for the bounded AI6-to-Moneypenny publisher thread.
-ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
+# Blocking HTTP. Its TLS is coqui-syshttp's, over the system's trust; a crate that makes its own connection adds
+# `rustls-no-provider` and names the roots and the provider itself, so no root list is built in.
+ureq = { version = "3.5", default-features = false, features = ["json"] }
 # Station-to-station mutual TLS: identity, fingerprints, a trust store with per-source caps
 # and policy profiles. Alpha releases, pinned exactly: the family is released together.
 coqui-peer = "=0.0.0-alpha.1"
@@ -98,7 +99,7 @@ coqui-net-acl = "=0.0.0-alpha.0"
 coqui-peer-tls = { version = "=0.0.0-alpha.1", features = ["generate", "ca", "tokio", "serde"] }
 # The configuration types coqui-peer-tls returns; shared with ureq, on the ring provider.
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
-coqui-sslcontext = { git = "https://github.com/Boriken-Dev/coqui-sslcontext", rev = "43df03bda546546e216108db4b69ae004823a8f8" }
+coqui-sslcontext = { git = "https://github.com/Boriken-Dev/coqui-sslcontext", rev = "9eecec496505f9931390496fbce97df42566a266" }
 # PEM parsing and the trust-anchor check of a `ca_file`, without a crypto provider.
 rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
 rustls-webpki = { version = "0.103", default-features = false }
@@ -106,7 +107,7 @@ rustls-webpki = { version = "0.103", default-features = false }
 x509-parser = { version = "0.18", default-features = false }
 # HTTP that follows the system: the system proxy and proxy login, the operating system's trust store and
 # keystore client certificates, for every outbound client (ureq here; `reqwest` in ai6ctl).
-coqui-syshttp = { git = "https://github.com/Boriken-Dev/coqui-syshttp", rev = "0ff70db1660dcdf941830eca74e0de6f5ec7e638", default-features = false }
+coqui-syshttp = { git = "https://github.com/Boriken-Dev/coqui-syshttp", rev = "df4f353b05d29a33a77095fbb97f27c0df2a3283", default-features = false }
 # The system's root certificates, to add a deployment's own authorities to them.
 rustls-native-certs = "0.8"
 # Self-signed and CA-issued certificates for the Station TLS tests.
@@ -131,48 +132,48 @@ agent-client-protocol = { version = "3.6", default-features = false }
 futures = { version = "0.3", default-features = false, features = ["std", "async-await", "executor"] }
 # The ACP client above the SDK: connect, resume and turn state, permission deciding, line transports.
 # Pinned by revision until a release.
-coqui-acp = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
+coqui-acp = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
 # The host side of secret prompts: the handle store, the tools an Agent calls and the approval of every use.
 # Same revision as coqui-acp; not published.
-coqui-acp-secrets = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
+coqui-acp-secrets = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
 # The agent run kind a handler returns and its events, shared with every project hosting agent
 # providers. Same revision as coqui-acp, and on the same Guatiao revision as above.
-coqui-acp-provider = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
+coqui-acp-provider = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
 # The usage model (buckets, limits, spend) and the words that read a failed turn as a limit; the same
 # revision as coqui-acp.
-coqui-acp-api = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
+coqui-acp-api = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
 # Which account or route takes a Run: the order, the room checks and the tie-break. Same revision as coqui-acp.
-coqui-acp-pool = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
+coqui-acp-pool = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
 # The count of Runs on each pool account, one seat a Run, in the Registry's own database. Same revision as coqui-acp.
-coqui-acp-seats = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
+coqui-acp-seats = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
 # The exported history a session carries between accounts; the revision of coqui-acp.
-coqui-acp-history = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
+coqui-acp-history = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
 # The Antigravity quota reader (`antigravity`) and the usage tracker that merges readings; same revision.
-coqui-acp-harness = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86", default-features = false }
+coqui-acp-harness = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0", default-features = false }
 # Codex's app-server driver: the session a Codex Run is, and the read of an account's rate limits with no thread and no turn.
-coqui-acp-codex = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
+coqui-acp-codex = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
 # Claude Code's stream-json driver: the session a Claude Code Run is. Same revision as coqui-acp.
-coqui-acp-claude = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
+coqui-acp-claude = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
 # Anthropic and OpenAI API-key accounts: the account providers of the `anthropic-api-key` and `openai-api-key` kinds. Same revision as coqui-acp.
-coqui-acp-anthropic = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
-coqui-acp-openai = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
+coqui-acp-anthropic = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
+coqui-acp-openai = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
 # API-gateway accounts: the account provider of the `api-gateway` kind, which also keeps `anthropic-auth-token`. Same revision as coqui-acp.
-coqui-acp-gateway = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
+coqui-acp-gateway = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
 # LiteLLM and Open WebUI accounts: the account providers of the `litellm` and `openwebui` kinds, with the sign-ins that
 # make their keys. Same revision as coqui-acp.
-coqui-acp-litellm = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
-coqui-acp-openwebui = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
+coqui-acp-litellm = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
+coqui-acp-openwebui = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
 # The relay of `ai6 theater dial`: passes an agent's stdio lines over a proven link, and starts and ends the agent.
 # Same revision as agentic-peer below.
-coqui-acp-bridge = { git = "https://github.com/Boriken-Dev/agentic-peer", rev = "0ebb95836f88747ea2b31d4aee072e5314a31a96" }
+coqui-acp-bridge = { git = "https://github.com/Boriken-Dev/agentic-peer", rev = "7fb6e6d3017aac82b0bf0ea36cf24ff0c15d0578" }
 # A2A 1.0 over a proven cabuya link, for Liaison. The three move together: coqui-a2a
 # names the link crate and its transport crate at these revisions.
-coqui-a2a = { git = "https://github.com/Boriken-Dev/coqui-a2a", rev = "bec2d26de1e9908442e8a39e62074ab8bba466a6" }
+coqui-a2a = { git = "https://github.com/Boriken-Dev/coqui-a2a", rev = "9767896c5d56e28117926b896e9a3beb4a2115e6" }
 # The proof, the pairing, the streams, the peers and the service loop of a link: what `agentic-peer` held until it moved them
 # here. The revision coqui-a2a and coqui-acp-bridge build with, so one copy builds.
 cabuya = { git = "https://github.com/Boriken-Dev/cabuya", rev = "0596853f416c178d3c600ae243554953e91d9f27", features = ["sealed"] }
-agentic-peer = { git = "https://github.com/Boriken-Dev/agentic-peer", rev = "0ebb95836f88747ea2b31d4aee072e5314a31a96" }
-coqui-transport-web = { git = "https://github.com/Boriken-Dev/coqui-transport-web", rev = "e5d22ca62ff894c3285eb77e388709ac0ca32ab6", features = ["websocket"] }
+agentic-peer = { git = "https://github.com/Boriken-Dev/agentic-peer", rev = "7fb6e6d3017aac82b0bf0ea36cf24ff0c15d0578" }
+coqui-transport-web = { git = "https://github.com/Boriken-Dev/coqui-transport-web", rev = "171a3ac9d6c680560f0af0082e51e0b2db6741ce", features = ["websocket"] }
 # The proof key types and the link transport the loopback command names; the revisions agentic-peer and
 # coqui-a2a build with, so one copy of each builds.
 coqui-peer-webcrypto = { git = "https://github.com/Boriken-Dev/coqui-peer-webcrypto", rev = "7c6b7456637f0f2963657a59bdc38a3d36997b6a" }
@@ -180,33 +181,33 @@ coqui-peer-noise = { git = "https://github.com/Boriken-Dev/coqui-peer-noise", re
 coqui-transport = { git = "https://github.com/Boriken-Dev/coqui-transport", rev = "518f6b692f6e89fa2a22a6960c10b20984081a1f", default-features = false }
 # Where a Theater's work acts: the environment kind, the host kinds (programs, files, terminals) and the providers of
 # them. One revision of the agentic-host repository for every crate of it, on the guatiao revision above.
-agentic-host = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "db1f2a71ea7c0e67ae666c12a3e3bf8637dd258e", features = ["spawner", "emulate"] }
-agentic-host-process = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "db1f2a71ea7c0e67ae666c12a3e3bf8637dd258e" }
-agentic-host-child = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "db1f2a71ea7c0e67ae666c12a3e3bf8637dd258e" }
-agentic-host-bohio = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "db1f2a71ea7c0e67ae666c12a3e3bf8637dd258e", features = ["native", "ssh", "node"] }
-agentic-host-adb = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "db1f2a71ea7c0e67ae666c12a3e3bf8637dd258e" }
-agentic-host-container = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "db1f2a71ea7c0e67ae666c12a3e3bf8637dd258e" }
-agentic-host-qemu = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "db1f2a71ea7c0e67ae666c12a3e3bf8637dd258e" }
-agentic-host-wsl = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "db1f2a71ea7c0e67ae666c12a3e3bf8637dd258e" }
+agentic-host = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "86eb5cb2a44ea3df87c1e773b9ea02dbf3c97647", features = ["spawner", "emulate"] }
+agentic-host-process = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "86eb5cb2a44ea3df87c1e773b9ea02dbf3c97647" }
+agentic-host-child = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "86eb5cb2a44ea3df87c1e773b9ea02dbf3c97647" }
+agentic-host-bohio = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "86eb5cb2a44ea3df87c1e773b9ea02dbf3c97647", features = ["native", "ssh", "node"] }
+agentic-host-adb = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "86eb5cb2a44ea3df87c1e773b9ea02dbf3c97647" }
+agentic-host-container = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "86eb5cb2a44ea3df87c1e773b9ea02dbf3c97647" }
+agentic-host-qemu = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "86eb5cb2a44ea3df87c1e773b9ea02dbf3c97647" }
+agentic-host-wsl = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "86eb5cb2a44ea3df87c1e773b9ea02dbf3c97647" }
 # A Theater's ssh connection as a library (its reverse forward, the host's platform): Bohio's ssh provider at the
 # revision agentic-host-bohio builds with.
-bohio-provider-ssh = { git = "https://github.com/Boriken-Dev/bohio", rev = "47d3bc6040d1d2a6dc304bc98dc4c4c0e52c5318" }
-bohio = { git = "https://github.com/Boriken-Dev/bohio", rev = "47d3bc6040d1d2a6dc304bc98dc4c4c0e52c5318", default-features = false, features = ["node"] }
+bohio-provider-ssh = { git = "https://github.com/Boriken-Dev/bohio", rev = "ac1e78a0f0a8521c716375bacbb1e6c65a87b410" }
+bohio = { git = "https://github.com/Boriken-Dev/bohio", rev = "ac1e78a0f0a8521c716375bacbb1e6c65a87b410", default-features = false, features = ["node"] }
 # The client side of the same revision: the tests read a node's `info` over a loopback link.
-bohio-client = { git = "https://github.com/Boriken-Dev/bohio", rev = "47d3bc6040d1d2a6dc304bc98dc4c4c0e52c5318" }
+bohio-client = { git = "https://github.com/Boriken-Dev/bohio", rev = "ac1e78a0f0a8521c716375bacbb1e6c65a87b410" }
 # The wire types of the same revision: the tests start a program over a loopback link.
-bohio-proto = { git = "https://github.com/Boriken-Dev/bohio", rev = "47d3bc6040d1d2a6dc304bc98dc4c4c0e52c5318" }
+bohio-proto = { git = "https://github.com/Boriken-Dev/bohio", rev = "ac1e78a0f0a8521c716375bacbb1e6c65a87b410" }
 # The ways an agent's work acts in an environment: served, as tools and by taking over the agent's own tools. Codex's
 # native way is in coqui-acp-codex, at the same revision as coqui-acp.
-coqui-acp-env = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "417973e0db474c0e03798053ef25a858870e4a86" }
+coqui-acp-env = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0" }
 # Sends Moneypenny's tool calls through Universal Exports' own router; axum already builds it.
 tower = { version = "0.5", default-features = false, features = ["util"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-manual-roots"] }
 tokio-tungstenite = "0.29"
 tempfile = "3"
 # The SQL Registry and roster's database layer: SQLite and PostgreSQL behind one transaction API,
 # the schema's migration, reconnects and rustls.
-coqui-db = { git = "https://github.com/Boriken-Dev/coqui-db", rev = "3f3b86b9b7a35e91e3744243f87dd216252a7335", default-features = false }
+coqui-db = { git = "https://github.com/Boriken-Dev/coqui-db", rev = "9be758d8db7627fe313576c39d209cdb020332ae", default-features = false }
 # Tokio's TLS streams over the workspace's rustls, on the ring provider.
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 

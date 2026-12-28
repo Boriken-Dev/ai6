@@ -3,6 +3,7 @@
 library;
 
 import 'package:guatiao/guatiao.dart' as guatiao;
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:guatiao_flutter/guatiao_flutter.dart';
 
 import 'refusal_words.dart';
@@ -29,6 +30,11 @@ class OoFormWords extends FormWords {
 /// Narrowing only decides which fields are drawn; every value stays in the model, so a saved
 /// record is the same whatever was showing.
 class OoFormModel extends FormModel {
+  /// Closes a model that another takes the place of, once the frame that draws the other is over: the fields that leave the
+  /// tree in it still read the model they were drawn from.
+  void disposeAfterFrame() =>
+      WidgetsBinding.instance.addPostFrameCallback((_) => dispose());
+
   // dart2js 3.15.0-72.0.dev crashes inlining FormModel's initializers into a constructor that
   // forwards with super parameters; an explicit, never-inlined forward compiles.
   @pragma('dart2js:noInline')

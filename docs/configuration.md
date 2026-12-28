@@ -257,6 +257,9 @@ What stays in `ai6.cfg` is how to reach the Registry: `[registry] location`, `pa
 `idle_in_transaction_timeout` and `checkout_timeout`. A Station whose Registry and configuration
 provider name one database opens it once and shares its connections.
 
+A SQLite file that AI6 makes is readable by its own user alone on Unix (mode `0600`), so a Station, Universal Exports and
+the `ai6` command that share one run as the same user. The permissions of a file that is there stay as they are.
+
 ### Policies: the `policies` record
 
 A setting is compared against the policy the person chose, never against AI6's opinion of it. A

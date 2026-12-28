@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_host.dart' show FieldSchema, OoFormModel;
 import '../settings/oo_config.dart' show ConfigFormat, writeConfig;
+import '../widgets/in_one_piece.dart';
 
 import 'package:caney/shell.dart' show SegmentOption, SegmentedChoice;
 
@@ -240,22 +241,24 @@ class _RecordTextViewState extends State<RecordTextView> {
       mainAxisSize: MainAxisSize.min,
       spacing: 8,
       children: [
-        SegmentedChoice<RecordTextFormat>(
-          key: const Key('record-text-formats'),
-          label: 'Format',
-          compact: false,
-          options: [
-            for (final format in RecordTextFormat.values)
-              SegmentOption(
-                value: format,
-                label: format.label,
-                tooltip: format == RecordTextFormat.cfg
-                    ? 'A .cfg file: TOML unless its first line names another format'
-                    : null,
-              ),
-          ],
-          selected: _format,
-          onChanged: (chosen) => setState(() => _format = chosen),
+        InOnePiece(
+          child: SegmentedChoice<RecordTextFormat>(
+            key: const Key('record-text-formats'),
+            label: 'Format',
+            compact: false,
+            options: [
+              for (final format in RecordTextFormat.values)
+                SegmentOption(
+                  value: format,
+                  label: format.label,
+                  tooltip: format == RecordTextFormat.cfg
+                      ? 'A .cfg file: TOML unless its first line names another format'
+                      : null,
+                ),
+            ],
+            selected: _format,
+            onChanged: (chosen) => setState(() => _format = chosen),
+          ),
         ),
         SelectableText(
           widget.text(_format),

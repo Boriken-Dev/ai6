@@ -718,7 +718,13 @@ impl Database {
         };
         match store.check() {
             Ok(()) => Ok(None),
-            Err(error) if error.kind() == coqui_db::ErrorKind::SchemaLacking => {
+            // `NoStore`: every table is gone.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    coqui_db::ErrorKind::SchemaLacking | coqui_db::ErrorKind::NoStore
+                ) =>
+            {
                 Ok(Some(error.to_string()))
             }
             Err(error) => Err(error.into()),

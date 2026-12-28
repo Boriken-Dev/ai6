@@ -63,7 +63,7 @@ impl Live {
             api: std::env::var("AI6_TEST_LIVE_GITLAB_API_URL")
                 .unwrap_or_else(|_| "https://gitlab.com/api/v4".to_owned()),
             token: required(TOKEN_VAR),
-            agent: ureq::Agent::new_with_defaults(),
+            agent: ai6::http::agent(ureq::config::Config::default()),
             stamp: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

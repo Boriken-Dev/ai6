@@ -853,8 +853,7 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.text('More settings').at(1));
-      await tester.pumpAndSettle();
+      // What holds a value is shown without opening "More settings".
       expect(find.byKey(const Key('form-entry-balance-0')), findsOneWidget);
       expect(find.byKey(const Key('form-entry-balance-1')), findsOneWidget);
       for (final each in tester.widgetList<EditableText>(
