@@ -4,7 +4,7 @@
       "name": "ai6_agent_handler",
       "floor_hash": 1506216797,
       "object": false,
-      "doc": "Starts or resumes the configured Agent implementation.",
+      "doc": "Starts or resumes the configured Agent implementation.\n\nA handler that answers every call itself also writes `impl AgentHandlerOffers for Mine {}`; one that passes calls\non to another implements [`AgentHandlerWrapper`] instead.",
       "slots": [
         {
           "name": "start",
@@ -347,7 +347,7 @@
           "answer": {
             "type": "i64"
           },
-          "doc": "The program's process id."
+          "doc": "The program's process id, on the machine of whoever asks; `0` when it has none there."
         },
         {
           "name": "read",
@@ -906,7 +906,7 @@
       "name": "ai6_secret",
       "floor_hash": 2241544374,
       "object": false,
-      "doc": "Reads secrets by key, and may lease, revoke and store them.",
+      "doc": "Reads secrets by key, and may lease, revoke and store them.\n\nA provider that answers every call itself also writes `impl SecretProviderOffers for Mine {}`; one that passes\ncalls on to another implements [`SecretProviderWrapper`] instead.",
       "slots": [
         {
           "name": "read",
@@ -2224,6 +2224,9 @@
     {
       "name": "host_terminal",
       "floor_hash": 4168119332,
+      "generations": [
+        3574867261
+      ],
       "object": false,
       "doc": "A source of terminals.",
       "slots": [
@@ -2253,12 +2256,40 @@
             "kind": "host_terminal_session"
           },
           "doc": "Opens a terminal. The host has already decided the grant: the request holds what the source needs and nothing\nan agent may not ask.\n\n# Errors\n\n`NOT_FOUND` (the program), `BAD_VALUE` (a request the source cannot serve, as a program for a console),\n`GONE` (the source is unavailable), `BUSY`."
+        },
+        {
+          "name": "open_asking",
+          "required": false,
+          "fallible": true,
+          "since": 1,
+          "args": [
+            {
+              "name": "request",
+              "type": "value",
+              "pass": "borrowed"
+            },
+            {
+              "name": "asker",
+              "type": "object",
+              "kind": "host_asker",
+              "pass": "taken"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_terminal_session"
+          },
+          "doc": "Opens a terminal as [`TerminalSource::open`] does, asking `asker` what the source needs to know for it. What an\nanswer gave (a connection logged in, a key trusted) serves only those of the same [`Asker::who`]. A source that\nasks offers `asks`; one that does not opens without a question.\n\n# Errors\n\nAs `open`, and `REFUSED` when an answer was needed and not given, or when none that was given was right."
         }
       ]
     },
     {
       "name": "host_terminal_session",
       "floor_hash": 1879845119,
+      "generations": [
+        2655871301,
+        577826622
+      ],
       "object": true,
       "doc": "One open terminal. Every method takes `&self`: the host reads on one thread and writes on another.",
       "slots": [
@@ -2356,6 +2387,148 @@
             "type": "value"
           },
           "doc": "Delivers a signal by name (`interrupt`, `terminate`, `kill`, `hangup`, `quit`, `user1`, `user2`).\n\n# Errors\n\n`UNSUPPORTED` when the source has no program to signal (it lacks `signals`)."
+        },
+        {
+          "name": "notices",
+          "required": false,
+          "fallible": true,
+          "since": 1,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "What a person should be told since this was last asked. It is asked after a read, whatever the read answered.\n\n# Errors\n\nNever, by default."
+        },
+        {
+          "name": "send_break",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [
+            {
+              "name": "millis",
+              "type": "u64"
+            }
+          ],
+          "doc": "Holds the line in the Break condition for `millis` milliseconds, and returns when it is over.\n\n# Errors\n\n`UNSUPPORTED` when it has none (the source does not offer `break`), `GONE` when the device went away."
+        },
+        {
+          "name": "line",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The settings of the serial line, those that are known.\n\n# Errors\n\n`UNSUPPORTED` when it is no line (the source does not offer `line`), `GONE` when the device went away."
+        },
+        {
+          "name": "set_line",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [
+            {
+              "name": "line",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Changes what `line` names of the serial line's settings, for everybody who uses it, and answers them all as\nthey are then. They hold until they are changed again or the source is built anew.\n\n# Errors\n\nAs `line`, and `BAD_VALUE` for a setting no line has. The line is then as it was."
+        },
+        {
+          "name": "ending",
+          "required": false,
+          "fallible": true,
+          "since": 2,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "Why the terminal is over, when the source knows more than that its program ended: it was closed, the link to\nthe machine was lost, the device is gone. `None` while it goes on, and for a program that came to its own end.\nIt is asked after `read` answered `-1` or failed and after `exit` answered; a console whose `read` answers `-1`\nends with it.\n\n# Errors\n\nNever, by default."
+        }
+      ]
+    },
+    {
+      "name": "host_asker",
+      "floor_hash": 1507931759,
+      "object": true,
+      "doc": "Whoever opened a session, as a source sees them.",
+      "slots": [
+        {
+          "name": "who",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "text"
+          },
+          "doc": "Whose answers these are, in the host's own naming: the person or the task (a run) that opens, never the machine,\nstation or link that carries them. A host that cannot tell them apart gives each opening a name of its own. A\nsource keeps what it got with one's answers (a connection, a key it was told to trust) from every other name; an\nempty name is nobody's, and equal to no other, not even to an empty one.\n\n# Errors\n\nNever, by contract."
+        },
+        {
+          "name": "answered_by",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "text"
+          },
+          "doc": "Who would answer: `person`, `program` or `nobody` ([`crate::vocab::ask`]).\n\n# Errors\n\nNever, by contract."
+        },
+        {
+          "name": "ask",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "question",
+              "type": "value",
+              "pass": "borrowed"
+            }
+          ],
+          "answer": {
+            "type": "object",
+            "kind": "host_asked"
+          },
+          "doc": "Puts a question and answers at once, before anybody has. The question stands until its [`Asked`] is let go.\n\n# Errors\n\n`BAD_VALUE` for a question the host cannot put. That nobody is there is an outcome, not an error."
+        }
+      ]
+    },
+    {
+      "name": "host_asked",
+      "floor_hash": 3331450061,
+      "object": true,
+      "doc": "One question that was put. Letting go of it withdraws the question.",
+      "slots": [
+        {
+          "name": "outcome",
+          "required": true,
+          "fallible": true,
+          "args": [
+            {
+              "name": "wait_ms",
+              "type": "u64"
+            }
+          ],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "How it ended, waiting up to `wait_ms` for that; `None` while it stands. An outcome is one of\n[`crate::vocab::ask`]: `answered`, `declined`, `cancelled`, `timed_out`, `nobody`. It stays the same once given. A\nsource takes a word it does not know as `declined`.\n\n# Errors\n\nAnything that keeps the host from telling."
+        },
+        {
+          "name": "values",
+          "required": true,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "map"
+          },
+          "sensitive": true,
+          "doc": "What was filled in, by the names the question's schema gives its fields; empty unless the outcome is `answered`.\nA source takes it once: a host may forget the answer then.\n\n# Errors\n\nAnything that keeps the host from telling."
         }
       ]
     }
