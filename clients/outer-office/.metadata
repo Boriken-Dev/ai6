@@ -4,7 +4,7 @@
 # This file should be version controlled and should not be manually edited.
 
 version:
-  revision: "33d7f282aaef7665096e5acd368d3c2ee226f6bb"
+  revision: "e54f9a8d5d2a7dacf7c004bc4f424e17a2ba21b2"
   channel: "[user-branch]"
 
 project_type: app
@@ -13,17 +13,17 @@ project_type: app
 migration:
   platforms:
     - platform: root
-      create_revision: 33d7f282aaef7665096e5acd368d3c2ee226f6bb
-      base_revision: 33d7f282aaef7665096e5acd368d3c2ee226f6bb
+      create_revision: e54f9a8d5d2a7dacf7c004bc4f424e17a2ba21b2
+      base_revision: e54f9a8d5d2a7dacf7c004bc4f424e17a2ba21b2
     - platform: web
-      create_revision: 33d7f282aaef7665096e5acd368d3c2ee226f6bb
-      base_revision: 33d7f282aaef7665096e5acd368d3c2ee226f6bb
+      create_revision: e54f9a8d5d2a7dacf7c004bc4f424e17a2ba21b2
+      base_revision: e54f9a8d5d2a7dacf7c004bc4f424e17a2ba21b2
     - platform: windows
-      create_revision: 33d7f282aaef7665096e5acd368d3c2ee226f6bb
-      base_revision: 33d7f282aaef7665096e5acd368d3c2ee226f6bb
+      create_revision: e54f9a8d5d2a7dacf7c004bc4f424e17a2ba21b2
+      base_revision: e54f9a8d5d2a7dacf7c004bc4f424e17a2ba21b2
     - platform: linux
-      create_revision: 33d7f282aaef7665096e5acd368d3c2ee226f6bb
-      base_revision: 33d7f282aaef7665096e5acd368d3c2ee226f6bb
+      create_revision: e54f9a8d5d2a7dacf7c004bc4f424e17a2ba21b2
+      base_revision: e54f9a8d5d2a7dacf7c004bc4f424e17a2ba21b2
 
   # User provided section
 

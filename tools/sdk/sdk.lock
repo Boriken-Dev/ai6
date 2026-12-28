@@ -25,17 +25,18 @@ core rust-target wasm32-unknown-unknown any - -
 # component nor a clang on PATH is found.
 core llvm 22.1.8 windows-arm64 de718c58ebbc5f61d58c17b90457fcf42983bc2c4a4aba3e010d108713bfd7f1 https://github.com/llvm/llvm-project/releases/download/llvmorg-22.1.8/clang+llvm-22.1.8-aarch64-pc-windows-msvc.tar.xz
 
-# Flutter main as Boriken-Dev/flutter mirrors it (scanner-clean; the same pin as Canoa): the mirror's commit, the
-# flutter/flutter commit it mirrors (the engine revision a web build names, so the CDN files' directory), and what
-# that commit is expected to report. deps is the deps branch's commit
-# holding pub/ and cdn/ for this Flutter and clients/outer-office/pubspec.lock, and crates/ for
-# Cargo.lock.
-app flutter 33d7f282aaef7665096e5acd368d3c2ee226f6bb any - https://github.com/Boriken-Dev/flutter.git
-app flutter-upstream c0205700e04b127bbfecdeb6c83d1e0c9c564ed6 any - -
-app flutter-version 3.51.0-1.0.pre-291 any - -
-app flutter-engine 89573e968cbf3febdf4f07189cc2bef6cbef830b any - -
-app dart 3.15.0-173.0.dev any - -
-app deps 97fec1d1be2c9c20294224bf2cc99885b64c39fa any - https://github.com/Boriken-Dev/ai6.git
+# Flutter main as Boriken-Dev/flutter mirrors it (scanner-clean), with the Boriken Dev patches of the web engine on
+# top: the branch's commit, the flutter/flutter commit below the patches, the engine revision a web build names (the
+# CDN files' directory), and what the commit is expected to report. The patched web SDK comes from the release that
+# the commit's bin/internal/flutter_web_sdk.version names. deps is the deps branch's commit holding pub/ and cdn/ for
+# this Flutter and clients/outer-office/pubspec.lock, and crates/ for Cargo.lock.
+app flutter e54f9a8d5d2a7dacf7c004bc4f424e17a2ba21b2 any - https://github.com/Boriken-Dev/flutter.git
+app flutter-upstream df2f99c347cf048153998a8066f9884c18d8ab36 any - -
+app flutter-web-engine 7cdce6072827c4f15dc1eb0e4477b6e7d80e21ce any - -
+app flutter-version 3.52.0-1.0.pre-447 any - -
+app flutter-engine 2ebd4b405dc519510035df3b98733332c7dd824d any - -
+app dart 3.15.0-293.0.dev any - -
+app deps 0eb3a1b232524c391a84f4e0a2dcdb1c73d7ab95 any - https://github.com/Boriken-Dev/ai6.git
 
 # Public API snapshots.
 api rust nightly-2026-09-21 any - -
