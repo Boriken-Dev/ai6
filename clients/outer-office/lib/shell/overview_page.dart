@@ -74,7 +74,7 @@ class OverviewPage extends StatelessWidget {
     final active = missions.where((mission) => !mission.finished).toList();
     final working = active.where((mission) => mission.state == 'working');
     final stations = board.stationBoard.stations;
-    final online = stations.where((station) => station.healthy).length;
+    final healths = [for (final station in stations) StationHealth.of(station)];
     final waiting = board.runs.where((run) => run.state == 'blocked').toList();
     final read = board.userSession;
     final operations = read?.operations ?? const [];
@@ -177,23 +177,25 @@ class OverviewPage extends StatelessWidget {
           label: 'Stations',
           count: stations.length,
           route: const OoRoute(OoPage.stations),
+          // Each count stays with its word; a line too long for the tile breaks before a dot.
           detail: TextSpan(
             children: [
-              TextSpan(
-                text: '$online online',
-                style: TextStyle(color: tokens.success),
-              ),
-              TextSpan(text: ' · ', style: muted),
-              TextSpan(
-                text: '${stations.length - online} dark',
-                style: TextStyle(
-                  color: stations.length > online
-                      ? tokens.danger
-                      : tokens.muted,
+              for (final (at, health)
+                  in StationHealth.values.where(healths.contains).indexed) ...[
+                if (at > 0) TextSpan(text: '\u00a0· ', style: muted),
+                TextSpan(
+                  text:
+                      '${healths.where((each) => each == health).length}'
+                      '\u00a0${health.label.toLowerCase()}',
+                  style: TextStyle(color: health.color(tokens)),
                 ),
-              ),
+              ],
+              if (healths.isEmpty)
+                TextSpan(text: 'none reported', style: muted),
             ],
           ),
+          // Every state is named, on as many lines as that takes.
+          detailLines: null,
         ),
         stationsPanel,
       ),
@@ -312,24 +314,29 @@ class OverviewPage extends StatelessWidget {
             children: [
               heading,
               SizedBox(height: gap),
-              Wrap(
-                spacing: gap,
-                runSpacing: gap,
-                children: [
-                  for (final (tile, panel) in sections)
-                    SizedBox(
-                      width: columnWidth,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          tile,
-                          SizedBox(height: gap / 2),
-                          panel,
-                        ],
-                      ),
-                    ),
-                ],
-              ),
+              for (var at = 0; at < sections.length; at += columns) ...[
+                if (at > 0) SizedBox(height: gap),
+                // The tiles of a row are one height, so the panels under them start level.
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: gap,
+                    children: [
+                      for (final (tile, _) in sections.skip(at).take(columns))
+                        SizedBox(width: columnWidth, child: tile),
+                    ],
+                  ),
+                ),
+                SizedBox(height: gap / 2),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: gap,
+                  children: [
+                    for (final (_, panel) in sections.skip(at).take(columns))
+                      SizedBox(width: columnWidth, child: panel),
+                  ],
+                ),
+              ],
               SizedBox(height: gap),
               if (open.isEmpty)
                 Card(
@@ -431,6 +438,7 @@ class _Stat extends StatelessWidget {
     required this.count,
     required this.detail,
     required this.route,
+    this.detailLines = 1,
     this.reading = _Reading.live,
   });
 
@@ -442,6 +450,9 @@ class _Stat extends StatelessWidget {
   final String label;
   final int count;
   final TextSpan detail;
+
+  /// How many lines [detail] may take before it is cut; `null` never cuts it.
+  final int? detailLines;
 
   /// Whether [count] was read, is the last read's after a failed one, or was not read.
   final _Reading reading;
@@ -521,8 +532,10 @@ class _Stat extends StatelessWidget {
                       Text.rich(
                         detail,
                         style: text.bodySmall,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: detailLines,
+                        overflow: detailLines == null
+                            ? null
+                            : TextOverflow.ellipsis,
                       ),
                     ],
                   ),
@@ -645,9 +658,13 @@ class _FilteredListState extends State<_FilteredList> {
       );
     }
     final query = _query.trim().toLowerCase();
+    // A filter can leave the list's filters while it is the chosen one.
+    final chosen = widget.filters.any((filter) => filter.$1 == _group)
+        ? _group
+        : null;
     final shown = [
       for (final entry in entries)
-        if ((_group == null || entry.group == _group) &&
+        if ((chosen == null || entry.group == chosen) &&
             (query.isEmpty || entry.search.toLowerCase().contains(query)))
           entry,
     ];
@@ -680,7 +697,7 @@ class _FilteredListState extends State<_FilteredList> {
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
                         label: Text('$label  ${count(key)}'),
-                        selected: _group == key,
+                        selected: chosen == key,
                         onSelected: (_) => setState(() => _group = key),
                       ),
                     ),
@@ -848,7 +865,13 @@ class _StationsPanel extends StatelessWidget {
       noun: 'Stations',
       maxHeight: maxHeight,
       empty: 'No Station reports to this account yet.',
-      filters: const [('online', 'Online'), ('dark', 'Dark')],
+      filters: [
+        for (final health in StationHealth.values)
+          if (board.stationBoard.stations.any(
+            (station) => StationHealth.of(station) == health,
+          ))
+            (health.name, health.label),
+      ],
       entries: [
         for (final station in board.stationBoard.stations)
           _stationEntry(station, tokens, text),
@@ -864,7 +887,7 @@ class _StationsPanel extends StatelessWidget {
     final health = StationHealth.of(station);
     return _Entry(
       search: station.stationId,
-      group: station.healthy ? 'online' : 'dark',
+      group: health.name,
       row: Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: Row(

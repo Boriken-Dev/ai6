@@ -6,14 +6,17 @@ import '../theme/oo_theme.dart';
 /// How a Station stands. Its word, sign and colour come from here and nowhere else, so no
 /// place draws a sign that says other than the word beside it.
 enum StationHealth {
-  online('Online', Icons.check_circle),
-  degraded('Degraded', Icons.warning_amber),
-  stopped('Stopped on purpose', Icons.stop_circle_outlined),
-  dark('Dark', Icons.link_off);
+  online('Online', 'Online', Icons.check_circle),
+  degraded('Degraded', 'Degraded', Icons.warning_amber),
+  stopped('Stopped on purpose', 'Stopped', Icons.stop_circle_outlined),
+  dark('Dark', 'Dark', Icons.link_off);
 
-  const StationHealth(this.word, this.icon);
+  const StationHealth(this.word, this.label, this.icon);
 
   final String word;
+
+  /// The short word a count and a filter take.
+  final String label;
   final IconData icon;
 
   static StationHealth of(StationSummary station) => !station.healthy
