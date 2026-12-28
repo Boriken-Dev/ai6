@@ -393,15 +393,17 @@ allow = [["password"], ["proxy"]]
 allow = [["proxy"]]
 ```
 
-The methods this gateway meets are `password` (a name and a secret in the login body) and `proxy`
-(the identity the reverse proxy asserts). A rule may name `networks`, `clients`, `services` and
+The methods this gateway meets are `password` (a name and a secret in the login body), `proxy`
+(the identity the reverse proxy asserts), `negotiate` ([a Kerberos ticket](#single-sign-on-kerberos)),
+`passkey` ([a passkey](#passkeys)), and the codes of [a second step](#a-second-step). A rule may name `networks`, `clients`, `services` and
 `subjects`, and list the `providers` that may be asked for a method, by the ID each is listed under in
 `authenticators`. Order is the operator's tool: the strictest rule goes last, where an address that is
 not known falls.
 
 With no `sign_in_policy` nothing changes: each configured method alone is enough, from anywhere
 (`password` while a sign-in provider that takes a name and a password is listed, `proxy` with
-`proxy_user_header`).
+`proxy_user_header`, `negotiate` while a provider that takes tickets is listed, `passkey` with
+`[passkey] enabled`).
 
 What is decided, and where:
 
@@ -683,6 +685,87 @@ desktop passkey signs in when `public_origin` is the address the app is given; w
 macOS is refused by the app before it asks (the origin it would state is `https://` and the parent domain, which the gateway does
 not list unless `origins` names it), and Windows signs in because the app states the gateway's own.
 
+### Single sign-on (Kerberos)
+
+A person whose computer is signed in to a Windows domain, or holds a Kerberos ticket another way
+(`kinit`), signs in with that ticket and types nothing. The client sends it by the HTTP `Negotiate`
+scheme (RFC 4559) to one route, `POST /v1/auth/negotiate`; no other route reads a ticket, and
+`POST /v1/auth/login` never does. Outer Office and `ai6ctl` do not ask for a ticket yet: the route is
+there for a client that does.
+
+It is off until `authenticators` lists the provider, `coqui_access_negotiate` of
+[coqui-access](https://boriken-dev.github.io/coqui-access/). Its library is not in AI6's packages:
+build `coqui-access-negotiate-plugin` (on Linux it needs the Kerberos development files and libclang)
+and put it where the gateway loads its libraries.
+
+```toml
+# unex.toml. People sign in by ticket, or by password where they have none.
+[[authenticators]]
+provider = "coqui_access_system"
+
+[[authenticators]]
+provider = "coqui_access_negotiate"
+config = { service_names = ["HTTP/ai6.example.test"], realms = ["EXAMPLE.TEST"], keytab = "/run/credentials/ai6-unex.service/unex.keytab" }
+
+[negotiate]
+binding_certificate = "/etc/ai6/tls/front.pem"
+```
+
+**The service's name and key.** A browser asks the domain for a ticket for `HTTP/` and the host's
+*canonical* name: where the name people type is a DNS alias (`CNAME`), some clients ask for the name it
+points to. Give the name people type an address record of its own, or register each name it may lead
+to, on one service account, and list them all in `service_names`. Use an account made for the gateway,
+with AES keys, and its own keytab, which only the gateway's user may read. Never the machine's keytab
+(`/etc/krb5.keytab`): who reads that can act as the whole host. Under systemd, `LoadCredential=` hands
+the file to that one unit.
+
+**The certificate.** A client binds its ticket to the TLS certificate it sees (RFC 5929,
+`tls-server-end-point`), so a ticket sent to another server cannot be passed on to this one. The
+gateway behind a proxy does not see that connection, so `binding_certificate` names the PEM file the
+proxy presents: the same file as nginx's `ssl_certificate`, the server's own certificate first. It is
+read when the gateway starts. **Restart the gateway when the certificate is renewed**: until then every
+ticket is refused as bound to another one. Without a certificate, or with one that cannot be read, the
+gateway starts and leaves this way in out, and says so among its degradations; only
+`channel_binding = "off"` in the provider's `config` does without. A client that sends no binding is refused unless the
+provider's `channel_binding` is `when-sent` or `off`. Either value, and `ntlm = true`, is outside the
+`default` policy, and the findings say so.
+
+**The person** is the one the directory finds for the ticket's principal, by the provider's `lookup`; one the
+directory does not have is refused as a wrong password is.
+
+What a client sends and is answered:
+
+| It sends | It is answered |
+| --- | --- |
+| `POST /v1/auth/negotiate` with a JSON body, `{}` at least, and no `Authorization` | `401` with `WWW-Authenticate: Negotiate`: send a ticket |
+| the same with `Authorization: Negotiate BASE64` | `201` with the token, as a login answers, and the gateway's own proof in `WWW-Authenticate`; `202` where the policy asks for [a second step](#a-second-step) |
+| a ticket whose mechanism takes another round | `401` with `WWW-Authenticate: Negotiate BASE64` and the cookie `__Secure-ai6_negotiate`: answer with the next token and that cookie within `context_seconds` |
+| a ticket that is refused, or is nobody's | `401` **without** `WWW-Authenticate`: do not try again by itself, offer another way in |
+| anything where the policy does not offer `negotiate` | `403` with reason `not_offered` |
+| anything over plain HTTP, or from another origin | `403` |
+| a header longer than `header_bytes`; one that is not base64 | `431`; `400` |
+| anything, while the provider cannot judge (no keytab, too much at once) | `503`, and nobody's try is counted; the log says why |
+| anything, to a gateway with no such provider | `404` |
+
+The body takes `ttl_seconds` and `session_cookie` as a login does, and `pending` when the ticket is the next step of a
+sign-in under way. Where a password is asked after the ticket, that step names the person as a login does. A browser's request names its origin and gets the session cookie. The first token lasts no longer than the ticket, nor than
+`[negotiate] max_ttl`; renewing it afterwards follows [the ordinary rules](#staying-signed-in), and asks for no new
+ticket. `GET /v1/auth/methods` lists `negotiate` where it may be used. A refused ticket is
+counted against its address, as a wrong password is, and a right one is not.
+
+An exchange of several rounds is kept in memory by the gateway that began it, so several gateways behind
+one origin need the proxy to send a client's requests to the same one. Kerberos itself takes one round.
+
+The proxy must pass `Authorization` and `WWW-Authenticate` as they are, and must read a long header: a
+ticket that lists many groups passes 8 KB, nginx's default ([below](#nginx)). The browser sends tickets only to
+origins it is told to trust (`AuthServerAllowlist` in Chrome and Edge, `network.negotiate-auth.trusted-uris`
+in Firefox). There is one `public_origin`, so a page served under a second name is refused by its origin.
+
+A proxy that checks tickets itself (`mod_auth_gssapi`, for one) can assert the person instead, with
+[`proxy_user_header`](#behind-a-reverse-proxy) and nothing of this section.
+
+The settings of `[negotiate]` are in [Configuration](configuration.md#single-sign-on).
+
 ## Signing in from a browser
 
 Outer Office on the web signs in at its own origin. `GET /v1/auth/methods`, which needs no
@@ -908,7 +991,7 @@ by a bearer or a cookie, so it holds through a proxy that ends TLS. For
 every request under `/v1/` the proxy must:
 
 - set `X-Forwarded-Proto: https`, replacing what the client sent, and pass `Origin` unchanged:
-  `POST /v1/auth/login`, `POST /v1/auth/renew`, `POST /v1/auth/resume`, `POST /v1/attach`,
+  `POST /v1/auth/login`, `POST /v1/auth/negotiate`, `POST /v1/auth/renew`, `POST /v1/auth/resume`, `POST /v1/attach`,
   `POST /v1/auth/link-keys` (a cookie sign-in must send its `__Secure-ai6_session` cookie too) and
   `/v1/socket/` answer `403` otherwise, and an app whose renewals are refused that way is signed out
   when its token ends;
@@ -956,6 +1039,7 @@ server {
     root /opt/ai6/web;
     index index.html;
     client_max_body_size 256k;           # the unex record's frame_bytes
+    large_client_header_buffers 4 64k;   # a Kerberos ticket is one long header; only for single sign-on
     types { application/wasm wasm; }
 
     add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'" always;
