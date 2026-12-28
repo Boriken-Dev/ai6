@@ -30,6 +30,13 @@ use ai6::guatiao::{FromValue, Schema, Status, ToValue, Value};
 
 use worktree::{Runner, Worktree};
 
+/// The most of a repository's own files that is read for one command: many times the index and
+/// the list of refs of the largest public repositories.
+const CARRY_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// The most one command may print.
+const OUTPUT_BYTES: u64 = 512 * 1024 * 1024;
+
 /// `git` provider configuration; every field has a default. The fields in the `operation`
 /// section are an Operation's to set (`workspace.settings`); the Station's placement reads them
 /// to build each Mission's [`SafeHouseSpec`] and its checkpoints. The others are the Station's.
@@ -63,6 +70,17 @@ pub struct GitConfig {
     /// fills. Default 250.
     #[map(default = 250)]
     pub measure_every_ms: u64,
+    /// The most bytes of a repository's own files (its index, list of refs, logs, configuration)
+    /// that are read for one Git command, all together, a sparse file by its length. Past it the
+    /// command is not run and the work stays where it is. Default 1073741824 (1 GiB).
+    #[schema(format = "bytes")]
+    #[map(default = CARRY_BYTES)]
+    pub carry_bytes: u64,
+    /// The most bytes one Git command may print before it is stopped; a diff is cut there.
+    /// Default 536870912 (512 MiB).
+    #[schema(format = "bytes")]
+    #[map(default = OUTPUT_BYTES)]
+    pub output_bytes: u64,
     /// Refuse to push work that shares no history with the branch it is based on or saved to,
     /// which is what a Mission started before a history reset would push back. Set `false` to
     /// push such work anyway. Default true.
@@ -86,6 +104,8 @@ impl Default for GitConfig {
             checkpoint_secs: 300,
             git_timeout_ms: 120_000,
             measure_every_ms: 250,
+            carry_bytes: CARRY_BYTES,
+            output_bytes: OUTPUT_BYTES,
             require_shared_root: true,
             allow_rewritten_base: false,
         }
@@ -131,6 +151,8 @@ impl SafeHouseProvider for Git {
                 measure_every: std::time::Duration::from_millis(self.config.measure_every_ms),
                 require_shared_root: self.config.require_shared_root,
                 require_ancestry: !spec.allow_rewritten_base,
+                carry_bytes: self.config.carry_bytes,
+                output_bytes: self.config.output_bytes,
             },
         )
         .map_err(|error| refuse(Status::GUATIAO_ERR_INTERNAL, error))?;

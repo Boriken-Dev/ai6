@@ -517,6 +517,7 @@ impl Worktree {
             measure_every: run.measure_every,
             charge: vec![path.clone(), git_dir.clone()],
             max_bytes: clone.max_bytes,
+            ..run.limits()
         };
         let filled = fs::create_dir_all(&objects)
             .map_err(|error| fail(&objects, error))
@@ -573,7 +574,7 @@ impl Worktree {
     /// The remotes the clone's configuration lists, each with its address, read as data.
     pub(crate) fn remotes(&self) -> Result<Vec<(String, String)>, Failure> {
         let place = self.place()?;
-        let config = place.dirs.common.join("config");
+        let config = place.config_now()?;
         let listed = crate::carry::config_file(
             &place,
             &config,

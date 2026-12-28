@@ -16,9 +16,9 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::clone::{HARDENED_ENV, branch_name as ref_name, filter_drivers, hardened};
 use crate::worktree::{
@@ -98,6 +98,107 @@ const NAME_BYTES: u64 = 64 * 1024;
 
 /// How many refs may name one another before the last names a commit, as in Git.
 const REF_LINKS: u8 = 5;
+
+/// How deep configuration files may include one another, as in Git.
+const INCLUDES_DEEP: u8 = 10;
+
+/// What a file counts for at the least: the block it takes on most file systems.
+const BLOCK: u64 = 4096;
+
+/// How much more of a repository may be read for one command, and until when: a Run may make a
+/// file there as long as it likes, and a sparse one takes no room where it is.
+pub(crate) struct Allowance {
+    most: u64,
+    left: u64,
+    timeout: Duration,
+    until: Instant,
+}
+
+impl Allowance {
+    pub(crate) fn of(run: &Runner) -> Self {
+        Self {
+            most: run.carry_bytes,
+            left: run.carry_bytes,
+            timeout: run.timeout,
+            until: Instant::now() + run.timeout,
+        }
+    }
+
+    /// Starts the time again, for what is read later for the same command.
+    fn again(&mut self) {
+        self.until = Instant::now() + self.timeout;
+    }
+
+    /// Takes `bytes` of `path` off what is left.
+    fn take(&mut self, path: &Path, bytes: u64) -> Result<(), Failure> {
+        if Instant::now() >= self.until {
+            return Err(format!(
+                "reading {} timed out after {} seconds (`git_timeout_ms` of the `git` safe house); \
+                 the work is left where it is",
+                path.display(),
+                self.timeout.as_secs()
+            ));
+        }
+        self.left = self.left.checked_sub(bytes).ok_or_else(|| {
+            format!(
+                "{} is past the {} bytes of a repository that are read for one command \
+                 (`carry_bytes` of the `git` safe house); the work is left where it is",
+                path.display(),
+                self.most
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Copies `file`, opened at `path`, to `to`.
+    pub(crate) fn copy(
+        &mut self,
+        path: &Path,
+        mut file: &fs::File,
+        to: &mut impl Write,
+    ) -> Result<(), Failure> {
+        let long = file.metadata().map_err(|error| fail(path, error))?.len();
+        let counted = long.max(BLOCK);
+        self.take(path, counted)?;
+        let mut copied = 0;
+        let mut chunk = vec![0; long.clamp(BLOCK, 64 * BLOCK) as usize];
+        loop {
+            let read = file.read(&mut chunk).map_err(|error| fail(path, error))?;
+            if read == 0 {
+                return Ok(());
+            }
+            copied += read as u64;
+            // One that grows meanwhile counts for what it is now.
+            let more = copied.saturating_sub(counted).min(read as u64);
+            self.take(path, more)?;
+            to.write_all(&chunk[..read])
+                .map_err(|error| fail(path, error))?;
+        }
+    }
+
+    /// What `file`, opened at `path`, holds.
+    pub(crate) fn bytes(&mut self, path: &Path, file: &fs::File) -> Result<Vec<u8>, Failure> {
+        let mut bytes = Vec::new();
+        self.copy(path, file, &mut bytes)?;
+        Ok(bytes)
+    }
+
+    /// Copies the file `from`, when there is one, to `to` with its time of change: Git compares an
+    /// index's with those of the files it lists, and reads again one changed as the index was
+    /// written.
+    pub(crate) fn carry(&mut self, from: &Path, to: &Path) -> Result<bool, Failure> {
+        let Some(file) = open_file(from)? else {
+            return Ok(false);
+        };
+        let changed = file.metadata().and_then(|meta| meta.modified());
+        let mut copy = fs::File::create(to).map_err(|error| fail(to, error))?;
+        self.copy(from, &file, &mut copy)?;
+        changed
+            .and_then(|changed| copy.set_modified(changed))
+            .map_err(|error| fail(from, error))?;
+        Ok(true)
+    }
+}
 
 /// Where a checkout keeps its repository.
 #[derive(Clone)]
@@ -228,31 +329,56 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
-    /// Adds what `file` says, with the files it includes. `at` is the Station's git directory,
-    /// where Git runs to parse it.
-    fn read(&mut self, run: &Runner, at: &Path, file: &Path) -> Result<(), Failure> {
-        if !file.exists() {
+    /// Adds what `file` says, with the files it includes without a condition, `deep` of which
+    /// include one another. Git parses a copy, in the Station's git directory `at`: it would read
+    /// the file itself without a bound.
+    fn read(
+        &mut self,
+        run: &Runner,
+        at: &Path,
+        file: &Path,
+        allowance: &mut Allowance,
+        deep: u8,
+    ) -> Result<(), Failure> {
+        let copy = at.join("config.read");
+        if !allowance.carry(file, &copy)? {
             return Ok(());
         }
-        let listed = git_with(
-            run,
-            at,
-            &[
-                &format!("--git-dir={}", at.to_string_lossy()),
-                "config",
-                "--file",
-                &file.to_string_lossy(),
-                "--includes",
-                "--null",
-                "--list",
-            ],
-            &[],
-        )?;
-        for entry in listed.split('\0').filter(|entry| !entry.is_empty()) {
+        let git_dir = format!("--git-dir={}", at.to_string_lossy());
+        let copied = copy.to_string_lossy();
+        let ask = |args: &[&str]| {
+            let mut all = vec![git_dir.as_str(), "config", "--file", &copied, "--null"];
+            all.extend(args);
+            git_with(run, at, &all, &[]).map_err(|why| format!("{}: {why}", file.display()))
+        };
+        let listed = ask(&["--list"])?;
+        let entries = || listed.split('\0').filter(|entry| !entry.is_empty());
+        // Git says where `~` is.
+        let included = if entries().any(|entry| entry.starts_with("include.path\n")) {
+            ask(&["--type=path", "--get-all", "include.path"])?
+        } else {
+            String::new()
+        };
+        let mut included = included.split('\0');
+        for entry in entries() {
             // A name alone, with no value, says yes.
             let (name, value) = entry
                 .split_once('\n')
                 .map_or((entry, None), |(name, value)| (name, Some(value)));
+            if name == "include.path" {
+                let Some(path) = included.next().filter(|path| !path.is_empty()) else {
+                    continue;
+                };
+                if deep == INCLUDES_DEEP {
+                    return Err(format!(
+                        "{}: more than {INCLUDES_DEEP} files include one another",
+                        file.display()
+                    ));
+                }
+                let path = file.parent().unwrap_or(file).join(path);
+                self.read(run, at, &path, allowance, deep + 1)?;
+                continue;
+            }
             self.take(name, value)
                 .map_err(|why| format!("{}: {why}", file.display()))?;
         }
@@ -384,6 +510,8 @@ pub(crate) struct Place {
     large_files: bool,
     /// The repository's directory for them, when it is made here: it is held to be removed.
     _lfs: Option<EmptyDir>,
+    /// What may still be carried over from the checkout.
+    allowance: Allowance,
     pub(crate) run: Runner,
 }
 
@@ -447,12 +575,15 @@ impl Place {
             writing: of != Of::Checkout,
             ..Settings::default()
         };
-        settings.read(&run, dir.path(), &dirs.common.join("config"))?;
+        let mut allowance = Allowance::of(&run);
+        let config = dirs.common.join("config");
+        settings.read(&run, dir.path(), &config, &mut allowance, 0)?;
         if settings.bare && !dirs.linked() && !matches!(of, Of::Clone | Of::Bare) {
             return Err(not_a_checkout(top));
         }
         if settings.per_worktree {
-            settings.read(&run, dir.path(), &dirs.own.join("config.worktree"))?;
+            let config = dirs.own.join("config.worktree");
+            settings.read(&run, dir.path(), &config, &mut allowance, 0)?;
         }
         let promisor = match of {
             Of::Copy(Some(address)) if settings.partial && is_address(address) => Some(address),
@@ -463,7 +594,7 @@ impl Place {
             Some(address) => ("GIT_ALLOW_PROTOCOL", protocols_of(address)),
             None => ("GIT_NO_LAZY_FETCH", "1".to_owned()),
         };
-        let place = Self {
+        let mut place = Self {
             dir,
             git_dir,
             dirs: dirs.clone(),
@@ -474,6 +605,7 @@ impl Place {
             cloned: of == Of::Clone,
             large_files: false,
             _lfs: None,
+            allowance,
             run,
         };
         place.carry(dirs)?;
@@ -481,10 +613,11 @@ impl Place {
     }
 
     /// Carries every ref over too, beside `HEAD` and the branch it names.
-    pub(crate) fn with_refs(self) -> Result<Self, Failure> {
+    pub(crate) fn with_refs(mut self) -> Result<Self, Failure> {
         if self.settings.reftable {
             return Ok(self);
         }
+        self.allowance.again();
         let mut left = vec![PathBuf::from("refs")];
         while let Some(dir) = left.pop() {
             for entry in entries(&self.dirs.common.join(&dir))? {
@@ -512,6 +645,7 @@ impl Place {
                     None if is_id(&text) => format!("{text}\n"),
                     _ => continue,
                 };
+                self.allowance.take(&entry.path(), BLOCK)?;
                 if let Some(above) = to.parent() {
                     fs::create_dir_all(above).map_err(|error| fail(above, error))?;
                 }
@@ -519,24 +653,27 @@ impl Place {
             }
         }
         // A ref packed since is in the list as it is now.
-        carry_file(
+        self.allowance.carry(
             &self.dirs.common.join("packed-refs"),
             &self.dir.path().join("packed-refs"),
         )?;
         for own in ["ORIG_HEAD", "FETCH_HEAD"] {
-            carry_file(&self.dirs.own.join(own), &self.git_dir.join(own))?;
+            self.allowance
+                .carry(&self.dirs.own.join(own), &self.git_dir.join(own))?;
         }
         Ok(self)
     }
 
     /// Carries over what the ref `name` was before, as its log says.
-    pub(crate) fn with_log(self, name: &str) -> Result<Self, Failure> {
+    pub(crate) fn with_log(mut self, name: &str) -> Result<Self, Failure> {
         if !self.settings.reftable && ref_name(name) {
+            self.allowance.again();
             let to = self.dir.path().join("logs").join(name);
             if let Some(above) = to.parent() {
                 fs::create_dir_all(above).map_err(|error| fail(above, error))?;
             }
-            carry_file(&self.dirs.common.join("logs").join(name), &to)?;
+            self.allowance
+                .carry(&self.dirs.common.join("logs").join(name), &to)?;
         }
         Ok(self)
     }
@@ -549,18 +686,22 @@ impl Place {
         if self.settings.reftable {
             return Ok(self);
         }
+        self.allowance.again();
         let logs = self.git_dir.join("logs");
         fs::create_dir_all(&logs).map_err(|error| fail(&logs, error))?;
-        carry_file(&self.dirs.own.join("logs/HEAD"), &logs.join("HEAD"))?;
+        self.allowance
+            .carry(&self.dirs.own.join("logs/HEAD"), &logs.join("HEAD"))?;
         let mut left = vec![PathBuf::from("logs/refs")];
         while let Some(dir) = left.pop() {
             let to = self.dir.path().join(&dir);
+            self.allowance.take(&self.dirs.common.join(&dir), BLOCK)?;
             fs::create_dir_all(&to).map_err(|error| fail(&to, error))?;
             for entry in entries(&self.dirs.common.join(&dir))? {
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     left.push(dir.join(entry.file_name()));
                 } else {
-                    carry_file(&entry.path(), &to.join(entry.file_name()))?;
+                    self.allowance
+                        .carry(&entry.path(), &to.join(entry.file_name()))?;
                 }
             }
         }
@@ -660,23 +801,26 @@ impl Place {
     }
 
     /// Copies what describes the work from the checkout's git directory into this one.
-    fn carry(&self, dirs: &Dirs) -> Result<(), Failure> {
-        let to = self.dir.path();
+    fn carry(&mut self, dirs: &Dirs) -> Result<(), Failure> {
+        let to = self.dir.path().to_owned();
         if self.settings.reftable {
-            carry_tables(&dirs.common, to)?;
+            carry_tables(&dirs.common, &to, &mut self.allowance)?;
             if dirs.linked() {
-                carry_tables(&dirs.own, &self.git_dir)?;
+                carry_tables(&dirs.own, &self.git_dir, &mut self.allowance)?;
             }
         } else {
             self.carry_ref("HEAD", &dirs.own, &self.git_dir, 0)?;
             // After the branch's own file: Git packs a ref before it removes that file.
-            carry_file(&dirs.common.join("packed-refs"), &to.join("packed-refs"))?;
+            self.allowance
+                .carry(&dirs.common.join("packed-refs"), &to.join("packed-refs"))?;
         }
         for shared in ["shallow", "info/exclude", "info/attributes"] {
-            carry_file(&dirs.common.join(shared), &to.join(shared))?;
+            self.allowance
+                .carry(&dirs.common.join(shared), &to.join(shared))?;
         }
         for own in ["index", "info/sparse-checkout"] {
-            carry_file(&dirs.own.join(own), &self.git_dir.join(own))?;
+            self.allowance
+                .carry(&dirs.own.join(own), &self.git_dir.join(own))?;
         }
         // The rest of a split index.
         for entry in fs::read_dir(&dirs.own)
@@ -685,10 +829,22 @@ impl Place {
         {
             let name = entry.file_name();
             if name.to_string_lossy().starts_with("sharedindex.") {
-                carry_file(&entry.path(), &self.git_dir.join(&name))?;
+                self.allowance
+                    .carry(&entry.path(), &self.git_dir.join(&name))?;
             }
         }
         Ok(())
+    }
+
+    /// A copy of the repository's own configuration as it is now, for `git config` to read.
+    pub(crate) fn config_now(&self) -> Result<PathBuf, Failure> {
+        let copy = self.dir.path().join("config.read");
+        let config = self.dirs.common.join("config");
+        if Allowance::of(&self.run).carry(&config, &copy)? {
+            Ok(copy)
+        } else {
+            Err(format!("{} is gone", config.display()))
+        }
     }
 
     /// Carries the ref `name` of `from` over to `to`, and the one it names. One with no file of
@@ -730,6 +886,17 @@ impl Place {
         env: &[(&str, String)],
     ) -> Result<String, Failure> {
         self.git(cwd, args, env, None, &self.run.limits())
+    }
+
+    /// The first `bytes` and a little more of what `git args` prints: it is stopped there.
+    pub(crate) fn run_first(&self, args: &[&str], bytes: usize) -> Result<String, Failure> {
+        let limits = Limits {
+            // So that a character cut in two is past `bytes`.
+            output: bytes.saturating_add(4),
+            cut: true,
+            ..self.run.limits()
+        };
+        self.git(&self.cwd, args, &[], None, &limits)
     }
 
     /// Runs `git args` with `input` on its standard input.
@@ -1039,24 +1206,9 @@ pub(crate) fn name_in(path: &Path) -> Result<Option<String>, Failure> {
         .map_err(|_| format!("{} is not a file Git writes", path.display()))
 }
 
-/// Copies the file `from`, when there is one, to `to` with its time of change: Git compares an
-/// index's with those of the files it lists, and reads again one changed as the index was written.
-pub(crate) fn carry_file(from: &Path, to: &Path) -> Result<bool, Failure> {
-    let Some(mut file) = open_file(from)? else {
-        return Ok(false);
-    };
-    let changed = file.metadata().and_then(|meta| meta.modified());
-    let copied = fs::File::create(to).and_then(|mut copy| {
-        std::io::copy(&mut file, &mut copy)?;
-        copy.set_modified(changed?)
-    });
-    copied.map_err(|error| fail(from, error))?;
-    Ok(true)
-}
-
 /// Copies the refs `from` keeps as tables. Git replaces tables while they are read, so a list that
 /// names one that is gone is read again.
-fn carry_tables(from: &Path, to: &Path) -> Result<(), Failure> {
+fn carry_tables(from: &Path, to: &Path, allowance: &mut Allowance) -> Result<(), Failure> {
     let (from, to) = (from.join("reftable"), to.join("reftable"));
     fs::create_dir_all(&to).map_err(|error| fail(&to, error))?;
     let list = from.join("tables.list");
@@ -1072,7 +1224,7 @@ fn carry_tables(from: &Path, to: &Path) -> Result<(), Failure> {
             {
                 return Err(format!("{} names no table of refs", list.display()));
             }
-            whole &= carry_file(&from.join(name), &to.join(name))?;
+            whole &= allowance.carry(&from.join(name), &to.join(name))?;
         }
         if whole {
             return write(&to.join("tables.list"), &format!("{names}\n"));

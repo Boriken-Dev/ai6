@@ -16,6 +16,7 @@ use ai6::directorates::q::safehouse::{
     Change, CheckpointSpec, SafeHouseDiff, SafeHouseExports, SafeHouseReport, SafeHouseSpec,
 };
 
+use crate::place::{Allowance, Place};
 use crate::worktree::{Limits, Runner, Worktree};
 
 type Act = Box<dyn FnMut(&str)>;
@@ -39,6 +40,8 @@ pub(crate) fn or_stopped(limits: &Limits) -> Limits {
         measure_every: limits.measure_every,
         charge: limits.charge.clone(),
         max_bytes: limits.max_bytes,
+        output: limits.output,
+        cut: limits.cut,
     }
 }
 
@@ -678,6 +681,16 @@ fn a_checkout_of_any_make_reads_in_place_as_git_reads_it() {
         ],
     );
     alone(
+        "settings of an included file",
+        &[],
+        &[
+            &["config", "diff.context", "2"],
+            &["config", "include.path", "more"],
+            &["config", "--file", ".git/more", "diff.noprefix", "true"],
+            &["config", "--file", ".git/more", "diff.context", "1"],
+        ],
+    );
+    alone(
         "settings of the worktree",
         &[],
         &[
@@ -930,4 +943,161 @@ fn git_lfs_in_place_shows_pointers_and_runs_no_extension() {
     assert_eq!(stored(), before);
     git(&repo, &["diff"]);
     assert!(marker.exists(), "`git diff` runs the extension");
+}
+
+/// A safe house in place at `repo` with bounds of its own.
+fn bounded(repo: &Path, carry_bytes: u64, output_bytes: u64) -> Worktree {
+    let run = Runner {
+        carry_bytes,
+        output_bytes,
+        ..Runner::default()
+    };
+    Worktree::open(&spec(repo, None), run).unwrap()
+}
+
+/// Makes `path` hold `bytes`, of which nothing is written.
+fn stretch(path: &Path, bytes: u64) {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(path)
+        .unwrap();
+    file.set_len(bytes).unwrap();
+}
+
+/// A Run can make a file as long as it likes at no cost: it is refused by its length, by name,
+/// and what is in the checkout stays.
+#[test]
+fn a_file_past_the_bound_is_refused_and_the_work_stays() {
+    const MOST: u64 = 1024 * 1024;
+    for name in [
+        "index",
+        "packed-refs",
+        "shallow",
+        "config",
+        "info/exclude",
+        "sharedindex.0",
+    ] {
+        let ground = Ground::new();
+        let house = bounded(&ground.repo, MOST, crate::OUTPUT_BYTES);
+        house.diff(1000).unwrap();
+        let path = ground.repo.join(".git").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        stretch(&path, 2 * MOST);
+        let why = house.diff(1000).unwrap_err();
+        assert!(
+            why.contains(path.file_name().unwrap().to_str().unwrap())
+                && why.contains("carry_bytes"),
+            "{name}: {why}"
+        );
+        assert!(house.finish().is_err());
+        assert_eq!(
+            fs::read_to_string(ground.repo.join("loose.txt")).unwrap(),
+            "loose\n"
+        );
+        assert_eq!(fs::metadata(&path).unwrap().len(), 2 * MOST);
+    }
+}
+
+/// Files that each fit are refused once they are too much together.
+#[test]
+fn what_is_read_for_one_command_is_bounded_as_a_whole() {
+    let ground = Ground::new();
+    let logs = ground.repo.join(".git/logs/refs/heads");
+    for number in 0..8 {
+        stretch(&logs.join(format!("log-{number}")), 256 * 1024);
+    }
+    let run = Runner {
+        carry_bytes: 1024 * 1024,
+        ..Runner::default()
+    };
+    let place = Place::open(&ground.repo, &ground.repo, run).unwrap();
+    let why = place.with_history().err().unwrap();
+    assert!(why.contains("carry_bytes"), "{why}");
+}
+
+#[test]
+fn a_file_is_read_within_the_time_of_a_command() {
+    let root = tempfile::tempdir().unwrap();
+    let from = root.path().join("from");
+    fs::write(&from, "text").unwrap();
+    let run = Runner {
+        timeout: Duration::ZERO,
+        ..Runner::default()
+    };
+    let why = Allowance::of(&run)
+        .carry(&from, &root.path().join("to"))
+        .unwrap_err();
+    assert!(why.contains("git_timeout_ms"), "{why}");
+}
+
+/// What a command prints is held in memory: past the bound a diff is cut and a list is refused.
+#[test]
+fn what_a_command_prints_is_bounded() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    init(&repo, &[]);
+    fs::write(repo.join("a.md"), "a\n").unwrap();
+    commit_all(&repo, "a");
+    let house = bounded(&repo, crate::CARRY_BYTES, 4096);
+    fs::write(repo.join("a.md"), "a line of the work\n".repeat(100_000)).unwrap();
+    let diff = house.diff(1_000_000).unwrap();
+    assert!(diff.cut && diff.text.len() <= 4096, "{}", diff.text.len());
+    assert!(diff.text.contains("+a line of the work"));
+    let small = house.diff(100).unwrap();
+    assert!(small.cut && small.text.len() <= 100);
+    commit_all(&repo, &"a word of the message ".repeat(1000));
+    let why = house.changes().unwrap_err();
+    assert!(why.contains("output_bytes"), "{why}");
+}
+
+/// `.gitattributes` is the Run's to write: a huge one, or one that is no file, holds nobody.
+#[test]
+fn an_attributes_file_past_the_bound_leaves_the_large_files_unknown() {
+    let ground = Ground::new();
+    let house = bounded(&ground.repo, 1024 * 1024, crate::OUTPUT_BYTES);
+    let path = ground.repo.join(".gitattributes");
+    fs::write(&path, "*.bin filter=lfs\n").unwrap();
+    assert_eq!(house.names_large_files(), Ok(true));
+    stretch(&path, 2 * 1024 * 1024);
+    let unexported = house.exports().unwrap().unexported;
+    assert!(
+        unexported.iter().any(|line| line.contains("carry_bytes")),
+        "{unexported:?}"
+    );
+    #[cfg(unix)]
+    {
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink("/dev/zero", &path).unwrap();
+        assert_eq!(house.names_large_files(), Ok(false), "Git reads no link");
+        fs::remove_file(&path).unwrap();
+        assert!(
+            Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let why = house.names_large_files().unwrap_err();
+        assert!(why.contains("not a regular file"), "{why}");
+    }
+}
+
+/// A file the configuration includes is read as the configuration is.
+#[test]
+fn an_included_file_past_the_bound_is_refused() {
+    let ground = Ground::new();
+    let house = bounded(&ground.repo, 1024 * 1024, crate::OUTPUT_BYTES);
+    set(&ground.repo, "include.path", "more");
+    house
+        .diff(1000)
+        .expect("Git passes over one that is not there");
+    let more = ground.repo.join(".git/more");
+    stretch(&more, 2 * 1024 * 1024);
+    let why = house.diff(1000).unwrap_err();
+    assert!(why.contains("more") && why.contains("carry_bytes"), "{why}");
+    fs::write(&more, "[include]\n\tpath = more\n").unwrap();
+    let why = house.diff(1000).unwrap_err();
+    assert!(why.contains("include one another"), "{why}");
 }
