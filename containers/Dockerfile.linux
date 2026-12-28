@@ -66,7 +66,7 @@ RUN set -eu; umask 0; \
 # deps' pub/ is the pub cache, its cdn/ is what tool/cdn_files.dart fill --deps reads, and its
 # crates/ is the vendor directory that `crates.py use "$AI6_SDK_DEPS"` points cargo at.
 ARG DEPS_GIT_URL=https://github.com/Boriken-Dev/ai6.git
-ARG DEPS_REF=31871baeeba85dbf8ce113655c8d450a69d281fb
+ARG DEPS_REF=52903d9801b3db9be4500be736063311c9cc385d
 RUN set -eu; umask 0; \
     git init -q /tmp/deps; \
     git -C /tmp/deps fetch -q --depth 1 "$DEPS_GIT_URL" "$DEPS_REF" || { \
@@ -76,10 +76,7 @@ RUN set -eu; umask 0; \
     test -d /tmp/deps/cdn; \
     test -d /tmp/deps/crates; \
     mv /tmp/deps/pub "$PUB_CACHE"; \
-    for checkout in "$PUB_CACHE"/git/*/; do \
-      [ -d "$checkout" ] || continue; \
-      mkdir -p "$checkout.git" && : > "$checkout.git/pub-packages"; \
-    done; \
+    sh /tmp/deps/pub-git/prepare.sh "$PUB_CACHE"; \
     mkdir -p "$AI6_SDK_DEPS"; \
     mv /tmp/deps/cdn "$AI6_SDK_DEPS/cdn"; \
     mv /tmp/deps/crates "$AI6_SDK_DEPS/crates"; \
