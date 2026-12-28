@@ -7,7 +7,7 @@ clients/outer-office/lib/compartments/compartments_page.dart 6
 clients/outer-office/test/access_test.dart 1
 clients/outer-office/test/compartments_test.dart 14
 clients/outer-office/test/table_pages_test.dart 1
-crates/ai6/AGENTS.md 16
+crates/ai6/AGENTS.md 8
 crates/ai6/kinds.json 1
 crates/ai6/src/bootstrap.rs 1
 crates/ai6/src/bounds.rs 14
@@ -72,7 +72,6 @@ crates/providers/safehouses/git/tests/safehouse_contract.rs 7
 crates/providers/secrets/bitwarden/tests/vault.rs 1
 crates/providers/sources/github/tests/github.rs 1
 crates/universal-exports/AGENTS.md 3
-crates/universal-exports/README.md 1
 crates/universal-exports/src/access_admin.rs 1
 crates/universal-exports/src/compartments.rs 2
 crates/universal-exports/src/compartments_tests.rs 1
