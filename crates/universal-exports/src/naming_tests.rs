@@ -872,6 +872,32 @@ async fn a_loadouts_servers_overlays_and_sandbox_are_judged_for_its_secrets() {
     }
 }
 
+/// A pin says which programs a Run with the loadout's secrets gets.
+#[tokio::test]
+async fn an_overlays_pin_is_judged_where_a_loadout_with_secrets_names_it() {
+    let rig = rig().await;
+    let pin = |digit: &str| format!("sha256:{}", digit.repeat(64));
+    let overlay = |pin: &str| json!({"source": "git+https://forge.example/wiki@main", "pin": pin});
+    rig.seed(ConfigRecord::Overlay, "wiki", &overlay(&pin("1")));
+    // No Run holds a secret beside it: the pin is anybody's who may write the record.
+    rig.without_right("overlay/wiki", &overlay(&pin("2"))).await;
+    rig.seed(
+        ConfigRecord::Loadout,
+        "tools",
+        &json!({"secrets": ["team"], "overlays": ["wiki"]}),
+    );
+    rig.needs_right_for_another(
+        (ConfigRecord::Overlay, "wiki"),
+        &overlay(&pin("3")),
+        &["loadout tools", "team", "overlay.wiki.pin"],
+    )
+    .await;
+    let mut titled = overlay(&pin("2"));
+    titled["private"] = json!(true);
+    rig.without_right("overlay/wiki", &titled).await;
+    rig.with_right("overlay/wiki", &overlay(&pin("3"))).await;
+}
+
 fn forge(settings: Value) -> Value {
     let mut source = json!({"provider": "forge", "repo": "o/n"});
     for (key, value) in settings.as_object().unwrap() {

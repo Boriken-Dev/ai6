@@ -33,12 +33,11 @@ const GROUPS: [&[ConfigRecord]; 3] = [
 ];
 
 /// Fields of a pool's account, a server or an overlay that say nothing of where a value goes, besides [`PLAIN`].
-const PLAIN_OF_ANOTHER: [&str; 8] = [
+const PLAIN_OF_ANOTHER: [&str; 7] = [
     "kind",
     "credentials",
     "operations",
     "secrets",
-    "pin",
     "deny",
     "optional",
     "private",
