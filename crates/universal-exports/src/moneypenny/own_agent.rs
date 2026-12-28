@@ -899,13 +899,8 @@ async fn drive_session(
             if fresh {
                 conv.session_needs_seed = true;
                 if prior_run.is_some() {
-                    conv.push(
-                        Entry {
-                            role: Role::Notice,
-                            text: "Started a new session with your agent because the previous session could not be resumed.".to_owned(),
-                            at: now(),
-                            data: None,
-                        },
+                    conv.push_aside(
+                        "Started a new session with your agent because the previous session could not be resumed.".to_owned(),
                         bounds,
                     );
                 }
@@ -1492,15 +1487,10 @@ fn handle_session_update(
             if first_left_out {
                 let mut desk = assistant.desk();
                 if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
-                    conv.push(
-                        Entry {
-                            role: Role::Notice,
-                            text: format!(
-                                "This turn called more tools than the {most} that get a card; the rest are not shown."
-                            ),
-                            at: now(),
-                            data: None,
-                        },
+                    conv.push_aside(
+                        format!(
+                            "This turn called more tools than the {most} that get a card; the rest are not shown."
+                        ),
                         bounds,
                     );
                 }
@@ -1759,15 +1749,7 @@ fn note_permanent_allowance(assistant: &Assistant, conversation_id: &str, title:
     let bounds = assistant.config().bounds();
     let mut desk = assistant.desk();
     if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
-        conv.push(
-            Entry {
-                role: Role::Notice,
-                text: format!("Allowed {title}. {PERMANENT_NOTE}"),
-                at: now(),
-                data: None,
-            },
-            bounds,
-        );
+        conv.push_aside(format!("Allowed {title}. {PERMANENT_NOTE}"), bounds);
     }
 }
 

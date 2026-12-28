@@ -631,15 +631,18 @@ impl Assistant {
             .store
             .owned(&granted.conversation_id, &granted.person_id)
         {
-            conversation.push(
-                Entry {
-                    role: Role::Notice,
-                    text,
-                    at: now(),
-                    data: data.map(super::store::EntryData::Notice),
-                },
-                bounds,
-            );
+            match data {
+                Some(change) => conversation.push(
+                    Entry {
+                        role: Role::Notice,
+                        text,
+                        at: now(),
+                        data: Some(super::store::EntryData::Notice(change)),
+                    },
+                    bounds,
+                ),
+                None => conversation.push_aside(text, bounds),
+            }
         }
     }
 

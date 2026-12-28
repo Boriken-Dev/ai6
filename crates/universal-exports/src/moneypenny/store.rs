@@ -572,16 +572,32 @@ impl Conversation {
 
     /// Adds an entry, keeping the newest that fit `bounds`, and tells the app.
     pub(crate) fn push(&mut self, entry: Entry, bounds: Bounds) {
+        let event = entry.role.log_event(entry.data.as_ref());
+        self.push_logged(entry, event, bounds);
+    }
+
+    /// Adds a notice that ends no turn. Its log row carries notice data with no diff, which a
+    /// notice that ends one lacks: a log read back tells them apart by it.
+    pub(crate) fn push_aside(&mut self, text: String, bounds: Bounds) {
+        let entry = Entry {
+            role: Role::Notice,
+            text,
+            at: super::now(),
+            data: None,
+        };
+        let event = AssistantLogEvent::Notice(Some(NoticeEntry {
+            diff: String::new(),
+        }));
+        self.push_logged(entry, event, bounds);
+    }
+
+    fn push_logged(&mut self, entry: Entry, event: AssistantLogEvent, bounds: Bounds) {
         self.updated_at = entry.at;
         if self.log.is_some() {
             // The person's own words, and what the gateway says of itself, ran on no turn.
             let harness = self.reporting.is_some()
                 || !matches!(entry.role, Role::Person | Role::Error | Role::Notice);
-            self.record(
-                entry.role.log_event(entry.data.as_ref()),
-                &entry.text,
-                harness,
-            );
+            self.record(event, &entry.text, harness);
         }
         let _ = self.events.send(Event::Entry {
             entry: Box::new(entry.clone()),

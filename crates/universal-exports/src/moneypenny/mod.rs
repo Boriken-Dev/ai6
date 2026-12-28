@@ -3077,7 +3077,7 @@ pub(crate) fn apply_event(
         // What she and the person should know about her workspace.
         AssistantEventKind::Notice if !text.trim().is_empty() => {
             conversation.notes.push(format!("[Station: {text}]"));
-            conversation.push(entry(Role::Notice, text), max_entries);
+            conversation.push_aside(text, max_entries);
         }
         // A new Run carries the conversation on from its recap; the Run it did not resume and
         // why stay on record apart from it.
@@ -3088,11 +3088,8 @@ pub(crate) fn apply_event(
                 } else {
                     text.clone()
                 };
-                conversation.push(
-                    entry(
-                        Role::Notice,
-                        format!("Continued from earlier Run {earlier} ({why})."),
-                    ),
+                conversation.push_aside(
+                    format!("Continued from earlier Run {earlier} ({why})."),
                     max_entries,
                 );
                 conversation.continues = Some(earlier);
@@ -3143,15 +3140,19 @@ fn committed(
     } else {
         format!("{what} failed: {}.", or_unknown(&text))
     };
-    conversation.push(
-        Entry {
-            role: if done { Role::Notice } else { Role::Error },
-            text: line.clone(),
-            at: now(),
-            data: None,
-        },
-        bounds,
-    );
+    if done {
+        conversation.push_aside(line.clone(), bounds);
+    } else {
+        conversation.push(
+            Entry {
+                role: Role::Error,
+                text: line.clone(),
+                at: now(),
+                data: None,
+            },
+            bounds,
+        );
+    }
     match proposal {
         Some(id) => settle(conversation, id, done, or_unknown(&text)),
         None => conversation.notes.push(format!("[Station: {line}]")),
