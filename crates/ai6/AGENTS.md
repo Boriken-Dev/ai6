@@ -853,7 +853,7 @@ pub struct Workspace {   // Default: the defaults below
     pub isolate: bool,             // default true
     pub checkpoint_remote: Option<String>, // Git remote checkpoints are pushed to; None (default) pushes nothing; a bare name is the address of the Operation's record
     pub checkpoint_secs: u64,      // between checkpoints; default DEFAULT_CHECKPOINT_SECS (300); above 0
-    pub allow_rewritten_base: bool, // default false: the safe house refuses work on a rewritten base; true is reported (Operation::workspace_weakenings)
+    pub allow_rewritten_base: bool, // default false: the safe house refuses work on a rewritten base; true is a finding under the shipped `default` policy (`facts."operations.rewritten_base_allowed"`)
 }
 #[non_exhaustive] pub enum OnLost { Retry, Fail }   // serde "retry" | "fail"
 pub const DEFAULT_CHECKPOINT_SECS: u64 = 300;
@@ -1340,7 +1340,7 @@ pub enum SecretRef { Provider(SecretSource), Named(String) }
 // FromValue, Schema; ToValue refuses inline. Bootstrap::read refuses Named (no [secret] is read yet).
 impl SecretRef {
     pub fn file(key: impl Into<String>) -> Self;    pub fn env(name: impl Into<String>) -> Self;
-    pub fn weakening(&self) -> Option<String>;      // Some for env and inline
+    // a policy reports `env` and `inline` (its `bootstrap` section)
     pub fn relative_to(self, dir: &Path) -> Self;   // a relative `file` key joined to dir
     pub fn read(&self) -> io::Result<Zeroizing<String>>; // built-ins only (else Unsupported); a file's one
                                                     // trailing newline dropped; empty is InvalidData
@@ -1981,7 +1981,8 @@ from its Terminal provider; a `local` Theater without a loaded `local` transport
 still hosts a harness (field mode) but offers no `run`. Reported settings are logged at start.
 Every five minutes it also runs `q::provision::probe` on each Theater whose transport can
 `run` (not on a Windows host that declares no `requires`) and publishes the report: unmet
-requirements, programs found, free space, and each ambient credential as a `weakened` line.
+requirements, programs found, free space, and each ambient credential as an `ambient_credential`
+notice in the Theater's `notices`.
 A harness the probe found and accepted is added to `harnesses`.
 
 ### Ephemeral Theaters (`ai6::directorates::q::ephemeral`)
@@ -5638,7 +5639,7 @@ pub async fn join_with_pin(&Identity, &TrustStore, &Policy, address: &str, pin: 
 pub async fn greet(&Identity, peer: &PeerId, &Policy, address: &str) -> Result<String, PairFailure>;   // an `ai6-station/1` connection pinned to `peer`; what the Station says
 pub struct Joined { pub peer: PeerId, pub mode: &'static str }   // PairFailure: Display, no secret in it
 pub struct PeerService;   // ::open(dir, Option<SocketAddr>, &Policy, &PeerLimits) -> Result<Option<Arc<Self>>, String> (None with no `listen`) .desk() -> PairingDesk .limits() -> PeerLimits .restarts() -> u64 .apply(&PeerLimits) -> Result<bool, String> .id() .listen() .serve(shutdown) / .serve_on(listener, shutdown); ServeConfig::peers(Arc<PeerService>) starts it with `ai6 serve` and mounts GET /internal/pairing, POST|DELETE /internal/pairing/pin, GET /internal/pairing/devices/{code}, POST /internal/pairing/devices/{code}/approve|deny
-// bootstrap::PeerSettings `[station.peers]` { listen }; pairing options live in station::limits::PeerLimits (`station` record's `[peers]` { invitation (true), device (true), pin (false), pin_ttl (600, none = never), device_ttl (600, none = never), pin_attempts (1), max_connections (256), handshake_timeout (10) }) .weakenings() (logged at start/change, published as `peers_weakened`, and confirmed via TRUST_ROOT on `station` record edits)
+// bootstrap::PeerSettings `[station.peers]` { listen }; pairing options live in station::limits::PeerLimits (`station` record's `[peers]` { invitation (true), device (true), pin (false), pin_ttl (600, none = never), device_ttl (600, none = never), pin_attempts (1), max_connections (256), handshake_timeout (10) }) ; what of it is outside the policy in force is a `station` `peers.*` finding, logged at start and change and published in the Station's `settings` and the pairing status; a `station` record edit that adds one takes a trust confirmation (`config::TRUST_ROOT`)
 // station::identity also re-exports InvitationOptions and random. `ai6 peer`: invite, join, ping, pin, pending, approve, deny beside accept and waiting.
 pub fn open_identity(state_dir: &Path) -> Result<Identity, StationIdentityError>;
 pub fn open_peers(state_dir: &Path, policy: &Policy) -> Result<TrustStore, StationIdentityError>;
@@ -5654,9 +5655,9 @@ A `PeerId` is the SHA-256 of the certificate, printed `sha256:<hex>` and read in
 `PinnedOrCa`, `AnyWithKeyProof`), `CaPolicy`,
 `Policy`, `TrustStore`, `WaitingEntry` and the rest are re-exported from those crates; their
 API headers describe them. `open_identity` stores the certificate and private key in
-`identity.pem` (Unix mode `0600`). AI6 passes `Policy::modern()`: TLS 1.3, SHA-2 pins;
-coqui-peer-tls's default `intermediate()` and `legacy()` widen it, and `Built::weakened` lists
-what goes past that default.
+`identity.pem` (Unix mode `0600`). The `ai6` command passes the `tls` record read over
+coqui-peer-tls's default policy, `intermediate()` (TLS 1.2 and 1.3, SHA-2 pins); a `Built`'s
+`policy.non_defaults()` lists what differs from that default.
 `client_config` pins the server's fingerprint; `server_config` requires a client certificate
 and proof of its key, then applies `trust`. A peer not in the store is refused and, once it
 has proved its key, recorded under `peers/waiting` with the address it came from; waiting is
@@ -5863,7 +5864,7 @@ pub struct RegistrySecrets;   // ::new(Arc<Vault>): SecretProvider `registry`, r
 pub struct SigningKey; pub struct PublicKey;   // Ed25519: SigningKey::generate() ::from_text(pkcs8 base64) .to_text() .public_key(); PublicKey::parse("ed25519:HEX") .to_text()
 pub enum Purpose { ScopeKeyRecords, SecretRequests, StationSealing, SecretAnswers, Headquarters, SecretPrompts, SecretFrontends, HostGrants } // kebab-case
 pub struct Certificate { pub subject, pub key, pub purposes, pub serial, pub not_before, pub not_after, pub issuer, pub signature }   // ::issue(root, subject, key, purposes, serial, (from, until)) .to_json() ::from_json(text); a lower serial than one a Station accepted retires the key
-pub struct Trust;   // ::strict(roots) ::unsigned() (the reported choice) .weakening(); Default is strict with no root; ::builder(roots) -> TrustBuilder (strict; setters below; build())
+pub struct Trust;   // ::strict(roots) ::unsigned() (the reported choice); Default is strict with no root; ::builder(roots) -> TrustBuilder (strict; setters below; build())
 pub struct TrustFile { pub roots, pub unsigned, pub signer_file }   // sealing.trust (TRUST_FILE) beside sealing.key, a guatiao value whose file bytes are `to_bytes_of` of it (the marks, revocations, succession and addresses files are too: `ai6::station::state_encoding`, converted by `ai6::station::state_rewrite` and `ai6 identity rewrite`): ::open(path) .save(path) .trust(); a Registry writer cannot reach it
 pub struct Revocation { pub subject, pub serial, pub revoked_at, pub issuer, pub signature }   // ::issue(root, subject, serial, at) .to_json() ::from_json(text); a pinned root's statement that one serial no longer holds
 pub fn publish_revocation(registry, &Revocation, writer, now) -> Result<(), VaultError>;   // `secret-revoked/SUBJECT/SERIAL`
@@ -5897,7 +5898,7 @@ pub fn device_subject(person) -> String;   // "person:<id>"; device_key_subject(
 impl Trust { pub fn device_lifetime_max(&self) -> f64; }   // DEFAULT_DEVICE_LIFETIME_MAX (28800 s) and the clock skew on top; TrustFile::device_lifetime_max, TrustBuilder::device_lifetime_max; larger is reported, non-positive is refused. verify_device also needs the device certificate within the gateway certificate it names (issuer_serial)
 // StationIdentity::new(..).prompt(Arc<PromptKey>) and .prompt_key(); the Station's open_vault makes sealing.prompt at start. VaultError::Signing: the system's random generator failed.
 pub const STATION_PROOF_MAX_BYTES: usize;   // 16 KiB
-impl VaultBuilder { pub fn trust(self, Trust) -> Self; pub fn signer(self, Signer) -> Self; pub fn clock(self, impl Fn() -> f64) -> Self; pub fn build(self) -> Vault; }   // Vault::builder(registry, station, key); also marks, identity, weakenings
+impl VaultBuilder { pub fn trust(self, Trust) -> Self; pub fn signer(self, Signer) -> Self; pub fn clock(self, impl Fn() -> f64) -> Self; pub fn build(self) -> Vault; }   // Vault::builder(registry, station, key); also marks, m_signer_in_registry
 impl Vault { pub fn can_sign(&self) -> bool;
     pub fn seal_m_key(&self, &SigningKey, &Certificate, eligible: &[Recipient], now) -> Result<(), VaultError>;   // the registry fallback: sealed to the Headquarters-eligible Stations
     pub fn open_m_signer(&self, term: impl Fn() -> Option<u64>) -> Result<Option<Signer>, VaultError>;
@@ -8002,10 +8003,11 @@ On a Station running elevated (`ai6::station::elevation::is_elevated() -> io::Re
 feature `daemon`: root on Unix, a High or
 System mandatory level from `%SystemRoot%\System32\whoami.exe /groups` on Windows; asked once,
 an error counts as elevated) every job is `rejected` naming `assistant.allow_elevated` unless
-the roster sets it; with it set, each harness start logs
-`assistant.allow_elevated = true: …`. The roster's reported assistant settings
-(`AssistantSettings::weakenings`, plus this Station running elevated when allowed) are logged
-at start and on a roster change, and published at check-in in `settings.notices`.
+the roster sets it; with it set, each harness start says in the conversation's notices that the
+harness runs with the Station's elevated rights. The assistant settings outside the policy in
+force are the `assistant` findings (this Station running elevated by that allowance is
+`facts."assistant.runs_elevated_by_allowance"`): logged at start and on a change, and published
+at check-in in `settings.findings`.
 
 With `cables-mcp`, a job whose `cables` is not empty also gets the conversation a Cable
 endpoint (loopback, its own bearer token, accepted until the job's `token_expires_at`) as a

@@ -219,8 +219,8 @@ developer instructions, read from that file; it writes in her workspace only thr
 
 A Station running elevated (as root, or on Windows with an administrator's elevated token)
 refuses every assistant message unless the roster's `[assistant]` sets `allow_elevated =
-true`. The Station logs the setting at information level and includes it at check-in
-(`assistant_weakened`). A conversation running on an elevated Station shows a risk status badge.
+true`. The shipped `default` policy reports that setting: the Station logs the finding at start and sends it at
+check-in in its `settings`. A conversation running on an elevated Station shows a risk status badge.
 
 A Station that also runs Missions on its own host is the one-host install: it has the `execution` role and an
 Operation whose Theater is reached with local access. Nothing separates them: they run as the same OS
@@ -429,7 +429,6 @@ an `ai6ctl apply` document:
 personal_repo = "/srv/moneypenny/{person_digest}.git"   # or {person}
 allow_elevated = false
 conversations_private = true
-allow_beside_local_missions = false
 
 [assistant.shared.ops]          # a directory group
 repo = "ssh://git@git.example/ops/handbook.git"
@@ -466,9 +465,9 @@ same keys as one record of kind `assistant`, keyed `settings`, in the table
 JSON object, replacing the whole record) or removes it to go back to the defaults, through the
 API or in the same settings section. It is
 checked as the table is: an unknown key, a repository AI6 refuses or a record under another key
-is refused with `422` and changes nothing. The answer lists what the record puts outside the policy or
-redirects against the settings it replaced (`weakened`, as her proposals word it), and every
-Station logs and reports each setting that differs from its default as it takes the change up.
+is refused with `422` and changes nothing. The answer lists what the record puts outside the policy that the
+one it replaces did not (`findings`) and what it redirects (`changes`), as her proposals do, and every
+Station logs and reports each of her settings that is outside the policy in force as it takes the change up.
 
 Her workspace on the Station holds:
 
@@ -1843,8 +1842,8 @@ agent may bring tools of its own besides; those are the agent's, outside AI6's v
 
 ### Settings of an own agent, and what is reported
 
-Each setting has a strict default and is the person's or the operator's to change; a change past the default is
-reported where the operator edits it and, for the roster, is audited with who set it.
+Each setting has a strict default and is the person's or the operator's to change. A value outside the policy in
+force is reported where the operator edits it; a change to the roster is also audited with who made it.
 
 | Setting | Default | A value that is reported |
 | --- | --- | --- |
@@ -2252,7 +2251,7 @@ person's or everyone's for someone who holds both actions.
 | Her conversations on a route that trains on its input | never (`conversations_private`) | `[assistant] conversations_private` |
 | A conversation on an `acp` agent whose settings declare no tool limit | reported as outside the default profile | `tools_limited`, `tool_profile_flag` in the Agent's `handler_settings` ([ACP](acp.md#grok)) |
 | Run on an elevated Station | no | `[assistant] allow_elevated` |
-| Run beside Missions on the Station's own host | no | `[assistant] allow_beside_local_missions` |
+| Run beside Missions on the Station's own host | yes, and reported (the `default` policy) | the policy rule `facts."assistant.beside_local_missions"` ([What she may touch](#what-she-may-touch)) |
 | Interpreters her scripts may run | `python3`, in the harness's sandbox | `[assistant] interpreters` |
 | Hosts her web tools and scripts reach | none (`denied`) | `[assistant] network`, `allowed_hosts`; a pool's `assistant_network`, `assistant_allowed_hosts` |
 | Scripts where the harness has no sandbox | none | `[assistant] unsandboxed_scripts` |

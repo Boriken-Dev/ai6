@@ -1,4 +1,4 @@
-//! `ai6.cfg`: format by extension and first line, search order, unknown keys and weakenings.
+//! `ai6.cfg`: format by extension and first line, search order, unknown keys and reported settings.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

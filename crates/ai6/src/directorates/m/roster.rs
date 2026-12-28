@@ -5156,7 +5156,7 @@ sources = {{ jira = \"GUA\" }}\n",
 
     #[test]
     fn inherit_false_does_not_escape_a_lock_and_a_grandchild_is_held_by_the_grandparent() {
-        // Taking nothing from above leaves the key unset, which is looser than the ceiling.
+        // Taking nothing from above leaves the key unset, which allows more than the ceiling does.
         let message = read_operations(&format!(
             "{LOCKING_PARENT}[operation.C]\nparent = \"P\"\ninherit = false\n"
         ))

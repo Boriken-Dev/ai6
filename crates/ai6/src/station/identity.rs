@@ -4,8 +4,8 @@
 //! from `coqui-peer-tls` and `coqui-peer`; this module fixes where AI6 keeps them and the
 //! protocol it speaks. A peer is named by its [`PeerId`], printed `sha256:<hex>` and read in
 //! any spelling `coqui-peer` knows, grouped base32 included. Every setting that decides what a
-//! handshake accepts is a [`Policy`]: callers pass [`Policy::modern`] (TLS 1.3, SHA-2 pins)
-//! unless an operator chose otherwise.
+//! handshake accepts is a [`Policy`]: the `ai6` command passes the `tls` record read over
+//! the library's default, [`Policy::intermediate`] (TLS 1.2 and 1.3, SHA-2 pins).
 
 use std::collections::BTreeMap;
 use std::fmt;

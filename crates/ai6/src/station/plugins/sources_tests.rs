@@ -1972,7 +1972,7 @@ fn the_kind_descriptions_go_under_the_work_directory_and_only_this_account_may_c
     }
 }
 
-/// The weakenings a scan of `dir` reports with no check.
+/// The notices a scan of `dir` reports with no check.
 fn weakened_by(dir: &Path) -> Vec<String> {
     let mut summary = PluginScanSummary::default();
     let accepted =
@@ -2016,7 +2016,7 @@ fn a_python_or_lua_account_provider_is_a_weakening_and_a_sandboxed_one_is_not() 
         Vec::<String>::new(),
         "js runs in a sandbox"
     );
-    // A python library that serves another kind weakens nothing here.
+    // A python library that serves another kind is not reported here.
     let scratch = tempfile::tempdir().unwrap();
     py_library(scratch.path());
     assert!(

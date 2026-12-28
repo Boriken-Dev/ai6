@@ -97,9 +97,9 @@ pub struct PluginScanSummary {
     /// The libraries behind `refused` that a person could approve: each with its digest, the
     /// kinds it declares and who signed it, read without running it.
     pub found: Vec<FoundLibrary>,
-    /// What the scan reports against `strict` with every library pinned to its digest: the
-    /// profile, each library that loaded unpinned or unmatched, SHA-1 pins, a publisher whose
-    /// signature alone is enough.
+    /// What the scan reports: that it runs with the profile off, each library that loaded
+    /// unpinned or against its pin, each script account provider, a widened reach and each source
+    /// setting that differs from its default.
     pub notices: Vec<SettingsNotice>,
     /// What a source file said about itself the first time it served (`isolation`, `home`), as
     /// `FILE: subject: words`: for example that the environment reaches an interpreter.

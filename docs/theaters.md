@@ -38,7 +38,7 @@ workdir = "/srv/work"
 | `runner` | The [field runner](#the-field-runner) that supervises harnesses on the Theater: `{}` for every default, or `command`, `state_dir`, `plugin_paths` and `terminal`. |
 | `requires` | What the Theater must have before Runs run there: `os`, `harnesses`, `tools`, `disk_mb`. See [Fitting a Theater out](#fitting-a-theater-out). |
 | `provision` | How `ai6 theater provision` installs what it lacks: `runner`, `plugins`, `install`, `install_timeout_secs`. |
-| `cables` | Whether a Run here must reach its [Cable endpoint](agents.md#cables): `"required"` (default) rules out field mode where the harness would have no way to it; `"optional"` starts such a Run without Cables, reported as `weakened`. |
+| `cables` | Whether a Run here must reach its [Cable endpoint](agents.md#cables): `"required"` (default) rules out field mode where the harness would have no way to it; `"optional"` starts such a Run without Cables. The shipped `default` policy reports `"optional"` as a finding on the Theater, and each such start is on the Operation's timeline (`configured`, `cables`). |
 | `runner_build` | Whether a [runner](#the-field-runner) built from other source than the Station's own is accepted when it speaks the same wire: `"same"` (default) reports it against the policy in force, `"any"` does not ask. A runner on another wire is always refused. |
 
 A Station's own host is always reachable as the Theater `local` without any configuration;
@@ -155,9 +155,10 @@ awk '{print $2}' /etc/ssh/ssh_host_ed25519_key.pub | base64 -d | sha256sum
 
 A host that presents any other key is refused. With no pin, the first contact is refused too,
 and the message names the key the host presented so you can pin it.
-`trust_on_first_use = true` accepts the first key instead. That holds less than pinning, so
-the Station logs it, `GET /v1/stations` lists it as `weakened`, and the key it trusted is
-published in the Theater's capability notes so you can pin it afterwards.
+`trust_on_first_use = true` accepts the first key instead. Nothing then checks that first key, so
+the shipped `default` policy reports it: the Station logs the finding, `GET /v1/stations` lists it in the
+Theater's `findings`, and the key it trusted is published in the Theater's capability notes so you can pin it
+afterwards.
 
 ## What a transport can do
 

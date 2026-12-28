@@ -1927,7 +1927,7 @@ mod tests {
             proof.validate(),
             Err("gateway.browser_proof_wait: too long to add to the time".to_owned())
         );
-        // A long wait the clock can hold is only a looser one.
+        // A long wait the clock can hold is accepted.
         let mut long = UnexLimits::default();
         long.secret_prompts.nonce_wait = Seconds::new(86_400);
         assert!(long.validate().is_ok());

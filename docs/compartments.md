@@ -137,7 +137,9 @@ the sender `cable.send` on that recipient's Mission or Operation, as well as the
 cross_operation = "compartments"       # default; "station_grants" lets a Station grant cross
 ```
 
-`"station_grants"` is logged at start and reported at check-in as `cables_weakened`.
+With `"station_grants"` the Cable grants alone decide, so a grant a Station holds crosses every Operation on that
+Station. The shipped `default` policy reports it: the Station logs the finding at start and sends it at check-in in
+its `settings`.
 Discovery follows the same line: `discover_agents` shows another Operation's Agents only through a
 compartment, by codename, Operation and Mission, never by Station, Theater or Run.
 
@@ -163,8 +165,8 @@ what a `hold` mode held; any other action there is invalid.
 
 `rate` and `burst` count in the bucket `compartment:<id>`, shared by every Station on the Registry;
 `sender_rate` and `sender_burst` in `compartment:<id>:sender:<agent>`. Each takes `none` for no
-bound. A limit past its default is shown in the record
-and logged when the configuration is applied. The roster's `max_compartment_rules` (10,000) bounds
+bound. A limit outside the policy in force is shown in the record and logged when the configuration is applied:
+under the shipped `default`, that is `max_fanout`, `rate` or `burst` above its default, or with no bound. The roster's `max_compartment_rules` (10,000) bounds
 read-ins times covers per compartment; `none` lifts it. The sending Station's per-Agent bucket, the
 one-hop rule and the body limit still apply. A relay sees the Runs of its own Station, so a
 compartment audience reaches those.
@@ -198,7 +200,7 @@ against what was read.
 
 | Route | Answers |
 | --- | --- |
-| `GET /v1/user/compartments`, `/{id}` | The record, what of it is outside the policy, and the entries the person may see |
+| `GET /v1/user/compartments`, `/{id}` | The record, its settings that are outside the policy in force (`weakenings`), and the entries the person may see |
 | `GET /v1/user/compartment-form` | The form its settings are edited with |
 | `PUT`, `DELETE /v1/user/compartments/{id}` | Its description, actions, floor and limits; never covers or read-ins |
 | `PUT`, `DELETE /v1/user/compartments/{id}/covers/{resource}` | One cover, `operation:<id>` or `mission:<id>` |

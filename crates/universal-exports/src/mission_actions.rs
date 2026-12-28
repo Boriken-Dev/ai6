@@ -134,7 +134,7 @@ pub(super) async fn create_user_mission(
         )
         .await?;
     }
-    // A person's naming may weaken a review, so it takes the action that decides over reviews.
+    // A person may name a review that asks for less than the base, so it takes the action that decides over reviews.
     if let Some(review) = &request.review {
         if review
             .named()
