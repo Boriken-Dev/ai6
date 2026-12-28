@@ -115,6 +115,8 @@ import 'shell/overview_page.dart';
 import 'shell/run_phone_bar.dart';
 import 'shell/runs_page.dart';
 import 'shell/sign_in_page.dart';
+import 'sso/negotiator.dart' show platformNegotiator;
+import 'sso/single_sign_on.dart';
 import 'shell/oo_search.dart' show OoSearch, OoSearchController, OoShortcuts;
 import 'shell/top_bar.dart' hide OoSearch;
 import 'settings/settings_status.dart';
@@ -429,9 +431,16 @@ class MissionBoard extends ChangeNotifier
     OoLimits limits = const OoLimits(),
     PasskeyCredentials? passkeyCredentials,
     PasskeyAuthenticator? passkeyAuthenticator,
+    SingleSignOn? singleSignOn,
   }) : passkeyCredentials = passkeyCredentials ?? platformPasskeyCredentials(),
        passkeyAuthenticator =
            passkeyAuthenticator ?? PasskeyAuthenticator.platform,
+       singleSignOn =
+           singleSignOn ??
+           SingleSignOn(
+             negotiator: platformNegotiator(spn: deploymentConfig?.spn),
+             when: deploymentConfig?.negotiate ?? SignInByTicket.auto,
+           ),
        _defaultPollInterval = pollInterval,
        _defaultLimits = limits,
        _client = client ?? http.Client() {
@@ -2864,6 +2873,7 @@ class MissionBoard extends ChangeNotifier
   }
 
   void _clearBoard() {
+    singleSignOn.signedOut();
     // What the profile kept of this person's own agents goes with the sign-in.
     if (userSession?.personId case final person?) {
       unawaited(forgetAgentsOf(person));
@@ -2966,6 +2976,9 @@ class MissionBoard extends ChangeNotifier
 
   /// What asks the device for a passkey at sign-in: the browser's, Windows' or macOS's own.
   final PasskeyAuthenticator passkeyAuthenticator;
+
+  /// Signing in with the ticket the person's computer holds.
+  final SingleSignOn singleSignOn;
 
   Future<String?> prepareRunSocket(
     RunSummary run, {

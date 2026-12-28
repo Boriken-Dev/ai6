@@ -16,6 +16,7 @@ mod keys;
 mod ledger;
 mod liaison;
 mod login;
+mod negotiate;
 mod policy;
 mod purge;
 mod quartermaster;
@@ -112,7 +113,7 @@ fn seconds(text: &str) -> Result<f64, String> {
 #[command(
     name = "ai6ctl",
     about = "Inspect and control AI6 Stations, Agent roles, Missions and Runs, and sign green ink, through the Universal Exports API",
-    after_help = "The Universal Exports origin is --server, else UNEX_URL, else [unex] url of the ai6.cfg found as the ai6 command finds it (--config, AI6_CONFIG, the user's then the system's configuration directory), else http://127.0.0.1:7082. Public root certificates are trusted, and those of --ca-file, else UNEX_CA_FILE, else [unex] ca_file of that ai6.cfg. Client certificates come from the OS keystore: --client-cert, else UNEX_CLIENT_CERT, else [unex] client_cert (default auto). Auto sends a sole match to the server's CA list; several matches require a query. Commands other than health and login require a user bearer token in UNEX_ACCESS_TOKEN. Never use M or terminal-attachment credentials."
+    after_help = "The Universal Exports origin is --server, else UNEX_URL, else [unex] url of the ai6.cfg found as the ai6 command finds it (--config, AI6_CONFIG, the user's then the system's configuration directory), else http://127.0.0.1:7082. Public root certificates are trusted, and those of --ca-file, else UNEX_CA_FILE, else [unex] ca_file of that ai6.cfg. Client certificates come from the OS keystore: --client-cert, else UNEX_CLIENT_CERT, else [unex] client_cert (default auto). Auto sends a sole match to the server's CA list; several matches require a query. Commands other than health and login require a user bearer token in UNEX_ACCESS_TOKEN, or --negotiate (UNEX_AUTH=negotiate), which gets one for the command with this computer's Kerberos ticket and revokes it afterwards. Never use M or terminal-attachment credentials."
 )]
 struct Cli {
     /// Universal Exports API origin (default: UNEX_URL, else `[unex] url` of ai6.cfg, else
@@ -131,6 +132,11 @@ struct Cli {
     /// Default: UNEX_CLIENT_CERT, else `[unex] client_cert` of ai6.cfg, else auto.
     #[arg(long, env = CLIENT_CERT_ENV, value_name = "SELECTOR", global = true)]
     client_cert: Option<tls::ClientCertificate>,
+    /// Sign in for this one command with the Kerberos ticket this computer holds (a Windows
+    /// domain's sign-in, or `kinit`), and revoke the token at its end. Also UNEX_AUTH=negotiate.
+    /// A token in UNEX_ACCESS_TOKEN is used instead when there is one.
+    #[arg(long, global = true)]
+    negotiate: bool,
     /// Seconds one HTTP request may take; 0 waits without limit.
     #[arg(long, value_name = "SECONDS", global = true, default_value_t = 5.0, value_parser = seconds)]
     timeout: f64,
@@ -2092,6 +2098,7 @@ async fn attach_and_exit(
         &mut std::io::stderr(),
     )
     .await;
+    end_sign_in().await;
     let code = match result {
         Ok(()) => 0,
         Err(error) => {
@@ -2137,7 +2144,54 @@ async fn run() -> Result<(), String> {
         .build()
         .map_err(|_| "could not initialize the HTTP client".to_owned())?;
 
-    match cli.command {
+    let variable = std::env::var(negotiate::AUTH_ENV).ok();
+    let by_ticket = negotiate::asked(cli.negotiate, variable.as_deref())?
+        && !matches!(cli.command, Command::Health | Command::Login(_))
+        && access_token(std::env::var(ACCESS_TOKEN_ENV).ok()).is_err();
+    if !by_ticket {
+        return Box::pin(execute(cli.command, cli.config, client, server, tls)).await;
+    }
+    let spn = ai6::bootstrap::Bootstrap::find(cli.config.as_deref())
+        .ok()
+        .and_then(|located| located.value.unex.spn);
+    let mut ticket = negotiate::system_ticket(&server, spn.as_deref())?;
+    let signed_in = negotiate::sign_in(&client, &server, &mut ticket).await?;
+    let signed_in = SIGNED_IN.get_or_init(|| signed_in);
+    let command = Box::pin(execute(cli.command, cli.config, client, server, tls));
+    let interrupted = async {
+        if tokio::signal::ctrl_c().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    };
+    match signed_in.during(command, interrupted).await {
+        Some(result) => result,
+        // A thread may still be reading standard input, which the runtime would wait for.
+        None => std::process::exit(INTERRUPTED),
+    }
+}
+
+/// The exit code of a command ended by Ctrl-C, as shells count it.
+const INTERRUPTED: i32 = 130;
+
+/// The sign-in `--negotiate` made for this command.
+static SIGNED_IN: std::sync::OnceLock<negotiate::SignedIn> = std::sync::OnceLock::new();
+
+/// Revokes the token `--negotiate` got, before an exit that does not return to [`run`].
+async fn end_sign_in() {
+    if let Some(signed_in) = SIGNED_IN.get() {
+        signed_in.end().await;
+    }
+}
+
+/// Runs `command` against the gateway at `server`.
+async fn execute(
+    command: Command,
+    config: Option<std::path::PathBuf>,
+    client: Client,
+    server: Url,
+    tls: std::sync::Arc<rustls::ClientConfig>,
+) -> Result<(), String> {
+    match command {
         Command::Health => {
             let response = client
                 .get(endpoint(&server, "/health"))
@@ -2962,7 +3016,7 @@ async fn run() -> Result<(), String> {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             access::run_accounts(&client, &server, &token, command).await?;
         }
-        Command::Login(args) => login::login(&client, &server, cli.config.as_deref(), args).await?,
+        Command::Login(args) => login::login(&client, &server, config.as_deref(), args).await?,
         Command::Factors { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             login::run(&client, &server, &token, command).await?;
@@ -3179,6 +3233,7 @@ async fn run() -> Result<(), String> {
                 if ended.code != 0 {
                     use std::io::Write as _;
                     let _ = std::io::stdout().flush();
+                    end_sign_in().await;
                     std::process::exit(ended.code);
                 }
             }
@@ -3712,7 +3767,17 @@ fn endpoint(server: &Url, path: &str) -> Url {
 fn access_token(value: Option<String>) -> Result<String, String> {
     value
         .filter(|token| !token.trim().is_empty())
-        .ok_or_else(|| format!("set {ACCESS_TOKEN_ENV} to a Universal Exports user bearer token"))
+        .or_else(|| {
+            SIGNED_IN
+                .get()
+                .map(|signed_in| signed_in.token().to_owned())
+        })
+        .ok_or_else(|| {
+            format!(
+                "set {ACCESS_TOKEN_ENV} to a Universal Exports user bearer token, or pass \
+                 --negotiate to sign in with this computer's ticket"
+            )
+        })
 }
 
 async fn board(client: &Client, server: &Url, access_token: &str) -> Result<Vec<BoardRun>, String> {

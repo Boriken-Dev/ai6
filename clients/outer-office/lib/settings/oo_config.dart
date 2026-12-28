@@ -5,6 +5,7 @@ import 'package:guatiao/guatiao.dart' as guatiao;
 import 'package:guatiao_serde/guatiao_serde.dart' as serde;
 
 import '../routes/oo_route.dart';
+import '../sso/single_sign_on.dart' show SignInByTicket;
 import '../theme/oo_art.dart';
 import 'oo_schema.dart';
 import 'oo_settings.g.dart';
@@ -185,6 +186,8 @@ class OoConfig {
   const OoConfig({
     this.unexUrl,
     this.caFile,
+    this.negotiate = SignInByTicket.auto,
+    this.spn,
     this.choice = const AppearanceChoice(),
     this.backdrop = OoDefaults.appearanceBackdrop,
     this.tableDensity = OoDefaults.appearanceTableDensity,
@@ -204,6 +207,13 @@ class OoConfig {
   /// `[unex] ca_file`: a PEM file of more certificate authorities to trust for Universal
   /// Exports, relative to the file that names it. The web has its browser's.
   final String? caFile;
+
+  /// `[unex] negotiate`: when the app signs in by itself with the computer's Kerberos ticket.
+  final SignInByTicket negotiate;
+
+  /// `[unex] spn`: the Kerberos service a ticket is asked for on Windows, `HTTP/NAME`; by
+  /// default `HTTP/` and the host of [unexUrl]. A browser chooses its own.
+  final String? spn;
 
   /// `[oo.appearance] look` and `mode`, each empty where the file does not set it.
   final AppearanceChoice choice;
@@ -449,9 +459,20 @@ class OoConfig {
         (origin == null || !origin.hasScheme || origin.host.isEmpty)) {
       throw const FormatException('ai6.cfg: unex.url is not an origin');
     }
+    final when = text('negotiate');
+    final negotiate = when == null
+        ? SignInByTicket.auto
+        : SignInByTicket.of(when);
+    if (negotiate == null) {
+      throw const FormatException(
+        'ai6.cfg: unex.negotiate is not auto, after_success or off',
+      );
+    }
     return OoConfig(
       unexUrl: origin,
       caFile: text('ca_file'),
+      negotiate: negotiate,
+      spn: text('spn'),
       choice: AppearanceChoice(
         look: settings.appearance?.look ?? '',
         mode: settings.appearance?.mode ?? '',

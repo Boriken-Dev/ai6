@@ -40,37 +40,74 @@ class _SignInPageState extends State<SignInPage> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      OoWallpaperBuilder(tokens: OoTokens.of(context), builder: _flow);
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: _backend.ticketButton,
+    builder: (context, ticketButton, _) => OoWallpaperBuilder(
+      tokens: OoTokens.of(context),
+      builder: (context, wallpaper) => _flow(context, ticketButton, wallpaper),
+    ),
+  );
 
-  Widget _flow(BuildContext context, ImageProvider? wallpaper) {
+  Widget _flow(
+    BuildContext context,
+    SignInMethodKind? ticketButton,
+    ImageProvider? wallpaper,
+  ) {
     final tokens = OoTokens.of(context);
     final why = widget.board.loginError;
+    final passwordToo =
+        widget.board.pendingSignIn != null &&
+        widget.board.pendingMethods.contains('password');
     return SignInFlow(
       backend: _backend,
       brand: ooBrand.signIn(),
       // The board swaps this page for the app once it has signed in.
       onSignedIn: () {},
-      strings: _strings,
+      strings: _stringsWith(ticketButton),
       reasonText: _reasonText,
+      labels: {?ticketButton: 'This computer'},
       background: signInBackground(tokens, wallpaper),
       // The account is a directory name or an e-mail address.
       accountHints: const [AutofillHints.username, AutofillHints.email],
-      notice: why == null ? null : SignInNotice(message: why),
+      notice: switch (why) {
+        final why? => SignInNotice(message: why),
+        null when passwordToo => const SignInNotice(
+          message:
+              'That was accepted. This sign-in asks for your password too.',
+          error: false,
+        ),
+        null => null,
+      },
       passkeys: _passkeys,
     );
   }
 }
 
-/// The words of the page. One for each thing a person may be told that caney's own do not say.
-const _strings = SignInStrings(
+const _organizationNote =
+    'Continue with the account authenticated by your organization.';
+const _organizationButton = 'Continue with organization sign-in';
+const _ticketNote =
+    'Continue with the account you are signed in to this computer with.';
+const _ticketButton = "Use this computer's account";
+
+/// The words of the page, with those of the computer's ticket on the button [ticket].
+SignInStrings _stringsWith(SignInMethodKind? ticket) => _strings(
+  certificate: ticket == SignInMethodKind.certificate,
+  proxy: ticket == SignInMethodKind.proxy,
+);
+
+/// One for each thing a person may be told that caney's own do not say. [certificate] and
+/// [proxy]: whether that button is the ticket's.
+SignInStrings _strings({
+  required bool certificate,
+  required bool proxy,
+}) => SignInStrings(
   submit: 'Continue',
   waitMessage: 'Too many sign-in tries.',
-  certificateNote:
-      'Continue with the account authenticated by your organization.',
-  certificateRetry: 'Continue with organization sign-in',
-  proxyNote: 'Continue with the account authenticated by your organization.',
-  proxyButton: 'Continue with organization sign-in',
+  certificateNote: certificate ? _ticketNote : _organizationNote,
+  certificateRetry: certificate ? _ticketButton : _organizationButton,
+  proxyNote: proxy ? _ticketNote : _organizationNote,
+  proxyButton: proxy ? _ticketButton : _organizationButton,
   proxyMethod: 'Organization',
   certificateMethod: 'Organization',
   passkeyButton: 'Use a passkey',
@@ -111,6 +148,18 @@ String _reasonText(String reason, SignInMethodKind? method) {
           'check its public origin and reverse proxy.',
     'unavailable' => 'Universal Exports could not check the sign-in. Try again, or ask an administrator.',
     'unreachable' => 'Could not connect to Universal Exports.',
+    'ticket_refused' =>
+      "Universal Exports did not accept this computer's account. Sign in another way, or ask "
+          'an administrator.',
+    'ticket_not_sent' =>
+      "This browser did not send this computer's account: it does so only for sites it is told "
+          'to trust. Sign in another way, or ask an administrator to add this address.',
+    'no_ticket' =>
+      'This computer has no sign-in Universal Exports can use. Check that you are signed in to '
+          "your organization's domain and can reach it.",
+    'server_unproven' =>
+      'The server did not prove that it is Universal Exports, so the sign-in was dropped. Ask '
+          'an administrator.',
     'passkey_unusable' =>
       'This device could not use that passkey. Try again, or use another way.',
     'passkey_origin' =>

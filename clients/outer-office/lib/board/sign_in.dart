@@ -85,15 +85,31 @@ extension MissionBoardBoardSignIn on MissionBoard {
   /// a `201` signs in, a `202` is the sign-in that waits for its next step. The answer comes
   /// back for the page's backend to say what became of it; this throws when the gateway cannot
   /// be reached.
-  Future<http.Response> signInStep(Map<String, Object?> body) async {
+  Future<http.Response> signInStep(Map<String, Object?> body) => _signInWith(
+    () => _client.post(
+      apiOrigin.resolve('/v1/auth/login'),
+      headers: {'content-type': 'application/json'},
+      body: jsonEncode(body),
+    ),
+  );
+
+  /// One step of a sign-in by the ticket the person's computer holds, answered as
+  /// [signInStep] is. Throws a [NegotiateFailure] too, when no ticket could be sent.
+  Future<http.Response> ticketStep() => _signInWith(
+    () => singleSignOn.negotiator.signIn(
+      _client,
+      apiOrigin,
+      pending: pendingSignIn,
+    ),
+  );
+
+  Future<http.Response> _signInWith(
+    Future<http.Response> Function() send,
+  ) async {
     loginError = null;
     notifyListeners();
     try {
-      final response = await _client.post(
-        apiOrigin.resolve('/v1/auth/login'),
-        headers: {'content-type': 'application/json'},
-        body: jsonEncode(body),
-      );
+      final response = await send();
       switch (response.statusCode) {
         case 201:
           _forgetPending();

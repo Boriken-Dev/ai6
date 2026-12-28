@@ -80,11 +80,10 @@ fn read_line(prompt: &str) -> Result<String, String> {
     Ok(line)
 }
 
-async fn post(
-    client: &Client,
-    server: &Url,
-    body: &LoginRequest,
-) -> Result<(StatusCode, Vec<u8>, Option<u64>), String> {
+/// A gateway's answer to a step: its status, its body and the seconds it says to wait.
+pub(crate) type Reply = (StatusCode, Vec<u8>, Option<u64>);
+
+async fn post(client: &Client, server: &Url, body: &LoginRequest) -> Result<Reply, String> {
     let mut url = server.clone();
     url.set_path("/v1/auth/login");
     let response = client
@@ -93,6 +92,10 @@ async fn post(
         .send()
         .await
         .map_err(|error| crate::contact_failure(&error))?;
+    Ok(read(response).await)
+}
+
+pub(crate) async fn read(response: reqwest::Response) -> Reply {
     let status = response.status();
     let wait = response
         .headers()
@@ -103,7 +106,7 @@ async fn post(
         .await
         .map(|bytes| bytes.to_vec())
         .unwrap_or_default();
-    Ok((status, body, wait))
+    (status, body, wait)
 }
 
 fn refused(status: StatusCode, body: &[u8], wait: Option<u64>) -> String {
@@ -219,7 +222,7 @@ pub(crate) async fn login(
         (None, Ok(secret)) if !secret.is_empty() => secret,
         _ => read_line("Password: ")?,
     };
-    let (mut status, mut body, mut wait) = post(
+    let reply = post(
         client,
         server,
         &LoginRequest {
@@ -229,6 +232,18 @@ pub(crate) async fn login(
         },
     )
     .await?;
+    let issued = next_steps(client, server, reply, args.recovery).await?;
+    show_token(&issued, args.output)
+}
+
+/// Goes on from the answer to a sign-in's first step, asking for a code (a recovery code with
+/// `recovery`) as often as the gateway does, to the token.
+pub(crate) async fn next_steps(
+    client: &Client,
+    server: &Url,
+    (mut status, mut body, mut wait): Reply,
+    recovery: bool,
+) -> Result<IssuedAccessToken, String> {
     let mut first_code = std::env::var(CODE_ENV).ok().filter(|code| !code.is_empty());
     while status == StatusCode::ACCEPTED {
         let step: SignInStep = serde_json::from_slice(&body)
@@ -239,11 +254,7 @@ pub(crate) async fn login(
             .map(|method| plain(method))
             .collect::<Vec<_>>()
             .join(",");
-        let method = if args.recovery {
-            "recovery_code"
-        } else {
-            "totp"
-        };
+        let method = if recovery { "recovery_code" } else { "totp" };
         if !offered.split(',').any(|offer| offer == method) {
             return Err(format!(
                 "the gateway offers {offered} as the next step, not {method}"
@@ -251,7 +262,7 @@ pub(crate) async fn login(
         }
         let code = match first_code.take() {
             Some(code) => code,
-            None => read_line(if args.recovery {
+            None => read_line(if recovery {
                 "Recovery code: "
             } else {
                 "Code: "
@@ -272,9 +283,7 @@ pub(crate) async fn login(
     if status != StatusCode::CREATED {
         return Err(refused(status, &body, wait));
     }
-    let issued: IssuedAccessToken =
-        serde_json::from_slice(&body).map_err(|_| "the gateway issued no token")?;
-    show_token(&issued, args.output)
+    serde_json::from_slice(&body).map_err(|_| "the gateway issued no token".to_owned())
 }
 
 /// The token, on standard output or in a new file only the person can read.

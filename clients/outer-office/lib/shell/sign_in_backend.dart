@@ -1,9 +1,11 @@
 import 'dart:convert';
 
 import 'package:caney/sign_in.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:http/http.dart' as http;
 
 import '../main.dart';
+import '../sso/negotiator.dart';
 import 'oo_freshness.dart' show ooClock;
 import 'sign_in_passkeys.dart';
 
@@ -15,18 +17,49 @@ class OoSignInBackend extends SignInBackend {
 
   final MissionBoard board;
 
+  /// The button that stands for the computer's ticket, which caney has no kind for: that of a
+  /// kind without fields the gateway does not offer. Null when the page has none for it.
+  final ticketButton = ValueNotifier<SignInMethodKind?>(null);
+
+  static const _ticketMethod = 'negotiate';
+
+  /// What the page offers for the gateway's [methods].
+  SignInOffer _offerOf(
+    List<String> methods, {
+    bool next = false,
+    Duration? endsIn,
+  }) {
+    final ticket =
+        methods.contains(_ticketMethod) &&
+        board.singleSignOn.usable(board.apiOrigin);
+    final button = ticket
+        ? const [
+            SignInMethodKind.proxy,
+            SignInMethodKind.certificate,
+          ].where((kind) => !methods.contains(kind.id)).firstOrNull
+        : null;
+    ticketButton.value = button;
+    return SignInOffer(
+      methods: [
+        for (final method in methods)
+          method == _ticketMethod ? button?.id ?? method : method,
+      ],
+      // A password step names the account, which only a first step's form asks for.
+      next: next && !methods.contains('password'),
+      endsIn: endsIn,
+    );
+  }
+
   @override
   Future<SignInOffer?> offer() async {
+    // The flow asks while it is being built, when no listener may be told anything.
+    await Future<void>.value();
     if (board.accessToken != null) return null;
     if (board.pendingSignIn != null) {
       // A page loaded again in the middle of a step takes it back; one that ran out begins.
       final left = board.pendingEnds?.difference(ooClock());
       if (left == null || left > Duration.zero) {
-        return SignInOffer(
-          methods: board.pendingMethods,
-          next: true,
-          endsIn: left,
-        );
+        return _offerOf(board.pendingMethods, next: true, endsIn: left);
       }
       board.cancelPendingSignIn();
     }
@@ -39,12 +72,33 @@ class OoSignInBackend extends SignInBackend {
       return const SignInOffer(methods: ['password']);
     }
     final body = jsonDecode(response.body) as Map<String, dynamic>;
-    return SignInOffer(methods: (body['methods'] as List<dynamic>).cast());
+    final methods = (body['methods'] as List<dynamic>).cast<String>();
+    if (methods.contains(_ticketMethod) &&
+        await board.singleSignOn.triesItself(board.apiOrigin)) {
+      switch (await _ticket()) {
+        case SignInDone() when board.accessToken != null:
+          return null;
+        case SignInMore(:final offer):
+          return offer;
+        // Nobody asked for this try: the page shows what it would have without it. So it does
+        // when the gateway ended the sign-in at once.
+        case SignInDone() || SignInDenied() || SignInHeld():
+          break;
+      }
+    }
+    return _offerOf(methods);
   }
 
   @override
-  Future<SignInAnswer> password(String account, String password) =>
-      _step({'name': account.trim(), 'secret': password});
+  Future<SignInAnswer> password(String account, String password) {
+    final pending = board.pendingSignIn;
+    return _step({
+      'pending': ?pending,
+      if (pending != null) 'method': 'password',
+      'name': account.trim(),
+      'secret': password,
+    });
+  }
 
   @override
   Future<SignInAnswer> code(String code, {required bool recovery}) async {
@@ -58,7 +112,47 @@ class OoSignInBackend extends SignInBackend {
   }
 
   @override
-  Future<SignInAnswer> proxy() => _step(const {}, proxy: true);
+  Future<SignInAnswer> proxy() => ticketButton.value == SignInMethodKind.proxy
+      ? _pressed()
+      : _step(const {}, proxy: true);
+
+  @override
+  Future<SignInAnswer> certificate() =>
+      ticketButton.value == SignInMethodKind.certificate
+      ? _pressed()
+      : super.certificate();
+
+  Future<SignInAnswer> _pressed() {
+    board.singleSignOn.pressed();
+    return _ticket();
+  }
+
+  /// One try with the computer's ticket.
+  Future<SignInAnswer> _ticket() async {
+    final later = board.pendingSignIn != null;
+    final http.Response response;
+    try {
+      response = await board.ticketStep();
+    } on NegotiateFailure catch (failure) {
+      return SignInDenied(failure.reason);
+    } on Object {
+      return const SignInDenied('unreachable');
+    }
+    final answer = _answer(response, later: later);
+    if (answer is SignInDone || answer is SignInMore) {
+      await board.singleSignOn.worked(board.apiOrigin);
+    } else if (response.statusCode == 401) {
+      await board.singleSignOn.refused(board.apiOrigin);
+      // The gateway's challenge is still the answer: the browser sent it no ticket.
+      if (response.headers.containsKey('www-authenticate')) {
+        return const SignInDenied('ticket_not_sent');
+      }
+      if (_reason(response) != 'ended') {
+        return const SignInDenied('ticket_refused');
+      }
+    }
+    return answer;
+  }
 
   @override
   Future<SignInAnswer> passkey(PasskeyAuthenticator authenticator) async {
@@ -126,8 +220,8 @@ class OoSignInBackend extends SignInBackend {
         return const SignInDone();
       case 202:
         return SignInMore(
-          SignInOffer(
-            methods: board.pendingMethods,
+          _offerOf(
+            board.pendingMethods,
             next: true,
             endsIn: board.pendingEnds?.difference(ooClock()),
           ),
