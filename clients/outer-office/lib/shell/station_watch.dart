@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../controls/mission_actions.dart';
 import '../main.dart';
 import '../routes/oo_route.dart';
+import '../stations/station_health.dart';
 import '../theme/oo_theme.dart';
 import 'missions_board.dart';
 import 'oo_document_view.dart';
@@ -145,6 +146,7 @@ class StationCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
     final text = Theme.of(context).textTheme;
+    final health = StationHealth.of(station);
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -177,22 +179,9 @@ class StationCard extends StatelessWidget {
             const SizedBox(height: 6),
             Row(
               children: [
-                Icon(
-                  station.healthy ? Icons.check_circle : Icons.link_off,
-                  size: 16,
-                  color: station.healthy ? tokens.success : tokens.danger,
-                ),
+                Icon(health.icon, size: 16, color: health.color(tokens)),
                 const SizedBox(width: 6),
-                Text(
-                  !station.healthy
-                      ? (station.stopped != null
-                            ? 'Stopped on purpose'
-                            : 'Dark')
-                      : station.degraded.isEmpty
-                      ? 'Online'
-                      : 'Degraded',
-                  style: text.labelLarge,
-                ),
+                Text(health.word, style: text.labelLarge),
                 if (station.stopped == null)
                   if (_silent case final seconds?) ...[
                     const SizedBox(width: 10),
@@ -256,13 +245,8 @@ class StationCard extends StatelessWidget {
                           OoLinkTo.theater(station.stationId, theater.id),
                         ),
                         avatar: Icon(
-                          theater.unavailable != null
-                              ? Icons.link_off
-                              : theater.unfit
-                              ? Icons.build_outlined
-                              : theater.access == 'local'
-                              ? Icons.computer
-                              : Icons.cloud_outlined,
+                          theaterSign(theater, tokens).icon,
+                          color: theaterSign(theater, tokens).color,
                           size: 15,
                         ),
                         label: Text('Theater ${theater.id}'),

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../settings/oo_config.dart';
 import '../main.dart';
+import '../stations/station_health.dart';
 import '../theme/oo_decor.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
@@ -19,6 +20,7 @@ import 'oo_link.dart';
 import 'oo_shell.dart';
 import 'top_bar.dart';
 import '../widgets/oo_inline.dart';
+import '../widgets/oo_search_field.dart';
 
 /// The command overview, all from what the board has loaded. Four columns, each a count that
 /// opens its page with the list behind it under it: every Operation and every Station (each
@@ -72,7 +74,7 @@ class OverviewPage extends StatelessWidget {
     final active = missions.where((mission) => !mission.finished).toList();
     final working = active.where((mission) => mission.state == 'working');
     final stations = board.stationBoard.stations;
-    final online = stations.where((station) => station.healthy).length;
+    final healths = [for (final station in stations) StationHealth.of(station)];
     final waiting = board.runs.where((run) => run.state == 'blocked').toList();
     final read = board.userSession;
     final operations = read?.operations ?? const [];
@@ -175,23 +177,25 @@ class OverviewPage extends StatelessWidget {
           label: 'Stations',
           count: stations.length,
           route: const OoRoute(OoPage.stations),
+          // Each count stays with its word; a line too long for the tile breaks before a dot.
           detail: TextSpan(
             children: [
-              TextSpan(
-                text: '$online online',
-                style: TextStyle(color: tokens.success),
-              ),
-              TextSpan(text: ' · ', style: muted),
-              TextSpan(
-                text: '${stations.length - online} dark',
-                style: TextStyle(
-                  color: stations.length > online
-                      ? tokens.danger
-                      : tokens.muted,
+              for (final (at, health)
+                  in StationHealth.values.where(healths.contains).indexed) ...[
+                if (at > 0) TextSpan(text: '\u00a0· ', style: muted),
+                TextSpan(
+                  text:
+                      '${healths.where((each) => each == health).length}'
+                      '\u00a0${health.label.toLowerCase()}',
+                  style: TextStyle(color: health.color(tokens)),
                 ),
-              ),
+              ],
+              if (healths.isEmpty)
+                TextSpan(text: 'none reported', style: muted),
             ],
           ),
+          // Every state is named, on as many lines as that takes.
+          detailLines: null,
         ),
         stationsPanel,
       ),
@@ -310,24 +314,29 @@ class OverviewPage extends StatelessWidget {
             children: [
               heading,
               SizedBox(height: gap),
-              Wrap(
-                spacing: gap,
-                runSpacing: gap,
-                children: [
-                  for (final (tile, panel) in sections)
-                    SizedBox(
-                      width: columnWidth,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          tile,
-                          SizedBox(height: gap / 2),
-                          panel,
-                        ],
-                      ),
-                    ),
-                ],
-              ),
+              for (var at = 0; at < sections.length; at += columns) ...[
+                if (at > 0) SizedBox(height: gap),
+                // The tiles of a row are one height, so the panels under them start level.
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: gap,
+                    children: [
+                      for (final (tile, _) in sections.skip(at).take(columns))
+                        SizedBox(width: columnWidth, child: tile),
+                    ],
+                  ),
+                ),
+                SizedBox(height: gap / 2),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: gap,
+                  children: [
+                    for (final (_, panel) in sections.skip(at).take(columns))
+                      SizedBox(width: columnWidth, child: panel),
+                  ],
+                ),
+              ],
               SizedBox(height: gap),
               if (open.isEmpty)
                 Card(
@@ -429,6 +438,7 @@ class _Stat extends StatelessWidget {
     required this.count,
     required this.detail,
     required this.route,
+    this.detailLines = 1,
     this.reading = _Reading.live,
   });
 
@@ -440,6 +450,9 @@ class _Stat extends StatelessWidget {
   final String label;
   final int count;
   final TextSpan detail;
+
+  /// How many lines [detail] may take before it is cut; `null` never cuts it.
+  final int? detailLines;
 
   /// Whether [count] was read, is the last read's after a failed one, or was not read.
   final _Reading reading;
@@ -519,8 +532,10 @@ class _Stat extends StatelessWidget {
                       Text.rich(
                         detail,
                         style: text.bodySmall,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: detailLines,
+                        overflow: detailLines == null
+                            ? null
+                            : TextOverflow.ellipsis,
                       ),
                     ],
                   ),
@@ -643,9 +658,13 @@ class _FilteredListState extends State<_FilteredList> {
       );
     }
     final query = _query.trim().toLowerCase();
+    // A filter can leave the list's filters while it is the chosen one.
+    final chosen = widget.filters.any((filter) => filter.$1 == _group)
+        ? _group
+        : null;
     final shown = [
       for (final entry in entries)
-        if ((_group == null || entry.group == _group) &&
+        if ((chosen == null || entry.group == chosen) &&
             (query.isEmpty || entry.search.toLowerCase().contains(query)))
           entry,
     ];
@@ -659,13 +678,9 @@ class _FilteredListState extends State<_FilteredList> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            TextField(
-              key: ValueKey('overview-search-${widget.noun}'),
-              decoration: InputDecoration(
-                isDense: true,
-                prefixIcon: const Icon(Icons.search),
-                hintText: 'Search ${widget.noun}',
-              ),
+            OoSearchField(
+              fieldKey: ValueKey('overview-search-${widget.noun}'),
+              hint: 'Search ${widget.noun}',
               onChanged: (value) => setState(() => _query = value),
             ),
             const SizedBox(height: 8),
@@ -682,7 +697,7 @@ class _FilteredListState extends State<_FilteredList> {
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
                         label: Text('$label  ${count(key)}'),
-                        selected: _group == key,
+                        selected: chosen == key,
                         onSelected: (_) => setState(() => _group = key),
                       ),
                     ),
@@ -708,6 +723,22 @@ class _FilteredListState extends State<_FilteredList> {
             ),
     );
   }
+}
+
+/// The status dot of a list row of two lines or more, beside its name.
+class _ListDot extends StatelessWidget {
+  const _ListDot(this.color);
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    // A phone's tap target sets the name lower.
+    padding: EdgeInsets.only(
+      top: MediaQuery.sizeOf(context).width < OoBreakpoints.phone ? 20 : 6,
+    ),
+    child: OoStatusDot(color),
+  );
 }
 
 /// Every Operation the person can see, with a status dot read from its Missions' filed
@@ -786,15 +817,7 @@ class _OperationsPanel extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              // Beside the name, which a phone's tap target sets lower.
-              padding: EdgeInsets.only(
-                top: MediaQuery.sizeOf(context).width < OoBreakpoints.phone
-                    ? 20
-                    : 6,
-              ),
-              child: OoStatusDot(color),
-            ),
+            _ListDot(color),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -850,53 +873,72 @@ class _StationsPanel extends StatelessWidget {
       noun: 'Stations',
       maxHeight: maxHeight,
       empty: 'No Station reports to this account yet.',
-      filters: const [('online', 'Online'), ('dark', 'Dark')],
+      filters: [
+        for (final health in StationHealth.values)
+          if (board.stationBoard.stations.any(
+            (station) => StationHealth.of(station) == health,
+          ))
+            (health.name, health.label),
+      ],
       entries: [
         for (final station in board.stationBoard.stations)
-          _Entry(
-            search: station.stationId,
-            group: station.healthy ? 'online' : 'dark',
-            row: Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Row(
+          _stationEntry(station, tokens, text),
+      ],
+    );
+  }
+
+  _Entry _stationEntry(
+    StationSummary station,
+    OoTokens tokens,
+    TextTheme text,
+  ) {
+    final health = StationHealth.of(station);
+    return _Entry(
+      search: station.stationId,
+      group: health.name,
+      row: Padding(
+        key: ValueKey('overview-station-${station.stationId}'),
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _ListDot(health.color(tokens)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  OoStatusDot(station.healthy ? tokens.success : tokens.danger),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: OoLink(
-                        station.stationId,
-                        route: OoLinkTo.station(station.stationId),
-                        semanticLabel: 'Open Station ${station.stationId}',
-                        maxLines: 1,
-                        style: text.bodyMedium,
-                      ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OoLink(
+                      station.stationId,
+                      route: OoLinkTo.station(station.stationId),
+                      semanticLabel: 'Open Station ${station.stationId}',
+                      style: text.titleSmall,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      [
-                        if (station.headquarters) 'HQS',
-                        station.healthy
-                            ? '${station.running} of ${station.capacity} running'
-                            : station.stopped != null
-                            ? 'stopped on purpose'
-                            : 'dark',
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.bodySmall?.copyWith(
-                        color: station.healthy ? tokens.muted : tokens.danger,
-                      ),
+                  Text(
+                    [
+                      if (station.headquarters) 'HQS',
+                      // Every state but a whole one is named, since the dot is only a
+                      // colour.
+                      if (health != StationHealth.online)
+                        health.word.toLowerCase(),
+                      if (station.healthy)
+                        '${station.running} of ${station.capacity} running',
+                    ].join(' · '),
+                    style: text.bodySmall?.copyWith(
+                      color: health == StationHealth.online
+                          ? tokens.muted
+                          : health.color(tokens),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
-      ],
+          ],
+        ),
+      ),
     );
   }
 }

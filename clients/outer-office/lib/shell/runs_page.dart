@@ -16,6 +16,7 @@ import '../theme/oo_code.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/oo_data_table.dart';
+import '../widgets/oo_search_field.dart';
 import 'oo_empty.dart';
 import 'oo_freshness.dart';
 import 'oo_link.dart';
@@ -911,8 +912,8 @@ class _RunsToolbarState extends State<_RunsToolbar> {
       children: [
         ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 200, maxWidth: 260),
-          child: TextField(
-            key: const ValueKey('runs-search'),
+          child: OoSearchField(
+            fieldKey: const ValueKey('runs-search'),
             controller: _search,
             focusNode: _focus,
             onChanged: (_) {
@@ -920,21 +921,11 @@ class _RunsToolbarState extends State<_RunsToolbar> {
               _debounce = Timer(const Duration(milliseconds: 350), _apply);
             },
             onSubmitted: (_) => _apply(),
-            decoration: InputDecoration(
-              isDense: true,
-              prefixIcon: const Icon(Icons.search, size: 18),
-              hintText: 'Search Runs (/)',
-              suffixIcon: _search.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: 'Clear search',
-                      icon: const Icon(Icons.close, size: 16),
-                      onPressed: () {
-                        _search.clear();
-                        _apply();
-                      },
-                    ),
-            ),
+            hint: 'Search Runs (/)',
+            onClear: () {
+              _search.clear();
+              _apply();
+            },
           ),
         ),
         OoAddFilter(

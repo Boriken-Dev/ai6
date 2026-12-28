@@ -381,6 +381,11 @@ void main() {
         await _show(tester, find.text('Dark  10'));
         await tester.tap(find.text('Dark  10'));
         await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('station-27'),
+          80,
+          scrollable: _list('Stations'),
+        );
         expect(find.text('station-27'), findsOneWidget);
         expect(find.text('station-28'), findsNothing);
         await tester.enterText(_search('Stations'), 'nothing like it');

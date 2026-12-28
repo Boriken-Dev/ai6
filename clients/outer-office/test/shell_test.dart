@@ -208,8 +208,7 @@ void main() {
     // The theme's map is Overview's background; the wallpaper is only for empty pages.
     expect(find.byType(OoMapBackground), findsOneWidget);
     expect(find.byType(OoBackdrop), findsNothing);
-    expect(find.text('2 online · 0 dark'), findsNothing);
-    expect(find.text('1 online · 1 dark'), findsOneWidget);
+    expect(find.text('1\u00a0online\u00a0· 1\u00a0dark'), findsOneWidget);
     expect(find.text('of 9 Runs'), findsOneWidget);
     // A dark Station is shown once, in the Stations list under its tile, not again as an
     // attention item.

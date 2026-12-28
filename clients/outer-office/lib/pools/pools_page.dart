@@ -199,7 +199,7 @@ class PoolLogin {
 
   /// Why the login needs a person.
   String? get needsPersonLabel => switch (needsPerson) {
-    final why? => 'Needs a person: $why.',
+    final why? => '${PoolAccountState.needsPerson.word}: $why.',
     null => null,
   };
 
@@ -365,12 +365,40 @@ class PoolAccountSummary {
   /// more.
   String? get limitedLabel => switch (limitedUntil) {
     final until? when isLimited =>
-      'Limited, back ${ooRelativeTime(until.toDouble())}',
+      '${PoolAccountState.limited.word}, back ${ooRelativeTime(until.toDouble())}',
     final until? => 'Limit ended ${ooRelativeTime(until.toDouble())}',
     null => null,
   };
 
   static double _now() => ooClock().millisecondsSinceEpoch / 1000;
+}
+
+/// How a pool account stands. Its word, sign and colour come from here and nowhere else, so
+/// no place draws a sign that says other than the words beside it.
+enum PoolAccountState {
+  needsPerson('Needs a person', Icons.warning_amber),
+  limited('Limited', Icons.hourglass_bottom),
+  ready(null, Icons.check_circle_outline);
+
+  const PoolAccountState(this.word, this.icon);
+
+  /// Said of the account; nothing is said of one that is ready.
+  final String? word;
+  final IconData icon;
+
+  /// A login that needs a person says so whether or not the account is also limited.
+  static PoolAccountState of(PoolAccountSummary account) =>
+      account.login?.needsPerson != null
+      ? needsPerson
+      : account.isLimited
+      ? limited
+      : ready;
+
+  Color color(OoTokens tokens) => switch (this) {
+    needsPerson => tokens.warning,
+    limited => tokens.danger,
+    ready => tokens.success,
+  };
 }
 
 /// The pool accounts an Operation may draw from.
@@ -735,7 +763,11 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(Icons.warning_amber, size: 18, color: tokens.warning),
+                Icon(
+                  PoolAccountState.needsPerson.icon,
+                  size: 18,
+                  color: PoolAccountState.needsPerson.color(tokens),
+                ),
                 const SizedBox(width: 6),
                 Expanded(
                   child: Column(
@@ -745,7 +777,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
                       OoInline(
                         needs,
                         style: TextStyle(
-                          color: tokens.warning,
+                          color: PoolAccountState.needsPerson.color(tokens),
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -816,6 +848,15 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
     );
   }
 
+  /// Beside an account's name: what is wrong with it, or the key of a login when nothing is.
+  Widget _accountSign(BuildContext context, PoolAccountSummary account) {
+    final state = PoolAccountState.of(account);
+    if (state == PoolAccountState.ready) {
+      return const Icon(Icons.vpn_key_outlined, size: 18);
+    }
+    return Icon(state.icon, size: 18, color: state.color(OoTokens.of(context)));
+  }
+
   List<OoColumn<OoGrouped<PoolAccountSummary>>> _columns() => [
     OoColumn(
       id: 'pool',
@@ -824,14 +865,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
       sortKey: (row) => '${row.row.pool}/${row.row.account}',
       cell: (context, row) => Row(
         children: [
-          Icon(
-            row.row.login?.needsPerson != null
-                ? Icons.warning_amber
-                : !row.row.isLimited
-                ? Icons.vpn_key_outlined
-                : Icons.hourglass_bottom,
-            size: 18,
-          ),
+          _accountSign(context, row.row),
           const SizedBox(width: 6),
           Flexible(
             child: Text(

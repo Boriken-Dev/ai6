@@ -16,6 +16,7 @@ import 'record_editor_harness.dart' show openMore;
 import 'setting_findings.dart';
 import 'shell_navigation.dart';
 import 'routes_test.dart' show browserBackTo;
+import 'search_level.dart';
 
 import 'package:outer_office/routes/oo_record_home.dart';
 
@@ -2083,6 +2084,7 @@ void main() {
       expect(_field('description'), findsNothing);
       await tester.enterText(find.byKey(const Key('form-filter')), 'handler');
       await tester.pumpAndSettle();
+      expectSearchLevel(tester, find.byKey(const Key('form-filter')));
       expect(_field('handler'), findsOneWidget);
       expect(_field('description'), findsNothing);
     });

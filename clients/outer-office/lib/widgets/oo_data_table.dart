@@ -13,6 +13,7 @@ import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoBreakpoints;
 import '../theme/oo_tokens.dart';
 import 'in_terminal.dart';
+import 'oo_search_field.dart';
 
 /// How tall a table's rows are.
 enum OoDensity {
@@ -601,27 +602,17 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     final density = OoTablePreferences.density.value;
     Widget search({double? width}) => SizedBox(
       width: width,
-      child: TextField(
-        key: const ValueKey('table-search'),
+      child: OoSearchField(
+        fieldKey: const ValueKey('table-search'),
         controller: _search,
         focusNode: _searchFocus,
         onChanged: _typed,
         onSubmitted: (_) => _applySearch(),
-        decoration: InputDecoration(
-          isDense: true,
-          prefixIcon: const Icon(Icons.search, size: 18),
-          hintText: 'Search ${widget.noun} (/)',
-          suffixIcon: _search.text.isEmpty
-              ? null
-              : IconButton(
-                  tooltip: 'Clear search',
-                  icon: const Icon(Icons.close, size: 16),
-                  onPressed: () {
-                    _search.clear();
-                    _applySearch();
-                  },
-                ),
-        ),
+        hint: 'Search ${widget.noun} (/)',
+        onClear: () {
+          _search.clear();
+          _applySearch();
+        },
       ),
     );
     final addFilter = idle.isNotEmpty || fields.isNotEmpty

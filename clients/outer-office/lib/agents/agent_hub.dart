@@ -16,6 +16,7 @@ import '../shell/operation_names.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
 import '../widgets/oo_entity_hub.dart';
+import '../widgets/oo_inline.dart';
 import 'agent_changes.dart';
 import 'agents_page.dart';
 import 'scorecard.dart';
@@ -573,6 +574,7 @@ String poolAccountLine(PoolAccountSummary account) => [
   account.runs,
   for (final window in account.windows) window.label,
   ?account.limitedLabel,
+  ?account.login?.needsPersonLabel,
 ].join(' · ');
 
 /// Each route of the Agent, the hold on it and, when it draws from a pool, the limit and
@@ -731,6 +733,20 @@ class _AgentRoutesState extends State<AgentRoutes> {
     );
   }
 
+  Widget _accountRow(OoTokens tokens, PoolAccountSummary account) {
+    final state = PoolAccountState.of(account);
+    return Row(
+      key: ValueKey('limit-${account.pool}-${account.account}'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(state.icon, size: 18, color: state.color(tokens)),
+        const SizedBox(width: 6),
+        // A login's reason may quote a command or a name between backticks.
+        Flexible(child: OoInline(poolAccountLine(account))),
+      ],
+    );
+  }
+
   Widget _routeCard(BuildContext context, int at, _RouteRow route) {
     final tokens = OoTokens.of(context);
     final agent = _agentIn(route.operation);
@@ -775,21 +791,7 @@ class _AgentRoutesState extends State<AgentRoutes> {
                 'No account of pool ${route.pool} is shown to this account.',
                 style: TextStyle(color: tokens.muted),
               ),
-            for (final account in accounts)
-              Row(
-                key: ValueKey('limit-${account.pool}-${account.account}'),
-                children: [
-                  Icon(
-                    !account.isLimited
-                        ? Icons.check_circle_outline
-                        : Icons.hourglass_bottom,
-                    size: 18,
-                    color: !account.isLimited ? tokens.success : tokens.danger,
-                  ),
-                  const SizedBox(width: 6),
-                  Flexible(child: Text(poolAccountLine(account))),
-                ],
-              ),
+            for (final account in accounts) _accountRow(tokens, account),
             for (final hold in holds)
               Row(
                 children: [
