@@ -6,19 +6,13 @@ use super::SqlRegistry;
 use super::db::Tx;
 use crate::directorates::registry::oo_preferences::{OoPreferenceStore, OoPreferences};
 
-fn text(tx: &mut Tx<'_>, person: &str) -> io::Result<Option<String>> {
+fn read(tx: &mut Tx<'_>, person: &str) -> io::Result<Option<OoPreferences>> {
     tx.query_opt(
         "SELECT record FROM ai6_oo_preferences WHERE person = $1",
         &[person.into()],
     )?
-    .map(|row| row.text(0))
+    .map(|row| row.text(0).map(|text| OoPreferences::read(&text)))
     .transpose()
-}
-
-fn read(tx: &mut Tx<'_>, person: &str) -> io::Result<Option<OoPreferences>> {
-    text(tx, person)?
-        .map(|text| OoPreferences::read(&text))
-        .transpose()
 }
 
 fn write(
@@ -43,7 +37,7 @@ impl OoPreferenceStore for SqlRegistry {
 
     fn put_oo_preferences(&self, person: &str, preferences: &OoPreferences) -> io::Result<()> {
         self.write(|tx, revision| {
-            let stored = text(tx, person)?.and_then(|text| OoPreferences::read(&text).ok());
+            let stored = read(tx, person)?;
             let saved = preferences.over(stored.as_ref());
             write(tx, revision, person, &saved)
         })

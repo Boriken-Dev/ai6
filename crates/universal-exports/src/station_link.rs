@@ -58,6 +58,7 @@ use tokio::runtime::Handle;
 use super::*;
 use crate::browser_link::{message_bytes, mux_record_bytes, record_bytes, spawn_link};
 use crate::moneypenny::links::socket::SocketChannel;
+use crate::moneypenny::mcp::shown_name;
 use crate::node_link::{self, Opener};
 use crate::station_auth::StationCaller;
 
@@ -771,6 +772,14 @@ fn opened(
     }
 }
 
+/// Why `peer` is not served as `station`, a name it gave itself and nothing vouches for.
+pub(crate) fn not_enrolled(peer: &str, station: &str) -> String {
+    format!(
+        "{peer} is not the key enrolled for Station {}",
+        shown_name(station)
+    )
+}
+
 /// Binds the link that proved `peer` to the enrolment of `station` and takes the Station's place;
 /// `None` when it may not be served, which is said in the log.
 fn bind(gateway: &Gateway, station: &str, peer: &str) -> Option<(Binding, Place)> {
@@ -780,15 +789,14 @@ fn bind(gateway: &Gateway, station: &str, peer: &str) -> Option<(Binding, Place)
     let binding = match Binding::of(gateway, Arc::clone(&cache), station, peer) {
         Ok(binding) => binding,
         Err(Refusal::NotEnrolled) => {
-            tracing::info!(
-                "a link was refused: {peer} is not the key enrolled for Station {station}"
-            );
+            tracing::info!("a link was refused: {}", not_enrolled(peer, station));
             return None;
         }
         Err(Refusal::Credential) => {
             tracing::info!(
-                "a link was refused: the credential that enrolled {peer} for Station {station} \
-                 no longer stands"
+                "a link was refused: the credential that enrolled {peer} for Station {} no longer \
+                 stands",
+                shown_name(station)
             );
             return None;
         }

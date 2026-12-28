@@ -863,8 +863,9 @@ fn invalid_params(id: RpcId, method: &str, why: &str) -> Response {
     )
 }
 
-/// `name` as a short quoted line: at most 40 characters, control characters escaped.
-fn shown_name(name: &str) -> String {
+/// `name`, which anybody may have sent, as a short quoted line: at most 40 characters, control
+/// characters escaped.
+pub(crate) fn shown_name(name: &str) -> String {
     let short: String = name.chars().take(40).collect();
     let more = if short.len() < name.len() { "..." } else { "" };
     format!("\"{}{more}\"", short.escape_debug())

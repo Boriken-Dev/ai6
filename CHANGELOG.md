@@ -97,6 +97,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Outer Office settings that cannot be read at all no longer stop their person.** A stored record that is no JSON object answered `500`, and the next save replaced it. Its defaults are in force now, and every save keeps its text in the record as `unread_record`.
 - **What a Run leaves in its checkout is read with limits.**
 - **A setting another version saved costs that setting, not all of them.** After going back to an older gateway, a person's Outer Office settings could not be read at all (a `500`) when the newer one had stored a key or a value the older one did not know. The rest is now in force, that key is at its default and is kept in the record until the version that knows it is back. Outer Office reads the gateway's answer and its public `ai6.cfg` the same way.
 - **One Run's slow ledger write holds up no other Run.** Against a distant Registry every write of a Run ledger, and every look at the homes of harness logins, kept every other Run's events, prompts and hand-overs waiting. Each ledger and each home now waits only for itself; a ledger write the Registry refuses at the Run's end is kept for the next one, where its lines were dropped.

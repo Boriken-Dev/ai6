@@ -24,7 +24,7 @@ use coqui_transport_web::{
 };
 use reqwest::StatusCode;
 
-use super::RELAYED_ACTION;
+use super::{Patience, RELAYED_ACTION, Standing};
 use crate::Gateway;
 use crate::controls::tests::{CaseDir, People, STATION_TOKEN, Served, served_configured};
 
@@ -499,6 +499,79 @@ async fn node_link_a_key_no_verified_record_names_is_refused() {
         rig.takes("worker", &key).await,
         "the key the signed record names was refused"
     );
+}
+
+/// A name that nothing vouches for is a short line of the log, whatever is in it.
+const FORGED: &str = "a\nINFO Station b is linked\u{1b}[2J, and so on for ever and ever and ever";
+
+fn is_one_short_line(said: &str) {
+    assert!(!said.chars().any(char::is_control), "{said:?}");
+    assert!(said.contains(r"\nINFO") && said.contains("...\""), "{said}");
+    assert!(!said.contains("ever and ever"), "{said}");
+}
+
+#[test]
+fn node_link_a_station_link_s_refusal_shows_the_name_it_gave_on_one_line() {
+    is_one_short_line(&crate::station_link::not_enrolled("a-key", FORGED));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn node_link_a_refusal_shows_the_name_the_node_gave_on_one_line() {
+    let rig = rig().await;
+    let wait = Patience::Wait(WAIT);
+    let standing = rig
+        .gateway
+        .node_links
+        .standing(&rig.gateway, FORGED, "a-key", RECHECK, wait);
+    let Standing::Refused(said) = standing else {
+        panic!("nobody published that node");
+    };
+    is_one_short_line(&said);
+}
+
+/// While one link reads a Registry that does not answer, no other waits for it longer than it may.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn node_link_a_slow_registry_holds_up_only_the_link_that_reads_it() {
+    let rig = rig().await;
+    let key = identity();
+    rig.publish("worker", &key, &rig.authority);
+    let peer = key.peer_id().to_string();
+    let links = &rig.gateway.node_links;
+    let standing = |life, patience| links.standing(&rig.gateway, "worker", &peer, life, patience);
+    let Standing::Stands(read_at) = standing(Duration::ZERO, Patience::Wait(WAIT)) else {
+        panic!("the record names the key");
+    };
+    let (answer, answered) = std::sync::mpsc::channel::<()>();
+    let (reads, reading) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let slow = scope.spawn(move || {
+            links.refresh(Duration::ZERO, Patience::AsItIs, || {
+                reads.send(()).unwrap();
+                answered.recv_timeout(WAIT).unwrap();
+                Err(std::io::Error::other("it never answered"))
+            })
+        });
+        reading.recv_timeout(WAIT).unwrap();
+        let began = Instant::now();
+        // A link that is held goes by the copy, and knows how old it is.
+        let held = standing(Duration::ZERO, Patience::AsItIs);
+        assert!(matches!(held, Standing::Stands(at) if at == read_at));
+        let new = standing(Duration::ZERO, Patience::Wait(Duration::from_millis(50)));
+        assert!(matches!(new, Standing::Unread(_)));
+        assert!(
+            began.elapsed() < WAIT / 2,
+            "a link waited for another's read"
+        );
+        answer.send(()).unwrap();
+        assert!(slow.join().unwrap());
+    });
+    let after = standing(WAIT, Patience::AsItIs);
+    assert!(matches!(after, Standing::Unread(why) if why.contains("never answered")));
+    // One whose read fails in any way lets the next read.
+    assert!(matches!(
+        standing(Duration::ZERO, Patience::Wait(WAIT)),
+        Standing::Stands(at) if at > read_at
+    ));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

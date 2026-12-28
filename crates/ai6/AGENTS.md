@@ -476,7 +476,8 @@ The generated Outer Office settings file also contains the Dart value class read
 Guatiao. `OoPreferenceStore::compare_oo_preferences(person, expected, preferences)` replaces a
 person's record atomically when it still matches `expected`, including an absent record. A stored key
 this version cannot read is not in force (`OoPreferences::into_json` leaves it out), is named once in
-the log, and stays in the record through both writes unless the new preferences set it.
+the log, and stays in the record through both writes unless the new preferences set it. Of a record that
+is no JSON object nothing is in force, and its text stays in the record as `unread_record`.
 
 ## Station runtime limits (`ai6::station::limits`)
 
