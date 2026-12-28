@@ -79,6 +79,7 @@ impl ExecuteInput {
 
 /// The shell command the input of an `execute` request names, whichever key the harness uses.
 // typed-boundary: free-form ACP's rawInput is the harness's own tool input, with no schema
+#[cfg_attr(not(feature = "daemon"), allow(dead_code))]
 pub(crate) fn command_of(input: &serde_json::Value) -> Option<String> {
     ExecuteInput::deserialize(input)
         .ok()

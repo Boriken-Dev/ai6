@@ -356,11 +356,13 @@ impl Loadout {
 
     /// The variables that say where requests go ([`moving`]), with the values a person with the right to the secrets
     /// has saved here.
+    #[cfg_attr(not(feature = "daemon"), allow(dead_code))]
     pub(crate) fn reviewed(&self) -> &BTreeSet<(String, String)> {
         &self.reviewed
     }
 
     /// Whether it gives the variable `name` the value `value`, in every Operation or in one.
+    #[cfg_attr(not(feature = "daemon"), allow(dead_code))]
     pub(crate) fn sets(&self, name: &str, value: &str) -> bool {
         std::iter::once(&self.env)
             .chain(self.operation_env.values())

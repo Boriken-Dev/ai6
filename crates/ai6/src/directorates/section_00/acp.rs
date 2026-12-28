@@ -42,7 +42,7 @@ pub(crate) use facade::Pace;
 pub use facade::{AcpFacade, Credential, FacadeAuth, TerminalFactory, ToolGate};
 #[cfg(feature = "daemon")]
 pub(crate) use facade::{prompt_text, reply};
-#[cfg(feature = "gate")]
+#[cfg(feature = "daemon")]
 pub(crate) use gate_decider::command_of;
 #[cfg(feature = "gate")]
 pub use gate_decider::{GateDecider, GateElicitor, elicitation_to_schema};
