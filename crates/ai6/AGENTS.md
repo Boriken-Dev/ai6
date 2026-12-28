@@ -6043,7 +6043,7 @@ their IDs is skipped); others load through `[station.plugins]` like any provider
 ABI; optional slots answer `GUATIAO_ERR_UNSUPPORTED` by default.
 
 ```rust
-pub const RESERVED_FIELDS: [&str; 7];  // provider, key, secret, env, green_ink, kinds, targets
+pub const RESERVED_FIELDS: [&str; 14]; // provider, key, secret, env, green_ink, kinds, targets, moved_from, named_by, put_request, retired, remove_request, remove_attempts, remove_after
 pub const BUILT_IN: [&str; 3];         // file, env, inline
 #[guatiao::kind(name = "ai6_secret", wrapper)]
 // Beside it `impl SecretProviderOffers for Mine {}`; a provider passing calls on implements `SecretProviderWrapper` instead.
