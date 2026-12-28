@@ -29,7 +29,7 @@ workdir = "/srv/work"
 
 | Key | Meaning |
 | --- | --- |
-| `access` | The transport: `"local"`, `{ ssh = { … } }`, `{ station = "<id>" }` (another Station's host, through [its Bohío node](stations.md#theaters-on-another-stations-host)), or `{ transport = { provider = "…", config = { … } } }` for any other transport provider; `{ ephemeral = { … } }` makes the Theater a template (see [Ephemeral Theaters](#ephemeral-theaters)). |
+| `access` | The transport: `"local"`, `{ ssh = { … } }`, `{ station = "<id>" }` (another Station's host, through [its Bohío node](stations.md#theaters-on-another-stations-host)), `{ node = { … } }` (a machine whose Bohío node is [no Station's](#a-machine-with-a-bohio-node-of-its-own)), or `{ transport = { provider = "…", config = { … } } }` for any other transport provider; `{ ephemeral = { … } }` makes the Theater a template (see [Ephemeral Theaters](#ephemeral-theaters)). |
 | `labels` | Labels an Operation's `station_labels` may match, overlaid on the Station's own. |
 | `agents` | Where the harness may run: `"auto"` (default), `"local"` or `"remote-hands"`. See [Two ways to work on a Theater](#two-ways-to-work-on-a-theater). |
 | `egress` | How the Theater reaches the provider's API: `"direct"` (default), `{ proxy = "http://…" }`, `"station"` (a proxy the Station provides over the transport's `forward`) or `"none"` (no internet). |
@@ -198,6 +198,53 @@ there is audited first.
 A Theater that has not answered yet is probed in the background, so a dead host never delays
 a check-in; until it answers the Theater is listed as unreachable with the reason, and
 placement rules it out.
+
+### A machine with a Bohío node of its own
+
+A machine that runs `bohio serve` and no Station is a Theater by its node's address and id:
+
+```toml
+[theater.build]
+access = { node = { endpoint = "tcp://build.example:7000", server = "sha256:…" } }
+
+[theater.lab]
+access = { node = { endpoint = "tcp://192.0.2.5:7000", server = "sha256:…", through = "build" } }
+```
+
+| Key | Meaning |
+| --- | --- |
+| `endpoint` | Where the node listens: `tcp://`, `ws://`, `wss://`, `webtransport://`, `pipe://` or `serial://`. `stdio://` is refused, since the Station would run a program that a record names, and so is an address with a user or password in it. A host name is looked up on the Station |
+| `server` | The id the node must prove, always named: `sha256:` and 64 hex digits, as `bohio id` prints it there. A node that proves another is refused, whatever carries the link |
+| `through` | The Theater whose node carries the link, when the Station cannot dial the endpoint itself: one whose access is `station` or `node`, which may name a further one. The endpoint is then `tcp://` or `pipe://`, as that Theater's machine reaches it |
+
+What the Station shows the node is its own node key, and what is granted to that key there is what the
+Theater can do:
+
+```console
+$ bohio peer approve sha256:… --allow info,fs.read,fs.write,exec,shell --fs-root /    # on that machine
+```
+
+Until it is granted, the Theater is unreachable and the reason holds the command with the key's id.
+
+With `through`, the carrying node must also grant this Station `forward.connect` and a rule for the
+endpoint: `connect = ["192.0.2.5:7000"]` in its `[peer."sha256:…".forward]` table, or `forward_connect`
+of the [grant](stations.md#the-stations-bohio-node) when it is a Station's. The rule names an address:
+the Station has looked up a host name by then. The carrying node passes sealed bytes on and cannot
+stand in for the far one. A `through` that names no declared Theater, one without a node, or a ring
+leaves the Theater unreachable with that reason, and the rest of the configuration is applied.
+
+The environment, the audit (`station.host.act` on `station:<this Station>`, with `theater=<id>`) and
+the reverse `forward` are those of `{ station = … }`. The gateway makes no grant for such a Theater:
+whoever keeps the machine does. The node is asked again every `[transports] reprobe_after` seconds what
+it offers, so a permission given or taken away there shows at the next answer, and a grant taken away
+ends the commands that run by it and leaves the Theater unreachable. The same holds for
+`{ station = … }`. Headquarters's own tools dial such a Theater with the node key of the Station that
+holds the lease, which the node must grant as well, and do not reach one that has `through`.
+
+A Station of a version without `node` that reads such a record refuses that configuration and keeps
+running the last one it accepted; started afresh it leaves out the record, with every record that names
+the Theater, and says so. Update the Stations a record applies to before storing it, or store it for
+one Station.
 
 ## Two ways to work on a Theater
 
