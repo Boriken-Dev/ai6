@@ -48,6 +48,7 @@ pub(in crate::station::server) struct MissionView {
     /// Whether a verdict has been recorded on the latest Run.
     pub(in crate::station::server) decided: bool,
     /// Why it stands there, when AI6 knows (a lost Run's cause, a block's code).
+    #[cfg(feature = "cables-mcp")]
     pub(in crate::station::server) reason: Option<String>,
 }
 
@@ -321,6 +322,7 @@ pub(in crate::station::server) fn run_view(
         since,
         unheld: closed || lapsed,
         decided: run.verdict.is_some(),
+        #[cfg(feature = "cables-mcp")]
         reason: run
             .lost
             .clone()
@@ -441,6 +443,7 @@ pub(in crate::station::server) fn missions(
                     since: queued_since(brief),
                     unheld: true,
                     decided: false,
+                    #[cfg(feature = "cables-mcp")]
                     reason: None,
                 });
             }

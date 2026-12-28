@@ -96,6 +96,7 @@ pub(in crate::station::server) fn take_up(state: &DaemonState) {
 }
 
 /// What a Station stopped on purpose is told, in the words every place uses.
+#[cfg(feature = "cables-mcp")]
 pub(in crate::station::server) fn said(stop: &StationStop) -> String {
     crate::wire::StationStopped::from(stop.clone()).line()
 }

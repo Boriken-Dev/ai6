@@ -249,6 +249,7 @@ impl LiveConfig {
     }
 
     /// The latest `station` `peers.*` policy findings, as the pairing status carries them.
+    #[cfg(feature = "publisher")]
     pub(super) fn peers_findings(&self) -> Vec<ai6_diptel::station::SettingFinding> {
         self.lock()
             .policy_findings

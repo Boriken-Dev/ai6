@@ -9,9 +9,12 @@
 //! again.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+#[cfg(any(feature = "cables-mcp", test))]
+use std::sync::atomic::{AtomicBool, AtomicUsize};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[cfg(any(feature = "cables-mcp", test))]
 use agent_client_protocol::UntypedMessage;
 use axum::body::{Body, Bytes};
 use axum::extract::{Request as HttpRequest, State};
@@ -47,9 +50,11 @@ const REQUEST_HEADERS: [&str; 5] = [
 ];
 const RESPONSE_HEADERS: [&str; 3] = ["content-type", "mcp-session-id", "cache-control"];
 /// The methods MCP's streamable HTTP transport uses.
+#[cfg(any(feature = "cables-mcp", test))]
 const METHODS: [&str; 3] = ["GET", "POST", "DELETE"];
 
 /// Bytes of the answer read from the endpoint and sent on at once.
+#[cfg(any(feature = "cables-mcp", test))]
 const CHUNK_BYTES: usize = 16 * 1024;
 
 fn encode(bytes: &[u8]) -> String {
@@ -355,17 +360,12 @@ impl Pending {
 
 /// The Station's side of a runner Run's Cable relay: answers each relayed request from the
 /// Station's own Cable endpoint for that Run, with its bearer.
-#[cfg_attr(
-    not(feature = "cables-mcp"),
-    allow(
-        dead_code,
-        reason = "only a Station with Cable tools answers the relay"
-    )
-)]
+#[cfg(any(feature = "cables-mcp", test))]
 pub(crate) struct CableTunnel {
     shared: Arc<TunnelShared>,
 }
 
+#[cfg(any(feature = "cables-mcp", test))]
 struct TunnelShared {
     key: String,
     url: String,
@@ -379,13 +379,7 @@ struct TunnelShared {
     reading: Mutex<BTreeMap<u64, Arc<AtomicBool>>>,
 }
 
-#[cfg_attr(
-    not(feature = "cables-mcp"),
-    allow(
-        dead_code,
-        reason = "only a Station with Cable tools answers the relay"
-    )
-)]
+#[cfg(any(feature = "cables-mcp", test))]
 impl CableTunnel {
     /// Answers Run `key`'s relayed requests from the endpoint at `url`, which takes
     /// `token`, within the `cable_*` keys of `limits`.
@@ -411,6 +405,7 @@ impl CableTunnel {
     }
 }
 
+#[cfg(any(feature = "cables-mcp", test))]
 impl crate::directorates::section_00::acp::ExtensionHandler for CableTunnel {
     fn handle(
         &self,
@@ -490,12 +485,14 @@ impl crate::directorates::section_00::acp::ExtensionHandler for CableTunnel {
     }
 }
 
+#[cfg(any(feature = "cables-mcp", test))]
 fn send(reply: &crate::directorates::section_00::acp::Notifier, answer: &Answer) -> bool {
     reply.notify(ANSWER, answer)
 }
 
 /// Makes `request` of the Station's endpoint and sends the answer back as it is read, until it
 /// ends, the harness stops reading, or the connection is gone.
+#[cfg(any(feature = "cables-mcp", test))]
 fn answer(
     shared: &TunnelShared,
     request: Request,

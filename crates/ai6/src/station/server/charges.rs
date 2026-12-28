@@ -579,6 +579,7 @@ impl Live {
     }
 
     /// The conditions the events of the turn under way name, none between turns.
+    #[cfg(any(feature = "cables-mcp", test))]
     fn woken_by(&self) -> Vec<ReportCondition> {
         self.woken_by
             .lock()
@@ -2277,6 +2278,7 @@ async fn run_wake(
     let mut now = now;
     if triaged {
         match triage::first_look(state, live, &events, now).await {
+            #[cfg(feature = "cables-mcp")]
             triage::Looked::Settled => return,
             triage::Looked::Escalate(why) => {
                 now = unix_now();

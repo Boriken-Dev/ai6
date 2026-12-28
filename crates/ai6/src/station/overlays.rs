@@ -1081,6 +1081,7 @@ pub(crate) fn prepare(
 /// The directory of the stored, verified copy of `record`, fetched first when the store does not
 /// hold its pin: what a caller that takes only some files of an overlay (Moneypenny's skills)
 /// reads from. An unpinned record is refused unless `[overlays] unpinned`.
+#[cfg(feature = "publisher")]
 pub(crate) fn fetch_root(
     identity: &str,
     record: &OverlayRecord,

@@ -629,6 +629,7 @@ impl RunnerLink {
 
     /// Asks the runner to send a `check_approval` through Run `key`'s Cable relay, which carries
     /// it to the Station attached to the Run: whether the harness's gate would be answered now.
+    #[cfg(any(feature = "cables-mcp", test))]
     pub(crate) fn probe_cable(&self, key: &str, timeout: Duration) -> Result<(), String> {
         let request = CableProbeParams {
             key,
@@ -999,6 +1000,7 @@ struct RunKey<'a> {
 struct NoParams {}
 
 /// The parameters of `_ai6/cable_probe`.
+#[cfg(any(feature = "cables-mcp", test))]
 #[derive(serde::Serialize)]
 struct CableProbeParams<'a> {
     key: &'a str,
