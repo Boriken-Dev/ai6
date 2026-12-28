@@ -18,7 +18,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::clone::{branch_name as ref_name, remove_tree};
-use crate::dir::Dir;
+use crate::dir::{Dir, open_in};
 use crate::place::{Allowance, Dirs, Of, Place, entries, is_id, name_in, open_file};
 use crate::worktree::{Failure, Runner, fail, git_path, git_with};
 
@@ -172,7 +172,7 @@ pub(crate) fn move_refs(place: &Place, moves: &[Move], why: &str) -> Result<(), 
         };
         let path = within.join(name);
         let held = Held::take(within, &path)?;
-        let now = match name_in(&path)? {
+        let now = match name_in(within, &path)? {
             Some(now) => Some(now),
             None => packed(&place.run, &place.dirs.common, name)?,
         };
@@ -232,7 +232,7 @@ pub(crate) fn move_refs(place: &Place, moves: &[Move], why: &str) -> Result<(), 
 
 fn packed_refs(run: &Runner, common: &Path) -> Result<Vec<u8>, Failure> {
     let path = common.join("packed-refs");
-    match open_file(&path)? {
+    match open_in(common, &path)? {
         Some(file) => Allowance::of(run).bytes(&path, &file),
         None => Ok(Vec::new()),
     }
@@ -279,14 +279,14 @@ fn move_in_tables(place: &Place, moves: &[Move], why: &str) -> Result<(), Failur
     let list = common.join("reftable").join("tables.list");
     let held = Held::take(common, &list)?;
     let tables = Dir::make(common, &common.join("reftable"))?;
-    let names = |path: &Path| -> Result<BTreeSet<String>, Failure> {
-        Ok(name_in(path)?
+    let names = |within: &Path, path: &Path| -> Result<BTreeSet<String>, Failure> {
+        Ok(name_in(within, path)?
             .unwrap_or_default()
             .lines()
             .map(str::to_owned)
             .collect())
     };
-    let before = names(&list)?;
+    let before = names(common, &list)?;
     let now = Place::open_on(&place.dirs, place.top(), place.top(), place.run, Of::Bare)?;
     let mut lines = String::new();
     for Move { name, was, to } in moves {
@@ -303,7 +303,7 @@ fn move_in_tables(place: &Place, moves: &[Move], why: &str) -> Result<(), Failur
         lines.as_bytes(),
     )?;
     let made = now.dir().join("reftable");
-    let after = names(&made.join("tables.list"))?;
+    let after = names(now.dir(), &made.join("tables.list"))?;
     let mut carried = Vec::new();
     let result = (|| {
         for name in after.difference(&before) {
@@ -552,7 +552,7 @@ fn admins(common: &Path) -> Result<Vec<PathBuf>, Failure> {
 /// The `.git` the copy of `admin` has, there or not, as the file in `admin` that names it says.
 fn dot_git_of(admin: &Path) -> Option<PathBuf> {
     // Named outright or relative to that directory.
-    let named = name_in(&admin.join("gitdir")).ok()??;
+    let named = name_in(admin, &admin.join("gitdir")).ok()??;
     (!named.is_empty()).then(|| admin.join(named))
 }
 
@@ -621,16 +621,16 @@ pub(crate) fn branches_in_use(source: &Place) -> Result<BTreeSet<String>, Failur
             let head = Place::open_on(&dirs, source.top(), source.top(), source.run, Of::Bare)
                 .and_then(|place| place.run(&["symbolic-ref", "--quiet", "HEAD"], &[]));
             used.extend(head.ok().map(|head| head.trim().to_owned()));
-        } else if let Ok(Some(head)) = name_in(&own.join("HEAD"))
+        } else if let Ok(Some(head)) = name_in(&own, &own.join("HEAD"))
             && let Some(branch) = head.strip_prefix("ref:")
         {
             used.insert(branch.trim().to_owned());
         }
         for left in ["rebase-merge/head-name", "rebase-apply/head-name"] {
-            used.extend(name_in(&own.join(left)).ok().flatten());
+            used.extend(name_in(&own, &own.join(left)).ok().flatten());
         }
         if own.join("BISECT_LOG").exists()
-            && let Ok(Some(branch)) = name_in(&own.join("BISECT_START"))
+            && let Ok(Some(branch)) = name_in(&own, &own.join("BISECT_START"))
         {
             used.insert(format!("refs/heads/{branch}"));
         }
@@ -702,7 +702,7 @@ fn fill_copy(
     let path = git_path(path.canonicalize().map_err(|error| fail(path, error))?);
     let dot = path.join(".git");
     // As Git named them, which an older one does outright whatever is asked.
-    let relative = name_in(&own.path().join("gitdir"))?
+    let relative = name_in(&own.path(), &own.path().join("gitdir"))?
         .is_some_and(|named| !Path::new(&named).is_absolute())
         && say_relative(source)?;
     let named = |from: &Path, to: &Path| {

@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 use crate::borrowed::Lenders;
 use crate::carry::{add_copy, admin_of, branches_in_use, prune, remove_branch, remove_copy};
 use crate::clone::branch_name as is_branch_name;
-use crate::place::{Allowance, Dirs, Of, Place, name_in, open_file, top_of};
+use crate::dir::open_in;
+use crate::place::{Allowance, Dirs, Of, Place, carry_shallow, name_in, top_of};
 use ai6::directorates::q::safehouse::{
     Change, CheckpointSpec, SafeHouseCheckpoint, SafeHouseDiff, SafeHouseExports, SafeHouseReport,
     SafeHouseSpec,
@@ -573,7 +574,7 @@ impl Worktree {
         if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_symlink()) {
             return Ok(false);
         }
-        let Some(file) = open_file(&path)? else {
+        let Some(file) = open_in(&self.path, &path)? else {
             return Ok(false);
         };
         let attributes = Allowance::of(&self.run).bytes(&path, &file)?;
@@ -738,7 +739,7 @@ impl Worktree {
         let found = fs::symlink_metadata(self.path.join(".git"))
             .ok()
             .filter(|meta| meta.is_file())
-            .and_then(|_| name_in(&self.path.join(".git")).ok().flatten())
+            .and_then(|_| name_in(&self.path, &self.path.join(".git")).ok().flatten())
             .and_then(|text| {
                 text.strip_prefix("gitdir:")
                     .map(|dir| dir.trim().to_owned())
@@ -1216,7 +1217,7 @@ fn free_branch(
 /// the repository's own worktree records, though none of them names it. Anything else at a
 /// Mission's path is not this provider's to move.
 fn was_worktree_of(common: &Path, path: &Path) -> bool {
-    let Ok(Some(pointer)) = name_in(&path.join(".git")) else {
+    let Ok(Some(pointer)) = name_in(path, &path.join(".git")) else {
         return false;
     };
     let normal = |text: &str| text.trim().replace('\\', "/").to_lowercase();
@@ -1240,8 +1241,8 @@ fn set_aside(path: &Path) -> Result<(), Failure> {
 #[derive(Clone)]
 struct Borrow {
     objects: PathBuf,
-    /// Where a shallow history ends, when it does.
-    shallow: PathBuf,
+    /// The repository, whose history may be shallow.
+    common: PathBuf,
     format: String,
     /// The commits offered as known when something is fetched, one on a line. Left to itself Git
     /// asks the repository the objects are in for its refs, with a command that reads the
@@ -1258,7 +1259,7 @@ impl Borrow {
         }
         Ok(Self {
             objects: place.objects(),
-            shallow: place.shallow(),
+            common: place.dirs.common.clone(),
             format: place.format().to_owned(),
             tips,
         })
@@ -1300,7 +1301,7 @@ impl CleanRemote {
         }
         let Borrow {
             objects,
-            shallow,
+            common,
             format,
             tips,
         } = borrowed.clone();
@@ -1338,7 +1339,8 @@ impl CleanRemote {
         fs::write(&file, format!("{}\n", clean.objects.to_string_lossy()))
             .map_err(|error| fail(&file, error))?;
         // A shallow checkout's history ends where this file says.
-        Allowance::of(run).carry(&shallow, &clean.dir.path().join("shallow"))?;
+        let shallow = clean.dir.path().join("shallow");
+        carry_shallow(&common, &shallow, &mut Allowance::of(run))?;
         clean.git(&["remote", "add", "origin", address])?;
         Ok(clean)
     }

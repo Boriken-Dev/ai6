@@ -173,7 +173,10 @@ run for a copy as "Every command" below says.
   - Carried over as data, afresh each time: `HEAD` with the branch it names, `packed-refs` (or the
     reftable), the index with its time and a split index's rest, `shallow`, `info/exclude`,
     `info/attributes`, `info/sparse-checkout`. The checkout's index, refs and stash are never
-    written. A file there that is a pipe or a device is refused.
+    written. A link, a pipe or a device in the place of any of
+    them, or of a directory above it in the git directory, is refused by name, and so is a line of
+    `packed-refs` or `shallow` that Git does not write, by its number alone. A file the configuration
+    includes may be a link.
   - Of the checkout's configuration (`config`, `config.worktree`, what they include without a
     condition) only these are taken: `core.` `abbrev`, `attributesFile`, `autocrlf`, `bigFileThreshold`,
     `checkStat`, `eol`, `excludesFile`, `fileMode`, `ignoreCase`, `longPaths`, `precomposeUnicode`,
@@ -209,7 +212,8 @@ run for a copy as "Every command" below says.
   once it is changed the diff shows what the file holds, not what its driver would store. A Git LFS
   file's change shows as its pointer in both. A driver the Station user's global or system configuration
   defines runs, and so does Git LFS as `git lfs install --local` writes it, keeping its files where the
-  checkout does.
+  checkout does, which must be in its git directory unless the Station user's own `lfs.storage` names
+  the same place.
 - `diff(bytes)`: `git diff <base>` with what is uncommitted, then the new files nothing tracks by
   name, then the submodules whose own files changed; cut to `bytes`.
 - `exports()`: for a clone, `git fetch --prune --no-tags <remote>` for every configured remote (a

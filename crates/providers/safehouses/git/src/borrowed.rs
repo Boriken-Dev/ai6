@@ -15,7 +15,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::carry::config_file;
-use crate::place::{Allowance, Place, open_file};
+use crate::dir::open_in;
+use crate::place::{Allowance, Place};
 use crate::worktree::{Failure, fail, git_path};
 
 /// Those a repository may borrow from when its work is pushed to `address`: one that lists the
@@ -99,7 +100,7 @@ impl Look<'_> {
             self.links(&dir, &mut Vec::new())?;
         }
         let list = real.join("info").join("alternates");
-        let Some(file) = open_file(&list)? else {
+        let Some(file) = open_in(&real, &list)? else {
             return Ok(());
         };
         let text = self.allowance.bytes(&list, &file)?;
@@ -152,7 +153,9 @@ impl Look<'_> {
             return Ok(false);
         };
         let config = self.place.dir().join("config.lender");
-        let there = self.allowance.carry(&lender.join("config"), &config)?;
+        let there = self
+            .allowance
+            .carry(lender, &lender.join("config"), &config)?;
         let may = there && self.lenders.lists(self.place, lender, &config);
         if may {
             self.within.push(lender.join("objects"));

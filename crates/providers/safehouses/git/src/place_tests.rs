@@ -1030,7 +1030,7 @@ fn a_file_is_read_within_the_time_of_a_command() {
         ..Runner::default()
     };
     let why = Allowance::of(&run)
-        .carry(&from, &root.path().join("to"))
+        .carry(root.path(), &from, &root.path().join("to"))
         .unwrap_err();
     assert!(why.contains("git_timeout_ms"), "{why}");
 }

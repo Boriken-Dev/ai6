@@ -1101,7 +1101,7 @@ fn a_link_in_the_repository_has_nothing_elsewhere_written_or_removed() {
     link_to_dir(&elsewhere, &dot.join("worktrees"));
     let spec = spec(&ground.repo, &ground.at("state"), "linked", None);
     let why = Worktree::open(&spec, Runner::default()).unwrap_err();
-    assert!(why.contains("nothing is written there"), "{why}");
+    assert!(why.contains("nothing is read or written there"), "{why}");
     assert_eq!(files_below(&elsewhere), [elsewhere.join("kept/gitdir")]);
     #[cfg(windows)]
     fs::remove_dir(dot.join("worktrees")).unwrap();
@@ -1689,4 +1689,143 @@ fn a_submodule_of_another_repository_is_not_read() {
     let saved = house.checkpoint(&saving(&text(&ground.remote), None));
     let listed = git(&ground.remote, &["ls-tree", &saved.unwrap().commit, "sub"]);
     assert!(listed.contains(commit.trim()), "{listed}");
+}
+
+/// A link in the place of a file Git keeps is not read through, at any part of the way there, and
+/// what it leads to is not said.
+#[test]
+fn a_link_in_the_git_directory_is_not_read_through() {
+    const SECRET: &str = "what-somebody-else-keeps";
+    let ground = ground();
+    let state = ground.at("state");
+    let house = open(&spec(&ground.repo, &state, "work", Some(&ground.remote)));
+    let beside = ground.at("beside");
+    fs::create_dir_all(&beside).unwrap();
+    let kept = [
+        "HEAD",
+        "index",
+        "packed-refs",
+        "exclude",
+        "shallow",
+        "ORIG_HEAD",
+    ];
+    for name in kept {
+        fs::write(beside.join(name), format!("{SECRET}\n")).unwrap();
+    }
+    let common = ground.repo.join(".git");
+    let own = house.admin.clone().unwrap();
+    let mut links = vec![
+        (common.join("packed-refs"), "packed-refs", false),
+        (common.join("shallow"), "shallow", false),
+        (common.join("info"), "", true),
+        (own.join("HEAD"), "HEAD", false),
+        (own.join("index"), "index", false),
+        (own.join("ORIG_HEAD"), "ORIG_HEAD", false),
+    ];
+    // Windows lets only some users make a link to a file.
+    let probe = ground.at("probe");
+    #[cfg(windows)]
+    let may = std::os::windows::fs::symlink_file(&beside, &probe).is_ok();
+    #[cfg(unix)]
+    let may = std::os::unix::fs::symlink(&beside, &probe).is_ok();
+    if !may {
+        println!("skipped: this user makes no link to a file");
+        links.retain(|(_, _, dir)| *dir);
+    }
+    for (path, name, dir) in links {
+        let aside = ground.at("aside");
+        let there = path.exists();
+        if there {
+            fs::rename(&path, &aside).unwrap();
+        }
+        let to = beside.join(name);
+        if dir {
+            link_to_dir(&to, &path);
+        } else {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&to, &path).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_file(&to, &path).unwrap();
+        }
+        let refused = house.checkpoint(&saving(&text(&ground.remote), None));
+        let why = refused.unwrap_err();
+        assert!(why.contains("a link"), "{}: {why}", path.display());
+        assert!(!why.contains(SECRET), "{why}");
+        #[cfg(unix)]
+        fs::remove_file(&path).unwrap();
+        #[cfg(windows)]
+        if dir {
+            fs::remove_dir(&path).unwrap();
+        } else {
+            fs::remove_file(&path).unwrap();
+        }
+        if there {
+            fs::rename(&aside, &path).unwrap();
+        }
+    }
+    house
+        .checkpoint(&saving(&text(&ground.remote), None))
+        .unwrap();
+}
+
+/// Git prints a line it does not know, and the file may be another's by a way that is no link.
+#[test]
+fn a_line_git_does_not_write_is_not_said() {
+    const SECRET: &str = "what-somebody-else-keeps";
+    let ground = ground();
+    let state = ground.at("state");
+    let house = open(&spec(&ground.repo, &state, "work", Some(&ground.remote)));
+    git(&ground.repo, &["pack-refs", "--all"]);
+    let common = ground.repo.join(".git");
+    let id = git(&ground.repo, &["rev-parse", "HEAD"]);
+    for (name, before) in [
+        (
+            "packed-refs",
+            fs::read_to_string(common.join("packed-refs")).unwrap(),
+        ),
+        ("shallow", id),
+    ] {
+        let path = common.join(name);
+        let was = fs::read(&path).ok();
+        fs::write(&path, format!("{before}{SECRET}\n")).unwrap();
+        let refused = house.checkpoint(&saving(&text(&ground.remote), None));
+        let why = refused.unwrap_err();
+        let line = format!("line {} ", before.lines().count() + 1);
+        assert!(why.contains(name) && why.contains(&line), "{why}");
+        assert!(!why.contains(SECRET), "{why}");
+        match was {
+            Some(was) => fs::write(&path, was).unwrap(),
+            None => fs::remove_file(&path).unwrap(),
+        }
+    }
+    house
+        .checkpoint(&saving(&text(&ground.remote), None))
+        .unwrap();
+}
+
+/// Where Git LFS keeps its files is a directory of the repository, whatever the checkout says.
+#[test]
+fn large_files_are_kept_in_the_repository() {
+    let ground = ground();
+    let state = ground.at("state");
+    let house = open(&spec(&ground.repo, &state, "work", Some(&ground.remote)));
+    let save = || house.checkpoint(&saving(&text(&ground.remote), None));
+    let beside = ground.at("beside");
+    fs::create_dir_all(&beside).unwrap();
+    for outside in [
+        text(&beside),
+        "../../beside".to_owned(),
+        "../../new".to_owned(),
+    ] {
+        set(&ground.repo, "lfs.storage", &outside);
+        let why = save().unwrap_err();
+        assert!(why.contains("git config --global lfs.storage"), "{why}");
+    }
+    set(&ground.repo, "lfs.storage", "large/files");
+    save().unwrap();
+    git(&ground.repo, &["config", "--unset", "lfs.storage"]);
+    save().unwrap();
+    link_to_dir(&beside, &ground.repo.join(".git/lfs"));
+    let why = save().unwrap_err();
+    assert!(why.contains("outside itself"), "{why}");
 }

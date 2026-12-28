@@ -27,15 +27,16 @@ pub(crate) struct Dir {
 }
 
 fn no_directory() -> io::Error {
-    io::Error::other("a link or no directory, so nothing is written there")
+    io::Error::other("a link or no directory, so nothing is read or written there")
 }
 
 fn no_file() -> io::Error {
-    io::Error::other("a link or no regular file, so it is left as it is")
+    io::Error::other("a link, or not a regular file, so it is left as it is")
 }
 
 impl Dir {
-    /// The directory `dir`, `within` or below it, or `None` when it is not there.
+    /// The directory `dir`, `within` or below it, or `None` when it is not there, a file in the
+    /// place of one above it included.
     pub(crate) fn open(within: &Path, dir: &Path) -> Result<Option<Self>, Failure> {
         Self::walk(within, dir, false)
     }
@@ -59,6 +60,7 @@ impl Dir {
                 return Err(format!("{} is not a plain path", dir.display()));
             };
             let next = match at.child(name) {
+                Err(_) if !make && at.has_file(name) => return Ok(None),
                 Err(error) if error.kind() == ErrorKind::NotFound => {
                     if !make {
                         return Ok(None);
@@ -101,16 +103,26 @@ impl Dir {
             .map_err(|error| fail(&self.path.join(name), error))
     }
 
-    /// Opens the file `name` to read, or `None` when there is none. Anything but a regular file is
-    /// refused.
+    /// Whether `name` is a regular file and no link to one.
+    fn has_file(&self, name: &OsStr) -> bool {
+        fs::symlink_metadata(self.path.join(name)).is_ok_and(|meta| meta.is_file())
+    }
+
+    /// Opens the file `name` to read, or `None` when there is none, or a directory: Git leaves the
+    /// empty ones of refs it removed. A link, a pipe and a device are refused.
     pub(crate) fn read(&self, name: &OsStr) -> Result<Option<fs::File>, Failure> {
-        let opened = match self.open_to_read(name) {
+        let path = self.path.join(name);
+        let error = match self.open_to_read(name).and_then(regular) {
+            Ok(file) => return Ok(Some(file)),
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
-            opened => opened.and_then(regular),
+            Err(error) => error,
         };
-        opened
-            .map(Some)
-            .map_err(|error| fail(&self.path.join(name), error))
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => Ok(None),
+            // Windows says of some that access is denied.
+            Ok(meta) if !meta.is_file() => Err(fail(&path, no_file())),
+            _ => Err(fail(&path, error)),
+        }
     }
 
     /// Adds `lines` to the file `name`, made when it is not there.
@@ -130,6 +142,18 @@ impl Dir {
             drop(child);
             let _ = self.remove_dir(name);
         }
+    }
+}
+
+/// Opens the regular file `path`, `within` or below it, or `None` when there is none, through no
+/// link at any part of the way from `within` down.
+pub(crate) fn open_in(within: &Path, path: &Path) -> Result<Option<fs::File>, Failure> {
+    let (Some(above), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(format!("{} is no file's path", path.display()));
+    };
+    match Dir::open(within, above)? {
+        Some(dir) => dir.read(name),
+        None => Ok(None),
     }
 }
 
