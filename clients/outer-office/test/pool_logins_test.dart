@@ -11,6 +11,10 @@ import 'package:outer_office/shell/attention_summary.dart';
 import 'package:outer_office/shell/oo_freshness.dart';
 import 'package:outer_office/theme/oo_icon.dart';
 
+import 'package:outer_office/agents/agent_hub.dart';
+import 'package:outer_office/agents/agents_page.dart';
+import 'package:outer_office/theme/oo_theme.dart';
+
 import 'attention_fake.dart';
 import 'pools_test.dart' show account;
 import 'routes_test.dart' show locations;
@@ -166,6 +170,90 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('an account that needs a person has that sign on its Agent', (
+    tester,
+  ) async {
+    final board = await _board(
+      [],
+      accounts: [
+        _healthy(),
+        _needsPerson(),
+        {..._needsPerson(), 'account': 'gamma', 'limited_until': _now + 3600},
+        account('delta', limitedUntil: _now + 3600),
+      ],
+    );
+    addTearDown(board.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ooTheme(OoThemeId.light),
+        home: Scaffold(
+          body: AgentRoutes(
+            board: board,
+            agent: '007',
+            reads: const [
+              (
+                'G',
+                AgentSummary(
+                  agent: '007',
+                  posted: true,
+                  operation: AgentTallySummary(),
+                  routes: [AgentRouteSummary(handler: 'claude', pool: 'team')],
+                ),
+              ),
+            ],
+            changed: () async {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final tokens = OoTokens.of(tester.element(find.byType(AgentRoutes)));
+    Finder row(String name) => find.byKey(ValueKey('limit-team-$name'));
+    (IconData?, Color?) sign(String name) {
+      final icon = tester.widget<Icon>(
+        find.descendant(of: row(name), matching: find.byType(Icon)),
+      );
+      return (icon.icon, icon.color);
+    }
+
+    Finder says(String name, String words) =>
+        find.descendant(of: row(name), matching: find.textContaining(words));
+
+    expect(sign('alpha'), (Icons.check_circle_outline, tokens.success));
+    for (final name in ['beta', 'gamma']) {
+      expect(sign(name), (Icons.warning_amber, tokens.warning), reason: name);
+      expect(
+        says(name, 'Needs a person: no login is kept'),
+        findsOneWidget,
+        reason: name,
+      );
+    }
+    expect(sign('delta'), (Icons.hourglass_bottom, tokens.danger));
+    expect(says('delta', 'Limited, back'), findsOneWidget);
+  });
+
+  testWidgets('the sign beside an account on Account Pools has its colour', (
+    tester,
+  ) async {
+    final board = await _board([]);
+    addTearDown(board.dispose);
+    await openAt(tester, board, '/pools', size: const Size(1280, 800));
+
+    final tokens = OoTokens.of(tester.element(find.text('team/beta')));
+    Icon sign(String name) => tester.widget<Icon>(
+      find.descendant(
+        of: find
+            .ancestor(of: find.text('team/$name'), matching: find.byType(Row))
+            .first,
+        matching: find.byType(Icon),
+      ),
+    );
+    expect(sign('beta').icon, Icons.warning_amber);
+    expect(sign('beta').color, tokens.warning);
+    expect(sign('alpha').icon, Icons.vpn_key_outlined);
+  });
 
   testWidgets('the actions show only with pool.manage', (tester) async {
     final board = await _board([]);
