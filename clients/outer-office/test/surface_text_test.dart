@@ -4,8 +4,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/surface_text.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
 import 'surface_support.dart';
 
 Future<void> _show(WidgetTester tester, String text) async {
@@ -14,7 +14,7 @@ Future<void> _show(WidgetTester tester, String text) async {
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
-      theme: ooTheme(OoThemeId.values.first),
+      theme: ooTheme(OoSide.values.first),
       home: Scaffold(
         body: SingleChildScrollView(
           child: SurfaceText(text, words: (words) => Text('words:$words')),

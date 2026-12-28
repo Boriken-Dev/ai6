@@ -2,14 +2,14 @@ import 'package:caney/shell.dart' show NoticeAction, NoticeKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/shell/oo_notices.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
 import 'shell_test.dart' show demoAt;
 
 late OoNotice _begun;
 
 Widget _app({required bool second}) => MaterialApp(
-  theme: ooTheme(OoThemeId.classic),
+  theme: ooTheme(OoSide.dossierLight),
   home: Scaffold(
     body: OoNoticeHost(
       main: true,
@@ -53,7 +53,7 @@ void main() {
         var done = 0;
         await tester.pumpWidget(
           MaterialApp(
-            theme: ooTheme(OoThemeId.classic),
+            theme: ooTheme(OoSide.dossierLight),
             home: Scaffold(
               body: OoNoticeHost(
                 main: true,
@@ -103,7 +103,7 @@ void main() {
   testWidgets('a notice shows code without its backticks', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
-        theme: ooTheme(OoThemeId.classic),
+        theme: ooTheme(OoSide.dossierLight),
         home: Scaffold(
           body: OoNoticeHost(
             main: true,

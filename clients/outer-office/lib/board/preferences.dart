@@ -4,30 +4,30 @@ part of '../main.dart';
 // ignore_for_file: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
 
 extension MissionBoardBoardPreferences on MissionBoard {
-  /// Switches to a theme id or `system` and stores the choice.
-  void setThemeId(String themeId) {
-    restoreThemeId(themeId);
-    _cacheTheme();
-    if (deploymentConfig != null && accessToken != null) {
-      _storeChoice({
-        'appearance': {'theme': this.themeId},
-      });
-    }
-  }
-
-  void _cacheTheme() {
-    final persist = appearance?.saveTheme ?? onThemeChanged;
-    if (persist != null) {
-      unawaited(persist(themeId).catchError((Object _) {}));
-    }
-  }
-
-  /// Applies a stored theme preference without storing it again.
-  void restoreThemeId(String? themeId) {
-    final theme = ooThemePreference(themeId);
-    if (theme == this.themeId) return;
-    this.themeId = theme;
+  /// Keeps what the person chose of the look and mode, `[oo.appearance]`'s own keys.
+  void _keepLook(Map<String, String> chosen) {
+    _look = looks.choice;
     notifyListeners();
+    _cacheLook();
+    if (deploymentConfig != null && accessToken != null) {
+      _storeChoice({'appearance': chosen});
+    }
+  }
+
+  void _cacheLook() => unawaited(
+    appearance?.saveLook(_look).catchError((Object _) {}) ?? Future.value(),
+  );
+
+  /// Applies a look and mode chosen before without storing them again.
+  void restoreLook(AppearanceChoice choice) {
+    if (choice == _look) return;
+    _setLook(choice);
+    notifyListeners();
+  }
+
+  void _setLook(AppearanceChoice choice) {
+    _look = choice;
+    _looks?.choice = choice;
   }
 
   /// Turns the wallpaper on or off and stores the choice for the person.
@@ -44,6 +44,7 @@ extension MissionBoardBoardPreferences on MissionBoard {
   void restoreBackdrop(bool? backdrop) {
     if ((backdrop ?? true) == this.backdrop) return;
     this.backdrop = backdrop ?? true;
+    _looks?.wallpaper = this.backdrop;
     notifyListeners();
   }
 
@@ -158,7 +159,7 @@ extension MissionBoardBoardPreferences on MissionBoard {
         );
         _editorVersion = saved.version;
         _applyPersonalConfig(saved.settings);
-        _cacheTheme();
+        _cacheLook();
         notifyListeners();
       });
 
@@ -195,7 +196,7 @@ extension MissionBoardBoardPreferences on MissionBoard {
               : current.settings;
           if (accessToken != token) return;
           _applyPersonalConfig(stored);
-          await device.saveTheme(themeId);
+          await device.saveLook(_look);
           await device.forgetLegacy(legacy.keys);
           return;
         } on OoPreferencesChanged {
@@ -216,8 +217,17 @@ extension MissionBoardBoardPreferences on MissionBoard {
     _personalConfig = personal == null ? null : effective;
     if (showChoices) {
       _chosenFontSize = null;
-      themeId = effective.defaultTheme();
+      // A gateway from before `look` and `mode` answers the `theme` it holds: it is drawn, and
+      // stays that gateway's to keep.
+      final appearance = _unreadPreferences['appearance'];
+      _setLook(
+        OoConfig.choiceOfTheme(
+              appearance is Map ? appearance['theme'] : null,
+            ) ??
+            effective.choice,
+      );
       backdrop = effective.backdrop;
+      _looks?.wallpaper = backdrop;
       if (accessToken != null) {
         OoTablePreferences.bind(
           this,

@@ -10,6 +10,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:caney/appearance.dart' show AppearanceChoice;
 import 'package:caney/sign_in.dart' show PasskeyAuthenticator;
 import 'package:caney/shell.dart' show ShellLayout;
 import 'package:caney/windows.dart' show AppWindows, MainWindow, WindowsHost;
@@ -205,7 +206,7 @@ Future<void> _startWeb() async {
   final board = MissionBoard(
     apiOrigin: _apiOrigin(config),
     demo: _demoMode,
-    themeId: config.defaultTheme(warn: debugPrint),
+    look: config.choice,
     backdrop: config.backdrop,
     deploymentConfig: _demoMode ? null : config,
     appearance: appearance,
@@ -257,7 +258,7 @@ Future<void> _startDesktop() async {
   final board = MissionBoard(
     apiOrigin: _apiOrigin(config),
     demo: _demoMode,
-    themeId: config.defaultTheme(warn: debugPrint),
+    look: config.choice,
     backdrop: config.backdrop,
     deploymentConfig: _demoMode ? null : config,
     appearance: appearance,
@@ -283,7 +284,7 @@ Future<void> _startDesktop() async {
 /// Now in Unix seconds, from which the sample data's times are measured.
 double _demoNow() => ooClock().millisecondsSinceEpoch / 1000;
 
-/// The last theme is needed before the gateway knows who's signing in. Older versions also
+/// The last look and mode are needed before the gateway knows who's signing in. Older versions also
 /// kept personal choices here. Their keys are consumed once a sign-in has read and saved them.
 class AppearancePreferences {
   AppearancePreferences(Future<SharedPreferences> preferences)
@@ -291,23 +292,44 @@ class AppearancePreferences {
   AppearancePreferences.browser() : _load = SharedPreferences.getInstance;
 
   final Future<SharedPreferences> Function() _load;
-  static const themeKey = 'oo.pre_sign_in_theme';
+  static const lookKey = 'oo.pre_sign_in_look';
+  static const modeKey = 'oo.pre_sign_in_mode';
+  static const _formerThemeKey = 'oo.pre_sign_in_theme';
   static const _legacyThemeKey = 'oo.theme';
   static const _legacyBackdropKey = 'oo.backdrop';
   static const _legacyDensityKey = 'oo.table_density';
   static const _legacyMissionsKey = 'oo.missions_table';
 
-  Future<void> saveTheme(String themeId) async {
-    await (await _load()).setString(themeKey, themeId);
+  Future<void> saveLook(AppearanceChoice choice) async {
+    final preferences = await _load();
+    for (final (key, value) in [
+      (lookKey, choice.look),
+      (modeKey, choice.mode),
+    ]) {
+      await (value.isEmpty
+          ? preferences.remove(key)
+          : preferences.setString(key, value));
+    }
+    await preferences.remove(_formerThemeKey);
   }
 
+  /// The look and mode last drawn on this device, over the deployment's.
   Future<void> restore(MissionBoard board) async {
     final preferences = await _load();
     if (board.accessToken != null) return;
-    final theme =
-        preferences.getString(themeKey) ??
-        preferences.getString(_legacyThemeKey);
-    if (theme != null) board.restoreThemeId(theme);
+    final moved = OoConfig.choiceOfTheme(
+      preferences.get(_formerThemeKey) ?? preferences.get(_legacyThemeKey),
+    );
+    final look = preferences.getString(lookKey) ?? moved?.look;
+    final mode = preferences.getString(modeKey) ?? moved?.mode;
+    if (look == null && mode == null) return;
+    board.restoreLook(
+      AppearanceChoice(
+        look: look ?? board.look.look,
+        mode: mode ?? board.look.mode,
+      ),
+    );
+    if (moved != null) await saveLook(board.look);
   }
 
   /// The former device and browser settings, with person-scoped choices taking precedence.
@@ -331,7 +353,10 @@ class AppearancePreferences {
     final density = held(_legacyDensityKey);
     final missions = held(_legacyMissionsKey);
     final appearance = <String, Object?>{
-      if (theme is String) 'theme': ooThemePreference(theme),
+      if (OoConfig.choiceOfTheme(theme) case final choice?) ...{
+        'look': choice.look,
+        'mode': choice.mode,
+      },
       if (backdrop is bool) 'backdrop': backdrop,
       if (OoDensity.values.any((one) => one.name == density))
         'table_density': density,
@@ -392,10 +417,8 @@ class MissionBoard extends ChangeNotifier
     required this.apiOrigin,
     this.demo = false,
     this.terminalRuntimeError,
-    String themeId = 'night-ops',
+    this._look = const AppearanceChoice(),
     this.backdrop = true,
-    this.onThemeChanged,
-
     this.deploymentConfig,
     this.appearance,
     this.assistantChannel,
@@ -406,8 +429,7 @@ class MissionBoard extends ChangeNotifier
     OoLimits limits = const OoLimits(),
     PasskeyCredentials? passkeyCredentials,
     PasskeyAuthenticator? passkeyAuthenticator,
-  }) : themeId = ooThemePreference(themeId),
-       passkeyCredentials = passkeyCredentials ?? platformPasskeyCredentials(),
+  }) : passkeyCredentials = passkeyCredentials ?? platformPasskeyCredentials(),
        passkeyAuthenticator =
            passkeyAuthenticator ?? PasskeyAuthenticator.platform,
        _defaultPollInterval = pollInterval,
@@ -819,8 +841,6 @@ class MissionBoard extends ChangeNotifier
     });
   }
 
-  final Future<void> Function(String themeId)? onThemeChanged;
-
   /// Opens the channel to Moneypenny; without one, her socket on [apiOrigin]. Tests give a
   /// fake one.
   final AssistantChannel Function()? assistantChannel;
@@ -1094,10 +1114,19 @@ class MissionBoard extends ChangeNotifier
 
   bool loading = true;
 
-  /// The person's theme: a theme id or `system` ([ooThemePreference]).
-  String themeId;
+  /// The look and mode in force before a default of the app's: the person's, else the deployment's.
+  AppearanceChoice get look => _look;
+  AppearanceChoice _look;
 
-  /// Whether the theme's wallpaper is painted where one may be.
+  /// What draws the app in [look] and [backdrop], for each of its windows.
+  OoAppearance get looks => _looks ??= OoAppearance(
+    choice: _look,
+    wallpaper: backdrop,
+    onChosen: _keepLook,
+  );
+  OoAppearance? _looks;
+
+  /// Whether the look's wallpaper is painted where one may be.
   bool backdrop;
 
   static const _ooPreferencesPath = '/v1/user/oo-preferences';
@@ -2844,9 +2873,9 @@ class MissionBoard extends ChangeNotifier
     pendingMethods = const [];
     pendingEnds = null;
     accessToken = null;
-    final priorTheme = themeId;
+    final priorLook = _look;
     _applyPersonalConfig(null);
-    themeId = priorTheme;
+    _setLook(priorLook);
     _preferencesReady = false;
     _editorVersion = null;
     _chosenFontSize = null;
@@ -3013,6 +3042,7 @@ class MissionBoard extends ChangeNotifier
   void dispose() {
     accessToken = null;
     _away?.dispose();
+    _looks?.dispose();
     OoTablePreferences.release(this);
     openRuns.dispose();
     _poll?.cancel();

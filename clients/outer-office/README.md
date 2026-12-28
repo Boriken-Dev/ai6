@@ -98,7 +98,7 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
 - Stations, with tabs for every Station's Theaters, each Station's settings (its Mission
   capacity and resource limits: the free memory and CPU past which it takes no new
   Missions; 0 MiB and 100% turn them off) and a placement preview.
-- Overview, the page Outer Office opens on, with the theme's map as its background: four
+- Overview, the page Outer Office opens on, with the look's map as its background: four
   columns (two on a medium window, one on a phone), each a count that opens its page with
   the list behind it under it, scrolling inside its own panel so the page does not grow:
   Operations (every Operation the person can see, each with the share of its Missions done,
@@ -244,25 +244,24 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
 - Audit log for operators with `audit.read`, each action in words with its name on hover;
   the account page (`#/profile`, tabs Overview, Permissions with a tester, API keys, Compartments,
   Moneypenny memory, Preferences and Audit trail) and sign-out.
-- Sign-in: the wordmark over the theme's wallpaper, the account and password form, and the
+- Sign-in: the wordmark over the look's wallpaper, the account and password form, and the
   reason a try was refused; the login limit's wait counts down and holds **Continue**.
-- Six themes from the Outer Office design kit (Night Ops, the default, Black Ops, Dusk,
-  Classic, Light and Red File) or the system's light or dark setting, stored in the person's
-  settings record at Universal Exports. The app recalls the last theme before sign-in.
-  Settings (the person's chip in the top bar) show each
-  theme as a miniature of its page, panel, selected row and button, with its name, a line
-  on its character and a check mark on the chosen one; a choice applies at once. Every
-  colour text is drawn in reaches WCAG AA (4.5:1) where it is drawn, panels over art
-  included; each theme's eight chart colours stay apart for colour-blind readers. The
-  system's reduced motion stops theme and page transitions, and its high contrast drops
-  every glow, decorative gradient and picture. The person's **Wallpaper** choice puts art
-  behind sign-in, the Overview hero and empty pages only. The hero is decorative: a world
-  map with glowing routes (Night Ops as drawn, Black Ops quieter in its greys, Red File in
-  its crimson), a Westminster skyline (Dusk), or pale cartographic contours on paper
-  (Light as drawn, Classic in its own paper and ink); nothing is plotted on it, and its
-  text sits on a solid panel. Accent edges and glow mark only the selection and the
-  primary action. Large icons (stat tiles, recent activity, the phone menu) are duotone
-  drawings of the kit's icons in the theme's accent.
+- Five looks, each with a light and a dark side: Office (the default), Dossier, Black Ops, Red File
+  and High contrast. A look is one choice and the mode (System, Light or Dark) another; both are kept
+  in the person's settings record at Universal Exports, and the app recalls the last ones before
+  sign-in. Settings (the person's chip in the top bar) show each look as a tile with a picture of both
+  sides, a line on its character and a check mark on the chosen one; a choice applies at once.
+  Every colour text is drawn in reaches WCAG AA (4.5:1) where it is drawn, panels over art included;
+  each side's eight chart colours stay apart for colour-blind readers. The system's reduced motion
+  stops the transitions, and while it asks for high contrast every look is drawn in High contrast's
+  colours (7:1), with no glow, decorative gradient or picture. The person's **Wallpaper** choice puts
+  art behind sign-in, the Overview hero and empty pages only; Red File and High contrast have no
+  wallpaper. The hero is decorative: a world map with glowing routes (Office's dark side as drawn,
+  Black Ops quieter in its greys, Red File in its crimson), a Westminster skyline (Dossier's dark
+  side), or pale cartographic contours on paper (the light sides); nothing is plotted on it, and its
+  text sits on a solid panel. Accent edges and glow mark only the selection and the primary action.
+  Large icons (stat tiles, recent activity, the phone menu) are duotone drawings of the kit's icons
+  in the look's accent.
 
 ## Forms
 

@@ -10,6 +10,7 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/top_bar.dart' show UserChip;
 import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
 import 'moneypenny_off_test.dart' show profile;
 
 const _fakeSecret = 'oo_key_FAKE_not_a_real_secret';
@@ -103,8 +104,7 @@ Future<(MissionBoard, _Gateway)> _open(
   addTearDown(board.dispose);
   await tester.pumpWidget(
     OoMaterialApp(
-      themeId: 'light',
-      backdrop: false,
+      appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
       title: 'test',
       home: Scaffold(
         body: SingleChildScrollView(child: KeysSection(board: board)),
@@ -165,8 +165,7 @@ void main() {
     addTearDown(board.dispose);
     await tester.pumpWidget(
       OoMaterialApp(
-        themeId: 'light',
-        backdrop: false,
+        appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
         title: 'test',
         home: Scaffold(body: KeysSection(board: board)),
       ),

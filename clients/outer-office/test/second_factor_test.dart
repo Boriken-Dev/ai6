@@ -11,6 +11,7 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 import 'package:qr/qr.dart';
 
+import 'looks.dart';
 import 'sign_in_test.dart' show Api, desktop, open, tryToSignIn;
 
 const _json = {'content-type': 'application/json'};
@@ -164,8 +165,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(
         OoMaterialApp(
-          themeId: 'light',
-          backdrop: false,
+          appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
           title: 'test',
           home: Scaffold(
             body: SingleChildScrollView(

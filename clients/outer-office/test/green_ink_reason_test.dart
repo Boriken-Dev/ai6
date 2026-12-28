@@ -3,7 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/green_ink/green_ink_reason.dart';
 import 'package:outer_office/shell/oo_markdown.dart';
-import 'package:outer_office/theme/oo_theme.dart';
+
+import 'looks.dart';
 
 const _pages = [
   SourcePageSummary(
@@ -46,7 +47,7 @@ Future<List<Uri>> _shown(
   final opened = <Uri>[];
   await tester.pumpWidget(
     MaterialApp(
-      theme: ooTheme(OoThemeId.values.first),
+      theme: ooTheme(OoSide.values.first),
       home: Scaffold(
         body: SingleChildScrollView(
           child: GreenInkReason(

@@ -6,6 +6,7 @@ import 'package:outer_office/routes/oo_filters.dart';
 import 'package:outer_office/shell/missions_board.dart' show RunDetailPane;
 import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
 import 'tab_finders.dart';
 
 /// Counts how often its state was made, as a live terminal's connection would be.
@@ -32,8 +33,7 @@ class _MadeState extends State<_Made> {
 
 void main() {
   Widget app(Widget child, {double width = 800}) => OoMaterialApp(
-    themeId: 'light',
-    backdrop: false,
+    appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
     title: 't',
     home: Scaffold(
       body: Center(
@@ -166,8 +166,7 @@ void main() {
     addTearDown(board.dispose);
     await tester.pumpWidget(
       OoMaterialApp(
-        themeId: 'light',
-        backdrop: false,
+        appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
         title: 't',
         home: Scaffold(
           body: RunDetailPane(

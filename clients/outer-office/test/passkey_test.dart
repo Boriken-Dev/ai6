@@ -10,6 +10,7 @@ import 'package:outer_office/factors/passkeys_section.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
 import 'sign_in_test.dart' show Api, desktop;
 
 const _json = {'content-type': 'application/json'};
@@ -203,8 +204,7 @@ Future<MissionBoard> _account(
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     OoMaterialApp(
-      themeId: 'light',
-      backdrop: false,
+      appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
       title: 'test',
       home: Scaffold(
         body: SingleChildScrollView(child: PasskeysSection(board: board)),

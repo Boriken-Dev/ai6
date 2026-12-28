@@ -7,7 +7,8 @@ use std::{fs, io};
 
 use serde::Serialize;
 
-use crate::bootstrap::oo::OoSettings;
+use crate::bootstrap::oo::{OoSettings, look_and_mode};
+use crate::directorates::m::records;
 use crate::wire::{OpaqueJson, Ordered};
 
 use super::principals::PrincipalRecord;
@@ -32,6 +33,8 @@ pub struct OoPreferences {
     /// What this version cannot read, by table: the whole of a table it does not know, and of
     /// another the keys it does not take.
     kept: Members,
+    /// Whether the record held a `theme`, which is read as `look` and `mode`.
+    moved: bool,
 }
 
 impl OoPreferences {
@@ -53,12 +56,19 @@ impl OoPreferences {
         Ok(Self {
             written,
             kept: Members::default(),
+            moved: false,
         })
     }
 
     /// The validated definition as written, without what this version cannot read.
     pub fn into_json(self) -> OpaqueJson {
         OpaqueJson::capture(self.written).unwrap_or_default()
+    }
+
+    /// Whether the stored record still holds the `theme` these preferences read as `look` and
+    /// `mode`. Saving them writes those two in its place.
+    pub fn moved(&self) -> bool {
+        self.moved
     }
 
     /// The record as it is stored: what is in force and what is kept.
@@ -71,7 +81,10 @@ impl OoPreferences {
     pub(super) fn read(text: &str) -> io::Result<Self> {
         let json: OpaqueJson =
             serde_json::from_str(text).map_err(|error| invalid_data(error.to_string()))?;
-        let read = Self::sorted(members(&json).map_err(invalid_data)?);
+        let mut record = members(&json).map_err(invalid_data)?;
+        let moved = move_theme(&mut record);
+        let mut read = Self::sorted(record);
+        read.moved = moved;
         static SAID: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
         let fresh = read.unsaid(&mut SAID.lock().unwrap_or_else(PoisonError::into_inner));
         if !fresh.is_empty() {
@@ -88,6 +101,7 @@ impl OoPreferences {
     /// version could not read stays, unless they set it.
     pub(super) fn over(&self, stored: Option<&Self>) -> Self {
         let mut saved = self.clone();
+        saved.moved = false;
         for (table, held) in stored.into_iter().flat_map(|stored| stored.kept.iter()) {
             let Some(set) = saved.written.get(table) else {
                 saved.kept.set(table, held.clone());
@@ -114,6 +128,7 @@ impl OoPreferences {
         let mut sorted = Self {
             written: Members::default(),
             kept: Members::default(),
+            moved: false,
         };
         for (table, held) in record.iter() {
             if table != "assets" && declared(table, held) {
@@ -202,10 +217,27 @@ fn object(members: Members) -> OpaqueJson {
 fn declared(table: &str, held: &OpaqueJson) -> bool {
     let mut alone = Members::default();
     alone.set(table, held.clone());
-    OoSettings::declared(serde::de::IntoDeserializer::into_deserializer(
-        object(alone).as_deserializer(),
-    ))
-    .is_ok()
+    records::from_written::<OoSettings>(&object(alone)).is_ok()
+}
+
+/// Puts `look` and `mode` in place of the `theme` of `[oo.appearance]`, and says whether there was
+/// one. A record that has all three was last written by a version that knows `theme` alone.
+fn move_theme(record: &mut Members) -> bool {
+    let Some(theme) = take_key(record, "appearance", "theme") else {
+        return false;
+    };
+    let theme: Option<String> = theme.decode().ok();
+    if let Some((look, mode)) = theme.as_deref().and_then(look_and_mode) {
+        for (key, value) in [("look", look), ("mode", mode)] {
+            put_key(
+                record,
+                "appearance",
+                key,
+                OpaqueJson::capture(value).unwrap_or_default(),
+            );
+        }
+    }
+    true
 }
 
 /// Sets `key` of `table`, in its place.
@@ -320,7 +352,7 @@ mod tests {
         old.note_principal(&crate::PrincipalRecord::new("other", "Other", 1.0))
             .unwrap();
         assert!(old.oo_preferences("directory/person").unwrap().is_none());
-        let first = OoPreferences::from_json(json!({"appearance": {"theme": "light"}})).unwrap();
+        let first = OoPreferences::from_json(json!({"appearance": {"look": "office"}})).unwrap();
         old.put_oo_preferences("directory/person", &first).unwrap();
         let again = store.handle();
         assert_eq!(
@@ -344,8 +376,8 @@ mod tests {
         let first = store.handle();
         let other = store.handle();
         let light =
-            OoPreferences::read(r#"{"appearance":{"theme":"light","backdrop":false}}"#).unwrap();
-        let dusk = OoPreferences::read(r#"{"appearance":{"theme":"dusk"}}"#).unwrap();
+            OoPreferences::read(r#"{"appearance":{"look":"office","backdrop":false}}"#).unwrap();
+        let dusk = OoPreferences::read(r#"{"appearance":{"look":"dossier"}}"#).unwrap();
         assert!(
             first
                 .compare_oo_preferences("person", None, &light)
@@ -368,7 +400,7 @@ mod tests {
 
     /// A record as another version left it: a table, a key and a value this one does not know, a
     /// width past this one's bounds, and the deployment's own table.
-    const FROM_ANOTHER_VERSION: &str = r#"{"appearance":{"theme":"dusk","runs_as_grid":"wide","table_density":"cozy"},"chat":{"width":900,"side":"left"},"orbit":{"ring":{"a":[1,2]}},"assets":{"cdn":"all"},"pages":{"audit":30}}"#;
+    const FROM_ANOTHER_VERSION: &str = r#"{"appearance":{"look":"dossier","runs_as_grid":"wide","table_density":"cozy"},"chat":{"width":900,"side":"left"},"orbit":{"ring":{"a":[1,2]}},"assets":{"cdn":"all"},"pages":{"audit":30}}"#;
 
     fn stored(text: &str) -> serde_json::Value {
         serde_json::from_str(text).unwrap()
@@ -384,13 +416,13 @@ mod tests {
         assert_eq!(
             read.clone().into_json().json(),
             json!({
-                "appearance": {"theme": "dusk"},
+                "appearance": {"look": "dossier"},
                 "chat": {"side": "left"},
                 "pages": {"audit": 30},
             })
         );
 
-        let light = OoPreferences::from_json(json!({"appearance": {"theme": "light"}})).unwrap();
+        let light = OoPreferences::from_json(json!({"appearance": {"look": "office"}})).unwrap();
         assert!(
             registry
                 .compare_oo_preferences("person", Some(&read), &light)
@@ -399,10 +431,10 @@ mod tests {
         let after = store.handle().oo_preferences("person").unwrap().unwrap();
         assert_eq!(
             after.clone().into_json().json(),
-            json!({"appearance": {"theme": "light"}})
+            json!({"appearance": {"look": "office"}})
         );
         let kept = json!({
-            "appearance": {"theme": "light", "runs_as_grid": "wide", "table_density": "cozy"},
+            "appearance": {"look": "office", "runs_as_grid": "wide", "table_density": "cozy"},
             "chat": {"width": 900},
             "orbit": {"ring": {"a": [1, 2]}},
             "assets": {"cdn": "all"},
@@ -420,7 +452,42 @@ mod tests {
         assert_eq!(stored(&after.text())["orbit"], kept["orbit"]);
     }
 
+    fn a_stored_theme_is_a_look_and_a_mode_and_goes_with_the_next_save(store: &dyn Store) {
+        let registry = store.handle();
+        let before: OpaqueJson = serde_json::from_str(
+            r#"{"appearance":{"theme":"dusk","backdrop":false,"hologram":1}}"#,
+        )
+        .unwrap();
+        // As a version that declared `theme` wrote it.
+        let before = OoPreferences {
+            written: members(&before).unwrap(),
+            kept: Members::default(),
+            moved: false,
+        };
+        registry.put_oo_preferences("person", &before).unwrap();
+        let read = registry.oo_preferences("person").unwrap().unwrap();
+        assert!(read.moved());
+        assert_eq!(
+            read.clone().into_json().json(),
+            json!({"appearance": {"look": "dossier", "mode": "dark", "backdrop": false}})
+        );
+        assert!(
+            registry
+                .compare_oo_preferences("person", Some(&read), &read)
+                .unwrap()
+        );
+        let after = store.handle().oo_preferences("person").unwrap().unwrap();
+        assert!(!after.moved());
+        assert_eq!(
+            stored(&after.text()),
+            json!({"appearance": {
+                "look": "dossier", "mode": "dark", "backdrop": false, "hologram": 1,
+            }})
+        );
+    }
+
     backend_tests!(
+        a_stored_theme_is_a_look_and_a_mode_and_goes_with_the_next_save,
         oo_preferences_survive_reopen_and_stay_with_their_person,
         oo_preferences_compare_and_replace,
         a_key_another_version_wrote_costs_that_key_and_is_never_lost
@@ -435,11 +502,40 @@ mod tests {
             stored(&width.over(Some(&bounds)).text()),
             json!({"chat": {"width": 500}})
         );
-        let theme = OoPreferences::from_json(json!({"appearance": {"theme": "dusk"}})).unwrap();
+        let look = OoPreferences::from_json(json!({"appearance": {"look": "dossier"}})).unwrap();
         assert_eq!(
-            stored(&theme.over(Some(&bounds)).text())["chat"],
+            stored(&look.over(Some(&bounds)).text())["chat"],
             json!({"min_width": 900, "max_width": 950})
         );
+    }
+
+    #[test]
+    fn a_theme_written_after_the_look_wins_and_an_unknown_one_is_the_default() {
+        for (record, look, mode) in [
+            (
+                r#"{"appearance":{"look":"office","mode":"light","theme":"red-file"}}"#,
+                json!("red-file"),
+                json!("dark"),
+            ),
+            (
+                r#"{"appearance":{"theme":"system"}}"#,
+                json!("office"),
+                json!("system"),
+            ),
+            (
+                r#"{"appearance":{"theme":"no-such-theme"}}"#,
+                json!(null),
+                json!(null),
+            ),
+            (r#"{"appearance":{"theme":7}}"#, json!(null), json!(null)),
+        ] {
+            let read = OoPreferences::read(record).unwrap();
+            assert!(read.moved(), "{record}");
+            assert!(!read.text().contains("theme"), "{record}");
+            let read = read.into_json().json();
+            assert_eq!(read["appearance"]["look"], look, "{record}");
+            assert_eq!(read["appearance"]["mode"], mode, "{record}");
+        }
     }
 
     #[test]
@@ -479,9 +575,9 @@ mod tests {
         let mut text = String::new();
         for document in [
             r#"{}"#,
-            r#"{"appearance":{"theme":"dusk"},"chat":{"width":500.0,"min_width":300}}"#,
-            r#"{"refresh":{"audit":30},"appearance":{"theme":"light"}}"#,
-            r#"{"appearance":{"theme":"light"},"appearance":{"theme":"dusk"}}"#,
+            r#"{"appearance":{"look":"dossier"},"chat":{"width":500.0,"min_width":300}}"#,
+            r#"{"refresh":{"audit":30},"appearance":{"look":"office"}}"#,
+            r#"{"appearance":{"look":"office"},"appearance":{"look":"dossier"}}"#,
             r#"{"chat":{"width":4e2,"max_width":1000,"min_width":1}}"#,
         ] {
             let value: serde_json::Value = serde_json::from_str(document).unwrap();
@@ -505,7 +601,8 @@ mod tests {
             r#"null"#,
             r#"{"assets":{}}"#,
             r#"{"assets":null}"#,
-            r#"{"appearance":{"theme":"nope"}}"#,
+            r#"{"appearance":{"look":"nope"}}"#,
+            r#"{"appearance":{"theme":"dusk"}}"#,
             r#"{"unknown":1}"#,
             r#"{"chat":{"width":1,"min_width":5}}"#,
         ] {

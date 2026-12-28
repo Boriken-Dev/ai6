@@ -12,11 +12,12 @@ import 'package:outer_office/theme/oo_backdrop.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
 import 'contrast.dart';
+import 'looks.dart';
 
 void main() {
   test('text on the panel over the wallpaper reads in every theme', () {
     final failures = <String>[];
-    for (final theme in OoThemeId.values) {
+    for (final theme in OoSide.values) {
       final t = theme.tokens;
       final wallpaper = t.backdrop;
       if (wallpaper == null) continue;
@@ -54,12 +55,12 @@ void main() {
     tester,
   ) async {
     for (final tokens in [
-      OoThemeId.nightOps.tokens.copyWith(clearBackdrop: true),
-      OoThemeId.nightOps.tokens.highContrast(),
+      OoSide.officeDark.tokens.copyWith(clearBackdrop: true),
+      OoSide.officeDark.tokens.plain,
     ]) {
       await tester.pumpWidget(
         MaterialApp(
-          theme: ooTheme(OoThemeId.nightOps).copyWith(extensions: [tokens]),
+          theme: ooTheme(OoSide.officeDark).copyWith(extensions: [tokens]),
           home: const Scaffold(body: OoBackdrop(child: Text('b'))),
         ),
       );
@@ -101,7 +102,7 @@ void main() {
       expect(label, contains('#a00009'));
     });
 
-    for (final theme in OoThemeId.values) {
+    for (final theme in OoSide.values) {
       testWidgets('${theme.label} paints it, or nothing without a wallpaper', (
         tester,
       ) async {
@@ -126,7 +127,7 @@ void main() {
     testWidgets('it paints on its own layer', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
-          theme: ooTheme(OoThemeId.nightOps),
+          theme: ooTheme(OoSide.officeDark),
           home: const Scaffold(body: OoBackdrop(child: Text('panel'))),
         ),
       );

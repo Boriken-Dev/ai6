@@ -113,10 +113,9 @@ RunTerminalSession openRunTerminal(
   return session;
 }
 
-/// The colours and font of a terminal under [tokens]: the theme's ground and text, its own
-/// colours for red, green and yellow, and caney's set of its brightness for the rest.
-TerminalLook terminalLook(OoTokens tokens) {
-  final base = tokens.dark ? TerminalLook.dark : TerminalLook.light;
+/// The colours and font of a terminal: [base], which the look in force makes of its own ground, with
+/// the text, red, green and yellow of [tokens].
+TerminalLook terminalLook(TerminalLook base, OoTokens tokens) {
   final colors = [...base.colors];
   for (final (at, color) in [
     (1, tokens.danger),
@@ -130,13 +129,7 @@ TerminalLook terminalLook(OoTokens tokens) {
   }
   return base.copyWith(
     fontFamily: ooCodeFamily,
-    background: tokens.bg,
     foreground: tokens.text,
-    cursor: tokens.accent,
-    selection: Color.alphaBlend(
-      tokens.accent.withValues(alpha: 0.3),
-      tokens.bg,
-    ),
     colors: colors,
   );
 }
@@ -196,7 +189,7 @@ class _RunTerminalState extends State<RunTerminal> {
       data: theme.copyWith(
         extensions: [
           ...theme.extensions.values,
-          terminalLook(OoTokens.of(context)),
+          terminalLook(TerminalLook.of(context), OoTokens.of(context)),
         ],
       ),
       child: Stack(

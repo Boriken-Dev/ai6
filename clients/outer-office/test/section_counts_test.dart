@@ -5,9 +5,9 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/attention_counts.dart';
 import 'package:outer_office/shell/attention_summary.dart';
 import 'package:outer_office/shell/oo_shell.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 
 import 'attention_fake.dart';
+import 'looks.dart';
 
 AttentionSummary _summary(List<Map<String, Object?>> items) =>
     AttentionSummary.fromJson(attentionBody(items: items));
@@ -72,7 +72,7 @@ void main() {
         addTearDown(tester.view.reset);
         await tester.pumpWidget(
           MaterialApp(
-            theme: ooTheme(OoThemeId.classic),
+            theme: ooTheme(OoSide.dossierLight),
             home: OoShell(
               pages: [
                 for (final group in OoRailGroup.values)
@@ -118,7 +118,7 @@ void main() {
     final handle = tester.ensureSemantics();
     await tester.pumpWidget(
       MaterialApp(
-        theme: ooTheme(OoThemeId.classic),
+        theme: ooTheme(OoSide.dossierLight),
         home: OoShell(
           pages: [for (final group in OoRailGroup.values) ...group.pages],
           page: OoPage.overview,

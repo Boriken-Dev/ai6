@@ -24,8 +24,8 @@ import 'package:outer_office/settings/oo_config.dart' show ChatSettings;
 import 'package:outer_office/shell/mission_detail.dart';
 import 'package:outer_office/shell/missions_board.dart';
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
-import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
 import 'polish_test.dart' show FakeChannel;
 import 'surface_support.dart';
 
@@ -210,7 +210,7 @@ Future<void> _show(
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
-      theme: ooTheme(OoThemeId.values.first),
+      theme: ooTheme(OoSide.values.first),
       home: Scaffold(body: child),
     ),
   );

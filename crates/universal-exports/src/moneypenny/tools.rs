@@ -1050,8 +1050,8 @@ static READ_TOOLS: &[ReadTool] = &[
     ),
     read_tool!(
         "oo_preferences",
-        "The person's own Outer Office preferences (theme, wallpaper, polling, \
-                      page sizes): the settings they saved, or null when they saved none and \
+        "The person's own Outer Office preferences (look, light or dark, \
+                      wallpaper, polling, page sizes): the settings they saved, or null when they saved none and \
                       the deployment's defaults apply. Only the person's own; no other \
                       person's can be read.",
         NoArguments,

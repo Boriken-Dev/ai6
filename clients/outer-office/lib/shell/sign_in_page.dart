@@ -1,9 +1,10 @@
+import 'package:caney/appearance.dart' show BrandWidgets;
 import 'package:caney/sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../theme/oo_backdrop.dart';
-import '../theme/oo_decor.dart';
+import '../theme/oo_looks.dart';
 import '../theme/oo_tokens.dart';
 import 'sign_in_backend.dart';
 import 'sign_in_passkeys.dart';
@@ -44,14 +45,7 @@ class _SignInPageState extends State<SignInPage> {
     final why = widget.board.loginError;
     return SignInFlow(
       backend: _backend,
-      brand: SignInBrand(
-        name: 'Outer Office',
-        wordmark: const FittedBox(
-          fit: BoxFit.scaleDown,
-          child: OoWordmark(size: 34),
-        ),
-        accent: tokens.accent,
-      ),
+      brand: ooBrand.signIn(),
       // The board swaps this page for the app once it has signed in.
       onSignedIn: () {},
       strings: _strings,

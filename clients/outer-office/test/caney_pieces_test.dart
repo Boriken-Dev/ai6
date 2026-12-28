@@ -6,17 +6,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/access/operator_preferences.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/oo_empty.dart';
-import 'package:outer_office/theme/oo_appearance.dart';
 import 'package:outer_office/theme/oo_icon.dart';
 import 'package:outer_office/theme/oo_theme.dart';
+
+import 'looks.dart';
 
 /// What the app now has caney draw: an empty page, a switch in the settings.
 void main() {
   Widget app(Widget child, {double height = 600}) => OoMaterialApp(
-    themeId: 'light',
-    backdrop: false,
+    appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
     title: 't',
     home: Scaffold(
       body: SizedBox(height: height, child: child),
@@ -101,30 +102,32 @@ void main() {
   });
 
   group('settings', () {
-    Widget chooser({required bool backdrop, ValueChanged<bool>? onBackdrop}) =>
-        app(
-          SingleChildScrollView(
-            child: OoAppearanceChooser(
-              themeId: 'light',
-              backdrop: backdrop,
-              onTheme: (_) {},
-              onBackdrop: onBackdrop ?? (_) {},
-            ),
-          ),
-          height: 1000,
-        );
-
     testWidgets('the Wallpaper switch is caney\'s, with its words', (
       tester,
     ) async {
-      final chosen = <bool>[];
-      await tester.pumpWidget(chooser(backdrop: true, onBackdrop: chosen.add));
+      final board = MissionBoard(
+        apiOrigin: Uri.parse('https://oo.example'),
+        demo: true,
+        pollInterval: null,
+      );
+      addTearDown(board.dispose);
+      await tester.pumpWidget(
+        app(
+          ListenableBuilder(
+            listenable: board,
+            builder: (context, _) =>
+                SingleChildScrollView(child: OperatorAppearance(board: board)),
+          ),
+          height: 1000,
+        ),
+      );
       expect(find.byType(SettingsSwitch), findsOneWidget);
       expect(find.text('Wallpaper'), findsOneWidget);
-      expect(find.text(OoAppearanceChooser.wallpaperHint), findsOneWidget);
+      expect(find.text(OperatorAppearance.wallpaperHint), findsOneWidget);
       // A press anywhere on the row changes it.
-      await tester.tap(find.text(OoAppearanceChooser.wallpaperHint));
-      expect(chosen, [false]);
+      await tester.tap(find.text(OperatorAppearance.wallpaperHint));
+      await tester.pumpAndSettle();
+      expect(board.backdrop, isFalse);
       final semantics = tester.ensureSemantics();
       final node = tester.getSemantics(find.byType(Switch));
       expect(

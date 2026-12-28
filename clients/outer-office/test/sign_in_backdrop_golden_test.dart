@@ -8,12 +8,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/shell/sign_in_page.dart';
 import 'package:outer_office/theme/oo_decor.dart';
-import 'package:outer_office/theme/oo_theme.dart';
+
+import 'looks.dart';
 
 const _window = Size(1280, 720);
 
 void main() {
-  for (final id in [OoThemeId.light, OoThemeId.nightOps]) {
+  for (final id in [OoSide.officeLight, OoSide.officeDark]) {
     final mode = id.brightness == Brightness.dark ? 'dark' : 'light';
 
     testWidgets('the sign-in screen over the wallpaper in the $mode theme', (

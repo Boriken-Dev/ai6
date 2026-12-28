@@ -187,7 +187,7 @@ extension MissionBoardBoardSignIn on MissionBoard {
         // Keep the historical keys for the next successful sign-in.
       }
       if (accessToken != token) return;
-      _cacheTheme();
+      _cacheLook();
     }
     _preferencesReady = true;
     notifyListeners();

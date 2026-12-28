@@ -3,7 +3,7 @@
 //! A page can fetch only what is served, and a host's file names files and addresses that are not
 //! the public's business. So this is an allow list, and a new key is private until it is named
 //! here: the gateway's address, and of `[oo]` its tables' numbers and booleans and the text settings
-//! `PUBLIC_TEXT` names, the declared choices of table density and chat layout, and the lists of
+//! `PUBLIC_TEXT` names, the declared choices of look, mode, table density and chat layout, and the lists of
 //! origins `PUBLIC_ORIGINS` names. Every other value a person writes under `[oo]` is left out, so a secret
 //! filed there by mistake goes no further.
 
@@ -18,7 +18,7 @@ use super::Bootstrap;
 use super::format::{self, Format, FormatError};
 
 /// The text settings under `[oo]` the public file keeps, as `(table, key)`, each a single word.
-const PUBLIC_TEXT: [(&str, &str); 2] = [("appearance", "theme"), ("assets", "cdn")];
+const PUBLIC_TEXT: [(&str, &str); 1] = [("assets", "cdn")];
 
 /// The lists of origins under `[oo]` the public file keeps, as `(table, key)`: a web page reads
 /// them to know which agents it may dial. An entry that could carry a credential keeps the whole
@@ -59,6 +59,28 @@ pub struct PublicFile {
     pub text: String,
     /// Each key under `[oo]` the allow list refused, such as `oo.chat.note`, never its value.
     pub left_out: Vec<String>,
+    /// What to write in place of a `theme` the file still has.
+    pub instead: Option<String>,
+}
+
+/// What to write in place of `[oo.appearance] theme`, when `oo` has it: its value is quoted only when
+/// it is one of the themes there were.
+fn instead_of_theme(oo: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    let theme = oo.get("appearance")?.get("theme")?;
+    Some(
+        match theme
+            .as_str()
+            .and_then(|theme| Some((theme, super::oo::look_and_mode(theme)?)))
+        {
+            Some((theme, (look, mode))) => format!(
+                "[oo.appearance] theme is look and mode now: in place of theme = \"{theme}\" write \
+                 look = \"{look}\" and mode = \"{mode}\""
+            ),
+            None => "[oo.appearance] theme is look and mode now: write look = \"office\" and \
+                     mode = \"system\", or others of their choices"
+                .to_owned(),
+        },
+    )
 }
 
 /// Whether `url` is an origin with nothing else that could carry a secret.
@@ -180,6 +202,12 @@ fn setting_allowed(name: &str, key: &str, setting: &Setting) -> bool {
     match setting {
         Setting::Number(_) | Setting::Flag(_) => true,
         Setting::Text(text) => match (name, key) {
+            ("appearance", "look") => {
+                super::oo::OoLook::from_value(&Value::from(text.as_str())).is_ok()
+            }
+            ("appearance", "mode") => {
+                super::oo::OoMode::from_value(&Value::from(text.as_str())).is_ok()
+            }
             ("appearance", "table_density") => {
                 super::oo::OoTableDensity::from_value(&Value::from(text.as_str())).is_ok()
             }
@@ -249,7 +277,11 @@ pub fn public_file(bootstrap: &Bootstrap) -> Result<PublicFile, PublicError> {
         oo: Ordered(oo),
     };
     let text = format::to_string(Format::Toml, &document).map_err(PublicError::Format)?;
-    Ok(PublicFile { text, left_out })
+    Ok(PublicFile {
+        text,
+        left_out,
+        instead: instead_of_theme(&bootstrap.oo),
+    })
 }
 
 /// Why a file served as the public `ai6.cfg` is not one. Each says which key, or what kind of
@@ -417,7 +449,8 @@ dir = "/{PLANTED}"
 note = "{PLANTED}"
 
 [oo.appearance]
-theme = "night-ops"
+look = "dossier"
+mode = "dark"
 note = "{PLANTED}"
 
 [oo.assets]
@@ -468,7 +501,8 @@ reason_chars = 512
         keys_of(&document, "", &mut found);
         let expected: BTreeSet<String> = [
             "unex.url",
-            "oo.appearance.theme",
+            "oo.appearance.look",
+            "oo.appearance.mode",
             "oo.assets.cdn",
             "oo.chat.width",
             "oo.refresh.runs",
@@ -504,11 +538,36 @@ reason_chars = 512
     #[test]
     fn a_text_setting_that_is_not_a_word_stays_private() {
         let public = public_file(&bootstrap(&format!(
-            "[oo.appearance]\ntheme = \"{PLANTED} and more\"\n"
+            "[oo.appearance]\nlook = \"{PLANTED} and more\"\nmode = \"{PLANTED}\"\n"
         )))
         .unwrap();
         assert!(!public.text.contains(PLANTED), "{}", public.text);
-        assert_eq!(public.left_out, ["oo.appearance.theme"]);
+        assert_eq!(
+            public.left_out,
+            ["oo.appearance.look", "oo.appearance.mode"]
+        );
+    }
+
+    #[test]
+    fn a_theme_is_left_out_and_what_to_write_instead_is_said() {
+        let said = |theme: &str| {
+            let public = public_file(&bootstrap(&format!(
+                "[oo.appearance]\ntheme = \"{theme}\"\n"
+            )))
+            .unwrap();
+            assert_eq!(public.left_out, ["oo.appearance.theme"]);
+            assert_eq!(public.text.trim(), "");
+            public.instead.unwrap()
+        };
+        let dusk = said("dusk");
+        assert!(
+            dusk.contains("look = \"dossier\" and mode = \"dark\""),
+            "{dusk}"
+        );
+        let other = said(PLANTED);
+        assert!(!other.contains(PLANTED), "{other}");
+        assert!(other.contains("look = \"office\""), "{other}");
+        assert_eq!(public_file(&bootstrap(&whole())).unwrap().instead, None);
     }
 
     #[test]
@@ -602,7 +661,7 @@ reason_chars = 512
         let mut text = String::new();
         for source in [
             whole(),
-            "[unex]\nurl = \"https://ai6.example\"\n[oo]\nflat = 1\nlist = [1]\n[oo.zeta]\nb = true\na = 1.5\nn = -3\nbig = 18446744073709551615\ntheme = \"x\"\nflag = false\n[oo.alpha]\nz = 2\ny = [1, 2]\nx = { k = 1 }\nname = \"v\"\n[oo.appearance]\ntheme = \"two words\"\n[oo.assets]\ncdn = \"ok_word-1\"\nother = \"ok\"\n".to_owned(),
+            "[unex]\nurl = \"https://ai6.example\"\n[oo]\nflat = 1\nlist = [1]\n[oo.zeta]\nb = true\na = 1.5\nn = -3\nbig = 18446744073709551615\ntheme = \"x\"\nflag = false\n[oo.alpha]\nz = 2\ny = [1, 2]\nx = { k = 1 }\nname = \"v\"\n[oo.appearance]\nlook = \"two words\"\nmode = \"light\"\n[oo.assets]\ncdn = \"ok_word-1\"\nother = \"ok\"\n".to_owned(),
             "[station]\nid = \"a\"\n".to_owned(),
         ] {
             let public = public_file(&bootstrap(&source)).unwrap();
@@ -623,7 +682,7 @@ reason_chars = 512
     fn the_check_accepts_what_the_writer_writes() {
         let public = public_file(&bootstrap(&whole())).unwrap();
         let kept = check_public(public.text.as_bytes(), Some("text/plain")).unwrap();
-        assert_eq!(kept, 6, "{}", public.text);
+        assert_eq!(kept, 7, "{}", public.text);
         assert_eq!(check_public(b"", None), Ok(0));
     }
 
@@ -673,7 +732,8 @@ width = 420
 token = "{PLANTED}"
 
 [oo.appearance]
-theme = "night-ops"
+look = "dossier"
+mode = "dark"
 note = "{PLANTED} with words"
 
 [provider]

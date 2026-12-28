@@ -7,8 +7,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/controls/mission_actions.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/mission_outcome.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
 import 'surface_support.dart';
 
 /// A Mission of Operation G whose one run filed [report], with [verdict] on it; a verdict
@@ -88,7 +88,7 @@ Future<void> _show(WidgetTester tester, Widget child) async {
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
-      theme: ooTheme(OoThemeId.values.first),
+      theme: ooTheme(OoSide.values.first),
       home: Scaffold(body: SingleChildScrollView(child: child)),
     ),
   );

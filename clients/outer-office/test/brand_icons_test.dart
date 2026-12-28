@@ -10,9 +10,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/theme/oo_decor.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 
 import '../tool/brand_icons.dart';
+import 'looks.dart';
 
 /// A picture's side and its pixels, premultiplied RGBA.
 typedef Frame = ({int side, Uint8List rgba});
@@ -231,8 +231,8 @@ void main() {
     }
   });
 
-  for (final id in [OoThemeId.nightOps, OoThemeId.light]) {
-    testWidgets('the wordmark draws the mark in the ${id.id} accent', (
+  for (final id in [OoSide.officeDark, OoSide.officeLight]) {
+    testWidgets('the wordmark draws the mark in the accent of ${id.label}', (
       tester,
     ) async {
       await tester.pumpWidget(

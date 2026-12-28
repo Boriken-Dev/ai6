@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/oo_code.dart';
 import '../theme/oo_tokens.dart';
 
-/// Outer Office's chat look: the theme's tokens as the shared chat's, so each of the six themes
+/// Outer Office's chat look: the tokens in force as the shared chat's, so each side of a look
 /// draws its conversation in its own colours.
 ///
 /// [width] is the widest a message grows (null: as wide as the chat is); [centred] puts that

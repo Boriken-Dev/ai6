@@ -29,7 +29,11 @@ OoConfig loadDesktopConfig() {
     final text = readDesktopConfig();
     return text == null
         ? OoConfig.none
-        : OoConfig.parse(text, path: desktopConfigPath());
+        : OoConfig.parse(
+            text,
+            path: desktopConfigPath(),
+            warn: (message) => debugPrint('Outer Office: $message'),
+          );
   } on Object catch (error) {
     debugPrint(
       'Outer Office: ${desktopConfigPath()}: $error; using the defaults',

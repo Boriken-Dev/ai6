@@ -866,7 +866,7 @@ async fn compartment(
     Ok(())
 }
 
-/// Every leaf of `value` by its dotted path (`appearance.theme`); a non-object is one leaf.
+/// Every leaf of `value` by its dotted path (`appearance.look`); a non-object is one leaf.
 fn leaves(prefix: &str, value: &OpaqueJson, into: &mut Fields) {
     match read::<Fields>(value) {
         Some(object) if !object.0.is_empty() => {

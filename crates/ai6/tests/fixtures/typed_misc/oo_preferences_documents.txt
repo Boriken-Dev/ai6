@@ -1,11 +1,11 @@
 {}
   {} -> {}
-{"appearance":{"theme":"dusk"},"chat":{"width":500.0,"min_width":300}}
-  {"appearance":{"theme":"dusk"},"chat":{"width":500.0,"min_width":300}} -> {"appearance":{"theme":"dusk"},"chat":{"width":500.0,"min_width":300}}
-{"refresh":{"audit":30},"appearance":{"theme":"light"}}
+{"appearance":{"look":"dossier"},"chat":{"width":500.0,"min_width":300}}
+  {"appearance":{"look":"dossier"},"chat":{"width":500.0,"min_width":300}} -> {"appearance":{"look":"dossier"},"chat":{"width":500.0,"min_width":300}}
+{"refresh":{"audit":30},"appearance":{"look":"office"}}
   refused: 'refresh.audit' is not a declared field
-{"appearance":{"theme":"light"},"appearance":{"theme":"dusk"}}
-  {"appearance":{"theme":"dusk"}} -> {"appearance":{"theme":"dusk"}}
+{"appearance":{"look":"office"},"appearance":{"look":"dossier"}}
+  {"appearance":{"look":"dossier"}} -> {"appearance":{"look":"dossier"}}
 {"chat":{"width":4e2,"max_width":1000,"min_width":1}}
   {"chat":{"width":400.0,"max_width":1000,"min_width":1}} -> {"chat":{"width":400.0,"max_width":1000,"min_width":1}}
 []
@@ -16,8 +16,10 @@ null
   Err("oo.assets is set by the deployment before sign-in")
 {"assets":null}
   Err("oo.assets is set by the deployment before sign-in")
-{"appearance":{"theme":"nope"}}
-  Err("oo.appearance.theme is not a known theme")
+{"appearance":{"look":"nope"}}
+  Err("'appearance.look' is not one of office, dossier, black-ops, red-file, contrast")
+{"appearance":{"theme":"dusk"}}
+  Err("'appearance.theme' is not a declared field")
 {"unknown":1}
   Err("'unknown' is not a declared field")
 {"chat":{"width":1,"min_width":5}}

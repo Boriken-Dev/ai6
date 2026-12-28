@@ -101,21 +101,14 @@ mod one_or_more {
 #[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
 pub struct OoAppearance {
-    /// The theme a person who has chosen none starts with, or `system`; what a person chooses
-    /// wins. Default: `night-ops`.
-    #[schema(
-        title = "Theme",
-        examples(
-            "night-ops",
-            "black-ops",
-            "dusk",
-            "classic",
-            "light",
-            "red-file",
-            "system"
-        )
-    )]
-    pub theme: Option<String>,
+    /// The look a person who has chosen none starts with; what a person chooses wins.
+    #[schema(title = "Theme")]
+    #[map(default)]
+    pub look: OoLook,
+    /// Which side of the look is drawn for a person who has not chosen; what a person chooses wins.
+    #[schema(title = "Mode")]
+    #[map(default)]
+    pub mode: OoMode,
     /// Whether the wallpaper is painted where one may be.
     #[schema(title = "Wallpaper")]
     #[map(default = OoAppearance::default().backdrop)]
@@ -137,13 +130,66 @@ pub struct OoAppearance {
 impl Default for OoAppearance {
     fn default() -> Self {
         Self {
-            theme: None,
+            look: OoLook::default(),
+            mode: OoMode::default(),
             backdrop: true,
             table_density: OoTableDensity::default(),
             missions_as_table: false,
             runs_as_table: false,
         }
     }
+}
+
+/// A look of Outer Office, each with a light side and a dark one.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub enum OoLook {
+    /// Office: clear daylight, or navy and warm gold.
+    #[default]
+    #[map(rename = "office")]
+    Office,
+    /// Dossier: paper in brown ink, or evening plum and copper.
+    #[map(rename = "dossier")]
+    Dossier,
+    /// Black Ops: quiet greys, or quiet charcoal.
+    #[map(rename = "black-ops")]
+    BlackOps,
+    /// Red File: restrained crimson, on white paper or in the dark.
+    #[map(rename = "red-file")]
+    RedFile,
+    /// High contrast: black, white and strong colours.
+    #[map(rename = "contrast")]
+    Contrast,
+}
+
+/// Which side of the look is drawn.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub enum OoMode {
+    /// As the system is set.
+    #[default]
+    #[map(rename = "system")]
+    System,
+    /// Always light.
+    #[map(rename = "light")]
+    Light,
+    /// Always dark.
+    #[map(rename = "dark")]
+    Dark,
+}
+
+/// The `look` and `mode` of `[oo.appearance]` that draw what `theme`, the setting before them, drew.
+pub(crate) fn look_and_mode(theme: &str) -> Option<(&'static str, &'static str)> {
+    Some(match theme {
+        "night-ops" => ("office", "dark"),
+        "light" => ("office", "light"),
+        "classic" => ("dossier", "light"),
+        "dusk" => ("dossier", "dark"),
+        "black-ops" => ("black-ops", "dark"),
+        "red-file" => ("red-file", "dark"),
+        "system" => ("office", "system"),
+        _ => return None,
+    })
 }
 
 /// The row density a person chooses for tables.
@@ -728,24 +774,10 @@ impl OoSettings {
     ///
     /// Names an invalid setting when the object has an unknown field or an out-of-bounds value.
     pub fn from_json<'de>(value: impl serde::Deserializer<'de>) -> Result<Self, String> {
-        let settings = Self::declared(value)?;
+        let settings: Self = crate::directorates::m::records::from_json(value)?;
         let chat = &settings.chat;
         if !(chat.min_width..=chat.max_width).contains(&chat.width) {
             return Err("oo.chat.width must be between min_width and max_width".to_owned());
-        }
-        Ok(settings)
-    }
-
-    /// Reads `[oo]` settings with each key checked by itself.
-    pub(crate) fn declared<'de>(value: impl serde::Deserializer<'de>) -> Result<Self, String> {
-        let settings: Self = crate::directorates::m::records::from_json(value)?;
-        if settings.appearance.theme.as_deref().is_some_and(|theme| {
-            !matches!(
-                theme,
-                "night-ops" | "black-ops" | "dusk" | "classic" | "light" | "red-file" | "system"
-            )
-        }) {
-            return Err("oo.appearance.theme is not a known theme".to_owned());
         }
         Ok(settings)
     }
@@ -837,6 +869,29 @@ mod tests {
             let refusal = read(refused).unwrap_err();
             assert!(refusal.contains(key), "{refused}: {refusal}");
         }
+    }
+
+    #[test]
+    fn every_theme_there_was_is_a_look_and_a_mode() {
+        for (theme, look, mode) in [
+            ("night-ops", OoLook::Office, OoMode::Dark),
+            ("light", OoLook::Office, OoMode::Light),
+            ("classic", OoLook::Dossier, OoMode::Light),
+            ("dusk", OoLook::Dossier, OoMode::Dark),
+            ("black-ops", OoLook::BlackOps, OoMode::Dark),
+            ("red-file", OoLook::RedFile, OoMode::Dark),
+            ("system", OoLook::Office, OoMode::System),
+        ] {
+            let (is_look, is_mode) = look_and_mode(theme).unwrap();
+            let written = format!("[appearance]\nlook = \"{is_look}\"\nmode = \"{is_mode}\"\n");
+            let read: OoSettings = crate::directorates::m::records::from_toml(&written).unwrap();
+            assert_eq!(
+                (read.appearance.look, read.appearance.mode),
+                (look, mode),
+                "{theme}"
+            );
+        }
+        assert_eq!(look_and_mode("office"), None);
     }
 
     #[test]

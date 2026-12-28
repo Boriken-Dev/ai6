@@ -7,8 +7,8 @@ import 'package:outer_office/shell/oo_link.dart';
 import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/shell/overview_page.dart';
 import 'package:outer_office/theme/oo_decor.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
 import 'states_test.dart' show Gateway, signedIn;
 
 /// A signed-in preview board with [operations] Operations and [stations] Stations, every
@@ -72,7 +72,7 @@ Future<void> _open(WidgetTester tester, MissionBoard board, Size size) async {
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     MaterialApp(
-      theme: ooTheme(OoThemeId.light),
+      theme: ooTheme(OoSide.officeLight),
       home: Scaffold(
         body: OverviewPage(
           board: board,
@@ -199,7 +199,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       MaterialApp(
-        theme: ooTheme(OoThemeId.light),
+        theme: ooTheme(OoSide.officeLight),
         home: Scaffold(
           body: OverviewPage(
             board: board,
@@ -236,7 +236,7 @@ void main() {
     // As the app shell does: the page is rebuilt when the board changes.
     await tester.pumpWidget(
       MaterialApp(
-        theme: ooTheme(OoThemeId.light),
+        theme: ooTheme(OoSide.officeLight),
         home: Scaffold(
           body: ListenableBuilder(
             listenable: board,
@@ -295,7 +295,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       MaterialApp(
-        theme: ooTheme(OoThemeId.light),
+        theme: ooTheme(OoSide.officeLight),
         home: Scaffold(
           body: OoLinks(
             pages: OoPage.values,

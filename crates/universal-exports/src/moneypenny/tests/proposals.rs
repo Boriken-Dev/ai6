@@ -988,7 +988,7 @@ async fn fixed_cards_of_a_key_revocation_a_link_acceptance_and_new_preferences()
             ai6::Limit::at(4),
         )
         .unwrap();
-    let body = json!({"chat": {"min_width": 300.0}, "appearance": {"theme": "dusk"}});
+    let body = json!({"chat": {"min_width": 300.0}, "appearance": {"look": "dossier"}});
     let made = cards(
         &served,
         vec![
@@ -1019,7 +1019,7 @@ async fn fixed_cards_of_a_key_revocation_a_link_acceptance_and_new_preferences()
     assert_eq!(
         made[2]["summary"],
         "Replace the person's Outer Office preferences (they saved none): chat.min_width: \
-         none -> 300.0; appearance.theme: none -> dusk"
+         none -> 300.0; appearance.look: none -> dossier"
     );
     assert_eq!(made[2]["request"]["body"], body);
 }
@@ -1030,7 +1030,7 @@ async fn fixed_card_of_changed_preferences() {
     let saved = reqwest::Client::new()
         .put(format!("{}/v1/user/oo-preferences", served.base))
         .bearer_auth(&served.operator)
-        .json(&json!({"chat": {"min_width": 300.0}, "appearance": {"theme": "dusk"}}))
+        .json(&json!({"chat": {"min_width": 300.0}, "appearance": {"look": "dossier"}}))
         .send()
         .await
         .unwrap();
@@ -1039,14 +1039,14 @@ async fn fixed_card_of_changed_preferences() {
         &served,
         vec![(
             "propose_oo_preferences",
-            json!({"body": {"appearance": {"theme": "light"}}}),
+            json!({"body": {"appearance": {"look": "office"}}}),
         )],
     )
     .await;
     assert_eq!(
         made[0]["summary"],
         "Replace the person's Outer Office preferences (changes what they saved): \
-         appearance.theme: dusk -> light; chat.min_width: 300.0 -> default"
+         appearance.look: dossier -> office; chat.min_width: 300.0 -> default"
     );
 }
 

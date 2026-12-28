@@ -3,10 +3,10 @@
 Outer Office (short name OO) is the AI6 operator app (Flutter desktop and web); Moneypenny
 is the AI assistant inside it. It talks only to Universal Exports, AI6's authenticated
 public API. Build defines and stored preference keys use the short name (`OO_API`,
-`OO_DEMO`, `oo.pre_sign_in_theme`); the directory and Dart package keep the long one.
+`OO_DEMO`, `oo.pre_sign_in_look`); the directory and Dart package keep the long one.
 Colours come only from `OoTokens` (`lib/theme/`); icons from the design kit's SVGs through
 `OoIcon` (line, small sizes) and `OoDuotone`/`OoTile` (`assets/icons/duotone/`, drawn in the
-sentinel colours `#F6D58E`, `#B9832F`, `#2A1C08` that `OoDuotone` swaps for the theme's);
+sentinel colours `#F6D58E`, `#B9832F`, `#2A1C08` that `OoDuotone` swaps for the look's);
 Cinzel (`ooDisplayFamily`) only for the wordmark and section labels. The wallpaper
 (`OoBackdrop`, one SVG recoloured from `OoWallpaper`) and the map art (`OoMapBackground`, the Overview page's background only;
 files by width in `OoArt`, each within `ooArtBudget`) never sit behind tables,
@@ -14,9 +14,19 @@ terminals, Run pages, dialogs, green ink, briefings or the chat, and nothing is 
 on the hero. Ornament (glows, decorative gradients, art) reads `OoTokens.decorated`, which
 high contrast clears; never infer it from colours. Accent edges and glow belong to the
 selection and the primary action only. `test/contrast.dart` lists the pairs text is drawn
-with and checks each theme's chart series: a new text use on a new background joins that
-list. Theme choices go through `OoAppearanceChooser` (`lib/theme/oo_appearance.dart`) and
-native windows build their app with `boardThemedApp`.
+with and checks each side's chart series: a new text use on a new background joins that
+list.
+
+A look is one thing and light or dark another. `ooLooks` (`lib/theme/oo_looks.dart`) makes the looks,
+each caney's `AppLook` with a light and a dark side from `oo_tokens.dart`, and caney makes the theme;
+`_refine` there holds the few component themes Outer Office draws otherwise, and nothing else sets one.
+Ask the theme in force (`OoTokens.of`, `TerminalLook.of`, `Theme.of`) and never the choice: what is drawn
+is also the system's to say. `MissionBoard.look` is what is chosen (an empty key is one nobody chose),
+`MissionBoard.looks` (`OoAppearance`) what every window of the app draws with; a choice goes through
+`looks.choose`, which stores only the keys it sets and System as `system`. `ooBrand` has no accent, since
+caney lays a brand's accent over every look. `test/looks.dart` names the sides for tests, and
+`checkLook` must stay empty for each look. The splash's colours in `web/index.html` are Office's two
+sides, chosen by `caney_mode.js` before the app runs.
 
 The marks are SVG masters in `assets/brand/`; every icon (web, Windows, Linux, the macOS and Android
 sets, the docs' logo, the splash's inline drawing) is exported by `tool/brand_icons.dart`, run with
@@ -69,7 +79,7 @@ an export. Moneypenny's picture is her portrait, not the drawn mark.
 - `[oo]` is generated from its Rust declaration and the settings form uses the same schema.
   The deployment's public file supplies defaults. Both desktop and web read and save the
   person's record through `/v1/user/oo-preferences`. Conditional saves preserve choices
-  made elsewhere while a transfer is in progress. The device keeps the last theme for
+  made elsewhere while a transfer is in progress. The device keeps the last look and mode for
   pre-sign-in display. Earlier appearance, table and chat keys are removed after transfer.
 
 ## The shared chat
@@ -80,7 +90,7 @@ and the Run attach view (`lib/charges/attach_view.dart`) draw through `coqui_acp
 `coqui_acp_chat_ui`. Outer Office keeps its own conversation and socket: `lib/assistant/chat_entries.dart`
 adapts an `AssistantEntry` to the package's `ChatEntryData` (`OoEntry`, `OoSources`, `OoNote`), and the
 kinds that are Outer Office's own (views, proposals, cards, her avatar and Markdown) are one `entry`
-renderer in each of the two files. `chat_look.dart` makes the `ChatLook` of each theme from `OoTokens`.
+renderer in each of the two files. `chat_look.dart` makes the `ChatLook` of each side from `OoTokens`.
 A widget the package provides is not kept here; a gap is a change in coqui-acp.
 
 A message written while a permission request waits is held in the app (`WaitingMessages`, `lib/assistant/waiting_messages.dart`;

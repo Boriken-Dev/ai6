@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/transcripts.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
+
 /// Claude Code's transcript of a short Run: a question, a tool call, its result, an
 /// answer.
 final _claude = [
@@ -115,8 +117,11 @@ class _Reads implements TranscriptReads {
   }) async => [];
 }
 
-Widget _app(Widget home) =>
-    OoMaterialApp(themeId: 'light', backdrop: false, title: 'test', home: home);
+Widget _app(Widget home) => OoMaterialApp(
+  appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
+  title: 'test',
+  home: home,
+);
 
 void main() {
   test("Claude Code's transcript reads as turns, its tool result folded", () {

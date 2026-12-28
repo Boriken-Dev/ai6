@@ -12,8 +12,8 @@ import 'package:outer_office/shell/oo_freshness.dart';
 import 'package:outer_office/shell/sign_in_page.dart';
 import 'package:outer_office/shell/top_bar.dart';
 import 'package:outer_office/theme/oo_decor.dart';
-import 'package:outer_office/theme/oo_tokens.dart';
 
+import 'looks.dart';
 import 'widget_test.dart' show userProfileResponse;
 
 const _json = {'content-type': 'application/json'};
@@ -73,7 +73,7 @@ Future<MissionBoard> open(
   WidgetTester tester,
   Api api,
   Size size, {
-  String themeId = 'night-ops',
+  OoSide side = OoSide.officeDark,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -81,7 +81,7 @@ Future<MissionBoard> open(
   final board = MissionBoard(
     apiOrigin: Uri.parse('https://ai6.example'),
     pollInterval: null,
-    themeId: themeId,
+    look: side.choice,
     client: MockClient(api.handle),
   );
   addTearDown(board.dispose);
@@ -472,10 +472,10 @@ void main() {
     });
   });
 
-  for (final theme in OoThemeId.values) {
+  for (final theme in OoSide.values) {
     testWidgets('it draws in ${theme.label} at both widths', (tester) async {
       for (final size in [desktop, phone]) {
-        await open(tester, Api(), size, themeId: theme.id);
+        await open(tester, Api(), size, side: theme);
         expect(find.byType(OoWordmark), findsOneWidget);
         expect(tester.takeException(), isNull);
       }
@@ -490,19 +490,12 @@ class _Clock {
 
 /// The browser reported `RenderBox was not laid out` on the signed-out page. A mouse already over
 /// the window, the loading of the methods and the wallpaper's measuring all happen in the first
-/// frames, so this steps through them one by one, in every theme, and stops at any framework
+/// frames, so this steps through them one by one, on every side of every look, and stops at any framework
 /// error.
 void signInFirstFrames() {
-  for (final themeId in [
-    'night-ops',
-    'black-ops',
-    'dusk',
-    'classic',
-    'light',
-    'red-file',
-  ]) {
+  for (final side in OoSide.values) {
     testWidgets('the first frames of the sign-in page raise no framework error '
-        'with a mouse over it in $themeId', (tester) async {
+        'with a mouse over it in ${side.label}', (tester) async {
       tester.view.physicalSize = desktop;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -513,7 +506,7 @@ void signInFirstFrames() {
       final board = MissionBoard(
         apiOrigin: Uri.parse('https://ai6.example'),
         pollInterval: null,
-        themeId: themeId,
+        look: side.choice,
         client: MockClient(api.handle),
       );
       addTearDown(board.dispose);
