@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "clients/outer-office/wasm",
     "crates/ai6",
     "crates/ai6ctl",
     "crates/universal-exports",

@@ -1,0 +1,22 @@
+[package]
+name = "oo-guatiao"
+description = "Guatiao's WebAssembly module for Outer Office's web build"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# `tool/build_guatiao_wasm.dart` builds this for wasm32; on any other target it is empty.
+[lib]
+crate-type = ["cdylib"]
+doc = false
+test = false
+doctest = false
+
+# For wasm alone, so `exact-numbers` turns on `serde_json/arbitrary_precision` in no other build.
+[target.'cfg(target_family = "wasm")'.dependencies]
+guatiao.workspace = true
+guatiao-intake.workspace = true
+guatiao-serde = { workspace = true, features = ["exact-numbers", "toml", "yaml"] }

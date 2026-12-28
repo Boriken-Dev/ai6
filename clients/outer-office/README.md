@@ -401,9 +401,11 @@ you open.
 
 The web build loads Guatiao's WebAssembly wire runtime from `web/ai6_guatiao.wasm`, which
 is generated and ignored: run `dart run tool/build_guatiao_wasm.dart` after `pub get` and
-before a non-demo web build. It builds guatiao's application library (`myapp`, which links the core, `guatiao-intake` and
-`guatiao-serde` with JSON, TOML and YAML) at the revision in `pubspec.lock`, and the
-record forms and the configuration reader run in the same module. This step also stages the pinned browser
+before a non-demo web build. It builds `wasm/`, a member of the repository's Cargo workspace
+that links guatiao's core, `guatiao-intake` and `guatiao-serde` (JSON, TOML and YAML) at the
+revision in the root `Cargo.toml`, with `Cargo.lock` and the Rust `tools/sdk/sdk.lock` names;
+it says what is missing, and needs no network with the SDK's offline switch on. The record forms
+and the configuration reader run in the same module. This step also stages the pinned browser
 Noise module from the locked SDK mirror for same-origin loading. To stage only
 that module, run `dart run tool/build_browser_link.dart`. Set
 `AI6_BROWSER_NOISE_CHECKOUT` to use a local checkout containing the pinned
