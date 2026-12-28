@@ -725,6 +725,22 @@ class _FilteredListState extends State<_FilteredList> {
   }
 }
 
+/// The status dot of a list row of two lines or more, beside its name.
+class _ListDot extends StatelessWidget {
+  const _ListDot(this.color);
+
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    // A phone's tap target sets the name lower.
+    padding: EdgeInsets.only(
+      top: MediaQuery.sizeOf(context).width < OoBreakpoints.phone ? 20 : 6,
+    ),
+    child: OoStatusDot(color),
+  );
+}
+
 /// Every Operation the person can see, with a status dot read from its Missions' filed
 /// dispositions and the share of its settled Missions that succeeded, searchable by name and
 /// filterable by status.
@@ -801,15 +817,7 @@ class _OperationsPanel extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Padding(
-              // Beside the name, which a phone's tap target sets lower.
-              padding: EdgeInsets.only(
-                top: MediaQuery.sizeOf(context).width < OoBreakpoints.phone
-                    ? 20
-                    : 6,
-              ),
-              child: OoStatusDot(color),
-            ),
+            _ListDot(color),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -889,40 +897,43 @@ class _StationsPanel extends StatelessWidget {
       search: station.stationId,
       group: health.name,
       row: Padding(
-        padding: const EdgeInsets.only(bottom: 10),
+        key: ValueKey('overview-station-${station.stationId}'),
+        padding: const EdgeInsets.only(bottom: 14),
         child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            OoStatusDot(health.color(tokens)),
+            _ListDot(health.color(tokens)),
             const SizedBox(width: 12),
             Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: OoLink(
-                  station.stationId,
-                  route: OoLinkTo.station(station.stationId),
-                  semanticLabel: 'Open Station ${station.stationId}',
-                  maxLines: 1,
-                  style: text.bodyMedium,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Flexible(
-              child: Text(
-                [
-                  if (station.headquarters) 'HQS',
-                  // Every state but a whole one is named, since the dot is only a colour.
-                  if (health != StationHealth.online) health.word.toLowerCase(),
-                  if (station.healthy)
-                    '${station.running} of ${station.capacity} running',
-                ].join(' · '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: text.bodySmall?.copyWith(
-                  color: health == StationHealth.online
-                      ? tokens.muted
-                      : health.color(tokens),
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OoLink(
+                      station.stationId,
+                      route: OoLinkTo.station(station.stationId),
+                      semanticLabel: 'Open Station ${station.stationId}',
+                      style: text.titleSmall,
+                    ),
+                  ),
+                  Text(
+                    [
+                      if (station.headquarters) 'HQS',
+                      // Every state but a whole one is named, since the dot is only a
+                      // colour.
+                      if (health != StationHealth.online)
+                        health.word.toLowerCase(),
+                      if (station.healthy)
+                        '${station.running} of ${station.capacity} running',
+                    ].join(' · '),
+                    style: text.bodySmall?.copyWith(
+                      color: health == StationHealth.online
+                          ? tokens.muted
+                          : health.color(tokens),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

@@ -114,11 +114,7 @@ void main() {
       expect(tester.widget<Icon>(rowSign).semanticLabel, state.word);
 
       await browserBackTo(tester, '/overview');
-      final entry = find.byWidgetPredicate(
-        (widget) =>
-            widget is Row && widget.children.any((c) => c is OoStatusDot),
-      );
-      final stationEntry = find.ancestor(of: find.text(id), matching: entry);
+      final stationEntry = find.byKey(ValueKey('overview-station-$id'));
       final dot = find.descendant(
         of: stationEntry,
         matching: find.byType(OoStatusDot),
