@@ -415,7 +415,7 @@ fn without_ids(seen: &[String], root: &Path) -> Vec<String> {
             text.split_inclusive(|c: char| !c.is_ascii_hexdigit())
                 .map(|word| {
                     let id = word.trim_end_matches(|c: char| !c.is_ascii_hexdigit());
-                    if id.len() >= 7 && id.bytes().any(|b| b.is_ascii_digit()) {
+                    if id.len() >= 7 {
                         word.replacen(id, "ID", 1)
                     } else {
                         word.to_owned()
@@ -424,6 +424,12 @@ fn without_ids(seen: &[String], root: &Path) -> Vec<String> {
                 .collect()
         })
         .collect()
+}
+
+#[test]
+fn a_commit_id_without_a_digit_is_left_out_too() {
+    let seen = ["cfdefaa signed work".to_owned()];
+    assert_eq!(without_ids(&seen, Path::new("/root")), ["ID signed work"]);
 }
 
 /// Plants `plant` in a safe house `new` makes, before the Station looks or, when `late`, as each of
