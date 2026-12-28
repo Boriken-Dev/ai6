@@ -215,3 +215,5 @@ native, ssh and serial settings are Bohío's and take `bohio_api::Interval`; `No
 - `tests/node.rs`: the environment and terminal suites over memory channels to Bohío's engines in the test process, and
   over loopback TCP to the `bohio serve` that `AGENTIC_HOST_TEST_BOHIO` names, with a test peers file and a client key made
   in a private directory. Unset: the serving tests are skipped, unless `AGENTIC_HOST_TEST_REQUIRE_BOHIO` is set.
+- `tests/redial.rs`: a node restarted between two calls of an environment that dials it, with a command first, a directory
+  first and nine calls at once; each call has a time limit.

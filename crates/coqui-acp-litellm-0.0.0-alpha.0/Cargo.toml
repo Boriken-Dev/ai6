@@ -1,4 +1,4 @@
-# coqui-acp/crates/coqui-acp-litellm at d0269e0f3ee27e9846a6dcf3741c02519b01bef0, with what it inherits written out.
+# coqui-acp/crates/coqui-acp-litellm at 97c8c98d1cfec0bf88e1e6b2528aa30ef2d50da4, with what it inherits written out.
 test = [{ name = "litellm", required-features = ["standin"] }, { name = "contract", required-features = ["standin"] }]
 [package]
 name = "coqui-acp-litellm"

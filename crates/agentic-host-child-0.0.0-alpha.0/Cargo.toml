@@ -1,4 +1,4 @@
-# agentic-host/crates/agentic-host-child at 86eb5cb2a44ea3df87c1e773b9ea02dbf3c97647, with what it inherits written out.
+# agentic-host/crates/agentic-host-child at 1a4b28b801c6759feab795c9ea43279a4a676777, with what it inherits written out.
 [package]
 name = "agentic-host-child"
 description = "A program started on this machine as a host_exec process or a host_terminal session, for the providers that drive a command-line client (adb, docker, wsl.exe)"

@@ -1,5 +1,5 @@
-# agentic-host/crates/agentic-host-bohio at 86eb5cb2a44ea3df87c1e773b9ea02dbf3c97647, with what it inherits written out.
-test = [{ name = "native", required-features = ["native"] }, { name = "local", required-features = ["local"] }, { name = "ssh", required-features = ["ssh"] }, { name = "serial", required-features = ["serial"] }, { name = "node", required-features = ["node"] }, { name = "forward", required-features = ["node"] }, { name = "opens", required-features = ["node"] }]
+# agentic-host/crates/agentic-host-bohio at 1a4b28b801c6759feab795c9ea43279a4a676777, with what it inherits written out.
+test = [{ name = "native", required-features = ["native"] }, { name = "local", required-features = ["local"] }, { name = "ssh", required-features = ["ssh"] }, { name = "serial", required-features = ["serial"] }, { name = "node", required-features = ["node"] }, { name = "forward", required-features = ["node"] }, { name = "opens", required-features = ["node"] }, { name = "redial", required-features = ["node"] }]
 [package]
 name = "agentic-host-bohio"
 description = "Bohío's providers on the agentic-host kinds: this machine, a machine over SSH, a serial console and a Bohío node, one feature each"

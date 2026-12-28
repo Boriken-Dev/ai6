@@ -1,4 +1,4 @@
-# agentic-host/crates/agentic-host-wsl at 86eb5cb2a44ea3df87c1e773b9ea02dbf3c97647, with what it inherits written out.
+# agentic-host/crates/agentic-host-wsl at 1a4b28b801c6759feab795c9ea43279a4a676777, with what it inherits written out.
 [package]
 name = "agentic-host-wsl"
 description = "A WSL distribution reached with wsl.exe, as host_exec and host_files sources (Windows only)"

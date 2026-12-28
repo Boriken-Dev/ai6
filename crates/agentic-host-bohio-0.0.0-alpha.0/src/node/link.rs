@@ -286,15 +286,23 @@ impl Core {
         })
     }
 
+    /// The control stream held now, when it has not ended.
+    fn still_open(held: Option<&Arc<Fs>>) -> Option<Arc<Fs>> {
+        held.filter(|fs| !fs.control().is_closed()).cloned()
+    }
+
     /// The control stream with its files calls, opened on first use and again after one ended.
     pub(crate) fn fs(&self) -> Result<Arc<Fs>, ProviderError> {
-        let mut held = lock(&self.fs);
-        if let Some(fs) = held.as_ref()
-            && !fs.control().is_closed()
-        {
-            return Ok(Arc::clone(fs));
+        let open = Self::still_open(lock(&self.fs).as_ref());
+        if let Some(fs) = open {
+            return Ok(fs);
         }
+        // Dialing again clears `fs` while it holds the dialer's state, so `fs` is never held while a link is asked for.
         let link = self.files_link()?;
+        let mut held = lock(&self.fs);
+        if let Some(fs) = Self::still_open(held.as_ref()) {
+            return Ok(fs);
+        }
         let fs = Fs::connect(&*link)
             .map_err(|error| provider_error(&error))?
             .with_timeout(Some(self.settings.call_timeout.get()));
