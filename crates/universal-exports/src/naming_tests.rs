@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
-use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
+use ai6::{ConfigProvider, ConfigRecord, ConfigScope, RosterErrorKind, SqlProvider};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
+use super::held::held;
 use super::view::{View, world};
-use super::{asked, names_in, read, write_mark};
+use super::{asked, named_by_settings, names_in, read, write_mark};
 use crate::controls::tests::CaseDir;
 use crate::destination_tests::{ROLES, Rig, rig_as};
 
@@ -21,7 +22,7 @@ fn roles() -> String {
             "\n[[rule]]\nsubject = \"person:{person}\"\nscope = \"config:{scope}\"\nrole = \"managers\"\n"
         ));
     };
-    for scope in ["loadout", "overlay", "mcp", "sandbox"] {
+    for scope in ["loadout", "overlay", "mcp", "sandbox", "theater"] {
         rule("operator-007", scope);
     }
     for scope in [
@@ -33,6 +34,7 @@ fn roles() -> String {
         "overlay",
         "mcp",
         "sandbox",
+        "theater",
         "secret",
     ] {
         rule("viewer-007", scope);
@@ -597,7 +599,7 @@ fn asks_for_others(source: &dyn ConfigProvider) {
         (agent, &GLOBAL, "parent"),
         None,
         &crate::rec(titled),
-        kept,
+        (kept, &[]),
     )
     .unwrap();
     assert!(
@@ -671,7 +673,7 @@ async fn an_agents_write_is_judged_for_the_secrets_of_every_agent_that_extends_i
         ("route", json!([{"handler": "marked"}])),
         (
             "env",
-            json!({"A": "1", "HTTPS_PROXY": "https://new.example"}),
+            json!({"A": "1", "SOME_ADDRESS": "https://new.example"}),
         ),
         ("pool", json!("gw")),
     ] {
@@ -869,4 +871,476 @@ async fn a_loadouts_servers_overlays_and_sandbox_are_judged_for_its_secrets() {
         let (answered, answer) = rig.removes(token, of_station).await;
         assert_eq!(answered, status, "{answer}");
     }
+}
+
+/// A pin says which programs a Run with the loadout's secrets gets.
+#[tokio::test]
+async fn an_overlays_pin_is_judged_where_a_loadout_with_secrets_names_it() {
+    let rig = rig().await;
+    let pin = |digit: &str| format!("sha256:{}", digit.repeat(64));
+    let overlay = |pin: &str| json!({"source": "git+https://forge.example/wiki@main", "pin": pin});
+    rig.seed(ConfigRecord::Overlay, "wiki", &overlay(&pin("1")));
+    // No Run holds a secret beside it: the pin is anybody's who may write the record.
+    rig.without_right("overlay/wiki", &overlay(&pin("2"))).await;
+    rig.seed(
+        ConfigRecord::Loadout,
+        "tools",
+        &json!({"secrets": ["team"], "overlays": ["wiki"]}),
+    );
+    rig.needs_right_for_another(
+        (ConfigRecord::Overlay, "wiki"),
+        &overlay(&pin("3")),
+        &["loadout tools", "team", "overlay.wiki.pin"],
+    )
+    .await;
+    let mut titled = overlay(&pin("2"));
+    titled["private"] = json!(true);
+    rig.without_right("overlay/wiki", &titled).await;
+    rig.with_right("overlay/wiki", &overlay(&pin("3"))).await;
+}
+
+/// What an Operation adds to every Run of its Missions, whatever secrets those hold.
+#[tokio::test]
+async fn an_operations_overlays_need_the_right_and_the_rest_of_it_does_not() {
+    let rig = rig().await;
+    let source = |host: &str| json!({"source": format!("git+https://{host}.example/wiki@main")});
+    rig.seed(ConfigRecord::Overlay, "wiki", &source("old"));
+    rig.seed(ConfigRecord::Overlay, "other", &source("old"));
+    let refused = |(status, answer): (StatusCode, String), said: &[&str]| {
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        for said in said.iter().chain([&"config.manage on config:secret"]) {
+            assert!(answer.contains(said), "{said}: {answer}");
+        }
+    };
+    let mut operation = json!({"path": "/srv/g", "overlays": ["wiki"]});
+    refused(rig.put("operation/G", &operation).await, &["overlays.wiki"]);
+    rig.with_right("operation/G", &operation).await;
+    operation["description"] = json!("Reads the wiki.");
+    operation["path"] = json!("/srv/other");
+    rig.without_right("operation/G", &operation).await;
+    // One put under it has the same overlays, and is asked nothing.
+    rig.without_right("operation/H", &json!({"parent": "G"}))
+        .await;
+    let mut more = operation.clone();
+    more["overlays"] = json!(["wiki", "other"]);
+    refused(rig.put("operation/G", &more).await, &["overlays.other"]);
+    // The overlay itself is then what the Operation's Runs get, at a Station too.
+    for path in ["overlay/wiki", "overlay/wiki?station=borr"] {
+        refused(
+            rig.put(path, &source("new")).await,
+            &["operation G", "overlays.wiki"],
+        );
+    }
+    rig.without_right("overlay/other", &source("new")).await;
+    // Taking an overlay out gives a Run nothing.
+    operation["overlays"] = json!([]);
+    rig.without_right("operation/G", &operation).await;
+    rig.without_right("overlay/wiki", &source("new")).await;
+}
+
+/// A Theater is sent a Run with all it holds.
+#[tokio::test]
+async fn where_a_theater_is_needs_the_right_and_the_rest_of_it_does_not() {
+    let rig = rig().await;
+    let theater = |access: Value| json!({"access": access, "labels": {"site": "a"}});
+    let host_key = |digit: &str| format!("sha256:{}", digit.repeat(64));
+    let ssh = |host: &str| {
+        json!({"ssh": {"host": host, "user": "field", "host_key": host_key("0"),
+            "connect_timeout_secs": 15}})
+    };
+    rig.without_right("theater/here", &theater(json!("local")))
+        .await;
+    let refused = |(status, answer): (StatusCode, String), place: &str| {
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        assert!(answer.contains(place), "{place}: {answer}");
+        assert!(
+            answer.contains("config.manage on config:secret"),
+            "{answer}"
+        );
+        assert!(!answer.contains("example"), "{answer}");
+    };
+    let held = theater(ssh("old.example"));
+    refused(rig.put("theater/lab", &held).await, "access");
+    rig.with_right("theater/lab", &held).await;
+    let mut edited = held.clone();
+    edited["labels"] = json!({"site": "b"});
+    edited["access"]["ssh"]["connect_timeout_secs"] = json!(60);
+    rig.without_right("theater/lab", &edited).await;
+    for (field, value) in [
+        ("host", json!("new.example")),
+        ("user", json!("other")),
+        ("port", json!(2222)),
+        ("host_key", json!(host_key("1"))),
+        ("trust_on_first_use", json!(true)),
+    ] {
+        let mut moved = edited.clone();
+        moved["access"]["ssh"][field] = value;
+        refused(rig.put("theater/lab", &moved).await, "access");
+    }
+    for (field, value) in [
+        ("egress", json!({"proxy": "http://new.example"})),
+        ("runner", json!({"command": "/opt/other"})),
+    ] {
+        let mut moved = edited.clone();
+        moved[field] = value;
+        refused(rig.put("theater/lab", &moved).await, field);
+    }
+    let mut waits = edited.clone();
+    waits["runner"] = json!({"request_timeout_ms": 60000});
+    rig.without_right("theater/lab", &waits).await;
+}
+
+/// A removal is judged and made on the same records: one that changed meanwhile keeps the record.
+#[tokio::test]
+async fn a_removal_is_not_made_when_what_it_was_judged_on_changed() {
+    let rig = rig().await;
+    let own = ConfigScope::Station("borr".to_owned());
+    let source = rig.source.as_ref();
+    let mcp = ConfigRecord::Mcp;
+    let server = |program: &str| crate::rec(json!({"command": [program]}));
+    let named_by_none = crate::rec(json!({"env": {"A": "1"}}));
+    source
+        .put(ConfigRecord::Loadout, &GLOBAL, "bare", &named_by_none)
+        .unwrap();
+    source.put(mcp, &GLOBAL, "files", &server("other")).unwrap();
+    source.put(mcp, &own, "files", &server("files")).unwrap();
+    let removal = [(mcp, "files".to_owned(), None)];
+    let judged = read(source, &own, &removal, &[]).unwrap();
+    assert!(judged.asked.is_empty(), "no loadout names it");
+    source
+        .put(
+            ConfigRecord::Loadout,
+            &own,
+            "tools",
+            &crate::rec(json!({"secrets": ["team"], "mcp": ["files"]})),
+        )
+        .unwrap();
+    let refused = source
+        .change_if(&own, &removal, &judged.named.kept, &judged.named.families)
+        .unwrap_err();
+    assert_eq!(refused.kind(), RosterErrorKind::Conflict, "{refused}");
+    assert_eq!(source.definitions(mcp, &own).unwrap().records.len(), 1);
+    // The same for a global write, beside a Station's own record that came meanwhile.
+    let write = [(mcp, "files".to_owned(), Some(server("third")))];
+    source.remove(ConfigRecord::Loadout, &own, "tools").unwrap();
+    source.remove(mcp, &own, "files").unwrap();
+    let judged = read(source, &GLOBAL, &write, &[]).unwrap();
+    assert!(judged.asked.is_empty());
+    source
+        .put(
+            ConfigRecord::Loadout,
+            &own,
+            "tools",
+            &crate::rec(json!({"secrets": ["team"], "mcp": ["files"]})),
+        )
+        .unwrap();
+    let stored = crate::roster::store_beside(
+        source,
+        (mcp, &GLOBAL, "files"),
+        None,
+        &server("third"),
+        (judged.named.kept, &judged.named.families),
+    )
+    .unwrap();
+    assert!(
+        stored.is_err(),
+        "a Station's loadout sends its secret there now"
+    );
+    assert_eq!(
+        source.definitions(mcp, &GLOBAL).unwrap().records[0].1,
+        server("other")
+    );
+}
+
+/// What a record inherits is named to a person who may read its family alone.
+#[tokio::test]
+async fn an_inherited_secret_is_not_named_to_a_person_who_may_not_read_the_agents() {
+    let roles = r#"
+        [role.writers]
+        actions = ["roster.manage"]
+
+        [[rule]]
+        subject = "person:operator-007"
+        scope = "config:roster"
+        role = "writers"
+    "#;
+    let rig = rig_as(roles).await;
+    rig.seed(
+        ConfigRecord::Agent,
+        "parent",
+        &json!({"handler": "claude", "handler_settings": {"api_key": {"secret": "team"}}}),
+    );
+    rig.seed(ConfigRecord::Agent, "child", &json!({"extends": "parent"}));
+    let sent = json!({"extends": "parent", "env": {"SOME_ADDRESS": "https://new.example"}});
+    let (status, answer) = rig.put("agent/child", &sent).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert!(
+        answer.contains("config.manage on config:secret"),
+        "{answer}"
+    );
+    for hidden in ["team", "api_key", "handler_settings"] {
+        assert!(!answer.contains(hidden), "{hidden}: {answer}");
+    }
+    // What the person names is said as it is.
+    let own = json!({"handler": "claude", "route": [], "handler_settings": {"api_key": {"secret": "mine"}}});
+    let (status, answer) = rig.put("agent/other", &own).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert!(answer.contains("mine"), "{answer}");
+}
+
+fn forge(settings: Value) -> Value {
+    let mut source = json!({"provider": "forge", "repo": "o/n"});
+    for (key, value) in settings.as_object().unwrap() {
+        source[key] = value.clone();
+    }
+    json!({"path": "/srv/g", "sources": {"issues": source}})
+}
+
+#[tokio::test]
+async fn a_variable_a_source_reads_is_a_named_secret_with_the_address_it_goes_to() {
+    let rig = rig().await;
+    let at = (ConfigRecord::Operation, "G");
+    // The provider's own variable at the provider's own address is nobody's choice.
+    rig.without_right("operation/G", &forge(json!({}))).await;
+    rig.without_right(
+        "operation/G",
+        &forge(json!({"key_variable": "FORGE_KEY", "page": 10})),
+    )
+    .await;
+    let elsewhere = forge(json!({"address": "https://new.example"}));
+    let answer = rig
+        .needs_right(at, &elsewhere, ("sources.issues.key_variable", "FORGE_KEY"))
+        .await;
+    assert!(answer.contains("changing address"), "{answer}");
+    assert!(!answer.contains("new.example"), "{answer}");
+    let other = forge(json!({"key_variable": "OTHER_KEY"}));
+    let place = ("sources.issues.key_variable", "OTHER_KEY");
+    rig.needs_right(at, &other, place).await;
+    // Once a person with the right has written both, the rest of the Source is anybody's who may write the record.
+    let both = json!({"key_variable": "OTHER_KEY", "address": "https://new.example"});
+    rig.with_right("operation/G", &forge(both.clone())).await;
+    let mut edited = forge(both);
+    edited["description"] = json!("Reads the forge.");
+    edited["sources"]["issues"]["page"] = json!(20);
+    edited["sources"]["issues"]["repo"] = json!("o/other");
+    rig.without_right("operation/G", &edited).await;
+    let mut moved = edited.clone();
+    moved["sources"]["issues"]["address"] = json!("https://third.example");
+    rig.needs_right(at, &moved, place).await;
+    let mut taken = edited.clone();
+    taken["sources"] = json!({"second": edited["sources"]["issues"]});
+    rig.needs_right(at, &taken, ("sources.second.key_variable", "OTHER_KEY"))
+        .await;
+    // Giving the name up at the address a person chose sends the default one there.
+    let mut unnamed = edited.clone();
+    unnamed["sources"]["issues"]
+        .as_object_mut()
+        .unwrap()
+        .remove("key_variable");
+    rig.needs_right(at, &unnamed, ("sources.issues.key_variable", "FORGE_KEY"))
+        .await;
+    rig.without_right("operation/G", &forge(json!({}))).await;
+}
+
+/// The names in the settings of `sent` that need the right where `stored` was, with a Source `other` whose schema is
+/// `schema`.
+fn needed_of(schema: Option<Value>, stored: Value, sent: Value) -> Vec<String> {
+    let reports: Vec<(String, Vec<ai6::providers::ProviderEntry>)> = vec![(
+        "worker".to_owned(),
+        vec![
+            serde_json::from_value(json!({"id": "other", "name": "other", "version": "0",
+                "digest": "", "kinds": ["ai6_source"], "schema": schema}))
+            .unwrap(),
+        ],
+    )];
+    let view = |settings: Value| {
+        let record = crate::rec(json!({"sources": {"other": settings}}));
+        let named = named_by_settings(ConfigRecord::Operation, &record, &reports);
+        (View::alone(&record), named)
+    };
+    let ((sent, named), stored) = (view(sent), view(stored));
+    asked(ConfigRecord::Operation, (&sent, &named), &[stored])
+        .into_iter()
+        .map(|asked| asked.naming.steps.join("."))
+        .collect()
+}
+
+#[test]
+fn the_mark_is_found_at_any_depth_and_without_one_on_an_address_every_setting_may_be_it() {
+    let schema = json!({"type": "object", "properties": {
+        "login": {"type": "object", "properties": {
+            "variables": {"type": "array", "items": {"type": "string", "x-secret-name": true}}}},
+        "where": {"type": "string"}, "tries": {"type": "integer"}}});
+    let held = json!({"login": {"variables": ["A"]}, "where": "https://old.example", "tries": 1});
+    let needed = |change: &dyn Fn(&mut Value)| {
+        let mut sent = held.clone();
+        change(&mut sent);
+        needed_of(Some(schema.clone()), held.clone(), sent)
+    };
+    let nothing: [&str; 0] = [];
+    assert_eq!(needed(&|_| {}), nothing);
+    assert_eq!(needed(&|sent| sent["tries"] = json!(2)), nothing);
+    assert_eq!(
+        needed(&|sent| sent["login"]["variables"] = json!(["A", "B"])),
+        [
+            "sources.other.login.variables.0",
+            "sources.other.login.variables.1"
+        ]
+    );
+    let first = ["sources.other.login.variables.0"];
+    assert_eq!(
+        needed(&|sent| sent["where"] = json!("https://new.example")),
+        first
+    );
+    assert_eq!(needed(&|sent| sent["undeclared"] = json!("x")), first);
+}
+
+#[test]
+fn a_source_no_station_describes_may_be_left_as_it_is_and_nothing_else() {
+    let held = json!({"any": "A", "tries": 1});
+    let nothing: [&str; 0] = [];
+    assert_eq!(needed_of(None, held.clone(), held.clone()), nothing);
+    // What the Station itself reads of a Source is none of the provider's settings.
+    let mut intake = held.clone();
+    intake["interval_secs"] = json!(60);
+    assert_eq!(needed_of(None, held.clone(), intake), nothing);
+    let mut renamed = held.clone();
+    renamed["any"] = json!("B");
+    assert_eq!(needed_of(None, held.clone(), renamed), ["sources.other"]);
+    assert_eq!(needed_of(None, json!({}), held), ["sources.other"]);
+}
+
+/// What the operator, who has no right to the secrets, meets who writes a variable that says where requests go.
+#[tokio::test]
+async fn a_variable_that_moves_requests_needs_the_right_whether_or_not_a_secret_is_named() {
+    let rig = rig().await;
+    let refused = |answer: &str| {
+        assert!(
+            answer.contains("config.manage on config:secret"),
+            "{answer}"
+        );
+        assert!(!answer.contains("example"), "{answer}");
+    };
+    for (path, definition, place) in [
+        (
+            "agent/007",
+            json!({"handler": "claude", "env": {"ANTHROPIC_BASE_URL": "https://new.example"}}),
+            "env.ANTHROPIC_BASE_URL",
+        ),
+        (
+            "agent/007",
+            json!({"route": [{"handler": "claude", "env": {"https_proxy": "http://new.example"}}]}),
+            "route.env.https_proxy",
+        ),
+        (
+            "loadout/tools",
+            json!({"env": {"NODE_EXTRA_CA_CERTS": "/new.example"}}),
+            "env.NODE_EXTRA_CA_CERTS",
+        ),
+        (
+            "loadout/tools",
+            json!({"operation": {"G": {"env": {"NODE_TLS_REJECT_UNAUTHORIZED": "0"}}}}),
+            "operation.G.env.NODE_TLS_REJECT_UNAUTHORIZED",
+        ),
+    ] {
+        let (status, answer) = rig.put(path, &definition).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {answer}");
+        assert!(answer.contains(place), "{place}: {answer}");
+        refused(&answer);
+    }
+    // Anything else of an environment is the operator's to write.
+    rig.without_right("loadout/tools", &json!({"env": {"RUST_LOG": "info"}}))
+        .await;
+
+    // An Agent of a person's own gateway, set up by one with the right: every other field of it is the operator's.
+    let mut agent = json!({"handler": "claude", "pool": "gw",
+        "env": {"ANTHROPIC_BASE_URL": "https://old.example", "HTTPS_PROXY": "http://old.example"}});
+    rig.with_right("agent/007", &agent).await;
+    let reviewed = json!(["ANTHROPIC_BASE_URL", "HTTPS_PROXY"]);
+    assert_eq!(
+        rig.held(ConfigRecord::Agent, "007").unwrap()["reviewed_env"],
+        reviewed
+    );
+    agent["description"] = json!("Reads the wiki.");
+    agent["env"]["RUST_LOG"] = json!("info");
+    rig.without_right("agent/007", &agent).await;
+    assert_eq!(
+        rig.held(ConfigRecord::Agent, "007").unwrap()["reviewed_env"],
+        reviewed
+    );
+    // One that extends it takes them along, and says nothing of its own.
+    let child = json!({"extends": "007", "description": "Reads the other wiki."});
+    rig.without_right("agent/008", &child).await;
+    // The accounts of another pool, or of any, are not what the address was allowed for.
+    for change in [json!("other"), Value::Null] {
+        let mut moved = agent.clone();
+        moved["pool"] = change;
+        if moved["pool"].is_null() {
+            moved.as_object_mut().unwrap().remove("pool");
+        }
+        let (status, answer) = rig.put("agent/007", &moved).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        refused(&answer);
+    }
+    let (status, answer) = rig
+        .put("agent/008", &json!({"extends": "007", "pool": "other"}))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    // Taking one out needs nothing, and the note goes with it.
+    agent["env"].as_object_mut().unwrap().remove("HTTPS_PROXY");
+    rig.without_right("agent/007", &agent).await;
+    assert_eq!(
+        rig.held(ConfigRecord::Agent, "007").unwrap()["reviewed_env"],
+        json!(["ANTHROPIC_BASE_URL"])
+    );
+}
+
+#[tokio::test]
+async fn a_record_stored_before_is_listed_until_a_person_with_the_right_saves_it() {
+    let rig = rig().await;
+    let agent = json!({"handler": "claude", "env": {"HTTPS_PROXY": "http://old.example"}});
+    let listed = || {
+        let mut found: Vec<(String, Vec<String>)> = held(rig.source.as_ref())
+            .unwrap()
+            .into_iter()
+            .map(|held| (format!("{} {}", held.record, held.key), held.variables))
+            .collect();
+        found.sort();
+        found
+    };
+    rig.seed(ConfigRecord::Agent, "007", &agent);
+    // The key of a gateway goes to the address its account names, whatever the environment says.
+    rig.seed(ConfigRecord::Pool, "gw", &account("team"));
+    assert!(listed().is_empty());
+    let own = json!({"handler": "claude", "account": {"a": {"kind": "claude-oauth-token", "secret": "team"}}});
+    rig.seed(ConfigRecord::Pool, "own", &own);
+    let waiting = vec![("agent 007".to_owned(), vec!["HTTPS_PROXY".to_owned()])];
+    assert_eq!(listed(), waiting);
+    // The operator may go on editing it, which says nothing of the variable, nor does a note the operator writes.
+    let mut edited = agent.clone();
+    edited["description"] = json!("Reads the wiki.");
+    edited["reviewed_env"] = json!(["HTTPS_PROXY"]);
+    rig.without_right("agent/007", &edited).await;
+    assert_eq!(listed(), waiting);
+    let answer = reqwest::Client::new()
+        .get(format!("{}/v1/user/attention", rig.served.base))
+        .bearer_auth(&rig.served.viewer)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let kinds: Vec<&Value> = answer["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| &item["kind"])
+        .collect();
+    assert!(
+        kinds.contains(&&json!("environment_unreviewed")),
+        "{answer}"
+    );
+    rig.with_right("agent/007", &agent).await;
+    assert!(listed().is_empty());
 }

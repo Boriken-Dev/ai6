@@ -145,6 +145,45 @@ fn an_overlay_is_stored_by_its_digest_and_needs_no_second_copy() {
     assert!(case.prepare(&["tools"], &[], &list).unwrap().is_some());
 }
 
+/// A pin says which bytes, not that a record may have them: another overlay's stored tree is not handed out on it.
+#[test]
+fn a_pin_is_met_only_by_a_tree_its_own_source_gave() {
+    let case = Case::new();
+    let source = tempfile::tempdir().unwrap();
+    let private = overlay_dir(source.path(), "private", &[("kb/a.md", "theirs\n")]);
+    let own = overlay_dir(source.path(), "own", &[("kb/a.md", "mine\n")]);
+    let theirs = record("private", &private);
+    let borrowed = OverlayRecord::new("tools", OverlayFrom::Path(own))
+        .into_builder()
+        .pinned(pin_of(&private))
+        .build();
+    let list = records([theirs.clone(), borrowed.clone()]);
+    case.prepare(&["private"], &[], &list).unwrap().unwrap();
+    let refusal = case.prepare(&["tools"], &[], &list).err().unwrap();
+    assert!(refusal.contains("not its pin"), "{refusal}");
+    let store = Store::new(case.state.path(), None, &case.limits);
+    let held: Vec<String> = store
+        .report(&list, 1.0)
+        .into_iter()
+        .map(|held| held.name)
+        .collect();
+    assert_eq!(held, ["private"]);
+    assert!(store.held_requires("private", &theirs).is_some());
+    assert!(store.held_requires("tools", &borrowed).is_none());
+
+    // The same source without the secrets it is fetched with is another: it could not have been fetched.
+    let mut fields = theirs.clone().into_builder();
+    fields = fields.secrets(vec!["team".to_owned()]);
+    assert_ne!(origin_of(&theirs), origin_of(&fields.build()));
+
+    // A stored tree no source is noted for is fetched again, and then needs its source no more.
+    fs::remove_dir_all(case.state.path().join("overlays/origins")).unwrap();
+    assert!(store.held_requires("private", &theirs).is_none());
+    case.prepare(&["private"], &[], &list).unwrap().unwrap();
+    fs::remove_dir_all(&private).unwrap();
+    assert!(case.prepare(&["private"], &[], &list).unwrap().is_some());
+}
+
 #[test]
 fn the_store_reports_what_it_holds_with_what_each_offers_and_no_path() {
     let case = Case::new();

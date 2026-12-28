@@ -2395,7 +2395,7 @@ mod tests {
             None,
             Some(&read),
             (&moved, &secrets),
-            Vec::new(),
+            (Vec::new(), &[]),
         )
         .unwrap();
         assert!(stored.is_err(), "the pool is not what the writer read");
@@ -2417,7 +2417,7 @@ mod tests {
             None,
             Some(&other),
             (&moved, &secrets),
-            Vec::new(),
+            (Vec::new(), &[]),
         )
         .unwrap();
         assert!(stored.is_ok());

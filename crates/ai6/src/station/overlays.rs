@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use guatiao::Bytes;
 use serde::Deserialize;
+use sha2::{Digest as _, Sha256};
 
 use coqui_aos::Step as PrepStep;
 use coqui_aos::{
@@ -199,6 +200,34 @@ fn hex_of(digest: &Digest) -> String {
     digest.to_string()["sha256:".len()..].to_owned()
 }
 
+/// The name of `record`'s source in the store: a digest of all that says what is fetched and with which secrets, each
+/// part after its length, so no two sources share one.
+fn origin_of(record: &OverlayRecord) -> String {
+    let mut digest = Sha256::new();
+    let mut add = |part: &str| {
+        digest.update((part.len() as u64).to_be_bytes());
+        digest.update(part.as_bytes());
+    };
+    match record.from() {
+        OverlayFrom::Path(path) => {
+            add("path");
+            add(&path.to_string_lossy());
+        }
+        OverlayFrom::Source(source) => {
+            add(&format!("{:?}", source.kind));
+            add(&source.location);
+            for part in [&source.reference, &source.path] {
+                add(if part.is_some() { "some" } else { "none" });
+                add(part.as_deref().unwrap_or_default());
+            }
+        }
+    }
+    for secret in record.secrets() {
+        add(secret);
+    }
+    data_encoding::HEXLOWER.encode(&digest.finalize())
+}
+
 impl Store {
     /// The store under the Station's state directory; `base` is what a relative `path` in an
     /// `[overlay.<name>]` is read against.
@@ -222,9 +251,36 @@ impl Store {
         self.trees().join(hex_of(digest))
     }
 
-    /// What this store holds of `records`: each pinned one whose tree is here and still has its
-    /// digest, with what it offers. Nothing is fetched, and no path leaves it. A tree is read
-    /// once, since its name is its digest.
+    /// Where the store says that `record`'s own source gave the tree `digest`.
+    fn origin_path(&self, digest: &Digest, record: &OverlayRecord) -> PathBuf {
+        self.dir
+            .join("origins")
+            .join(hex_of(digest))
+            .join(origin_of(record))
+    }
+
+    /// Whether the store holds the tree `digest`, and got it from `record`'s own source. A tree another overlay
+    /// brought is not `record`'s, though its pin names it: what a private source gave is not handed to a record that
+    /// could not fetch it. One no origin is noted for is fetched again.
+    fn holds(&self, digest: &Digest, record: &OverlayRecord) -> bool {
+        self.tree_path(digest).exists() && self.origin_path(digest, record).is_file()
+    }
+
+    /// Notes that `record`'s own source gave the tree `digest`.
+    fn note_origin(&self, digest: &Digest, record: &OverlayRecord) -> io::Result<()> {
+        let path = self.origin_path(digest, record);
+        if path.is_file() {
+            return Ok(());
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, [])
+    }
+
+    /// What this store holds of `records`: each pinned one whose tree is here, from its own source,
+    /// and still has its digest, with what it offers. Nothing is fetched, and no path leaves it. A
+    /// tree is read once, since its name is its digest.
     pub(crate) fn report(
         &self,
         records: &BTreeMap<String, OverlayRecord>,
@@ -237,7 +293,7 @@ impl Store {
         for (name, record) in records {
             let Some(pin) = record.pin() else { continue };
             let root = self.tree_path(&pin);
-            if !root.is_dir() {
+            if !self.holds(&pin, record) {
                 continue;
             }
             let known = cache.lock().ok().and_then(|held| held.get(&root).cloned());
@@ -289,7 +345,7 @@ impl Store {
         };
         if let Some(pin) = record.pin() {
             let root = self.tree_path(&pin);
-            if !root.is_dir() {
+            if !self.holds(&pin, record) {
                 return None;
             }
             let cache = READ.get_or_init(Mutex::default);
@@ -346,7 +402,7 @@ impl Store {
         })
     }
 
-    /// Fetches `record` unless the store holds its pin, and verifies what it holds. An overlay with
+    /// Fetches `record` unless the store holds its pin from its own source, and verifies what it holds. An overlay with
     /// no pin is read from its source every time, since nothing else says which bytes it means.
     fn fetch(
         &self,
@@ -355,7 +411,7 @@ impl Store {
         secret: SecretRead<'_>,
     ) -> Result<Stored, String> {
         if let Some(pin) = record.pin()
-            && self.tree_path(&pin).exists()
+            && self.holds(&pin, record)
         {
             return self.verified(identity, &pin);
         }
@@ -376,7 +432,10 @@ impl Store {
             self.install(source, &read, &digest)
                 .map_err(|why| format!("overlay {identity:?} cannot be stored: {why}"))?;
         }
-        self.verified(identity, &digest)
+        let stored = self.verified(identity, &digest)?;
+        self.note_origin(&digest, record)
+            .map_err(|why| format!("overlay {identity:?} cannot be stored: {why}"))?;
+        Ok(stored)
     }
 
     /// Where `record`'s bytes are, on this host.

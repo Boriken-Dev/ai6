@@ -60,6 +60,7 @@ mod mission_start;
 mod missions;
 mod model_checks;
 mod models;
+mod moved_requests;
 mod observations;
 mod overlay_desk;
 #[cfg(test)]

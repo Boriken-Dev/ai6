@@ -2704,6 +2704,17 @@
           "x-advanced": true,
           "default": {}
         },
+        "reviewed_env": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "title": "Reviewed variables",
+          "description": "The variables of its environment and its routes' that say where requests go and that a person with the right to the secrets has saved: the gateway sets it.",
+          "x-section": "duties",
+          "x-advanced": true,
+          "default": []
+        },
         "max_concurrent": {
           "type": [
             "integer",
@@ -8201,6 +8212,16 @@
           "description": "Values its Runs get in their environment; no secret.",
           "x-advanced": true,
           "default": {}
+        },
+        "reviewed_env": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "title": "Reviewed variables",
+          "description": "The variables of its environment that say where requests go and that a person with the right to the secrets has saved: the gateway sets it.",
+          "x-advanced": true,
+          "default": []
         }
       },
       "additionalProperties": false

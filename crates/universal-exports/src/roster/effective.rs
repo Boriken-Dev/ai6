@@ -338,7 +338,7 @@ mod tests {
     async fn an_apply_previews_the_exposure_it_leads_to() {
         let directory = crate::controls::tests::CaseDir::new();
         let (source, _) = sql_source(&directory);
-        let roles = format!("{ROLES}{CONFIG_ROLES}");
+        let roles = format!("{ROLES}{CONFIG_ROLES}{SECRET_ROLES}");
         let served = served_with_roster(&roles, Some(source)).await;
         with_sleepers(&served).await;
         let strict = json!(["proposals", "approvals", "cables", "secrets", "issues"]);

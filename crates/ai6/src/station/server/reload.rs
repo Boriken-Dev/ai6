@@ -115,6 +115,10 @@ struct Live {
     refused_system: Option<(std::time::SystemTime, u64)>,
     /// Latest accepted snapshot, kept for re-judgement when only `system_policies` changes.
     current_snapshot: Option<ConfigSnapshot>,
+    /// Whether people write the records through Universal Exports ([`Settings::reviewed_writes`]).
+    ///
+    /// [`Settings::reviewed_writes`]: crate::directorates::m::config::Settings::reviewed_writes
+    reviewed_writes: bool,
 }
 
 impl LiveConfig {
@@ -206,6 +210,7 @@ impl LiveConfig {
         .ok()
         .map(Arc::new);
         let current_snapshot = Some(started.clone());
+        let reviewed_writes = started.settings.reviewed_writes;
         Self {
             source: Some(source),
             base: None,
@@ -230,6 +235,7 @@ impl LiveConfig {
                 cache: started_cache,
                 effective_policy,
                 current_snapshot,
+                reviewed_writes,
                 ..Live::default()
             }),
         }
@@ -299,6 +305,18 @@ impl LiveConfig {
     pub(super) fn declares_loadout(&self, loadout: &str) -> bool {
         self.declared_loadouts()
             .is_some_and(|catalog| catalog.entry(loadout).is_ok())
+    }
+
+    /// Whether the records come from where people write them through Universal Exports, which notes what a person with
+    /// the right to the secrets has saved.
+    pub(super) fn reviews_writes(&self) -> bool {
+        self.lock().reviewed_writes
+    }
+
+    /// Takes the records as written through Universal Exports from now on.
+    #[cfg(test)]
+    pub(super) fn follow_reviewed_writes(&self) {
+        self.lock().reviewed_writes = true;
     }
 
     /// The provider the Station reads its configuration from, when it reads one.

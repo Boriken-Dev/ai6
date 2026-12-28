@@ -126,19 +126,19 @@ pub(crate) fn store(
         (record, scope, key),
         expected,
         definition,
-        Vec::new(),
+        (Vec::new(), &[]),
     )
 }
 
-/// [`store`], only while each record of `beside` is what it says as well.
+/// [`store`], only while each record of `beside` and each of `families` is what it says as well.
 pub(crate) fn store_beside(
     source: &dyn ai6::ConfigProvider,
     (record, scope, key): (ConfigRecord, &ai6::ConfigScope, &str),
     expected: Option<&str>,
     definition: &StoredRecord,
-    mut beside: Vec<AsRead>,
+    (mut beside, families): (Vec<AsRead>, &[ai6::FamilyAsRead]),
 ) -> Result<Result<ai6::ConfigRevision, Changed>, ai6::RosterError> {
-    let conditional = !beside.is_empty();
+    let conditional = !beside.is_empty() || !families.is_empty();
     let stored = match expected {
         Some(_) => stored_record(source, record, scope, key)?,
         None if conditional => None,
@@ -154,8 +154,8 @@ pub(crate) fn store_beside(
         if expected.is_some() {
             beside.push((record, key.to_owned(), stored));
         }
-        let written = [(record, key.to_owned(), definition.clone())];
-        return match source.put_all_if(scope, &written, &beside) {
+        let written = [(record, key.to_owned(), Some(definition.clone()))];
+        return match source.change_if(scope, &written, &beside, families) {
             Ok(Some(revision)) => Ok(Ok(revision)),
             Ok(None) => source.revision("").map(Ok),
             Err(error) if error.kind() == RosterErrorKind::Conflict => {
@@ -186,17 +186,17 @@ pub(crate) fn store_moved(
     expected: Option<&str>,
     current: Option<&StoredRecord>,
     (definition, secrets): (&StoredRecord, &[(String, StoredRecord)]),
-    beside: Vec<AsRead>,
+    (beside, families): (Vec<AsRead>, &[ai6::FamilyAsRead]),
 ) -> Result<Result<ai6::ConfigRevision, Changed>, ai6::RosterError> {
     let now = token(current);
     if expected.is_some_and(|expected| now != expected) {
         return Ok(Err(Changed { changed: now }));
     }
-    let mut records: Vec<(ConfigRecord, String, StoredRecord)> = secrets
+    let mut records: Vec<AsRead> = secrets
         .iter()
-        .map(|(name, secret)| (ConfigRecord::Secret, name.clone(), secret.clone()))
+        .map(|(name, secret)| (ConfigRecord::Secret, name.clone(), Some(secret.clone())))
         .collect();
-    records.push((record, key.to_owned(), definition.clone()));
+    records.push((record, key.to_owned(), Some(definition.clone())));
     let mut held: Vec<(ConfigRecord, String, Option<StoredRecord>)> = secrets
         .iter()
         .map(|(name, secret)| {
@@ -209,7 +209,7 @@ pub(crate) fn store_moved(
         .collect();
     held.push((record, key.to_owned(), current.cloned()));
     held.extend(beside);
-    match source.put_all_if(scope, &records, &held) {
+    match source.change_if(scope, &records, &held, families) {
         Ok(Some(revision)) => Ok(Ok(revision)),
         Ok(None) => source.revision("").map(Ok),
         Err(error) if error.kind() == RosterErrorKind::Conflict => {
@@ -393,6 +393,7 @@ pub(crate) async fn put_record(
         vec![(record, key.clone(), definition.clone())],
     )
     .await?;
+    named.note_reviewed(record, &key, &mut definition);
     // A new Operation that names no charge is given one, kept by an Agent that holds 00 on it; that
     // needs the Operation's clearance ceiling to allow 00, which a root Operation that says nothing
     // of it is given. A child that says nothing takes its parent's ceiling, which may be locked, so
@@ -606,6 +607,7 @@ pub(crate) async fn put_record(
     let (own, beside): (Vec<AsRead>, Vec<AsRead>) = std::mem::take(&mut named.kept)
         .into_iter()
         .partition(|(held, at, _)| (*held, at) == (record, &key));
+    let families = std::mem::take(&mut named.families);
     let expected = expected_revision(&headers)
         .or_else(|| own.first().map(|(_, _, stored)| token(stored.as_ref())));
     let moved_key = key.clone();
@@ -633,7 +635,7 @@ pub(crate) async fn put_record(
                 (record, &scope, &key),
                 expected.as_deref(),
                 &definition,
-                beside,
+                (beside, &families),
             )?
         } else {
             store_moved(
@@ -642,7 +644,7 @@ pub(crate) async fn put_record(
                 expected.as_deref(),
                 held_now.as_ref(),
                 (&definition, &secrets),
-                beside,
+                (beside, &families),
             )?
         };
         let revision = match stored {
@@ -817,7 +819,7 @@ pub(crate) async fn remove_record(
     let target = target_of(record, &scope, &key);
     let expected = expected_revision(&headers);
     let force = scoped.force;
-    crate::naming::check_removal(
+    let judged = crate::naming::check_removal(
         &gateway,
         &person,
         &family.resource,
@@ -857,11 +859,14 @@ pub(crate) async fn remove_record(
     let actor = crate::actor_of(&person);
     let outcome = tokio::task::spawn_blocking(move || -> Result<Removal, RosterError> {
         let _acting = ai6::acting_as(&actor);
+        let mut kept = judged.kept;
         if let Some(expected) = expected {
-            let now = token(stored_record(source.as_ref(), record, &scope, &key)?.as_ref());
+            let stored = stored_record(source.as_ref(), record, &scope, &key)?;
+            let now = token(stored.as_ref());
             if now != expected {
                 return Ok(Removal::Stale(Changed { changed: now }));
             }
+            kept.push((record, key.clone(), stored));
         }
         let names = match ai6::directorates::m::config::references_to(
             source.as_ref(),
@@ -878,7 +883,17 @@ pub(crate) async fn remove_record(
             return Ok(Removal::Named(names));
         }
         let before = (record == ConfigRecord::Operation).then(|| roster_of(source.as_ref()));
-        Ok(match source.remove(record, &scope, &key)? {
+        let removed = [(record, key.clone(), None)];
+        let removed = match source.change_if(&scope, &removed, &kept, &judged.families) {
+            Err(error) if error.kind() == RosterErrorKind::Conflict => {
+                let now = stored_record(source.as_ref(), record, &scope, &key)?;
+                return Ok(Removal::Stale(Changed {
+                    changed: token(now.as_ref()),
+                }));
+            }
+            outcome => outcome?,
+        };
+        Ok(match removed {
             Some(revision) => {
                 let ceilings = before
                     .map(|before| ceiling_changes(before, roster_of(source.as_ref())))

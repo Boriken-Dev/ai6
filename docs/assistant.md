@@ -2104,7 +2104,8 @@ condition is listed.
 The summary also lists the Reports still waiting for an assessment, a charge whose last turn ended
 failed and a charge whose lease lapsed (`charge_failed`, `charge_lapsed`: no Station holds it), and a
 harness login that needs a person (`login_needs_person`: its renewals failed, or none was added; the
-item says what to run). Each opens its page: Reports on that Report, Charges on that charge, Account
+item says what to run), and an Agent or a loadout whose variables hold Runs back until a person with
+`config.manage` on `config:secret` saves it (`environment_unreviewed`). Each opens its page: Reports on that Report, Charges on that charge, Account
 Pools on that pool. A refusal item names its revision and
 offers the record editor on that Station's records (Stations → Configuration), where a change is
 reviewed and saved; "Why did this Station refuse its configuration?" is answered from her

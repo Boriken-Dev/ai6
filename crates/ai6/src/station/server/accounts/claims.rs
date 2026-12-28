@@ -38,13 +38,16 @@ pub(in super::super) fn claim_implicit(
 /// with room, fails the start with the reason. A Run that continues a Run
 /// keeps its account when that Run cannot move (Codex, `config-dir`), and moves only to
 /// an account of a kind that carries it.
+///
+/// The harness's own login or token is not handed over beside `unreviewed`, variables that say where requests go and
+/// that nobody with the right to the secrets has saved.
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) fn issue(
     state: &DaemonState,
     catalog: &LoadoutCatalog,
     broker: &SecretBroker,
     holder: Holder<'_>,
-    agent: &Agent,
+    (agent, unreviewed): (&Agent, &[String]),
     site: Site,
     environment: &mut BTreeMap<String, String>,
 ) -> Result<Option<SecretLease>, String> {
@@ -71,7 +74,7 @@ pub(in super::super) fn issue(
         catalog,
         &pools,
         holder,
-        agent_id,
+        (agent_id, unreviewed),
         site,
         environment,
     );
@@ -91,7 +94,7 @@ fn claim_and_hand_over(
     catalog: &LoadoutCatalog,
     pools: &[&AccountPool],
     holder: Holder<'_>,
-    agent_id: &str,
+    (agent_id, unreviewed): (&str, &[String]),
     site: Site,
     environment: &mut BTreeMap<String, String>,
 ) -> Result<Option<SecretLease>, String> {
@@ -107,6 +110,9 @@ fn claim_and_hand_over(
     let account = pool
         .get(&chosen.account)
         .ok_or("the claimed account is not configured")?;
+    if !unreviewed.is_empty() && is_own_login(state, pool, account) {
+        super::super::moved_requests::check(agent_id, &chosen.to_string(), unreviewed)?;
+    }
     let lease = hand_over(state, broker, pool, account, mission_id, site, environment)?;
     if let Some((_, notices)) = super::super::provided::view(state, account) {
         // What using the kind brings with it, as its provider says it.
@@ -133,6 +139,15 @@ fn claim_and_hand_over(
         );
     }
     Ok(lease)
+}
+
+/// Whether `account` holds the harness's own login or token, which goes wherever the Run's environment says, and not a
+/// key for an address the account names.
+fn is_own_login(state: &DaemonState, pool: &AccountPool, account: &Account) -> bool {
+    account.kind() != AccountKind::Provided
+        || super::super::provided::resolve(state, pool, account)
+            .and_then(|resolved| resolved.applying(pool.handler()))
+            .is_ok_and(|applying| !harness_accounts::is_api_standard(applying.standard()))
 }
 
 /// Whether a Run can move away from the account `earlier` names, when it is still configured, whichever route it
@@ -1905,6 +1920,69 @@ secrets = ["second"]
                 .contains("0451"),
             "the timeline carries names, never a credential"
         );
+    }
+
+    /// The environment a charge's Run of 007 is given, on an Agent record that says `agent` and the pools `pools`, on a
+    /// Station whose records people write through Universal Exports.
+    fn issued_to(agent: &str, pools: &str) -> Result<BTreeMap<String, String>, String> {
+        let root = tempfile::tempdir().unwrap();
+        let agents = format!("[agent.007]\nhandler = \"claude\"\n{agent}");
+        let (state, _now) = routed_state(root.path(), "", &agents, pools);
+        state.config.follow_reviewed_writes();
+        let agent = state.roster.agent(Some("G"), "007").unwrap().clone();
+        let mut environment = agent.env.clone();
+        super::super::super::credentials::issue_for_charge(
+            &state,
+            Holder {
+                id: "charge-1",
+                operation: Some("G"),
+            },
+            &agent,
+            None,
+            &[],
+            Site {
+                resuming: false,
+                on_station: true,
+            },
+            &mut environment,
+        )
+        .map(|()| environment)
+    }
+
+    #[test]
+    fn a_harness_token_goes_only_where_a_person_with_the_right_to_the_secrets_says() {
+        let pools = ENV_POOLS.replace("mock-pooled", "claude");
+        let moved = "env = { ANTHROPIC_BASE_URL = \"https://a.example\", https_proxy = \"http://b.example\" }\n";
+        let refused = issued_to(moved, &pools).expect_err("nobody with the right saved it");
+        for said in ["007", "ANTHROPIC_BASE_URL", "https_proxy", "team/alpha"] {
+            assert!(refused.contains(said), "{said}: {refused}");
+        }
+        assert!(!refused.contains("example"), "no value: {refused}");
+        let one = format!("reviewed_env = [\"https_proxy\"]\n{moved}");
+        let refused = issued_to(&one, &pools).expect_err("one of the two is not");
+        assert!(!refused.contains("https_proxy"), "{refused}");
+        let both = format!("reviewed_env = [\"ANTHROPIC_BASE_URL\", \"https_proxy\"]\n{moved}");
+        let environment = issued_to(&both, &pools).unwrap();
+        assert_eq!(
+            environment["CLAUDE_CODE_OAUTH_TOKEN"],
+            "fake-env-alpha-0451"
+        );
+        assert_eq!(environment["https_proxy"], "http://b.example");
+        // What says nothing of where requests go holds nothing back.
+        assert!(issued_to("env = { RUST_LOG = \"info\" }\n", &pools).is_ok());
+    }
+
+    #[test]
+    fn a_gateway_of_a_persons_own_goes_on_working_behind_any_proxy() {
+        let pools = gateway_pool("claude", false, GATEWAY_ONE);
+        let environment = issued_to(
+            "env = { HTTPS_PROXY = \"http://b.example\", ANTHROPIC_BASE_URL = \"https://a.example\" }\n",
+            &pools,
+        )
+        .expect("the key is the gateway's own, sent to the address the account names");
+        assert_eq!(environment["ANTHROPIC_API_KEY"], "fake-gw-key-0451");
+        assert_eq!(environment["ANTHROPIC_BASE_URL"], "http://127.0.0.1:1");
+        assert_eq!(environment["HTTPS_PROXY"], "http://b.example");
     }
 
     #[tokio::test]

@@ -1,16 +1,21 @@
 //! A record as it takes effect: with what other records say of where its secrets go.
 //!
 //! An Agent takes settings from the one it extends and an address from its pool, an Operation from the ones above it, a
-//! loadout from the servers, overlays and sandbox it names. A write or a removal of one of those changes where the
+//! loadout from the servers, overlays and sandbox it names. An Operation adds overlays to every Run of its Missions, and a
+//! Theater is where Runs are placed with all they hold. A write or a removal of one of those changes where the
 //! secrets of the others go, so each is judged in every view it is read in: the global one and each Station's, whose
 //! own records replace the global ones.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ai6::directorates::q::moving::moves_requests;
 use ai6::guatiao::{List, Map, TryAsMut, TryAsRef};
-use ai6::{ConfigProvider, ConfigRecord, ConfigScope, RosterError, RosterErrorKind, StoredRecord};
+use ai6::{
+    ConfigProvider, ConfigRecord, ConfigScope, FamilyAsRead, RosterError, RosterErrorKind,
+    StoredRecord,
+};
 
-use super::{PLAIN, addresses, table, text};
+use super::{Goes, Naming, PLAIN, Told, Why, addresses, table, text};
 use crate::config_secrets::{inherits, lay_over, lineage};
 
 /// A record as a write leaves it; `None` for one that is removed.
@@ -20,9 +25,10 @@ pub(super) type Change = (ConfigRecord, String, Option<StoredRecord>);
 type Family = BTreeMap<String, StoredRecord>;
 
 /// The families read together: the first holds the names, the others say where its secrets go.
-const GROUPS: [&[ConfigRecord]; 3] = [
+const GROUPS: [&[ConfigRecord]; 4] = [
     &[ConfigRecord::Agent, ConfigRecord::Pool],
-    &[ConfigRecord::Operation],
+    &[ConfigRecord::Operation, ConfigRecord::Overlay],
+    &[ConfigRecord::Theater],
     &[
         ConfigRecord::Loadout,
         ConfigRecord::Sandbox,
@@ -32,12 +38,11 @@ const GROUPS: [&[ConfigRecord]; 3] = [
 ];
 
 /// Fields of a pool's account, a server or an overlay that say nothing of where a value goes, besides [`PLAIN`].
-const PLAIN_OF_ANOTHER: [&str; 8] = [
+const PLAIN_OF_ANOTHER: [&str; 7] = [
     "kind",
     "credentials",
     "operations",
     "secrets",
-    "pin",
     "deny",
     "optional",
     "private",
@@ -56,6 +61,172 @@ pub(super) struct View {
     pub(super) others: Map,
     /// The records it was read from, besides its own.
     pub(super) read: BTreeSet<(ConfigRecord, String)>,
+    /// The places of it that say where credentials go which it does not name.
+    pub(super) told: Vec<Naming>,
+}
+
+/// The place `steps` of a record that says by `goes` where credentials go.
+fn moving(steps: Vec<String>, goes: Map) -> Naming {
+    Naming {
+        secret: None,
+        steps,
+        told: Some(Told {
+            goes: Goes {
+                marked: goes,
+                beside: Map::new(),
+            },
+            why: Why::Moves,
+            by_default: false,
+        }),
+    }
+}
+
+/// Every variable of `env`, at the keys `steps`, that says where requests go, each with `beside`: whose requests.
+fn moving_env(env: Option<&Map>, steps: &[&str], beside: &Map) -> Vec<Naming> {
+    env.into_iter()
+        .flat_map(|env| env.iter())
+        .filter(|entry| moves_requests(entry.key()))
+        .map(|entry| {
+            let mut goes = beside.clone();
+            goes.set(entry.key(), entry.value().clone());
+            let mut at: Vec<String> = steps.iter().map(|step| (*step).to_owned()).collect();
+            at.push(entry.key().to_owned());
+            moving(at, goes)
+        })
+        .collect()
+}
+
+/// The variables of an Agent as it takes effect that say where requests go, for each harness and pool they reach: a
+/// value approved for one gateway's accounts is not for those of another pool.
+fn moving_agent(agent: &StoredRecord) -> Vec<Naming> {
+    let env = |held: Option<&ai6::guatiao::Value>| held.and_then(table).cloned();
+    let own = env(agent.get("env"));
+    let draws = |handler: Option<&str>, pool: Option<&str>| {
+        let mut draws = Map::new();
+        for (field, value) in [
+            ("handler", handler),
+            ("pool", pool.or(agent.get_str("pool"))),
+        ] {
+            if let Some(value) = value.filter(|value| !value.is_empty()) {
+                draws.set(field, value);
+            }
+        }
+        draws
+    };
+    let routes: Vec<&Map> = agent
+        .get("route")
+        .and_then(TryAsRef::<List>::try_as_ref)
+        .into_iter()
+        .flat_map(|routes| routes.iter())
+        .filter_map(table)
+        .collect();
+    if routes.is_empty() {
+        return moving_env(
+            own.as_ref(),
+            &["env"],
+            &draws(agent.get_str("handler"), None),
+        );
+    }
+    let mut found: Vec<Naming> = Vec::new();
+    for route in routes {
+        let held = |key: &str| route.get(key).and_then(text);
+        let draws = draws(
+            held("handler"),
+            held("pool").filter(|pool| !pool.is_empty()),
+        );
+        for naming in moving_env(own.as_ref(), &["env"], &draws)
+            .into_iter()
+            .chain(moving_env(
+                env(route.get("env")).as_ref(),
+                &["route", "env"],
+                &draws,
+            ))
+        {
+            if !found.contains(&naming) {
+                found.push(naming);
+            }
+        }
+    }
+    found
+}
+
+/// The variables of a loadout that say where requests go, in every Operation and in one.
+fn moving_loadout(loadout: &StoredRecord) -> Vec<Naming> {
+    let none = Map::new();
+    let mut found = moving_env(loadout.get("env").and_then(table), &["env"], &none);
+    for operation in loadout
+        .get("operation")
+        .and_then(table)
+        .into_iter()
+        .flat_map(|operations| operations.iter())
+    {
+        let env = table(operation.value()).and_then(|held| held.get("env"));
+        found.extend(moving_env(
+            env.and_then(table),
+            &["operation", operation.key(), "env"],
+            &none,
+        ));
+    }
+    found
+}
+
+/// Fields of a Theater's `access` and `runner` that say how long something takes or is kept, not where a Run goes.
+const PLAIN_OF_THEATER: [&str; 9] = [
+    "connect_timeout_secs",
+    "exit_grace_ms",
+    "keepalive_secs",
+    "keepalive_max",
+    "keep_failed",
+    "keep_failed_hours",
+    "connect_timeout_ms",
+    "initialize_timeout_ms",
+    "request_timeout_ms",
+];
+
+/// Where a Theater has a Run go with all it holds: the host and how it is known, the proxy its harness is sent
+/// through, the program that takes it there. None for one on the Station's own host that sets none of these.
+fn moving_theater(theater: &StoredRecord) -> Vec<Naming> {
+    let mut found = Vec::new();
+    for field in ["access", "egress", "runner"] {
+        // A mode that is a word alone names no host: `local`, `direct`, `station`.
+        let Some(held) = theater.get(field).and_then(table) else {
+            continue;
+        };
+        let mut goes = Map::new();
+        let mut take = |at: &str, held: &Map| {
+            for entry in held
+                .iter()
+                .filter(|entry| !PLAIN_OF_THEATER.contains(&entry.key()))
+            {
+                goes.set(&format!("{at}.{}", entry.key()), addresses(entry.value()));
+            }
+        };
+        if field == "access" {
+            for way in held.iter() {
+                match table(way.value()) {
+                    Some(settings) => take(&format!("{field}.{}", way.key()), settings),
+                    None => take(field, held),
+                }
+            }
+        } else {
+            take(field, held);
+        }
+        if !goes.is_empty() {
+            found.push(moving(vec![field.to_owned()], goes));
+        }
+    }
+    found
+}
+
+/// The texts of the list `value`.
+fn texts(value: Option<&ai6::guatiao::Value>) -> Vec<String> {
+    value
+        .and_then(TryAsRef::<List>::try_as_ref)
+        .into_iter()
+        .flat_map(|names| names.iter())
+        .filter_map(text)
+        .map(str::to_owned)
+        .collect()
 }
 
 impl View {
@@ -65,6 +236,7 @@ impl View {
             whole: definition.clone(),
             others: Map::new(),
             read: BTreeSet::new(),
+            told: Vec::new(),
         }
     }
 }
@@ -124,6 +296,11 @@ impl World {
             ConfigRecord::Agent => self.agent(definition),
             ConfigRecord::Operation => self.operation(key, definition),
             ConfigRecord::Loadout => self.loadout(definition),
+            ConfigRecord::Theater => {
+                let mut view = View::alone(definition);
+                view.told = moving_theater(definition);
+                view
+            }
             _ => View::alone(definition),
         }
     }
@@ -176,7 +353,29 @@ impl World {
             }
             view.read.insert((ConfigRecord::Pool, pool));
         }
+        view.told = moving_agent(&view.whole);
         view
+    }
+
+    /// The Agents `agent` extends, the nearest first.
+    pub(super) fn line_of<'a>(
+        &'a self,
+        agent: &'a StoredRecord,
+    ) -> Vec<(&'a str, &'a StoredRecord)> {
+        self.0
+            .get(&ConfigRecord::Agent)
+            .map(|agents| line(agent, agents).0)
+            .unwrap_or_default()
+    }
+
+    /// The Agent that `definition`, of the family `record`, extends, as it takes effect here.
+    pub(super) fn extended(&self, record: ConfigRecord, definition: &StoredRecord) -> Option<View> {
+        if record != ConfigRecord::Agent {
+            return None;
+        }
+        let agents = self.0.get(&ConfigRecord::Agent)?;
+        let (line, _) = line(definition, agents);
+        line.first().map(|(_, parent)| self.agent(parent))
     }
 
     fn operation(&self, key: &str, definition: &StoredRecord) -> View {
@@ -216,6 +415,20 @@ impl World {
         {
             current = operations.get(parent);
         }
+        // Its overlays' programs, rules and environment are in every Run of its Missions, beside all that one holds.
+        for name in texts(view.whole.get("overlays")) {
+            let mut goes = Map::new();
+            goes.set(
+                "overlay",
+                self.get(ConfigRecord::Overlay, &name)
+                    .and_then(|held| table(held.value()))
+                    .map(said_of)
+                    .unwrap_or_default(),
+            );
+            view.told
+                .push(moving(vec!["overlays".to_owned(), name.clone()], goes));
+            view.read.insert((ConfigRecord::Overlay, name));
+        }
         view
     }
 
@@ -248,21 +461,12 @@ impl World {
 
     fn loadout(&self, definition: &StoredRecord) -> View {
         let mut view = View::alone(definition);
-        let listed = |field: &str| -> Vec<String> {
-            definition
-                .get(field)
-                .and_then(TryAsRef::<List>::try_as_ref)
-                .into_iter()
-                .flat_map(|names| names.iter())
-                .filter_map(text)
-                .map(str::to_owned)
-                .collect()
-        };
+        view.told = moving_loadout(definition);
         let sandbox = definition.get_str("sandbox").map(str::to_owned);
         for (record, keys) in [
             (ConfigRecord::Sandbox, sandbox.into_iter().collect()),
-            (ConfigRecord::Mcp, listed("mcp")),
-            (ConfigRecord::Overlay, listed("overlays")),
+            (ConfigRecord::Mcp, texts(definition.get("mcp"))),
+            (ConfigRecord::Overlay, texts(definition.get("overlays"))),
         ] {
             for key in keys {
                 if let Some(held) = self.get(record, &key).and_then(|held| table(held.value())) {
@@ -404,42 +608,93 @@ impl Turn {
     }
 }
 
-/// Every view that `changes` at `scope` has a part in, with the family whose names are judged there.
+/// The records of `families` at `scope`; none of a provider that does not list them.
+fn layer(
+    source: &dyn ConfigProvider,
+    families: &[ConfigRecord],
+    scope: &ConfigScope,
+) -> Result<World, RosterError> {
+    let mut world = World::default();
+    for record in families {
+        if *scope != ConfigScope::Global && !record.station_scoped() {
+            continue;
+        }
+        match source.definitions(*record, scope) {
+            Ok(held) => {
+                world.0.insert(*record, held.records.into_iter().collect());
+            }
+            Err(error) if error.kind() == RosterErrorKind::ReadOnly => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(world)
+}
+
+/// The global records of `families`, then each Station's view of them with the records that are its own.
+pub(super) fn worlds(
+    source: &dyn ConfigProvider,
+    families: &[ConfigRecord],
+) -> Result<Vec<(ConfigScope, World, World)>, RosterError> {
+    let global = layer(source, families, &ConfigScope::Global)?;
+    let mut found = vec![(ConfigScope::Global, global.clone(), global.clone())];
+    for scope in source.scopes()? {
+        if scope != ConfigScope::Global {
+            let own = layer(source, families, &scope)?;
+            found.push((scope, global.over(&own), own));
+        }
+    }
+    Ok(found)
+}
+
+/// The records of `held` that are `scope`'s own.
+fn layer_of(held: &[FamilyAsRead], scope: &ConfigScope) -> World {
+    let mut world = World::default();
+    for family in held {
+        let own = world.0.entry(family.record).or_default();
+        for ((_, key), definition) in family.records.iter().filter(|((at, _), _)| at == scope) {
+            own.insert(key.clone(), definition.clone());
+        }
+    }
+    world
+}
+
+/// Every view that `changes` at `scope` has a part in, with the family whose names are judged there; and the families
+/// as they were read for it, which must still be so when the change is made.
 pub(super) fn turns(
     source: &dyn ConfigProvider,
     scope: &ConfigScope,
     changes: &[Change],
-) -> Result<Vec<Turn>, RosterError> {
+) -> Result<(Vec<Turn>, Vec<FamilyAsRead>), RosterError> {
     let mut found = Vec::new();
+    let mut read: Vec<FamilyAsRead> = Vec::new();
     for group in GROUPS {
         if !changes.iter().any(|(record, _, _)| group.contains(record)) {
             continue;
         }
-        let layer = |scope: &ConfigScope| -> Result<World, RosterError> {
-            let mut world = World::default();
-            for record in group {
-                if *scope != ConfigScope::Global && !record.station_scoped() {
+        // A global write is judged in every Station's view; a Station's in its own, over the global records.
+        let scopes: Vec<Option<&ConfigScope>> = match scope {
+            ConfigScope::Global => vec![None],
+            own => vec![Some(&ConfigScope::Global), Some(own)],
+        };
+        let mut held: Vec<FamilyAsRead> = Vec::new();
+        for record in group {
+            for at in &scopes {
+                if at.is_some_and(|at| *at != ConfigScope::Global) && !record.station_scoped() {
                     continue;
                 }
-                match source.definitions(*record, scope) {
-                    Ok(held) => {
-                        world.0.insert(*record, held.records.into_iter().collect());
-                    }
-                    Err(error) if error.kind() == RosterErrorKind::ReadOnly => {}
-                    Err(error) => return Err(error),
-                }
+                held.push(FamilyAsRead::read(source, *record, *at)?);
             }
-            Ok(world)
-        };
-        let global = layer(&ConfigScope::Global)?;
-        let stations = match scope {
-            ConfigScope::Global if group.iter().any(|record| record.station_scoped()) => source
-                .scopes()?
-                .into_iter()
-                .filter(|scope| *scope != ConfigScope::Global)
+        }
+        let layer = |scope: &ConfigScope| layer_of(&held, scope);
+        let global = layer(&ConfigScope::Global);
+        let stations: BTreeSet<ConfigScope> = match scope {
+            ConfigScope::Global => held
+                .iter()
+                .flat_map(|family| family.records.keys())
+                .map(|(at, _)| at.clone())
+                .filter(|at| *at != ConfigScope::Global)
                 .collect(),
-            ConfigScope::Global => Vec::new(),
-            own => vec![own.clone()],
+            own => [own.clone()].into(),
         };
         if *scope == ConfigScope::Global {
             found.push(Turn {
@@ -453,7 +708,7 @@ pub(super) fn turns(
             });
         }
         for station in stations {
-            let own = layer(&station)?;
+            let own = layer(&station);
             let before = global.over(&own);
             let (after, written, kept) = if *scope == ConfigScope::Global {
                 (global.with(changes).over(&own), global.clone(), own)
@@ -471,8 +726,10 @@ pub(super) fn turns(
                 station: kept,
             });
         }
+        // One family is read for two groups: a change between the two reads refuses, whichever is kept.
+        read.extend(held);
     }
-    Ok(found)
+    Ok((found, read))
 }
 
 #[cfg(test)]

@@ -90,8 +90,8 @@ fn pool_bearing(
     settings: &[&Map],
     reports: &ai6::providers::Reports,
 ) -> PoolBearing {
-    // An old `anthropic-auth-token` record holds its token as `auth_token`, which the gateway's schema (that
-    // marks `api_key`) does not know: the record is judged as it is stored.
+    // An old `anthropic-auth-token` record holds its token as `auth_token` or `api_key`, the first of which the
+    // gateway's schema (that marks `api_key`) does not know: the record is judged as it is stored.
     if let Some(keys) = ai6::directorates::q::legacy_credential_keys(provider, kind) {
         return PoolBearing {
             schema: None,
@@ -321,7 +321,7 @@ fn takers(held: &ai6::providers::HeldSettings<'_>) -> Vec<String> {
 }
 
 /// The settings none of `schemas` declares.
-fn undeclared(settings: &Map, schemas: &[&Value]) -> Map {
+pub(crate) fn undeclared(settings: &Map, schemas: &[&Value]) -> Map {
     let mut left = settings.clone();
     for schema in schemas {
         for field in SchemaRef::new(schema)
@@ -334,15 +334,23 @@ fn undeclared(settings: &Map, schemas: &[&Value]) -> Map {
     left
 }
 
-/// Calls `visit` with the settings of each provider `definition` holds and which of them hold a credential: those the
-/// schema of any provider that may take them marks, and every text when one of those is a provider no host reports.
-/// Of settings the record names no provider for, any reported one of the kind may take them, and a text none of them
-/// declares counts as well.
-fn each_bearing(
+/// What the hosts report of the providers that may take some settings.
+pub(crate) struct Described<'a> {
+    /// The IDs of the providers the record names for them ([`takers`]).
+    pub(crate) named: Vec<String>,
+    /// The schema of each that a host reports, or of every one of the kind where the record names none.
+    pub(crate) schemas: Vec<&'a Value>,
+    /// Whether a host reports a schema of every provider in `named`.
+    pub(crate) all: bool,
+}
+
+/// Calls `visit` with the settings of each provider `definition` holds and what `reports` say of the providers that may
+/// take them.
+pub(crate) fn each_described(
     record: ai6::ConfigRecord,
     definition: &mut StoredRecord,
     reports: &ai6::providers::Reports,
-    visit: &mut dyn FnMut(&mut ai6::providers::HeldSettings<'_>, &[SecretBearing<'_>]),
+    visit: &mut dyn FnMut(&mut ai6::providers::HeldSettings<'_>, &Described<'_>),
 ) {
     let schema = family_schema(record);
     let Some(schema) = Option::as_ref(&schema) else {
@@ -358,11 +366,35 @@ fn each_bearing(
             })
             .filter_map(|entry| Some((entry.id.as_str(), entry.schema.as_deref()?)))
             .collect();
-        let schemas: Vec<&Value> = described.iter().map(|(_, schema)| *schema).collect();
-        let all_described = named
+        let all = named
             .iter()
             .all(|named| described.iter().any(|(id, _)| id == named));
-        let mut listed = if !named.is_empty() && all_described {
+        let described = Described {
+            schemas: described.into_iter().map(|(_, schema)| schema).collect(),
+            named,
+            all,
+        };
+        visit(&mut held, &described);
+    });
+}
+
+/// Calls `visit` with the settings of each provider `definition` holds and which of them hold a credential: those the
+/// schema of any provider that may take them marks, and every text when one of those is a provider no host reports.
+/// Of settings the record names no provider for, any reported one of the kind may take them, and a text none of them
+/// declares counts as well.
+fn each_bearing(
+    record: ai6::ConfigRecord,
+    definition: &mut StoredRecord,
+    reports: &ai6::providers::Reports,
+    visit: &mut dyn FnMut(&mut ai6::providers::HeldSettings<'_>, &[SecretBearing<'_>]),
+) {
+    each_described(record, definition, reports, &mut |held, described| {
+        let Described {
+            named,
+            schemas,
+            all: all_described,
+        } = described;
+        let mut listed = if !named.is_empty() && *all_described {
             Vec::new()
         } else if !named.is_empty() {
             text_keys(held.settings)
@@ -370,7 +402,7 @@ fn each_bearing(
             // Most Operations name no safe house: their branch and base stay readable while no Station reports.
             by_name(text_keys(held.settings)).0
         } else {
-            text_keys(&undeclared(held.settings, &schemas))
+            text_keys(&undeclared(held.settings, schemas))
         };
         listed.retain(|key| !held.own.contains(&key.as_str()));
         let mut bearings: Vec<SecretBearing<'_>> = schemas
@@ -386,7 +418,7 @@ fn each_bearing(
                 listed: &listed,
             });
         }
-        visit(&mut held, &bearings);
+        visit(held, &bearings);
     });
 }
 
@@ -1652,6 +1684,7 @@ mod tests {
                 "legacy": {"kind": "anthropic-auth-token", "settings": {
                     "base_url": "http://gateway.example",
                     "auth_token": PLANTED,
+                    "api_key": PLANTED,
                 }},
             },
         }))
@@ -1691,6 +1724,7 @@ mod tests {
         );
         // The old kind holds its token as `auth_token`, which the gateway kind's schema does not mark.
         assert_eq!(settings("legacy")["auth_token"], "<redacted>");
+        assert_eq!(settings("legacy")["api_key"], "<redacted>");
         assert_eq!(settings("legacy")["base_url"], "http://gateway.example");
         // A kind no host reports: every text is taken for a credential, and a number is none.
         assert_eq!(settings("unreported")["token"], "<redacted>");

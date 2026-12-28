@@ -475,7 +475,7 @@ pub(crate) static SECRET_VARIABLES: LazyLock<Vec<String>> = LazyLock::new(|| {
 
 /// What a start on an account clears that is not a secret: endpoints, cloud-provider switches, regions, profiles. A
 /// person's own choice of these is theirs, so it is put back after the provider cleared it.
-fn kept_variables() -> Vec<&'static String> {
+pub(super) fn kept_variables() -> Vec<&'static String> {
     [Harness::Claude, Harness::Codex]
         .into_iter()
         .flat_map(|harness| {
@@ -489,7 +489,7 @@ fn kept_variables() -> Vec<&'static String> {
 }
 
 /// Whether `name` is a variable that moves a harness's endpoint (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, ...).
-fn is_endpoint(name: &str) -> bool {
+pub(super) fn is_endpoint(name: &str) -> bool {
     name.to_ascii_uppercase().ends_with("_BASE_URL")
 }
 

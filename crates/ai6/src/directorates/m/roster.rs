@@ -126,6 +126,9 @@ pub struct Agent {
     pub context: String,
     /// Environment additions resolved from the roster hierarchy.
     pub env: BTreeMap<String, String>,
+    /// The variables of `env` and of its routes' that say where requests go
+    /// ([`moving`](crate::directorates::q::moving)), with the values a person with the right to the secrets saved.
+    pub reviewed_env: BTreeSet<(String, String)>,
     /// Watchdog limits layered over the daemon settings.
     pub limits: WatchdogOverrides,
     /// Spending limits for this Agent's Runs, layered over its Operation's.
@@ -553,6 +556,7 @@ impl Agent {
             priority: 0,
             context: String::new(),
             env: BTreeMap::new(),
+            reviewed_env: BTreeSet::new(),
             limits: WatchdogOverrides::default(),
             budget: Budget::default(),
             max_concurrent: None,
@@ -3206,6 +3210,11 @@ pub(crate) struct AgentDefinition {
     #[schema(title = "Environment", section = "duties", advanced)]
     #[map(default)]
     env: BTreeMap<String, String>,
+    /// The variables of its environment and its routes' that say where requests go and that a person with the right to
+    /// the secrets has saved: the gateway sets it.
+    #[schema(title = "Reviewed variables", section = "duties", advanced)]
+    #[map(default)]
+    reviewed_env: Vec<String>,
 
     /// How many Runs it may run at once. Leave it empty for no limit of its own.
     #[schema(title = "Runs at once", section = "limits", advanced)]
@@ -3601,6 +3610,18 @@ fn resolve_agent(
         .map(|agent| agent.env.clone())
         .unwrap_or_default();
     env.extend(definition.env.clone());
+    let mut reviewed_env = base
+        .as_ref()
+        .map(|agent| agent.reviewed_env.clone())
+        .unwrap_or_default();
+    reviewed_env.extend(crate::directorates::q::moving::reviewed_values(
+        &definition.reviewed_env,
+        definition
+            .route
+            .iter()
+            .map(|route| route.env.values())
+            .chain([&definition.env]),
+    ));
     let own_budget = definition
         .budget
         .resolve()
@@ -3695,6 +3716,7 @@ fn resolve_agent(
             .or_else(|| base.as_ref().map(|agent| agent.context.clone()))
             .unwrap_or_default(),
         env,
+        reviewed_env,
         limits: base
             .as_ref()
             .map(|agent| agent.limits.merge(&definition.limits))

@@ -19,6 +19,7 @@ pub mod login_standing;
 #[cfg(feature = "daemon")]
 pub mod logins;
 pub mod mcp_listing;
+pub mod moving;
 pub mod outbound;
 pub mod overlays;
 pub mod provision;
@@ -57,7 +58,7 @@ pub use secrets::{
     SecretProviderLookup, SecretValue,
 };
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -271,6 +272,8 @@ pub struct Loadout {
     accept: Vec<String>,
     env: RunEnv,
     operation_env: BTreeMap<String, RunEnv>,
+    /// The values of its variables that say where requests go and that a person with the right to the secrets saved.
+    reviewed: BTreeSet<(String, String)>,
 }
 
 /// The record that names the secrets of a [`Loadout`].
@@ -351,6 +354,19 @@ impl Loadout {
         &self.env
     }
 
+    /// The variables that say where requests go ([`moving`]), with the values a person with the right to the secrets
+    /// has saved here.
+    pub(crate) fn reviewed(&self) -> &BTreeSet<(String, String)> {
+        &self.reviewed
+    }
+
+    /// Whether it gives the variable `name` the value `value`, in every Operation or in one.
+    pub(crate) fn sets(&self, name: &str, value: &str) -> bool {
+        std::iter::once(&self.env)
+            .chain(self.operation_env.values())
+            .any(|env| env.values().get(name).is_some_and(|held| held == value))
+    }
+
     /// The loadout that declares only a pool account's secret, so a broker leases it and
     /// nothing else; `None` for an account that reads no secret.
     ///
@@ -386,6 +402,7 @@ impl Loadout {
             accept: Vec::new(),
             env: RunEnv::default(),
             operation_env: BTreeMap::new(),
+            reviewed: BTreeSet::new(),
         }
     }
 
@@ -403,6 +420,7 @@ impl Loadout {
             accept: Vec::new(),
             env: RunEnv::default(),
             operation_env: BTreeMap::new(),
+            reviewed: BTreeSet::new(),
         }
     }
 }
@@ -854,6 +872,7 @@ impl LoadoutCatalog {
                     }
                 }
             }
+            combined.reviewed.extend(entry.reviewed.iter().cloned());
             combined.parts.push(entry.id.clone());
         }
         combined.id = combined.parts.join("+");
@@ -1543,6 +1562,10 @@ struct RawLoadout {
     #[serde(default)]
     #[map(default)]
     operation: BTreeMap<String, RawOperationEnv>,
+    /// The variables a person with the right to the secrets has saved ([`moving::REVIEWED_ENV`]).
+    #[serde(default)]
+    #[map(default)]
+    reviewed_env: Vec<String>,
 }
 
 /// `[loadout.<id>.operation.<id>]`: what is added in that Operation only.
@@ -1871,9 +1894,17 @@ fn build_catalog_parts(
             QError::new(QErrorKind::Schema, path.clone())
                 .because(format!("loadout {name:?}: {reason}"))
         })?;
+        let reviewed = moving::reviewed_values(
+            &raw.reviewed_env,
+            raw.operation
+                .values()
+                .map(|operation| operation.env.values())
+                .chain([raw.env.values()]),
+        );
         loadouts.insert(
             name.clone(),
             Loadout {
+                reviewed,
                 parts: vec![name.clone()],
                 names: Named::Entries,
                 id: name,
