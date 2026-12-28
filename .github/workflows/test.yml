@@ -68,6 +68,9 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+      # `ai6ctl`'s feature `negotiate` binds the system's GSSAPI.
+      - if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y libkrb5-dev libclang-dev
       - run: cargo fmt --all --check
         if: matrix.toolchain == 'stable'
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings

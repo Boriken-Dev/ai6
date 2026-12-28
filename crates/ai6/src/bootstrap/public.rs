@@ -2,8 +2,8 @@
 //!
 //! A page can fetch only what is served, and a host's file names files and addresses that are not
 //! the public's business. So this is an allow list, and a new key is private until it is named
-//! here: the gateway's address, and of `[oo]` its tables' numbers and booleans and the text settings
-//! `PUBLIC_TEXT` names, the declared choices of table density and chat layout, and the lists of
+//! here: the gateway's address and when a page signs in by ticket, and of `[oo]` its tables' numbers
+//! and booleans and the text settings `PUBLIC_TEXT` names, the declared choices of table density and chat layout, and the lists of
 //! origins `PUBLIC_ORIGINS` names. Every other value a person writes under `[oo]` is left out, so a secret
 //! filed there by mistake goes no further.
 
@@ -14,8 +14,8 @@ use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::Bootstrap;
 use super::format::{self, Format, FormatError};
+use super::{Bootstrap, SignInByTicket};
 
 /// The text settings under `[oo]` the public file keeps, as `(table, key)`, each a single word.
 const PUBLIC_TEXT: [(&str, &str); 2] = [("appearance", "theme"), ("assets", "cdn")];
@@ -166,7 +166,10 @@ struct PublicDocument {
 
 #[derive(Serialize)]
 struct PublicUnex {
-    url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    negotiate: Option<&'static str>,
 }
 
 impl<T> Ordered<T> {
@@ -226,11 +229,13 @@ pub fn public_file(bootstrap: &Bootstrap) -> Result<PublicFile, PublicError> {
         (None, Some(url)) => Some(("url", url)),
         (None, None) => None,
     };
-    let unex = match address {
+    let url = match address {
         Some((key, url)) if !is_plain_origin(url) => return Err(PublicError::NotAnOrigin(key)),
-        Some((_, url)) => Some(PublicUnex { url: url.clone() }),
+        Some((_, url)) => Some(url.clone()),
         None => None,
     };
+    let negotiate = bootstrap.unex.negotiate.map(SignInByTicket::as_str);
+    let unex = (url.is_some() || negotiate.is_some()).then_some(PublicUnex { url, negotiate });
     let mut left_out = Vec::new();
     let mut oo = Vec::new();
     for (name, entry) in &bootstrap.oo {
@@ -319,6 +324,13 @@ pub fn check_public(served: &[u8], content_type: Option<&str>) -> Result<usize, 
                 for (key, member) in members.0 {
                     match member {
                         Member::Text(url) if key == "url" && is_plain_origin(&url) => kept += 1,
+                        Member::Text(when)
+                            if key == "negotiate"
+                                && SignInByTicket::from_value(&Value::from(when.as_str()))
+                                    .is_ok() =>
+                        {
+                            kept += 1;
+                        }
                         _ => refused.push(format!("unex.{key}")),
                     }
                 }
@@ -379,6 +391,8 @@ headquarters_lease = 60
 [unex]
 url = "http://{PLANTED}.internal:7082"
 ca_file = "{PLANTED}.pem"
+negotiate = "after_success"
+spn = "HTTP/{PLANTED}"
 station_token = {{ provider = "inline", value = "{PLANTED}" }}
 listen = "127.0.0.1:7082"
 public_origin = "https://ai6.example"
@@ -468,6 +482,7 @@ reason_chars = 512
         keys_of(&document, "", &mut found);
         let expected: BTreeSet<String> = [
             "unex.url",
+            "unex.negotiate",
             "oo.appearance.theme",
             "oo.assets.cdn",
             "oo.chat.width",
@@ -498,6 +513,9 @@ reason_chars = 512
         let read = bootstrap(&public.text);
         assert_eq!(read.unex.url.as_deref(), Some("https://ai6.example"));
         assert_eq!(read.unex.station_token, None);
+        assert_eq!(read.unex.negotiate, Some(SignInByTicket::AfterSuccess));
+        assert_eq!(read.unex.spn, None);
+        assert!(check_public(public.text.as_bytes(), None).is_ok());
         assert_eq!(read.provider.password, None);
     }
 

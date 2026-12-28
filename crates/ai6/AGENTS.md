@@ -1386,7 +1386,9 @@ pub mod local_token {   // ai6::bootstrap::local_token: the Station token a loop
 }
 pub const PAGES_KEY_FILE: &str;   // ".key", the pages directory's key file when [unex] pages_key names none
 pub struct GatewayKey { reference: SecretRef, named: bool }   // a key the gateway keeps: the secret that holds it, and whether ai6.cfg names it (unnamed: the file earlier releases kept it in, read by the file provider); GatewayKey::{named(SecretRef), unnamed_file(path), file() -> Option<PathBuf>}
+pub enum SignInByTicket { Auto, AfterSuccess, Off }   // [unex] negotiate: "auto" (default), "after_success", "off"; as_str() is the word
 pub struct UnexSettings { url: Option<String>, ca_file: Option<PathBuf>, client_cert: Option<String>,
+    negotiate: Option<SignInByTicket>, spn: Option<String>,   // Outer Office's and ai6ctl's sign-in by Kerberos ticket
     station_token: Option<SecretRef>, listen: Option<SocketAddr>, public_origin: Option<String>,
     proxy_secret: Option<SecretRef>, proxy_secret_min_bytes: Option<u64>, factor_key: Option<SecretRef>,
     factor_key_min_bytes: Option<u64>, state_dir: Option<PathBuf>, agent_link_identity: Option<SecretRef>,

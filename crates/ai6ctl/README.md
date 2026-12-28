@@ -25,6 +25,8 @@ Station directly. See the [command header](AGENTS.md).
 - Carries ACP over a proven peer link to a person's own agent on its standard input and output (`agent dial`), and pairs with its PIN (`agent pair`): what Outer Office's desktop app starts as a child.
 - Uses only a user bearer token; it never accepts M's credential or a
   terminal-attachment token.
+- Signs in for one command with the Kerberos ticket the computer holds (`--negotiate`), and revokes the
+  token at its end.
 - HTTPS everywhere except loopback HTTP, with client certificates from the OS keystore.
 
 ## Installation
@@ -34,6 +36,9 @@ Station directly. See the [command header](AGENTS.md).
 ```console
 cargo install --path crates/ai6ctl
 ```
+
+On Linux and macOS `--negotiate` needs `--features negotiate`, which builds with the system's Kerberos
+development files and libclang (`libkrb5-dev` and `libclang-dev` on Debian). On Windows it is always there.
 
 ## Quick start
 
@@ -128,7 +133,8 @@ and print the control's `STATUS`, the Mission's `STATE` and any `REASON`.
 | `UNEX_CA_FILE` | PEM file of certificate authorities trusted besides the public roots; overridden by `--ca-file`. | `[unex] ca_file` of `ai6.cfg`, else the system's roots alone |
 | `UNEX_CLIENT_CERT` | Keystore certificate selection (`auto`, `none`, thumbprint or subject query); overridden by `--client-cert`. | `[unex] client_cert` of `ai6.cfg`, else `auto` |
 | `AI6_CONFIG` | The `ai6.cfg` to read `[unex] url`, `ca_file` and `client_cert` from; must exist when set. | `ai6.cfg` in the user's, then the system's configuration directory |
-| `UNEX_ACCESS_TOKEN` | User bearer required by every command except `health`. | None |
+| `UNEX_ACCESS_TOKEN` | User bearer required by every command except `health`, unless `--negotiate` gets one. | None |
+| `UNEX_AUTH` | `negotiate` is `--negotiate` for every command; no other value is taken. | None |
 
 With `auto`, a certificate is sent only on a server's request naming a CA under which
 exactly one usable certificate was issued. If several match, the command fails naming them.

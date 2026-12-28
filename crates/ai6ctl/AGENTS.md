@@ -6,17 +6,19 @@ lives at <https://github.com/Boriken-Dev/ai6>.
 
 ## Build
 
-No Cargo features. MSRV: Rust 1.89. Depends on clap, reqwest (rustls), tokio-tungstenite, tokio-rustls, serde and Tokio, and, for `liaison loopback`, `coqui-a2a` and the `agentic-peer` link crates, and for `agent dial` and `agent pair`, `coqui-acp-bridge`.
+Cargo feature `negotiate`: `--negotiate` outside Windows, by the system's GSSAPI (building needs the Kerberos
+development files and libclang); on Windows it is always there. MSRV: Rust 1.89. Depends on clap, reqwest (rustls), tokio-tungstenite, tokio-rustls, serde and Tokio, and, for `liaison loopback`, `coqui-a2a` and the `agentic-peer` link crates, and for `agent dial` and `agent pair`, `coqui-acp-bridge`.
 The crate has no library target.
 
 ## Commands
 
 All commands accept `--server <ORIGIN>` (env `UNEX_URL`), `--config <PATH>`, `--ca-file <PATH>`
-(env `UNEX_CA_FILE`), `--client-cert <SELECTOR>` (env `UNEX_CLIENT_CERT`) and `--timeout <SECONDS>`
+(env `UNEX_CA_FILE`), `--client-cert <SELECTOR>` (env `UNEX_CLIENT_CERT`), `--negotiate` (env
+`UNEX_AUTH=negotiate`) and `--timeout <SECONDS>`
 (default 5, fractions allowed, `0` for no limit: the time one HTTP request may take). The origin
 is `--server`, else `UNEX_URL`, else `[unex] url` of the `ai6.cfg` the `ai6` command would read
 (`--config`, `AI6_CONFIG`, the user's then the system's configuration directory; nothing else
-of it but `ca_file` and `client_cert` is read), else `http://127.0.0.1:7082`. The origin must have no credentials or path; HTTP is accepted
+of it but `ca_file`, `client_cert` and `spn` is read), else `http://127.0.0.1:7082`. The origin must have no credentials or path; HTTP is accepted
 only for loopback, HTTPS is required elsewhere. Redirects are not followed. The system's proxy settings apply (a PAC script, the proxy's login, `HTTPS_PROXY`), and so does the system's trust store, with the PEM authorities of `--ca-file`, else `UNEX_CA_FILE`, else `[unex]
 ca_file` of that `ai6.cfg`; a file that cannot be read or holds no usable certificate is refused
 before any request, naming the path. An `ai6.cfg` that cannot be read when `--server` gave the
@@ -35,6 +37,13 @@ names (`HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) in every mode: through an `http:/
 `CONNECT` tunnel the TLS session, certificate included, is end to end with Universal Exports;
 an `https://` proxy that asks for a certificate is answered by the same selection rule.
 WebSocket attachments connect directly. API requests continue to use the person's bearer.
+
+`--negotiate` gets the command's token with the Kerberos ticket the computer holds (`POST /v1/auth/negotiate`, asked for
+60 seconds, renewed while the command runs) and revokes it (`POST /v1/auth/logout`) when the command ends, fails or is
+ended by Ctrl-C (exit code 130). `UNEX_ACCESS_TOKEN` wins when set; `health` and `login` take no notice of it. The ticket
+is for `HTTP/` and the origin's host, or `[unex] spn` (`HTTP/NAME`). NTLM is never sent. The ticket is not bound to the
+server's certificate and the server's proof is not checked, so a gateway that requires the binding answers `401`. A code
+the policy asks for after it comes from `UNEX_CODE` or standard input, as for `login`.
 
 - `ai6ctl health` checks `GET /health` and prints `Universal Exports is healthy`, then `GET /ready` and prints `Universal Exports is ready`, or fails with the reason it gives; a gateway without `/ready` is said so.
 - `ai6ctl stations` lists visible Station health, HQS status, running/capacity, roles,
@@ -530,7 +539,8 @@ signed by the token's person and audited with the step, never the Agent's reason
 | `UNEX_CA_FILE` | PEM certificate authorities trusted besides the system's roots; overridden by `--ca-file`. | `[unex] ca_file` of `ai6.cfg`, else the system's roots alone |
 | `UNEX_CLIENT_CERT` | Keystore client certificate selection; overridden by `--client-cert`. | `[unex] client_cert` of `ai6.cfg`, else `auto` |
 | `AI6_CONFIG` | The `ai6.cfg` to read `[unex] url`, `ca_file` and `client_cert` from; must exist when set. | The search of the `ai6` command |
-| `UNEX_ACCESS_TOKEN` | User bearer; required by every command except `health`. | None |
+| `UNEX_ACCESS_TOKEN` | User bearer; required by every command except `health`, unless `--negotiate` gets one. | None |
+| `UNEX_AUTH` | `negotiate`: `--negotiate` for every command. Any other value is an error. | None |
 
 ## Exit status
 

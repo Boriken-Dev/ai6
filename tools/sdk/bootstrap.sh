@@ -683,9 +683,9 @@ print_system() {
   case $os in
     linux)
       printf '# Fedora, RHEL\n'
-      printf 'sudo dnf install -y git curl gcc clang cmake ninja-build pkgconf-pkg-config gtk3-devel xz-devel libstdc++-devel unzip xz python3 openssl\n'
+      printf 'sudo dnf install -y git curl gcc clang cmake ninja-build pkgconf-pkg-config gtk3-devel xz-devel krb5-devel clang-devel libstdc++-devel unzip xz python3 openssl\n'
       printf '# Debian, Ubuntu\n'
-      printf 'sudo apt-get install -y git curl build-essential clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev unzip xz-utils python3 python3-venv openssl\n'
+      printf 'sudo apt-get install -y git curl build-essential clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libkrb5-dev libclang-dev unzip xz-utils python3 python3-venv openssl\n'
       ;;
     macos)
       printf '# Xcode, from the App Store or developer.apple.com, then:\n'
