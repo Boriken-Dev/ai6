@@ -16,7 +16,9 @@ use ai6::directorates::q::AccountKind;
 use ai6::directorates::q::moving::note_reviewed;
 use ai6::directorates::q::secret_use::SecretPlace;
 use ai6::guatiao::{List, Map, TryAsRef, Value};
-use ai6::{ConfigProvider, ConfigRecord, ConfigScope, Person, RosterErrorKind, StoredRecord};
+use ai6::{
+    ConfigProvider, ConfigRecord, ConfigScope, FamilyAsRead, Person, RosterErrorKind, StoredRecord,
+};
 use axum::http::StatusCode;
 
 use crate::config_secrets::{credential_name, hide_credentials, placeholders};
@@ -460,6 +462,9 @@ pub(crate) struct Named {
     /// What was read of the records that name a secret and of those that say where it goes, for a write without the right
     /// to it: they must still be so when it is stored.
     pub(crate) kept: Vec<(ConfigRecord, String, Option<StoredRecord>)>,
+    /// The families that were read together to judge it, for a write without the right too: another record may have
+    /// come to send a secret where this one says, in any scope.
+    pub(crate) families: Vec<FamilyAsRead>,
     /// Whether the writer has the right to the secrets; false when nothing asked for it.
     with_right: bool,
 }
@@ -560,7 +565,9 @@ fn read(
             });
         }
     }
-    for turn in turns(source, scope, changes)? {
+    let (turns, families) = turns(source, scope, changes)?;
+    found.named.families = families;
+    for turn in turns {
         judge_turn(&turn, scope, changes, reports, (&mut found, &mut named_at));
     }
     if !named_at.is_empty() {
@@ -804,18 +811,16 @@ pub(crate) async fn check(
 }
 
 /// Refuses, as [`check`] does, the removal of `record`'s `key` at `scope` when a secret of another record goes
-/// somewhere else without it.
+/// somewhere else without it. What it was judged on must still be stored when it is removed.
 pub(crate) async fn check_removal(
     gateway: &Gateway,
     person: &Person,
     resource: &str,
     at: (&Arc<dyn ConfigProvider>, &ConfigScope),
     (record, key): (ConfigRecord, &str),
-) -> Result<(), ApiError> {
+) -> Result<Named, ApiError> {
     let changes = vec![(record, key.to_owned(), None)];
-    judge(gateway, person, |_| resource.to_owned(), at, changes)
-        .await
-        .map(drop)
+    judge(gateway, person, |_| resource.to_owned(), at, changes).await
 }
 
 async fn judge(
@@ -842,6 +847,7 @@ async fn judge(
     if resource_action_allowed(gateway, person.clone(), SECRETS.to_owned(), MANAGE).await? {
         return Ok(Named {
             kept: Vec::new(),
+            families: Vec::new(),
             with_right: true,
             ..found.named
         });

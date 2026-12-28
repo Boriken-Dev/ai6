@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
+use ai6::{ConfigProvider, ConfigRecord, ConfigScope, RosterErrorKind, SqlProvider};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
@@ -599,7 +599,7 @@ fn asks_for_others(source: &dyn ConfigProvider) {
         (agent, &GLOBAL, "parent"),
         None,
         &crate::rec(titled),
-        kept,
+        (kept, &[]),
     )
     .unwrap();
     assert!(
@@ -988,6 +988,68 @@ async fn where_a_theater_is_needs_the_right_and_the_rest_of_it_does_not() {
     let mut waits = edited.clone();
     waits["runner"] = json!({"request_timeout_ms": 60000});
     rig.without_right("theater/lab", &waits).await;
+}
+
+/// A removal is judged and made on the same records: one that changed meanwhile keeps the record.
+#[tokio::test]
+async fn a_removal_is_not_made_when_what_it_was_judged_on_changed() {
+    let rig = rig().await;
+    let own = ConfigScope::Station("borr".to_owned());
+    let source = rig.source.as_ref();
+    let mcp = ConfigRecord::Mcp;
+    let server = |program: &str| crate::rec(json!({"command": [program]}));
+    let named_by_none = crate::rec(json!({"env": {"A": "1"}}));
+    source
+        .put(ConfigRecord::Loadout, &GLOBAL, "bare", &named_by_none)
+        .unwrap();
+    source.put(mcp, &GLOBAL, "files", &server("other")).unwrap();
+    source.put(mcp, &own, "files", &server("files")).unwrap();
+    let removal = [(mcp, "files".to_owned(), None)];
+    let judged = read(source, &own, &removal, &[]).unwrap();
+    assert!(judged.asked.is_empty(), "no loadout names it");
+    source
+        .put(
+            ConfigRecord::Loadout,
+            &own,
+            "tools",
+            &crate::rec(json!({"secrets": ["team"], "mcp": ["files"]})),
+        )
+        .unwrap();
+    let refused = source
+        .change_if(&own, &removal, &judged.named.kept, &judged.named.families)
+        .unwrap_err();
+    assert_eq!(refused.kind(), RosterErrorKind::Conflict, "{refused}");
+    assert_eq!(source.definitions(mcp, &own).unwrap().records.len(), 1);
+    // The same for a global write, beside a Station's own record that came meanwhile.
+    let write = [(mcp, "files".to_owned(), Some(server("third")))];
+    source.remove(ConfigRecord::Loadout, &own, "tools").unwrap();
+    source.remove(mcp, &own, "files").unwrap();
+    let judged = read(source, &GLOBAL, &write, &[]).unwrap();
+    assert!(judged.asked.is_empty());
+    source
+        .put(
+            ConfigRecord::Loadout,
+            &own,
+            "tools",
+            &crate::rec(json!({"secrets": ["team"], "mcp": ["files"]})),
+        )
+        .unwrap();
+    let stored = crate::roster::store_beside(
+        source,
+        (mcp, &GLOBAL, "files"),
+        None,
+        &server("third"),
+        (judged.named.kept, &judged.named.families),
+    )
+    .unwrap();
+    assert!(
+        stored.is_err(),
+        "a Station's loadout sends its secret there now"
+    );
+    assert_eq!(
+        source.definitions(mcp, &GLOBAL).unwrap().records[0].1,
+        server("other")
+    );
 }
 
 fn forge(settings: Value) -> Value {

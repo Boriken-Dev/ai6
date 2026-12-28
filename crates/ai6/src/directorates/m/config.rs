@@ -420,6 +420,13 @@ fn conflict(record: ConfigRecord, key: &str) -> RosterError {
     )
 }
 
+fn conflict_in(record: ConfigRecord) -> RosterError {
+    error_of(
+        RosterErrorKind::Conflict,
+        format!("the {record} records changed since they were read"),
+    )
+}
+
 fn read_only() -> RosterError {
     error_of(
         RosterErrorKind::ReadOnly,
@@ -1593,6 +1600,73 @@ impl ConfigSnapshot {
     }
 }
 
+/// A family's records as they were read: what a change is judged on and made only while it is still so.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct FamilyAsRead {
+    /// The family.
+    pub record: ConfigRecord,
+    /// The scope read; `None` for every one.
+    pub scope: Option<ConfigScope>,
+    /// Its records there. None of a provider that does not list the family.
+    pub records: BTreeMap<(ConfigScope, String), StoredRecord>,
+}
+
+impl FamilyAsRead {
+    /// Reads the records of the family `record` at `scope`, or at every scope.
+    ///
+    /// # Errors
+    ///
+    /// As [`definitions`](ConfigProvider::definitions).
+    pub fn read<P: ConfigProvider + ?Sized>(
+        provider: &P,
+        record: ConfigRecord,
+        scope: Option<&ConfigScope>,
+    ) -> Result<Self, RosterError> {
+        let scopes = match scope {
+            Some(scope) => vec![scope.clone()],
+            None if record.station_scoped() => provider.scopes()?,
+            None => vec![ConfigScope::Global],
+        };
+        let mut records = BTreeMap::new();
+        for at in scopes {
+            match provider.definitions(record, &at) {
+                Ok(held) => records.extend(
+                    held.records
+                        .into_iter()
+                        .map(|(key, definition)| ((at.clone(), key), definition)),
+                ),
+                Err(error) if error.kind() == RosterErrorKind::ReadOnly => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Self {
+            record,
+            scope: scope.cloned(),
+            records,
+        })
+    }
+
+    /// Whether `rows`, the stored text of every record of the family by scope and key, are what was read.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    fn holds(&self, rows: Vec<(String, String, String)>) -> Result<bool, String> {
+        let mut now = BTreeMap::new();
+        for (scope, key, text) in rows {
+            let Some(at) = ConfigScope::parse(&scope) else {
+                continue;
+            };
+            let read = self.scope.as_ref().map_or_else(
+                || self.record.station_scoped() || at == ConfigScope::Global,
+                |scope| *scope == at,
+            );
+            if read {
+                now.insert((at, key), StoredRecord::from_text(&text)?);
+            }
+        }
+        Ok(now == self.records)
+    }
+}
+
 /// Where the Station's Operations, Agents, roles, covers, Moneypenny's settings and its other
 /// configuration come from.
 ///
@@ -1794,6 +1868,43 @@ pub trait ConfigProvider: Send + Sync {
             }
         }
         self.put_all(scope, records)
+    }
+
+    /// Stores, or with `None` removes, every record of `changes` at `scope` as one change, only while each record of
+    /// `expected` is stored there as it says and each of `families` holds what it held; `None` when nothing changed.
+    /// A provider with transactions checks and stores in one; the default reads and then stores, so two writers can
+    /// race.
+    ///
+    /// # Errors
+    ///
+    /// [`RosterErrorKind::Conflict`], changing nothing, when something is not as it was read; otherwise as
+    /// [`put_all`](ConfigProvider::put_all) and [`remove`](ConfigProvider::remove).
+    fn change_if(
+        &self,
+        scope: &ConfigScope,
+        changes: &[(ConfigRecord, String, Option<StoredRecord>)],
+        expected: &[(ConfigRecord, String, Option<StoredRecord>)],
+        families: &[FamilyAsRead],
+    ) -> Result<Option<ConfigRevision>, RosterError> {
+        for family in families {
+            if FamilyAsRead::read(self, family.record, family.scope.as_ref())? != *family {
+                return Err(conflict_in(family.record));
+            }
+        }
+        let puts: Vec<(ConfigRecord, String, StoredRecord)> = changes
+            .iter()
+            .filter_map(|(record, key, definition)| {
+                Some((*record, key.clone(), definition.clone()?))
+            })
+            .collect();
+        let mut revision = self.put_all_if(scope, &puts, expected)?;
+        for (record, key, _) in changes
+            .iter()
+            .filter(|(_, _, definition)| definition.is_none())
+        {
+            revision = self.remove(*record, scope, key)?.or(revision);
+        }
+        Ok(revision)
     }
 
     /// Checks that [`put_all`](ConfigProvider::put_all) of `records` would be accepted, and

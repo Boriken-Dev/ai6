@@ -7,8 +7,8 @@ use std::io;
 
 use super::{
     ConfigDefinitions, ConfigProvider, ConfigRecord, ConfigRevision, ConfigScope, ConfigShow,
-    ConfigSnapshot, ConfigVersion, Layer, RENAMED_TABLES, StoredRecord, assemble, assemble_loading,
-    check_placement, conflict, merged, note_pin_origins,
+    ConfigSnapshot, ConfigVersion, FamilyAsRead, Layer, RENAMED_TABLES, StoredRecord, assemble,
+    assemble_loading, check_placement, conflict, merged, note_pin_origins,
 };
 use crate::directorates::m::roster::{RosterError, RosterErrorKind, error, error_of};
 use crate::directorates::registry::sql::SqlOptions;
@@ -23,6 +23,9 @@ fn table(record: ConfigRecord) -> String {
 
 /// One stored record: its scope's text form, key and definition text.
 type Row = (String, String, String);
+
+/// A record as a change leaves it, or as it must be stored for the change to be made; `None` for one that is not there.
+type Change = (ConfigRecord, String, Option<StoredRecord>);
 
 /// Every row of one family's table.
 fn family(tx: &mut Tx<'_>, record: ConfigRecord) -> io::Result<Vec<Row>> {
@@ -532,7 +535,25 @@ impl SqlProvider {
         expected: &[(ConfigRecord, String, Option<StoredRecord>)],
         keep: bool,
     ) -> Result<Option<ConfigRevision>, RosterError> {
-        for (record, key, definition) in records {
+        let changes: Vec<_> = records
+            .iter()
+            .map(|(record, key, definition)| (*record, key.clone(), Some(definition.clone())))
+            .collect();
+        self.change_all(scope, &changes, (expected, &[]), keep)
+    }
+
+    /// [`change_if`](ConfigProvider::change_if), kept only with `keep`.
+    fn change_all(
+        &self,
+        scope: &ConfigScope,
+        changes: &[Change],
+        (expected, families): (&[Change], &[FamilyAsRead]),
+        keep: bool,
+    ) -> Result<Option<ConfigRevision>, RosterError> {
+        for (record, key, definition) in changes {
+            let Some(definition) = definition else {
+                continue;
+            };
             if key.trim().is_empty() || !definition.is_object() {
                 return Err(error(format!(
                     "{SOURCE}: a {record} needs a key and a JSON object"
@@ -554,8 +575,38 @@ impl SqlProvider {
                     return Err(io::Error::new(io::ErrorKind::AlreadyExists, "changed"));
                 }
             }
+            for read in families {
+                let rows = family(tx, read.record)?;
+                let same = read
+                    .holds(rows)
+                    .map_err(|reason| io::Error::new(io::ErrorKind::InvalidData, reason))?;
+                if !same {
+                    return Err(io::Error::new(
+                        io::ErrorKind::AlreadyExists,
+                        super::conflict_in(read.record).to_string(),
+                    ));
+                }
+            }
             let mut changed = false;
-            for (record, key, definition) in records {
+            for (record, key, definition) in changes {
+                let Some(definition) = definition else {
+                    if keep && let Some(history) = &history {
+                        archive(
+                            tx,
+                            history,
+                            (*record, &scope_text, key),
+                            None,
+                            (revision, &actor),
+                        )?;
+                    }
+                    let sql = format!(
+                        "DELETE FROM {} WHERE scope = $1 AND key = $2",
+                        table(*record)
+                    );
+                    let at = [scope_text.clone().into(), key.as_str().into()];
+                    changed |= tx.execute(&sql, &at)? > 0;
+                    continue;
+                };
                 check_written(tx, (*record, &scope_text, key), definition)?;
                 if keep && let Some(history) = &history {
                     archive(
@@ -863,6 +914,16 @@ impl ConfigProvider for SqlProvider {
         expected: &[(ConfigRecord, String, Option<StoredRecord>)],
     ) -> Result<Option<ConfigRevision>, RosterError> {
         self.store_all(scope, records, expected, true)
+    }
+
+    fn change_if(
+        &self,
+        scope: &ConfigScope,
+        changes: &[(ConfigRecord, String, Option<StoredRecord>)],
+        expected: &[(ConfigRecord, String, Option<StoredRecord>)],
+        families: &[FamilyAsRead],
+    ) -> Result<Option<ConfigRevision>, RosterError> {
+        self.change_all(scope, changes, (expected, families), true)
     }
 
     fn check_all(
@@ -2062,6 +2123,85 @@ mod tests {
     #[test]
     fn a_sql_conditional_put_all_stores_only_while_each_record_is_as_expected() {
         run(a_conditional_put_all_stores_only_while_each_record_is_as_expected);
+    }
+
+    /// A removal and a write are made only while the families they were judged on are what was read, in every scope.
+    fn a_change_is_made_only_while_the_families_it_was_judged_on_are_as_read(location: &str) {
+        let provider = SqlProvider::open(location).unwrap();
+        let borr = ConfigScope::of_station("borr");
+        let server = |program: &str| json!({"command": [program]});
+        let mcp = ConfigRecord::Mcp;
+        let read = |scope: Option<&ConfigScope>| {
+            vec![
+                FamilyAsRead::read(&provider, mcp, scope).unwrap(),
+                FamilyAsRead::read(&provider, ConfigRecord::Loadout, scope).unwrap(),
+            ]
+        };
+        // The loadout families hold more than MCP servers, or they do not load.
+        let secret = json!({"provider": "registry", "key": "one"});
+        provider
+            .put(ConfigRecord::Secret, &GLOBAL, "one", &secret)
+            .unwrap();
+        provider.put(mcp, &GLOBAL, "files", &server("one")).unwrap();
+        provider.put(mcp, &borr, "files", &server("own")).unwrap();
+        let removal = [(mcp, "files".to_owned(), None)];
+        let held = |scope: &ConfigScope| provider.definitions(mcp, scope).unwrap().records;
+        // Another writer names the server in a loadout meanwhile: the Station's own stays.
+        let judged = [read(Some(&GLOBAL)), read(Some(&borr))].concat();
+        provider
+            .put(
+                ConfigRecord::Loadout,
+                &borr,
+                "tools",
+                &json!({"mcp": ["files"]}),
+            )
+            .unwrap();
+        let refused = provider
+            .change_if(&borr, &removal, &[], &judged)
+            .unwrap_err();
+        assert_eq!(refused.kind(), RosterErrorKind::Conflict, "{refused}");
+        assert_eq!(held(&borr).len(), 1);
+        // A global write judged on every scope is refused when a Station's record changes.
+        let judged = read(None);
+        provider.put(mcp, &borr, "files", &server("other")).unwrap();
+        let write = [(mcp, "files".to_owned(), Some(server("two")))];
+        let refused = provider
+            .change_if(&GLOBAL, &write, &[], &judged)
+            .unwrap_err();
+        assert_eq!(refused.kind(), RosterErrorKind::Conflict, "{refused}");
+        assert_eq!(held(&GLOBAL)[0].1, server("one"));
+        // A record that is not what was expected refuses a removal too.
+        let was = [(mcp, "files".to_owned(), Some(server("own")))];
+        let refused = provider.change_if(&borr, &removal, &was, &[]).unwrap_err();
+        assert_eq!(refused.kind(), RosterErrorKind::Conflict, "{refused}");
+        // Read afresh, both are made; a removal of nothing changes nothing.
+        let judged = read(None);
+        assert!(
+            provider
+                .change_if(&GLOBAL, &write, &[], &judged)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(held(&GLOBAL)[0].1, server("two"));
+        let judged = [read(Some(&GLOBAL)), read(Some(&borr))].concat();
+        assert!(
+            provider
+                .change_if(&borr, &removal, &[], &judged)
+                .unwrap()
+                .is_some()
+        );
+        assert!(held(&borr).is_empty());
+        assert!(
+            provider
+                .change_if(&borr, &removal, &[], &[])
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_sql_change_is_made_only_while_the_families_it_was_judged_on_are_as_read() {
+        run(a_change_is_made_only_while_the_families_it_was_judged_on_are_as_read);
     }
 
     #[test]

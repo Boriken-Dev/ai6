@@ -1686,6 +1686,11 @@ pub trait ConfigProvider: Send + Sync {
     /// otherwise. SQL checks and stores in one transaction; the default reads then stores.
     fn put_all_if(&self, scope: &ConfigScope, records: &[(ConfigRecord, String, StoredRecord)],
         expected: &[(ConfigRecord, String, Option<StoredRecord>)]) -> Result<Option<ConfigRevision>, RosterError>;
+    /// Stores (Some) or removes (None) every record of `changes` as one change, only while `expected` is as in
+    /// `put_all_if` and each of `families` holds what it held; Conflict otherwise. SQL does it in one transaction.
+    fn change_if(&self, scope: &ConfigScope, changes: &[(ConfigRecord, String, Option<StoredRecord>)],
+        expected: &[(ConfigRecord, String, Option<StoredRecord>)], families: &[FamilyAsRead])
+        -> Result<Option<ConfigRevision>, RosterError>;
     fn remove_on_host(&self, record: ConfigRecord, scope: &ConfigScope, key: &str)
         -> Result<Option<ConfigRevision>, RosterError>;   // for someone on the host: `remove` by default; FileProvider edits its files, Universal Exports never does
     fn remove(&self, record: ConfigRecord, scope: &ConfigScope, key: &str)
@@ -1696,6 +1701,12 @@ pub trait ConfigProvider: Send + Sync {
     /// Global and each Station scope that holds records (default: Global).
     fn scopes(&self) -> Result<Vec<ConfigScope>, RosterError>;
 }
+/// A family's records as they were read, at one scope or (None) every one: what a change was judged on.
+#[non_exhaustive] #[derive(Debug, Clone, PartialEq)]
+pub struct FamilyAsRead { pub record: ConfigRecord, pub scope: Option<ConfigScope>,
+    pub records: BTreeMap<(ConfigScope, String), StoredRecord> }
+impl FamilyAsRead { pub fn read<P: ConfigProvider + ?Sized>(provider: &P, record: ConfigRecord,
+    scope: Option<&ConfigScope>) -> Result<Self, RosterError>; }
 /// One stored record: the keys of its table in a family file, as guatiao's value. The keys stay in
 /// the order written (the text SQL stores and a family's digest hashes); equality ignores it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Display /* JSON text */)]

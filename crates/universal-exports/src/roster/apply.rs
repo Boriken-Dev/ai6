@@ -465,6 +465,7 @@ pub(crate) async fn apply(
     // What the stored records must still be for the move to hold: each moved record as it was read, each secret new.
     // Each record that keeps a secret's name without the right to it, as it was read, too.
     let mut expected: Vec<(ConfigRecord, String, Option<StoredRecord>)> = naming.kept.clone();
+    let judged_on = naming.families.clone();
     let mut notes: Vec<String> = Vec::new();
     for (family, key, definition) in &mut records {
         if !crate::inline_seal::moves(family.record, definition) {
@@ -735,10 +736,14 @@ pub(crate) async fn apply(
             }
         }
         // A move holds only while each record is what it was read as, and each secret is new.
-        let revision = if checks.is_empty() {
+        let revision = if checks.is_empty() && judged_on.is_empty() {
             source.put_all(&read_scope, &stored)?
         } else {
-            source.put_all_if(&read_scope, &stored, &checks)?
+            let changes: Vec<(ConfigRecord, String, Option<StoredRecord>)> = stored
+                .iter()
+                .map(|(record, key, definition)| (*record, key.clone(), Some(definition.clone())))
+                .collect();
+            source.change_if(&read_scope, &changes, &checks, &judged_on)?
         };
         let mut seeded_targets = Vec::new();
         for key in &new_operations {

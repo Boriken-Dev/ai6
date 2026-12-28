@@ -10,7 +10,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ai6::directorates::q::moving::moves_requests;
 use ai6::guatiao::{List, Map, TryAsMut, TryAsRef};
-use ai6::{ConfigProvider, ConfigRecord, ConfigScope, RosterError, RosterErrorKind, StoredRecord};
+use ai6::{
+    ConfigProvider, ConfigRecord, ConfigScope, FamilyAsRead, RosterError, RosterErrorKind,
+    StoredRecord,
+};
 
 use super::{Goes, Naming, PLAIN, Told, Why, addresses, table, text};
 use crate::config_secrets::{inherits, lay_over, lineage};
@@ -643,26 +646,55 @@ pub(super) fn worlds(
     Ok(found)
 }
 
-/// Every view that `changes` at `scope` has a part in, with the family whose names are judged there.
+/// The records of `held` that are `scope`'s own.
+fn layer_of(held: &[FamilyAsRead], scope: &ConfigScope) -> World {
+    let mut world = World::default();
+    for family in held {
+        let own = world.0.entry(family.record).or_default();
+        for ((_, key), definition) in family.records.iter().filter(|((at, _), _)| at == scope) {
+            own.insert(key.clone(), definition.clone());
+        }
+    }
+    world
+}
+
+/// Every view that `changes` at `scope` has a part in, with the family whose names are judged there; and the families
+/// as they were read for it, which must still be so when the change is made.
 pub(super) fn turns(
     source: &dyn ConfigProvider,
     scope: &ConfigScope,
     changes: &[Change],
-) -> Result<Vec<Turn>, RosterError> {
+) -> Result<(Vec<Turn>, Vec<FamilyAsRead>), RosterError> {
     let mut found = Vec::new();
+    let mut read: Vec<FamilyAsRead> = Vec::new();
     for group in GROUPS {
         if !changes.iter().any(|(record, _, _)| group.contains(record)) {
             continue;
         }
-        let global = layer(source, group, &ConfigScope::Global)?;
-        let stations = match scope {
-            ConfigScope::Global if group.iter().any(|record| record.station_scoped()) => source
-                .scopes()?
-                .into_iter()
-                .filter(|scope| *scope != ConfigScope::Global)
+        // A global write is judged in every Station's view; a Station's in its own, over the global records.
+        let scopes: Vec<Option<&ConfigScope>> = match scope {
+            ConfigScope::Global => vec![None],
+            own => vec![Some(&ConfigScope::Global), Some(own)],
+        };
+        let mut held: Vec<FamilyAsRead> = Vec::new();
+        for record in group {
+            for at in &scopes {
+                if at.is_some_and(|at| *at != ConfigScope::Global) && !record.station_scoped() {
+                    continue;
+                }
+                held.push(FamilyAsRead::read(source, *record, *at)?);
+            }
+        }
+        let layer = |scope: &ConfigScope| layer_of(&held, scope);
+        let global = layer(&ConfigScope::Global);
+        let stations: BTreeSet<ConfigScope> = match scope {
+            ConfigScope::Global => held
+                .iter()
+                .flat_map(|family| family.records.keys())
+                .map(|(at, _)| at.clone())
+                .filter(|at| *at != ConfigScope::Global)
                 .collect(),
-            ConfigScope::Global => Vec::new(),
-            own => vec![own.clone()],
+            own => [own.clone()].into(),
         };
         if *scope == ConfigScope::Global {
             found.push(Turn {
@@ -676,7 +708,7 @@ pub(super) fn turns(
             });
         }
         for station in stations {
-            let own = layer(source, group, &station)?;
+            let own = layer(&station);
             let before = global.over(&own);
             let (after, written, kept) = if *scope == ConfigScope::Global {
                 (global.with(changes).over(&own), global.clone(), own)
@@ -694,8 +726,10 @@ pub(super) fn turns(
                 station: kept,
             });
         }
+        // One family is read for two groups: a change between the two reads refuses, whichever is kept.
+        read.extend(held);
     }
-    Ok(found)
+    Ok((found, read))
 }
 
 #[cfg(test)]
