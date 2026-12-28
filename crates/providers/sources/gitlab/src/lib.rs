@@ -1440,6 +1440,29 @@ mod tests {
     }
 
     #[test]
+    fn every_setting_that_names_a_variable_is_marked_as_naming_a_secret() {
+        use ai6::guatiao::Schema as _;
+        use ai6::guatiao::schema::{inline_refs, read::SchemaRef};
+        let schema = inline_refs(&Settings::schema().unwrap()).unwrap();
+        let fields = |wanted: &dyn Fn(&ai6::guatiao::schema::read::FieldRef<'_>) -> bool| {
+            SchemaRef::new(&schema)
+                .unwrap()
+                .fields()
+                .filter(|field| wanted(field))
+                .map(|field| field.key().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let marked = fields(&|field| field.is_secret_name());
+        assert_eq!(marked, ["token_env"]);
+        let variables = fields(&|field| {
+            field
+                .format()
+                .is_some_and(|format| format.starts_with("credential-variable"))
+        });
+        assert_eq!(marked, variables);
+    }
+
+    #[test]
     fn a_changed_address_or_authority_is_one_for_the_token() {
         use ai6::guatiao::schema::{destinations_changed, inline_refs, read::SchemaRef};
         use ai6::guatiao::{Schema as _, Value};

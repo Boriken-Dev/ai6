@@ -1269,7 +1269,7 @@ mod tests {
         let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
-        let roles = format!("{ROLES}{CONFIG_ROLES}");
+        let roles = format!("{ROLES}{CONFIG_ROLES}{SECRET_ROLES}");
         let served = served_with_roster(&roles, Some(source)).await;
         with_sleepers(&served).await;
         let before = station.revision("").unwrap();
@@ -1338,7 +1338,7 @@ mod tests {
         let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
-        let roles = format!("{ROLES}{CONFIG_ROLES}");
+        let roles = format!("{ROLES}{CONFIG_ROLES}{SECRET_ROLES}");
         let served = served_with_roster(&roles, Some(source)).await;
         with_sleepers(&served).await;
         let listed: serde_json::Value = call(
@@ -1403,7 +1403,7 @@ mod tests {
         let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
-        let roles = format!("{ROLES}{CONFIG_ROLES}");
+        let roles = format!("{ROLES}{CONFIG_ROLES}{SECRET_ROLES}");
         let served = served_with_roster(&roles, Some(source)).await;
         with_sleepers(&served).await;
         let (status, answer) = post_apply(
@@ -1610,7 +1610,7 @@ mod tests {
         let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
-        let roles = format!("{ROLES}{CONFIG_ROLES}");
+        let roles = format!("{ROLES}{CONFIG_ROLES}{SECRET_ROLES}");
         let served = served_with_roster(&roles, Some(source)).await;
         with_sleepers(&served).await;
         let roster = station.load("").unwrap().roster;

@@ -85,6 +85,15 @@ pub(super) const CONFIG_ROLES: &str = r#"
         role = "config-managers"
     "#;
 
+/// Lets the operator name secrets, which a Source of a provider that no Station describes needs.
+#[cfg(feature = "cli")]
+pub(super) const SECRET_ROLES: &str = r#"
+        [[rule]]
+        subject = "person:operator-007"
+        scope = "config:secret"
+        role = "config-managers"
+    "#;
+
 /// A gateway whose roster holds Operation `G`, Agent `007` and a charge at each of `scopes`;
 /// its Registry knows Stations `hq` and `worker`.
 pub(super) async fn charged(

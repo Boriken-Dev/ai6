@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use serde_json::{Value, json};
 
 use super::view::{View, world};
-use super::{asked, names_in, read, write_mark};
+use super::{asked, named_by_settings, names_in, read, write_mark};
 use crate::controls::tests::CaseDir;
 use crate::destination_tests::{ROLES, Rig, rig_as};
 
@@ -869,4 +869,126 @@ async fn a_loadouts_servers_overlays_and_sandbox_are_judged_for_its_secrets() {
         let (answered, answer) = rig.removes(token, of_station).await;
         assert_eq!(answered, status, "{answer}");
     }
+}
+
+fn forge(settings: Value) -> Value {
+    let mut source = json!({"provider": "forge", "repo": "o/n"});
+    for (key, value) in settings.as_object().unwrap() {
+        source[key] = value.clone();
+    }
+    json!({"path": "/srv/g", "sources": {"issues": source}})
+}
+
+#[tokio::test]
+async fn a_variable_a_source_reads_is_a_named_secret_with_the_address_it_goes_to() {
+    let rig = rig().await;
+    let at = (ConfigRecord::Operation, "G");
+    // The provider's own variable at the provider's own address is nobody's choice.
+    rig.without_right("operation/G", &forge(json!({}))).await;
+    rig.without_right(
+        "operation/G",
+        &forge(json!({"key_variable": "FORGE_KEY", "page": 10})),
+    )
+    .await;
+    let elsewhere = forge(json!({"address": "https://new.example"}));
+    let answer = rig
+        .needs_right(at, &elsewhere, ("sources.issues.key_variable", "FORGE_KEY"))
+        .await;
+    assert!(answer.contains("changing address"), "{answer}");
+    assert!(!answer.contains("new.example"), "{answer}");
+    let other = forge(json!({"key_variable": "OTHER_KEY"}));
+    let place = ("sources.issues.key_variable", "OTHER_KEY");
+    rig.needs_right(at, &other, place).await;
+    // Once a person with the right has written both, the rest of the Source is anybody's who may write the record.
+    let both = json!({"key_variable": "OTHER_KEY", "address": "https://new.example"});
+    rig.with_right("operation/G", &forge(both.clone())).await;
+    let mut edited = forge(both);
+    edited["description"] = json!("Reads the forge.");
+    edited["sources"]["issues"]["page"] = json!(20);
+    edited["sources"]["issues"]["repo"] = json!("o/other");
+    rig.without_right("operation/G", &edited).await;
+    let mut moved = edited.clone();
+    moved["sources"]["issues"]["address"] = json!("https://third.example");
+    rig.needs_right(at, &moved, place).await;
+    let mut taken = edited.clone();
+    taken["sources"] = json!({"second": edited["sources"]["issues"]});
+    rig.needs_right(at, &taken, ("sources.second.key_variable", "OTHER_KEY"))
+        .await;
+    // Giving the name up at the address a person chose sends the default one there.
+    let mut unnamed = edited.clone();
+    unnamed["sources"]["issues"]
+        .as_object_mut()
+        .unwrap()
+        .remove("key_variable");
+    rig.needs_right(at, &unnamed, ("sources.issues.key_variable", "FORGE_KEY"))
+        .await;
+    rig.without_right("operation/G", &forge(json!({}))).await;
+}
+
+/// The names in the settings of `sent` that need the right where `stored` was, with a Source `other` whose schema is
+/// `schema`.
+fn needed_of(schema: Option<Value>, stored: Value, sent: Value) -> Vec<String> {
+    let reports: Vec<(String, Vec<ai6::providers::ProviderEntry>)> = vec![(
+        "worker".to_owned(),
+        vec![
+            serde_json::from_value(json!({"id": "other", "name": "other", "version": "0",
+                "digest": "", "kinds": ["ai6_source"], "schema": schema}))
+            .unwrap(),
+        ],
+    )];
+    let view = |settings: Value| {
+        let record = crate::rec(json!({"sources": {"other": settings}}));
+        let named = named_by_settings(ConfigRecord::Operation, &record, &reports);
+        (View::alone(&record), named)
+    };
+    let ((sent, named), stored) = (view(sent), view(stored));
+    asked(ConfigRecord::Operation, (&sent, &named), &[stored])
+        .into_iter()
+        .map(|asked| asked.naming.steps.join("."))
+        .collect()
+}
+
+#[test]
+fn the_mark_is_found_at_any_depth_and_without_one_on_an_address_every_setting_may_be_it() {
+    let schema = json!({"type": "object", "properties": {
+        "login": {"type": "object", "properties": {
+            "variables": {"type": "array", "items": {"type": "string", "x-secret-name": true}}}},
+        "where": {"type": "string"}, "tries": {"type": "integer"}}});
+    let held = json!({"login": {"variables": ["A"]}, "where": "https://old.example", "tries": 1});
+    let needed = |change: &dyn Fn(&mut Value)| {
+        let mut sent = held.clone();
+        change(&mut sent);
+        needed_of(Some(schema.clone()), held.clone(), sent)
+    };
+    let nothing: [&str; 0] = [];
+    assert_eq!(needed(&|_| {}), nothing);
+    assert_eq!(needed(&|sent| sent["tries"] = json!(2)), nothing);
+    assert_eq!(
+        needed(&|sent| sent["login"]["variables"] = json!(["A", "B"])),
+        [
+            "sources.other.login.variables.0",
+            "sources.other.login.variables.1"
+        ]
+    );
+    let first = ["sources.other.login.variables.0"];
+    assert_eq!(
+        needed(&|sent| sent["where"] = json!("https://new.example")),
+        first
+    );
+    assert_eq!(needed(&|sent| sent["undeclared"] = json!("x")), first);
+}
+
+#[test]
+fn a_source_no_station_describes_may_be_left_as_it_is_and_nothing_else() {
+    let held = json!({"any": "A", "tries": 1});
+    let nothing: [&str; 0] = [];
+    assert_eq!(needed_of(None, held.clone(), held.clone()), nothing);
+    // What the Station itself reads of a Source is none of the provider's settings.
+    let mut intake = held.clone();
+    intake["interval_secs"] = json!(60);
+    assert_eq!(needed_of(None, held.clone(), intake), nothing);
+    let mut renamed = held.clone();
+    renamed["any"] = json!("B");
+    assert_eq!(needed_of(None, held.clone(), renamed), ["sources.other"]);
+    assert_eq!(needed_of(None, json!({}), held), ["sources.other"]);
 }

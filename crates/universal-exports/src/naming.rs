@@ -25,6 +25,10 @@ use crate::{ApiError, Gateway, resource_action_allowed};
 #[path = "naming_view.rs"]
 mod view;
 
+#[path = "naming_settings.rs"]
+mod settings;
+
+use settings::named_by_settings;
 use view::{Change, Turn, View, is_judged_with_others, turns};
 
 /// The secrets' records.
@@ -49,6 +53,60 @@ struct Naming {
     /// None where the record holds a credential as a value.
     secret: Option<String>,
     steps: Vec<String>,
+    /// What the place itself tells of where the value goes; None where the record around it does ([`beside`]).
+    told: Option<Told>,
+}
+
+/// What makes a place one that needs the right to the secrets by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// A provider's schema says that the setting names a secret.
+    Setting,
+    /// No host describes the provider, so that any of its settings may name one.
+    Unread,
+}
+
+/// Where the value of a secret goes, as the place itself tells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Told {
+    goes: Goes,
+    why: Why,
+    /// Whether both the name and where its value goes are the provider's own defaults.
+    by_default: bool,
+}
+
+/// The settings that say where a value goes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Goes {
+    /// Those known to: any change of one counts.
+    marked: Map,
+    /// Those that may: a change counts as [`changed_destinations`] says.
+    beside: Map,
+}
+
+impl Goes {
+    /// The settings that differ from `known`.
+    fn changed(&self, known: &Self) -> Vec<String> {
+        let keys: BTreeSet<&str> = self
+            .marked
+            .iter()
+            .chain(known.marked.iter())
+            .map(|entry| entry.key())
+            .collect();
+        keys.into_iter()
+            .filter(|key| self.marked.get(key) != known.marked.get(key))
+            .map(str::to_owned)
+            .chain(changed_destinations(&self.beside, &known.beside, &[]))
+            .collect()
+    }
+}
+
+impl Naming {
+    /// Whether `other` names the same secret at the same place, wherever each sends it.
+    fn is_like(&self, other: &Self) -> bool {
+        let why = |naming: &Self| naming.told.as_ref().map(|told| told.why);
+        self.secret == other.secret && self.steps == other.steps && why(self) == why(other)
+    }
 }
 
 fn table(value: &Value) -> Option<&Map> {
@@ -107,6 +165,7 @@ fn look(
         found.push(Naming {
             secret: Some(secret.to_owned()),
             steps: steps.to_vec(),
+            told: None,
         });
     };
     if let Some(items) = TryAsRef::<List>::try_as_ref(value) {
@@ -146,6 +205,7 @@ fn look(
                 found.push(Naming {
                     secret: Some(secret.to_owned()),
                     steps: steps.clone(),
+                    told: None,
                 });
             }
         } else {
@@ -319,12 +379,22 @@ fn asked(
 ) -> Vec<Asked> {
     named
         .iter()
+        .filter(|naming| !naming.told.as_ref().is_some_and(|told| told.by_default))
         .filter_map(|naming| {
-            let sent_to = beside(record, sent, &naming.steps);
             let mut changed = Vec::new();
-            for (view, _) in known.iter().filter(|(_, held)| held.contains(naming)) {
-                let differs =
-                    changed_destinations(&sent_to, &beside(record, view, &naming.steps), &[]);
+            let differences = known.iter().flat_map(|(view, held)| {
+                held.iter()
+                    .filter(|held| held.is_like(naming))
+                    .map(move |held| match (&naming.told, &held.told) {
+                        (Some(sent), Some(held)) => sent.goes.changed(&held.goes),
+                        _ => changed_destinations(
+                            &beside(record, sent, &naming.steps),
+                            &beside(record, view, &naming.steps),
+                            &[],
+                        ),
+                    })
+            });
+            for differs in differences {
                 if differs.is_empty() {
                     return None;
                 }
@@ -407,6 +477,8 @@ fn places(
 ) -> Vec<(String, SecretPlace)> {
     named
         .iter()
+        // A variable's name is no name of a `[secret]` record.
+        .filter(|naming| naming.told.is_none())
         .filter_map(|naming| {
             let secret = naming.secret.clone()?;
             Some((secret, place(record, scope, key, naming)))
@@ -432,14 +504,19 @@ fn read(
         if is_judged_with_others(*record) {
             continue;
         }
-        let named = names_in(*record, definition);
+        let names = |definition: &StoredRecord| {
+            let mut named = names_in(*record, definition);
+            named.extend(named_by_settings(*record, definition, reports));
+            named
+        };
+        let named = names(definition);
         if named.is_empty() {
             continue;
         }
         let stored = stored_record(source, *record, scope, key)?;
         let known: Vec<(View, Vec<Naming>)> = stored
             .iter()
-            .map(|stored| (View::alone(stored), names_in(*record, stored)))
+            .map(|stored| (View::alone(stored), names(stored)))
             .collect();
         let asked = asked(*record, (&View::alone(definition), &named), &known);
         found.named.kept.push((*record, key.clone(), stored));
@@ -494,6 +571,7 @@ fn judge_turn(
             .map(|steps| Naming {
                 secret: None,
                 steps,
+                told: None,
             })
             .collect::<Vec<_>>()
     };
@@ -503,6 +581,7 @@ fn judge_turn(
         let mine = written && here;
         let sent = turn.after.view(record, key, definition);
         let mut named = names_in(record, &sent.whole);
+        named.extend(named_by_settings(record, &sent.whole, reports));
         // The route that stores an Operation compares the values it takes from the ones above it.
         if !(mine && record == ConfigRecord::Operation)
             && let Some(untyped_definition) = untyped.get(record, key)
@@ -537,6 +616,7 @@ fn judge_turn(
             .into_iter()
             .map(|view| {
                 let mut held = names_in(record, &view.whole);
+                held.extend(named_by_settings(record, &view.whole, reports));
                 held.extend(values(&view.whole));
                 (view, held)
             })
@@ -692,19 +772,11 @@ async fn judge(
     (source, scope): (&Arc<dyn ConfigProvider>, &ConfigScope),
     changes: Vec<Change>,
 ) -> Result<Named, ApiError> {
-    // Without a host to ask, a credential held as a value is known by its setting's name alone.
-    let reports = if changes.iter().any(|(record, _, _)| {
-        matches!(
-            record,
-            ConfigRecord::Agent | ConfigRecord::Pool | ConfigRecord::Operation
-        )
-    }) {
-        crate::providers::every_host(gateway)
-            .await
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    // Without a host to ask, a credential held as a value is known by its setting's name alone, and any setting of a
+    // Source may name one.
+    let reports = crate::providers::every_host(gateway)
+        .await
+        .unwrap_or_default();
     let (reading, at) = (source.clone(), scope.clone());
     let found =
         tokio::task::spawn_blocking(move || read(reading.as_ref(), &at, &changes, &reports))
@@ -795,7 +867,17 @@ fn refusal(asked: &[Asked]) -> String {
         .iter()
         .map(|asked| {
             let place = asked.naming.steps.join(".");
-            match (&asked.naming.secret, asked.changed.join(", ")) {
+            let changed = asked.changed.join(", ");
+            match asked.naming.told.as_ref().map(|told| told.why) {
+                Some(Why::Unread) if changed.is_empty() => {
+                    return format!("{place}: a Source of a provider no Station describes, which may name any variable,");
+                }
+                Some(Why::Unread) => {
+                    return format!("{place}: changing {changed}, which may name a variable or say where its value is sent,");
+                }
+                Some(Why::Setting) | None => {}
+            }
+            match (&asked.naming.secret, changed) {
                 (Some(secret), changed) if changed.is_empty() => {
                     format!("{place}: naming the secret {secret:?} here")
                 }

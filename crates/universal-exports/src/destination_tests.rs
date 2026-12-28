@@ -98,6 +98,16 @@ pub(crate) async fn rig_as(roles: &str) -> Rig {
             "remote": {"type": "string", "x-section": section}
         }}})
     };
+    // Its schema says which setting names a variable and which say where the variable's value goes.
+    let forge = json!({"id": "forge", "name": "forge", "version": "0", "digest": "",
+    "kinds": ["ai6_source"], "schema": {"type": "object", "properties": {
+        "repo": {"type": "string", "x-section": "operation"},
+        "key_variable": {"type": "string", "x-secret-name": true, "default": "FORGE_KEY",
+            "x-section": "operation"},
+        "address": {"type": "string", "x-destination": true, "default": "https://forge.example",
+            "x-section": "operation"},
+        "page": {"type": "integer", "default": 50, "x-section": "operation"}
+    }}});
     let handler = json!({"id": "claude", "name": "claude", "version": "0", "digest": "",
         "kinds": ["ai6_agent_handler"], "schema": {"type": "object", "properties": {}}});
     served
@@ -108,6 +118,7 @@ pub(crate) async fn rig_as(roles: &str) -> Rig {
                 "providers": [account, secret("vault"), secret("other"), handler,
                     marked("vaulted", "ai6_safehouse", "operation"),
                     marked("tracker", "ai6_source", "operation"),
+                    forge,
                     marked("marked", "ai6_agent_handler", "agent")]}))
             .unwrap(),
         )
