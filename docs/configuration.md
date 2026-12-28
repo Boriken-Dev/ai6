@@ -1307,9 +1307,9 @@ written out as its values, `tls_versions = ["1.3"]` for modern; the keys are `tl
 `cipher_suites`, `kx_groups`, `cipher_profiles`, `crypto`, `pin_digests`, `check_validity`,
 `allow_chain_when_pinned`, `allow_resumption`, `require_ems`, `acl` and the table `[waiting]`
 (`per_source`, `total` and `rerecord`, a duration: `60`, `30s` or `250ms`, never `[secs, nanos]`).
-Every setting that differs from the default is logged and sent
-at check-in as `tls_weakened`, each as `key = value (default value)` with the value printed as its
-type and text, such as `tls_versions = [TlsVersion(1.3)] (default [TlsVersion(1.2), TlsVersion(1.3)])`.
+The shipped `default` [policy](#policies-the-policies-record) expects each key at the library's default (its `tls`
+section): a setting that differs is a finding, logged and sent at check-in in the Station's `settings`, naming the key,
+its value and what the policy accepts.
 
 The `unex` record's own keys, and its tables `[gateway]`, `[controls]`, `[timeline]`, `[login]`
 and `[text]` ([Universal Exports limits](#universal-exports-limits)). A credential written inline
@@ -2577,7 +2577,7 @@ still named it.
 - Each store, removal and refusal is an audit record, `roster.update`, `roster.remove` or
   `roster.refused`, on the kind's resource; an Operation write that raises or lifts a subtree
   cap, drops a lock, raises a locked value or removes a capped or locking Operation adds one
-  `roster.loosened`.
+  `roster.bounds_changed`.
 - A directory of files takes no changes: edit its files, or move the configuration to SQL.
 
 A first install starts every service on an empty database. The bootstrap's `chief` is the first

@@ -84,10 +84,6 @@ crates/universal-exports/src/mission_actions.rs 1
 crates/universal-exports/src/moneypenny/tests.rs 2
 crates/universal-exports/src/relay.rs 4
 crates/universal-exports/src/roster/findings.rs 4
-docs/agents.md 5
-docs/assistant.md 3
+docs/agents.md 2
+docs/assistant.md 1
 docs/compartments.md 1
-docs/configuration.md 2
-docs/operations.md 3
-docs/stations.md 6
-docs/theaters.md 2

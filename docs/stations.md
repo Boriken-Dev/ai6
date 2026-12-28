@@ -775,11 +775,12 @@ in the Registry and signed by this identity. `ai6 identity` prints its fingerpri
 what is waiting in that store, and `ai6 peer accept FINGERPRINT` pins one; any spelling of a
 fingerprint is read, grouped base32 included.
 
-Every file of the Station that holds a private key (`identity.pem`, `identity.next.pem`, `sealing.key`, `sealing.sign` and `gateway-link-identity`) is made readable by its owner alone: mode `0600` given when the file is made on Unix, and on Windows an access list of its own, not inherited from the directory, that allows the account the Station runs as and nobody else (a group that the directory names, such as the one a Codex sandbox runs as, gets nothing). At start the Station takes the access off a private file in its state and identity directories that has more, as an earlier release or a restored backup can leave it, and prints one line, `ai6: info: made these private files readable by their owner alone: ...`, naming them. A file it cannot restrict is reported at check-in under `secrets_weakened`, and the Station goes on.
+Every file of the Station that holds a private key (`identity.pem`, `identity.next.pem`, `sealing.key`, `sealing.sign` and `gateway-link-identity`) is made readable by its owner alone: mode `0600` given when the file is made on Unix, and on Windows an access list of its own, not inherited from the directory, that allows the account the Station runs as and nobody else (a group that the directory names, such as the one a Codex sandbox runs as, gets nothing). At start the Station takes the access off a private file in its state and identity directories that has more, as an earlier release or a restored backup can leave it, and prints one line, `ai6: info: made these private files readable by their owner alone: ...`, naming them. A file it cannot restrict is reported at check-in, as a notice in the Station's `settings`, and the Station goes on.
 
 `ai6::station::identity` also holds the mutual TLS configurations for a link between Stations, the
-`ai6-station/1` protocol with the modern policy by default (TLS 1.3, SHA-2 pins), on the shared
-[coqui-peer-tls](https://boriken-dev.github.io/coqui-peer-tls/) crate. A Station listens for other
+`ai6-station/1` protocol, on the shared [coqui-peer-tls](https://boriken-dev.github.io/coqui-peer-tls/)
+crate. What a handshake accepts is set by the [`tls` record](configuration.md#configuration-providers); by
+default that is the crate's intermediate preset (TLS 1.2 and 1.3, SHA-2 pins). A Station listens for other
 Stations only when `[station.peers] listen` (or `ai6 serve --peer-listen ADDRESS`) names an address;
 see the next section for how two Stations come to accept each other.
 
@@ -818,7 +819,7 @@ operator explicitly allows the shared Station token (`AI6_EXPORTS_SHARED_STATION
 reported.
 
 - **CLI (`ai6ctl`):** `ai6ctl stations pair [--station ID]` with `invite [--uses N] [--valid-for D] [--label L] [--address HOST:PORT]`, `pin [--clear]`, `pending [CODE]`, `submit [--slot N]` (reads the PIN from stdin or a hidden prompt, never from argv), `approve CODE --peer-id PEER_ID` and `deny CODE`.
-- **Outer Office:** each Station's **Pairing** tab (`#/stations?station_id=ID&tab=pairing`, visible to people with `station.enroll`) shows the listener state, non-secret status, waiting PIN slots, and the `[peers]` settings that are reported (`peers_weakened`, also shown on `/v1/stations` and as risk status where the settings widen credential reach), lets the operator mint invitations (automatically cleared on Refresh and at expiry), show/withdraw/submit PINs (cleared on Refresh and at expiry), and look up a device-flow code to see its peer ID, address and claimed label (marked unverified) before approving (bound to the inspected peer ID) or denying.
+- **Outer Office:** each Station's **Pairing** tab (`#/stations?station_id=ID&tab=pairing`, visible to people with `station.enroll`) shows the listener state, non-secret status, waiting PIN slots, and the `[peers]` settings that are outside the policy in force (the `peers.*` findings, also in the Station's `settings` on `/v1/stations`, and shown as risk status where they widen credential reach), lets the operator mint invitations (automatically cleared on Refresh and at expiry), show/withdraw/submit PINs (cleared on Refresh and at expiry), and look up a device-flow code to see its peer ID, address and claimed label (marked unverified) before approving (bound to the inspected peer ID) or denying.
 - **Moneypenny:** reads pairing status through the gateway and can propose withdrawing a PIN with operator confirmation. Both require `station.enroll`. Invitations, PINs and device-flow codes are credentials handled directly by operators.
 
 | Key | Where | Default | |
@@ -1771,7 +1772,8 @@ of 64 lowercase hex digits, no control or invisible characters) from a Station i
 Outer Office shows the file name, digest, kinds and publisher, and what the gateway says will
 change, before anything is stored. `POST /v1/user/stations/{id}/libraries/approve` takes the file
 and digest the Station reported, `"trust": "pin"` or `"publisher"` and `confirm`; without `confirm`
-it stores nothing and answers `applied: false` with `changes`, `weakened`, the
+it stores nothing and answers `applied: false` with `changes`, `findings` (what
+the record would put outside the policy in force that the stored ones do not), the
 `record_revision` it read and, for a publisher trust, the `publisher`; `confirm` has to carry both
 back, a record changed since is a 409, and another key is refused.
 
@@ -1796,7 +1798,7 @@ back, a record changed since is a 409, and another key is refused.
 
 ### What a publisher entry gives up
 
-**A publisher entry holds less than a digest pin, and the compromise of its key matters more.**
+**A publisher entry admits more than a digest pin does, and the compromise of its key matters more.**
 Against a digest pin it gives up:
 
 - **Exact bytes.** Any file that key signed for that name loads, an older vulnerable build
@@ -1806,12 +1808,12 @@ Against a digest pin it gives up:
   is how a key or a library stops being accepted.
 - **Holding no secret.** The key sits on whatever signs, where a digest pin needs none.
 
-So each publisher whose signature alone is enough is listed,
-`publisher ed25519:... alone admits N libraries: anything it signed loads, older builds
-included`, printed at start, in `GET /internal/plugins` and in the check-in's
-`plugins_weakened`. An entry with a pin and a publisher accepts either one, so it is listed
+So under the shipped `default` policy a publisher whose signature alone is enough is reported
+(`a publisher's signature alone admits its libraries: anything it signed loads, older builds
+included`): the Station logs the finding at start and sends it at check-in in its `settings`.
+An entry with a pin and a publisher accepts either one, so it is reported
 too, unless it says `require = "both"`. With `require = "both"` the library must be those exact
-bytes and carry the signature: it gives none of this up and is not listed, and every rebuild
+bytes and carry the signature: it gives none of this up and is not reported, and every rebuild
 is a change to its record, as with a digest pin.
 
 Keep the key on the host that builds, never on a Station, which needs only the public half. On
@@ -1916,8 +1918,8 @@ language builds its kinds from: in Python `kinds.kinds_of(document)`, in JavaScr
 served, and `failed` says so). The settings (`isolation`, `paths`, `home`, `limits`, ...) come from
 `PluginPolicy::source_settings`; a key the schema does not declare, or a value of the wrong kind,
 keeps the source from being added. Each setting given at other than the default the schema
-declares is passed to the source and listed in `weakened` of the scan summary under every profile,
-as `` `key` = value (default: d) `` (a secret's value is `[secret]`); a source tells what it was given
+declares is passed to the source and listed in `notices` of the scan summary under every profile,
+with its key, value and default (a secret's value is `[secret]`); a source tells what it was given
 that differs from its default in `notes` of the scan summary the same way, and the remote source's
 TLS differences from the modern profile reach `notes` only, when it first serves.
 
@@ -1967,7 +1969,7 @@ never the shared provider's) decides what loads:
 At startup the Station logs configured choices and reports unpinned libraries allowed by the
 profile as risk status, at information level. A library loaded despite a pin mismatch produces a
 warning that names the mismatch. `GET /internal/plugins` lists each library's digest and verdict,
-and the Station publishes the report at check-in (`plugins_weakened`). The scan checks libraries
+and what the policy in force finds about the libraries is in the Station's `settings` at check-in. The scan checks libraries
 that declare an AI6 provider kind.
 
 Every profile loads through the verified load, so a process never mixes verified and unverified

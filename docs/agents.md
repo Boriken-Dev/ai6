@@ -636,8 +636,9 @@ A Theater where the wrapped harness would have no way to its endpoint (no runner
 transport without `forward`) is ruled out for field mode at placement, with that reason;
 `agents = "auto"` then runs the harness on the Station in remote-hands mode. A Theater with
 `cables = "optional"` starts such a Run without Cables instead, and so without the other
-tools on that endpoint (`request_approval`, the issue and memory tools); its check-in lists
-that as `weakened`, and the Station logs it for each such Mission.
+tools on that endpoint (`request_approval`, the issue and memory tools). The shipped `default`
+policy reports that setting as a finding on the Theater, and each such start is on the
+Operation's timeline (`configured`, `cables`).
 
 An `operation` recipient (`operation:P`) reaches the live Agents of that Operation and of
 every Operation under it. It needs an explicit send grant for the sender, and each receiver
@@ -1202,8 +1203,10 @@ sealed to, then `--publish` to store it in the Registry or `--out` to leave it i
 is refused, naming what to run; a `pins` entry is an extra check beside it. A Station accepts a higher serial of a
 Station's certificate from then on, as it does M's. `uncertified_stations` in the trust file (`ai6 secret-trust pin
 --uncertified-stations`) is the reported choice that wraps and seals to a published key with no certificate, as
-before. What a Station's trust gives up is named at each check-in (`secrets_weakened`), journaled once at start
-(`secret.trust.weakened`) and printed to standard error.
+before. A trust setting outside the policy in force (under the shipped `default`: `--unsigned`,
+`--ignore-revocations`, `--uncertified-stations`, no pinned root and the like) is a finding: the Station
+logs it at start, writes it once to the audit log as `secret.trust.outside_policy` and sends it at each
+check-in in its `settings`.
 
 **Revoking a certificate.** A serial floor retires a key only when the root certifies the subject's next one; to retire
 one with no successor, before it expires, the root signs a revocation (`ai6 secret-trust revoke --root root.key
