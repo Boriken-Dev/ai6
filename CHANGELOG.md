@@ -97,6 +97,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Resizing a window no longer paints Outer Office's wallpaper again at every size**, which at 3840x2160 took frames of over 33 ms on the sign-in page. The drawing is made into a picture for each theme and pixel density, which is scaled while the window changes size, and made again only when the window has outgrown it and stands still.
 - **An Antigravity Run calls only the MCP servers it was given**, whatever the settings of the user it runs as say.
 - **A setting another version saved costs that setting, not all of them.** After going back to an older gateway, a person's Outer Office settings could not be read at all (a `500`) when the newer one had stored a key or a value the older one did not know. The rest is now in force, that key is at its default and is kept in the record until the version that knows it is back. Outer Office reads the gateway's answer and its public `ai6.cfg` the same way.
 - **One Run's slow ledger write holds up no other Run.** Against a distant Registry every write of a Run ledger, and every look at the homes of harness logins, kept every other Run's events, prompts and hand-overs waiting. Each ledger and each home now waits only for itself; a ledger write the Registry refuses at the Run's end is kept for the next one, where its lines were dropped.

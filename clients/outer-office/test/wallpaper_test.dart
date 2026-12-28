@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -67,7 +66,7 @@ void main() {
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
       await tester.pump();
-      expect(find.byType(SvgPicture), findsNothing);
+      expect(find.byType(Image), findsNothing);
     }
   });
 
@@ -116,7 +115,7 @@ void main() {
         );
         await tester.pump();
         expect(
-          find.byType(SvgPicture),
+          find.byType(Image),
           theme.tokens.backdrop == null ? findsNothing : findsOneWidget,
         );
         expect(find.text('panel'), findsOneWidget);
@@ -136,7 +135,7 @@ void main() {
       await tester.pump();
       expect(
         find.ancestor(
-          of: find.byType(SvgPicture),
+          of: find.byType(Image),
           matching: find.byType(RepaintBoundary),
         ),
         findsWidgets,
