@@ -5,6 +5,7 @@ import '../held/held_briefs_page.dart' show revealInvisible;
 import '../main.dart';
 import '../routes/oo_record_home.dart';
 import '../routes/oo_route.dart';
+import '../stations/station_health.dart';
 import '../theme/oo_icon.dart';
 import 'oo_link.dart';
 import 'oo_search.dart';
@@ -114,7 +115,7 @@ Iterable<OoSearchEntry> boardSearch({
       yield link(
         entity,
         'Station $id',
-        station.healthy ? 'online' : 'dark',
+        StationHealth.of(station).word.toLowerCase(),
         OoLinkTo.station(id),
         keywords: id,
       );

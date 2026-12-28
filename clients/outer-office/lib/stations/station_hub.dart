@@ -17,6 +17,7 @@ import '../shell/station_watch.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
 import '../widgets/oo_entity_hub.dart';
+import 'station_health.dart';
 import 'station_host.dart';
 import 'station_pairing.dart';
 import '../widgets/oo_inline.dart';
@@ -161,9 +162,11 @@ class _StationList extends StatelessWidget {
                 child: Row(
                   children: [
                     Icon(
-                      station.healthy ? Icons.check_circle : Icons.link_off,
+                      StationHealth.of(station).icon,
                       size: 16,
-                      color: station.healthy ? tokens.success : tokens.danger,
+                      color: StationHealth.of(station).color(tokens),
+                      // The row has no word of its own.
+                      semanticLabel: StationHealth.of(station).word,
                     ),
                     const SizedBox(width: 8),
                     Expanded(
@@ -190,12 +193,6 @@ class _StationList extends StatelessWidget {
     );
   }
 }
-
-String _status(StationSummary station) => !station.healthy
-    ? 'Dark'
-    : station.degraded.isEmpty
-    ? 'Online'
-    : 'Degraded';
 
 /// The tabs of a Station's hub, in order, by what the person may see.
 List<String> stationHubTabs(MissionBoard board, StationSummary station) => [
@@ -259,6 +256,7 @@ class StationHub extends StatelessWidget {
         side: BorderSide(color: color),
       ),
     );
+    final health = StationHealth.of(station);
     final config = station.config;
     final refused = config?.refused ?? const <String>[];
     final restart = config?.needsRestart ?? const <String>[];
@@ -286,14 +284,7 @@ class StationHub extends StatelessWidget {
           title: 'Station $_id',
           id: _id,
           chips: [
-            chip(
-              'hub-online',
-              station.healthy ? Icons.check_circle : Icons.link_off,
-              _status(station),
-              station.healthy
-                  ? (station.degraded.isEmpty ? tokens.success : tokens.warning)
-                  : tokens.danger,
-            ),
+            chip('hub-online', health.icon, health.word, health.color(tokens)),
             if (station.headquarters)
               chip(
                 'hub-hq',

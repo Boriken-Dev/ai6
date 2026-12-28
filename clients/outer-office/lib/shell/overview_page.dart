@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../settings/oo_config.dart';
 import '../main.dart';
+import '../stations/station_health.dart';
 import '../theme/oo_decor.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
@@ -853,50 +854,60 @@ class _StationsPanel extends StatelessWidget {
       filters: const [('online', 'Online'), ('dark', 'Dark')],
       entries: [
         for (final station in board.stationBoard.stations)
-          _Entry(
-            search: station.stationId,
-            group: station.healthy ? 'online' : 'dark',
-            row: Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: Row(
-                children: [
-                  OoStatusDot(station.healthy ? tokens.success : tokens.danger),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: OoLink(
-                        station.stationId,
-                        route: OoLinkTo.station(station.stationId),
-                        semanticLabel: 'Open Station ${station.stationId}',
-                        maxLines: 1,
-                        style: text.bodyMedium,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Flexible(
-                    child: Text(
-                      [
-                        if (station.headquarters) 'HQS',
-                        station.healthy
-                            ? '${station.running} of ${station.capacity} running'
-                            : station.stopped != null
-                            ? 'stopped on purpose'
-                            : 'dark',
-                      ].join(' · '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.bodySmall?.copyWith(
-                        color: station.healthy ? tokens.muted : tokens.danger,
-                      ),
-                    ),
-                  ),
-                ],
+          _stationEntry(station, tokens, text),
+      ],
+    );
+  }
+
+  _Entry _stationEntry(
+    StationSummary station,
+    OoTokens tokens,
+    TextTheme text,
+  ) {
+    final health = StationHealth.of(station);
+    return _Entry(
+      search: station.stationId,
+      group: station.healthy ? 'online' : 'dark',
+      row: Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Row(
+          children: [
+            OoStatusDot(health.color(tokens)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: OoLink(
+                  station.stationId,
+                  route: OoLinkTo.station(station.stationId),
+                  semanticLabel: 'Open Station ${station.stationId}',
+                  maxLines: 1,
+                  style: text.bodyMedium,
+                ),
               ),
             ),
-          ),
-      ],
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                [
+                  if (station.headquarters) 'HQS',
+                  // Every state but a whole one is named, since the dot is only a colour.
+                  if (health != StationHealth.online) health.word.toLowerCase(),
+                  if (station.healthy)
+                    '${station.running} of ${station.capacity} running',
+                ].join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: text.bodySmall?.copyWith(
+                  color: health == StationHealth.online
+                      ? tokens.muted
+                      : health.color(tokens),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
