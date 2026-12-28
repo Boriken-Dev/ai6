@@ -32,6 +32,7 @@ mod survey;
 
 #[cfg(feature = "cables-mcp")]
 use crate::TimelineDetailKey;
+#[cfg(feature = "cables-mcp")]
 use crate::directorates::registry::logbook::StationFinding;
 use crate::directorates::registry::logbook::StationReport;
 #[cfg(feature = "cables-mcp")]

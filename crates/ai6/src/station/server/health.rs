@@ -148,6 +148,7 @@ struct ControlLoop {
 /// The control loops by Station.
 static CONTROL_LOOPS: Mutex<BTreeMap<String, ControlLoop>> = Mutex::new(BTreeMap::new());
 
+#[cfg(any(feature = "publisher", test))]
 fn with_loop<R>(state: &DaemonState, change: impl FnOnce(&mut ControlLoop) -> R) -> R {
     change(
         lock(&CONTROL_LOOPS)
@@ -157,11 +158,13 @@ fn with_loop<R>(state: &DaemonState, change: impl FnOnce(&mut ControlLoop) -> R)
 }
 
 /// Records that the control loop came round.
+#[cfg(any(feature = "publisher", test))]
 pub(super) fn control_beat(state: &DaemonState) {
     with_loop(state, |control| control.beat = unix_now());
 }
 
 /// Records that the loop began applying a control to `mission`.
+#[cfg(any(feature = "publisher", test))]
 pub(super) fn control_started(state: &DaemonState, mission: &str) {
     with_loop(state, |control| {
         control.active = Some((mission.to_owned(), unix_now()));
@@ -169,6 +172,7 @@ pub(super) fn control_started(state: &DaemonState, mission: &str) {
 }
 
 /// Records that the loop finished the control it was applying.
+#[cfg(any(feature = "publisher", test))]
 pub(super) fn control_finished(state: &DaemonState) {
     with_loop(state, |control| {
         control.active = None;
@@ -180,6 +184,7 @@ pub(super) fn control_finished(state: &DaemonState) {
 
 /// Journals a control the loop gave up on after `[scheduler] control_timeout`, and keeps the
 /// Station degraded until a later control finishes.
+#[cfg(any(feature = "publisher", test))]
 pub(super) fn control_failed_back(state: &DaemonState, mission: &str, waited: f64) {
     let reason =
         format!("a control for Mission {mission} did not finish within {waited:.0} seconds");

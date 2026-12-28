@@ -1209,6 +1209,7 @@ pub(crate) fn intake_labels(setup: &SourceSetup) -> Vec<String> {
 
 /// Whether `label` is one any of the Operation's instances takes intake from, or looks like one,
 /// so that nothing AI6 creates or changes can start work by itself.
+#[cfg(feature = "cables-mcp")]
 pub(crate) fn is_intake_label(setups: &[SourceSetup], label: &str) -> bool {
     let lower = label.to_lowercase();
     lower.starts_with("ai6:ready")
@@ -1221,6 +1222,7 @@ pub(crate) fn is_intake_label(setups: &[SourceSetup], label: &str) -> bool {
 }
 
 /// The Operation's tracker instances.
+#[cfg(feature = "cables-mcp")]
 pub(crate) fn instances(operation: &crate::directorates::m::roster::Operation) -> Vec<SourceSetup> {
     source_setups(operation, &SourceLimits::default())
         .into_iter()

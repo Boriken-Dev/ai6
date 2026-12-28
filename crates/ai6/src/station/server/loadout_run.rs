@@ -198,6 +198,7 @@ fn note(
 /// conflict (the reason names both and the item), or the Mission's `role` (else the Operation's
 /// intake role) does not accept one (the reason names the role). The Station checks again when
 /// the Run starts.
+#[cfg(feature = "cables-mcp")]
 pub(super) fn check_assignment(
     state: &DaemonState,
     operation: &str,

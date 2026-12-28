@@ -10,19 +10,26 @@
 
 use std::sync::Arc;
 
+#[cfg(any(feature = "cables-mcp", test))]
 use serde::Serialize;
 
+#[cfg(feature = "cables-mcp")]
+use super::note_turn;
 use super::turn::{self, Seat};
-use super::{ChargeEvent, DaemonState, Live, note_turn, write};
+use super::{ChargeEvent, DaemonState, Live, write};
 use crate::directorates::m::charges::ChargeScope;
-use crate::directorates::registry::charges::{ChargeLogEntry, ChargeRecord, ChargeUpdate};
+#[cfg(any(feature = "cables-mcp", test))]
+use crate::directorates::registry::charges::ChargeRecord;
+use crate::directorates::registry::charges::{ChargeLogEntry, ChargeUpdate};
 
 /// What the triage Agent decided about a wake.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::station::server) enum Decision {
     /// The wake needs nothing; the summary is what it saw.
+    #[cfg(feature = "cables-mcp")]
     Settle(String),
     /// The wake needs the charge's own Agent; the reason is why.
+    #[cfg(feature = "cables-mcp")]
     Escalate(String),
 }
 
@@ -32,6 +39,7 @@ pub(super) struct Triaging {
     /// A triage turn is under way, and its tools decide it.
     open: bool,
     /// The kinds of the events the turn was given.
+    #[cfg(feature = "cables-mcp")]
     kinds: Vec<&'static str>,
     decision: Option<Decision>,
 }
@@ -39,6 +47,7 @@ pub(super) struct Triaging {
 /// How the first look ended.
 pub(super) enum Looked {
     /// The wake is over; the logbook says so.
+    #[cfg(feature = "cables-mcp")]
     Settled,
     /// The charge's own Agent takes the wake, told why.
     Escalate(String),
@@ -46,6 +55,7 @@ pub(super) enum Looked {
 
 impl Live {
     /// Records `decision` for the triage turn under way. Blocks.
+    #[cfg(feature = "cables-mcp")]
     fn decide(&self, decision: Decision) -> Result<String, String> {
         let settings = self.settings().settings;
         let mut turn = self
@@ -271,6 +281,7 @@ pub(super) async fn first_look(
     if let Ok(mut turn) = live.triaging.lock() {
         *turn = Triaging {
             open: true,
+            #[cfg(feature = "cables-mcp")]
             kinds: kinds.clone(),
             decision: None,
         };
@@ -295,7 +306,9 @@ pub(super) async fn first_look(
     });
     let looked = match (&decision, outcome.ran, outcome.ended.as_str()) {
         (_, false, _) => Looked::Escalate(format!("triage took no turn: {}", outcome.ended)),
+        #[cfg(feature = "cables-mcp")]
         (Some(Decision::Settle(_)), true, "completed") => Looked::Settled,
+        #[cfg(feature = "cables-mcp")]
         (Some(Decision::Escalate(reason)), true, "completed") => Looked::Escalate(reason.clone()),
         (_, true, "completed") => {
             Looked::Escalate("triage ended its turn without deciding".to_owned())
@@ -308,6 +321,7 @@ pub(super) async fn first_look(
         update = update.log(entry);
     }
     let text = match (&looked, &decision) {
+        #[cfg(feature = "cables-mcp")]
         (Looked::Settled, Some(Decision::Settle(summary))) => {
             format!("woke for {wake}; triage settled it: {summary}")
         }
@@ -317,6 +331,7 @@ pub(super) async fn first_look(
         (Looked::Escalate(why), _) => {
             format!("woke for {wake}; {why}; the charge's own Agent is woken instead")
         }
+        #[cfg(feature = "cables-mcp")]
         (Looked::Settled, _) => format!("woke for {wake}; triage settled it"),
     };
     update = update.log(ChargeLogEntry::new("triage", text, now).by(&agent));
@@ -328,6 +343,7 @@ pub(super) async fn first_look(
         update.triage_context_tokens = outcome.context_tokens;
     }
     match &looked {
+        #[cfg(feature = "cables-mcp")]
         Looked::Settled => {
             let mut seen = record.seen.clone();
             seen.extend(events.iter().filter_map(|event| event.key.clone()));
@@ -349,6 +365,7 @@ pub(super) async fn first_look(
 }
 
 /// What `charge_detail` shows of a charge's record.
+#[cfg(any(feature = "cables-mcp", test))]
 #[derive(Serialize)]
 struct ChargeDetail<'a> {
     scope: &'a str,
@@ -363,6 +380,7 @@ struct ChargeDetail<'a> {
 }
 
 /// One entry of a charge's logbook as `charge_detail` shows it.
+#[cfg(any(feature = "cables-mcp", test))]
 #[derive(Serialize)]
 struct LogLine<'a> {
     at: f64,
@@ -372,6 +390,7 @@ struct LogLine<'a> {
 }
 
 /// A charge's record as `charge_detail` reads it at `now`, fenced as data.
+#[cfg(any(feature = "cables-mcp", test))]
 fn detail_text(record: &ChargeRecord, now: f64) -> String {
     let recent = record
         .logbook

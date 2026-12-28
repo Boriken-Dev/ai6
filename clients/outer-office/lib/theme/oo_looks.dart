@@ -285,19 +285,25 @@ Color ooReadableOn(Color color, OoTokens tokens) =>
 /// the wallpaper and the density of tables.
 class OoAppearance extends Appearance {
   /// [onChosen] is told the keys of `[oo.appearance]` a person's choice sets, to keep.
-  OoAppearance({super.choice, this._wallpaper = true, this.onChosen})
-    : super(
-        looks: ooLooks(
-          density: OoTablePreferences.density.value,
-          wallpaper: _wallpaper,
-        ),
-        brand: ooBrand,
-        words: _words,
-      ) {
+  OoAppearance({
+    super.choice,
+    this._wallpaper = true,
+    void Function(Map<String, String> chosen)? onChosen,
+  }) : super(
+         looks: ooLooks(
+           density: OoTablePreferences.density.value,
+           wallpaper: _wallpaper,
+         ),
+         brand: ooBrand,
+         words: _words,
+         onChangedFrom: (choice, before) => onChosen?.call({
+           if (choice.look != before.look) 'look': choice.look,
+           if (choice.mode != before.mode) 'mode': choice.mode,
+         }),
+       ) {
     OoTablePreferences.density.addListener(_offer);
   }
 
-  final void Function(Map<String, String> chosen)? onChosen;
   bool _wallpaper;
 
   /// Whether the wallpaper is painted where one may be.
@@ -313,13 +319,6 @@ class OoAppearance extends Appearance {
     density: OoTablePreferences.density.value,
     wallpaper: _wallpaper,
   );
-
-  @override
-  void choose({String? look, ThemeMode? mode, String? language}) {
-    final before = choice;
-    super.choose(look: look, mode: mode);
-    if (choice != before) onChosen?.call({'look': ?look, 'mode': ?mode?.name});
-  }
 
   @override
   void dispose() {

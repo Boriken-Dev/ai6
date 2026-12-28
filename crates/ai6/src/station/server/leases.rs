@@ -101,6 +101,7 @@ pub(super) fn brief_claim(state: &DaemonState, mission_id: &str) -> Option<Brief
 /// # Errors
 ///
 /// [`RunError::BriefMoved`] once the brief is claimed again, `Io` when the Registry is unreadable.
+#[cfg(any(feature = "cables-mcp", test))]
 pub(super) fn brief_held(state: &DaemonState, mission_id: &str) -> Result<(), RunError> {
     let Some(hold) = run_hold(state, mission_id) else {
         return Ok(());

@@ -2,7 +2,9 @@ import 'dart:io';
 import 'dart:convert';
 import 'dart:ui' show Color;
 
+import 'package:caney/testing.dart' show pageWithLookGrounds;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:outer_office/theme/oo_looks.dart';
 import 'package:outer_office/theme/oo_tokens.dart';
 
 /// What `dart run caney:web --check` compares: the shared files with LF line endings.
@@ -74,7 +76,19 @@ void main() {
     expect(html, isNot(contains('data-slow-seconds')));
   });
 
-  test('the first paint is the Office look on the side of the mode kept', () {
+  test('the page has the grounds of the looks, Office first', () {
+    // After a change of them: flutter test --dart-define=write=true test/caney_web_test.dart
+    final page = File('web/index.html');
+    final written = pageWithLookGrounds(lf(page.readAsStringSync()), ooLooks());
+    if (const bool.fromEnvironment('write')) page.writeAsStringSync(written);
+    expect(lf(page.readAsStringSync()), written);
+    expect(written, contains('content=\'[["office",'));
+    // Nothing of ours is painted over them.
+    expect(written, isNot(contains('background')));
+    expect(written, isNot(contains('--caney-splash-bg')));
+  });
+
+  test('the splash has the Office look\'s colours on the side of the mode kept', () {
     final html = File('web/index.html').readAsStringSync();
     // Before the style sheet that reads what it sets, after the base its key is made of.
     expect(
@@ -104,13 +118,10 @@ void main() {
       for (final selector in selectors) {
         final style = block(selector);
         for (final (name, colour) in [
-          ('caney-splash-bg', tokens.backdrop!.middle),
           ('caney-splash-fg', tokens.text),
           ('caney-splash-mark', tokens.accent),
           ('caney-splash-track', tokens.border),
           ('caney-splash-bar', tokens.accent),
-          ('oo-splash-centre', tokens.backdrop!.centre),
-          ('oo-splash-edge', tokens.backdrop!.edge),
         ]) {
           expect(style, contains('--$name: ${hex(colour)};'), reason: selector);
         }

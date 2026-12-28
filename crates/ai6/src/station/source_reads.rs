@@ -2,9 +2,12 @@
 //! alone holds tracker tokens, answers each [`SourceRead`] through the Operation's own Source
 //! and Tracker providers.
 
+#[cfg(any(feature = "cables-mcp", test))]
 use std::time::Duration;
 
+#[cfg(any(feature = "cables-mcp", test))]
 use guatiao::{FromValue, Schema, ToValue};
+#[cfg(any(feature = "cables-mcp", test))]
 use serde::{Deserialize, Serialize};
 
 use crate::directorates::m::repository::Address;
@@ -340,6 +343,7 @@ impl RepositoryNote {
 }
 
 /// What kind of ref a [`RefCheck`] named.
+#[cfg(any(feature = "cables-mcp", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize)]
 #[map(rename_all = "snake_case")]
 #[serde(rename_all = "snake_case")]
@@ -354,6 +358,7 @@ pub enum RefKind {
 
 /// A question of what a ref of an Operation's configured repository points at. It names a ref and
 /// nothing else: no remote, path or address, so it can reach no repository but the Operation's.
+#[cfg(any(feature = "cables-mcp", test))]
 #[derive(
     Clone, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize,
 )]
@@ -371,6 +376,7 @@ pub struct RefCheck {
 }
 
 /// What a ref of the Operation's repository pointed at when the Station read it.
+#[cfg(any(feature = "cables-mcp", test))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[map(deny_unknown_fields)]
 pub struct RefAnswer {
@@ -389,6 +395,7 @@ pub struct RefAnswer {
 
 /// The ref names `name` can be, each with its kind and full ref. `Err` for a name that is not one
 /// a provider or `git` may be handed.
+#[cfg(any(feature = "cables-mcp", test))]
 fn ref_candidates(name: &str) -> Result<Vec<(RefKind, String)>, String> {
     let bad = |why: &str| {
         Err(format!(
@@ -439,6 +446,7 @@ fn ref_candidates(name: &str) -> Result<Vec<(RefKind, String)>, String> {
 /// Why it cannot answer: no such Operation, an Operation whose record names no address, a name that is not a ref, a remote that
 /// did not answer, no ref of that name, or a name that is both a branch and a tag. The text holds
 /// no credential.
+#[cfg(any(feature = "cables-mcp", test))]
 pub(crate) fn ref_check(
     check: &RefCheck,
     roster: &Roster,

@@ -58,6 +58,7 @@ pub(crate) fn clearance_refusal(
 }
 
 /// Why `handler` is not held to the tools an assistant is given; `None` when it is.
+#[cfg(any(feature = "publisher", test))]
 pub(crate) fn tool_limit(handler: &dyn AgentHandler) -> Option<String> {
     if !handler.has_slot(AgentHandlerSlot::AssistantToolLimit) {
         return Some(format!(

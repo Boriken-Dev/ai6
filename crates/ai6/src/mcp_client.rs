@@ -6,6 +6,7 @@
 //! and the part of its answer AI6 reads, and the `tools/list` parameters. The envelope and the
 //! tool types are `coqui_acp_api`'s.
 
+#[cfg(any(feature = "publisher", test))]
 use coqui_acp_api::jsonrpc::Carried;
 use serde::{Deserialize, Serialize};
 
@@ -47,11 +48,13 @@ pub(crate) struct InitializeResult {
     #[serde(rename = "protocolVersion", default)]
     pub(crate) protocol_version: Option<String>,
     /// Read into [`ServerIdentity`] apart, so a server that words it another way is still listed.
+    #[cfg(any(feature = "publisher", test))]
     #[serde(rename = "serverInfo", default)]
     pub(crate) server_info: Option<Carried>,
 }
 
 /// A server's name and version as it gives them in `serverInfo`.
+#[cfg(any(feature = "publisher", test))]
 #[derive(guatiao::FromValue, Debug, PartialEq, Eq)]
 pub(crate) struct ServerIdentity {
     pub(crate) name: String,
@@ -59,6 +62,7 @@ pub(crate) struct ServerIdentity {
 }
 
 /// The parameters of `tools/list`: where the page starts.
+#[cfg(any(feature = "publisher", test))]
 #[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct ListParams<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -73,6 +77,7 @@ pub(crate) struct CallParams<'a, A: Serialize> {
 }
 
 /// The answer to a ping, `{}`.
+#[cfg(any(feature = "publisher", test))]
 #[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Pong {}
 

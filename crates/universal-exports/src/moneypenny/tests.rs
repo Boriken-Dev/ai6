@@ -7316,6 +7316,63 @@ async fn a_turn_in_flight_at_the_restart_is_shown_ended_with_a_notice() {
     );
 }
 
+/// Has the Station give a note, and waits for the app to see it.
+async fn station_note(served: &Served, app: &mut Socket, job: &AssistantJob, note: &str) {
+    let event = AssistantEvent::new(AssistantEventKind::Notice, Some(note.to_owned()));
+    assert_eq!(
+        report(served, "hq", job, None, vec![event]).await,
+        StatusCode::NO_CONTENT
+    );
+    receive_until(app, |frame| frame["entry"]["text"] == note).await;
+}
+
+#[tokio::test]
+async fn a_station_s_note_does_not_hide_that_the_restart_ended_the_turn() {
+    let mut served = served(AssistantConfig::default()).await;
+    let (mut app, job) = accepted(&served, &served.operator, "slow question").await;
+    station_note(&served, &mut app, &job, "Risk status: as it is").await;
+    let conversation = job.conversation_id.clone();
+    served.assistant.flush_log().await;
+    drop(app);
+
+    served.restart().await;
+    let (_socket, ready) = reopen(&served, &served.operator, &conversation).await;
+    assert_eq!(
+        ready_entries(&ready),
+        [
+            ("person", "slow question"),
+            ("notice", "Risk status: as it is"),
+            ("notice", "The gateway restarted during this turn."),
+        ]
+        .map(|(role, text)| (role.to_owned(), text.to_owned())),
+        "{ready}"
+    );
+}
+
+#[tokio::test]
+async fn a_turn_that_ended_before_a_note_is_not_shown_ended_by_the_restart() {
+    let mut served = served(AssistantConfig::default()).await;
+    let (mut app, job) = accepted(&served, &served.operator, "quick question").await;
+    finish(&served, &mut app, &job).await;
+    station_note(&served, &mut app, &job, "Risk status: as it is").await;
+    let conversation = job.conversation_id.clone();
+    served.assistant.flush_log().await;
+    drop(app);
+
+    served.restart().await;
+    let (_socket, ready) = reopen(&served, &served.operator, &conversation).await;
+    assert_eq!(
+        ready_entries(&ready),
+        [
+            ("person", "quick question"),
+            ("moneypenny", "Done."),
+            ("notice", "Risk status: as it is"),
+        ]
+        .map(|(role, text)| (role.to_owned(), text.to_owned())),
+        "{ready}"
+    );
+}
+
 #[tokio::test]
 async fn each_read_is_an_entry_that_says_whether_it_answered() {
     let served = served(AssistantConfig::default()).await;

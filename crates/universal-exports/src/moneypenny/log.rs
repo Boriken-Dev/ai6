@@ -145,6 +145,8 @@ pub(crate) fn rebuild(
         buffer,
     );
     let unkept = first_unkept_read(rows);
+    // Whether what the log says last of its turns leaves one unanswered.
+    let mut lost = false;
     for (index, row) in rows.iter().enumerate() {
         if unkept == Some(index) {
             conversation.push(
@@ -203,7 +205,13 @@ pub(crate) fn rebuild(
             LogData::Moneypenny => (Role::Moneypenny, None),
             LogData::Tools => (Role::Tools, None),
             LogData::Error => (Role::Error, None),
-            LogData::Notice(data) => (Role::Notice, data.clone().map(EntryData::Notice)),
+            // With no diff the data is only the mark of a notice that ends no turn.
+            LogData::Notice(data) => (
+                Role::Notice,
+                data.clone()
+                    .filter(|change| !change.diff.is_empty())
+                    .map(EntryData::Notice),
+            ),
             LogData::Proposal(card) => (Role::Proposal, card.clone().map(EntryData::Proposal)),
             LogData::Permission(card) => {
                 (Role::Permission, card.clone().map(EntryData::Permission))
@@ -216,6 +224,11 @@ pub(crate) fn rebuild(
             LogData::Source(data) => (Role::Tools, data.clone().map(EntryData::Source)),
             _ => continue,
         };
+        // A notice with data ends no turn, so it says nothing of the one before it. One without,
+        // as every notice an earlier gateway kept with no diff, ends it.
+        if !matches!(row.event, LogData::Notice(Some(_))) {
+            lost = matches!(role, Role::Person | Role::Tools);
+        }
         // The log keeps each piece of an answer as it arrived; the app shows one entry, as it
         // did live.
         if role == Role::Moneypenny && data.is_none() && conversation.extend_last(&row.text) {
@@ -233,10 +246,7 @@ pub(crate) fn rebuild(
     }
     // A log that ends on the person's words, or on tools with no answer after them, is a turn the
     // gateway lost: it is shown ended, never left waiting.
-    if let Some(last) = conversation.entries.back()
-        && matches!(last.role, Role::Person | Role::Tools)
-    {
-        let at = last.at;
+    if lost && let Some(at) = conversation.entries.back().map(|entry| entry.at) {
         conversation.push(
             Entry {
                 role: Role::Notice,
@@ -515,6 +525,42 @@ mod tests {
             .collect();
         assert_eq!(statuses, ["confirming", "expired"]);
         assert!(rebuild(&[], "token", bounds, 8).is_none());
+    }
+
+    #[test]
+    fn a_notice_that_ends_no_turn_is_looked_past_and_any_other_is_read_as_the_end() {
+        let shown = |notice: LogData| {
+            let rows = [
+                row(LogData::Person(None), "Hello", 1.0),
+                row(notice, "A notice", 2.0),
+            ];
+            let bounds = Bounds {
+                entries: usize::MAX,
+                bytes: usize::MAX,
+            };
+            rebuild(&rows, "token", bounds, 8)
+                .unwrap()
+                .entries
+                .iter()
+                .map(|entry| (entry.text.clone(), entry.data.clone()))
+                .collect::<Vec<_>>()
+        };
+        let aside = LogData::Notice(Some(ai6::wire::assistant_events::NoticeEntry {
+            diff: String::new(),
+        }));
+        assert_eq!(
+            shown(aside),
+            [
+                ("Hello".to_owned(), None),
+                ("A notice".to_owned(), None),
+                ("The gateway restarted during this turn.".to_owned(), None),
+            ]
+        );
+        // A stopped answer's, and every notice with no data that an earlier gateway kept.
+        assert_eq!(
+            shown(LogData::Notice(None)),
+            [("Hello".to_owned(), None), ("A notice".to_owned(), None)]
+        );
     }
 
     #[test]

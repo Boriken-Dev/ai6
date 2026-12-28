@@ -34,6 +34,7 @@ pub(in crate::station::server) enum Detail {
     /// A green ink request of the Operation's Missions that its charge decides.
     GreenInk(GreenInkAsked),
     /// A brief vetting holds that the Operation's charge settles.
+    #[cfg(feature = "cables-mcp")]
     HeldBrief(HeldBriefAsked),
     /// A Mission, or a charge, judged stuck.
     Stuck(StuckDetail),
@@ -119,6 +120,7 @@ pub(in crate::station::server) struct GreenInkAsked {
 
 /// A held brief the Operation's charge reads and settles with `release_held_brief` or
 /// `settle_held_brief`. The title and the findings quote text written outside AI6.
+#[cfg(feature = "cables-mcp")]
 #[derive(Debug, Serialize)]
 pub(in crate::station::server) struct HeldBriefAsked {
     pub(super) brief: String,
