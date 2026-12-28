@@ -856,7 +856,8 @@ async fn a_routed_agents_kept_secret_goes_to_no_other_handler_or_environment() {
     rig.seed(AT_AGENT.0, AT_AGENT.1, &routed_with_its_own());
     let mut read = routed_with_its_own();
     read["handler_settings"]["token"] = json!("<redacted>");
-    let changes: [(&str, fn(&mut Value)); 6] = [
+    type Change = (&'static str, fn(&mut Value));
+    let changes: [Change; 6] = [
         ("env", |sent| sent["env"]["BASE"] = json!(NEW)),
         ("route.1", |sent| {
             sent["route"][1]["env"]["BASE"] = json!(NEW);
