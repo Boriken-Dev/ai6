@@ -1367,8 +1367,8 @@ pub(super) static MORE: &[WriteTool] = &[
     ),
     proposal_tool!(
         "propose_oo_preferences",
-        "Propose replacing the person's own Outer Office preferences (theme, \
-                      wallpaper, polling, page sizes and the other [oo] settings, as the \
+        "Propose replacing the person's own Outer Office preferences (look, light or \
+                      dark, wallpaper, polling, page sizes and the other [oo] settings, as the \
                       oo_preferences tool shows them). The route replaces the whole record, so \
                       send the complete object: read oo_preferences first and change only what \
                       the person asked for. The card shows each changed field before and \

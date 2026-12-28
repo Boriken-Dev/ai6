@@ -476,7 +476,8 @@ The generated Outer Office settings file also contains the Dart value class read
 Guatiao. `OoPreferenceStore::compare_oo_preferences(person, expected, preferences)` replaces a
 person's record atomically when it still matches `expected`, including an absent record. A stored key
 this version cannot read is not in force (`OoPreferences::into_json` leaves it out), is named once in
-the log, and stays in the record through both writes unless the new preferences set it.
+the log, and stays in the record through both writes unless the new preferences set it. A stored
+`theme` is read as `look` and `mode` (`OoPreferences::moved` says so) and is gone at the next write.
 
 ## Station runtime limits (`ai6::station::limits`)
 
@@ -8412,7 +8413,7 @@ declare (or a value it does not accept), naming the provider and the key. `handl
 - `ai6 config public [--output PATH] [--config PATH]` writes the public `ai6.cfg` a web page reads
   (`bootstrap::public`): an allow list of the gateway's address, written as `[unex] url` (the host's
   `[unex] public_origin`, else its `[unex] url`) and, of `[oo]`, its tables' numbers and booleans
-  and the words `[oo.appearance] theme` and `[oo.assets] cdn`. Other text under `[oo]` is left out and
+  and the words `[oo.appearance] look` and `mode` and `[oo.assets] cdn`. Other text under `[oo]` is left out and
   named on standard error; an address holding `@`, `?` or `#` (`PublicError::NotAnOrigin(key)`,
   naming `public_origin` or `url`) and this host's own file as the output are refused.
 - `ai6 quarantine list|add <AGENT> <REASON> [--operation ID | --all]|release <AGENT> (--operation ID | --all)`:

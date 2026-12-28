@@ -1847,6 +1847,9 @@ fn public_config(output: Option<&Path>, bootstrap: &BootstrapArg) -> Result<Stri
     for key in &public.left_out {
         eprintln!("ai6: warning: {key} is left out because it is not on the public allow list");
     }
+    if let Some(instead) = &public.instead {
+        eprintln!("ai6: warning: {instead}");
+    }
     let Some(output) = output else {
         return Ok(public.text);
     };

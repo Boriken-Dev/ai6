@@ -2,7 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
 import 'package:outer_office/assistant/own_agent_chat.dart';
-import 'package:outer_office/theme/oo_theme.dart';
+
+import 'looks.dart';
 
 /// Moneypenny's request for a tool is the package's card with allow once first, in the app's
 /// words, and what the answers send is what the old buttons sent.
@@ -27,7 +28,7 @@ Future<void> _show(
   List<(String, bool)> answers,
 ) => tester.pumpWidget(
   MaterialApp(
-    theme: ooTheme(OoThemeId.classic),
+    theme: ooTheme(OoSide.dossierLight),
     home: Scaffold(
       body: SingleChildScrollView(
         child: PermissionRequestCard(

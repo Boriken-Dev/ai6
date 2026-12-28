@@ -14,9 +14,9 @@ import 'package:outer_office/assistant/assistant_view.dart'
     show AssistantViewCard;
 import 'package:outer_office/assistant/chat_entries.dart';
 import 'package:outer_office/assistant/chat_look.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 
 import 'contrast.dart';
+import 'looks.dart';
 import 'polish_test.dart' show FakeChannel;
 
 // Outer Office keeps its own conversation and its own socket and draws through the shared
@@ -36,7 +36,7 @@ Future<(AssistantController, FakeChannel)> _panel(
   bool busy = false,
   double? textWidth,
   Size size = const Size(1000, 900),
-  OoThemeId theme = OoThemeId.nightOps,
+  OoSide theme = OoSide.officeDark,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -70,7 +70,7 @@ Future<(AssistantController, FakeChannel)> _panel(
 
 void main() {
   group('the look', () {
-    for (final id in OoThemeId.values) {
+    for (final id in OoSide.values) {
       test(
         '${id.label} gives the chat its tokens, and each is readable on what it sits on',
         () {
@@ -108,7 +108,7 @@ void main() {
     test(
       'a width sets the column, and the chat\'s own is as wide as it is',
       () {
-        final t = OoThemeId.nightOps.tokens;
+        final t = OoSide.officeDark.tokens;
         expect(ooChatLook(t).messageWidth, double.infinity);
         expect(ooChatLook(t).centred, isFalse);
         expect(ooChatLook(t, width: 720, centred: true).messageWidth, 720);
@@ -299,10 +299,10 @@ void main() {
       },
     );
 
-    testWidgets('the six themes each draw the conversation without an error', (
+    testWidgets('every side draws the conversation without an error', (
       tester,
     ) async {
-      for (final id in OoThemeId.values) {
+      for (final id in OoSide.values) {
         await _panel(tester, [
           {'role': 'person', 'text': 'hello', 'at': 1.0},
           {
@@ -331,11 +331,11 @@ void main() {
           connect: () => channel,
         );
         addTearDown(controller.dispose);
-        Widget app(OoThemeId id) => MaterialApp(
+        Widget app(OoSide id) => MaterialApp(
           theme: ooTheme(id),
           home: Scaffold(body: AssistantPanel(controller: controller)),
         );
-        await tester.pumpWidget(app(OoThemeId.nightOps));
+        await tester.pumpWidget(app(OoSide.officeDark));
         channel.answer({
           'type': 'ready',
           'conversation': 'c-1',
@@ -344,7 +344,7 @@ void main() {
           ],
         });
         await tester.pumpAndSettle();
-        await tester.pumpWidget(app(OoThemeId.light));
+        await tester.pumpWidget(app(OoSide.officeLight));
         await tester.pump(const Duration(milliseconds: 100));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

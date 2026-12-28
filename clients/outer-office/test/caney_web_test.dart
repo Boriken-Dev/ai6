@@ -1,10 +1,17 @@
 import 'dart:io';
 import 'dart:convert';
+import 'dart:ui' show Color;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:outer_office/theme/oo_tokens.dart';
 
 /// What `dart run caney:web --check` compares: the shared files with LF line endings.
-const shared = ['caney_bootstrap.js', 'caney_splash.css', 'caney_splash.js'];
+const shared = [
+  'caney_bootstrap.js',
+  'caney_mode.js',
+  'caney_splash.css',
+  'caney_splash.js',
+];
 
 String lf(String text) => text.replaceAll('\r\n', '\n');
 
@@ -42,6 +49,7 @@ void main() {
         .toList();
     expect(order, [
       'oo_base.js',
+      'caney_mode.js',
       'caney_splash.js',
       'caney_bootstrap.js',
       'flutter_bootstrap.js',
@@ -64,6 +72,50 @@ void main() {
       expect(html, contains('data-text-$attribute="'));
     }
     expect(html, isNot(contains('data-slow-seconds')));
+  });
+
+  test('the first paint is the Office look on the side of the mode kept', () {
+    final html = File('web/index.html').readAsStringSync();
+    // Before the style sheet that reads what it sets, after the base its key is made of.
+    expect(
+      html.indexOf('caney_mode.js'),
+      lessThan(html.indexOf('href="caney_splash.css"')),
+    );
+    // The page's policy runs no script of its own.
+    expect(RegExp(r'<script(?![^>]*\bsrc=)').hasMatch(html), isFalse);
+    String block(String selector) {
+      final at = html.indexOf(selector);
+      expect(at, isNonNegative, reason: selector);
+      return html.substring(at, html.indexOf('}', at));
+    }
+
+    String hex(Color colour) =>
+        '#${(colour.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+    for (final (selectors, tokens) in [
+      ([':root, :root[data-caney-mode="light"] {'], ooOfficeLight),
+      (
+        [
+          '@media (prefers-color-scheme: dark) {',
+          ':root[data-caney-mode="dark"] {',
+        ],
+        ooOfficeDark,
+      ),
+    ]) {
+      for (final selector in selectors) {
+        final style = block(selector);
+        for (final (name, colour) in [
+          ('caney-splash-bg', tokens.backdrop!.middle),
+          ('caney-splash-fg', tokens.text),
+          ('caney-splash-mark', tokens.accent),
+          ('caney-splash-track', tokens.border),
+          ('caney-splash-bar', tokens.accent),
+          ('oo-splash-centre', tokens.backdrop!.centre),
+          ('oo-splash-edge', tokens.backdrop!.edge),
+        ]) {
+          expect(style, contains('--$name: ${hex(colour)};'), reason: selector);
+        }
+      }
+    }
   });
 
   test('our start declares no name that caney\'s files have', () {

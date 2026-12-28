@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:outer_office/secret_prompts/prompt_panel.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
+import '../looks.dart';
 import 'prompt_harness.dart';
 
 const schema =
@@ -44,8 +45,7 @@ Future<void> open(
   final service = serviceOver(gateway, MemoryDevice(), roots: [root], at: at);
   await tester.pumpWidget(
     OoMaterialApp(
-      themeId: 'light',
-      backdrop: false,
+      appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
       title: 'test',
       home: Scaffold(
         body: SingleChildScrollView(
@@ -174,8 +174,7 @@ void main() {
       final device = MemoryDevice();
       await tester.pumpWidget(
         OoMaterialApp(
-          themeId: 'light',
-          backdrop: false,
+          appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
           title: 'test',
           home: Scaffold(
             body: SingleChildScrollView(

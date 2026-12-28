@@ -12,8 +12,8 @@ import 'package:outer_office/shell/mission_detail.dart';
 import 'package:outer_office/shell/mission_outcome.dart';
 import 'package:outer_office/shell/missions_board.dart';
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
-import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
 import 'surface_support.dart';
 
 const _run = RunSummary(
@@ -136,7 +136,7 @@ Future<void> _show(WidgetTester tester, Widget child) async {
     MaterialApp(
       builder: (context, child) =>
           OoNoticeHost(main: true, child: child ?? const SizedBox()),
-      theme: ooTheme(OoThemeId.values.first),
+      theme: ooTheme(OoSide.values.first),
       home: Scaffold(body: child),
     ),
   );

@@ -1919,7 +1919,7 @@ fn drafts() -> Vec<DraftCase> {
         ),
         (
             "propose_oo_preferences",
-            json!({"body": {"appearance": {"theme": "dusk"}}}),
+            json!({"body": {"appearance": {"look": "dossier"}}}),
             "PUT",
             "/v1/user/oo-preferences",
             at("config:accounts"),
@@ -2245,14 +2245,14 @@ async fn an_oo_preferences_proposal_changes_nothing_until_the_person_confirms_it
         .registry
         .put_oo_preferences(
             "operator-007",
-            &saved(json!({"appearance": {"theme": "light"}, "chat": {"width": 420}})),
+            &saved(json!({"appearance": {"look": "office"}, "chat": {"width": 420}})),
         )
         .unwrap();
     let (mut app, job) = accepted(&served, &served.operator, "Make the app dusk.").await;
     // The assistant key and the other person's fields are no proposal.
     for refused in [
         json!({"body": {"assets": {"cdn": "all"}}}),
-        json!({"body": {"appearance": {"theme": "no-such-theme"}}}),
+        json!({"body": {"appearance": {"theme": "dusk"}}}),
         json!({"person_id": "viewer-007", "body": {}}),
     ] {
         let answer = call_tool(&served, &job.mcp_token, "propose_oo_preferences", refused).await;
@@ -2262,7 +2262,7 @@ async fn an_oo_preferences_proposal_changes_nothing_until_the_person_confirms_it
         &served,
         &job.mcp_token,
         "propose_oo_preferences",
-        json!({"body": {"appearance": {"theme": "dusk"}, "chat": {"width": 420}}}),
+        json!({"body": {"appearance": {"look": "dossier"}, "chat": {"width": 420}}}),
     )
     .await;
     assert_eq!(proposed["isError"], false, "{proposed}");
@@ -2274,7 +2274,7 @@ async fn an_oo_preferences_proposal_changes_nothing_until_the_person_confirms_it
     // The card shows the changed field before and after, and not the one that did not change.
     let summary = proposal["summary"].as_str().unwrap();
     assert!(
-        summary.contains("appearance.theme: light -> dusk"),
+        summary.contains("appearance.look: office -> dossier"),
         "{summary}"
     );
     assert!(!summary.contains("chat.width"), "{summary}");
@@ -2282,7 +2282,7 @@ async fn an_oo_preferences_proposal_changes_nothing_until_the_person_confirms_it
     assert_eq!(
         served.registry.oo_preferences("operator-007").unwrap(),
         Some(saved(
-            json!({"appearance": {"theme": "light"}, "chat": {"width": 420}})
+            json!({"appearance": {"look": "office"}, "chat": {"width": 420}})
         ))
     );
     assert!(audits(&served, "oo_preferences.write_requested").is_empty());
@@ -2304,7 +2304,7 @@ async fn an_oo_preferences_proposal_changes_nothing_until_the_person_confirms_it
     assert_eq!(
         served.registry.oo_preferences("operator-007").unwrap(),
         Some(saved(
-            json!({"appearance": {"theme": "dusk"}, "chat": {"width": 420}})
+            json!({"appearance": {"look": "dossier"}, "chat": {"width": 420}})
         ))
     );
     let written = audits(&served, "oo_preferences.write_requested");
@@ -2339,19 +2339,19 @@ async fn the_oo_preferences_tool_reads_only_the_signed_in_persons_own() {
         .registry
         .put_oo_preferences(
             "operator-007",
-            &saved(json!({"appearance": {"theme": "dusk"}})),
+            &saved(json!({"appearance": {"look": "dossier"}})),
         )
         .unwrap();
     served
         .registry
         .put_oo_preferences(
             "viewer-007",
-            &saved(json!({"appearance": {"theme": "light"}})),
+            &saved(json!({"appearance": {"look": "office"}})),
         )
         .unwrap();
     for (token, mine, theirs) in [
-        (&served.operator, "dusk", "light"),
-        (&served.viewer, "light", "dusk"),
+        (&served.operator, "dossier", "office"),
+        (&served.viewer, "office", "dossier"),
     ] {
         let (_app, job) = accepted(&served, token, "What are my settings?").await;
         let read = call_tool(&served, &job.mcp_token, "oo_preferences", json!({})).await;

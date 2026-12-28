@@ -16,9 +16,9 @@ import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/shell/top_bar.dart';
 import 'package:outer_office/theme/oo_decor.dart';
 import 'package:outer_office/theme/oo_icon.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'looks.dart';
 import 'shell_test.dart' show demoAt;
 
 /// A Moneypenny socket that keeps what the app sends and answers what the test says.
@@ -385,7 +385,7 @@ void main() {
   testWidgets('duotone icons take the theme\'s colours in every theme', (
     tester,
   ) async {
-    for (final theme in OoThemeId.values) {
+    for (final theme in OoSide.values) {
       await tester.pumpWidget(
         MaterialApp(
           theme: ooTheme(theme),

@@ -1,11 +1,11 @@
 import 'dart:convert';
 
+import 'package:caney/appearance.dart' show AppearanceChoice;
 import 'package:guatiao/guatiao.dart' as guatiao;
 import 'package:guatiao_serde/guatiao_serde.dart' as serde;
 
 import '../routes/oo_route.dart';
 import '../theme/oo_art.dart';
-import '../theme/oo_tokens.dart';
 import 'oo_schema.dart';
 import 'oo_settings.g.dart';
 import 'settings_status.dart';
@@ -174,7 +174,7 @@ int _removedLines(String text, String body) =>
     withoutBom(text).length == body.length ? 0 : 1;
 
 /// What Outer Office reads of `ai6.cfg`, the one bootstrap file of a host or a user: where
-/// Universal Exports is, and `[oo]`: the deployment's default theme, Moneypenny's chat sizes and
+/// Universal Exports is, and `[oo]`: the deployment's look, Moneypenny's chat sizes and
 /// the bounds of routes. The person's gateway record supplies their choices over the defaults.
 /// The file's other sections belong to other programs.
 ///
@@ -185,7 +185,7 @@ class OoConfig {
   const OoConfig({
     this.unexUrl,
     this.caFile,
-    this.theme,
+    this.choice = const AppearanceChoice(),
     this.backdrop = OoDefaults.appearanceBackdrop,
     this.tableDensity = OoDefaults.appearanceTableDensity,
     this.missionsAsTable = OoDefaults.appearanceMissionsAsTable,
@@ -205,8 +205,8 @@ class OoConfig {
   /// Exports, relative to the file that names it. The web has its browser's.
   final String? caFile;
 
-  /// `[oo.appearance] theme`: a theme id or `system`, the default under the person's choice.
-  final String? theme;
+  /// `[oo.appearance] look` and `mode`, each empty where the file does not set it.
+  final AppearanceChoice choice;
 
   final bool backdrop;
   final String tableDensity;
@@ -239,22 +239,61 @@ class OoConfig {
       ? const OoRouteLimits()
       : OoRouteLimits(textBytes: routeTextBytes!);
 
-  /// The defaults: no origin, no theme, the default chat and the default route limits.
+  /// The defaults: no origin, no look, the default chat and the default route limits.
   static const none = OoConfig();
 
   /// Reads an `ai6.cfg`'s text. [path] is the file's, when it has one: its extension may fix the
   /// format.
   ///
   /// Throws a [FormatException] naming the format, the table or the key that is wrong, and never
-  /// a value: the file may hold another program's secret.
-  factory OoConfig.parse(String text, {String? path}) {
-    final value = _readConfigValue(text, path: path);
-    try {
-      return OoConfig._fromValue(value);
-    } finally {
-      value.close();
+  /// a value: the file may hold another program's secret. A `theme` is not in force, and [warn] is
+  /// told what to write in its place.
+  factory OoConfig.parse(
+    String text, {
+    String? path,
+    void Function(String message)? warn,
+  }) =>
+      OoConfig.fromDocument(_withoutTheme(readConfig(text, path: path), warn));
+
+  /// [document] without `[oo.appearance] theme`, which `look` and `mode` took the place of.
+  static Map<String, Object?> _withoutTheme(
+    Map<String, Object?> document,
+    void Function(String message)? warn,
+  ) {
+    if (document case {'oo': {'appearance': {'theme': final theme}}}) {
+      final moved = choiceOfTheme(theme);
+      warn?.call(
+        'ai6.cfg: [oo.appearance] theme is look and mode now: '
+        '${moved == null ? '' : 'in place of theme = "$theme" '}'
+        'write look = "${moved?.look ?? 'office'}" and '
+        'mode = "${moved?.mode ?? 'system'}"',
+      );
+      final oo = document['oo']! as Map;
+      return {
+        ...document,
+        'oo': {
+          ...oo.cast<String, Object?>(),
+          'appearance': {...(oo['appearance'] as Map).cast<String, Object?>()}
+            ..remove('theme'),
+        },
+      };
     }
+    return document;
   }
+
+  /// The look and mode that draw what [theme], the one setting before them, drew; null for none it
+  /// had.
+  static AppearanceChoice? choiceOfTheme(Object? theme) => _themes[theme];
+
+  static const _themes = {
+    'night-ops': AppearanceChoice(look: 'office', mode: 'dark'),
+    'light': AppearanceChoice(look: 'office', mode: 'light'),
+    'classic': AppearanceChoice(look: 'dossier', mode: 'light'),
+    'dusk': AppearanceChoice(look: 'dossier', mode: 'dark'),
+    'black-ops': AppearanceChoice(look: 'black-ops', mode: 'dark'),
+    'red-file': AppearanceChoice(look: 'red-file', mode: 'dark'),
+    'system': AppearanceChoice(look: 'office', mode: 'system'),
+  };
 
   /// Reads the public file a gateway serves, which another version may have written: what this app
   /// cannot read of `[oo]` costs that key, and [warn] is told its name, never its value.
@@ -262,7 +301,7 @@ class OoConfig {
     String text, {
     void Function(String message)? warn,
   }) {
-    final document = readConfig(text);
+    final document = _withoutTheme(readConfig(text), warn);
     final oo = document['oo'];
     if (oo is! Map) return OoConfig.fromDocument(document);
     final sorted = sortSettings(oo.cast<String, Object?>());
@@ -413,7 +452,10 @@ class OoConfig {
     return OoConfig(
       unexUrl: origin,
       caFile: text('ca_file'),
-      theme: settings.appearance?.theme,
+      choice: AppearanceChoice(
+        look: settings.appearance?.look ?? '',
+        mode: settings.appearance?.mode ?? '',
+      ),
       backdrop: settings.appearance?.backdrop ?? OoDefaults.appearanceBackdrop,
       tableDensity:
           settings.appearance?.tableDensity ??
@@ -435,18 +477,6 @@ class OoConfig {
         maxWidth: settings.art?.maxWidth ?? OoDefaults.artMaxWidth,
       ),
     );
-  }
-
-  /// The theme to start with when the person has chosen none: [theme] when it is a theme id
-  /// or `system`; else Night Ops, with [warn] told of an unknown id.
-  String defaultTheme({void Function(String message)? warn}) {
-    final theme = this.theme;
-    if (theme == null) return OoThemeId.nightOps.id;
-    final valid = ooThemePreference(theme);
-    if (valid != theme) {
-      warn?.call('ai6.cfg: oo.appearance.theme is not a theme; using $valid');
-    }
-    return valid;
   }
 }
 

@@ -1994,7 +1994,7 @@ mod tests {
             ("propose_agent_link_accept", json!({"link_id": "l1"}), None),
             (
                 "propose_oo_preferences",
-                json!({"body": {"appearance": {"theme": "dusk"}}}),
+                json!({"body": {"appearance": {"look": "dossier"}}}),
                 None,
             ),
             (

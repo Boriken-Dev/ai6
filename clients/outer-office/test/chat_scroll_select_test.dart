@@ -5,8 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
 import 'package:outer_office/assistant/assistant_panel.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
 import 'polish_test.dart' show FakeChannel;
 
 Map<String, Object?> _said(String role, String text, double at) => {
@@ -28,7 +28,7 @@ Future<FakeChannel> _open(
   addTearDown(controller.dispose);
   await tester.pumpWidget(
     MaterialApp(
-      theme: ooTheme(OoThemeId.nightOps),
+      theme: ooTheme(OoSide.officeDark),
       home: Scaffold(body: AssistantPanel(controller: controller)),
     ),
   );

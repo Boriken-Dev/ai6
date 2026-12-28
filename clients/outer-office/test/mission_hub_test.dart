@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import 'looks.dart';
 import 'tab_finders.dart';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -82,8 +83,7 @@ Future<void> _runs(
   addTearDown(board.dispose);
   await tester.pumpWidget(
     OoMaterialApp(
-      themeId: 'light',
-      backdrop: false,
+      appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
       title: 'test',
       home: Scaffold(
         body: MissionRunsTab(

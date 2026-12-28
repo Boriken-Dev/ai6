@@ -9,8 +9,9 @@ import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/shell/missions_page.dart';
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 import 'package:outer_office/shell/runs_page.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'looks.dart';
 
 MissionBoard _board(http.Response Function(Uri) answer) {
   final board =
@@ -33,7 +34,7 @@ Future<void> _show(WidgetTester tester, Widget page) async {
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
-      theme: ooTheme(OoThemeId.values.first),
+      theme: ooTheme(OoSide.values.first),
       home: Scaffold(body: page),
     ),
   );

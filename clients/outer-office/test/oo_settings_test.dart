@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:caney/appearance.dart' show AppearanceChoice;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -12,9 +13,10 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/settings/oo_schema.dart';
+import 'package:outer_office/settings/oo_settings.g.dart' show OoDefaults;
 import 'package:outer_office/settings/oo_settings_section.dart';
 import 'package:outer_office/theme/oo_art.dart';
-import 'package:outer_office/theme/oo_tokens.dart';
+import 'package:outer_office/theme/oo_looks.dart' show ooLooks;
 import 'package:outer_office/widgets/oo_data_table.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -28,7 +30,12 @@ Map<String, Object?> _held(OoConfig config) {
   final terminal = limits.terminal;
   final inputs = limits.inputs;
   return {
-    'appearance.theme': config.theme,
+    'appearance.look': config.choice.look.isEmpty
+        ? OoDefaults.appearanceLook
+        : config.choice.look,
+    'appearance.mode': config.choice.mode.isEmpty
+        ? OoDefaults.appearanceMode
+        : config.choice.mode,
     'appearance.backdrop': config.backdrop,
     'appearance.table_density': config.tableDensity,
     'appearance.missions_as_table': config.missionsAsTable,
@@ -131,12 +138,13 @@ void main() {
     );
   });
 
-  test('the themes the schema offers are the ones there are', () {
-    final offered = OoSchema.field('appearance', 'theme')['examples'] as List;
-    expect(offered.toSet(), {
-      ...OoThemeId.values.map((one) => one.id),
-      'system',
-    });
+  test('the looks and modes the schema offers are the ones there are', () {
+    expect(OoSchema.field('appearance', 'look')['enum'], [
+      for (final look in ooLooks()) look.id,
+    ]);
+    expect(OoSchema.field('appearance', 'mode')['enum'], [
+      for (final mode in ThemeMode.values) mode.name,
+    ]);
   });
 
   group('a value is held to its schema, by name and never quoted', () {
@@ -153,7 +161,8 @@ void main() {
       ('[oo.limits]\nreason_chars = -1\n', 'oo.limits.reason_chars'),
       ('[oo.routes]\ntext_bytes = 0\n', 'oo.routes.text_bytes'),
       ('[oo.art]\nmax_width = 0\n', 'oo.art.max_width'),
-      ('[oo.appearance]\ntheme = 7\n', 'oo.appearance.theme'),
+      ('[oo.appearance]\nlook = 7\n', 'oo.appearance.look'),
+      ('[oo.appearance]\nmode = "dusk"\n', 'oo.appearance.mode'),
       ('[oo.assets]\ncdn = 7\n', 'oo.assets.cdn'),
       ('[oo.assets]\ncdn = "elsewhere"\n', 'oo.assets.cdn'),
       ('[oo.chat]\n$planted = 1\n', 'unknown key'),
@@ -318,7 +327,8 @@ void main() {
         final appearance = AppearancePreferences.browser();
         final deployment = OoConfig.parse('''
 [oo.appearance]
-theme = "dusk"
+look = "dossier"
+mode = "dark"
 [oo.chat]
 width = 430
 [oo.pages]
@@ -357,7 +367,7 @@ cdn = "fonts"
                 if (race) {
                   race = false;
                   records[signedIn] = {
-                    'appearance': {'theme': 'classic'},
+                    'appearance': {'look': 'dossier', 'mode': 'light'},
                     'chat': {'width': 500},
                   };
                   versions[signedIn] = (versions[signedIn] ?? 0) + 1;
@@ -417,6 +427,15 @@ cdn = "fonts"
           await tester.pumpAndSettle();
         }
 
+        Future<void> pick(String field, String label) async {
+          final box = find.byKey(Key('form-field-appearance.$field'));
+          await tester.ensureVisible(box);
+          await tester.tap(box);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(label).last);
+          await tester.pumpAndSettle();
+        }
+
         Future<void> save() async {
           final button = find.text('Save settings');
           await tester.ensureVisible(button);
@@ -427,45 +446,64 @@ cdn = "fonts"
         final first = newBoard();
         addTearDown(first.dispose);
         await resume(first);
-        expect(first.themeId, 'dusk');
+        expect(
+          first.look,
+          const AppearanceChoice(look: 'dossier', mode: 'dark'),
+        );
         expect(first.limits.pages.audit, 40);
-        first.setThemeId('black-ops');
+        first.looks.choose(look: 'black-ops');
+        first.looks.choose(mode: ThemeMode.system);
         first.setBackdrop(false);
         await tester.pumpAndSettle();
         SharedPreferences.setMockInitialValues({});
         final secondDevice = newBoard();
         addTearDown(secondDevice.dispose);
         await resume(secondDevice);
-        expect(secondDevice.themeId, 'black-ops');
+        expect(
+          secondDevice.look,
+          const AppearanceChoice(look: 'black-ops', mode: 'system'),
+        );
         expect(secondDevice.backdrop, isFalse);
         expect((await SharedPreferences.getInstance()).getKeys(), {
-          AppearancePreferences.themeKey,
+          AppearancePreferences.lookKey,
+          AppearancePreferences.modeKey,
         });
         await show(tester, OperatorPreferences(board: first));
-        await changeField('Theme', 'red-file');
+        await pick(
+          'look',
+          'Red File: restrained crimson, on white paper or in the dark.',
+        );
         await changeField('Audit records shown', '55');
         refuseWrite = true;
         await save();
         expect(find.textContaining('Not saved'), findsOneWidget);
         expect((records['alice'] as Map)['appearance'], {
-          'theme': 'black-ops',
+          'look': 'black-ops',
+          'mode': 'system',
           'backdrop': false,
         });
         refuseWrite = false;
         await save();
         expect(find.textContaining('Saved.'), findsOneWidget);
         expect((records['alice'] as Map)['appearance'], {
-          'theme': 'red-file',
+          'look': 'red-file',
+          'mode': 'system',
           'backdrop': false,
         });
         expect((records['alice'] as Map)['pages'], {'audit': 55});
-        expect(first.themeId, 'red-file');
+        expect(
+          first.look,
+          const AppearanceChoice(look: 'red-file', mode: 'system'),
+        );
 
         await tester.pumpWidget(const SizedBox.shrink());
         final reloaded = newBoard();
         addTearDown(reloaded.dispose);
         await resume(reloaded);
-        expect(reloaded.themeId, 'red-file');
+        expect(
+          reloaded.look,
+          const AppearanceChoice(look: 'red-file', mode: 'system'),
+        );
         expect(reloaded.backdrop, isFalse);
         expect(reloaded.limits.pages.audit, 55);
         expect(reloaded.personalChatSettings?.width, 430);
@@ -477,19 +515,25 @@ cdn = "fonts"
 
         await tester.pumpWidget(const SizedBox.shrink());
         await reloaded.logout();
-        expect(reloaded.themeId, 'red-file');
+        expect(
+          reloaded.look,
+          const AppearanceChoice(look: 'red-file', mode: 'system'),
+        );
         signedIn = 'bob';
         await resume(reloaded);
-        expect(reloaded.themeId, 'dusk');
+        expect(
+          reloaded.look,
+          const AppearanceChoice(look: 'dossier', mode: 'dark'),
+        );
         expect(reloaded.limits.pages.audit, 40);
         expect(reloaded.backdrop, isTrue);
         await show(tester, OperatorPreferences(board: reloaded));
-        await changeField('Theme', 'night-ops');
+        await pick('look', 'Office: clear daylight, or navy and warm gold.');
         await changeField('Audit records shown', '60');
         await save();
         expect((records['alice'] as Map)['pages'], {'audit': 55});
         expect((records['bob'] as Map)['pages'], {'audit': 60});
-        expect((records['bob'] as Map)['appearance'], {'theme': 'night-ops'});
+        expect((records['bob'] as Map)['appearance'], {'look': 'office'});
 
         // A browser's prior per-person choices and the old desktop choices are transferred
         // once. A concurrent write on another device wins for the fields it supplied.
@@ -509,7 +553,10 @@ cdn = "fonts"
         race = true;
         final priorWrites = writes;
         await resume(reloaded);
-        expect(reloaded.themeId, 'classic');
+        expect(
+          reloaded.look,
+          const AppearanceChoice(look: 'dossier', mode: 'light'),
+        );
         expect(reloaded.backdrop, isFalse);
         expect(reloaded.personalChatSettings?.width, 500);
         expect(reloaded.personalChatSettings?.layout, 'expanded');
@@ -518,19 +565,24 @@ cdn = "fonts"
         expect(OoTablePreferences.density.value, OoDensity.compact);
         expect(OoTablePreferences.missionsAsTable.value, isTrue);
         expect((records['carol'] as Map)['appearance'], {
-          'theme': 'classic',
+          'look': 'dossier',
+          'mode': 'light',
           'backdrop': false,
           'table_density': 'compact',
           'missions_as_table': true,
         });
         expect(writes, priorWrites + 1);
         expect((await SharedPreferences.getInstance()).getKeys(), {
-          AppearancePreferences.themeKey,
+          AppearancePreferences.lookKey,
+          AppearancePreferences.modeKey,
         });
         await reloaded.logout();
         await resume(reloaded);
         expect(writes, priorWrites + 1);
-        expect(reloaded.themeId, 'classic');
+        expect(
+          reloaded.look,
+          const AppearanceChoice(look: 'dossier', mode: 'light'),
+        );
 
         final chat = ChatPreferences(
           (_) => reloaded.personalChatSettings!,
@@ -582,10 +634,14 @@ cdn = "fonts"
         await reloaded.logout();
         refuseWrite = false;
         await resume(reloaded);
-        expect(reloaded.themeId, 'light');
+        expect(
+          reloaded.look,
+          const AppearanceChoice(look: 'office', mode: 'light'),
+        );
         expect(reloaded.backdrop, isFalse);
         expect((await SharedPreferences.getInstance()).getKeys(), {
-          AppearancePreferences.themeKey,
+          AppearancePreferences.lookKey,
+          AppearancePreferences.modeKey,
         });
 
         await reloaded.logout();
@@ -613,16 +669,20 @@ cdn = "fonts"
         await another.logout();
         signedIn = 'frank';
         records['frank'] = {
-          'appearance': {'theme': 'classic'},
+          'appearance': {'look': 'dossier', 'mode': 'light'},
           'chat': {'width': 500},
         };
         await resume(another);
-        expect(another.themeId, 'classic');
+        expect(
+          another.look,
+          const AppearanceChoice(look: 'dossier', mode: 'light'),
+        );
         expect(another.personalChatSettings?.width, 500);
         another.setBackdrop(false);
         await tester.pumpAndSettle();
         expect((records['frank'] as Map)['appearance'], {
-          'theme': 'classic',
+          'look': 'dossier',
+          'mode': 'light',
           'backdrop': false,
         });
         expect((records['frank'] as Map)['chat'], {'width': 500});
@@ -673,13 +733,67 @@ cdn = "fonts"
       unawaited(board.resumeSignIn());
       await tester.pumpAndSettle();
       await board.changeOoPreferences({
-        'appearance': {'theme': 'classic'},
+        'appearance': {'look': 'dossier'},
       });
       expect(conditional, [null]);
       expect(record, {
-        'appearance': {'theme': 'classic'},
+        'appearance': {'look': 'dossier'},
       });
     });
+
+    testWidgets(
+      'the theme an older gateway answers is drawn and stays its own',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        Object? record = {
+          'appearance': {'theme': 'dusk'},
+        };
+        final client = MockClient((request) async {
+          switch (request.url.path) {
+            case '/v1/auth/resume':
+              return http.Response(jsonEncode({'token': 'hana'}), 201);
+            case '/v1/user/profile':
+              return http.Response(
+                jsonEncode({
+                  'person_id': 'hana',
+                  'name': 'hana',
+                  'groups': [],
+                  'operations': [],
+                  'expires_at': 0,
+                }),
+                200,
+              );
+            case '/v1/user/oo-preferences':
+              if (request.method == 'PUT') record = jsonDecode(request.body);
+              return http.Response(jsonEncode({'settings': record}), 200);
+            default:
+              return http.Response('', 403);
+          }
+        });
+        final config = OoConfig.parse('[oo.refresh]\nruns = 0\n');
+        final board = MissionBoard(
+          apiOrigin: Uri.parse('https://gateway.example'),
+          client: client,
+          deploymentConfig: config,
+          appearance: AppearancePreferences.browser(),
+          pollInterval: config.limits.refresh.runs,
+          limits: config.limits,
+        );
+        addTearDown(board.dispose);
+        unawaited(board.resumeSignIn());
+        await tester.pumpAndSettle();
+        expect(
+          board.look,
+          const AppearanceChoice(look: 'dossier', mode: 'dark'),
+        );
+        board.setBackdrop(false);
+        await tester.pumpAndSettle();
+        expect(board.appearanceError, isNull);
+        expect(record, {
+          'appearance': {'theme': 'dusk', 'backdrop': false},
+        });
+      },
+    );
 
     testWidgets('a key a newer gateway sends costs that key and is sent back', (
       tester,

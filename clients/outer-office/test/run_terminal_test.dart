@@ -13,7 +13,8 @@ import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/terminal/open_runs.dart';
 import 'package:outer_office/terminal/run_terminal.dart';
 import 'package:outer_office/theme/oo_code.dart';
-import 'package:outer_office/theme/oo_theme.dart';
+
+import 'looks.dart';
 
 /// A terminal of 640 by 400 over a stream the test prints into, focused: what went to the Run, the
 /// sizes it was told and what the clipboard holds.
@@ -76,7 +77,7 @@ class _Held {
     if (around != null) terminal = around(terminal);
     await tester.pumpWidget(
       MaterialApp(
-        theme: ooTheme(OoThemeId.nightOps),
+        theme: ooTheme(OoSide.officeDark),
         home: Scaffold(body: terminal),
       ),
     );
@@ -355,16 +356,17 @@ void main() {
     final look = TerminalLook.of(
       tester.element(find.byType(TerminalScreenView)),
     );
-    final tokens = OoThemeId.nightOps.tokens;
+    final tokens = OoSide.officeDark.tokens;
     expect(look.fontFamily, ooCodeFamily);
     expect(look.background, tokens.bg);
     expect(look.foreground, tokens.text);
     expect(look.colors[1], tokens.danger);
   });
 
-  for (final theme in OoThemeId.values) {
+  for (final theme in OoSide.values) {
     test('${theme.label}: the terminal\'s colours read on its ground', () {
-      final look = terminalLook(theme.tokens);
+      final data = ooTheme(theme);
+      final look = terminalLook(data.extension<TerminalLook>()!, theme.tokens);
       double contrast(Color color) {
         final a = color.computeLuminance(),
             b = look.background.computeLuminance();

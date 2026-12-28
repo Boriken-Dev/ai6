@@ -6,10 +6,10 @@ import 'package:outer_office/assistant/assistant_controller.dart';
 import 'package:outer_office/assistant/assistant_panel.dart';
 import 'package:outer_office/charges/attach_view.dart';
 import 'package:outer_office/charges/attachment.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 
 import 'charges_test.dart' show FakeAttach;
 import 'chat_stream_support.dart';
+import 'looks.dart';
 import 'polish_test.dart' show FakeChannel;
 
 // What a growing answer costs the chat in a long conversation: 500 entries, tool rows, proposals,
@@ -44,7 +44,7 @@ void main() {
       addTearDown(controller.dispose);
       await tester.pumpWidget(
         MaterialApp(
-          theme: ooTheme(OoThemeId.nightOps),
+          theme: ooTheme(OoSide.officeDark),
           home: Scaffold(body: AssistantPanel(controller: controller)),
         ),
       );
@@ -91,7 +91,7 @@ void main() {
       final socket = FakeAttach();
       await tester.pumpWidget(
         MaterialApp(
-          theme: ooTheme(OoThemeId.nightOps),
+          theme: ooTheme(OoSide.officeDark),
           home: Scaffold(
             body: AttachView(
               token: 't',

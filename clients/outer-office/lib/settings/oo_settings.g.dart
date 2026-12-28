@@ -5,6 +5,8 @@ import 'package:guatiao/guatiao.dart' as guatiao;
 
 /// `[oo]`'s defaults, by table and key.
 abstract final class OoDefaults {
+  static const appearanceLook = 'office';
+  static const appearanceMode = 'system';
   static const appearanceBackdrop = true;
   static const appearanceTableDensity = 'comfortable';
   static const appearanceMissionsAsTable = false;
@@ -73,22 +75,41 @@ const ooSettingsJson = r'''
       "appearance": {
         "type": "object",
         "properties": {
-          "theme": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "title": "Theme",
-            "description": "The theme a person who has chosen none starts with, or `system`; what a person chooses wins. Default: `night-ops`.",
-            "examples": [
-              "night-ops",
+          "look": {
+            "type": "string",
+            "enum": [
+              "office",
+              "dossier",
               "black-ops",
-              "dusk",
-              "classic",
-              "light",
               "red-file",
-              "system"
-            ]
+              "contrast"
+            ],
+            "x-enum-labels": {
+              "office": "Office: clear daylight, or navy and warm gold.",
+              "dossier": "Dossier: paper in brown ink, or evening plum and copper.",
+              "black-ops": "Black Ops: quiet greys, or quiet charcoal.",
+              "red-file": "Red File: restrained crimson, on white paper or in the dark.",
+              "contrast": "High contrast: black, white and strong colours."
+            },
+            "title": "Theme",
+            "description": "The look a person who has chosen none starts with; what a person chooses wins.",
+            "default": "office"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "system",
+              "light",
+              "dark"
+            ],
+            "x-enum-labels": {
+              "system": "As the system is set.",
+              "light": "Always light.",
+              "dark": "Always dark."
+            },
+            "title": "Mode",
+            "description": "Which side of the look is drawn for a person who has not chosen; what a person chooses wins.",
+            "default": "system"
           },
           "backdrop": {
             "type": "boolean",
@@ -127,6 +148,8 @@ const ooSettingsJson = r'''
         "title": "Appearance",
         "description": "`[oo.appearance]`.",
         "default": {
+          "look": "office",
+          "mode": "system",
           "backdrop": true,
           "table_density": "comfortable",
           "missions_as_table": false,
@@ -884,14 +907,17 @@ class OoSettings {
 
 class OoSettingsAppearance {
   const OoSettingsAppearance({
-    this.theme,
+    this.look,
+    this.mode,
     this.backdrop,
     this.tableDensity,
     this.missionsAsTable,
     this.runsAsTable,
   });
 
-  final String? theme;
+  final String? look;
+
+  final String? mode;
 
   final bool? backdrop;
 
@@ -902,7 +928,8 @@ class OoSettingsAppearance {
   final bool? runsAsTable;
 
   factory OoSettingsAppearance.fromJson(Map<String, dynamic> json) => OoSettingsAppearance(
-    theme: json['theme'] == null ? null : json['theme'] as String,
+    look: json['look'] == null ? null : json['look'] as String,
+    mode: json['mode'] == null ? null : json['mode'] as String,
     backdrop: json['backdrop'] == null ? null : json['backdrop'] as bool,
     tableDensity: json['table_density'] == null ? null : json['table_density'] as String,
     missionsAsTable: json['missions_as_table'] == null ? null : json['missions_as_table'] as bool,

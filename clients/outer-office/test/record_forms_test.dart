@@ -11,6 +11,7 @@ import 'package:outer_office/roster/record_summary.dart';
 import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
 import 'record_editor_harness.dart' show openMore;
 import 'setting_findings.dart';
 import 'shell_navigation.dart';
@@ -666,7 +667,7 @@ void main() {
   });
 
   group('the form', () {
-    for (final id in OoThemeId.values) {
+    for (final id in OoSide.values) {
       testWidgets('it is drawn in the app\'s own theme: ${id.name}', (
         tester,
       ) async {

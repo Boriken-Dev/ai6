@@ -15,10 +15,10 @@ import 'package:outer_office/assistant/chat_look.dart';
 import 'package:outer_office/assistant/chat_parts.dart' show ChatAvatar;
 import 'package:outer_office/charges/attach_view.dart';
 import 'package:outer_office/charges/attachment.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 
 import 'charges_test.dart' show FakeAttach;
 import 'chat_stream_support.dart';
+import 'looks.dart';
 import 'polish_test.dart' show FakeChannel;
 
 // The chat draws only the entries that changed, so each thing a renderer reads has to reach the
@@ -58,15 +58,15 @@ Map<String, Object?> _proposal(String id, {String status = 'pending'}) => {
 
 /// One theme object for each theme, so that a test that changes what the panel is given does not
 /// also give the app another theme.
-final _themes = <OoThemeId, ThemeData>{};
+final _themes = <OoSide, ThemeData>{};
 
-ThemeData _theme(OoThemeId id) => _themes[id] ??= ooTheme(id);
+ThemeData _theme(OoSide id) => _themes[id] ??= ooTheme(id);
 
 /// What the panel is given, which a test changes while the chat stays open.
 class _Given {
-  _Given({this.theme = OoThemeId.nightOps, this.textWidth, this.onOpen});
+  _Given({this.theme = OoSide.officeDark, this.textWidth, this.onOpen});
 
-  final OoThemeId theme;
+  final OoSide theme;
   final double? textWidth;
   final void Function(String link)? onOpen;
 }
@@ -457,8 +457,8 @@ void main() {
                 .first,
           )
           .color;
-      const first = OoThemeId.nightOps;
-      final second = OoThemeId.values.firstWhere(
+      const first = OoSide.officeDark;
+      final second = OoSide.values.firstWhere(
         (id) => id.tokens.raised != first.tokens.raised,
       );
       expect(answerColour(), first.tokens.raised);
@@ -632,7 +632,7 @@ void main() {
       final socket = FakeAttach();
       await tester.pumpWidget(
         MaterialApp(
-          theme: ooTheme(OoThemeId.nightOps),
+          theme: ooTheme(OoSide.officeDark),
           home: Scaffold(
             body: ValueListenableBuilder(
               valueListenable: name ?? ValueNotifier<String?>(agent),
@@ -739,7 +739,7 @@ void main() {
   });
 
   test('the look of a theme is one object for the same width and centring', () {
-    final tokens = OoThemeId.nightOps.tokens;
+    final tokens = OoSide.officeDark.tokens;
     expect(identical(ooChatLook(tokens), ooChatLook(tokens)), isTrue);
     expect(
       identical(ooChatLook(tokens, width: 500), ooChatLook(tokens, width: 500)),
@@ -753,7 +753,7 @@ void main() {
       identical(ooChatLook(tokens), ooChatLook(tokens, centred: true)),
       isFalse,
     );
-    final other = OoThemeId.values
+    final other = OoSide.values
         .firstWhere((id) => id.tokens.raised != tokens.raised)
         .tokens;
     expect(identical(ooChatLook(tokens), ooChatLook(other)), isFalse);

@@ -3,7 +3,8 @@
 url = "https://ai6.example"
 
 [oo.appearance]
-theme = "night-ops"
+look = "dossier"
+mode = "dark"
 
 [oo.assets]
 cdn = "none"
@@ -32,10 +33,13 @@ flag = false
 [oo.alpha]
 z = 2
 
+[oo.appearance]
+mode = "light"
+
 [oo.assets]
 cdn = "ok_word-1"
 == left out
-["oo.flat", "oo.list", "oo.zeta.theme", "oo.alpha.y", "oo.alpha.x", "oo.alpha.name", "oo.appearance.theme", "oo.assets.other"]
+["oo.flat", "oo.list", "oo.zeta.theme", "oo.alpha.y", "oo.alpha.x", "oo.alpha.name", "oo.appearance.look", "oo.assets.other"]
 == text
 == left out
 []

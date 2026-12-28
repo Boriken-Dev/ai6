@@ -85,10 +85,17 @@ pub(crate) async fn read(
 ) -> Result<Response, ApiError> {
     let (_, owner) = owner(&gateway, &headers, target).await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
-    let preferences = tokio::task::spawn_blocking(move || registry.oo_preferences(&owner))
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(|_| ApiError::internal())?;
+    let preferences = tokio::task::spawn_blocking(move || {
+        let preferences = registry.oo_preferences(&owner)?;
+        if let Some(moved) = preferences.as_ref().filter(|read| read.moved()) {
+            // The read stands without it: the next one, or the person's next save, writes it.
+            let _ = registry.compare_oo_preferences(&owner, Some(moved), moved);
+        }
+        Ok::<_, std::io::Error>(preferences)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::internal())?;
     Ok(response(preferences))
 }
 

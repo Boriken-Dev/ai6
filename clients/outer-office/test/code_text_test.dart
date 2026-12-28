@@ -6,7 +6,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:outer_office/assistant/chat_look.dart';
 import 'package:outer_office/theme/oo_code.dart';
-import 'package:outer_office/theme/oo_theme.dart';
+
+import 'looks.dart';
 
 void main() {
   final sources = [
@@ -36,7 +37,7 @@ void main() {
   });
 
   test('the chat draws code in the font of code, in every theme', () {
-    for (final theme in OoThemeId.values) {
+    for (final theme in OoSide.values) {
       expect(ooChatLook(theme.tokens).codeFont, ooCodeFamily);
     }
   });

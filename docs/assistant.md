@@ -270,7 +270,7 @@ says so. When the person signs out, her tools stop working.
 | `audit` | Audit records, with an optional `action` prefix applied before the result window |
 | `agent_roles`, `quarantines`, `placement_preview`, `station_settings` | Operation and Station settings |
 | `profile` | Who the person is and what they may do |
-| `oo_preferences` | The person's own Outer Office preferences (theme, wallpaper, polling, page sizes), or none saved; never another person's |
+| `oo_preferences` | The person's own Outer Office preferences (look, light or dark, wallpaper, polling, page sizes), or none saved; never another person's |
 | `agent_links` | The links from your own agents: label, the relay key's peer ID, pending (not yet confirmed and given no tools), connected or revoked; never the one-time code |
 | `field_guide` | A page of this guide |
 | `overlays` | The overlays each Station reported at its last check-in |
@@ -2020,7 +2020,7 @@ and its `/` list, the cards), the package the other Coqui chat apps use. Outer O
 conversation and its socket, adapts each entry to the package's, and passes what is its own through
 the package's renderers: her views, proposals, page and navigation cards, the folded "Sources
 checked" row and her Markdown with its references. The chat's look is a preset over the package's
-`ChatLook`, made from each theme's tokens, so the six themes colour it as they colour the rest of the
+`ChatLook`, made from the tokens of each look's side, so a look colours it as it colours the rest of the
 app. Where the chat takes the page, messages keep to a centred column and a view takes the whole
 width. She answers one message at a time, so while she does the composer offers Stop and no Send or
 Queue; only while a permission request of her agent waits is a message queued. It answers nothing,

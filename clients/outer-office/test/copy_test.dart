@@ -4,14 +4,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
+
 void main() {
   testWidgets('every page and dialog of a window sits in one selection area', (
     tester,
   ) async {
     await tester.pumpWidget(
       OoMaterialApp(
-        themeId: 'light',
-        backdrop: false,
+        appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
         title: 'test',
         home: Scaffold(
           body: Builder(
@@ -60,11 +61,12 @@ void main() {
       ),
     );
     await tester.pumpWidget(
-      const OoMaterialApp(
-        themeId: 'light',
-        backdrop: false,
+      OoMaterialApp(
+        appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
         title: 'test',
-        home: Scaffold(body: Center(child: Text('Station worker is busy'))),
+        home: const Scaffold(
+          body: Center(child: Text('Station worker is busy')),
+        ),
       ),
     );
     final text = find.text('Station worker is busy');

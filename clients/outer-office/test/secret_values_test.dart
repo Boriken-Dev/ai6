@@ -8,6 +8,8 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/roster/secret_values.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
+import 'looks.dart';
+
 const _planted = 'planted-value-0451';
 
 class _Gateway {
@@ -117,8 +119,7 @@ Future<_Gateway> _open(
   addTearDown(board.dispose);
   await tester.pumpWidget(
     OoMaterialApp(
-      themeId: 'light',
-      backdrop: false,
+      appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
       title: 'test',
       home: Scaffold(
         body: SingleChildScrollView(

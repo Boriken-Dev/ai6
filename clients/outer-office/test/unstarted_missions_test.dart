@@ -11,7 +11,8 @@ import 'package:outer_office/shell/missions_table.dart';
 import 'package:outer_office/shell/oo_freshness.dart';
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 import 'package:outer_office/routes/oo_route.dart';
-import 'package:outer_office/theme/oo_theme.dart';
+
+import 'looks.dart';
 
 final _now = DateTime.fromMillisecondsSinceEpoch(1_800_000_000 * 1000);
 
@@ -118,7 +119,7 @@ Future<void> _show(WidgetTester tester, Widget child) async {
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
-      theme: ooTheme(OoThemeId.values.first),
+      theme: ooTheme(OoSide.values.first),
       home: Scaffold(body: child),
     ),
   );

@@ -3,8 +3,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/shell/page_section.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'looks.dart';
 
 /// A page that holds what was typed in it, as a form does.
 class _Typed extends StatefulWidget {
@@ -93,7 +94,7 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
-        theme: ooTheme(OoThemeId.classic),
+        theme: ooTheme(OoSide.dossierLight),
         home: _Harness(builds, tick),
       ),
     );
@@ -180,7 +181,7 @@ void unlistedPageTests() {
     var page = OoPage.profile;
     await tester.pumpWidget(
       MaterialApp(
-        theme: ooTheme(OoThemeId.classic),
+        theme: ooTheme(OoSide.dossierLight),
         home: StatefulBuilder(
           builder: (context, setState) => OoShell(
             pages: const [OoPage.overview, OoPage.agents, OoPage.profile],

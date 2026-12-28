@@ -3,52 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'oo_art.dart';
 
-/// The preference value that follows the operating system: Light when it is light, Night
-/// Ops when it is dark.
-const ooSystemTheme = 'system';
-
-/// The Outer Office themes, by the id `oo.theme` stores.
-enum OoThemeId {
-  nightOps('night-ops', 'Night Ops', Brightness.dark, 'Navy and warm gold'),
-  blackOps('black-ops', 'Black Ops', Brightness.dark, 'Quiet charcoal'),
-  dusk('dusk', 'Dusk', Brightness.dark, 'Warm evening plum and copper'),
-  classic('classic', 'Classic', Brightness.light, 'Paper dossier in brown ink'),
-  light('light', 'Light', Brightness.light, 'Clear daylight'),
-  redFile('red-file', 'Red File', Brightness.dark, 'Restrained crimson');
-
-  const OoThemeId(this.id, this.label, this.brightness, this.character);
-
-  /// The stored id, such as `night-ops`.
-  final String id;
-  final String label;
-  final Brightness brightness;
-
-  /// One line on the theme's look, shown beside its name in the chooser.
-  final String character;
-
-  /// The theme with this id, or null for `system`, an unknown id or none.
-  static OoThemeId? byId(String? id) =>
-      values.where((theme) => theme.id == id).firstOrNull;
-
-  /// This theme's colours.
-  OoTokens get tokens => switch (this) {
-    nightOps => _nightOps,
-    blackOps => _blackOps,
-    dusk => _dusk,
-    classic => _classic,
-    light => _light,
-    redFile => _redFile,
-  };
-}
-
-/// A stored theme preference made valid: a theme id or [ooSystemTheme]; absent or unknown
-/// is Night Ops.
-String ooThemePreference(String? stored) =>
-    stored == ooSystemTheme || OoThemeId.byId(stored) != null
-    ? stored!
-    : OoThemeId.nightOps.id;
-
-/// How a theme redraws its hero art in its own colours.
+/// How a side redraws its hero art in its own colours.
 enum OoArtTint {
   /// As drawn.
   none,
@@ -65,7 +20,7 @@ enum OoArtTint {
   paper,
 }
 
-/// A theme's wallpaper: its one drawing's colours (`assets/backdrops/wallpaper.svg`), each read
+/// A side's wallpaper: its one drawing's colours (`assets/backdrops/wallpaper.svg`), each read
 /// from the picture the drawing replaced.
 @immutable
 class OoWallpaper {
@@ -117,18 +72,18 @@ class OoWallpaper {
 /// The opacity of the `surface` panel that holds text over art (`OoBackdrop`).
 const ooArtPanelOpacity = 0.92;
 
-/// The colours of one Outer Office theme, read with [OoTokens.of].
+/// The colours of one side of an Outer Office look, read with [OoTokens.of].
 ///
-/// The colours, radii and spacing are caney's [LookTokens], held as [look] and registered in
-/// the theme beside this extension, so caney's shell draws in the same colours; what is Outer
-/// Office's own is the chart [series], the wallpaper, the hero art and [decorated].
+/// The colours, radii and spacing are caney's [LookTokens], held as [look] and the same as the
+/// theme's; what is Outer Office's own is the chart [series], the wallpaper, the hero art and
+/// [decorated].
 ///
 /// `border` separates surfaces and carries no meaning; everything a person must read uses
 /// `text`, `muted`, `accent` or a status colour, each at least 4.5:1 on `bg`, `surface`
 /// and `raised` (status colours on `surface`).
 @immutable
 class OoTokens extends ThemeExtension<OoTokens> {
-  /// A theme over [look] as it is.
+  /// A side over [look] as it is.
   const OoTokens.on(
     this.look, {
     required this.series,
@@ -164,25 +119,25 @@ class OoTokens extends ThemeExtension<OoTokens> {
   /// touches its first), stay apart for people with red-green colour blindness too.
   final List<Color> series;
 
-  /// The theme's wallpaper, painted only by `OoBackdrop`; null when it has none or it is
+  /// The side's wallpaper, painted only by `OoBackdrop`; null when it has none or it is
   /// turned off.
   final OoWallpaper? backdrop;
 
   /// The art of the Overview's background map, painted only by `OoMapBackground`; null when it is turned off.
   final OoArt? hero;
 
-  /// How [hero] is redrawn in this theme's colours ([heroMatrix]).
+  /// How [hero] is redrawn in this side's colours ([heroMatrix]).
   final OoArtTint heroTint;
 
   /// Whether ornament is drawn: glows, decorative gradients, the wallpaper and the hero
-  /// art. False under high contrast ([highContrast]), where every one of them is flat.
+  /// art. False under high contrast ([plain]), where every one of them is flat.
   final bool decorated;
 
-  /// Whether this is a dark theme: light text on a dark background.
+  /// Whether this is a dark side: light text on a dark background.
   bool get dark => bg.computeLuminance() < text.computeLuminance();
 
   /// The two stops of the accent gradient (primary buttons, the wordmark), top first: a
-  /// step lighter than `accent` on a dark theme and a step darker on a light one, so `bg`
+  /// step lighter than `accent` on a dark side and a step darker on a light one, so `bg`
   /// reads on both stops at least as well as on `accent`. Solid `accent` when not
   /// [decorated].
   List<Color> get accentGradient => !decorated
@@ -262,15 +217,10 @@ class OoTokens extends ThemeExtension<OoTokens> {
 
   /// The tokens of the nearest theme.
   static OoTokens of(BuildContext context) =>
-      Theme.of(context).extension<OoTokens>() ?? _nightOps;
+      Theme.of(context).extension<OoTokens>() ?? ooOfficeDark;
 
-  /// These tokens for a person who asked for more contrast: muted text becomes text,
-  /// outlines and separators are drawn in the text colour, and nothing is [decorated].
-  OoTokens highContrast() => OoTokens.on(
-    look.copyWith(muted: text, border: text),
-    series: series,
-    decorated: false,
-  );
+  /// These tokens with nothing [decorated] and no art, for high contrast.
+  OoTokens get plain => OoTokens.on(look, series: series, decorated: false);
 
   /// The colour of a Mission or Run state; the state's name is always shown beside it.
   Color stateColor(String state) => switch (state) {
@@ -337,7 +287,48 @@ const _paperHero = OoArt([
 // it (`test/theme_test.dart`), only its HSL lightness moved, by the smallest 1% step that
 // passes. The series take the accent first where it has enough chroma to name a series,
 // then hues ordered so that neighbours differ in colour-blind simulations too.
-const _nightOps = OoTokens.on(
+const ooOfficeLight = OoTokens.on(
+  LookTokens(
+    bg: Color(0xFFF1F3F1),
+    surface: Color(0xFFFFFFFF),
+    raised: Color(0xFFEAF0F1),
+    text: Color(0xFF152530),
+    muted: Color(0xFF5C6F7B),
+    accent: Color(0xFF2A6D84),
+    border: Color(0xFFD4DFE2),
+    success: Color(0xFF237A5C),
+    warning: Color(0xFF946319),
+    danger: Color(0xFFB7484E),
+    onAccent: Color(0xFFF1F3F1),
+    radius: 14,
+    controlRadius: 10,
+  ),
+  backdrop: OoWallpaper(
+    centre: Color(0xFFEFE9DB),
+    middle: Color(0xFFECE6D9),
+    edge: Color(0xFFE8E2D6),
+    grid: Color(0xFFECE6D9),
+    circle: Color(0xFFE5DFD1),
+    line: Color(0xFFE4DED0),
+    ring: Color(0xFFDBD6C8),
+    dot: Color(0xFFB3997B),
+    rule: Color(0xFFB3997B),
+    label: Color(0xFFA79277),
+  ),
+  hero: _paperHero,
+  series: [
+    Color(0xFF3481E0), // blue
+    Color(0xFFEB6834), // orange
+    Color(0xFF026502), // green
+    Color(0xFFD36992), // magenta
+    Color(0xFF9F0117), // red
+    Color(0xFF06A572), // aqua
+    Color(0xFF7B289D), // purple
+    Color(0xFFA56F00), // yellow
+  ],
+);
+
+const ooOfficeDark = OoTokens.on(
   LookTokens(
     bg: Color(0xFF07111B),
     surface: Color(0xFF0D1C28),
@@ -378,90 +369,7 @@ const _nightOps = OoTokens.on(
   ],
 );
 
-const _blackOps = OoTokens.on(
-  LookTokens(
-    bg: Color(0xFF080A0D),
-    surface: Color(0xFF14191F),
-    raised: Color(0xFF1E252E),
-    text: Color(0xFFF0F2F2),
-    muted: Color(0xFF9BA4AC),
-    accent: Color(0xFFCBD1D0),
-    border: Color(0xFF323941),
-    success: Color(0xFF65C59D),
-    warning: Color(0xFFE1B76C),
-    danger: Color(0xFFDD6A6A),
-    onAccent: Color(0xFF080A0D),
-    radius: 14,
-    controlRadius: 10,
-  ),
-  backdrop: OoWallpaper(
-    centre: Color(0xFF12151C),
-    middle: Color(0xFF0F1217),
-    edge: Color(0xFF0B0C10),
-    grid: Color(0xFF0F1217),
-    circle: Color(0xFF16191E),
-    line: Color(0xFF16191E),
-    ring: Color(0xFF1D1F25),
-    dot: Color(0xFF73767B),
-    rule: Color(0xFF73767B),
-    label: Color(0xFF797C81),
-  ),
-  hero: _mapHero,
-  heroTint: OoArtTint.quiet,
-  series: [
-    Color(0xFF3987E5), // blue
-    Color(0xFFD95926), // orange
-    Color(0xFF4EC494), // aqua
-    Color(0xFF9A6502), // yellow
-    Color(0xFFF56E9C), // magenta
-    Color(0xFF008300), // green
-    Color(0xFFA5CF45), // lime
-    Color(0xFFDE9FFE), // purple
-  ],
-);
-
-const _dusk = OoTokens.on(
-  LookTokens(
-    bg: Color(0xFF180E17),
-    surface: Color(0xFF281723),
-    raised: Color(0xFF3A222D),
-    text: Color(0xFFFFF0E0),
-    muted: Color(0xFFC7AAB1),
-    accent: Color(0xFFECAC70),
-    border: Color(0xFF624048),
-    success: Color(0xFF6DCCA5),
-    warning: Color(0xFFF1BA69),
-    danger: Color(0xFFEC616E),
-    onAccent: Color(0xFF180E17),
-    radius: 14,
-    controlRadius: 10,
-  ),
-  backdrop: OoWallpaper(
-    centre: Color(0xFF341E21),
-    middle: Color(0xFF2A1A21),
-    edge: Color(0xFF191421),
-    grid: Color(0xFF2B1A22),
-    circle: Color(0xFF342229),
-    line: Color(0xFF342329),
-    ring: Color(0xFF3C2B31),
-    dot: Color(0xFF9A714C),
-    rule: Color(0xFF9A714C),
-    label: Color(0xFF957865),
-  ),
-  hero: _skylineHero,
-  series: [
-    Color(0xFFECAC70), // accent
-    Color(0xFF3987E5), // blue
-    Color(0xFF018059), // aqua
-    Color(0xFFA298FE), // violet
-    Color(0xFFD55181), // magenta
-    Color(0xFF46B2E6), // sky
-    Color(0xFF729405), // lime
-    Color(0xFFA468C2), // purple
-  ],
-);
-
-const _classic = OoTokens.on(
+const ooDossierLight = OoTokens.on(
   LookTokens(
     bg: Color(0xFFE6D6BB),
     surface: Color(0xFFF5E8D2),
@@ -503,49 +411,163 @@ const _classic = OoTokens.on(
   ],
 );
 
-const _light = OoTokens.on(
+const ooDossierDark = OoTokens.on(
   LookTokens(
-    bg: Color(0xFFF1F3F1),
-    surface: Color(0xFFFFFFFF),
-    raised: Color(0xFFEAF0F1),
-    text: Color(0xFF152530),
-    muted: Color(0xFF5C6F7B),
-    accent: Color(0xFF2A6D84),
-    border: Color(0xFFD4DFE2),
-    success: Color(0xFF237A5C),
-    warning: Color(0xFF946319),
-    danger: Color(0xFFB7484E),
-    onAccent: Color(0xFFF1F3F1),
+    bg: Color(0xFF180E17),
+    surface: Color(0xFF281723),
+    raised: Color(0xFF3A222D),
+    text: Color(0xFFFFF0E0),
+    muted: Color(0xFFC7AAB1),
+    accent: Color(0xFFECAC70),
+    border: Color(0xFF624048),
+    success: Color(0xFF6DCCA5),
+    warning: Color(0xFFF1BA69),
+    danger: Color(0xFFEC616E),
+    onAccent: Color(0xFF180E17),
     radius: 14,
     controlRadius: 10,
   ),
   backdrop: OoWallpaper(
-    centre: Color(0xFFEFE9DB),
-    middle: Color(0xFFECE6D9),
-    edge: Color(0xFFE8E2D6),
-    grid: Color(0xFFECE6D9),
-    circle: Color(0xFFE5DFD1),
-    line: Color(0xFFE4DED0),
-    ring: Color(0xFFDBD6C8),
-    dot: Color(0xFFB3997B),
-    rule: Color(0xFFB3997B),
-    label: Color(0xFFA79277),
+    centre: Color(0xFF341E21),
+    middle: Color(0xFF2A1A21),
+    edge: Color(0xFF191421),
+    grid: Color(0xFF2B1A22),
+    circle: Color(0xFF342229),
+    line: Color(0xFF342329),
+    ring: Color(0xFF3C2B31),
+    dot: Color(0xFF9A714C),
+    rule: Color(0xFF9A714C),
+    label: Color(0xFF957865),
+  ),
+  hero: _skylineHero,
+  series: [
+    Color(0xFFECAC70), // accent
+    Color(0xFF3987E5), // blue
+    Color(0xFF018059), // aqua
+    Color(0xFFA298FE), // violet
+    Color(0xFFD55181), // magenta
+    Color(0xFF46B2E6), // sky
+    Color(0xFF729405), // lime
+    Color(0xFFA468C2), // purple
+  ],
+);
+
+const ooBlackOpsLight = OoTokens.on(
+  LookTokens(
+    bg: Color(0xFFE4E7E9),
+    surface: Color(0xFFF8F9FA),
+    raised: Color(0xFFE9ECEE),
+    text: Color(0xFF1B2126),
+    muted: Color(0xFF57616A),
+    accent: Color(0xFF33506B),
+    border: Color(0xFFC6CCD1),
+    success: Color(0xFF1F6B50),
+    warning: Color(0xFF7F520E),
+    danger: Color(0xFFA33B42),
+    onAccent: Color(0xFFE4E7E9),
+    radius: 14,
+    controlRadius: 10,
+  ),
+  backdrop: OoWallpaper(
+    centre: Color(0xFFDFE3E6),
+    middle: Color(0xFFDBDFE2),
+    edge: Color(0xFFD5DADE),
+    grid: Color(0xFFDBDFE2),
+    circle: Color(0xFFD2D7DB),
+    line: Color(0xFFD1D6DA),
+    ring: Color(0xFFC6CCD1),
+    dot: Color(0xFF8F979E),
+    rule: Color(0xFF8F979E),
+    label: Color(0xFF878F96),
   ),
   hero: _paperHero,
+  heroTint: OoArtTint.paper,
   series: [
     Color(0xFF3481E0), // blue
     Color(0xFFEB6834), // orange
     Color(0xFF026502), // green
     Color(0xFFD36992), // magenta
     Color(0xFF9F0117), // red
-    Color(0xFF06A572), // aqua
+    Color(0xFF069468), // aqua
     Color(0xFF7B289D), // purple
     Color(0xFFA56F00), // yellow
   ],
 );
 
-// Red File has no wallpaper; its hero is the map in its own crimson.
-const _redFile = OoTokens.on(
+const ooBlackOpsDark = OoTokens.on(
+  LookTokens(
+    bg: Color(0xFF080A0D),
+    surface: Color(0xFF14191F),
+    raised: Color(0xFF1E252E),
+    text: Color(0xFFF0F2F2),
+    muted: Color(0xFF9BA4AC),
+    accent: Color(0xFFCBD1D0),
+    border: Color(0xFF323941),
+    success: Color(0xFF65C59D),
+    warning: Color(0xFFE1B76C),
+    danger: Color(0xFFDD6A6A),
+    onAccent: Color(0xFF080A0D),
+    radius: 14,
+    controlRadius: 10,
+  ),
+  backdrop: OoWallpaper(
+    centre: Color(0xFF12151C),
+    middle: Color(0xFF0F1217),
+    edge: Color(0xFF0B0C10),
+    grid: Color(0xFF0F1217),
+    circle: Color(0xFF16191E),
+    line: Color(0xFF16191E),
+    ring: Color(0xFF1D1F25),
+    dot: Color(0xFF73767B),
+    rule: Color(0xFF73767B),
+    label: Color(0xFF797C81),
+  ),
+  hero: _mapHero,
+  heroTint: OoArtTint.quiet,
+  series: [
+    Color(0xFF3987E5), // blue
+    Color(0xFFD95926), // orange
+    Color(0xFF4EC494), // aqua
+    Color(0xFF9A6502), // yellow
+    Color(0xFFF56E9C), // magenta
+    Color(0xFF008300), // green
+    Color(0xFFA5CF45), // lime
+    Color(0xFFDE9FFE), // purple
+  ],
+);
+
+// Red File has no wallpaper on either side.
+const ooRedFileLight = OoTokens.on(
+  LookTokens(
+    bg: Color(0xFFF5EFEC),
+    surface: Color(0xFFFFFDFB),
+    raised: Color(0xFFF6ECEA),
+    text: Color(0xFF2C1418),
+    muted: Color(0xFF6C5257),
+    accent: Color(0xFFB02A35),
+    border: Color(0xFFE3D0CE),
+    success: Color(0xFF286A4B),
+    warning: Color(0xFF80520F),
+    danger: Color(0xFF8C1F0E),
+    onAccent: Color(0xFFF5EFEC),
+    radius: 14,
+    controlRadius: 10,
+  ),
+  hero: _paperHero,
+  heroTint: OoArtTint.paper,
+  series: [
+    Color(0xFFB02A35), // accent
+    Color(0xFF0B8C8C), // teal
+    Color(0xFF7B289D), // purple
+    Color(0xFFEB6834), // orange
+    Color(0xFF2C2C2C), // ink
+    Color(0xFF3481E0), // blue
+    Color(0xFFA56F00), // yellow
+    Color(0xFFD36992), // magenta
+  ],
+);
+
+const ooRedFileDark = OoTokens.on(
   LookTokens(
     bg: Color(0xFF17090E),
     surface: Color(0xFF240F18),

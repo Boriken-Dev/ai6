@@ -11,6 +11,7 @@ import 'package:outer_office/theme/oo_decor.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
 import 'contrast.dart';
+import 'looks.dart';
 
 /// The darkest and lightest relative luminance of the `surface` panel at
 /// [ooArtPanelOpacity] over every pixel of [asset], redrawn by [matrix] first when given.
@@ -69,7 +70,7 @@ void main() {
     tester,
   ) async {
     final failures = <String>[];
-    for (final theme in OoThemeId.values) {
+    for (final theme in OoSide.values) {
       final t = theme.tokens;
       final ranges = <(String, double, double)>[];
       for (final file in t.hero?.files ?? const <OoArtFile>[]) {
@@ -101,24 +102,24 @@ void main() {
   });
 
   test('each theme has the art the direction sheet gives it', () {
-    String? asset(OoThemeId id) => id.tokens.hero?.files.last.asset;
-    expect(asset(OoThemeId.nightOps), 'assets/heroes/map-3840.jpg');
-    expect(OoThemeId.nightOps.tokens.heroTint, OoArtTint.none);
-    expect(asset(OoThemeId.dusk), 'assets/heroes/skyline-3840.jpg');
-    expect(OoThemeId.dusk.tokens.heroTint, OoArtTint.none);
-    expect(asset(OoThemeId.blackOps), 'assets/heroes/map-3840.jpg');
-    expect(OoThemeId.blackOps.tokens.heroTint, OoArtTint.quiet);
+    String? asset(OoSide id) => id.tokens.hero?.files.last.asset;
+    expect(asset(OoSide.officeDark), 'assets/heroes/map-3840.jpg');
+    expect(OoSide.officeDark.tokens.heroTint, OoArtTint.none);
+    expect(asset(OoSide.dossierDark), 'assets/heroes/skyline-3840.jpg');
+    expect(OoSide.dossierDark.tokens.heroTint, OoArtTint.none);
+    expect(asset(OoSide.blackOpsDark), 'assets/heroes/map-3840.jpg');
+    expect(OoSide.blackOpsDark.tokens.heroTint, OoArtTint.quiet);
     // One light master: Light as drawn, Classic tinted from its tokens.
-    expect(asset(OoThemeId.light), 'assets/heroes/paper-3840.jpg');
-    expect(OoThemeId.light.tokens.heroMatrix, isNull);
-    expect(asset(OoThemeId.classic), 'assets/heroes/paper-3840.jpg');
-    expect(OoThemeId.classic.tokens.heroTint, OoArtTint.paper);
-    expect(OoThemeId.redFile.tokens.backdrop, isNull);
-    expect(OoThemeId.redFile.tokens.heroTint, OoArtTint.night);
+    expect(asset(OoSide.officeLight), 'assets/heroes/paper-3840.jpg');
+    expect(OoSide.officeLight.tokens.heroMatrix, isNull);
+    expect(asset(OoSide.dossierLight), 'assets/heroes/paper-3840.jpg');
+    expect(OoSide.dossierLight.tokens.heroTint, OoArtTint.paper);
+    expect(OoSide.redFileDark.tokens.backdrop, isNull);
+    expect(OoSide.redFileDark.tokens.heroTint, OoArtTint.night);
   });
 
   test('the paper tint maps paper to surface and lines to muted', () {
-    final t = OoThemeId.classic.tokens;
+    final t = OoSide.dossierLight.tokens;
     final m = t.heroMatrix!;
     Color redraw(double grey) => Color.from(
       alpha: 1,
@@ -133,12 +134,12 @@ void main() {
   testWidgets('a map whose art is missing leaves the page and its content', (
     tester,
   ) async {
-    final tokens = OoThemeId.light.tokens.copyWith(
+    final tokens = OoSide.officeLight.tokens.copyWith(
       hero: const OoArt([OoArtFile('assets/heroes/missing.jpg', 940, 278)]),
     );
     await tester.pumpWidget(
       MaterialApp(
-        theme: ooTheme(OoThemeId.light).copyWith(extensions: [tokens]),
+        theme: ooTheme(OoSide.officeLight).copyWith(extensions: [tokens]),
         home: const Scaffold(
           body: OoMapBackground(child: Text('Command overview')),
         ),
@@ -155,7 +156,7 @@ void main() {
 
   group('the hero files', () {
     final files = {
-      for (final theme in OoThemeId.values)
+      for (final theme in OoSide.values)
         for (final file in theme.tokens.hero?.files ?? const <OoArtFile>[])
           file.asset: file,
     };
@@ -192,7 +193,7 @@ void main() {
 
   group('the hero picker', () {
     test('every shipped hero gives a 4K window its 3840 file', () {
-      for (final theme in OoThemeId.values) {
+      for (final theme in OoSide.values) {
         final art = theme.tokens.hero;
         if (art == null) continue;
         OoArt.forget();
@@ -263,7 +264,7 @@ void main() {
       addTearDown(tester.view.reset);
       await tester.pumpWidget(
         MaterialApp(
-          theme: ooTheme(OoThemeId.light),
+          theme: ooTheme(OoSide.officeLight),
           home: const Scaffold(
             body: SizedBox(
               width: 500,
@@ -289,12 +290,12 @@ void main() {
 
     testWidgets('wallpaper off and high contrast draw no map', (tester) async {
       for (final tokens in [
-        OoThemeId.nightOps.tokens.copyWith(clearBackdrop: true),
-        OoThemeId.nightOps.tokens.highContrast(),
+        OoSide.officeDark.tokens.copyWith(clearBackdrop: true),
+        OoSide.officeDark.tokens.plain,
       ]) {
         await tester.pumpWidget(
           MaterialApp(
-            theme: ooTheme(OoThemeId.nightOps).copyWith(extensions: [tokens]),
+            theme: ooTheme(OoSide.officeDark).copyWith(extensions: [tokens]),
             home: const Scaffold(body: OoMapBackground(child: Text('a'))),
           ),
         );

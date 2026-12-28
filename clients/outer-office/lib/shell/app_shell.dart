@@ -77,15 +77,11 @@ class _OuterOfficeAppState extends State<OuterOfficeApp>
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: widget.board,
-    builder: (context, _) => OoMaterialApp(
-      themeId: widget.board.themeId,
-      backdrop: widget.board.backdrop,
-      title: ooAppName,
-      routerConfig: _config,
-      around: (child) => StaySignedIn(board: widget.board, child: child),
-    ),
+  Widget build(BuildContext context) => OoMaterialApp(
+    appearance: widget.board.looks,
+    title: ooAppName,
+    routerConfig: _config,
+    around: (child) => StaySignedIn(board: widget.board, child: child),
   );
 }
 
@@ -314,22 +310,18 @@ MoneypennyChat moneypennyChatFor(
   );
 }
 
-/// The app of a native window: [home] in the board's theme and wallpaper, following
+/// The app of a native window: [home] in the board's look and wallpaper, following
 /// every change the person makes in the main window.
 Widget boardThemedApp(
   MissionBoard board, {
   required String title,
   required Widget home,
   Widget Function(Widget child)? around,
-}) => AnimatedBuilder(
-  animation: board,
-  builder: (context, _) => OoMaterialApp(
-    themeId: board.themeId,
-    backdrop: board.backdrop,
-    title: title,
-    home: home,
-    around: around,
-  ),
+}) => OoMaterialApp(
+  appearance: board.looks,
+  title: title,
+  home: home,
+  around: around,
 );
 
 /// Marks the app as running on sample data, not a gateway's.

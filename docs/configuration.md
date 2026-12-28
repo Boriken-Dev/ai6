@@ -164,7 +164,8 @@ in_process = false                    # `ai6 serve` serves this node too unless 
 dir = "secrets"                       # where loadout secret files are read; default secrets/ beside this file
 
 [oo.appearance]                       # Outer Office: below
-theme = "night-ops"
+look = "office"
+mode = "system"
 ```
 
 A Station publishes when the file has both `[unex] url` and `station_token`; a `url` alone is for
@@ -819,8 +820,8 @@ ai6 config public --config /etc/ai6/ai6.cfg --output /opt/ai6/web/ai6.cfg
 ```
 
 It keeps an allow list, so a new key is private until someone says otherwise: the gateway's address,
-and of `[oo]` its tables' numbers and booleans, `[oo.appearance] theme`, `[oo.assets] cdn`,
-and the declared choices for `[oo.appearance] table_density` and `[oo.chat] layout`. The address is written as the page's `[unex] url`: the host's `[unex]
+and of `[oo]` its tables' numbers and booleans, `[oo.assets] cdn`,
+and the declared choices for `[oo.appearance] look`, `mode` and `table_density` and `[oo.chat] layout`. The address is written as the page's `[unex] url`: the host's `[unex]
 public_origin`, where browsers reach the gateway, else its `[unex] url`, since a host's own
 `url` is often a loopback address no browser can use. Any other text under `[oo]` is left out and
 named on standard error. `[oo.agents] origins`, the origins a web page may
@@ -854,7 +855,8 @@ url = "https://ai6.example"           # desktop; on the web the page's own origi
 ca_file = "enterprise-ca.pem"         # desktop: trusted as well as the system's roots, beside this file when relative
 
 [oo.appearance]
-theme = "night-ops"                   # night-ops, black-ops, dusk, classic, light, red-file or system
+look = "office"                       # office, dossier, black-ops, red-file or contrast; each has a light and a dark side
+mode = "system"                       # system, light or dark: which side is drawn
 
 [oo.chat]                             # Moneypenny's chat; logical pixels, every key optional
 min_width = 320                       # the docked chat's narrowest drag
@@ -927,7 +929,8 @@ build; the values above are their defaults, which a test holds them to.
 <!-- schema:oo.appearance:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `theme` | `night-ops` | **Theme.** The theme a person who has chosen none starts with, or `system`; what a person chooses wins. |
+| `look` | `office` | **Theme.** The look a person who has chosen none starts with; what a person chooses wins. |
+| `mode` | `system` | **Mode.** Which side of the look is drawn for a person who has not chosen; what a person chooses wins. |
 | `backdrop` | `true` | **Wallpaper.** Whether the wallpaper is painted where one may be. |
 | `table_density` | `comfortable` | **Table density.** How much space rows in a table occupy. |
 | `missions_as_table` | `false` | **Missions table.** Whether the Missions queue is shown as a table on a wide page. |
@@ -1084,9 +1087,9 @@ view bounds come from the gateway's `[assistant.views]`.
 
 The build define `OO_API` beats `[unex] url`, which beats the loopback default. After sign-in,
 the person's record at `/v1/user/oo-preferences` supplies their choices over the deployment's
-`[oo]` defaults, on desktop and web. Before sign-in, the app uses the last theme it displayed
-(`oo.pre_sign_in_theme`), or the deployment theme, or Night Ops. An unknown theme id is logged
-and read as the default. On the first successful sign-in after an upgrade, the app transfers
+`[oo]` defaults, on desktop and web. Before sign-in, the app uses the last look and mode chosen on
+that device (`oo.pre_sign_in_look` and `oo.pre_sign_in_mode`), or the deployment's, or Office as the
+system is set. On the first successful sign-in after an upgrade, the app transfers
 the old appearance, table and chat preferences, keeping any choice the gateway already holds.
 In `[oo.chat]`, the sizes and durations have the bounds in their schema and `width` lies
 between `min_width` and `max_width`. A dragged width is saved for the signed-in person.
@@ -1102,6 +1105,22 @@ Saving writes the person's record at the gateway and applies appearance choices 
 once. Sign in again to apply all settings. The deployment controls `[oo.assets]` before sign-in.
 The gateway returns a settings version with its record, and a save can use that version to
 detect another device's edit.
+
+`look` and `mode` take the place of `theme`, which named both at once. A person's stored `theme` is
+read as the two and written so when they next sign in. `ai6.cfg` is not rewritten: `ai6 config public` and the
+app say what to write in place of the `theme` it still has, which is not in force.
+
+| `theme` was | `look` | `mode` |
+| --- | --- | --- |
+| `night-ops` | `office` | `dark` |
+| `light` | `office` | `light` |
+| `classic` | `dossier` | `light` |
+| `dusk` | `dossier` | `dark` |
+| `black-ops` | `black-ops` | `dark` |
+| `red-file` | `red-file` | `dark` |
+| `system` | `office` | `system` |
+
+While the system asks for high contrast, every look is drawn in the colours of `contrast`, without the wallpaper.
 
 A gateway or an app of another version may have stored a key of `[oo]` this one does not know, or a
 value it does not take. That key is left at its default and the others are in force; it is kept as

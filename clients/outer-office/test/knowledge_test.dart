@@ -4,9 +4,9 @@ import 'package:outer_office/shell/oo_notices.dart';
 import 'package:outer_office/reports/report_detail.dart';
 import 'package:outer_office/reports/reports_model.dart';
 import 'package:outer_office/shell/operation_names.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'looks.dart';
 import 'reports_test.dart' show Gateway, report;
 import 'work_views_test.dart' show openAt;
 
@@ -245,7 +245,7 @@ void main() {
       MaterialApp(
         builder: (context, child) =>
             OoNoticeHost(main: true, child: child ?? const SizedBox()),
-        theme: ooTheme(OoThemeId.values.first),
+        theme: ooTheme(OoSide.values.first),
         home: Scaffold(
           body: ReportDetail(
             board: board,

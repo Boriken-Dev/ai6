@@ -6,8 +6,12 @@
   var text = splash.querySelector(".caney-splash-text");
   var stages = ["script", "engine", "app"];
   // The words are the page's (`data-text-script`, `data-text-engine`, `data-text-app`, `data-text-slow`, `data-text-failed`,
-  // `data-text-reload`); where it gives none, the text that is there (stages) or these.
-  var plain = { slow: "The app is taking longer than usual to start.", failed: "The app could not start.", reload: "Reload" };
+  // `data-text-reload`); where it gives none, the text that is there (stages) or these, in Spanish for a page of that `lang`.
+  var plain = /^es(-|$)/i.test(document.documentElement.lang)
+    ? { loading: "Cargando…", slow: "La app se está tardando más de lo normal.", failed: "No se pudo abrir la app.", reload: "Cargar de nuevo" }
+    : { loading: "Loading…", slow: "The app is taking longer than usual to start.", failed: "The app could not start.", reload: "Reload" };
+  // The page's first bytes say it in English, unless the app wrote its own there.
+  if (text && text.textContent.trim() === "Loading…") text.textContent = plain.loading;
   function words(name) {
     return splash.getAttribute("data-text-" + name) || plain[name] || "";
   }

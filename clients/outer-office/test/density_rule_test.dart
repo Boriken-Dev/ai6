@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 import 'package:outer_office/widgets/oo_data_table.dart';
 
+import 'looks.dart';
+
 /// One rule: the person's row density is caney's `LookTokens.density`, and so the height of
 /// tab strips, tool buttons, panel bars, rail entries and rows alike.
 void main() {
@@ -23,8 +25,7 @@ void main() {
     late double strip, button;
     await tester.pumpWidget(
       OoMaterialApp(
-        themeId: 'light',
-        backdrop: false,
+        appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
         title: 't',
         home: Builder(
           builder: (context) {
@@ -78,8 +79,7 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     late double strip;
     Widget app() => OoMaterialApp(
-      themeId: 'light',
-      backdrop: false,
+      appearance: ooAppearance(OoSide.officeLight, wallpaper: false),
       title: 't',
       home: Builder(
         builder: (context) {

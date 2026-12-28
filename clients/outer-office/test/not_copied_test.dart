@@ -5,10 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/pages.dart' show openLinkWhen;
 import 'package:outer_office/shell/oo_notices.dart';
-import 'package:outer_office/theme/oo_theme.dart';
 import 'package:caney/command_line.dart' show CommandLine;
 import 'package:outer_office/widgets/oo_copy.dart';
 import 'package:outer_office/widgets/oo_entity_hub.dart';
+
+import 'looks.dart';
 
 /// Every copy asks the clipboard whether it holds the text. When it does not, the person is
 /// told so where they look, the text stays on screen and is selected, and a value shown once is
@@ -34,7 +35,7 @@ void main() {
   }
 
   Widget app(Widget home) => MaterialApp(
-    theme: ooTheme(OoThemeId.classic),
+    theme: ooTheme(OoSide.dossierLight),
     home: Scaffold(
       body: OoNoticeHost(main: true, child: Center(child: home)),
     ),

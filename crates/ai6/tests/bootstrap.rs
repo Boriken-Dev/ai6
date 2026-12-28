@@ -892,7 +892,7 @@ fn config_public_holds_only_the_allow_list_and_names_what_it_left_out() {
         &format!(
             "[provider]\npassword = {{ provider = \"inline\", value = \"{PLANTED}\" }}\n[unex]\nurl = \"https://ai6.example\"\n\
              station_token = {{ provider = \"inline\", value = \"{PLANTED}\" }}\nca_file = \"{PLANTED}.pem\"\n\
-             [station]\nid = \"{PLANTED}\"\n[oo.appearance]\ntheme = \"dusk\"\n\
+             [station]\nid = \"{PLANTED}\"\n[oo.appearance]\nlook = \"dossier\"\ntheme = \"dusk\"\n\
              [oo.chat]\nwidth = 480\nnote = \"{PLANTED}\"\n[oo.agents]\norigins = [\"wss://agents.example\"]\n"
         ),
     );
@@ -909,7 +909,9 @@ fn config_public_holds_only_the_allow_list_and_names_what_it_left_out() {
     assert!(said.contains("oo.chat.note"), "{said}");
     let read = read(&printed).unwrap();
     assert_eq!(read.unex.url.as_deref(), Some("https://ai6.example"));
-    assert_eq!(read.oo["appearance"]["theme"], "dusk");
+    assert_eq!(read.oo["appearance"]["look"], "dossier");
+    assert!(read.oo["appearance"].get("theme").is_none());
+    assert!(said.contains("mode = \"dark\""), "{said}");
     assert_eq!(read.oo["chat"]["width"], 480);
     assert_eq!(read.oo["agents"]["origins"][0], "wss://agents.example");
 

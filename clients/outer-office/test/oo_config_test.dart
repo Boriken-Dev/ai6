@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:caney/appearance.dart' show AppearanceChoice;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -17,16 +18,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// The same settings in each format ai6.cfg takes.
 const _documents = {
   'toml':
-      '[unex]\nurl = "https://unex.example"\n[oo.appearance]\ntheme = "red-file"\n'
+      '[unex]\nurl = "https://unex.example"\n[oo.appearance]\nlook = "red-file"\nmode = "light"\n'
       '[oo.assets]\ncdn = "fonts"\n',
   'json':
       '#!json\n{"unex": {"url": "https://unex.example"}, '
-      '"oo": {"appearance": {"theme": "red-file"}, "assets": {"cdn": "all"}}}\n',
+      '"oo": {"appearance": {"look": "red-file", "mode": "light"}, "assets": {"cdn": "all"}}}\n',
   'yaml':
       '#!/usr/bin/env yaml\nunex:\n  url: https://unex.example\n'
-      'oo:\n  appearance:\n    theme: red-file\n',
-  'yml': '#!yml\noo:\n  appearance:\n    theme: red-file\nunex:\n  url: https://unex.example\n',
-  '%YAML': '%YAML 1.2\n---\noo:\n  appearance:\n    theme: red-file\nunex:\n  url: https://unex.example\n',
+      'oo:\n  appearance:\n    look: red-file\n    mode: light\n',
+  'yml': '#!yml\noo:\n  appearance:\n    look: red-file\n    mode: light\nunex:\n  url: https://unex.example\n',
+  '%YAML': '%YAML 1.2\n---\noo:\n  appearance:\n    look: red-file\n    mode: light\nunex:\n  url: https://unex.example\n',
 };
 
 /// A value a person could keep in a file, and what no message may repeat.
@@ -79,16 +80,19 @@ dir = "/var/lib/ai6"
 dir = "secrets"
 
 [oo.appearance]
-theme = "red-file"
+look = "red-file"
+mode = "light"
 
 [oo.chat]
 width = 480
 ''';
 
+const _redFile = AppearanceChoice(look: 'red-file', mode: 'light');
+
 MissionBoard _board(OoConfig config) => MissionBoard(
   apiOrigin: config.unexUrl ?? Uri.parse('http://127.0.0.1:7082'),
   pollInterval: null,
-  themeId: config.defaultTheme(),
+  look: config.choice,
 );
 
 void main() {
@@ -220,7 +224,7 @@ void main() {
     for (final MapEntry(key: name, value: text) in _documents.entries) {
       final config = OoConfig.parse(text);
       expect(config.unexUrl, Uri.parse('https://unex.example'), reason: name);
-      expect(config.theme, 'red-file', reason: name);
+      expect(config.choice, _redFile, reason: name);
     }
   });
 
@@ -283,7 +287,7 @@ void main() {
   });
 
   testWidgets(
-    'ai6.cfg sets the default theme in every format and oo.theme wins over it',
+    'ai6.cfg sets the look and mode in every format and a stored choice wins',
     (tester) async {
       for (final text in _documents.values) {
         SharedPreferences.setMockInitialValues({});
@@ -291,7 +295,7 @@ void main() {
         addTearDown(board.dispose);
         await AppearancePreferences(SharedPreferences.getInstance())
             .restore(board);
-        expect(board.themeId, 'red-file');
+        expect(board.look, _redFile);
         expect(board.apiOrigin, Uri.parse('https://unex.example'));
 
         SharedPreferences.setMockInitialValues({'oo.theme': 'dusk'});
@@ -299,17 +303,55 @@ void main() {
         addTearDown(chosen.dispose);
         await AppearancePreferences(SharedPreferences.getInstance())
             .restore(chosen);
-        expect(chosen.themeId, 'dusk');
+        expect(
+          chosen.look,
+          const AppearanceChoice(look: 'dossier', mode: 'dark'),
+        );
+
+        // A mode alone leaves the deployment its look.
+        SharedPreferences.setMockInitialValues({
+          AppearancePreferences.modeKey: 'system',
+        });
+        final mode = _board(OoConfig.parse(text));
+        addTearDown(mode.dispose);
+        await AppearancePreferences(SharedPreferences.getInstance())
+            .restore(mode);
+        expect(
+          mode.look,
+          const AppearanceChoice(look: 'red-file', mode: 'system'),
+        );
       }
-      final warnings = <String>[];
-      expect(
-        const OoConfig(theme: 'paisley').defaultTheme(warn: warnings.add),
-        'night-ops',
-      );
-      expect(warnings.single, contains('oo.appearance.theme'));
-      expect(warnings.single, isNot(contains('paisley')));
     },
   );
+
+  test('a file that still has a theme is told what to write instead', () {
+    for (final (theme, look, mode) in [
+      ('night-ops', 'office', 'dark'),
+      ('light', 'office', 'light'),
+      ('classic', 'dossier', 'light'),
+      ('dusk', 'dossier', 'dark'),
+      ('black-ops', 'black-ops', 'dark'),
+      ('red-file', 'red-file', 'dark'),
+      ('system', 'office', 'system'),
+      ('paisley', 'office', 'system'),
+    ]) {
+      final text =
+          '[unex]\nurl = "https://unex.example"\n'
+          '[oo.appearance]\ntheme = "$theme"\nbackdrop = false\n';
+      for (final read in [OoConfig.parse, OoConfig.parsePublic]) {
+        final warnings = <String>[];
+        final config = read(text, warn: warnings.add);
+        expect(config.unexUrl, Uri.parse('https://unex.example'));
+        expect(config.backdrop, isFalse);
+        expect(config.choice, const AppearanceChoice());
+        expect(
+          warnings.single,
+          contains('write look = "$look" and mode = "$mode"'),
+        );
+        expect(warnings.single.contains(theme), theme != 'paisley');
+      }
+    }
+  });
 
   test(
     'the address is written back in the declared format with its #! line',
@@ -323,7 +365,7 @@ void main() {
         }
         final config = OoConfig.parse(written);
         expect(config.unexUrl, url, reason: name);
-        expect(config.theme, 'red-file', reason: name);
+        expect(config.choice, _redFile, reason: name);
       }
       expect(OoConfig.parse(withUnexUrl('', url)).unexUrl, url);
       // YAML is written anew by guatiao_serde, so its comments go; the header line stays.
@@ -341,7 +383,7 @@ void main() {
   testWidgets('the settings view saves the address back to ai6.cfg', (
     tester,
   ) async {
-    var file = '#!json\n{"oo": {"appearance": {"theme": "dusk"}}}\n';
+    var file = '#!json\n{"oo": {"appearance": {"look": "dossier"}}}\n';
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -358,7 +400,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(file.split('\n').first, '#!json');
     expect(OoConfig.parse(file).unexUrl, Uri.parse('https://unex.example'));
-    expect(OoConfig.parse(file).theme, 'dusk');
+    expect(OoConfig.parse(file).choice.look, 'dossier');
     expect(find.textContaining('next start'), findsOneWidget);
   });
 
@@ -371,17 +413,17 @@ void main() {
       return http.Response(_documents['json']!, 200);
     });
     final config = await loadWebConfig(page, client: served);
-    expect(config.theme, 'red-file');
+    expect(config.choice, _redFile);
     SharedPreferences.setMockInitialValues({'oo.theme': 'classic'});
     final board = _board(config);
     addTearDown(board.dispose);
     await AppearancePreferences(SharedPreferences.getInstance()).restore(board);
-    expect(board.themeId, 'classic');
+    expect(board.look, const AppearanceChoice(look: 'dossier', mode: 'light'));
 
     final missing = MockClient((_) async => http.Response('', 404));
-    expect((await loadWebConfig(page, client: missing)).theme, isNull);
+    expect(await loadWebConfig(page, client: missing), same(OoConfig.none));
     final broken = MockClient((_) async => http.Response('#!ini\n', 200));
-    expect((await loadWebConfig(page, client: broken)).theme, isNull);
+    expect(await loadWebConfig(page, client: broken), same(OoConfig.none));
   });
 
   test(
@@ -489,7 +531,7 @@ void main() {
     final config = OoConfig.parse(_whole);
     expect(config.unexUrl, Uri.parse('https://ai6.example'));
     expect(config.caFile, 'enterprise-ca.pem');
-    expect(config.theme, 'red-file');
+    expect(config.choice, _redFile);
     expect(config.chat.width, 480);
     // A key of another program's section is not this program's to judge.
     OoConfig.parse('$_whole\n[station.anything]\nat = "all"\n');
@@ -524,7 +566,7 @@ void main() {
       ('unex: [$_planted\n', 'ai6.yaml', 'yaml'),
       ('[unex]\nurl = "$_planted"\n', 'ai6.cfg', 'unex.url'),
       (
-        '[oo.appearance]\ntheme = 1\nnote = "$_planted"\n',
+        '[oo.appearance]\nlook = 1\nnote = "$_planted"\n',
         'ai6.cfg',
         'oo.appearance.note',
       ),
@@ -548,14 +590,15 @@ void main() {
   test(
     'a file\'s extension fixes its format, as the Rust programs read it',
     () {
-      const json = '{"oo": {"appearance": {"theme": "red-file"}}}';
-      expect(OoConfig.parse(json, path: '/x/ai6.json').theme, 'red-file');
+      const json =
+          '{"oo": {"appearance": {"look": "red-file", "mode": "light"}}}';
+      expect(OoConfig.parse(json, path: '/x/ai6.json').choice, _redFile);
       expect(
         OoConfig.parse(
-          'oo:\n  appearance:\n    theme: red-file\n',
+          'oo:\n  appearance:\n    look: red-file\n    mode: light\n',
           path: 'ai6.yml',
-        ).theme,
-        'red-file',
+        ).choice,
+        _redFile,
       );
       expect(
         () => OoConfig.parse(json, path: 'ai6.cfg'),
@@ -649,7 +692,10 @@ void main() {
         Uri.parse('https://ai6.example'),
         reason: 'the page reaches the gateway at its public origin',
       );
-      expect(config.theme, 'night-ops');
+      expect(
+        config.choice,
+        const AppearanceChoice(look: 'office', mode: 'system'),
+      );
       expect(
         config.caFile,
         isNull,

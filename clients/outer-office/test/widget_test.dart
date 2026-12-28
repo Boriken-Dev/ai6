@@ -5,6 +5,7 @@ import 'dart:ui' show Size;
 
 import 'tab_finders.dart';
 
+import 'package:caney/appearance.dart' show AppearanceChoice;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -637,11 +638,9 @@ void main() {
 
   test('operator menu identity uses the authenticated gateway run', () async {
     final requests = <http.Request>[];
-    final themeWrites = <String>[];
     final board = MissionBoard(
       apiOrigin: Uri.parse('https://oo.example'),
       pollInterval: null,
-      onThemeChanged: (themeId) async => themeWrites.add(themeId),
       client: MockClient((request) async {
         requests.add(request);
         return http.Response(
@@ -671,14 +670,6 @@ void main() {
     expect(requests.single.url.path, '/v1/user/profile');
     expect(requests.single.headers['authorization'], 'Bearer operator-token');
     expect(board.canCreateMission('operation-alpha'), isFalse);
-
-    expect(board.themeId, 'night-ops');
-    board.setThemeId('light');
-    expect(board.themeId, 'light');
-    board.setThemeId('dusk-x');
-    expect(board.themeId, 'night-ops');
-    await Future<void>.delayed(Duration.zero);
-    expect(themeWrites, ['light', 'night-ops']);
   });
 
   test(
@@ -1317,7 +1308,7 @@ void main() {
     expect(find.textContaining('prompt'), findsNothing);
   });
 
-  testWidgets('operator menu shows account identity and theme preference', (
+  testWidgets('operator menu shows account identity and look preference', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(800, 1000);
@@ -1383,10 +1374,13 @@ void main() {
       findsNothing,
       reason: 'the popover is short; the account page has the rest',
     );
-    await tester.ensureVisible(find.text('Light'));
-    await tester.tap(find.text('Light'));
+    // The panel is narrow, so the modes are a menu.
+    await tester.ensureVisible(find.text('System'));
+    await tester.tap(find.text('System'));
     await tester.pumpAndSettle();
-    expect(board.themeId, 'light');
+    await tester.tap(find.text('Light').last);
+    await tester.pumpAndSettle();
+    expect(board.look, const AppearanceChoice(mode: 'light'));
     await tester.ensureVisible(find.byType(Switch));
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
