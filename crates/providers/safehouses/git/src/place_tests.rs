@@ -1020,6 +1020,51 @@ fn what_is_read_for_one_command_is_bounded_as_a_whole() {
     assert!(why.contains("carry_bytes"), "{why}");
 }
 
+/// A list of refs is one name a line: one line as long as the file is not held in memory.
+#[test]
+fn a_line_of_a_list_is_read_for_as_long_as_a_name_is() {
+    let ground = Ground::new();
+    let house = bounded(&ground.repo, crate::CARRY_BYTES, crate::OUTPUT_BYTES);
+    let commit = git(&ground.repo, &["rev-parse", "HEAD"]);
+    for name in ["packed-refs", "shallow"] {
+        let path = ground.repo.join(".git").join(name);
+        let long = format!("{} refs/tags/{}\n", commit.trim(), "a".repeat(70_000));
+        fs::write(&path, format!("# pack-refs with: peeled \n{long}")).unwrap();
+        if name == "shallow" {
+            fs::write(&path, format!("{}\n{long}", commit.trim())).unwrap();
+        }
+        let why = house.diff(1000).unwrap_err();
+        assert!(
+            why.contains(name) && why.contains("line 2 is too long"),
+            "{name}: {why}"
+        );
+        fs::remove_file(&path).unwrap();
+    }
+    let path = ground.repo.join(".git/packed-refs");
+    let short = format!("{} refs/tags/{}\n", commit.trim(), "a".repeat(200));
+    fs::write(&path, short).unwrap();
+    house.diff(1000).unwrap();
+}
+
+/// Entries that are read over count too: a directory full of them ends with the time.
+#[test]
+fn a_directory_is_walked_within_the_time_of_a_command() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    init(&repo, &[]);
+    fs::write(repo.join("a.md"), "a\n").unwrap();
+    commit_all(&repo, "a");
+    // No name of a ref, so nothing but the walk takes time for it.
+    fs::write(repo.join(".git/refs/heads/a.lock"), "").unwrap();
+    let place = || Place::open(&repo, &repo, Runner::default()).unwrap();
+    place().with_refs().unwrap();
+    let why = place().out_of_time().with_refs().err().unwrap();
+    assert!(
+        why.contains("git_timeout_ms") && why.contains("refs"),
+        "{why}"
+    );
+}
+
 #[test]
 fn a_file_is_read_within_the_time_of_a_command() {
     let root = tempfile::tempdir().unwrap();

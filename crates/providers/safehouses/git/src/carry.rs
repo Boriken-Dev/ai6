@@ -349,6 +349,7 @@ fn carry_new(from: &Path, to: &Dir, name: &OsStr) -> Result<fs::File, Failure> {
 /// may be yet.
 pub(crate) fn carry_tree(from: &Path, to: &Dir, but: &[&str]) -> Result<(), Failure> {
     for entry in entries(from)? {
+        let entry = entry?;
         let name = entry.file_name();
         if but.iter().any(|but| name == *but) {
             continue;
@@ -535,18 +536,24 @@ impl Desk {
     }
 }
 
-/// The git directories the repository `common` keeps for its copies.
-fn admins(common: &Path) -> Result<Vec<PathBuf>, Failure> {
+/// The git directories the repository `common` keeps for its copies, listed within the time of one
+/// command.
+fn admins(common: &Path, run: &Runner) -> Result<Vec<PathBuf>, Failure> {
     let dir = common.join("worktrees");
     // A link would have another directory's content taken for copies, and pruned.
     if !fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
         return Ok(Vec::new());
     }
-    Ok(entries(&dir)?
-        .into_iter()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .map(|entry| entry.path())
-        .collect())
+    let mut allowance = Allowance::of(run);
+    let mut admins = Vec::new();
+    for entry in entries(&dir)? {
+        let entry = entry?;
+        allowance.take(&entry.path(), 0)?;
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            admins.push(entry.path());
+        }
+    }
+    Ok(admins)
 }
 
 /// The `.git` the copy of `admin` has, there or not, as the file in `admin` that names it says.
@@ -559,9 +566,9 @@ fn dot_git_of(admin: &Path) -> Option<PathBuf> {
 /// The git directory the Station made for the copy at `path`, found from the repository `common`
 /// it is of by the file in it that names the copy, never from the copy's own `.git`, which a Run
 /// can replace.
-pub(crate) fn admin_of(common: &Path, path: &Path) -> Result<PathBuf, Failure> {
+pub(crate) fn admin_of(common: &Path, path: &Path, run: &Runner) -> Result<PathBuf, Failure> {
     let wanted = path.canonicalize().map_err(|error| fail(path, error))?;
-    for dir in admins(common)? {
+    for dir in admins(common, run)? {
         // The copy's `.git` may be gone.
         let copy = dot_git_of(&dir)
             .and_then(|dot| dot.parent().map(Path::to_owned))
@@ -580,8 +587,8 @@ pub(crate) fn admin_of(common: &Path, path: &Path) -> Result<PathBuf, Failure> {
 }
 
 /// Forgets the copies whose `.git` is gone, but one somebody locked.
-pub(crate) fn prune(common: &Path) -> Result<(), Failure> {
-    for admin in admins(common)? {
+pub(crate) fn prune(common: &Path, run: &Runner) -> Result<(), Failure> {
+    for admin in admins(common, run)? {
         let gone = dot_git_of(&admin).is_some_and(|dot| fs::symlink_metadata(dot).is_err());
         if gone && fs::symlink_metadata(admin.join("locked")).is_err() {
             remove_admin(&admin)?;
@@ -607,7 +614,7 @@ fn remove_admin(admin: &Path) -> Result<(), Failure> {
 /// rebase or a bisection there ends, as `refs/heads/…`.
 pub(crate) fn branches_in_use(source: &Place) -> Result<BTreeSet<String>, Failure> {
     let common = &source.dirs.common;
-    let mut of = admins(common)?;
+    let mut of = admins(common, &source.run)?;
     if !source.settings.bare {
         of.push(common.clone());
     }
@@ -675,9 +682,12 @@ fn fill_copy(
     }
     source.run(&args, &[])?;
     let own = entries(&source.dir().join("worktrees"))?
-        .into_iter()
-        .find(|entry| entry.file_name() != OWN_PLACE)
-        .ok_or("Git made no worktree")?;
+        .find(|entry| {
+            entry
+                .as_ref()
+                .map_or(true, |entry| entry.file_name() != OWN_PLACE)
+        })
+        .ok_or("Git made no worktree")??;
     let common = &source.dirs.common;
     let all = Dir::make(common, &common.join("worktrees"))?;
     let mut name = own.file_name();

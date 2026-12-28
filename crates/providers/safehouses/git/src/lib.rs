@@ -31,9 +31,9 @@ use ai6::guatiao::{FromValue, Schema, Status, ToValue, Value};
 
 use worktree::{Runner, Worktree};
 
-/// The most of a repository's own files that is read for one command: many times the index and
-/// the list of refs of the largest public repositories.
-const CARRY_BYTES: u64 = 1024 * 1024 * 1024;
+/// The most of a repository's own files that is read for one command: more than the index and the
+/// refs of the largest public repositories take, with every ref a file of its own.
+const CARRY_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The most one command may print.
 const OUTPUT_BYTES: u64 = 512 * 1024 * 1024;
@@ -73,7 +73,8 @@ pub struct GitConfig {
     pub measure_every_ms: u64,
     /// The most bytes of a repository's own files (its index, list of refs, logs, configuration)
     /// that are read for one Git command, all together, a sparse file by its length. Past it the
-    /// command is not run and the work stays where it is. Default 1073741824 (1 GiB).
+    /// command is not run and the work stays where it is. Default 268435456 (256 MiB), more than
+    /// the index and refs of the largest public repositories take.
     #[schema(format = "bytes")]
     #[map(default = CARRY_BYTES)]
     pub carry_bytes: u64,

@@ -1590,6 +1590,77 @@ fn objects_of_another_repository_are_not_pushed() {
     }
 }
 
+/// Nor is a commit of another repository listed as the work's own: neither its ID nor its subject
+/// is told, and the work counts as not saved anywhere.
+#[test]
+fn commits_of_another_repository_are_not_listed() {
+    for (what, cloned, address) in [
+        ("a copy", false, true),
+        ("a copy without an address", false, false),
+        ("a clone", true, true),
+    ] {
+        let ground = ground();
+        let other = another(&ground, "other", None);
+        let house = if cloned {
+            open(&clone_spec(&ground.remote, &ground.at("clone")))
+        } else {
+            let address = address.then_some(ground.remote.as_path());
+            open(&spec(&ground.repo, &ground.at("state"), "work", address))
+        };
+        let repo = if cloned { &house.path } else { &ground.repo };
+        borrow(repo, &text(&other.join(".git/objects")));
+        let theirs = git(&other, &["rev-parse", "HEAD"]);
+        git(&house.path, &["update-ref", "HEAD", theirs.trim()]);
+        let unexported = house.exports().unwrap().unexported;
+        assert!(
+            unexported.iter().any(|line| {
+                line.starts_with("commits: not known")
+                    && line.contains("where another repository keeps its objects")
+            }),
+            "{what}: {unexported:?}"
+        );
+        // `another` is that commit's subject, which would end a line of its own.
+        assert!(
+            !unexported.iter().any(|line| line.ends_with(" another")),
+            "{what}: {unexported:?}"
+        );
+    }
+}
+
+/// What a submodule's `.git` names is looked at and read as one: another repository named there
+/// just after is not.
+#[test]
+fn a_submodule_is_read_where_it_was_looked_at() {
+    let ground = ground();
+    let other = another(&ground, "other", None);
+    let theirs = git(&other, &["rev-parse", "HEAD"]);
+    let state = ground.at("state");
+    let house = open(&spec(&ground.repo, &state, "sub", None));
+    let sub = house.path.join("sub");
+    init(&sub, &[]);
+    fs::write(sub.join("inner.txt"), "work of the submodule\n").unwrap();
+    commit_all(&sub, "work of the submodule");
+    let ours = git(&sub, &["rev-parse", "HEAD"]);
+    let kept = ground.repo.join(".git/modules/sub");
+    fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    fs::rename(sub.join(".git"), &kept).unwrap();
+    let names = |dir: &Path| format!("gitdir: {}\n", text(dir));
+    fs::write(sub.join(".git"), names(&kept)).unwrap();
+    let (link, swapped) = (sub.join(".git"), names(&other.join(".git")));
+    ACT.set(Some(Box::new(move |command| {
+        if command == "a submodule is read" {
+            fs::write(&link, &swapped).unwrap();
+        }
+    })));
+    let place = house.place().unwrap();
+    let added = place.add_all(&[]);
+    ACT.set(None);
+    added.unwrap();
+    let staged = place.run(&["ls-files", "--stage", "sub"], &[]).unwrap();
+    assert!(staged.contains(ours.trim()), "{staged}");
+    assert!(!staged.contains(theirs.trim()), "{staged}");
+}
+
 /// One that is named only once the work is made ready is seen before the push.
 #[test]
 fn objects_borrowed_meanwhile_are_not_pushed() {
