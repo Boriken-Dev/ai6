@@ -196,6 +196,7 @@ impl TryFrom<AdbSettings> for Adb {
         files.deadline_ms =
             u64::try_from(settings.files_deadline.get().as_millis()).unwrap_or(u64::MAX);
         files.max_output = settings.files_max_output;
+        files.hard_links = settings.hard_links;
         let client = Arc::new(AdbClient { settings });
         let exec = Arc::new(CliExec::new(Arc::clone(&client)));
         Ok(Self {

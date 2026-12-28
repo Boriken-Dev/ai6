@@ -284,7 +284,8 @@ is wrong but possible. `ContractSettings` is `Copy` and every field has a defaul
 one script with `SHELL -c` through `exec` (argv only, so any exec source serves it). Directories open by absolute POSIX path. It
 offers `read`, `write`, `symlink`, `hard_link`, `set_mode`, `set_readonly`, `posix_paths` and lacks `confined`, `atomic_replace`,
 `set_times`, `sync`, `statvfs`, `list_stats`. `ShellFilesSettings { deadline_ms (60000), max_output (64 MiB), shell: ShellProgram
-(Sh | SystemBinSh | BinSh) }`, guatiao models. `quote(word)` quotes one word for a POSIX shell. A script's exit status 44-48 maps to
+(Sh | SystemBinSh | BinSh), hard_links (true) }`, guatiao models; with `hard_links` off, `hard_link` is lacked and answers
+`unsupported`. `quote(word)` quotes one word for a POSIX shell. A script's exit status 44-48 maps to
 `not_found`, `exists`, `not_empty`, `not_a_directory`, `is_a_directory`; any other failure is `io` with the status, never the
 script's output.
 

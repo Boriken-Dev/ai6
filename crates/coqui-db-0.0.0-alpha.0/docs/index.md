@@ -35,9 +35,15 @@ cargo add coqui-db --features sqlite,postgres
   infers as `BOOL`, `INT2`, `INT4`, `INT8`, `FLOAT8`, `TEXT`, `VARCHAR` or `BYTEA`; one it infers as
   `box`, `jsonb`, `timestamptz` or `float4` fails at bind time, so cast in the SQL (`$1::text::jsonb`,
   `$2::float8::real`) and read such a column back with `::text`.
+- **Copies.** `Database::copy_to` copies a SQLite database to a new file while it is written to: whole, of
+  one moment, its owner's alone on Unix. On PostgreSQL use `pg_dump`.
 - **Settings.** `Settings` is plain data with defaults; `non_defaults()` lists what differs.
   `session_setting` is PostgreSQL's `SET` on each connection; SQLite's per-connection settings are
-  `sqlite_pragma(name, value)`. `read_only(true)` opens a database that can only be read.
+  `sqlite_pragma(name, value)`. `read_only(true)` opens a database that can only be read;
+  a SQLite file whose folder cannot be written opens too when no changes wait in its log
+  (`ErrorKind::LogWaiting` otherwise), and nobody may write to it meanwhile.
+  `owner_only`, on by default, makes a new SQLite file its owner's alone on Unix; `Database::file_access`
+  says who may reach the file, one that was there included.
 - **Leases and claims.** `Leases` gives a name to one holder at a time and `Claims` hands ready rows
   to one worker at a time, both inside `Database::write` and on the database's clock; `Lease::next`
   is the rule, usable with no database. A claim's ready condition takes the claimer's own values as

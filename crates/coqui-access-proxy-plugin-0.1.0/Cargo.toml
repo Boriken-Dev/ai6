@@ -1,4 +1,4 @@
-# coqui-access/providers/access/proxy/plugin at 16dc4e1bbb7c02dfeebf1fc4fbe24d42ef2793b0, with what it inherits written out.
+# coqui-access/providers/access/proxy/plugin at 308a9e61c4449bfee774f7122e4a5f8ae940fd15, with what it inherits written out.
 [package]
 name = "coqui-access-proxy-plugin"
 description = "coqui-access-proxy as a library a host loads"

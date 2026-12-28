@@ -9,7 +9,6 @@
 #![warn(missing_docs)]
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
@@ -21,8 +20,8 @@ use coqui_access::{
 };
 use coqui_access_kit::table::check_intent;
 use coqui_access_kit::{
-    Argon2Params, DEFAULT_MAX_PASSWORD_BYTES, Keyed, MemoryTable, PasswordHasher, RecordLimits,
-    Reloading, SourceError, Table, check_keys, is_password_hash, refuse_owner, secret, unix_now,
+    Argon2Params, DEFAULT_MAX_PASSWORD_BYTES, Keyed, MemoryTable, PasswordHasher, RecordChecks,
+    RecordLimits, Reloading, SourceError, Table, is_password_hash, refuse_owner, secret, unix_now,
 };
 
 /// The most accounts a table may hold unless the builder says otherwise.
@@ -184,19 +183,19 @@ impl PasswordAccountsBuilder {
         self
     }
 
-    /// Loads the table and makes the provider.
+    /// Loads the table and makes the provider. An account that is invalid, or shares its name or
+    /// its id with another, is held and refused; the others sign in.
     ///
     /// # Errors
     ///
-    /// Returns an error when the table cannot be loaded or holds an invalid or duplicated
-    /// account.
+    /// Returns an error when the table cannot be loaded or holds too many accounts.
     pub fn build(self) -> Result<PasswordAccounts, SourceError> {
         let table = self
             .table
             .unwrap_or_else(|| Arc::new(MemoryTable::<AccountRecord>::new()));
         let (max, limits) = (self.max_accounts, self.limits);
         Ok(PasswordAccounts {
-            accounts: Reloading::new(table, move |records| validate(records, max, &limits))?,
+            accounts: Reloading::checked(table, checks(max, limits))?,
             hasher: PasswordHasher::new(self.argon2)
                 .map_err(SourceError::invalid)?
                 .max_password_bytes(self.max_password_bytes),
@@ -333,7 +332,7 @@ impl Accounts for PasswordAccounts {
                         expires_unix: None,
                         ..AccountInfo::default()
                     })
-                    .chain(records.unreadable().iter().map(AccountInfo::unreadable_at))
+                    .chain(records.unreadable_accounts(|_| None))
                     .collect())
             })
             .map_err(|reason| reason.reading("account table"))
@@ -406,36 +405,36 @@ impl Accounts for PasswordAccounts {
     }
 }
 
-fn validate(
-    accounts: &[AccountRecord],
-    max: usize,
-    limits: &RecordLimits,
-) -> Result<(), SourceError> {
-    check_keys(accounts, max)?;
-    let mut ids = BTreeSet::new();
-    for account in accounts {
-        if !limits.allows_field(&account.id)
-            || !limits.allows_field(&account.name)
-            || account.name.trim().is_empty()
-            || account.password_hash.len() > 1024
-            || !is_password_hash(&account.password_hash)
-            || !ids.insert(&account.id)
-            || !limits.allows_groups(&account.groups)
-            || account
-                .display_name
-                .as_ref()
-                .is_some_and(|value| !limits.allows_display_name(value))
-            || account
-                .email
-                .as_ref()
-                .is_some_and(|value| !limits.allows_email(value))
+/// What each account must be, and that no two have one name or one id.
+fn checks(max: usize, limits: RecordLimits) -> RecordChecks<AccountRecord> {
+    RecordChecks::new(max, move |account: &AccountRecord| {
+        if !limits.allows_field(&account.id) {
+            Some("the id is not valid")
+        } else if !limits.allows_field(&account.name) || account.name.trim().is_empty() {
+            Some("the name is not valid")
+        } else if account.password_hash.len() > 1024 || !is_password_hash(&account.password_hash) {
+            Some("the password hash is damaged")
+        } else if !limits.allows_groups(&account.groups) {
+            Some("the groups are not valid")
+        } else if account
+            .display_name
+            .as_ref()
+            .is_some_and(|value| !limits.allows_display_name(value))
         {
-            return Err(SourceError::invalid(
-                "an account entry is invalid or duplicated",
-            ));
+            Some("the display name is not valid")
+        } else if account
+            .email
+            .as_ref()
+            .is_some_and(|value| !limits.allows_email(value))
+        {
+            Some("the email address is not valid")
+        } else {
+            None
         }
-    }
-    Ok(())
+    })
+    .unshared("another record has the same id", |account| {
+        vec![Cow::Borrowed(account.id.as_str())]
+    })
 }
 
 #[cfg(test)]
@@ -625,37 +624,19 @@ mod tests {
     }
 
     #[test]
-    fn invalid_duplicated_and_oversized_tables_are_refused() {
+    fn an_oversized_table_is_refused() {
         let hash = hash_of("pw").unwrap();
-        let build = |records: Vec<AccountRecord>, max: usize| {
+        let build = |max: usize| {
             PasswordAccounts::builder()
-                .table(Arc::new(MemoryTable::from_records(records)))
+                .table(Arc::new(MemoryTable::from_records([
+                    AccountRecord::new("1", "a", hash.clone()),
+                    AccountRecord::new("2", "b", hash.clone()),
+                ])))
                 .max_accounts(max)
                 .build()
         };
-        assert!(build(vec![AccountRecord::new("1", "a", "not a hash")], 10).is_err());
-        assert!(
-            build(
-                vec![
-                    AccountRecord::new("1", "a", hash.clone()),
-                    AccountRecord::new("1", "b", hash.clone()),
-                ],
-                10
-            )
-            .is_err(),
-            "an id is not shared"
-        );
-        assert!(
-            build(
-                vec![
-                    AccountRecord::new("1", "a", hash.clone()),
-                    AccountRecord::new("2", "b", hash.clone()),
-                ],
-                1
-            )
-            .is_err()
-        );
-        assert!(build(vec![AccountRecord::new("1", "a", hash)], 1).is_ok());
+        assert!(build(1).is_err());
+        assert!(build(2).is_ok());
     }
 
     #[test]

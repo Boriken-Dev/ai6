@@ -27,8 +27,8 @@ use coqui_access::{
     Verdict, Waiting, methods, takes,
 };
 use coqui_access_kit::{
-    EnrolTarget, Keyed, MemoryTable, PutKind, RecordLimits, Reloading, Sealable, SourceError,
-    Table, TableChange, change_record, check_keys, check_put, claim_record, plan_enrol, secret,
+    EnrolTarget, Keyed, MemoryTable, PutKind, RecordChecks, RecordLimits, Reloading, Sealable,
+    SourceError, Table, TableChange, change_record, check_put, claim_record, plan_enrol, secret,
     unix_now,
 };
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
@@ -411,12 +411,13 @@ impl TotpBuilder {
         self
     }
 
-    /// Loads the tables and makes the provider.
+    /// Loads the tables and makes the provider. An account that is invalid, or shares its name with
+    /// another, is held and refused, as is such an enrolment waiting; the others sign in.
     ///
     /// # Errors
     ///
     /// When a setting means nothing (digits outside 6 to 8, a period of 0 seconds, no time to
-    /// enrol), or a table cannot be loaded or holds an invalid or duplicated account.
+    /// enrol), or a table cannot be loaded or holds too many accounts.
     pub fn build(self) -> Result<TotpAccounts, SourceError> {
         if !(6..=8).contains(&self.digits)
             || self.period == 0
@@ -438,10 +439,8 @@ impl TotpBuilder {
             .unwrap_or_else(|| Arc::new(MemoryTable::<PendingTotp>::new()));
         let (max, limits) = (self.max_records, self.limits);
         Ok(TotpAccounts {
-            records: Reloading::new(table, move |records| validate(records, max, &limits))?,
-            pending: Reloading::new(pending, move |records| {
-                validate_pending(records, max, &limits)
-            })?,
+            records: Reloading::checked(table, checks(max, limits))?,
+            pending: Reloading::checked(pending, pending_checks(max, limits))?,
             limits,
             issuer: self.issuer,
             algorithm: self.algorithm,
@@ -687,8 +686,8 @@ impl TotpAccounts {
         let found = match held {
             // One write, so the person is never seen without a record between the two.
             Err(SourceError::Unreadable) if account.reset && account.owner.is_none() => self
-                .records
-                .replace(administered(self.lost(&account.name), account, now))
+                .lost(&account.name)
+                .and_then(|lost| self.records.replace(administered(lost, account, now)))
                 .map(|()| true),
             held => held,
         }
@@ -696,9 +695,24 @@ impl TotpAccounts {
         self.reset_pending(account, found)
     }
 
-    /// What stands for a record that cannot be read while an administrator resets it.
-    fn lost(&self, name: &str) -> TotpRecord {
-        TotpRecord {
+    /// What stands for a record that cannot be read while an administrator resets it. Of one set
+    /// aside it keeps that it is disabled, which a reset does not lift, and whose it is.
+    fn lost(&self, name: &str) -> Result<TotpRecord, SourceError> {
+        let (disabled, owner) = self.records.read(|records| {
+            let mut held = records
+                .set_aside()
+                .iter()
+                .map(|aside| &aside.record)
+                .filter(|record| record.name == name);
+            let disabled = held.clone().any(|record| record.disabled);
+            let owner = held.next().and_then(|first| {
+                held.all(|other| other.owner == first.owner)
+                    .then(|| first.owner.clone())
+                    .flatten()
+            });
+            Ok((disabled, owner.filter(|owner| is_owner(Some(owner)))))
+        })?;
+        Ok(TotpRecord {
             name: name.to_owned(),
             label: None,
             secret: String::new(),
@@ -707,14 +721,14 @@ impl TotpAccounts {
             period: self.period,
             last_step: None,
             codes: Vec::new(),
-            disabled: false,
+            disabled,
             made_unix: None,
             failures: 0,
             locked_until_unix: None,
             reset: true,
             unlocked_unix: None,
-            owner: None,
-        }
+            owner,
+        })
     }
 
     /// After an administrator's change: a reset takes any matching enrolment waiting away too.
@@ -1020,7 +1034,7 @@ impl Accounts for TotpAccounts {
                         owner: record.owner.clone(),
                         ..AccountInfo::default()
                     })
-                    .chain(records.unreadable().iter().map(AccountInfo::unreadable_at))
+                    .chain(records.unreadable_accounts(|held| held.owner.as_deref()))
                     .collect())
             })
             .map_err(|reason| reason.reading("one-time code table"))
@@ -1144,50 +1158,61 @@ impl Accounts for TotpAccounts {
     }
 }
 
-fn validate(records: &[TotpRecord], max: usize, limits: &RecordLimits) -> Result<(), SourceError> {
-    check_keys(records, max)?;
-    for record in records {
-        let valid = limits.allows_field(&record.name)
-            && Algorithm::parse_word(&record.algorithm).is_some()
-            && (6..=8).contains(&record.digits)
-            && record.period >= 1
-            && (record.reset || unbase32(&record.secret).is_some_and(|key| !key.is_empty()))
-            && record.codes.iter().all(|code| secret::is_hash(code))
-            && record
-                .label
-                .as_deref()
-                .is_none_or(|label| limits.allows_display_name(label))
-            && record
-                .owner
-                .as_deref()
-                .is_none_or(|owner| !owner.is_empty() && !owner.contains('\0'));
-        if !valid {
-            return Err(SourceError::invalid("an account entry is invalid"));
-        }
-    }
-    Ok(())
+/// Whether `owner` could have been written by an enrolment.
+fn is_owner(owner: Option<&str>) -> bool {
+    owner.is_none_or(|owner| !owner.is_empty() && !owner.contains('\0'))
 }
 
-fn validate_pending(
-    entries: &[PendingTotp],
-    max: usize,
-    limits: &RecordLimits,
-) -> Result<(), SourceError> {
-    check_keys(entries, max)?;
-    for entry in entries {
-        let valid = limits.allows_field(&entry.name)
-            && Algorithm::parse_word(&entry.algorithm).is_some()
-            && (6..=8).contains(&entry.digits)
-            && entry.period >= 1
-            && unbase32(&entry.secret).is_some_and(|key| !key.is_empty())
-            && entry.codes.iter().all(|code| secret::is_hash(code))
-            && entry
-                .owner
-                .as_deref()
-                .is_none_or(|owner| !owner.is_empty() && !owner.contains('\0'));
-        if !valid {
-            return Err(SourceError::invalid("an enrolment entry is invalid"));
+/// Whether a record's secret is one: base32 of at least a byte.
+fn is_secret(secret: &str) -> bool {
+    unbase32(secret).is_some_and(|key| !key.is_empty())
+}
+
+/// Whether codes can be computed under these settings.
+fn is_setting(algorithm: &str, digits: u32, period: u32) -> bool {
+    Algorithm::parse_word(algorithm).is_some() && (6..=8).contains(&digits) && period >= 1
+}
+
+/// What each account must be, and that no two have one name, which is the person's id.
+fn checks(max: usize, limits: RecordLimits) -> RecordChecks<TotpRecord> {
+    RecordChecks::new(max, move |record: &TotpRecord| {
+        if !limits.allows_field(&record.name) {
+            Some("the name is not valid")
+        } else if !is_setting(&record.algorithm, record.digits, record.period) {
+            Some("the algorithm, digits or period is not valid")
+        } else if !record.reset && !is_secret(&record.secret) {
+            Some("the secret is damaged")
+        } else if !record.codes.iter().all(|code| secret::is_hash(code)) {
+            Some("a recovery code's digest is damaged")
+        } else if record
+            .label
+            .as_deref()
+            .is_some_and(|label| !limits.allows_display_name(label))
+        {
+            Some("the label is not valid")
+        } else if !is_owner(record.owner.as_deref()) {
+            Some("the owner is not valid")
+        } else {
+            None
         }
-    }
-    Ok(())
+    })
+}
+
+/// What each enrolment waiting must be, and that no two have one name.
+fn pending_checks(max: usize, limits: RecordLimits) -> RecordChecks<PendingTotp> {
+    RecordChecks::new(max, move |entry: &PendingTotp| {
+        if !limits.allows_field(&entry.name) {
+            Some("the name is not valid")
+        } else if !is_setting(&entry.algorithm, entry.digits, entry.period) {
+            Some("the algorithm, digits or period is not valid")
+        } else if !is_secret(&entry.secret) {
+            Some("the secret is damaged")
+        } else if !entry.codes.iter().all(|code| secret::is_hash(code)) {
+            Some("a recovery code's digest is damaged")
+        } else if !is_owner(entry.owner.as_deref()) {
+            Some("the owner is not valid")
+        } else {
+            None
+        }
+    })
 }

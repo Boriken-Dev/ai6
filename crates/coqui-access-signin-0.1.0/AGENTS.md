@@ -123,7 +123,7 @@ pub fn unreadable(accounts: &dyn Accounts) -> Result<Vec<String>, ProviderError>
   it (passkeys) is `NotEnrolled`.
 - Of several accounts the strictest counts: `CannotTell`, `Enrolled`, `Reset`, `NotEnrolled`.
 - An unreadable account under none of the names changes nothing, or one broken record would stop everybody: log those of
-  `unreadable` and show them to an administrator.
+  `unreadable` and show them to an administrator, with `AccountInfo::unreadable_reason` where `accounts()` gives one.
 - It reads the whole listing: ask it off an async runtime's threads.
 
 ## What a sign-in may use now, and why a step was refused

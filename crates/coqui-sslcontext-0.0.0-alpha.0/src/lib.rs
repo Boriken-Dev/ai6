@@ -19,6 +19,7 @@ mod issue;
 mod keylog;
 pub mod keystore;
 mod load;
+mod look;
 mod password;
 mod pin;
 mod pins;
@@ -27,6 +28,7 @@ mod secret;
 mod select;
 mod server;
 mod settings;
+mod system;
 #[cfg(feature = "testing")]
 #[cfg_attr(docsrs, doc(cfg(feature = "testing")))]
 pub mod testing;
@@ -48,6 +50,7 @@ pub use keystore::CngSource;
 pub use keystore::KeychainSource;
 #[cfg(feature = "pkcs11")]
 pub use keystore::{Pkcs11Source, Pkcs11SourceBuilder};
+pub use look::{Look, Problem, Shown};
 pub use password::KeyPassword;
 pub use pin::{KeystoreKind, Pin, PinAnswer, PinCallback, PinPurpose, PinRequest};
 pub use pins::Pins;

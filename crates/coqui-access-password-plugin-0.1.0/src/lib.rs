@@ -216,6 +216,34 @@ mod tests {
     }
 
     #[test]
+    fn a_bad_account_in_a_hand_written_file_closes_itself_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("accounts.toml");
+        let hash = PasswordHasher::new(cheap()).unwrap().hash("pw").unwrap();
+        let account = |id: &str, name: &str, hash: &str| {
+            format!("[[accounts]]\nid='{id}'\nname='{name}'\npassword_hash='{hash}'\n")
+        };
+        let text = [
+            account("1", "good", &hash),
+            account("2", "damaged", "x"),
+            account("3", "twice", &hash),
+            account("4", "twice", &hash),
+        ];
+        std::fs::write(&path, text.concat()).unwrap();
+        let provider = PasswordAccountsProvider::try_from(config(&path)).unwrap();
+        let good = provider.authenticate(attempt("good", "pw")).unwrap();
+        assert!(matches!(good, Verdict::Valid(_)));
+        assert!(provider.authenticate(attempt("damaged", "pw")).is_err());
+        assert!(provider.authenticate(attempt("twice", "pw")).is_err());
+        assert_eq!(provider.accounts().unwrap().len(), 3);
+        // Mended through the provider: the file keeps the good account alone.
+        provider.remove("twice".to_owned()).unwrap();
+        provider.remove("damaged".to_owned()).unwrap();
+        let kept = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(kept.matches("[[accounts]]").count(), 1, "{kept}");
+    }
+
+    #[test]
     fn a_bad_file_or_source_is_refused_and_no_source_is_memory() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("accounts.toml");

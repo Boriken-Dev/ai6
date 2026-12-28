@@ -334,6 +334,11 @@ fn table_error(error: SourceError) -> SessionError {
 }
 
 /// Which sessions of a person [`Sessions::end_all`] ends.
+///
+/// A session with an `approved` step (a device signed in from another one) also matches
+/// [`Password`](Self::Password), [`Certificate`](Self::Certificate),
+/// [`Passkey`](Self::Passkey) and [`Code`](Self::Code), whatever `keep` or id they name: which
+/// credential its approver had used is not recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Which<'a> {
     /// Every session of that person, unreadable records included.
@@ -367,6 +372,8 @@ impl Which<'_> {
         match self {
             Self::Every => true,
             Self::EveryBut(keep_id) => record.id != *keep_id,
+            // Whoever approved it may have used the credential that changed.
+            _ if has(methods::APPROVED) => true,
             Self::Password => has(methods::PASSWORD),
             Self::Certificate { keep } => {
                 has(methods::CERTIFICATE)
@@ -438,6 +445,11 @@ impl StandingSession {
     /// The session's identifier.
     pub fn id(&self) -> &str {
         &self.0.id
+    }
+
+    /// Whether a program signed in ([`SignedIn::program`]).
+    pub(crate) fn program(&self) -> bool {
+        self.0.signed_in.program
     }
 
     /// The sign-in steps that opened the session.

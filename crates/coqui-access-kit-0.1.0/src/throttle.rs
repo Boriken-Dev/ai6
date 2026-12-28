@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use coqui_access::guatiao::{FromValue, ToValue};
+use coqui_access::guatiao::{FromValue, Schema, ToValue};
 use coqui_builder::Describe;
 use zeroize::Zeroizing;
 
@@ -276,7 +276,7 @@ struct Counted {
 }
 
 /// One failure a record holds.
-#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue)]
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(crate = ::coqui_access::guatiao)]
 struct Tried {
     /// Which try it is, so it alone is taken back.
@@ -289,7 +289,7 @@ struct Tried {
 
 /// The tries one address, network, account, device or person made: digests and times, no
 /// names. What a shared table keeps.
-#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue)]
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(crate = ::coqui_access::guatiao)]
 pub struct Tries {
     key: String,
@@ -309,6 +309,11 @@ impl Keyed for Tries {
 }
 
 impl Tries {
+    /// Whether no try was made after `since`.
+    pub(crate) fn all_before(&self, since: i64) -> bool {
+        self.tries.iter().all(|tried| tried.at <= since)
+    }
+
     fn last(&self) -> i64 {
         self.tries
             .iter()
@@ -335,6 +340,7 @@ impl fmt::Debug for Device {
 const MARK_DOMAIN: &str = "coqui-access-kit device mark";
 const NAME_DOMAIN: &str = "coqui-access-kit throttle name";
 const DEVICE_ACCOUNT_DOMAIN: &str = "coqui-access-kit device account";
+const CODE_PERSON_DOMAIN: &str = "coqui-access-kit code person";
 const MARK_ID_BYTES: usize = 16;
 
 /// Marks a device that has signed in as an account: a token the host keeps in a cookie of its
@@ -690,7 +696,7 @@ fn count(value: u32) -> usize {
 
 /// The key an address is counted by: IPv4 as it is (an IPv4-mapped IPv6 address too), IPv6 by
 /// its /64; and, for IPv6, the /48 it is in.
-fn addresses(address: IpAddr) -> (String, Option<String>) {
+pub(crate) fn addresses(address: IpAddr) -> (String, Option<String>) {
     match address.to_canonical() {
         IpAddr::V6(ip) => {
             let bits = ip.to_bits();
@@ -1231,6 +1237,56 @@ impl Throttle {
             Step::Refused(reached) => Err(self.refused(reached, now)),
             Step::Full => Err(self.refused(Reached::for_all_of(Limit::Person, now, window), now)),
         }
+    }
+
+    /// Lets one typed code of a pairing through for `person`, asking from `address`: each holds
+    /// `per_person` (the person) and `per_address` (the address, when known) in a window. The
+    /// person's id is taken as it is written, so two ids never share a budget.
+    pub(crate) fn begin_code(
+        &self,
+        person: &str,
+        address: Option<IpAddr>,
+    ) -> Result<Attempt, Refused> {
+        let now = (self.clock)();
+        self.sweep(now);
+        let window = self.limits.window();
+        let person = secret::hash(person, Some(CODE_PERSON_DOMAIN));
+        let mut budgets = vec![(
+            format!("person:code:{}", &person[..32]),
+            Limit::Person,
+            count(self.limits.per_person),
+        )];
+        if let Some(address) = address {
+            budgets.push((
+                format!("addr:code:{}", addresses(address).0),
+                Limit::Address,
+                count(self.limits.per_address),
+            ));
+        }
+        let mut counted = Vec::new();
+        for (key, limit, most) in budgets {
+            let check = |tries: &[Tried]| Reached::of(limit, times(tries), most, window);
+            let rule = Rule {
+                horizon: window,
+                check: &check,
+                bounded: false,
+            };
+            let reached = match self.count_on(now, &key, None, &rule) {
+                Step::Counted(one) => {
+                    counted.push(one);
+                    continue;
+                }
+                Step::Refused(reached) => reached,
+                Step::Full => Reached::for_all_of(limit, now, window),
+            };
+            self.give_back(&counted);
+            return Err(self.refused(reached, now));
+        }
+        Ok(Attempt {
+            wait: Duration::ZERO,
+            counted,
+            held: None,
+        })
     }
 
     /// The try was no failure: what it counted is taken back.

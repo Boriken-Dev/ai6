@@ -23,6 +23,10 @@ pub const PASSKEY: &str = "passkey";
 /// own account, so it is offered before any step has named someone.
 pub const NEGOTIATE: &str = "negotiate";
 
+/// A signed-in person approved this device from another one. It names that person, and nothing
+/// was typed on the device.
+pub const APPROVED: &str = "approved";
+
 /// Methods that check a code against an account already named, so nothing is offered of them
 /// until an earlier step has named someone.
 pub const NEEDS_ACCOUNT: &[&str] = &[TOTP, RECOVERY_CODE];

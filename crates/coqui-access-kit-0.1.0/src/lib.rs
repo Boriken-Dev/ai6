@@ -12,6 +12,7 @@
 //! | `db` | Feature `db` (SQLite and PostgreSQL) or `db-sqlite` (SQLite alone): `AccessTables` and `DbTable`, every kind's records in one database through coqui-db's records, with `remove_account`. |
 //! | [`mod@throttle`] | [`Throttle`]: how often a sign-in may be tried, by address, network, account, known device and person, in this process or on a shared table; [`Devices`] marks a device that signed in. |
 //! | [`mod@flow`] | [`flow::Flow`]: a sign-in waiting between its steps, with try limits, concurrent step merging, and handover. |
+//! | [`mod@pairing`] | [`pairing::Pairings`]: a device signed in from another one, by a code a signed-in person approves or an offer the device takes. |
 //! | [`mod@session`] | [`session::Sessions`]: sessions a sign-in leaves behind, checked by reading one record, ended by time, sign-out or cause. |
 //! | [`mod@cookie`] | [`cookie::SessionCookie`] and [`cookie::own_page`]: `Set-Cookie` formatting, duplicate-refusing cookie reads, and `Origin`/`Sec-Fetch-Site` checks. |
 //! | `file` | Feature `file`: atomic private (`0600`) writes, bounded reads, change stamps, and `FileTable`, a table kept in one file in any serde format the caller supplies. |
@@ -41,6 +42,7 @@ pub mod file;
 pub mod flow;
 pub mod hash;
 pub mod matcher;
+pub mod pairing;
 pub mod pick;
 pub mod pins;
 pub mod record;
@@ -61,8 +63,9 @@ pub use hash::{
 pub use record::RecordLimits;
 pub use seal::{SealError, Sealable, Sealer};
 pub use table::{
-    EnrolTarget, Keyed, MemoryTable, Mutate, PutKind, Records, Reloading, Revision, Snapshot,
-    SourceError, Table, TableChange, Update, UpdateOne, change_record, check_field, check_intent,
-    check_keys, check_put, claim_record, plan_enrol, refuse_owner, unix_now,
+    EnrolTarget, Keyed, MemoryTable, Mutate, PutKind, RecordChecks, Records, Reloading, Revision,
+    SetAside, Snapshot, SourceError, Table, TableChange, Update, UpdateOne, change_record,
+    check_field, check_intent, check_keys, check_put, claim_record, plan_enrol, refuse_owner,
+    unix_now,
 };
 pub use throttle::{Devices, Throttle, ThrottleLimits};

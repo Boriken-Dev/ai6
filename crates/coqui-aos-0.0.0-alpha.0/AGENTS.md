@@ -7,7 +7,7 @@ Header-file-style reference for the `coqui-aos` crate: every public item with it
 | `fs` | `StdFs`, `std::fs` as a `FileSystem` | reading a directory from the operating system | on |
 | `serde` | `Serialize` and `Deserialize` for `SetupRecord` and `Phase` (`{"digest": ..., "phase": "install"}`) | keeping a setup record | off |
 | `index` | `coqui_aos::index`: an index of an overlay's knowledge on disk (passages, BM25, vectors, generations) and `IndexSearch`, a `SearchBackend` over it; reads and writes files, so not for wasm32 | searching knowledge | off |
-| `embeddings` | `index::HttpEmbedder`, an OpenAI-compatible `/v1/embeddings` client (`ureq`, the platform's certificate verifier) | search by meaning | off |
+| `embeddings` | `index::HttpEmbedder`, an OpenAI-compatible `/v1/embeddings` client (`coqui-syshttp`'s `ureq` agent: the system's certificates and proxy) | search by meaning | off |
 | `test-support` | `coqui_aos::vectors`: the specification's conformance vectors as a `Runner` (`std`, and `base64` for the vectors' bytes) | a consumer's own tests | off |
 
 MSRV Rust 1.89. Version `0.0.0-alpha.0`, not published; the API may change in any release before 1.0. A default build depends on `granit-parser` (the YAML parser `serde-saphyr` is built on), `guatiao` (the derives that describe `Settings`), `serde_json`, `sha2`, `tplx-rs` (the knowledge templates) and `toml`. `--no-default-features` compiles for `wasm32-unknown-unknown`. `serde_json` is re-exported as `coqui_aos::serde_json`, because the data model is its `Value` and `Map`, and its `preserve_order` feature is on for every crate in the build.
@@ -140,6 +140,8 @@ pub struct index::HttpEmbedder;   // `embeddings`: HttpEmbedder::new(base_url, m
 pub struct index::IndexSearch;    // IndexSearch::new().index(identity, Index).embedder(Box<dyn Embedder>): words always, meaning where an index holds the embedder's model; an auto search falls back to words with a note
 pub fn index::index_dir(state, overlay, digest) -> PathBuf;  variant_dir(version, model);  previous_version(..);  remove_other_versions(..)
 ```
+
+`HttpEmbedder` takes the system's proxy (the environment's proxy variables, else the operating system's settings; loopback always direct) and verifies an `https:` endpoint with the operating system against its own certificates; no list is built in. A PAC script off Windows and macOS needs `coqui-syshttp`'s `pac` feature and Negotiate or NTLM proxy login its `negotiate`, turned on by depending on the same revision. On a Unix system with no certificate store every request fails, plain HTTP included. On Android the program initializes `rustls-platform-verifier` before the first `https` request, or it panics.
 
 An index is chunked by Markdown heading then by size (a passage keeps its line range; a line longer than `chunk_bytes` is cut), scored by BM25 or by cosine over the embedder's vectors, seeded by each file's SHA-256, and written as a new generation beside the committed one and swapped in by one rename of `CURRENT`, so a failed write leaves the previous index. Two writers on one directory are not coordinated.
 

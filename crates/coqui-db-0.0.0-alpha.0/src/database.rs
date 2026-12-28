@@ -7,6 +7,7 @@
 pub(crate) mod pool;
 
 use core::time::Duration;
+use std::path::Path;
 
 use coqui_builder::{Datum, NonDefault, Shown};
 
@@ -150,8 +151,22 @@ impl DatabaseBuilder {
     }
 
     /// Whether the database may only be read; see [`Settings::read_only`]. Default `false`.
+    ///
+    /// A SQLite file in WAL mode in a folder that cannot be written is opened as immutable when
+    /// there is no `-wal` beside it or an empty one. **Nobody may write to the file meanwhile**:
+    /// SQLite takes no lock on it then and does not look for changes. This crate looks at the
+    /// file's length and time before and after each transaction, and answers `Contended` for one
+    /// it changed under; that is a help and no guarantee. With a `-wal` that holds something,
+    /// which SQLite cannot read there, `open` is [`ErrorKind::LogWaiting`].
     pub fn read_only(mut self, yes: bool) -> Self {
         self.settings.read_only = yes;
+        self
+    }
+
+    /// Whether a SQLite file the database makes is its owner's alone; see
+    /// [`Settings::owner_only`]. Default `true`.
+    pub fn owner_only(mut self, yes: bool) -> Self {
+        self.settings.owner_only = yes;
         self
     }
 
@@ -173,8 +188,9 @@ impl DatabaseBuilder {
     /// # Errors
     ///
     /// `Unsupported` when this build lacks the location's cargo feature (`sqlite`, `postgres`),
-    /// `InvalidLocation` for a location that could not work, `Unreachable` for a server that
-    /// cannot be reached for now, `Usage` for a pool of no connections, a session setting whose name is
+    /// `InvalidLocation` for a location that could not work (with
+    /// [`owner_only`](Self::owner_only), a link to nothing in a SQLite file's place),
+    /// `Unreachable` for a server that cannot be reached for now, `Usage` for a pool of no connections, a session setting whose name is
     /// not an identifier, or a SQLite pragma whose name or value is not one (on SQLite), and what
     /// the schema refuses.
     pub fn open(self) -> Result<Database> {
@@ -291,6 +307,22 @@ enum Backend {
     Postgres(Box<crate::postgres::Backend>),
 }
 
+/// Who may reach the file of a database: see [`Database::file_access`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum FileAccess {
+    /// Its owner alone, and the superuser.
+    OwnerOnly,
+    /// Others too.
+    Others {
+        /// The Unix permission bits (`0o644`) of the file, its `-wal` and its `-shm` together: a
+        /// bit is set when any of them has it.
+        mode: u32,
+    },
+    /// Not known: the system has no permission bits (Windows), or the file cannot be looked at.
+    Unknown,
+}
+
 /// An open database, with its schema in place.
 ///
 /// A handle is `Send + Sync` and may be used from any thread, async workers included; its calls
@@ -340,6 +372,20 @@ impl Database {
     #[must_use]
     pub fn non_defaults(&self) -> Vec<NonDefault> {
         non_defaults(&self.location, &self.settings)
+    }
+
+    /// Who may reach the SQLite file, its `-wal` and its `-shm` as they are at this call; `None`
+    /// for a server and for a database in memory. A file that was there before the database was
+    /// opened keeps its permissions whatever [`Settings::owner_only`] says, and this is where the
+    /// caller learns that others may read it.
+    #[must_use]
+    pub fn file_access(&self) -> Option<FileAccess> {
+        match &self.backend {
+            #[cfg(feature = "sqlite")]
+            Backend::Sqlite(backend) => backend.file_access(),
+            #[cfg(feature = "postgres")]
+            Backend::Postgres(_) => None,
+        }
     }
 
     /// Whether [`listen`](Self::listen) and [`Transaction::notify`] work on this database: true
@@ -501,6 +547,45 @@ impl Database {
         }
     }
 
+    /// Copies the database to a new file at `path` while it is read and written, whole and as one
+    /// moment had it: what is committed after the copy began is not in it.
+    ///
+    /// SQLite's online backup copies it page by page inside one read transaction, on a connection
+    /// of its own, so the copy ends however busy the writers are, takes no slot of the pool (but
+    /// for a database in memory) and, with the write-ahead log a database is opened with, holds up
+    /// no writer; the log grows meanwhile, since it cannot be emptied past the copy's moment. In
+    /// another journal mode a writer waits until the copy is made.
+    ///
+    /// The copy is its owner's alone, whatever the settings: on Unix mode `0600` from the call
+    /// that makes the file, and given to the folder's owner when the superuser makes it in another
+    /// user's; on Windows it takes its folder's access list. It is written beside
+    /// `path`, under that name and `.<16 hex digits>.part`, and gets its name once it is whole. A
+    /// failure removes it; a process killed meanwhile leaves the `.part` file, or an empty file at
+    /// `path` when killed in the instant before the rename, never half a copy there.
+    ///
+    /// # Errors
+    ///
+    /// `Unsupported` on PostgreSQL, whose `pg_dump` does this. `Conflict` when there is anything at
+    /// `path`, a link included, which is left as it is. `InvalidLocation` when its folder does not
+    /// exist, `PermissionDenied` when the folder may not be written, `TimedOut` for a lock held
+    /// longer than the busy timeout, and the database's own otherwise.
+    pub fn copy_to(&self, path: &Path) -> Result<()> {
+        match &self.backend {
+            #[cfg(feature = "sqlite")]
+            Backend::Sqlite(backend) => {
+                self.counters.statement();
+                backend.copy_to(path)
+            }
+            #[cfg(feature = "postgres")]
+            Backend::Postgres(_) => {
+                let _ = path;
+                Err(Error::unsupported(
+                    "a PostgreSQL database is not copied to a file here: use pg_dump",
+                ))
+            }
+        }
+    }
+
     /// `PermissionDenied` for a database opened read-only.
     fn refuse_write(&self) -> Result<()> {
         if self.settings.read_only {
@@ -581,13 +666,22 @@ impl Database {
                     failed: None,
                     clock: None,
                 };
-                let value = work(&mut tx)?;
+                let value = match work(&mut tx) {
+                    Ok(value) => value,
+                    Err(failure) => {
+                        drop(tx);
+                        // A file that changed under the read may have read as a damaged one.
+                        connection.unchanged()?;
+                        return Err(failure);
+                    }
+                };
                 // Work that went on after a failed statement ends in it, as on PostgreSQL;
                 // dropping the transaction rolls it back.
                 if let Some(failure) = tx.went_on().filter(|_| !lone && access != Access::Read) {
                     return Err(failure.into());
                 }
                 tx.commit()?;
+                connection.unchanged()?;
                 Ok(value)
             }
             #[cfg(feature = "postgres")]

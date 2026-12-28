@@ -307,6 +307,20 @@ fn a_source_reads_from_configuration_and_needs_a_format() {
 }
 
 #[test]
+fn a_name_twice_in_a_file_is_refused_alone_and_replaced_by_one_record() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("items.json");
+    let written = r#"{"items": [{"name": "a"}, {"name": "b"}, {"name": "a", "count": 2}]}"#;
+    std::fs::write(&path, written).unwrap();
+    let table = table(&path, Format::Json);
+    assert_eq!(table.get("a"), Err(SourceError::Unreadable));
+    assert_eq!(table.get("b").unwrap(), Some(item("b")));
+    assert_eq!(table.put_new(item("a")), Err(SourceError::Taken));
+    table.replace(item("a")).unwrap();
+    assert_eq!(table.load().unwrap().records, [item("b"), item("a")]);
+}
+
+#[test]
 fn mutate_removes_and_puts_in_one_file_write() {
     for format in FORMATS {
         let directory = tempfile::tempdir().unwrap();

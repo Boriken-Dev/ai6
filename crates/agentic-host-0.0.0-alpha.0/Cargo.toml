@@ -1,4 +1,4 @@
-# agentic-host/crates/agentic-host at db1f2a71ea7c0e67ae666c12a3e3bf8637dd258e, with what it inherits written out.
+# agentic-host/crates/agentic-host at 86eb5cb2a44ea3df87c1e773b9ea02dbf3c97647, with what it inherits written out.
 test = [{ name = "contract", required-features = ["contract", "testing"] }]
 [package]
 name = "agentic-host"
@@ -26,18 +26,18 @@ testing = []
 [dependencies]
 [dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "60dded531dc11a90329eb705c0d4b59d0886dda8"
+rev = "ff2fb24a349155f6fb4f9ca7a9012fe189083470"
 default-features = false
 features = ["provider"]
 [dev-dependencies]
 [dev-dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "60dded531dc11a90329eb705c0d4b59d0886dda8"
+rev = "ff2fb24a349155f6fb4f9ca7a9012fe189083470"
 default-features = false
 features = ["provider", "load"]
 [dev-dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "60dded531dc11a90329eb705c0d4b59d0886dda8"
+rev = "ff2fb24a349155f6fb4f9ca7a9012fe189083470"
 default-features = false
 features = ["json"]
 [lints]

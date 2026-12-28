@@ -20,6 +20,7 @@ mod ceremony;
 mod records;
 mod settings;
 
+use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,8 +31,8 @@ use coqui_access::{
 };
 use coqui_access_kit::table::check_intent;
 use coqui_access_kit::{
-    EnrolTarget, Keyed, MemoryTable, PutKind, RecordLimits, Reloading, SourceError, Table,
-    TableChange, change_record, check_keys, check_put, claim_record, plan_enrol, secret, unix_now,
+    EnrolTarget, Keyed, MemoryTable, PutKind, RecordChecks, RecordLimits, Reloading, SourceError,
+    Table, TableChange, change_record, check_put, claim_record, plan_enrol, secret, unix_now,
 };
 use coqui_builder::{Datum, NonDefault, Shown};
 use coqui_peer::WaitingLimits;
@@ -300,7 +301,9 @@ impl PasskeysBuilder {
         self
     }
 
-    /// Loads the tables and makes the provider.
+    /// Loads the tables and makes the provider. An account that is invalid, or shares its name or
+    /// its id with another, is held and refused, as is a registration waiting that is invalid; the
+    /// others sign in.
     ///
     /// # Errors
     ///
@@ -308,7 +311,7 @@ impl PasskeysBuilder {
     /// query or a fragment, or whose host is neither the `rp_id` nor under it, could never sign
     /// anyone in), no algorithm is offered or `eddsa` is, an attestation authority is given with
     /// no attestation asked for or cannot be read, no time is given to register or sign in, or a
-    /// table cannot be loaded or holds an invalid or duplicated record.
+    /// table cannot be loaded or holds too many records.
     pub fn build(self) -> Result<Passkeys, SourceError> {
         let rp_id = self
             .rp_id
@@ -377,10 +380,8 @@ impl PasskeysBuilder {
         let (max, limits) = (self.max_records, self.limits);
         Ok(Passkeys {
             core,
-            accounts: Reloading::new(table, move |records| validate(records, max, &limits))?,
-            pending: Reloading::new(pending, move |records| {
-                validate_pending(records, max, &limits)
-            })?,
+            accounts: Reloading::checked(table, checks(max, limits))?,
+            pending: Reloading::checked(pending, pending_checks(max, limits))?,
             ceremonies,
             limits,
             cas,
@@ -454,64 +455,68 @@ fn parse_origin(text: &str, rp_id: &str) -> Result<Url, SourceError> {
     Ok(url)
 }
 
-fn validate(
-    records: &[PasskeyAccount],
-    max: usize,
-    limits: &RecordLimits,
-) -> Result<(), SourceError> {
-    check_keys(records, max)?;
-    for record in records {
-        let valid = limits.allows_field(&record.name)
-            && record.id.len() == 32
-            && record
+/// Whether `owner` could have been written by an enrolment.
+fn is_owner(owner: Option<&str>) -> bool {
+    owner.is_none_or(|owner| !owner.is_empty() && !owner.contains('\0'))
+}
+
+/// What each account must be, and that no two have one name or one id. A passkey names its account
+/// by the id, so an id of two accounts would sign one person in as the other.
+fn checks(max: usize, limits: RecordLimits) -> RecordChecks<PasskeyAccount> {
+    RecordChecks::new(max, move |record: &PasskeyAccount| {
+        let label_allowed =
+            |label: Option<&str>| label.is_none_or(|label| limits.allows_display_name(label));
+        if !limits.allows_field(&record.name) {
+            Some("the name is not valid")
+        } else if record.id.len() != 32
+            || !record
                 .id
                 .bytes()
                 .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-            && limits.allows_groups(&record.groups)
-            && record
-                .display_name
-                .as_deref()
-                .is_none_or(|name| limits.allows_display_name(name))
-            && record
-                .owner
-                .as_deref()
-                .is_none_or(|owner| !owner.is_empty() && !owner.contains('\0'))
-            && record.credentials.iter().all(|credential| {
-                !credential.id.is_empty()
-                    && credential
-                        .label
-                        .as_deref()
-                        .is_none_or(|label| limits.allows_display_name(label))
-            });
-        if !valid {
-            return Err(SourceError::invalid("an account entry is invalid"));
+        {
+            Some("the id is not 32 lowercase hex digits")
+        } else if !limits.allows_groups(&record.groups) {
+            Some("the groups are not valid")
+        } else if !label_allowed(record.display_name.as_deref()) {
+            Some("the display name is not valid")
+        } else if !is_owner(record.owner.as_deref()) {
+            Some("the owner is not valid")
+        } else if record.credentials.iter().any(|held| held.id.is_empty()) {
+            Some("a passkey has no id")
+        } else if !record
+            .credentials
+            .iter()
+            .all(|held| label_allowed(held.label.as_deref()))
+        {
+            Some("a passkey's label is not valid")
+        } else {
+            None
         }
-    }
-    Ok(())
+    })
+    .unshared("another record has the same id", |record| {
+        vec![Cow::Borrowed(record.id.as_str())]
+    })
 }
 
-fn validate_pending(
-    entries: &[PendingRegistration],
-    max: usize,
-    limits: &RecordLimits,
-) -> Result<(), SourceError> {
-    check_keys(entries, max)?;
-    for entry in entries {
-        let valid = limits.allows_field(&entry.name)
-            && entry.id.len() == 32
-            && entry
-                .display_name
-                .as_deref()
-                .is_none_or(|name| limits.allows_display_name(name))
-            && entry
-                .owner
-                .as_deref()
-                .is_none_or(|owner| !owner.is_empty() && !owner.contains('\0'));
-        if !valid {
-            return Err(SourceError::invalid("a registration entry is invalid"));
+/// What each registration waiting must be. Its id may be another's: one person renamed has two.
+fn pending_checks(max: usize, limits: RecordLimits) -> RecordChecks<PendingRegistration> {
+    RecordChecks::new(max, move |entry: &PendingRegistration| {
+        if !limits.allows_field(&entry.name) {
+            Some("the name is not valid")
+        } else if entry.id.len() != 32 {
+            Some("the id is not 32 lowercase hex digits")
+        } else if entry
+            .display_name
+            .as_deref()
+            .is_some_and(|name| !limits.allows_display_name(name))
+        {
+            Some("the display name is not valid")
+        } else if !is_owner(entry.owner.as_deref()) {
+            Some("the owner is not valid")
+        } else {
+            None
         }
-    }
-    Ok(())
+    })
 }
 
 /// Passkeys as an [`Accounts`] and [`Directory`] implementation; with the `ceremony` module's
@@ -954,7 +959,8 @@ impl Passkeys {
     /// An administrator's reset: every passkey and any registration waiting go; the account
     /// stays, so its id and groups do. An account whose record cannot be read goes whole when no
     /// owner is set, since nothing of it can be kept: the way out for an administrator whose
-    /// sealing key is gone.
+    /// sealing key is gone. One set aside that says it is disabled is refused instead, or the reset
+    /// would let the person register again: removing it is for the administrator to ask.
     fn reset(&self, account: &AccountPut) -> Result<PutOutcome, ProviderError> {
         let held = match self.accounts.get(&account.name) {
             Ok(held) => Some(held),
@@ -968,24 +974,40 @@ impl Passkeys {
             return Err(ProviderError::not_found("there is no such account"));
         }
         if account.intent.is_some() {
-            check_intent(account.intent, held.as_ref().is_some_and(Option::is_some))
+            // One that cannot be read is held.
+            check_intent(account.intent, held.as_ref().is_none_or(Option::is_some))
+                .map_err(|reason| reason.writing("passkey table"))?;
+        }
+        if held.is_none() {
+            self.accounts
+                .read(|records| {
+                    let disabled = records
+                        .set_aside()
+                        .iter()
+                        .any(|aside| aside.record.name == account.name && aside.record.disabled);
+                    if disabled {
+                        return Err(SourceError::Disabled);
+                    }
+                    Ok(())
+                })
                 .map_err(|reason| reason.writing("passkey table"))?;
         }
         let waiting = if held.is_none() {
             self.pending
                 .remove(&account.name)
                 .map_err(|reason| reason.writing("passkey table"))?
-        } else if self
-            .pending
-            .get(&account.name)
-            .map_err(|reason| reason.reading("passkey table"))?
-            .is_some_and(|entry| account.owner.is_none() || entry.owner == account.owner)
-        {
-            self.pending
-                .remove(&account.name)
-                .map_err(|reason| reason.writing("passkey table"))?
         } else {
-            false
+            let theirs = match self.pending.get(&account.name) {
+                Ok(entry) => entry
+                    .is_some_and(|entry| account.owner.is_none() || entry.owner == account.owner),
+                Err(SourceError::Unreadable) => account.owner.is_none(),
+                Err(reason) => return Err(reason.reading("passkey table")),
+            };
+            theirs
+                && self
+                    .pending
+                    .remove(&account.name)
+                    .map_err(|reason| reason.writing("passkey table"))?
         };
         if held.is_none() {
             self.accounts
@@ -1067,7 +1089,7 @@ impl Accounts for Passkeys {
                         owner: record.owner.clone(),
                         ..AccountInfo::default()
                     })
-                    .chain(records.unreadable().iter().map(AccountInfo::unreadable_at))
+                    .chain(records.unreadable_accounts(|held| held.owner.as_deref()))
                     .collect())
             })
             .map_err(|reason| reason.reading("passkey table"))

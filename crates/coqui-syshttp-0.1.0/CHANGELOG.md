@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On a Unix system without a certificate store plain `http:` works, and `https:` fails with an error that names the store.
 - A `ureq` read over plain `http:` that a signal or a stop interrupts, which Linux does not restart when the read has
   a time limit, goes on for what is left of the limit instead of failing the request.
 - A jar token is sent only over `https:` or to a loopback host, and only to the port it is kept for (the host's entry
@@ -49,6 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `stream::Dialer` (feature `stream`): an encrypted connection through the system's proxy for a protocol of the caller's,
+  and a look at a server's certificate on the same way. The `hyper` connector is built on it.
 - `reqwest` failover: with `failover` on (the default) the builder starts a `coqui_proxy::relay` on the
   caller's Tokio runtime and gives `reqwest` that loopback proxy and its random credential as its only proxy, so
   `failover`, `bad_proxy_ttl`, SOCKS 4, Negotiate and NTLM login and the connector's reply limits apply; the relay

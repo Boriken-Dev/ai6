@@ -25,7 +25,7 @@ pub struct Pin {
 }
 
 /// The two kinds, as the program tells them apart.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Kind {
     Fingerprint,
     Key,

@@ -81,7 +81,7 @@ origin; an origin that is not http or https, has a path, a query, a fragment or 
 host is neither the `rp_id` nor under it (it could never sign anyone in); no algorithm, or `eddsa`
 (`webauthn-rs-core` does not verify EdDSA signatures); attestation authorities with `attestation` none,
 or one that is not a PEM certificate; no time (`enrol_seconds`, `ceremony_seconds` 0); a table that
-cannot be loaded or holds an invalid or duplicated record. Everything else is a choice.
+cannot be loaded or holds too many records. Everything else is a choice.
 `non_defaults()` lists the settings that differ from the defaults in what a passkey proves: `user_verification` other
 than required, `resident_key` other than required, `allow_subdomains`, `allow_any_port`,
 `counter_regression` refuse, and each origin that is not https (a loopback host is not listed).
@@ -152,21 +152,26 @@ than required, `resident_key` other than required, `allow_subdomains`, `allow_an
   report 0 and are not checked.
 - The provider does **not** throttle answers: the consumer's per-address throttle counts each one.
 
-## A record that cannot be read
+## A record that cannot be read or used
 
 A table that reads record by record (a `DbTable`, sealed or not) may hold a record it cannot read or open (sealed under a key
-no longer given, say). The provider never answers "no such account" for it:
+no longer given, say), and any table one that reads and is wrong: groups or an owner that are not valid, a name
+or an id another account has. A passkey's own `key` text is read only when it is used.
+It closes its own account and no other, at start-up and while running; those that share are all closed. More than the most
+records, or a file that does not parse, is an error for all. The provider never answers "no such account" for such a record:
 
 - `accounts()` lists it under its key (the name) as `AccountInfo::unreadable_at`: `unreadable: Some(true)`, `id` the same key,
   no `credentials`.
   A host treats it as enrolled and refused. `waiting()` lists an unreadable registration by its name with no `seen_unix`.
+  One that was read has `unreadable_reason` too, a fixed text for the log, at every call.
 - A challenge for that name, `lookup` by `name` of it and by `id` finding nobody while the table holds one, beginning or
   confirming a registration, `disabled`, `groups`, `unlock`, `remove:<id>` and `label:<id>` for it are `GUATIAO_ERR_INTERNAL`
   (could not find out), never `NOT_FOUND`, `None` or `Unknown`.
 - A passkey presented with no name whose user handle matches no account read, while the table holds one it cannot read, is
   `GUATIAO_ERR_INTERNAL`.
 - An administrator gets out of it: `reset` of that name removes the account whole (its id and groups cannot be kept), and
-  `remove` takes it.
+  `remove` takes it. A `reset` of one that was read and is disabled is refused (`error::disabled()`): the person could
+  register again.
 - `PasskeyAccount` (each passkey's `key`, part `credential:<id>`: no secret, but sealed it cannot be swapped or wound back),
   `PendingRegistration` and `Ceremony` (part `state`) implement the kit's `Sealable`.
 

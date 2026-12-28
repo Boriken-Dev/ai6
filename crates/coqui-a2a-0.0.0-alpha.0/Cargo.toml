@@ -1,4 +1,4 @@
-# coqui-a2a/crates/coqui-a2a at bec2d26de1e9908442e8a39e62074ab8bba466a6, with what it inherits written out.
+# coqui-a2a/crates/coqui-a2a at 9767896c5d56e28117926b896e9a3beb4a2115e6, with what it inherits written out.
 bin = [{ name = "coqui-a2a", path = "src/main.rs", required-features = ["cli"] }]
 [package]
 name = "coqui-a2a"
@@ -73,7 +73,7 @@ features = ["derive", "env"]
 optional = true
 [dependencies.agentic-peer]
 git = "https://github.com/Boriken-Dev/agentic-peer"
-rev = "0ebb95836f88747ea2b31d4aee072e5314a31a96"
+rev = "7fb6e6d3017aac82b0bf0ea36cf24ff0c15d0578"
 optional = true
 [dependencies.coqui-peer-webcrypto]
 git = "https://github.com/Boriken-Dev/coqui-peer-webcrypto"
@@ -81,7 +81,7 @@ rev = "7c6b7456637f0f2963657a59bdc38a3d36997b6a"
 optional = true
 [dependencies.coqui-transport-web]
 git = "https://github.com/Boriken-Dev/coqui-transport-web"
-rev = "e5d22ca62ff894c3285eb77e388709ac0ca32ab6"
+rev = "171a3ac9d6c680560f0af0082e51e0b2db6741ce"
 features = ["websocket"]
 optional = true
 [dependencies.coqui-peer]
@@ -107,14 +107,14 @@ rev = "0596853f416c178d3c600ae243554953e91d9f27"
 features = ["sealed", "forward"]
 [dev-dependencies.coqui-acp]
 git = "https://github.com/Boriken-Dev/coqui-acp"
-rev = "417973e0db474c0e03798053ef25a858870e4a86"
+rev = "d0269e0f3ee27e9846a6dcf3741c02519b01bef0"
 [dev-dependencies.coqui-peer-webcrypto]
 git = "https://github.com/Boriken-Dev/coqui-peer-webcrypto"
 rev = "7c6b7456637f0f2963657a59bdc38a3d36997b6a"
 features = ["pin"]
 [dev-dependencies.coqui-transport-web]
 git = "https://github.com/Boriken-Dev/coqui-transport-web"
-rev = "e5d22ca62ff894c3285eb77e388709ac0ca32ab6"
+rev = "171a3ac9d6c680560f0af0082e51e0b2db6741ce"
 features = ["websocket"]
 [lints]
 [lints.rust]

@@ -1,4 +1,4 @@
-# coqui-syshttp/. at 0ff70db1660dcdf941830eca74e0de6f5ec7e638, with what it inherits written out.
+# coqui-syshttp/. at df4f353b05d29a33a77095fbb97f27c0df2a3283, with what it inherits written out.
 [package]
 name = "coqui-syshttp"
 version = "0.1.0"
@@ -23,7 +23,8 @@ negotiate = ["coqui-proxy/negotiate"]
 tls = ["dep:coqui-sslcontext", "coqui-sslcontext/system", "coqui-proxy/tls"]
 pkcs11 = ["tls", "coqui-sslcontext/pkcs11"]
 ureq = ["tls", "dep:ureq", "dep:rustls"]
-hyper = ["tls", "coqui-proxy/hyper", "dep:hyper", "dep:hyper-util", "dep:tokio", "dep:tokio-rustls", "dep:tower-service"]
+stream = ["tls", "coqui-proxy/tokio", "dep:rustls", "dep:tokio", "tokio/time", "dep:tokio-rustls"]
+hyper = ["stream", "coqui-proxy/hyper", "dep:hyper", "dep:hyper-util", "dep:tower-service"]
 reqwest = ["tls", "coqui-proxy/relay", "dep:reqwest", "dep:rustls", "dep:tracing", "dep:tokio"]
 reqwest-blocking = ["reqwest", "reqwest/blocking", "coqui-proxy/relay-blocking"]
 session = ["ureq", "psl", "dep:url", "dep:regex", "dep:flate2", "dep:percent-encoding", "dep:encoding_rs"]
@@ -34,10 +35,10 @@ session-reqwest = ["session", "reqwest", "reqwest/cookies"]
 thiserror = "2"
 [dependencies.coqui-proxy]
 git = "https://github.com/Boriken-Dev/coqui-proxy"
-rev = "273179c67a70b40654cc133637b70fe2437da710"
+rev = "3fc56a4da42636f7de285ed480aa34bbfee1c7ee"
 [dependencies.coqui-sslcontext]
 git = "https://github.com/Boriken-Dev/coqui-sslcontext"
-rev = "43df03bda546546e216108db4b69ae004823a8f8"
+rev = "9eecec496505f9931390496fbce97df42566a266"
 optional = true
 [dependencies.tracing]
 version = "0.1"

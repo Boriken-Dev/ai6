@@ -129,18 +129,22 @@ impl Accounts for TotpAccounts { /* accounts, put, remove, waiting */ }
 - Who may call `put` and `remove` (a person under an `enrol` decision, or an administrator) is the
   consumer's.
 
-## A record that cannot be read
+## A record that cannot be read or used
 
 A table that reads record by record (a `DbTable`, sealed or not) may hold a record it cannot read or open (sealed under a key
-no longer given, say). The provider never answers "no such account" for it:
+no longer given, say), and any table one that reads and is wrong: a damaged secret, digits or a period out of
+range, a name (the person's id) another record has.
+It closes its own account and no other, at start-up and while running; those that share are all closed. More than the most
+records, or a file that does not parse, is an error for all. The provider never answers "no such account" for such a record:
 
 - `accounts()` lists it under its key, the `Person::id`, as `name` and `id` with `unreadable: Some(true)`. A host treats it as
   enrolled (the person has a code) and refused: it never skips the code step for it. `waiting()` lists an unreadable
-  enrolment by its name with no `seen_unix`.
+  enrolment by its name with no `seen_unix`. One that was read has `unreadable_reason` too, a fixed text for the log, at every call.
 - `authenticate` (a code or a recovery code), beginning an enrolment (with or without `proved_current`), confirming one,
   `disabled` and `unlock` for that account are `GUATIAO_ERR_INTERNAL` (could not find out), never `Unknown` or a new secret.
 - An administrator gets out of it: `reset` replaces the record with a reset mark (`AccountInfo::reset: Some(true)`), after which
-  the person enrols again; `remove` takes it.
+  the person enrols again; `remove` takes it. The mark keeps what a record that was read says of `disabled` and `owner`, so a
+  reset lets nobody back whom an administrator stopped.
 - `TotpRecord` and `PendingTotp` implement the kit's `Sealable` (part `secret`; a reset record has none), so a sealed `DbTable`
   keeps the secret sealed.
 

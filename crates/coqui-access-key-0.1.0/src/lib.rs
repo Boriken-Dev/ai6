@@ -9,7 +9,6 @@
 #![warn(missing_docs)]
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
@@ -21,7 +20,7 @@ use coqui_access::{
 };
 use coqui_access_kit::table::check_intent;
 use coqui_access_kit::{
-    KeyHash, Keyed, MemoryTable, RecordLimits, Reloading, SourceError, Table, check_keys,
+    KeyHash, Keyed, MemoryTable, RecordChecks, RecordLimits, Reloading, SourceError, Table,
     generate_key, is_key_hash, refuse_owner, secret, unix_now, verify_key,
 };
 
@@ -187,12 +186,13 @@ impl KeysBuilder {
         self
     }
 
-    /// Loads the table and makes the provider.
+    /// Loads the table and makes the provider. An account that is invalid, or shares its name, its
+    /// id or its key with another, is held and refused; the others are taken.
     ///
     /// # Errors
     ///
     /// Returns an error when the prefix is empty or not printable, or the table cannot be
-    /// loaded or holds an invalid or duplicated key.
+    /// loaded or holds too many keys.
     pub fn build(self) -> Result<Keys, SourceError> {
         if self.prefix.is_empty() || self.prefix.chars().any(char::is_control) {
             return Err(SourceError::invalid(
@@ -207,7 +207,7 @@ impl KeysBuilder {
             prefix: self.prefix,
             hash: self.hash,
             limits,
-            keys: Reloading::new(table, move |records| validate(records, max, &limits))?,
+            keys: Reloading::checked(table, checks(max, limits))?,
         })
     }
 }
@@ -341,7 +341,7 @@ impl Accounts for Keys {
                         expires_unix: record.expires_unix,
                         ..AccountInfo::default()
                     })
-                    .chain(records.unreadable().iter().map(AccountInfo::unreadable_at))
+                    .chain(records.unreadable_accounts(|_| None))
                     .collect())
             })
             .map_err(|reason| reason.reading("key table"))
@@ -417,26 +417,33 @@ impl Accounts for Keys {
     }
 }
 
-fn validate(records: &[KeyRecord], max: usize, limits: &RecordLimits) -> Result<(), SourceError> {
-    check_keys(records, max)?;
-    let mut ids = BTreeSet::new();
-    let mut hashes = BTreeSet::new();
-    for record in records {
-        if !limits.allows_field(&record.id)
-            || !limits.allows_field(&record.name)
-            || !is_key_hash(&record.hash)
-            || !ids.insert(&record.id)
-            || !hashes.insert(&record.hash)
-            || !limits.allows_groups(&record.groups)
-            || record
-                .email
-                .as_ref()
-                .is_some_and(|email| !limits.allows_email(email))
+/// What each account must be, and that no two have one name, one id or one key.
+fn checks(max: usize, limits: RecordLimits) -> RecordChecks<KeyRecord> {
+    RecordChecks::new(max, move |record: &KeyRecord| {
+        if !limits.allows_field(&record.id) {
+            Some("the id is not valid")
+        } else if !limits.allows_field(&record.name) {
+            Some("the name is not valid")
+        } else if !is_key_hash(&record.hash) {
+            Some("the key's hash is damaged")
+        } else if !limits.allows_groups(&record.groups) {
+            Some("the groups are not valid")
+        } else if record
+            .email
+            .as_ref()
+            .is_some_and(|email| !limits.allows_email(email))
         {
-            return Err(SourceError::invalid("a key entry is invalid or duplicated"));
+            Some("the email address is not valid")
+        } else {
+            None
         }
-    }
-    Ok(())
+    })
+    .unshared("another record has the same id", |record| {
+        vec![Cow::Borrowed(record.id.as_str())]
+    })
+    .unshared("another record has the same key", |record| {
+        vec![Cow::Borrowed(record.hash.as_str())]
+    })
 }
 
 #[cfg(test)]
@@ -673,49 +680,21 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_table_or_prefix_is_refused() {
+    fn an_oversized_table_or_a_malformed_prefix_is_refused() {
         assert!(Keys::builder().prefix("").build().is_err());
         assert!(Keys::builder().prefix("a\nb").build().is_err());
         assert!(Keys::builder().prefix("rk_").build().is_ok());
-        let build = |records: Vec<KeyRecord>, max: usize| {
+        let build = |max: usize| {
             Keys::builder()
-                .table(Arc::new(MemoryTable::from_records(records)))
+                .table(Arc::new(MemoryTable::from_records([
+                    KeyRecord::new("a", "a", KeyHash::Sha256.hash("k").unwrap()),
+                    KeyRecord::new("b", "b", KeyHash::Sha256.hash("l").unwrap()),
+                ])))
                 .max_keys(max)
                 .build()
         };
-        assert!(build(vec![KeyRecord::new("a", "a", "short")], 10).is_err());
-        // A bare digest names no algorithm.
-        assert!(build(vec![KeyRecord::new("a", "a", secret::hash("k", None))], 10).is_err());
-        let one = KeyHash::Sha256.hash("k").unwrap();
-        let two = KeyHash::Sha256.hash("l").unwrap();
-        assert!(
-            build(
-                vec![
-                    KeyRecord::new("a", "a", one.clone()),
-                    KeyRecord::new("b", "b", two.clone())
-                ],
-                10
-            )
-            .is_ok()
-        );
-        assert!(
-            build(
-                vec![
-                    KeyRecord::new("a", "a", one.clone()),
-                    KeyRecord::new("b", "b", one.clone())
-                ],
-                10
-            )
-            .is_err(),
-            "two accounts cannot share a key"
-        );
-        assert!(
-            build(
-                vec![KeyRecord::new("a", "a", one), KeyRecord::new("b", "b", two)],
-                1
-            )
-            .is_err()
-        );
+        assert!(build(1).is_err());
+        assert!(build(2).is_ok());
     }
 
     #[test]

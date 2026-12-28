@@ -15,7 +15,6 @@ mod pin;
 mod trust;
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
 use std::fmt;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -30,8 +29,8 @@ use coqui_access::{
 };
 use coqui_access_kit::pick::Pick;
 use coqui_access_kit::{
-    Keyed, MemoryTable, PutKind, RecordLimits, Reloading, SourceError, Table, TableChange,
-    change_record, check_keys, check_put, claim_record, plan_enrol, secret, unix_now,
+    Keyed, MemoryTable, PutKind, RecordChecks, RecordLimits, Reloading, SourceError, Table,
+    TableChange, change_record, check_put, claim_record, plan_enrol, secret, unix_now,
 };
 use coqui_peer::{WaitingLimits, WaitingQueue};
 use coqui_peer_tls::{CaPolicy, Digest, PeerId, Policy, Trust};
@@ -165,8 +164,17 @@ impl PeerRecord {
             .collect()
     }
 
+    /// The pins of the peer that are valid, in one spelling, whatever the others are.
+    fn valid_pins(&self) -> impl Iterator<Item = Normal> + '_ {
+        self.certificate
+            .iter()
+            .map(Normal::of_fingerprint)
+            .chain(self.pins.iter().filter_map(Pin::normal))
+    }
+
+    /// Whether `pin` is among [`valid_pins`](Self::valid_pins).
     fn holds(&self, pin: &Normal) -> bool {
-        self.held().is_some_and(|held| held.contains(pin))
+        self.valid_pins().any(|held| held == *pin)
     }
 
     fn pin_count(&self) -> usize {
@@ -432,12 +440,13 @@ impl MtlsAccountsBuilder {
         self
     }
 
-    /// Loads the table and makes the provider.
+    /// Loads the table and makes the provider. A peer that is invalid, or shares its name, its id
+    /// or a pin with another, is held and refused; the others sign in.
     ///
     /// # Errors
     ///
-    /// Returns an error when the table cannot be loaded or holds an invalid or duplicated
-    /// peer, or the trust needs a CA and none is given.
+    /// Returns an error when the table cannot be loaded or holds too many peers, or the trust
+    /// needs a CA and none is given.
     pub fn build(self) -> Result<MtlsAccounts, SourceError> {
         if self.account.iter().any(|pick| pick.check().is_err()) {
             return Err(SourceError::invalid(
@@ -476,9 +485,7 @@ impl MtlsAccountsBuilder {
             queue.remember(had.fingerprint, source_of(had.peer.as_deref()), at);
         }
         Ok(MtlsAccounts {
-            peers: Reloading::new(table, move |records| {
-                validate(records, max, max_pins, &limits)
-            })?,
+            peers: Reloading::checked(table, checks(max, max_pins, limits))?,
             limits,
             max_pins,
             waiting_table,
@@ -691,6 +698,16 @@ impl Authenticator for MtlsAccounts {
             let found = self
                 .peers
                 .read(|records| {
+                    // One set aside may be disabled, or pin the key of a certificate another peer
+                    // pins: whoever else holds a pin of it does not answer for it.
+                    if records.set_aside().iter().any(|aside| {
+                        [&by_fingerprint, &by_key]
+                            .into_iter()
+                            .flatten()
+                            .any(|pin| aside.record.holds(pin))
+                    }) {
+                        return Err(SourceError::Unreadable);
+                    }
                     let fp_peer = by_fingerprint
                         .as_ref()
                         .and_then(|pin| records.readable().iter().find(|peer| peer.holds(pin)));
@@ -822,7 +839,7 @@ impl Accounts for MtlsAccounts {
                         owner: peer.owner.clone(),
                         ..AccountInfo::default()
                     })
-                    .chain(records.unreadable().iter().map(AccountInfo::unreadable_at))
+                    .chain(records.unreadable_accounts(|peer| peer.owner.as_deref()))
                     .collect())
             })
             .map_err(|reason| reason.reading("peer table"))
@@ -1110,56 +1127,57 @@ fn key_of_leaf(attempt: &Attempt, chain: &[coqui_access::guatiao::Bytes]) -> Opt
     Pin::key_of_certificate(leaf.as_ref())
 }
 
-fn validate(
-    peers: &[PeerRecord],
-    max: usize,
-    max_pins: usize,
-    limits: &RecordLimits,
-) -> Result<(), SourceError> {
-    check_keys(peers, max)?;
-    let mut ids = BTreeSet::new();
-    let mut pinned = BTreeSet::new();
-    for peer in peers {
+/// What each peer must be, and that no two have one name, one id or one pin.
+fn checks(max: usize, max_pins: usize, limits: RecordLimits) -> RecordChecks<PeerRecord> {
+    RecordChecks::new(max, move |peer: &PeerRecord| {
         let Some(held) = peer.held() else {
-            return Err(SourceError::invalid(
-                "a peer is pinned by a SHA-256 fingerprint or a public key",
-            ));
+            return Some("a pin is no SHA-256 fingerprint or public key");
         };
-        if (!peer.disabled && held.is_empty())
-            || held.len() > max_pins
-            || held.iter().any(|pin| !pinned.insert(pin.clone()))
+        if !peer.disabled && held.is_empty() {
+            Some("the peer holds no pin")
+        } else if held.len() > max_pins {
+            Some("the peer holds too many pins")
+        } else if held
+            .iter()
+            .enumerate()
+            .any(|(at, pin)| held[..at].contains(pin))
         {
-            return Err(SourceError::invalid(
-                "a peer holds no pin, too many, or a pin another peer or itself holds",
-            ));
-        }
-        if peer
+            Some("the peer holds one pin twice")
+        } else if peer
             .certificate
             .is_some_and(|id| id.digest() != Digest::Sha256)
         {
-            return Err(SourceError::invalid(
-                "a peer certificate is identified by its SHA-256 fingerprint",
-            ));
-        }
-        if !limits.allows_field(&peer.id)
-            || !limits.allows_field(&peer.name)
-            || peer
-                .owner
-                .as_deref()
-                .is_some_and(|owner| !limits.allows_field(owner))
-            || !ids.insert(&peer.id)
-            || !limits.allows_groups(&peer.groups)
-            || peer
-                .email
-                .as_ref()
-                .is_some_and(|email| !limits.allows_email(email))
+            Some("the certificate is not identified by its SHA-256 fingerprint")
+        } else if !limits.allows_field(&peer.id) {
+            Some("the id is not valid")
+        } else if !limits.allows_field(&peer.name) {
+            Some("the name is not valid")
+        } else if peer
+            .owner
+            .as_deref()
+            .is_some_and(|owner| !limits.allows_field(owner))
         {
-            return Err(SourceError::invalid(
-                "a peer entry is invalid or duplicated",
-            ));
+            Some("the owner is not valid")
+        } else if !limits.allows_groups(&peer.groups) {
+            Some("the groups are not valid")
+        } else if peer
+            .email
+            .as_ref()
+            .is_some_and(|email| !limits.allows_email(email))
+        {
+            Some("the email address is not valid")
+        } else {
+            None
         }
-    }
-    Ok(())
+    })
+    .unshared("another record has the same id", |peer| {
+        vec![Cow::Borrowed(peer.id.as_str())]
+    })
+    .unshared("another record has the same pin", |peer| {
+        peer.valid_pins()
+            .map(|pin| Cow::Owned(format!("{:?} {}", pin.kind, pin.value)))
+            .collect()
+    })
 }
 
 #[cfg(test)]
@@ -1269,7 +1287,7 @@ mod tests {
     }
 
     #[test]
-    fn disabled_peers_and_malformed_tables_are_refused() {
+    fn a_disabled_peer_is_refused_and_one_certificate_is_one_peer() {
         let known = fingerprint();
         let certificate = known.to_string();
         let build = |records: Vec<PeerRecord>| {
@@ -1299,7 +1317,10 @@ mod tests {
             PeerRecord::new("1", "a", &known),
             PeerRecord::new("2", "b", &known),
         ];
-        assert!(build(twice).is_err(), "one certificate is one peer");
+        let peers = build(twice).unwrap();
+        let answer = peers.authenticate(attempt(Some(&certificate)));
+        let internal = coqui_access::guatiao::Status::GUATIAO_ERR_INTERNAL;
+        assert_eq!(answer.unwrap_err().status, internal);
     }
 
     #[test]

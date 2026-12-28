@@ -25,7 +25,7 @@ Items: `Adb` (the provider), `AdbSettings`, `ID` (`"adb"`), `library` (written b
   `None`.
 - **Files.** `agentic_host::emulate::ShellFiles` over the programs, by absolute POSIX path (`posix_paths`): one `adb shell`
   per operation. See `agentic-host`'s header for what it offers and lacks. A file operation is bounded by `files_deadline`
-  and `files_max_output`.
+  and `files_max_output`. `hard_link` is lacked unless `hard_links` is on: an unrooted Android's shell may make none.
 - **Terminal.** `TerminalSource::open` runs `adb shell -tt 'stty rows R cols C 2>/dev/null; exec PROG'`: a pseudo-terminal
   on the device whose input and output are `adb`'s pipes. A request with no program starts `sh`; a `ProgramSpec` of a
   shell kind starts that shell. Offers `read write programs exit_status`; `resize` and `signals` answer `UNSUPPORTED`.
@@ -51,14 +51,15 @@ and no floor but the value that cannot work (zero where it could never succeed i
 | `kill_scans` | `3` | re-reads of the process table while the client's tree is ended (Unix) |
 | `files_deadline` | `60s` | how long one file operation may take; not zero |
 | `files_max_output` | `67108864` | the most bytes one file operation may print |
+| `hard_links` | `false` | offer hard links, for a device whose shell may make them |
 
 Time settings are `Interval`s: a number of seconds or text with a unit (`500ms`, `30s`).
 
 ## Tests
 
 `tests/conformance.rs` runs the exec, files and terminal suites over a stand-in `adb` (a shell script that runs `shell`
-lines with the local `sh`; Unix) and, when `AGENTIC_HOST_TEST_ADB_SERIAL` names a device, over that device (an emulator or
-Waydroid; `AGENTIC_HOST_TEST_ADB` names the `adb` program, `AGENTIC_HOST_TEST_REQUIRE_ADB=1` makes a missing device a
+lines with the local `sh`; Unix) and, when `AGENTIC_HOST_TEST_ADB_SERIAL` names a device, over that device (it writes only
+below `/data/local/tmp`; `AGENTIC_HOST_TEST_ADB` names the `adb` program, `AGENTIC_HOST_TEST_REQUIRE_ADB=1` makes a missing device a
 failure). On Windows the Waydroid container of a WSL distribution is reached only from inside WSL: run the tests there.
 
 ## Gotchas

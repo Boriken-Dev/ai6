@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- On a Unix system without a certificate store a client can be made: the store is read for the first server certificate, whose connection then fails with an error that names the store.
+- A certificate macOS and iOS refuse as untrusted, expired or not valid yet is told so by `Problem`, not as `Other` in the verifier's debug form.
 - An encrypted PKCS#8 key asking for more key derivation work than `KeySettings` allows (10 000 000
   PBKDF2 iterations, 1 GiB of scrypt memory) is refused before any is done, instead of stalling or
   aborting the process; raising a bound is listed by `KeySettings::non_defaults()`.
@@ -30,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `Tls::look` for one connection that ends its handshake whatever is wrong with the server's certificate
+  and says what (`Look`, `Shown`, `Problem`), so a person can decide, and `Trust::Certificate` for the
+  one that was accepted.
 - `CertificatePolicy` and `CertificateChoice` (`None`, `Default`, `First`, `Pin`): the caller's rule per
   server host, set with `SelectorBuilder::policy` or `TlsBuilder::certificate_policy`.
 - Client configurations that follow the system (`Tls`, `TlsBuilder`, `client_config`): OS trust,

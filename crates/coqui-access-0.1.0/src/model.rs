@@ -364,19 +364,26 @@ pub struct AccountInfo {
     /// accounts hold one.
     pub credentials: Option<Vec<CredentialInfo>>,
     /// `Some(true)` for an account the provider holds and cannot read (its record sealed under
-    /// a key no longer given, say): `name` is the key its record is kept under (the
-    /// [`AccountPut::name`] it was put with), `id` is that key too, since the account's own is not
-    /// known, and nothing else is. Absent for an account that was read, and then not written.
+    /// a key no longer given, say) or cannot use (its record damaged, or sharing what only one may
+    /// have): `name` is the key its record is kept under (the [`AccountPut::name`] it was put with),
+    /// which may be no valid name, and `id` is that key too, since the account's own is not known.
+    /// Only [`owner`](AccountInfo::owner) and
+    /// [`unreadable_reason`](AccountInfo::unreadable_reason) may be said besides. Absent for an
+    /// account that can be used, and then not written.
     ///
     /// A host treats such an account as **enrolled, and refused**: it holds a factor (do not
     /// skip the step it is for, nor let anyone set up a new one in its place), and it cannot
     /// sign in (the provider answers every try at it as "could not find out"). An
     /// administrator gets out of it by removing the account (or, where the provider has one,
-    /// by a reset), or by giving the key back.
+    /// by a reset), by giving the key back, or by mending the record where it is kept.
     pub unreadable: Option<bool>,
     /// Whose the record is, when the provider keeps an owner for it; absent for an unowned
     /// record or a provider that keeps none.
     pub owner: Option<String>,
+    /// What is wrong with an account that is [`unreadable`](AccountInfo::unreadable), for the
+    /// host's log and its administrators, where the provider read the record and found it wrong (a
+    /// damaged hash, an id another record has). Never a secret, a hash or a part of one.
+    pub unreadable_reason: Option<String>,
 }
 
 impl AccountInfo {

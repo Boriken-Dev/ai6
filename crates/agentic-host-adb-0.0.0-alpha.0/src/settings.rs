@@ -47,6 +47,10 @@ pub struct AdbSettings {
     /// The most bytes one file operation may print (a read, a listing) before it fails. Default `67108864`.
     #[map(default = 67_108_864)]
     pub files_max_output: u64,
+    /// Whether files offer hard links. An unrooted Android's shell may make none; turn it on for a device whose
+    /// shell may. Default `false`.
+    #[map(default)]
+    pub hard_links: bool,
 }
 
 impl Default for AdbSettings {
@@ -62,6 +66,7 @@ impl Default for AdbSettings {
             kill_scans: 3,
             files_deadline: Interval::from_secs(60),
             files_max_output: 67_108_864,
+            hard_links: false,
         }
     }
 }

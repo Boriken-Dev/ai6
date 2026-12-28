@@ -20,6 +20,8 @@ the caller hands it.
   cannot read in `Snapshot::unreadable` and never writes over them. Such a record is never "no such
   account": `Reloading::read` hands it over with the records (`Records`), and asking by key or by
   anything else where it may be the one answers `SourceError::Unreadable`, "could not find out".
+  `Reloading::checked` treats a record that fails a check, or shares an id with another, the same way: its
+  own account is closed, with a reason for the log, and the others go on.
 - **Sealed secrets** - `Sealer` seals a record's secret fields with AES-256-GCM for their place
   (kind, key, part), under keys of at least 32 bytes that can be changed: the first seals, every one opens.
 - **Sign-in throttle** - `Throttle` says whether a sign-in may be tried before any directory is asked: by
@@ -35,6 +37,11 @@ the caller hands it.
   `__Host-`/`__Secure-` `Set-Cookie` headers (or, for a server with no TLS, `over_plain_http`'s without `Secure`,
   whose token anybody on the network can read and replay) and refuses duplicate cookies; `cookie::own_page` checks
   `Origin` and `Sec-Fetch-Site` on state-changing browser requests.
+- **Signing a device in from another one** - `pairing::Pairings`: a television shows a code that a signed-in person
+  approves, or a signed-in page shows an offer that a telephone takes and the person then approves, after comparing the
+  code the telephone shows with the one on the page (whoever sees an offer can take it). The host fetches the
+  approval once and issues an ordinary session. The table holds only digests; wrong codes and floods are bounded
+  without locking everybody out.
 - **Hashing** - `sha256:<hex>` or Argon2id, self-describing, constant-time verification.
 - **Secrets** - a prefix plus 256 random bits, SHA-256 with optional domain separation,
   constant-time comparison, HMAC-SHA256 tags with domain and length framing (`mac`, `verify_mac`).
@@ -65,12 +72,16 @@ cargo add coqui-access-kit --git https://github.com/Boriken-Dev/coqui-access
 
 ```rust,ignore
 use std::sync::Arc;
-use coqui_access_kit::{MemoryTable, Reloading, SourceError, check_keys};
+use coqui_access_kit::{MemoryTable, RecordChecks, Reloading, SourceError};
 
 // Records are keyed by name; a table built in code works out of the box.
 let table = Arc::new(MemoryTable::from_records(my_records));
-let records = Reloading::new(table, |all| check_keys(all, 10_000))?;
-let n = records.read(|all| all.len())?;
+// At most 10 000; a record with no number is set aside, and the others are used.
+let checks = RecordChecks::new(10_000, |record: &MyRecord| {
+    record.number.is_empty().then_some("the number is missing")
+});
+let records = Reloading::checked(table, checks)?;
+let n = records.read(|all| Ok(all.readable().len()))?;
 ```
 
 ## Use these with your own data
@@ -107,7 +118,7 @@ combination, `Argon2Params::new` and making a hash do.
 
 | Module | Purpose |
 | --- | --- |
-| `table` | `Table<T>`, `Keyed`, `Snapshot`, `Revision`, `SourceError`, `MemoryTable`, `Reloading`, `check_keys`. |
+| `table` | `Table<T>`, `Keyed`, `Snapshot`, `Revision`, `SourceError`, `MemoryTable`, `Reloading`, `RecordChecks`, `check_keys`. |
 | `hash` | `KeyHash`, `Argon2Params`, `verify_key`, `is_key_hash`, `PasswordHasher`, `verify_password`, `is_password_hash`, `generate_key`. |
 | `pick` | `Pick`, `Picked`, `pick`: which account a credential's fields name. |
 | `matcher` | `Matcher`, `MatchRule`: claims to a directory account by templates and LDAP filters (values escaped), the first rule that finds exactly one account winning. |
@@ -116,6 +127,7 @@ combination, `Argon2Params::new` and making a hash do.
 | `flow` | `Flow`, `FlowLimits`, `WaitingRecord`, `Waiting`, `Trying`, `Stepped`, `Found`, `Tried`, `Next`, `FlowError`, `OtherPerson`. |
 | `session` | `Sessions`, `SessionLimits`, `SignedIn`, `Marks`, `Session`, `SessionRecord`, `StandingSession`, `Checked`, `Which`, `SessionError`. |
 | `cookie` | `SessionCookie`, `own_page`. |
+| `pairing` | `Pairings`, `PairingLimits`, `Approvers`, `PairingRecord`, `About`, `Approver`, `Stands`, `Asking`, `Asked`, `Offered`, `Request`, `State`, `Lookup`, `Polled`, `Approved`, `Code`, `PairingError`, `link`. |
 | `cache` | Feature `cache`. `Cached`, `CacheOptions`, `CacheSetting`, `DEFAULT_TTL`, `DEFAULT_NEGATIVE_TTL`, `DEFAULT_MAX_ENTRIES`. |
 | `file` | Feature `file`. `FileTable`, `Codec`, `CodecError`, `Source`, `FileSource`, `DEFAULT_MAX_BYTES`, `write_private`, `read_bounded`, `stamp`, `Stamp`. |
 

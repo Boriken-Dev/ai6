@@ -12,7 +12,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use coqui_access::guatiao::library::ProviderError;
-use coqui_access::{AccountPut, PutIntent};
+use coqui_access::{AccountInfo, AccountPut, PutIntent};
+
+use checks::{Checks, Sorted};
+
+mod checks;
+
+pub use checks::{RecordChecks, SetAside};
 
 /// Why a table could not answer. Messages never contain record contents or secrets.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,11 +163,12 @@ pub struct Snapshot<T> {
     pub unreadable: Vec<String>,
 }
 
-/// The records one [`Reloading::read`] or [`Reloading::put_with`] sees: those the table could
-/// read, and the keys of those it could not.
+/// The records one [`Reloading::read`] or [`Reloading::put_with`] sees: those that can be used, and
+/// the keys of those that cannot.
 ///
-/// A record that cannot be read (sealed under a key no longer given, say) is still held: its
-/// account is enrolled, and must never look absent. So a provider asks by key with
+/// A record the table cannot read (sealed under a key no longer given, say), or that was read and
+/// [set aside](Records::set_aside) for failing a check, is still held: its account is enrolled, and
+/// must never look absent. So a provider asks by key with
 /// [`key`](Records::key), by anything else with [`find`](Records::find), and both answer
 /// [`SourceError::Unreadable`] where an unreadable record may be the one asked for. Only a
 /// provider that has decided what the unreadable ones mean (listing them under their keys,
@@ -170,6 +177,7 @@ pub struct Snapshot<T> {
 pub struct Records<'a, T> {
     readable: &'a [T],
     unreadable: &'a [String],
+    set_aside: &'a [SetAside<T>],
 }
 
 impl<T> Clone for Records<'_, T> {
@@ -186,18 +194,57 @@ impl<'a, T: Keyed> Records<'a, T> {
         Self {
             readable,
             unreadable,
+            set_aside: &[],
         }
     }
 
-    /// The records that were read. The others are in [`unreadable`](Records::unreadable): a
-    /// search here that finds nothing does not mean nobody.
+    /// The records that were read and pass their checks. The others are in
+    /// [`unreadable`](Records::unreadable): a search here that finds nothing does not mean nobody.
     pub fn readable(&self) -> &'a [T] {
         self.readable
     }
 
-    /// The keys of the records held that could not be read or opened.
+    /// The keys of the records held that could not be read or opened, and of those set aside, each
+    /// once. A key is as the table holds it, so one set aside for its name may be of any length and
+    /// hold control characters: escape it in a log.
     pub fn unreadable(&self) -> &'a [String] {
         self.unreadable
+    }
+
+    /// The records that were read and fail a check, with the reason of each: empty unless the
+    /// [`Reloading`] was made with [`checked`](Reloading::checked).
+    pub fn set_aside(&self) -> &'a [SetAside<T>] {
+        self.set_aside
+    }
+
+    /// The accounts of the records in [`unreadable`](Records::unreadable), for a provider's
+    /// [`accounts`](coqui_access::Accounts::accounts): each
+    /// [`AccountInfo::unreadable_at`] its key, one set aside with its reason and the owner
+    /// `owner_of` finds in it. Records of one key are listed once, or once for each owner.
+    pub fn unreadable_accounts(&self, owner_of: impl Fn(&T) -> Option<&str>) -> Vec<AccountInfo> {
+        let mut accounts: Vec<AccountInfo> = Vec::with_capacity(self.unreadable.len());
+        for key in self.unreadable {
+            let mut lost = true;
+            for aside in self
+                .set_aside
+                .iter()
+                .filter(|aside| aside.record.key() == *key)
+            {
+                lost = false;
+                let account = AccountInfo {
+                    unreadable_reason: Some(aside.reason.to_owned()),
+                    owner: owner_of(&aside.record).map(str::to_owned),
+                    ..AccountInfo::unreadable_at(key)
+                };
+                if !accounts.contains(&account) {
+                    accounts.push(account);
+                }
+            }
+            if lost {
+                accounts.push(AccountInfo::unreadable_at(key));
+            }
+        }
+        accounts
     }
 
     /// The record with `key`, or `None` when nobody holds it.
@@ -217,9 +264,12 @@ impl<'a, T: Keyed> Records<'a, T> {
     ///
     /// # Errors
     ///
-    /// [`SourceError::Unreadable`] when none that was read is it and some could not be read:
-    /// one of those may be.
+    /// [`SourceError::Unreadable`] when `which` holds for a record set aside, whoever else it holds
+    /// for, and when none that was read is it and some could not be read: one of those may be.
     pub fn find(&self, mut which: impl FnMut(&T) -> bool) -> Result<Option<&'a T>, SourceError> {
+        if self.set_aside.iter().any(|aside| which(&aside.record)) {
+            return Err(SourceError::Unreadable);
+        }
         match self.readable.iter().find(|record| which(record)) {
             Some(found) => Ok(Some(found)),
             None if self.unreadable.is_empty() => Ok(None),
@@ -359,6 +409,10 @@ pub trait Table<T>: Send + Sync {
                 .map(Some)
                 .ok_or_else(|| SourceError::invalid("the table asked twice")),
         })
+        .map_err(|refused| match refused {
+            SourceError::Unreadable => SourceError::Taken,
+            other => other,
+        })
     }
 
     /// Removes the record with this key; `true` when there was one.
@@ -435,7 +489,8 @@ pub trait Table<T>: Send + Sync {
     ///
     /// # Errors
     ///
-    /// When the table, or this record, cannot be read.
+    /// When the table, or this record, cannot be read, or the table holds several with this key
+    /// ([`SourceError::Unreadable`]).
     fn get(&self, key: &str) -> Result<Option<T>, SourceError>
     where
         T: Keyed,
@@ -444,10 +499,12 @@ pub trait Table<T>: Send + Sync {
         if snapshot.unreadable.iter().any(|held| held == key) {
             return Err(SourceError::Unreadable);
         }
-        Ok(snapshot
-            .records
-            .into_iter()
-            .find(|record| record.key() == key))
+        only_one(
+            snapshot
+                .records
+                .into_iter()
+                .filter(|record| record.key() == key),
+        )
     }
 
     /// Like [`update`](Table::update), for the one record with this key: `make` is given
@@ -459,12 +516,17 @@ pub trait Table<T>: Send + Sync {
     ///
     /// # Errors
     ///
-    /// When the table or this record cannot be read, `make` refuses, or the put fails.
+    /// When the table or this record cannot be read, the table holds several with this key
+    /// ([`SourceError::Unreadable`]), `make` refuses, or the put fails.
     fn update_one(&self, key: &str, make: &mut UpdateOne<'_, T>) -> Result<(), SourceError>
     where
         T: Keyed,
     {
-        self.update(&mut |records| make(records.iter().find(|record| record.key() == key)))
+        self.update(&mut |records| {
+            make(only_one(
+                records.iter().filter(|record| record.key() == key),
+            )?)
+        })
     }
 
     /// Puts `record` in place of whatever is held under its key, readable or not: an
@@ -543,6 +605,15 @@ pub trait Table<T>: Send + Sync {
         T: Keyed,
     {
         self.remove_where(&mut |record| record.account().as_deref() == Some(account))
+    }
+}
+
+/// The one record there is, if any: of several with one key nobody can say which is meant.
+fn only_one<R>(mut held: impl Iterator<Item = R>) -> Result<Option<R>, SourceError> {
+    let first = held.next();
+    match held.next() {
+        None => Ok(first),
+        Some(_) => Err(SourceError::Unreadable),
     }
 }
 
@@ -676,6 +747,10 @@ impl<T: Keyed + Clone + Send> Table<T> for MemoryTable<T> {
         Ok(())
     }
 
+    fn replace(&self, record: T) -> Result<(), SourceError> {
+        self.put(record)
+    }
+
     fn remove(&self, key: &str) -> Result<bool, SourceError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let before = state.1.len();
@@ -722,18 +797,48 @@ impl<T: Keyed + Clone + Send> Table<T> for MemoryTable<T> {
     }
 }
 
-type Validate<T> = Box<dyn Fn(&[T]) -> Result<(), SourceError> + Send + Sync>;
-
 /// A table with its latest [`Snapshot`] cached, refreshed through
 /// [`Table::changes_since`] on every use, so a write by anyone else is seen without
 /// reopening.
 ///
-/// Every snapshot is checked with the validation given to [`new`](Reloading::new); a table
-/// that has become unreadable or invalid is an error, never a stale answer.
+/// Every snapshot is judged: with [`checked`](Reloading::checked) a record that fails is set aside
+/// and closes its own account alone; with [`new`](Reloading::new) it is an error for them all. A
+/// table that has become unreadable is an error, never a stale answer.
 pub struct Reloading<T> {
     table: Arc<dyn Table<T>>,
-    validate: Validate<T>,
-    latest: Mutex<Snapshot<T>>,
+    checks: Checks<T>,
+    latest: Mutex<Latest<T>>,
+}
+
+/// The records as they were last read, judged.
+struct Latest<T> {
+    revision: Revision,
+    readable: Vec<T>,
+    /// The keys the table itself could not read.
+    lost: Vec<String>,
+    /// Those, and the keys of the records set aside.
+    unreadable: Vec<String>,
+    set_aside: Vec<SetAside<T>>,
+}
+
+impl<T> Latest<T> {
+    fn records(&self) -> Records<'_, T> {
+        Records {
+            readable: &self.readable,
+            unreadable: &self.unreadable,
+            set_aside: &self.set_aside,
+        }
+    }
+}
+
+impl<T: Clone> Sorted<'_, T> {
+    fn records(&self) -> Records<'_, T> {
+        Records {
+            readable: &self.readable,
+            unreadable: &self.unreadable,
+            set_aside: &self.set_aside,
+        }
+    }
 }
 
 impl<T> fmt::Debug for Reloading<T> {
@@ -743,7 +848,9 @@ impl<T> fmt::Debug for Reloading<T> {
 }
 
 impl<T: Keyed + Clone> Reloading<T> {
-    /// Loads `table` once, checking it with `validate`.
+    /// Loads `table` once, checking all its records together with `validate`: a table where one is
+    /// wrong is refused whole, now and at any later read. A provider of accounts uses
+    /// [`checked`](Reloading::checked) instead.
     ///
     /// # Errors
     ///
@@ -752,17 +859,46 @@ impl<T: Keyed + Clone> Reloading<T> {
         table: Arc<dyn Table<T>>,
         validate: impl Fn(&[T]) -> Result<(), SourceError> + Send + Sync + 'static,
     ) -> Result<Self, SourceError> {
-        let snapshot = table.load()?;
-        validate(&snapshot.records)?;
+        Self::judged(table, Checks::Whole(Box::new(validate)))
+    }
+
+    /// Loads `table` once, judging each record by `checks`, now and at any later read. One that
+    /// fails is set aside: its key joins [`Records::unreadable`], so asking for it is
+    /// [`SourceError::Unreadable`] and writing over it is refused, while the other records are read
+    /// and written as if it were right.
+    ///
+    /// What is written is judged as strictly as ever, beside every record held, those set aside
+    /// too. [`remove`](Reloading::remove) and [`replace`](Reloading::replace) are the ways out.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the table cannot be loaded or holds too many records.
+    pub fn checked(table: Arc<dyn Table<T>>, checks: RecordChecks<T>) -> Result<Self, SourceError> {
+        Self::judged(table, Checks::Each(checks))
+    }
+
+    fn judged(table: Arc<dyn Table<T>>, checks: Checks<T>) -> Result<Self, SourceError> {
+        let latest = Self::sorted(&checks, table.load()?)?;
         Ok(Self {
             table,
-            validate: Box::new(validate),
-            latest: Mutex::new(snapshot),
+            checks,
+            latest: Mutex::new(latest),
         })
     }
 
-    /// Runs `read` over the current records: those read, and the keys of those that could not
-    /// be ([`Records`]), as the snapshot holds them for as long as it is current.
+    fn sorted(checks: &Checks<T>, snapshot: Snapshot<T>) -> Result<Latest<T>, SourceError> {
+        let sorted = checks.sort(Cow::Owned(snapshot.records), &snapshot.unreadable)?;
+        Ok(Latest {
+            revision: snapshot.revision,
+            readable: sorted.readable.into_owned(),
+            lost: snapshot.unreadable,
+            unreadable: sorted.unreadable,
+            set_aside: sorted.set_aside,
+        })
+    }
+
+    /// Runs `read` over the current records: those that can be used, and the keys of those that
+    /// cannot ([`Records`]), as the snapshot holds them for as long as it is current.
     ///
     /// # Errors
     ///
@@ -774,62 +910,66 @@ impl<T: Keyed + Clone> Reloading<T> {
     ) -> Result<R, SourceError> {
         let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
         self.refresh(&mut latest)?;
-        read(Records::new(&latest.records, &latest.unreadable))
+        read(latest.records())
     }
 
     /// Makes one record from the current ones and puts it, or puts nothing when `make`
     /// refuses or the records with it would be invalid.
     ///
     /// `make` is given the records the table read for this update (a file table reads them
-    /// under its lock) and the keys the latest snapshot could not read, so a name held by an
-    /// unreadable record is [`SourceError::Unreadable`] through [`Records::key`]. A table that
-    /// reads record by record refuses a write over an unreadable record by itself.
+    /// under its lock), judged, and the keys the latest snapshot could not read, so a name held by
+    /// an unreadable record is [`SourceError::Unreadable`] through [`Records::key`]. Nothing is
+    /// written over an unreadable record, whether or not `make` asked for it.
     ///
     /// # Errors
     ///
-    /// Returns an error when the table cannot be read, `make` refuses, the result is
-    /// invalid, or the table refuses the put ([`SourceError::ReadOnly`] for a read-only
-    /// table).
+    /// Returns an error when the table cannot be read, `make` refuses, the record it made is
+    /// invalid or its key is an unreadable record's, or the table refuses the put
+    /// ([`SourceError::ReadOnly`] for a read-only table).
     pub fn put_with<R>(
         &self,
         make: impl FnOnce(Records<'_, T>) -> Result<(T, R), SourceError>,
     ) -> Result<R, SourceError> {
         let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
         self.refresh(&mut latest)?;
-        let unreadable = latest.unreadable.clone();
+        let lost = latest.lost.clone();
         let mut make = Some(make);
         let mut made = None;
         // `make` runs against the records the table read for this update (a file table reads
         // them under its lock), not against the last snapshot.
         self.table.update(&mut |records| {
-            (self.validate)(records)?;
+            let held = self.checks.sort(Cow::Borrowed(records), &lost)?;
             let Some(make) = make.take() else {
                 return Err(SourceError::invalid("the table asked twice"));
             };
-            let (record, result) = make(Records::new(records, &unreadable))?;
-            let mut candidate = records.to_vec();
-            upsert(&mut candidate, record.clone());
-            (self.validate)(&candidate)?;
+            let (record, result) = make(held.records())?;
+            let mut change = TableChange::put_one(record);
+            self.checks.admit(records, &held.unreadable, &change)?;
             made = Some(result);
-            Ok(Some(record))
+            Ok(change.put.pop())
         })?;
         self.refresh(&mut latest)?;
         made.ok_or_else(|| SourceError::invalid("the table did not update"))
     }
 
     /// The record with `key`, read from the table itself and checked alone: neither the
-    /// cache nor the other records are touched, so a record that cannot be read or fails
-    /// `validate` is an error for its own key only.
+    /// cache nor the other records are touched, so a record that cannot be read or fails its
+    /// check is an error for its own key only. Under checks with a value no two records may
+    /// [share](RecordChecks::unshared) the others are looked at too, from the cache, brought up to
+    /// date first.
     ///
     /// # Errors
     ///
     /// Returns an error when the table or the record cannot be read
-    /// ([`SourceError::Unreadable`] for a record held and unreadable, never `None`), or the
-    /// record is invalid.
+    /// ([`SourceError::Unreadable`] for a record held and unreadable or set aside, never `None`),
+    /// or `validate` refuses the record.
     pub fn get(&self, key: &str) -> Result<Option<T>, SourceError> {
+        if self.checks.needs_others() {
+            return self.read(|records| Ok(records.key(key)?.cloned()));
+        }
         let found = self.table.get(key)?;
         if let Some(record) = &found {
-            (self.validate)(std::slice::from_ref(record))?;
+            self.checks.held(record)?;
         }
         Ok(found)
     }
@@ -838,7 +978,9 @@ impl<T: Keyed + Clone> Reloading<T> {
     /// given it (or `None`) as the table reads it under its lock, and returns the record to
     /// put (`None` puts nothing) and a result. Only that record is read and checked, so
     /// one that cannot be read is an error for its own key only, and the cost does not
-    /// grow with the table.
+    /// grow with the table; which values it may not share is looked at first, as
+    /// [`get`](Reloading::get) does. The record put is checked by itself alone, so `make` leaves
+    /// those values as they are.
     ///
     /// # Errors
     ///
@@ -849,11 +991,14 @@ impl<T: Keyed + Clone> Reloading<T> {
         key: &str,
         make: impl FnOnce(Option<&T>) -> Result<(Option<T>, R), SourceError>,
     ) -> Result<R, SourceError> {
+        if self.checks.needs_others() {
+            self.read(|records| records.key(key).map(drop))?;
+        }
         let mut make = Some(make);
         let mut made = None;
         self.table.update_one(key, &mut |current| {
             if let Some(current) = current {
-                (self.validate)(std::slice::from_ref(current))?;
+                self.checks.held(current)?;
             }
             let Some(make) = make.take() else {
                 return Err(SourceError::invalid("the table asked twice"));
@@ -863,7 +1008,7 @@ impl<T: Keyed + Clone> Reloading<T> {
                 if record.key() != key {
                     return Err(SourceError::invalid("the record is not the one asked for"));
                 }
-                (self.validate)(std::slice::from_ref(record))?;
+                self.checks.written(record)?;
             }
             made = Some(result);
             Ok(record)
@@ -872,7 +1017,7 @@ impl<T: Keyed + Clone> Reloading<T> {
     }
 
     /// Runs a multi-record change (`remove` and `put`) in one write under the table's lock,
-    /// checking the resulting records against `validate` before anything is written.
+    /// checking what is put, beside the records there would be, before anything is written.
     ///
     /// # Errors
     ///
@@ -883,26 +1028,17 @@ impl<T: Keyed + Clone> Reloading<T> {
     ) -> Result<R, SourceError> {
         let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
         self.refresh(&mut latest)?;
-        let unreadable = latest.unreadable.clone();
+        let lost = latest.lost.clone();
         let mut make = Some(make);
         let mut made = None;
         self.table.mutate(&mut |records| {
-            (self.validate)(records)?;
+            let held = self.checks.sort(Cow::Borrowed(records), &lost)?;
             let Some(make) = make.take() else {
                 return Err(SourceError::invalid("the table asked twice"));
             };
-            let (change, result) = make(Records::new(records, &unreadable))?;
+            let (change, result) = make(held.records())?;
             if !change.is_empty() {
-                let mut candidate = records.to_vec();
-                if !change.remove.is_empty() {
-                    candidate.retain(|record| {
-                        !change.remove.iter().any(|key| key == record.key().as_ref())
-                    });
-                }
-                for record in &change.put {
-                    upsert(&mut candidate, record.clone());
-                }
-                (self.validate)(&candidate)?;
+                self.checks.admit(records, &held.unreadable, &change)?;
             }
             made = Some(result);
             Ok(change)
@@ -912,19 +1048,20 @@ impl<T: Keyed + Clone> Reloading<T> {
     }
 
     /// Puts `record` in place of whatever is held under its key, readable or not
-    /// ([`Table::replace`]).
+    /// ([`Table::replace`]), checked by itself alone.
     ///
     /// # Errors
     ///
     /// Returns an error when the record is invalid or the table refuses the write.
     pub fn replace(&self, record: T) -> Result<(), SourceError> {
-        (self.validate)(std::slice::from_ref(&record))?;
+        self.checks.written(&record)?;
         let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
         self.table.replace(record)?;
         self.refresh(&mut latest)
     }
 
-    /// Removes the record with `key`; `true` when there was one.
+    /// Removes the record with `key`, readable or not, and every one of them when several have it;
+    /// `true` when there was one.
     ///
     /// # Errors
     ///
@@ -937,10 +1074,9 @@ impl<T: Keyed + Clone> Reloading<T> {
         Ok(removed)
     }
 
-    fn refresh(&self, latest: &mut Snapshot<T>) -> Result<(), SourceError> {
+    fn refresh(&self, latest: &mut Latest<T>) -> Result<(), SourceError> {
         if let Some(newer) = self.table.changes_since(latest.revision)? {
-            (self.validate)(&newer.records)?;
-            *latest = newer;
+            *latest = Self::sorted(&self.checks, newer)?;
         }
         Ok(())
     }
@@ -1166,6 +1302,14 @@ pub fn plan_enrol<'a, T: Keyed>(
                     return Err(SourceError::Disabled);
                 }
                 let remove = if account.only {
+                    // Another record of theirs may hold a credential that `only` takes away.
+                    if records
+                        .set_aside()
+                        .iter()
+                        .any(|aside| owner_of(&aside.record) == Some(owner))
+                    {
+                        return Err(SourceError::Unreadable);
+                    }
                     records
                         .readable()
                         .iter()

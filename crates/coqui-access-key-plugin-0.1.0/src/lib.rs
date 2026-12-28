@@ -229,11 +229,39 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_file_prefix_or_costs_are_refused() {
+    fn a_bad_account_in_a_hand_written_file_closes_itself_alone_and_a_bad_file_all() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("keys.toml");
-        std::fs::write(&path, "[[keys]]\nid='a'\nname='a'\nhash='short'\n").unwrap();
+        let key = |id: &str, name: &str, hash: &str| {
+            format!("[[keys]]\nid='{id}'\nname='{name}'\nhash='{hash}'\n")
+        };
+        let hash = |secret: &str| KeyHash::Sha256.hash(secret).unwrap();
+        let text = [
+            key("1", "good", &hash("ck_good")),
+            key("2", "damaged", "short"),
+            key("3", "twice", &hash("ck_one")),
+            key("4", "twice", &hash("ck_two")),
+        ];
+        std::fs::write(&path, text.concat()).unwrap();
+        let provider = KeysProvider::try_from(config(&path)).unwrap();
+        let good = provider.authenticate(presented("ck_good")).unwrap();
+        assert!(matches!(good, Verdict::Valid(_)));
+        for secret in ["short", "ck_one", "ck_two"] {
+            let answer = provider.authenticate(presented(secret)).unwrap();
+            assert_eq!(answer, Verdict::Unknown);
+        }
+        let listed = provider.accounts().unwrap();
+        let refused = listed.iter().filter(|account| account.is_unreadable());
+        let names: Vec<_> = refused.map(|account| account.name.as_str()).collect();
+        assert_eq!(names, ["damaged", "twice"]);
+
+        std::fs::write(&path, "[[keys]]\nid='1'\nname=").unwrap();
+        assert!(provider.authenticate(presented("ck_good")).is_err());
         assert!(KeysProvider::try_from(config(&path)).is_err());
+    }
+
+    #[test]
+    fn a_bad_prefix_or_costs_are_refused() {
         let blank = KeysConfig {
             prefix: String::new(),
             ..KeysConfig::default()

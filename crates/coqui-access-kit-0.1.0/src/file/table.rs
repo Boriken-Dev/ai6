@@ -329,6 +329,15 @@ where
         Ok(())
     }
 
+    fn replace(&self, record: T) -> Result<(), SourceError> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let _lock = self.lock()?;
+        let mut records = self.read(&mut state)?;
+        records.retain(|had| had.key() != record.key());
+        records.push(record);
+        self.write(&mut state, &records)
+    }
+
     fn remove(&self, key: &str) -> Result<bool, SourceError> {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let _lock = self.lock()?;

@@ -133,21 +133,26 @@ impl Accounts for MtlsAccounts { /* accounts, put, remove, waiting */ }
 - `accounts()` populates `AccountInfo::owner`; `Directory::lookup` populates `Person::owner` (and omits
   unowned records when `owned_only` is on).
 
-## A record that cannot be read
+## A record that cannot be read or used
 
 A table that reads record by record (a `DbTable`, sealed or not) may hold a record it cannot read or open (sealed under a key
-no longer given, say). The provider never answers "no such account" for it:
+no longer given, say), and any table one that reads and is wrong: a pin cut short, no pin or too many, a name,
+an id or a pin another peer has.
+It closes its own account and no other, at start-up and while running; those that share are all closed. More than the most
+records, or a file that does not parse (a `certificate` in it that is no fingerprint included), is an error for all. The provider never answers "no such account" for such a record:
 
 - `accounts()` lists it under its key (the peer's name) as `AccountInfo::unreadable_at`: `unreadable: Some(true)`, `id` the same
-  key.
-  A host treats it as enrolled and refused.
+  key, and its `owner`.
+  A host treats it as enrolled and refused. One that was read has `unreadable_reason` too, a fixed text for the log, at every call.
 - `authenticate` of a certificate (or key) that no readable peer pins, while the table holds one it cannot read, is
   `GUATIAO_ERR_INTERNAL`: that peer may pin it, disabled, so neither the CA nor the waiting list answers. With no certificate it
   is `Unknown` as before.
 - `lookup` by `name` of it, and by `id`, `email` or `certificate` finding nobody while the table holds one, are
   `GUATIAO_ERR_INTERNAL`, never `None`; so are `put` of that name (a pin added or `remove:`d, `disabled`, `groups`) and the
   `PinSource` check of that person.
-- `remove` of that name takes it: an administrator's way out.
+- A certificate whose fingerprint or key such a peer pins is `GUATIAO_ERR_INTERNAL` too, whoever else pins it.
+- `remove` of that name takes it (all of them, when several have the name): an administrator's way out. There is no mending it
+  through the provider; in the table it is mended by hand, and read again at the next call.
 
 ## Gotchas
 

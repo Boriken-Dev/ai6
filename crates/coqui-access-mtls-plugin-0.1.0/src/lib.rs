@@ -325,6 +325,34 @@ mod tests {
     }
 
     #[test]
+    fn a_name_twice_in_a_hand_written_file_closes_that_peer_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("peers.toml");
+        let [one, two, other] =
+            [(); 3].map(|()| Identity::generate().unwrap().fingerprint().to_string());
+        let peer = |id: &str, name: &str, certificate: &str| {
+            format!("[[peers]]\nid='{id}'\nname='{name}'\ncertificate='{certificate}'\n")
+        };
+        let text = [
+            peer("1", "site-a", &one),
+            peer("2", "site-a", &two),
+            peer("3", "site-b", &other),
+        ];
+        std::fs::write(&path, text.concat()).unwrap();
+        let provider = MtlsAccountsProvider::try_from(config(&path)).unwrap();
+        let answer = provider.authenticate(shown(&other)).unwrap();
+        assert!(matches!(answer, Verdict::Valid(_)));
+        assert!(provider.authenticate(shown(&one)).is_err());
+        assert!(provider.authenticate(shown(&two)).is_err());
+        let listed = provider.accounts().unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(
+            listed[1].unreadable_reason.as_deref(),
+            Some("another record has the same name")
+        );
+    }
+
+    #[test]
     fn pins_of_both_kinds_are_written_and_read_in_a_toml_file() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("peers.toml");
@@ -347,8 +375,9 @@ mod tests {
             max_pins: 1,
             ..config(&path)
         })
-        .is_err();
-        assert!(tight, "two pins past a bound of one");
+        .unwrap();
+        let alice = tight.accounts().unwrap().remove(0);
+        assert!(alice.is_unreadable(), "two pins past a bound of one");
     }
 
     #[test]

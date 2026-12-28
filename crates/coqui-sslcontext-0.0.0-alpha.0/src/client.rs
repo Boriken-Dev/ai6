@@ -20,10 +20,12 @@ use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme
 use crate::error::{Error, Reason};
 use crate::identity::Identity;
 use crate::keylog::key_log;
+use crate::look::{ExactVerifier, Look, LookingVerifier};
 use crate::pin::Pin;
 use crate::pins::{PinnedLeafVerifier, PinningVerifier, Pins};
 use crate::select::{CertificatePolicy, IdentityQuery, Selector, sole_candidate_non_default};
 use crate::settings::{KeyLogging, TlsSettings, TlsVersion};
+use crate::system::SystemVerifier;
 
 /// Who is trusted to vouch for a server.
 #[derive(Debug, Clone, Default)]
@@ -43,6 +45,9 @@ pub enum Trust {
     /// Only a server whose certificate carries one of these public keys, with no chain to a root:
     /// for a self-signed peer. The name and the validity period are still checked.
     Pinned(Pins),
+    /// Only a server that shows this very certificate, whatever its name and dates say: one that a
+    /// person accepted after a [`Tls::look`]. A renewed certificate is another one.
+    Certificate(CertificateDer<'static>),
 }
 
 impl Trust {
@@ -244,17 +249,14 @@ impl TlsBuilder {
     ///
     /// # Errors
     ///
-    /// [`Error::Tls`] when the operating system's verifier cannot start, no root certificate can
-    /// be read or the versions leave none to offer; [`Error::Io`] when a bundle or key log file
-    /// cannot be read or opened.
+    /// [`Error::Tls`] when none of the roots given can be read or the versions leave none to offer;
+    /// [`Error::Io`] when a bundle or key log file cannot be read or opened. The system's own store
+    /// is read for the first server certificate: without one, that connection fails.
     pub fn build(self) -> Result<Tls, Error> {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let versions = protocol_versions(&self.settings)?;
         let verifier: Arc<dyn ServerCertVerifier> = match &self.trust {
-            Trust::System => Arc::new(
-                rustls_platform_verifier::Verifier::new(Arc::clone(&provider))
-                    .map_err(|error| Error::Tls(Reason::new(error.to_string())))?,
-            ),
+            Trust::System => Arc::new(SystemVerifier::new(Arc::clone(&provider))),
             Trust::Roots(roots) => roots_verifier(roots, &provider)?,
             Trust::Bundle(path) => roots_verifier(&bundle_roots(path)?, &provider)?,
             Trust::Disabled => {
@@ -269,6 +271,10 @@ impl TlsBuilder {
                     algorithms: provider.signature_verification_algorithms,
                 })
             }
+            Trust::Certificate(certificate) => Arc::new(ExactVerifier {
+                certificate: certificate.clone(),
+                algorithms: provider.signature_verification_algorithms,
+            }),
         };
         let verifier: Arc<dyn ServerCertVerifier> = match self.pins.clone() {
             Some(pins) if pins.is_empty() => {
@@ -325,7 +331,7 @@ pub(crate) fn trust_roots(trust: &Trust) -> Result<RootCertStore, Error> {
         Trust::Roots(roots) => roots.clone(),
         Trust::Bundle(path) => bundle_roots(path)?,
         Trust::System => rustls_native_certs::load_native_certs().certs,
-        Trust::Disabled | Trust::Pinned(_) => Vec::new(),
+        Trust::Disabled | Trust::Pinned(_) | Trust::Certificate(_) => Vec::new(),
     };
     let mut store = RootCertStore::empty();
     let (added, _ignored) = store.add_parsable_certificates(roots);
@@ -510,6 +516,38 @@ impl Tls {
         configs.push_back((key, Arc::clone(&config)));
         Ok(config)
     }
+
+    /// The configuration for one connection that looks at a server's certificate, and what that
+    /// connection finds.
+    ///
+    /// The handshake ends whatever this trust has against the certificate, so **nothing may be sent
+    /// before [`Look::shown`] was judged**. That the server holds the certificate's key is always
+    /// checked. No client certificate is offered.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Tls`] when the configuration cannot be built.
+    pub fn look(&self) -> Result<(Arc<ClientConfig>, Look), Error> {
+        let look = Look::default();
+        let verifier = LookingVerifier {
+            inner: Arc::clone(&self.verifier),
+            look: look.clone(),
+            algorithms: self.provider.signature_verification_algorithms,
+        };
+        let mut config = ClientConfig::builder_with_provider(Arc::clone(&self.provider))
+            .with_protocol_versions(&self.versions)
+            .map_err(|error| Error::Tls(Reason::new(error.to_string())))?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_no_client_auth();
+        // A resumed session shows no certificate.
+        config.resumption = rustls::client::Resumption::disabled();
+        config.alpn_protocols.clone_from(&self.alpn);
+        if let Some(log) = &self.key_log {
+            config.key_log = Arc::clone(log);
+        }
+        Ok((Arc::new(config), look))
+    }
 }
 
 /// The client configuration of the system: the operating system's trust and the certificate a
@@ -519,7 +557,7 @@ impl Tls {
 ///
 /// # Errors
 ///
-/// [`Error::Tls`] when the operating system's verifier cannot start.
+/// As for [`TlsBuilder::build`].
 pub fn client_config() -> Result<Arc<ClientConfig>, Error> {
     Tls::builder().build()?.client_config("")
 }

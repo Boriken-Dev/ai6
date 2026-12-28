@@ -9,6 +9,9 @@ use serde_json::{Value, json};
 use super::{Embedder, Error};
 
 /// An OpenAI-compatible embeddings endpoint, reached over HTTP.
+///
+/// Requests take the system's proxy (the environment's proxy variables, else the operating system's settings; loopback
+/// always direct), and an `https:` endpoint is verified by the operating system against its own certificates.
 #[derive(Clone, Debug)]
 pub struct HttpEmbedder {
     url: String,
@@ -57,15 +60,15 @@ impl Embedder for HttpEmbedder {
     }
 
     fn embed(&self, inputs: &[String]) -> Result<Vec<Vec<f32>>, Error> {
-        let tls = ureq::tls::TlsConfig::builder()
-            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .build();
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .tls_config(tls)
+        let config = ureq::Agent::config_builder()
             .max_redirects(0)
             .timeout_global(Some(self.timeout))
+            .build();
+        // The system's certificates and proxy, loopback always direct.
+        let agent = coqui_syshttp::ureq::AgentBuilder::new()
+            .config(config)
             .build()
-            .into();
+            .map_err(|error| Error::Embed(alloc::format!("{}: {error}", self.url)))?;
         let body = json!({"model": self.model, "input": inputs}).to_string();
         let mut request = agent
             .post(&self.url)
