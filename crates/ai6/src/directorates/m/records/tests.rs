@@ -222,6 +222,7 @@ fn full_example(record: ConfigRecord) -> Value {
             "tags": ["linux"],
             "context": "Be careful.",
             "env": {"LANG": "C"},
+            "reviewed_env": ["LANG"],
             "max_concurrent": 2,
             "pool": "main",
             "limits": {
@@ -623,7 +624,8 @@ fn family_example(record: ConfigRecord) -> Value {
             "overlays": ["house"],
             "secrets": ["token"],
             "accept": ["mcp_deny_unenforced"],
-            "env": {"LANG": "C"}
+            "env": {"LANG": "C"},
+            "reviewed_env": ["LANG"]
         }),
         ConfigRecord::Sandbox => json!({
             "backend": "bubblewrap",
