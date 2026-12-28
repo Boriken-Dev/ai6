@@ -149,7 +149,20 @@ The app's packages are offline too, from `PUB_CACHE`, which `env.sh` points at t
 Pub has no environment switch for it, and a command's own `pub get` passes no `--offline`, so run
 one yourself first: `flutter pub get --offline --enforce-lockfile` in `clients/outer-office`. Its
 output is newer than `pubspec.yaml`, so the `flutter build`, `test` and `run` that follow skip their own
-`pub get`. With `AI6_OFFLINE=off`, run a plain `flutter pub get`.
+`pub get`. With `AI6_OFFLINE=off`, run a plain `flutter pub get`. It clones nothing: the bootstrap runs
+`deps`' `pub-git/` on its copy of the cache, which makes the clones pub reads under `git/cache` from the
+checkouts.
+
+The web build needs no network either. After that `pub get`, in `clients/outer-office`:
+
+```sh
+dart run tool/build_guatiao_wasm.dart
+flutter build web --release --no-pub
+```
+
+The first builds the workspace member `wasm/` with `Cargo.lock`, so `crates/` covers it, and with the
+Rust `sdk.lock` names. It does not rewrite source paths, so the module it makes from the mirror
+differs from one made with the network only in the paths its panic messages name.
 
 | Command | Does |
 | --- | --- |
