@@ -13,9 +13,13 @@
 //! last of them has cleared, and shows which still stand. A notice that names none of them, or
 //! only what the turn was not woken by, stays tied to nothing.
 
+#[cfg(any(feature = "cables-mcp", test))]
 use super::super::{DaemonState, unix_now};
+#[cfg(any(feature = "cables-mcp", test))]
 use crate::bounds::Limit;
+#[cfg(any(feature = "cables-mcp", test))]
 use crate::directorates::m::reports::ReportFiling;
+#[cfg(any(feature = "cables-mcp", test))]
 use crate::directorates::registry::reports::{
     Report, ReportCondition, ReportFiler, ReportFilter, ReportScope, ReportState,
 };
@@ -36,6 +40,7 @@ pub(in crate::station::server) const SETTLED_ELSEWHERE: [&str; 3] =
     [PROPOSAL_KIND, NOT_ENACTED_KIND, HEAL_KIND];
 
 /// What a charge says in a notice or a flag, beside the Report's own words.
+#[cfg(any(feature = "cables-mcp", test))]
 #[derive(Debug, Default)]
 pub(in crate::station::server) struct Notice {
     /// The Report's words and markings.
@@ -46,6 +51,7 @@ pub(in crate::station::server) struct Notice {
     pub(in crate::station::server) condition: Option<ReportCondition>,
 }
 
+#[cfg(any(feature = "cables-mcp", test))]
 impl Notice {
     /// A notice from the tool's arguments: `condition` is parsed, and refused when it is not one.
     pub(in crate::station::server) fn new(
@@ -70,6 +76,7 @@ impl Notice {
 }
 
 /// What filing a notice did.
+#[cfg(any(feature = "cables-mcp", test))]
 #[derive(Debug)]
 pub(in crate::station::server) struct Placed {
     /// The Report's ID.
@@ -88,6 +95,7 @@ pub(in crate::station::server) struct Placed {
     pub(in crate::station::server) standing: Vec<String>,
 }
 
+#[cfg(any(feature = "cables-mcp", test))]
 impl Placed {
     fn of(report: Report, updated: bool, subject: String) -> Self {
         Self {
@@ -110,6 +118,7 @@ impl Placed {
 /// the same several are one subject whatever order they were named in), or its title's words
 /// without digits when it names none. A long list is kept as its count and a digest, so the key
 /// stays within a name's bounds.
+#[cfg(any(feature = "cables-mcp", test))]
 pub(in crate::station::server) fn subject_of(
     kind: &str,
     scope: &ReportScope,
@@ -154,6 +163,7 @@ pub(in crate::station::server) fn subject_of(
 /// The conditions of `woken_by` that `words` (a notice's subject, title and text) are about: each
 /// whose Station, charge or Source is named there, once each, in the order the turn was woken
 /// by them. With none named, none: the notice stays tied to nothing rather than to a guess.
+#[cfg(any(feature = "cables-mcp", test))]
 pub(in crate::station::server) fn about(
     woken_by: &[ReportCondition],
     words: &[&str],
@@ -169,6 +179,7 @@ pub(in crate::station::server) fn about(
 }
 
 /// The Station, charge or Source a condition is about.
+#[cfg(any(feature = "cables-mcp", test))]
 fn entity_of(condition: &ReportCondition) -> &str {
     match condition {
         ReportCondition::StationDark { station }
@@ -195,6 +206,7 @@ pub(super) fn names(text: &str, entity: &str) -> bool {
 /// The open Report a notice of `kind` and `subject`, naming `conditions`, updates: the charge's
 /// own of that subject; failing that, one of the same kind whose conditions had cleared and have
 /// come back, which is the same trouble again and not a new Report.
+#[cfg(any(feature = "cables-mcp", test))]
 fn held_report<'a>(
     open: &'a [Report],
     kind: &str,
@@ -219,6 +231,7 @@ fn held_report<'a>(
 /// What a notice that names `conditions` does to the tie of the Report it updates: a condition
 /// named again stands again, and one the Report already covers is not narrowed to what this
 /// notice names. A notice that names none leaves the tie as it is.
+#[cfg(any(feature = "cables-mcp", test))]
 fn retie(report: &mut Report, conditions: &[ReportCondition]) {
     if conditions.is_empty() {
         return;
@@ -237,6 +250,7 @@ fn retie(report: &mut Report, conditions: &[ReportCondition]) {
 /// Files `notice` in `scope` as the charge `by` kept by `agent`, or updates the open Report of its
 /// subject there. `audit` writes the audit record of the act, named for what it is about to do
 /// (`filed` or `updated`) and the Report's ID; no record, no act. Blocks on the Registry.
+#[cfg(any(feature = "cables-mcp", test))]
 pub(in crate::station::server) fn place(
     state: &DaemonState,
     scope: ReportScope,

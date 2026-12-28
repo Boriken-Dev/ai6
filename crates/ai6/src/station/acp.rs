@@ -56,6 +56,7 @@ fn options(cwd: String, restricted: bool) -> AcpOptions {
 }
 
 /// Starts `request` on `handler` and answers the Run driving it.
+#[cfg(feature = "publisher")]
 pub(crate) fn start(
     handler: Box<dyn AgentHandler>,
     terminal: Object<dyn AgentTerminal>,
@@ -112,6 +113,7 @@ pub(crate) fn start_with(
 }
 
 /// Resumes `request` on `handler` and answers the Run driving it.
+#[cfg(feature = "publisher")]
 pub(crate) fn resume(
     handler: Box<dyn AgentHandler>,
     terminal: Object<dyn AgentTerminal>,

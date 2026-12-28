@@ -151,8 +151,10 @@ pub(crate) struct SourceSetup {
     /// The only labels an Agent may add or remove on a linked issue.
     pub agent_labels: Vec<String>,
     /// The workflow transitions an Agent may make without green ink.
+    #[cfg(feature = "cables-mcp")]
     pub agent_transitions: Vec<String>,
     /// The priority a mirrored issue takes here, by the priority it has where it comes from.
+    #[cfg(feature = "cables-mcp")]
     pub priority_map: BTreeMap<String, String>,
     /// What reopens an item whose Mission settled.
     pub reopen: Reopen,
@@ -193,7 +195,9 @@ impl SourceSetup {
             status_labels: StatusWords::default(),
             status_transitions: StatusWords::default(),
             agent_labels: Vec::new(),
+            #[cfg(feature = "cables-mcp")]
             agent_transitions: Vec::new(),
+            #[cfg(feature = "cables-mcp")]
             priority_map: BTreeMap::new(),
             reopen: Reopen::default(),
             retakes: crate::directorates::m::source_instance::DEFAULT_RETAKES,
@@ -278,7 +282,9 @@ pub(crate) fn source_setups(
                 status_labels: keys.status_labels,
                 status_transitions: keys.status_transitions,
                 agent_labels: keys.agent_labels,
+                #[cfg(feature = "cables-mcp")]
                 agent_transitions: keys.agent_transitions,
+                #[cfg(feature = "cables-mcp")]
                 priority_map: keys.priority_map,
                 reopen: keys.reopen,
                 retakes: keys.retakes,
@@ -1170,6 +1176,7 @@ fn retake_failed(
 }
 
 /// An operator's ask to retake a failed Mission, as the gateway recorded it.
+#[cfg(any(feature = "publisher", test))]
 pub(crate) struct RetakeAsk<'a> {
     /// The person, whom a refusal to a second ask names.
     pub by: &'a str,
@@ -1191,6 +1198,7 @@ pub(crate) struct RetakeAsk<'a> {
 /// # Errors
 ///
 /// Why nothing was queued, in words for the operator.
+#[cfg(any(feature = "publisher", test))]
 pub(crate) fn retake_by_operator(
     registry: &dyn RegistryBackend,
     operation: &str,
@@ -2392,6 +2400,7 @@ impl PollBoard {
     /// Asks the desk to poll `source` (`<operation>/<name>`) at its next beat, with a provider
     /// built afresh, whatever its interval or a rate limit's wait. `false` when the board does not
     /// follow it: this Station does not poll it.
+    #[cfg(any(feature = "cables-mcp", test))]
     pub(crate) fn ask_restart(&self, source: &str) -> bool {
         let followed = self
             .polls
@@ -2415,6 +2424,7 @@ impl PollBoard {
     }
 
     /// How the polls of `source` are going, when the board follows it.
+    #[cfg(any(feature = "cables-mcp", test))]
     pub(crate) fn health(&self, source: &str) -> Option<PollHealth> {
         self.polls
             .lock()

@@ -94,6 +94,7 @@ pub(super) struct VettingDesk {
     pub(super) preflight: Mutex<BTreeMap<String, (String, super::preflight::Found)>>,
     /// Per caller of a compartment call, when its refusals were last audited and how many were
     /// refused since without a record (see `compartments::audit_refused`).
+    #[cfg(feature = "cables-mcp")]
     pub(super) refusals: Mutex<BTreeMap<String, (f64, u64)>>,
 }
 

@@ -204,6 +204,7 @@ fn private_work(
 
 /// Why a conversation with Moneypenny is private work, when the `assistant` record keeps her
 /// conversations private. A person's conversation names no Operation, so nothing else says it.
+#[cfg(any(feature = "publisher", test))]
 pub(super) fn conversation_privacy(state: &DaemonState) -> Option<&'static str> {
     state.roster.assistant().conversations_private().then_some(
         "it is a conversation with Moneypenny, and assistant.conversations_private keeps those private",
