@@ -690,8 +690,8 @@ not list unless `origins` names it), and Windows signs in because the app states
 A person whose computer is signed in to a Windows domain, or holds a Kerberos ticket another way
 (`kinit`), signs in with that ticket and types nothing. The client sends it by the HTTP `Negotiate`
 scheme (RFC 4559) to one route, `POST /v1/auth/negotiate`; no other route reads a ticket, and
-`POST /v1/auth/login` never does. Outer Office and `ai6ctl` do not ask for a ticket yet: the route is
-there for a client that does.
+`POST /v1/auth/login` never does. Outer Office in a browser and on Windows, and `ai6ctl --negotiate`,
+send one ([below](#signing-in-with-the-computers-account)).
 
 It is off until `authenticators` lists the provider, `coqui_access_negotiate` of
 [coqui-access](https://boriken-dev.github.io/coqui-access/). Its library is not in AI6's packages:
@@ -766,11 +766,54 @@ A proxy that checks tickets itself (`mod_auth_gssapi`, for one) can assert the p
 
 The settings of `[negotiate]` are in [Configuration](configuration.md#single-sign-on).
 
+#### Signing in with the computer's account
+
+**Outer Office.** Where `GET /v1/auth/methods` lists `negotiate`, the sign-in page has **This
+computer** beside the other ways in, and tries it once by itself when it opens. A session that
+resumes comes first. A try nobody asked for that fails says nothing, and the page is the one it would
+have been; one made with the button says why it failed. After a sign-out, by the person or by the
+gateway, nothing is tried until the button is pressed: in a browser for as long as the tab lives, on
+the desktop until the app is started again. `[unex] negotiate` of `ai6.cfg` changes this:
+
+| Value | What it does |
+| --- | --- |
+| `auto` (default) | tries once when the page opens |
+| `after_success` | the same, but only in a browser or app where the button has worked before |
+| `off` | never tries, and shows no button |
+
+On the web the value comes from the public `ai6.cfg`, which `ai6 config public` writes it to.
+
+**A browser that does not trust the site** gets the gateway's challenge like any other and sends no
+ticket. Whether it then leaves the page alone or shows its own password prompt is the browser's
+choice, and a page cannot find out beforehand. So under `auto` a refused try is remembered in that
+browser, and nothing is tried there again until the button has worked: such a prompt can come from the
+page by itself once, not on every load. Where people use browsers nobody configured, set
+`after_success`, and it comes only when they press the button. Trust the site first (`AuthServerAllowlist`,
+`network.negotiate-auth.trusted-uris`), then roll out.
+
+**On Windows the desktop app** takes the ticket from the person's logon session and binds it to the
+certificate it sees. It never sends NTLM, and drops the sign-in when the server does not prove itself.
+It asks for `HTTP/` and the host of `[unex] url` exactly as written: no DNS alias is followed, so each
+name people use needs its own service name in the domain, or `[unex] spn = "HTTP/NAME"` names the one
+to ask for. `[unex] url` must be `https`. The app on Linux and macOS sends no ticket and has no button.
+
+**`ai6ctl --negotiate`** (or `UNEX_AUTH=negotiate`) signs in for the one command and revokes the token
+when it ends, fails or is interrupted. The token lasts a minute and is renewed while the command runs,
+so that of a command that was killed ends by itself. A token in `UNEX_ACCESS_TOKEN` is used instead when
+there is one. Where the policy asks for a code after the ticket, `ai6ctl` asks for it as `login` does. On
+Windows it uses the logon session, elsewhere the credentials `kinit` got, in a build with the Cargo
+feature `negotiate`. It never sends NTLM. **It cannot bind the ticket to the certificate yet**, so a
+gateway whose provider keeps the default `channel_binding` refuses it, and says so; it works where
+`channel_binding` is `when-sent`, which the `default` policy reports. Nor can it check the server's own
+proof: the server is known by its TLS certificate alone. On Linux and macOS the Kerberos library may
+follow a DNS alias to the service's name (`dns_canonicalize_hostname` in `krb5.conf`).
+
 ## Signing in from a browser
 
 Outer Office on the web signs in at its own origin. `GET /v1/auth/methods`, which needs no
 token, says what `POST /v1/auth/login` accepts for this request, as [the sign-in policy](#the-sign-in-policy)
-offers it: `password` (a name and a secret) or `proxy` (an identity the reverse proxy asserts). The
+offers it: `password` (a name and a secret), `proxy` (an identity the reverse proxy asserts) or
+`negotiate` ([the computer's ticket](#signing-in-with-the-computers-account)). The
 sign-in page shows the form, the proxy's button (a tab beside it) or both; when the route does not answer `200` it shows the
 form, and when the gateway cannot be reached it says so with **Try again**. A method it does not know is left out, and when
 no method is left it says this app cannot use what the gateway asks for. A wrong password and an unknown
