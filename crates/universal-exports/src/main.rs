@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ai6::directorates::m::access::Negotiator;
 use ai6::guatiao::Value;
 use ai6::{Authenticator, Authorizer, ConfigProvider, Directory, UnexRecord};
 use clap::{Parser, Subcommand};
@@ -13,6 +14,7 @@ use coqui_access_kit::CacheOptions;
 use universal_exports::{
     AccessProviders, AssistantConfig, EitherAuthorizer, Gateway, GatewayConfig, GatewayLimits,
     KeyProvider, LiveAccess, LiveSignIn, LoginLimits, SignInLoader, ViewLimits, nothing_offered,
+    tls_server_end_point,
 };
 
 #[derive(Debug, Parser)]
@@ -1846,8 +1848,13 @@ fn configured_access(
         &record.authorizer_config,
     )?;
     let sealer = Arc::new(factor_sealer(settings)?);
-    let (people, keys, first_accounts, second) =
-        sign_in_providers(&plugins, record, &config, registry, &sealer, left_out)?;
+    let SignIn {
+        people,
+        keys,
+        accounts: first_accounts,
+        second,
+        negotiator,
+    } = sign_in_providers(&plugins, record, &config, registry, &sealer, left_out)?;
     let passkeys = passkey_provider(settings, record, registry, &sealer)?;
     let cache = access_cache(record)?;
     let directory: Arc<dyn Directory> = plugins
@@ -1896,7 +1903,12 @@ fn configured_access(
             record.proxy_lookup_by.clone(),
         )
         .proxy_secret(proxy_secret(settings)?, proxy_secret_min(settings))?,
-        (None, None) if keys.is_some() || passkeys.is_some() || !left_out.is_empty() => {
+        (None, None)
+            if keys.is_some()
+                || passkeys.is_some()
+                || negotiator.is_some()
+                || !left_out.is_empty() =>
+        {
             AccessProviders::keys_only(directory, authorizer)
         }
         (None, None) => {
@@ -1916,6 +1928,10 @@ fn configured_access(
     };
     let access = match passkeys {
         Some(passkeys) => access.passkeys(universal_exports::PASSKEY_PROVIDER, passkeys),
+        None => access,
+    };
+    let access = match negotiator {
+        Some(tickets) => access.negotiator(tickets.id, tickets.negotiator, tickets.binding),
         None => access,
     };
     let access = match record.page_authenticator.as_deref() {
@@ -1963,14 +1979,60 @@ fn configured_access(
     Ok(Some((access, accounts, plugins.catalog(), sign_in)))
 }
 
-/// What the `unex` record's sign-in providers come to: the people's, in order, the key
-/// provider, and the accounts provider of the first that offers accounts.
-type SignIn = (
-    Vec<(String, Arc<dyn Authenticator>)>,
-    Option<KeyProvider>,
-    Option<Arc<dyn ai6::Accounts>>,
-    Vec<(String, Arc<coqui_access_totp::TotpAccounts>)>,
-);
+/// What the `unex` record's sign-in providers come to.
+struct SignIn {
+    /// Those asked a name and a password, in order.
+    people: Vec<(String, Arc<dyn Authenticator>)>,
+    /// The one that answers bearer keys.
+    keys: Option<KeyProvider>,
+    /// The accounts provider of the first that offers accounts.
+    accounts: Option<Arc<dyn ai6::Accounts>>,
+    /// Those that check a one-time code.
+    second: Vec<(String, Arc<coqui_access_totp::TotpAccounts>)>,
+    /// The one that judges Kerberos tickets.
+    negotiator: Option<TicketProvider>,
+}
+
+/// The provider that judges Kerberos tickets, by the ID it is listed under.
+struct TicketProvider {
+    id: String,
+    negotiator: Arc<dyn Negotiator>,
+    /// The channel binding of the certificate clients see, which it is told with each ticket.
+    binding: Option<Vec<u8>>,
+}
+
+/// The channel binding of the certificate `path` names, for a provider configured by `config`.
+/// `None` without a certificate, which only a provider told to ask for no binding can work with.
+///
+/// # Errors
+///
+/// The setting that is missing, or what is wrong with the file.
+fn negotiate_binding(
+    path: Option<&str>,
+    config: Option<&Value>,
+) -> Result<Option<Vec<u8>>, String> {
+    let Some(path) = path else {
+        let asks_none = config
+            .and_then(ai6::guatiao::TryAsRef::<ai6::guatiao::Map>::try_as_ref)
+            .and_then(|config| config.get("channel_binding"))
+            .and_then(ai6::guatiao::TryAsRef::<str>::try_as_ref)
+            == Some("off");
+        return if asks_none {
+            Ok(None)
+        } else {
+            Err(
+                "[unex.negotiate] binding_certificate names no certificate: name the one clients \
+                 see, or set the provider's channel_binding to \"off\""
+                    .to_owned(),
+            )
+        };
+    };
+    std::fs::read(path)
+        .map_err(|error| error.to_string())
+        .and_then(|pem| tls_server_end_point(&pem))
+        .map(Some)
+        .map_err(|error| format!("[unex.negotiate] binding_certificate {path}: {error}"))
+}
 
 /// Reads a provider's configuration from the record as a value.
 type ConfigReader<'a> =
@@ -2006,8 +2068,8 @@ fn or_left_out<T>(
 }
 
 /// Builds each of `record.authenticators`, its configuration checked against the provider's own
-/// schema. One whose provider refuses a value of it is left out ([`or_left_out`]). A provider that takes keys is the key provider, and answers only bearer keys; the
-/// rest answer a name and a password.
+/// schema. One whose provider refuses a value of it is left out ([`or_left_out`]). A provider that takes keys is the key provider, and answers only bearer keys; one
+/// that takes tickets answers only `POST /v1/auth/negotiate`; the rest answer a name and a password.
 fn sign_in_providers(
     plugins: &ai6::station::plugins::Plugins,
     record: &UnexRecord,
@@ -2021,6 +2083,7 @@ fn sign_in_providers(
     let mut people: Vec<(String, Arc<dyn Authenticator>)> = Vec::new();
     let mut keys: Option<KeyProvider> = None;
     let mut accounts: Option<Arc<dyn ai6::Accounts>> = None;
+    let mut negotiator = None;
     for (index, entry) in record.authenticators.iter().enumerate() {
         let id = entry.provider.as_str();
         let at = |reason: String| format!("unex.authenticators[{index}] ({id}): {reason}");
@@ -2046,6 +2109,32 @@ fn sign_in_providers(
             .describe()
             .ok()
             .and_then(|description| description.takes);
+        if takes.as_deref() == Some(ai6::directorates::m::access::takes::NEGOTIATE) {
+            if negotiator.is_some() {
+                return Err(at("only one Negotiate provider may be listed".to_owned()));
+            }
+            let certificate = record.negotiate.binding_certificate.as_deref();
+            let built = match negotiate_binding(certificate, value.as_ref()) {
+                Ok(binding) => plugins
+                    .negotiator(id, value.as_ref())
+                    .map(|negotiator| (Arc::<dyn Negotiator>::from(negotiator), binding)),
+                Err(reason) => Err(
+                    ai6::station::plugins::PluginBuildError::InvalidConfiguration {
+                        provider: id.to_owned(),
+                        reason,
+                    },
+                ),
+            };
+            negotiator =
+                or_left_out(&place, built, left_out)
+                    .map_err(at)?
+                    .map(|(negotiator, binding)| TicketProvider {
+                        id: id.to_owned(),
+                        negotiator,
+                        binding,
+                    });
+            continue;
+        }
         let kept = if offered.iter().any(|info| info.id == id) {
             Some(
                 plugins
@@ -2076,7 +2165,13 @@ fn sign_in_providers(
             people.push((id.to_owned(), authenticator));
         }
     }
-    Ok((people, keys, accounts, second))
+    Ok(SignIn {
+        people,
+        keys,
+        accounts,
+        second,
+        negotiator,
+    })
 }
 
 /// The passkey provider `[unex.passkey]` configures, over the Registry's tables; none unless it is
@@ -2804,7 +2899,8 @@ mod tests {
 
         std::fs::write(
             root.path().join("unex.toml"),
-            "[timeline]\npage = 7\n[gateway]\naccess_token_ttl = 90\nattach_token_ttl = 11\nruns = 3\n",
+            "[timeline]\npage = 7\n[negotiate]\nheader_bytes = 5000\nbinding_certificate = \"front.pem\"\n\
+             [gateway]\naccess_token_ttl = 90\nattach_token_ttl = 11\nruns = 3\n",
         )
         .unwrap();
         let mut waited = 0;
@@ -2814,6 +2910,11 @@ mod tests {
         }
         let limits = gateway.unex();
         assert_eq!(limits.timeline.page, 7);
+        assert_eq!(limits.negotiate.header_bytes, ai6::Limit::at(5000));
+        assert_eq!(
+            limits.negotiate.binding_certificate, None,
+            "the certificate is read when the gateway starts"
+        );
         assert_eq!(limits.gateway.access_token_ttl.0, Duration::from_secs(90));
         assert_eq!(gateway.attach_token_ttl(), Duration::from_secs(11));
         assert_eq!(
@@ -3109,6 +3210,41 @@ assistant_agent = \"second\"
         )
         .unwrap_err();
         assert!(refused.contains("sealed to Stations"), "{refused}");
+    }
+
+    #[test]
+    fn a_ticket_provider_needs_the_certificate_clients_see_unless_it_asks_for_no_binding() {
+        let config = |key: &str, value: &str| {
+            let record: UnexRecord = ai6::directorates::m::records::from_json(serde_json::json!({
+                "directory_config": {key: value}
+            }))
+            .unwrap();
+            record.directory_config.unwrap().value().clone()
+        };
+        for asks in [
+            None,
+            Some(config("keytab", "k")),
+            Some(config("channel_binding", "when-sent")),
+        ] {
+            let refused = negotiate_binding(None, asks.as_ref()).unwrap_err();
+            assert!(refused.contains("binding_certificate"), "{refused}");
+        }
+        let off = config("channel_binding", "off");
+        assert_eq!(negotiate_binding(None, Some(&off)), Ok(None));
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("front.pem");
+        let named = path.to_str().unwrap();
+        let refused = negotiate_binding(Some(named), None).unwrap_err();
+        assert!(refused.contains("front.pem"), "{refused}");
+        std::fs::write(&path, "no certificate").unwrap();
+        let refused = negotiate_binding(Some(named), None).unwrap_err();
+        assert!(refused.contains("holds no certificate"), "{refused}");
+        let made = rcgen::generate_simple_self_signed(vec!["ai6.example.test".to_owned()]).unwrap();
+        std::fs::write(&path, made.cert.pem()).unwrap();
+        let binding = negotiate_binding(Some(named), None).unwrap().unwrap();
+        assert!(binding.starts_with(b"tls-server-end-point:"));
+        assert_eq!(binding.len(), 21 + 32);
     }
 
     #[test]

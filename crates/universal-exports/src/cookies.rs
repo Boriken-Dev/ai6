@@ -211,17 +211,22 @@ pub(super) fn named_cookie<'a>(cookie: &'a str, wanted: &str) -> Option<&'a str>
     })
 }
 
-/// The session cookie's value, when exactly one cookie of that name came. A client speaking
+/// The session cookie's value, by [`only_cookie`].
+pub(super) fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+    only_cookie(headers, SESSION_COOKIE)
+}
+
+/// The value of the cookie `wanted`, when exactly one cookie of that name came. A client speaking
 /// HTTP/2 may split `Cookie` over several headers; two of the name (one planted from a sibling
 /// subdomain beside the real one) count as none, since which is the person's cannot be told.
-pub(super) fn session_cookie(headers: &HeaderMap) -> Option<&str> {
+pub(super) fn only_cookie<'a>(headers: &'a HeaderMap, wanted: &str) -> Option<&'a str> {
     let mut named = headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|cookie| cookie.split(';'))
         .filter_map(|part| part.trim().split_once('='))
-        .filter(|(name, _)| *name == SESSION_COOKIE)
+        .filter(|(name, _)| *name == wanted)
         .map(|(_, value)| value);
     let only = named.next()?;
     if named.next().is_some() {

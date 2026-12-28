@@ -717,6 +717,7 @@ impl Gateway {
             )
             .route("/v1/auth/methods", get(auth_methods))
             .route("/v1/auth/login", post(login))
+            .route("/v1/auth/negotiate", post(negotiate::negotiate))
             .route(
                 "/v1/auth/passkey/challenge",
                 post(second_factor::passkey::challenge),

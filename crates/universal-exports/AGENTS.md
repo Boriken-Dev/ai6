@@ -398,6 +398,11 @@ impl AccessProviders {
     // step that names its own person, or a step after another; with it, `/v1/auth/passkey/challenge` and
     // `/v1/user/passkeys` answer. Without a policy it makes `passkey` a method alone enough from anywhere.
     pub fn passkeys(self, id: impl Into<String>, passkeys: Arc<coqui_access_passkey::Passkeys>) -> Self;
+    // The provider that judges Kerberos tickets, listed in a policy by `id` (`NEGOTIATE_PROVIDER`,
+    // "coqui_access_negotiate"): asked only by `POST /v1/auth/negotiate`, never by a login. `binding` is
+    // `tls_server_end_point` of the certificate clients see. Without a policy it makes `negotiate` alone enough.
+    pub fn negotiator(self, id: impl Into<String>, negotiator: Arc<dyn ai6::directorates::m::access::Negotiator>,
+                      binding: Option<Vec<u8>>) -> Self;
     // Bearer keys alone: nobody signs in with a password.
     pub fn keys_only(directory: Arc<dyn ai6::Directory>, authorizer: Arc<dyn ai6::Authorizer>) -> Self;
     // Another people's sign-in provider, asked after those added: `Unknown` passes the
@@ -1450,6 +1455,7 @@ client-supplied `X-Forwarded-Proto`, and set the header to `https`.
 | `GET /v1/operations/{operation_id}/missions/{mission_id}` | Requires a user bearer; returns one authorized Mission, its AI6-published brief when available, its `usage` (tokens and cost per Run and UTC day) once a provider has reported any, and its `runs` from the shared Run records. `GET /v1/missions` carries `runs` too. |
 | `GET /v1/auth/methods` | No token. `{"methods": [...]}`: what the sign-in policy offers this request; with none, `password` when the Authenticator takes a name and a secret (it says so in `describe`, or says nothing) and `proxy` with a proxy identity header. Names no account. |
 | `POST /v1/auth/login` | Decides the presented method by the sign-in policy first (`403` when not offered, nothing counted), then resolves the sanitized identity header from the trusted reverse proxy, or uses the configured Authenticator and Directory; returns a one-time user bearer secret, `expires_at`, `expires_in` (seconds left, for a client that does not trust its clock) and `ends_at`. `ttl_seconds` is optional, default `[gateway] access_token_ttl`, at most `access_token_max_ttl`. A request with `Origin` (checked) also gets `Set-Cookie: __Secure-ai6_session=…; Path=/v1/auth; HttpOnly; Secure; SameSite=Strict; Max-Age=…`, ending `session_max` after signing in, unless `[gateway] session_cookie` is `false`, `session_max` is `0` or the body says `"session_cookie": false`; and, when pages share the API's origin, the page cookie `ai6_pages` (see Pages she publishes), which `resume` and a renewal with `Origin` set again and `logout` with `Origin` drops. |
+| `POST /v1/auth/negotiate` | A Kerberos ticket in `Authorization: Negotiate BASE64`, with a JSON body (`ai6::wire::login::NegotiateRequest { pending, ttl_seconds, session_cookie }`, `{}` at least). See Single sign-on. |
 | `POST /v1/auth/resume` | Takes the `__Secure-ai6_session` cookie, not a bearer. `Origin` must be the public origin (`403`). Answers `201` as login does, with a new token of the same sign-in: its time still runs from signing in, and its renewals stop at the same `ends_at`. `401` and the cookie cleared when it is refused: not active, past the end, the person gone from the directory, a proven proxy identity naming someone else, or the setting off; `401` with nothing cleared when no cookie came. Refused cookies are counted by address alone (`login_tries_per_address`), apart from login tries, and past that answer `429`. |
 | `POST /v1/auth/logout` | Revokes the presented user token across gateways sharing the Registry. With an `__Secure-ai6_session` cookie from the public origin it also takes that, and the token may then be absent or over; `204`, `401` when it ended nothing, and a cookie sent is cleared either way. A token or cookie of a sign-in takes the whole sign-in: the cookie and every token issued from it. |
 | `POST /v1/auth/link-keys` | Same-origin request with a sign-in bearer and `{"peer":"sha256:…"}`; a sign-in with an `__Secure-ai6_session` cookie needs that cookie too (`401` without it), which is why the route lives under `/v1/auth`. Pairs the key to that sign-in (past `browser_keys_per_sign_in` the oldest key goes) and returns its selector, the gateway peer ID, the WebTransport offer and the link's message size. Audited `browser_link.pair` for a new key and `browser_link.evict` for each key dropped (resource `sign-in:ID`, target the peer ID). |
@@ -1704,7 +1710,7 @@ The optional `cli` feature builds the service command:
 
 ### Second factors (`second_factor.rs`, `totp_store.rs`)
 
-`waiting.rs`: the gateway's `Flow` (`Gateway::flow()`, rebuilt when `pending_seconds` or `pending_tries` change) keeps sign-ins that wait for their next step as `flow` documents (`RegistryTable<WaitingRecord>`, nothing sealed); `what` is `sign_in/browser` or `sign_in/program`, the note is `Asked { ttl_seconds, session_cookie }`, and a refusal of a sign-in carries `reason` (the word of `coqui_access_signin::Refusal`) in a JSON body `{"error", "reason"}`.
+`waiting.rs`: the gateway's `Flow` (`Gateway::flow()`, rebuilt when `pending_seconds` or `pending_tries` change) keeps sign-ins that wait for their next step as `flow` documents (`RegistryTable<WaitingRecord>`, nothing sealed); `what` is `sign_in/browser` or `sign_in/program`, the note is `Asked { ttl_seconds, session_cookie, until_unix }`, and a refusal of a sign-in carries `reason` (the word of `coqui_access_signin::Refusal`) in a JSON body `{"error", "reason"}`.
 `FactorSealer::new(key, min_bytes)` seals the secrets (`ready()`, `refusal()`, `seal`, `open`; a key under the floor seals nothing); a record it cannot open stands as a disabled account and is never rewritten.
 `pub const TOTP_PROVIDER` (`coqui_access_totp`), `totp_builder(registry, config)` and `totp_provider(registry, config)`
 build the one-time code provider over the Registry's `factors` documents (`FactorStore`), so every gateway sharing
@@ -1741,6 +1747,22 @@ person's id is `404`). `ai6::wire::login` holds the bodies (`PasskeyChallenge`, 
 `enabled = false` loads nothing; enabled without a usable `factor_key` stops the start. A provider of
 `authenticators` or a `page_authenticator` that refuses its stored configuration is left out instead, and
 listed in `degraded` as `access-provider`.
+
+### Single sign-on (`negotiate.rs`)
+
+`POST /v1/auth/negotiate` (RFC 4559), `404` without a provider given to `AccessProviders::negotiator`. In order: `Origin` when
+present and `X-Forwarded-Proto: https` unless `[unex.negotiate] plain` (`403`); the policy offers `negotiate` through that
+provider (`403`, nothing counted); no ticket is `401` with `WWW-Authenticate: Negotiate`; over `header_bytes` `431`, not base64
+`400`; then the address is counted and the provider asked on a blocking thread, with the address, whether the request was HTTPS,
+the channel binding and the exchange's name. `Continue` answers `401` with the next token and the cookie `__Secure-ai6_negotiate`
+(`Path=/v1/auth/negotiate`, `context_seconds`), counted as a passkey challenge is, not as a failure. `Valid` goes to the
+directory and the policy: `201` or `202` with the provider's last token in `WWW-Authenticate`; `pending` makes it a later step,
+which must be that person's. Every refusal is `401` **without** `WWW-Authenticate`; a provider's failure is `503` and no try. The
+first token ends by the ticket's `expires_unix` and `max_ttl`, kept in the waiting sign-in's note over later steps.
+`tls_server_end_point(pem) -> Result<Vec<u8>, String>`: `tls-server-end-point:` and the hash of the first certificate by its
+signature's hash (RFC 5929 §4.1; MD5 and SHA-1 become SHA-256; Ed25519 has none and is an error). The command reads
+`[unex.negotiate] binding_certificate` at start; without a usable one the entry is left out as an `access-provider`
+degradation, unless the provider's `channel_binding` is `off`. A second provider that takes tickets stops the start.
 
 ### Certificate pins (`account_pins.rs`)
 

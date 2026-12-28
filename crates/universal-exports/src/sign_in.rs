@@ -318,7 +318,7 @@ pub(crate) fn from_station(factors: &[SignInFactor]) -> bool {
 }
 
 impl AccessProviders {
-    /// The IDs a sign-in policy may list: each named sign-in provider and the page
+    /// The IDs a sign-in policy may list: each named sign-in provider, the Negotiate one and the page
     /// authenticator. The built-in proxy identity has none, so a `providers` condition never
     /// matches its step.
     pub fn provider_ids(&self) -> Vec<String> {
@@ -327,6 +327,7 @@ impl AccessProviders {
             .chain(self.second.iter())
             .filter_map(|signer| signer.id.clone())
             .chain(self.passkeys.as_ref().map(|(id, _)| id.clone()))
+            .chain(self.negotiating.as_ref().map(|one| one.id.clone()))
             .chain(self.page_authenticator_id.clone())
             .collect()
     }
@@ -391,6 +392,9 @@ impl AccessProviders {
         }
         if self.passkeys.is_some() {
             methods.push(ai6::directorates::m::access::methods::PASSKEY);
+        }
+        if self.negotiating.is_some() {
+            methods.push(ai6::directorates::m::access::methods::NEGOTIATE);
         }
         methods
     }

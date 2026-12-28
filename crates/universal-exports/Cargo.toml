@@ -40,6 +40,11 @@ path = "tests/sign_in.rs"
 required-features = ["cli"]
 
 [[test]]
+name = "negotiate"
+path = "tests/negotiate.rs"
+required-features = ["cli"]
+
+[[test]]
 name = "stations"
 path = "tests/stations.rs"
 required-features = ["cli"]
@@ -87,6 +92,7 @@ icu_properties = { workspace = true }
 hyper-util = { workspace = true }
 rustls = { workspace = true }
 tokio-rustls = { workspace = true }
+x509-parser = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time"] }
 tower = { workspace = true }
 uuid = { workspace = true, features = ["std"] }
