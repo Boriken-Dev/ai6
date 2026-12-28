@@ -439,6 +439,23 @@ fn a_loadout_starts_its_stdio_server_and_denies_only_the_named_tool() {
 }
 
 #[test]
+fn a_launch_states_that_a_tool_no_rule_names_is_asked_for() {
+    let (_dir, wd) = checkout();
+    let fake = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
+    let _run = started(&fake, start_request(&wd, "field"), "");
+    let resumed = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
+    let _resumed = handler("")
+        .resume(
+            resume_request(&wd, CONV, "field"),
+            resumed.clone().into_object(),
+        )
+        .unwrap();
+    for launch in [fake.launch(), resumed.launch()] {
+        assert_eq!(launch.settings()["toolPermission"], "request-review");
+    }
+}
+
+#[test]
 fn agy_declares_its_loadout_stdio_controls_and_reports_unsupported_sandbox_parts() {
     let support = handler("").loadout_support().unwrap();
     assert_eq!(support.mcp, None);
