@@ -127,6 +127,11 @@ impl Transports {
     /// Builds the transport for every reachable Theater, and the Theater provider for every
     /// ephemeral template, from the loaded providers.
     pub(crate) fn build(theaters: &Theaters, plugins: &Plugins) -> Self {
+        Self::build_among(theaters, theaters, plugins)
+    }
+
+    /// As [`Transports::build`], for `theaters` that are some of `all`.
+    fn build_among(theaters: &Theaters, all: &Theaters, plugins: &Plugins) -> Self {
         let transports = Self::none();
         for theater in theaters.reachable() {
             if let TheaterAccess::Ephemeral(template) = &theater.access {
@@ -141,18 +146,16 @@ impl Transports {
                     None,
                 ));
             } else {
-                let client = plugins
-                    .theater_transport(&theater.id, &theater.access)
-                    .map(Arc::new);
+                let client = plugins.theater_transport_among(&theater, all).map(Arc::new);
                 transports.insert(Entry::new(theater, client, None, None));
             }
         }
         transports
     }
 
-    /// Makes the transports those of `theaters`: a Theater that is new or changed gets a new
-    /// transport (and loses its probe), one unchanged keeps both, one no longer declared is
-    /// forgotten. A Theater made from an ephemeral template is left alone.
+    /// Makes the transports those of `theaters`: a Theater that is new or changed, or whose link
+    /// goes through one that is, gets a new transport (and loses its probe), one unchanged keeps
+    /// both, one no longer declared is forgotten. A Theater made from an ephemeral template is left alone.
     pub(crate) fn reconcile(&self, theaters: &Theaters, plugins: &Plugins) {
         let wanted = theaters.reachable();
         let changed = {
@@ -160,12 +163,17 @@ impl Transports {
                 .entries
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut declared = Theaters::default();
+            for entry in entries.values().filter(|entry| entry.made.is_none()) {
+                let _ = declared.insert(entry.theater.clone());
+            }
             let mut changed = Theaters::default();
             let mut ids = Vec::new();
             for theater in &wanted {
                 let same = entries
                     .get(&theater.id)
-                    .is_some_and(|entry| entry.made.is_none() && entry.theater == *theater);
+                    .is_some_and(|entry| entry.made.is_none() && entry.theater == *theater)
+                    && declared.carriers(theater) == theaters.carriers(theater);
                 if !same {
                     let _ = changed.insert(theater.clone());
                     ids.push(theater.id.clone());
@@ -174,7 +182,7 @@ impl Transports {
             (changed, ids)
         };
         let (changed, ids) = changed;
-        let built = Self::build(&changed, plugins);
+        let built = Self::build_among(&changed, theaters, plugins);
         let built = built
             .entries
             .into_inner()
@@ -550,8 +558,12 @@ impl Entry {
             .capabilities
             .as_ref()
             .is_some_and(|known| lacks(&static_capabilities, known));
+        // What a node offers is a grant, which its operator changes while the link stays up: a whole
+        // answer is asked for again too, and the last one stands until the next is there.
+        let node = self.theater.access.is_node();
         if let Some(known) = &probe.capabilities
             && !degraded
+            && !node
         {
             return Ok(known.clone());
         }
@@ -565,7 +577,11 @@ impl Entry {
             let spawned = std::thread::Builder::new()
                 .name("ai6-transport-probe".to_owned())
                 .spawn(move || {
-                    let outcome = client.probe();
+                    let outcome = client.probe().map_err(|error| describe(&error));
+                    let outcome = outcome.and_then(|capabilities| match node {
+                        true => offered(capabilities),
+                        false => Ok(capabilities),
+                    });
                     if let Ok(mut probe) = state.lock() {
                         probe.running = false;
                         probe.last = Some(Instant::now());
@@ -583,7 +599,7 @@ impl Entry {
                             Err(error) => {
                                 probe.misses = probe.misses.saturating_add(1);
                                 probe.capabilities = None;
-                                probe.error = Some(describe(&error));
+                                probe.error = Some(error);
                             }
                         }
                     }
@@ -600,6 +616,22 @@ impl Entry {
             None => Ok(static_capabilities),
         }
     }
+}
+
+/// What a node offers, or why it offers nothing: a node that is away, or grants this Station
+/// nothing, leaves its Theater unreachable.
+fn offered(capabilities: Capabilities) -> Result<Capabilities, String> {
+    if capabilities.run || capabilities.files || capabilities.terminal {
+        return Ok(capabilities);
+    }
+    Err(capabilities.notes.first().map_or_else(
+        || "the node offers nothing".to_owned(),
+        |note| {
+            note.split_once(" are unavailable: ")
+                .map_or(note.as_str(), |(_, why)| why)
+                .to_owned()
+        },
+    ))
 }
 
 /// Whether a probe found a source the transport declares unavailable.
@@ -748,6 +780,109 @@ mod tests {
                 .is_some_and(|c| c.os.is_some() && c.run)
         });
         assert!(summary.capabilities.unwrap().run);
+    }
+
+    /// A node whose operator takes this Station's grant away after the first probe.
+    struct Revoked(std::sync::atomic::AtomicUsize);
+
+    impl Transport for Revoked {
+        fn capabilities(&self) -> Result<Capabilities, ProviderError> {
+            Ok(Capabilities {
+                run: true,
+                files: true,
+                terminal: true,
+                ..Capabilities::default()
+            })
+        }
+
+        fn probe(&self) -> Result<Capabilities, ProviderError> {
+            if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                return self.capabilities();
+            }
+            Ok(Capabilities {
+                notes: vec![
+                    "programs are unavailable: run `bohio peer approve`".to_owned(),
+                    "files are unavailable: run `bohio peer approve`".to_owned(),
+                ],
+                ..Capabilities::default()
+            })
+        }
+    }
+
+    fn node_theater(id: &str, through: Option<&str>) -> Theater {
+        let mut access =
+            crate::NodeAccess::new("tcp://127.0.0.1:0", format!("sha256:{}", "ab".repeat(32)));
+        access.through = through.map(str::to_owned);
+        Theater::new(id, TheaterAccess::Node(access))
+    }
+
+    #[test]
+    fn a_node_that_takes_its_grant_away_leaves_its_theater_unreachable_saying_so() {
+        let transports = Transports::none().limits(quick_limits(50, 100)).transport(
+            node_theater("box", None),
+            Box::new(Revoked(std::sync::atomic::AtomicUsize::new(0))),
+        );
+        let first = transports.summary("box", true).unwrap();
+        assert!(first.unavailable.is_none() && first.capabilities.unwrap().run);
+        let summary = wait_for(&transports, |s| s.unavailable.is_some());
+        assert_eq!(
+            summary.unavailable.as_deref(),
+            Some("unreachable: run `bohio peer approve`")
+        );
+        assert!(summary.capabilities.is_none());
+    }
+
+    #[cfg(feature = "host-node")]
+    #[test]
+    fn a_theater_is_built_again_when_the_one_that_carries_its_link_changes() {
+        use crate::directorates::registry::store::FileRegistry;
+        use crate::station::node::theater::RegistryNodes;
+
+        let dir = tempfile::tempdir().unwrap();
+        let nodes = RegistryNodes::new(
+            Arc::new(FileRegistry::open(dir.path().join("registry"))),
+            "a",
+            dir.path(),
+        );
+        let plugins = Plugins::scan(&[]).station_nodes(Arc::new(nodes));
+        let theaters = |list: Vec<Theater>| {
+            let mut theaters = Theaters::default();
+            for theater in list {
+                theaters.insert(theater).unwrap();
+            }
+            theaters
+        };
+        let (far, beside) = (
+            node_theater("far", Some("edge")),
+            node_theater("beside", None),
+        );
+        let transports = Transports::build(&theaters(vec![far.clone(), beside.clone()]), &plugins);
+        let refused = transports.client("far").err().unwrap();
+        assert!(
+            refused.contains("\"edge\", which this Station"),
+            "{refused}"
+        );
+        let kept = transports.client("beside").unwrap();
+
+        // The carrier is declared: the Theater that names it is reached, and nothing else is touched.
+        let all = theaters(vec![
+            far.clone(),
+            beside.clone(),
+            node_theater("edge", None),
+        ]);
+        transports.reconcile(&all, &plugins);
+        let first = transports.client("far").unwrap();
+        assert!(Arc::ptr_eq(&kept, &transports.client("beside").unwrap()));
+        transports.reconcile(&all, &plugins);
+        assert!(Arc::ptr_eq(&first, &transports.client("far").unwrap()));
+
+        let moved = Theater::new("edge", TheaterAccess::Station("b".to_owned()));
+        transports.reconcile(&theaters(vec![far, beside, moved]), &plugins);
+        assert!(
+            !Arc::ptr_eq(&first, &transports.client("far").unwrap()),
+            "the link still goes through the node the Theater `edge` was"
+        );
+        assert!(Arc::ptr_eq(&kept, &transports.client("beside").unwrap()));
     }
 
     #[test]

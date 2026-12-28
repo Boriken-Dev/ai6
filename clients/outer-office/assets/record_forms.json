@@ -7872,6 +7872,39 @@
               ],
               "title": "Station's host",
               "description": "Another Station's host, reached through the Bohio node that Station serves."
+            },
+            "node": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "endpoint": {
+                  "type": "string",
+                  "title": "Endpoint",
+                  "description": "Where the node listens, as `tcp://HOST:PORT`."
+                },
+                "server": {
+                  "type": "string",
+                  "title": "Node ID",
+                  "description": "The node's id as `sha256:HEX`; a node that proves another is refused."
+                },
+                "through": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "title": "Through Theater",
+                  "description": "The Theater whose node carries the link, when this Station cannot dial the endpoint itself."
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "endpoint",
+                "server"
+              ],
+              "title": "Bohio node",
+              "description": "A machine reached through a Bohio node that is no Station's."
             }
           },
           "additionalProperties": false,

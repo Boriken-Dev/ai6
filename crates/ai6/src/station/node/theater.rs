@@ -1,4 +1,4 @@
-//! Another Station's host as a Theater: its environment over that Station's node.
+//! A machine with a Bohío node as a Theater: its environment over that node.
 //!
 //! `access = { station = "<id>" }` names a Station, never an address. Where its node listens and
 //! the key it answers with are the signed record that Station published
@@ -7,6 +7,10 @@
 //! grants to it allow: a node that grants it nothing leaves the host unreachable, with the grant to
 //! make named. Every command and terminal started there is audited first ([`act::audited`]), and
 //! not run when the record cannot be written.
+//!
+//! `access = { node = { … } }` is the same for a node that is no Station's: the Theater's record
+//! names where it listens and the id it must prove, and may name the Theater whose node carries the
+//! link. The Registry knows nothing of it.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -28,9 +32,11 @@ use guatiao::library::{Object, ProviderError};
 
 use super::act::{self, Act, ActError};
 use super::audit::AuditSink;
+use super::carried;
 use super::gateway::{self, ThroughGateway, Unlinked};
 use super::local::unix_now;
-use crate::directorates::q::host::bohio::Way;
+use crate::directorates::m::theaters::NodeAccess;
+use crate::directorates::q::host::bohio::{BohioReach, Way};
 use crate::directorates::q::transport::unsupported;
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::node_grants::{Checker, NodeGrantStore as _, Role, check};
@@ -320,7 +326,7 @@ impl AuditSink for RegistrySink {
     }
 }
 
-/// The node record of one Station, the link that carries a node that only dials, and the node built
+/// Where the node is, the link to it when this Station does not dial it, and the environment built
 /// over them.
 #[derive(Clone)]
 struct Resolved {
@@ -329,38 +335,40 @@ struct Resolved {
     node: Arc<Node>,
 }
 
-/// The link to a node that only dials.
+/// The link to a node this Station does not dial itself.
 #[derive(Clone)]
 enum Held {
     /// One a node of this process holds.
     Node(Arc<dyn Open>),
-    /// One this Station made through Universal Exports.
-    Gateway(Arc<Connection>),
+    /// One this Station made through Universal Exports or another Theater's node.
+    Linked(Arc<Connection>),
 }
 
 impl Held {
     fn is_up(&self) -> bool {
         match self {
             Self::Node(link) => link.is_up(),
-            Self::Gateway(link) => link.is_up(),
+            Self::Linked(link) => link.is_up(),
         }
     }
 
     fn link(&self) -> Arc<dyn Open> {
         match self {
             Self::Node(link) => Arc::clone(link),
-            Self::Gateway(link) => Arc::clone(link) as Arc<dyn Open>,
+            Self::Linked(link) => Arc::clone(link) as Arc<dyn Open>,
         }
     }
 }
 
-/// What was resolved for the node of one Station, and when.
+/// What was resolved for a node, and when.
 struct Current {
     taken: Instant,
+    /// The node did not answer when last asked: its address is looked up again after `life`.
+    down: bool,
     resolved: Resolved,
 }
 
-/// Why a Station's node cannot be used now.
+/// Why a node cannot be used now.
 struct Unreached {
     /// The node answers and waits for a grant to this Station.
     waiting: bool,
@@ -376,10 +384,37 @@ impl From<String> for Unreached {
     }
 }
 
-/// The host of another Station, as an environment: the programs, files and terminals its node
-/// grants this Station.
+/// Whose machine it is, which says where its node's address and id come from.
+enum Whose {
+    /// Another Station's: the record that Station signed into the Registry.
+    Station(String),
+    /// No Station's: the Theater's own record.
+    Theater {
+        id: String,
+        access: NodeAccess,
+        carrier: Option<Box<Carrier>>,
+    },
+}
+
+/// The Theater whose node carries the link, and the link to that node.
+struct Carrier {
+    theater: String,
+    reach: BohioReach,
+}
+
+impl Whose {
+    fn named(&self) -> String {
+        match self {
+            Self::Station(station) => format!("Station {station:?}"),
+            Self::Theater { id, .. } => format!("Theater {id:?}"),
+        }
+    }
+}
+
+/// The machine of a node, another Station's host or one that is no Station's, as an environment:
+/// the programs, files and terminals the node grants this Station.
 pub struct StationHost {
-    station: String,
+    whose: Whose,
     nodes: Arc<dyn StationNodes>,
     repair: bool,
     life: Duration,
@@ -390,13 +425,46 @@ impl StationHost {
     /// The host of `station`; the node record is read again after `life`.
     #[must_use]
     pub fn new(station: impl Into<String>, nodes: Arc<dyn StationNodes>, life: Duration) -> Self {
+        Self::of(Whose::Station(station.into()), nodes, life)
+    }
+
+    /// The machine of Theater `id`, whose node is no Station's and is where `access` says. The
+    /// node's name is looked up again after `life` when it does not answer.
+    #[must_use]
+    pub fn of_theater(
+        id: impl Into<String>,
+        access: NodeAccess,
+        nodes: Arc<dyn StationNodes>,
+        life: Duration,
+    ) -> Self {
+        let whose = Whose::Theater {
+            id: id.into(),
+            access,
+            carrier: None,
+        };
+        Self::of(whose, nodes, life)
+    }
+
+    fn of(whose: Whose, nodes: Arc<dyn StationNodes>, life: Duration) -> Self {
         Self {
-            station: station.into(),
+            whose,
             nodes,
             repair: false,
             life,
             current: Mutex::new(None),
         }
+    }
+
+    /// The link is carried by the node of `theater`, which `reach` links to.
+    #[must_use]
+    pub(crate) fn carried_by(mut self, theater: impl Into<String>, reach: BohioReach) -> Self {
+        if let Whose::Theater { carrier, .. } = &mut self.whose {
+            *carrier = Some(Box::new(Carrier {
+                theater: theater.into(),
+                reach,
+            }));
+        }
+        self
     }
 
     /// The host as a repair reaches it: dialed with this Station's repair key, which is
@@ -416,7 +484,30 @@ impl StationHost {
     }
 
     fn title(&self) -> String {
-        format!("Station {}", self.station)
+        match &self.whose {
+            Whose::Station(station) => format!("Station {station}"),
+            Whose::Theater { id, .. } => format!("Theater {id}"),
+        }
+    }
+
+    /// Where the node is now.
+    fn address(&self) -> Result<NodeAddress, String> {
+        match &self.whose {
+            Whose::Station(station) => self.nodes.address(station),
+            Whose::Theater { access, .. } => Ok(NodeAddress {
+                endpoint: Some(access.endpoint.clone()),
+                node_id: access.server.clone(),
+                program: None,
+                config: None,
+            }),
+        }
+    }
+
+    fn peer(&self, address: &NodeAddress) -> Result<PeerId, String> {
+        address
+            .node_id
+            .parse::<PeerId>()
+            .map_err(|_| format!("the node id of {} is not one", self.whose.named()))
     }
 
     /// The way to the node as it stands now, for what dials a link of its own.
@@ -426,32 +517,30 @@ impl StationHost {
     /// Why the node cannot be found.
     pub fn way(&self) -> Result<Way, String> {
         let Resolved { address, held, .. } = self.resolve().map_err(|why| why.text)?;
-        let server = address
-            .node_id
-            .parse::<PeerId>()
-            .map_err(|_| format!("the node id of Station {:?} is not one", self.station))?;
-        match (address.endpoint, held) {
-            (Some(endpoint), _) => Ok(Way::Dial {
+        let server = self.peer(&address)?;
+        match (held, address.endpoint) {
+            (Some(Held::Node(link)), _) => Ok(Way::Held(link)),
+            (Some(Held::Linked(link)), _) => Ok(Way::Linked(link)),
+            (None, Some(endpoint)) => Ok(Way::Dial {
                 endpoint,
                 server,
                 identity: self.key_file(),
                 timeout: self.nodes.timeout(),
             }),
-            (None, Some(Held::Node(link))) => Ok(Way::Held(link)),
-            (None, Some(Held::Gateway(link))) => Ok(Way::Linked(link)),
             (None, None) => Err(self.dials_only()),
         }
     }
 
     fn dials_only(&self) -> String {
         format!(
-            "Station {:?} publishes no endpoint: it dials, and this process holds no link from it",
-            self.station
+            "{} publishes no endpoint: it dials, and this process holds no link from it",
+            self.whose.named()
         )
     }
 
-    /// The node record, the link that carries a node that only dials, and the node built over them;
-    /// built again when the record changed or the held link ended.
+    /// The node's address, the link to it when this Station does not dial it, and the environment
+    /// built over them; built again when the address changed, the held link ended or the node did not
+    /// answer.
     fn resolve(&self) -> Result<Resolved, Unreached> {
         let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(held) = &*current
@@ -460,18 +549,16 @@ impl StationHost {
         {
             return Ok(held.resolved.clone());
         }
-        let address = self.nodes.address(&self.station)?;
+        let address = self.address()?;
         if let Some(held) = current.as_mut()
+            && !held.down
             && held.resolved.address == address
             && held.resolved.held.as_ref().is_none_or(Held::is_up)
         {
             held.taken = Instant::now();
             return Ok(held.resolved.clone());
         }
-        let peer = address
-            .node_id
-            .parse::<PeerId>()
-            .map_err(|_| format!("the node id of Station {:?} is not one", self.station))?;
+        let peer = self.peer(&address)?;
         let identity = self.key_file();
         // The key is made private before a client library could make it any other way.
         let key = crate::private_file::open_link_key(&identity, Method::DEFAULT)
@@ -480,15 +567,23 @@ impl StationHost {
         settings.title = Some(self.title());
         settings.server = Some(address.node_id.clone());
         settings.identity = Some(path_text(&identity));
-        let (node, held) = match &address.endpoint {
-            Some(endpoint) => {
+        let carrier = match &self.whose {
+            Whose::Theater { carrier, .. } => carrier.as_deref(),
+            Whose::Station(_) => None,
+        };
+        let (node, held) = match (&address.endpoint, carrier) {
+            (Some(endpoint), Some(carrier)) => {
+                let held = Held::Linked(self.link_through(carrier, endpoint, key, peer)?);
+                (Node::over(held.link(), settings), Some(held))
+            }
+            (Some(endpoint), None) => {
                 settings.endpoint = Some(endpoint.clone());
                 (Node::try_from(settings), None)
             }
-            None => {
+            (None, _) => {
                 let held = match self.nodes.held(&peer) {
                     Some(link) => Held::Node(link),
-                    None => Held::Gateway(self.link_through_gateway(key, peer)?),
+                    None => Held::Linked(self.link_through_gateway(key, peer)?),
                 };
                 (Node::over(held.link(), settings), Some(held))
             }
@@ -501,9 +596,50 @@ impl StationHost {
         };
         *current = Some(Current {
             taken: Instant::now(),
+            down: false,
             resolved: resolved.clone(),
         });
         Ok(resolved)
+    }
+
+    /// Keeps whether `node` answered when it was last asked.
+    fn answered(&self, node: &Arc<Node>, state: &State) {
+        let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(held) = current.as_mut()
+            && Arc::ptr_eq(&held.resolved.node, node)
+        {
+            held.down = *state == State::Down;
+        }
+    }
+
+    /// A link to `node` at `endpoint` through the node of another Theater.
+    fn link_through(
+        &self,
+        carrier: &Carrier,
+        endpoint: &str,
+        key: Identity,
+        node: PeerId,
+    ) -> Result<Arc<Connection>, Unreached> {
+        let link = carrier.reach.link().map_err(|why| {
+            format!(
+                "the node of Theater {:?}, which carries the link, is not reached: {}",
+                carrier.theater,
+                why.message()
+            )
+        })?;
+        let timeout = self.nodes.timeout();
+        carried::connect(&carrier.theater, link, endpoint, key, node, timeout)
+            .map_err(|why| self.unlinked(why))
+    }
+
+    fn unlinked(&self, why: Unlinked) -> Unreached {
+        match why {
+            Unlinked::NoWay(why) => Unreached::from(why),
+            Unlinked::NotAccepted => Unreached {
+                waiting: true,
+                text: self.grant_to_make(None),
+            },
+        }
     }
 
     /// A link to `node` through Universal Exports, for a node no node of this process holds a link
@@ -513,17 +649,16 @@ impl StationHost {
         key: Identity,
         node: PeerId,
     ) -> Result<Arc<Connection>, Unreached> {
-        let gateway = self.nodes.gateway().ok_or_else(|| self.dials_only())?;
-        gateway::connect(&*gateway, &self.station, key, node, self.nodes.timeout()).map_err(|why| {
-            match why {
+        let (Whose::Station(station), Some(gateway)) = (&self.whose, self.nodes.gateway()) else {
+            return Err(self.dials_only().into());
+        };
+        gateway::connect(&*gateway, station, key, node, self.nodes.timeout()).map_err(|why| {
+            self.unlinked(match why {
                 Unlinked::NoWay(why) => {
-                    Unreached::from(format!("{}, and {why}", self.dials_only()))
+                    Unlinked::NoWay(format!("{}, and {why}", self.dials_only()))
                 }
-                Unlinked::NotAccepted => Unreached {
-                    waiting: true,
-                    text: self.grant_to_make(None),
-                },
-            }
+                refused => refused,
+            })
         })
     }
 
@@ -540,14 +675,22 @@ impl StationHost {
                 |_| "this Station's node id".to_owned(),
                 |key| key.peer_id().to_string(),
             );
-        let command = format!("ai6 theater grant {id} --allow {}", NEEDS.join(","));
-        let said = detail.map(|text| format!("{text}. ")).unwrap_or_default();
-        format!(
-            "{said}Station {station}'s node does not grant Station {own} what a Theater needs: on that host run `{command}`, or have a person with `station.host.grant` on station:{station} grant subject station:{own} {needs} through the gateway",
-            station = self.station,
-            own = self.nodes.own(),
-            needs = NEEDS.join(", "),
-        )
+        let said = detail
+            .as_ref()
+            .map(|text| format!("{text}. "))
+            .unwrap_or_default();
+        let (own, allow) = (self.nodes.own(), NEEDS.join(","));
+        match &self.whose {
+            Whose::Station(station) => format!(
+                "{said}Station {station}'s node does not grant Station {own} what a Theater needs: on that host run `ai6 theater grant {id} --allow {allow}`, or have a person with `station.host.grant` on station:{station} grant subject station:{own} {needs} through the gateway",
+                needs = NEEDS.join(", "),
+            ),
+            // The words of a node this Station dialed name the key and the command already.
+            Whose::Theater { .. } if said.contains(&id) => said.trim_end_matches(". ").to_owned(),
+            Whose::Theater { id: theater, .. } => format!(
+                "{said}The node of Theater {theater} does not grant Station {own} what a Theater needs: on that machine run `bohio peer approve {id} --allow {allow}`; or the node that answered is not the one `server` names",
+            ),
+        }
     }
 
     /// Writes the record of `verb` with `argv` before `call` runs; `call` does not run when the
@@ -560,7 +703,13 @@ impl StationHost {
         call: impl FnOnce() -> Result<T, ProviderError>,
     ) -> Result<T, ProviderError> {
         let actor = format!("station:{}", self.nodes.own());
-        let act = Act::new(&actor, &self.station, verb, argv)
+        // A machine that is no Station's is filed under the Station that reaches it, by its Theater.
+        let (station, theater) = match &self.whose {
+            Whose::Station(station) => (station.as_str(), None),
+            Whose::Theater { id, .. } => (self.nodes.own(), Some(id.as_str())),
+        };
+        let act = Act::new(&actor, station, verb, argv)
+            .target(theater)
             .cwd(cwd)
             .env(env)
             .stdin(stdin)
@@ -596,8 +745,20 @@ impl Environment for StationHost {
         match self.resolve() {
             Ok(resolved) => {
                 let mut info = resolved.node.describe()?;
-                if info.state == State::Waiting {
-                    info.detail = Some(self.grant_to_make(info.detail.take()));
+                self.answered(&resolved.node, &info.state);
+                match (info.state, &self.whose) {
+                    (State::Waiting, _) => {
+                        info.detail = Some(self.grant_to_make(info.detail.take()));
+                    }
+                    (State::Down, Whose::Theater { access, .. }) => {
+                        info.detail = Some(format!(
+                            "the node {} was not reached at {}: {}",
+                            access.server,
+                            access.endpoint,
+                            info.detail.take().unwrap_or_default()
+                        ));
+                    }
+                    _ => {}
                 }
                 Ok(info)
             }
@@ -616,7 +777,7 @@ impl Environment for StationHost {
 
     fn spawner(&self) -> Result<Object<dyn ProcessSpawner>, ProviderError> {
         Err(unsupported(
-            "a spawner on another Station's host: its programs start through the Theater",
+            "a spawner on a node's machine: its programs start through the Theater",
         ))
     }
 

@@ -29,6 +29,24 @@ pub(crate) struct TheaterAccessForm {
     /// Another Station's host, reached through the Bohio node that Station serves.
     #[schema(title = "Station's host")]
     station: Option<String>,
+    /// A machine reached through a Bohio node that is no Station's.
+    #[schema(title = "Bohio node")]
+    node: Option<NodeForm>,
+}
+
+/// Where a Bohio node is, the id it proves, and the Theater that carries the link to it.
+#[derive(Debug, Clone, Default, ToValue, FromValue, Schema, Form)]
+#[map(deny_unknown_fields)]
+pub(crate) struct NodeForm {
+    /// Where the node listens, as `tcp://HOST:PORT`.
+    #[schema(title = "Endpoint")]
+    endpoint: String,
+    /// The node's id as `sha256:HEX`; a node that proves another is refused.
+    #[schema(title = "Node ID")]
+    server: String,
+    /// The Theater whose node carries the link, when this Station cannot dial the endpoint itself.
+    #[schema(title = "Through Theater")]
+    through: Option<String>,
 }
 
 /// A transport provider and its settings.

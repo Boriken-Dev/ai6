@@ -2,8 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! What a Theater on another Station's host gives besides its sources: the reverse forward over
-//! Bohío's listen protocol, when the node's grant to this Station holds `forward.listen`.
+//! What a Theater behind a Bohío node (another Station's, or one that is no Station's) gives
+//! besides its sources: the reverse forward over Bohío's listen protocol, when the node's grant to
+//! this Station holds `forward.listen`, and the link that carries one to a further node.
 //!
 //! The link is one of its own, as an ssh Theater's login is: the sources of the Theater hold theirs.
 
@@ -26,12 +27,12 @@ use guatiao::library::ProviderError;
 use super::{PlatformProbe, Reach};
 use crate::directorates::q::transport::{Forward, ForwardHandle, ForwardInfo, ForwardSpec};
 
-/// How this Station gets a link to the node of another Station.
+/// How this Station gets a link to a node.
 #[derive(Clone)]
 pub enum Way {
     /// Dial the node: where it listens, the id it must prove, and the file of this Station's node key.
     Dial {
-        /// The node's endpoint, as the node record publishes it.
+        /// The node's endpoint, as its node record or the Theater's record names it.
         endpoint: String,
         /// The id the node must prove.
         server: PeerId,
@@ -42,14 +43,15 @@ pub enum Way {
     },
     /// A link a node of this process already holds, to a node that dials in: no forward goes over it.
     Held(Arc<dyn Open>),
-    /// A link this Station made to the node through Universal Exports, proved with its own key.
+    /// A link this Station made to the node through Universal Exports or another Theater's node,
+    /// proved with its own key.
     Linked(Arc<Connection>),
 }
 
 /// Finds the way to the node now; asked at every use, so a node record that changed is followed.
 pub type FindWay = Box<dyn Fn() -> Result<Way, String> + Send + Sync>;
 
-/// A reverse forward over Bohío's listen protocol to the node of another Station.
+/// A link to a node, and the reverse forward over Bohío's listen protocol on it.
 pub struct BohioReach {
     find: FindWay,
     listen: AtomicBool,
@@ -85,9 +87,21 @@ impl BohioReach {
         self
     }
 
+    /// The link to the node for another link to go through, whichever side made it.
+    pub(crate) fn link(&self) -> Result<Arc<dyn Open>, ProviderError> {
+        match (self.find)().map_err(refused)? {
+            Way::Held(link) => Ok(link),
+            way => Ok(self.connect(way)?),
+        }
+    }
+
     /// The link to the node, made when there is none that is up for the node `find` names now.
     fn connection(&self) -> Result<Arc<Connection>, ProviderError> {
-        let (endpoint, server, identity, timeout) = match (self.find)().map_err(refused)? {
+        self.connect((self.find)().map_err(refused)?)
+    }
+
+    fn connect(&self, way: Way) -> Result<Arc<Connection>, ProviderError> {
+        let (endpoint, server, identity, timeout) = match way {
             Way::Dial {
                 endpoint,
                 server,
