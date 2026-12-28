@@ -72,6 +72,7 @@ pub(crate) struct Item {
     id: String,
     /// `blocked_run`, `green_ink`, `held_brief`, `mission_proposal`, `station_dark`,
     /// `config_refused`, `report`, `charge_failed`, `charge_lapsed`, `charge_missing`, `login_needs_person`,
+    /// `environment_unreviewed` (a stored record whose variables hold Runs back),
     /// `revocation_unread` (a revocation the gateway cannot read, which stops every use of a sealed secret) or
     /// `assistant_proposal`: a proposal from an assistant outside AI6 that waits for the person's
     /// Confirm (`GET /v1/user/assistant/proposals`).
@@ -1143,6 +1144,56 @@ pub(crate) async fn read(
         coverage.push(prompts_read.settle());
     }
 
+    // A record that says where requests go holds back the Runs that would send a login or a secret there until a person
+    // with the right to the secrets saves it. The records are no Operation's, so a summary of one leaves them out.
+    let mut held_records = Coverage::new("environment", "Agents' and loadouts' environment", now);
+    if wanted.is_none() && gateway.roster.is_some() {
+        match Read::of(crate::naming::held_back(&gateway, &person).await) {
+            Read::Done(records) => {
+                held_records.checked.push("all".to_owned());
+                for held in records {
+                    let name = held.record.name();
+                    let place = match &held.scope {
+                        ai6::ConfigScope::Global => String::new(),
+                        own => format!(" of {}", own.as_text()),
+                    };
+                    let (page, what) = if held.record == ai6::ConfigRecord::Agent {
+                        (Page::Agents, "Agent")
+                    } else {
+                        (Page::Loadouts, "Loadout")
+                    };
+                    found.push(item(
+                        format!("environment_unreviewed:{name}:{}:{}", held.scope.as_text(), held.key),
+                        "environment_unreviewed",
+                        Condition::Current,
+                        format!(
+                            "{what} {}{place} holds back Runs",
+                            plain(&held.key)
+                        ),
+                        Some(format!(
+                            "{} may say where a Run sends its harness's login or another loadout's secrets, and nobody with config.manage on config:secret has saved it: such a person saves the record as it is, or takes it out",
+                            held.variables.join(", ")
+                        )),
+                        Entity {
+                            kind: name.into(),
+                            id: held.key.clone(),
+                            operation_id: None,
+                            station_id: None,
+                        },
+                        target(page, &[]),
+                        "configuration",
+                        now,
+                        None,
+                        None,
+                    ));
+                }
+            }
+            Read::NotPermitted => held_records.not_permitted.push("all".to_owned()),
+            Read::Unavailable(cause) => held_records.gap("all".to_owned(), &cause, cause_bytes),
+        }
+        coverage.push(held_records.settle());
+    }
+
     for read in [
         stations_read,
         runs_read,
@@ -1263,10 +1314,14 @@ fn scope_of(operation: Option<&str>) -> String {
 /// needs somebody. Everything else is a fault or a change worth a look.
 pub(crate) fn attention_of(kind: &str) -> Attention {
     match kind {
-        "green_ink" | "secret_prompt" | "held_brief" | "mission_proposal"
-        | "assistant_proposal" | "login_needs_person" | "revocation_unread" => {
-            Attention::NeedsPerson
-        }
+        "green_ink"
+        | "secret_prompt"
+        | "held_brief"
+        | "mission_proposal"
+        | "assistant_proposal"
+        | "login_needs_person"
+        | "environment_unreviewed"
+        | "revocation_unread" => Attention::NeedsPerson,
         _ => Attention::WorthALook,
     }
 }
@@ -1689,6 +1744,7 @@ mod tests {
             "mission_proposal",
             "assistant_proposal",
             "login_needs_person",
+            "environment_unreviewed",
             "revocation_unread",
         ] {
             assert_eq!(attention_of(kind), Attention::NeedsPerson, "{kind}");

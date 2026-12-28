@@ -596,6 +596,9 @@ pub struct Settings {
     pub policies: crate::directorates::m::policies::PoliciesRecord,
     /// The limits the provider read these settings within (`registry.provider`).
     pub limits: ConfigLimits,
+    /// Whether people write these records through Universal Exports, which notes the variables a person with the right
+    /// to the secrets has saved (`reviewed_env`). Files are written by who runs the host, and hold no such note.
+    pub reviewed_writes: bool,
 }
 
 impl Settings {
@@ -2985,6 +2988,7 @@ pub(crate) fn assemble(
             cache,
             policies,
             limits: registry.provider.clone(),
+            reviewed_writes: false,
         },
         fingerprints,
     })

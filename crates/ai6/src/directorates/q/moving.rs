@@ -1,0 +1,229 @@
+//! The variables of a record's `env` that say where a harness sends its requests: an endpoint, a proxy, whom it trusts.
+//!
+//! Whoever sets one decides who receives the credential of every Run it reaches, also one no record names: an
+//! account a pool gives, or the login a harness keeps. So Universal Exports asks for the right to the secrets before
+//! it stores one, and notes in the record's [`REVIEWED_ENV`] which a person with that right has saved. A Run that
+//! holds a harness's own login or token is started only when every such variable of its environment is among them.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use guatiao::{List, Map, TryAsRef};
+
+use super::harness_accounts::kept_variables;
+use crate::{ConfigRecord, StoredRecord};
+
+/// The field of an Agent's or a loadout's record with the names of its variables that a person with the right to the
+/// secrets has saved.
+pub const REVIEWED_ENV: &str = "reviewed_env";
+
+/// What the programs' HTTP clients read besides the variables their account providers name: a proxy, the certificates
+/// they trust and what their runtime loads before them. Ignoring case.
+const CLIENT_VARIABLES: [&str; 10] = [
+    "ALL_PROXY",
+    "BUN_OPTIONS",
+    "CODEX_CA_CERTIFICATE",
+    "HTTPS_PROXY",
+    "HTTP_PROXY",
+    "NODE_EXTRA_CA_CERTS",
+    "NODE_OPTIONS",
+    "NODE_TLS_REJECT_UNAUTHORIZED",
+    "SSL_CERT_DIR",
+    "SSL_CERT_FILE",
+];
+
+/// Whether the variable `name` may say where a harness sends its credential: one its account provider clears before a
+/// start and that is no secret (an endpoint, a switch to a cloud provider), any `..._BASE_URL`, or one of what its
+/// HTTP client reads.
+#[must_use]
+pub fn moves_requests(name: &str) -> bool {
+    super::harness_accounts::is_endpoint(name)
+        || CLIENT_VARIABLES
+            .iter()
+            .any(|variable| variable.eq_ignore_ascii_case(name))
+        || kept_variables()
+            .into_iter()
+            .any(|variable| variable.eq_ignore_ascii_case(name))
+}
+
+fn table(value: &guatiao::Value) -> Option<&Map> {
+    TryAsRef::<Map>::try_as_ref(value)
+}
+
+/// The variables of `definition`, an Agent's or a loadout's record, that [`moves_requests`] names, each with every
+/// value the record gives it: in its own `env`, a route's or an Operation's. None of another family's record.
+#[must_use]
+pub fn moving_variables(
+    record: ConfigRecord,
+    definition: &StoredRecord,
+) -> BTreeMap<String, BTreeSet<String>> {
+    let mut tables: Vec<&Map> = Vec::new();
+    match record {
+        ConfigRecord::Agent => tables.extend(
+            definition
+                .get("route")
+                .and_then(TryAsRef::<List>::try_as_ref)
+                .into_iter()
+                .flat_map(|routes| routes.iter())
+                .filter_map(|route| table(table(route)?.get("env")?)),
+        ),
+        ConfigRecord::Loadout => tables.extend(
+            definition
+                .get("operation")
+                .and_then(table)
+                .into_iter()
+                .flat_map(|operations| operations.iter())
+                .filter_map(|operation| table(table(operation.value())?.get("env")?)),
+        ),
+        _ => return BTreeMap::new(),
+    }
+    tables.extend(definition.get("env").and_then(table));
+    let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for entry in tables.into_iter().flat_map(|table| table.iter()) {
+        if moves_requests(entry.key())
+            && let Some(value) = TryAsRef::<str>::try_as_ref(entry.value())
+        {
+            found
+                .entry(entry.key().to_owned())
+                .or_default()
+                .insert(value.to_owned());
+        }
+    }
+    found
+}
+
+/// Writes in `definition`, about to be stored in place of `stored`, which of its variables a person with the right to
+/// the secrets has saved: every one when `with_right` says such a person writes it now, else those `stored` says it
+/// of and whose values are all of `stored`'s. What `definition` said of it before is not read.
+pub fn note_reviewed(
+    record: ConfigRecord,
+    definition: &mut StoredRecord,
+    stored: Option<&StoredRecord>,
+    with_right: bool,
+) {
+    if !matches!(record, ConfigRecord::Agent | ConfigRecord::Loadout) {
+        return;
+    }
+    definition.remove(REVIEWED_ENV);
+    let before = stored
+        .map(|stored| (reviewed_of(stored), moving_variables(record, stored)))
+        .unwrap_or_default();
+    let mut names = List::new();
+    for (name, values) in moving_variables(record, definition) {
+        let kept = before.0.contains(&name)
+            && before
+                .1
+                .get(&name)
+                .is_some_and(|held| values.is_subset(held));
+        if with_right || kept {
+            names.push(name);
+        }
+    }
+    if !names.is_empty() {
+        definition.insert(REVIEWED_ENV, names);
+    }
+}
+
+/// The names in the record's [`REVIEWED_ENV`].
+fn reviewed_of(definition: &StoredRecord) -> BTreeSet<String> {
+    definition
+        .get(REVIEWED_ENV)
+        .and_then(TryAsRef::<List>::try_as_ref)
+        .into_iter()
+        .flat_map(|names| names.iter())
+        .filter_map(TryAsRef::<str>::try_as_ref)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The variables of `definition` that say where requests go and that no person with the right to the secrets has saved.
+#[must_use]
+pub fn unreviewed_variables(record: ConfigRecord, definition: &StoredRecord) -> Vec<String> {
+    let reviewed = reviewed_of(definition);
+    moving_variables(record, definition)
+        .into_keys()
+        .filter(|name| !reviewed.contains(name))
+        .collect()
+}
+
+/// The variables of `tables` that `names` lists, with their values: what a Run may be given beside a harness's login.
+pub(crate) fn reviewed_values<'a>(
+    names: &[String],
+    tables: impl IntoIterator<Item = &'a BTreeMap<String, String>>,
+) -> BTreeSet<(String, String)> {
+    tables
+        .into_iter()
+        .flatten()
+        .filter(|(name, _)| names.contains(name))
+        .map(|(name, value)| (name.clone(), value.clone()))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(text: &str) -> StoredRecord {
+        StoredRecord::from_serde(&text.parse::<toml::Table>().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn an_endpoint_a_proxy_and_what_is_trusted_move_requests_whatever_their_case() {
+        for name in [
+            "ANTHROPIC_BASE_URL",
+            "OPENAI_BASE_URL",
+            "SOME_NEW_BASE_URL",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CODEX_REFRESH_TOKEN_URL_OVERRIDE",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "NODE_EXTRA_CA_CERTS",
+            "NODE_TLS_REJECT_UNAUTHORIZED",
+        ] {
+            assert!(moves_requests(name), "{name}");
+        }
+        for name in ["PATH", "NO_PROXY", "RUST_LOG", "ANTHROPIC_MODEL"] {
+            assert!(!moves_requests(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_variable_is_reviewed_by_a_person_with_the_right_and_stays_so_with_its_value() {
+        let text = "env = { HTTPS_PROXY = \"http://a.example\", A = \"b\" }\n[[route]]\nhandler = \"claude\"\nenv = { ANTHROPIC_BASE_URL = \"https://a.example\" }";
+        let mut saved = record(text);
+        note_reviewed(ConfigRecord::Agent, &mut saved, None, false);
+        assert!(saved.get(REVIEWED_ENV).is_none());
+        assert_eq!(
+            unreviewed_variables(ConfigRecord::Agent, &saved),
+            ["ANTHROPIC_BASE_URL", "HTTPS_PROXY"]
+        );
+        note_reviewed(ConfigRecord::Agent, &mut saved, None, true);
+        assert!(unreviewed_variables(ConfigRecord::Agent, &saved).is_empty());
+        // Written again by a person without it: what is as it was stays reviewed, what has another value does not.
+        let mut again = record(&text.replace("http://a.example", "http://b.example"));
+        again.insert(REVIEWED_ENV, saved.get(REVIEWED_ENV).unwrap().clone());
+        note_reviewed(ConfigRecord::Agent, &mut again, Some(&saved), false);
+        assert_eq!(
+            unreviewed_variables(ConfigRecord::Agent, &again),
+            ["HTTPS_PROXY"]
+        );
+        let mut unread = record("reviewed_env = [\"HTTPS_PROXY\"]\nenv = { HTTPS_PROXY = \"x\" }");
+        note_reviewed(ConfigRecord::Agent, &mut unread, None, false);
+        assert!(
+            unread.get(REVIEWED_ENV).is_none(),
+            "a sender does not say it"
+        );
+    }
+
+    #[test]
+    fn a_loadouts_variables_are_read_in_every_operation() {
+        let mut loadout =
+            record("[operation.G.env]\nALL_PROXY = \"x\"\n[env]\nSSL_CERT_FILE = \"/c\"");
+        assert_eq!(
+            unreviewed_variables(ConfigRecord::Loadout, &loadout),
+            ["ALL_PROXY", "SSL_CERT_FILE"]
+        );
+        note_reviewed(ConfigRecord::Loadout, &mut loadout, None, true);
+        assert!(unreviewed_variables(ConfigRecord::Loadout, &loadout).is_empty());
+        assert!(moving_variables(ConfigRecord::Mcp, &loadout).is_empty());
+    }
+}

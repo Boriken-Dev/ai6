@@ -189,6 +189,7 @@ fn snapshot(
     let build = if loading { assemble_loading } else { assemble };
     let mut snapshot = build(revision_of(records.revision)?, &view, &SOURCE)?;
     note_pin_origins(&mut snapshot, &global, own.map(|layer| (&scope, layer)));
+    snapshot.settings.reviewed_writes = true;
     Ok(snapshot)
 }
 

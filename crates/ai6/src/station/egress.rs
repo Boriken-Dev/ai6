@@ -350,6 +350,18 @@ impl Shared {
     }
 }
 
+/// The addresses of the proxies this process runs now, each with its token.
+static RUNNING: Mutex<std::collections::BTreeSet<String>> =
+    Mutex::new(std::collections::BTreeSet::new());
+
+/// Whether `url` is the address of a proxy this process runs for one of its Runs.
+pub(crate) fn is_own_proxy(url: &str) -> bool {
+    RUNNING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(url)
+}
+
 /// One Run's proxy. Dropping it stops the listener and every connection it serves.
 #[derive(Debug)]
 pub(crate) struct RunProxy {
@@ -380,11 +392,16 @@ impl RunProxy {
             reported: Mutex::new((None, 0)),
         });
         let task = tokio::spawn(accept_loop(listener, shared));
-        Ok(Self {
+        let proxy = Self {
             address,
             token,
             task,
-        })
+        };
+        RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(proxy.url());
+        Ok(proxy)
     }
 
     /// The loopback address the proxy listens on.
@@ -419,6 +436,10 @@ impl RunProxy {
 
 impl Drop for RunProxy {
     fn drop(&mut self) {
+        RUNNING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.url());
         self.task.abort();
     }
 }

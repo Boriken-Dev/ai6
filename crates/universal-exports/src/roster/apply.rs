@@ -277,6 +277,9 @@ pub(crate) async fn apply(
             .collect(),
     )
     .await?;
+    for (family, key, definition) in &mut records {
+        naming.note_reviewed(family.record, key, definition);
+    }
     for (family, key, definition) in &records {
         if let Some(refused) = placeholder_refusal(definition) {
             let target = format!("{} {key}", family.record.name());

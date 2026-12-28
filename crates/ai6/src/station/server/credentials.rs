@@ -662,12 +662,14 @@ pub(super) fn issue(
     site: super::accounts::Site,
     environment: &mut BTreeMap<String, String>,
 ) -> Result<Vec<String>, String> {
+    let unreviewed =
+        super::moved_requests::unreviewed(state, agent, &mission.loadouts, environment);
     issue_for(
         state,
         mission.into(),
         agent,
         on,
-        (Some((mission, exposure)), &mission.loadouts),
+        (Some((mission, exposure)), &mission.loadouts, &unreviewed),
         site,
         environment,
     )
@@ -685,7 +687,18 @@ pub(super) fn issue_for_assistant(
     site: super::accounts::Site,
     environment: &mut BTreeMap<String, String>,
 ) -> Result<(), String> {
-    issue_for(state, holder, agent, on, (None, &[]), site, environment).map(drop)
+    let loadouts = state.roster.assistant().loadouts();
+    let unreviewed = super::moved_requests::unreviewed(state, agent, loadouts, environment);
+    issue_for(
+        state,
+        holder,
+        agent,
+        on,
+        (None, &[], &unreviewed),
+        site,
+        environment,
+    )
+    .map(drop)
 }
 
 /// What a charge's Run of `agent` reaches its model with, under the name `holder` gives it: its
@@ -700,12 +713,13 @@ pub(super) fn issue_for_charge(
     site: super::accounts::Site,
     environment: &mut BTreeMap<String, String>,
 ) -> Result<(), String> {
+    let unreviewed = super::moved_requests::unreviewed(state, agent, loadouts, environment);
     issue_for(
         state,
         holder,
         agent,
         on,
-        (None, loadouts),
+        (None, loadouts, &unreviewed),
         site,
         environment,
     )
@@ -813,12 +827,14 @@ pub(super) fn intake_gap(
     })
 }
 
+/// `unreviewed` are the variables of `environment` that no harness's own login is handed over beside
+/// ([`super::moved_requests`]).
 fn issue_for(
     state: &DaemonState,
     holder: Holder<'_>,
     agent: &Agent,
     on: Option<&OnRoute>,
-    (loadout_of, loadouts): (Option<(&Mission, &ExposureGate)>, &[String]),
+    (loadout_of, loadouts, unreviewed): (Option<(&Mission, &ExposureGate)>, &[String], &[String]),
     site: super::accounts::Site,
     environment: &mut BTreeMap<String, String>,
 ) -> Result<Vec<String>, String> {
@@ -890,9 +906,15 @@ fn issue_for(
         super::accounts::route_home(state, mission_id, &agent.id, environment)?;
     }
     // The pool account goes last, so nothing issued after it can stand in for its credential.
-    if let Some(lease) =
-        super::accounts::issue(state, catalog, &broker, holder, agent, site, environment)?
-    {
+    if let Some(lease) = super::accounts::issue(
+        state,
+        catalog,
+        &broker,
+        holder,
+        (agent, unreviewed),
+        site,
+        environment,
+    )? {
         leases.0.push(Issued {
             lease,
             approval: None,

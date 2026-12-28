@@ -4,6 +4,7 @@ use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
+use super::held::held;
 use super::view::{View, world};
 use super::{asked, named_by_settings, names_in, read, write_mark};
 use crate::controls::tests::CaseDir;
@@ -671,7 +672,7 @@ async fn an_agents_write_is_judged_for_the_secrets_of_every_agent_that_extends_i
         ("route", json!([{"handler": "marked"}])),
         (
             "env",
-            json!({"A": "1", "HTTPS_PROXY": "https://new.example"}),
+            json!({"A": "1", "SOME_ADDRESS": "https://new.example"}),
         ),
         ("pool", json!("gw")),
     ] {
@@ -991,4 +992,139 @@ fn a_source_no_station_describes_may_be_left_as_it_is_and_nothing_else() {
     renamed["any"] = json!("B");
     assert_eq!(needed_of(None, held.clone(), renamed), ["sources.other"]);
     assert_eq!(needed_of(None, json!({}), held), ["sources.other"]);
+}
+
+/// What the operator, who has no right to the secrets, meets who writes a variable that says where requests go.
+#[tokio::test]
+async fn a_variable_that_moves_requests_needs_the_right_whether_or_not_a_secret_is_named() {
+    let rig = rig().await;
+    let refused = |answer: &str| {
+        assert!(
+            answer.contains("config.manage on config:secret"),
+            "{answer}"
+        );
+        assert!(!answer.contains("example"), "{answer}");
+    };
+    for (path, definition, place) in [
+        (
+            "agent/007",
+            json!({"handler": "claude", "env": {"ANTHROPIC_BASE_URL": "https://new.example"}}),
+            "env.ANTHROPIC_BASE_URL",
+        ),
+        (
+            "agent/007",
+            json!({"route": [{"handler": "claude", "env": {"https_proxy": "http://new.example"}}]}),
+            "route.env.https_proxy",
+        ),
+        (
+            "loadout/tools",
+            json!({"env": {"NODE_EXTRA_CA_CERTS": "/new.example"}}),
+            "env.NODE_EXTRA_CA_CERTS",
+        ),
+        (
+            "loadout/tools",
+            json!({"operation": {"G": {"env": {"NODE_TLS_REJECT_UNAUTHORIZED": "0"}}}}),
+            "operation.G.env.NODE_TLS_REJECT_UNAUTHORIZED",
+        ),
+    ] {
+        let (status, answer) = rig.put(path, &definition).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {answer}");
+        assert!(answer.contains(place), "{place}: {answer}");
+        refused(&answer);
+    }
+    // Anything else of an environment is the operator's to write.
+    rig.without_right("loadout/tools", &json!({"env": {"RUST_LOG": "info"}}))
+        .await;
+
+    // An Agent of a person's own gateway, set up by one with the right: every other field of it is the operator's.
+    let mut agent = json!({"handler": "claude", "pool": "gw",
+        "env": {"ANTHROPIC_BASE_URL": "https://old.example", "HTTPS_PROXY": "http://old.example"}});
+    rig.with_right("agent/007", &agent).await;
+    let reviewed = json!(["ANTHROPIC_BASE_URL", "HTTPS_PROXY"]);
+    assert_eq!(
+        rig.held(ConfigRecord::Agent, "007").unwrap()["reviewed_env"],
+        reviewed
+    );
+    agent["description"] = json!("Reads the wiki.");
+    agent["env"]["RUST_LOG"] = json!("info");
+    rig.without_right("agent/007", &agent).await;
+    assert_eq!(
+        rig.held(ConfigRecord::Agent, "007").unwrap()["reviewed_env"],
+        reviewed
+    );
+    // One that extends it takes them along, and says nothing of its own.
+    let child = json!({"extends": "007", "description": "Reads the other wiki."});
+    rig.without_right("agent/008", &child).await;
+    // The accounts of another pool, or of any, are not what the address was allowed for.
+    for change in [json!("other"), Value::Null] {
+        let mut moved = agent.clone();
+        moved["pool"] = change;
+        if moved["pool"].is_null() {
+            moved.as_object_mut().unwrap().remove("pool");
+        }
+        let (status, answer) = rig.put("agent/007", &moved).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        refused(&answer);
+    }
+    let (status, answer) = rig
+        .put("agent/008", &json!({"extends": "007", "pool": "other"}))
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    // Taking one out needs nothing, and the note goes with it.
+    agent["env"].as_object_mut().unwrap().remove("HTTPS_PROXY");
+    rig.without_right("agent/007", &agent).await;
+    assert_eq!(
+        rig.held(ConfigRecord::Agent, "007").unwrap()["reviewed_env"],
+        json!(["ANTHROPIC_BASE_URL"])
+    );
+}
+
+#[tokio::test]
+async fn a_record_stored_before_is_listed_until_a_person_with_the_right_saves_it() {
+    let rig = rig().await;
+    let agent = json!({"handler": "claude", "env": {"HTTPS_PROXY": "http://old.example"}});
+    let listed = || {
+        let mut found: Vec<(String, Vec<String>)> = held(rig.source.as_ref())
+            .unwrap()
+            .into_iter()
+            .map(|held| (format!("{} {}", held.record, held.key), held.variables))
+            .collect();
+        found.sort();
+        found
+    };
+    rig.seed(ConfigRecord::Agent, "007", &agent);
+    // The key of a gateway goes to the address its account names, whatever the environment says.
+    rig.seed(ConfigRecord::Pool, "gw", &account("team"));
+    assert!(listed().is_empty());
+    let own = json!({"handler": "claude", "account": {"a": {"kind": "claude-oauth-token", "secret": "team"}}});
+    rig.seed(ConfigRecord::Pool, "own", &own);
+    let waiting = vec![("agent 007".to_owned(), vec!["HTTPS_PROXY".to_owned()])];
+    assert_eq!(listed(), waiting);
+    // The operator may go on editing it, which says nothing of the variable, nor does a note the operator writes.
+    let mut edited = agent.clone();
+    edited["description"] = json!("Reads the wiki.");
+    edited["reviewed_env"] = json!(["HTTPS_PROXY"]);
+    rig.without_right("agent/007", &edited).await;
+    assert_eq!(listed(), waiting);
+    let answer = reqwest::Client::new()
+        .get(format!("{}/v1/user/attention", rig.served.base))
+        .bearer_auth(&rig.served.viewer)
+        .send()
+        .await
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    let kinds: Vec<&Value> = answer["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| &item["kind"])
+        .collect();
+    assert!(
+        kinds.contains(&&json!("environment_unreviewed")),
+        "{answer}"
+    );
+    rig.with_right("agent/007", &agent).await;
+    assert!(listed().is_empty());
 }

@@ -273,6 +273,11 @@ pub(crate) struct LoadoutForm {
     #[schema(title = "Environment", advanced)]
     #[map(default)]
     env: RunEnv,
+    /// The variables of its environment that say where requests go and that a person with the right to the secrets has
+    /// saved: the gateway sets it.
+    #[schema(title = "Reviewed variables", advanced)]
+    #[map(default)]
+    reviewed_env: Vec<String>,
 }
 
 /// A sandbox profile: the keys of a `[sandbox.<name>]` table.

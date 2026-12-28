@@ -695,6 +695,7 @@ pub struct Agent {
     pub priority: i64,
     pub context: String,
     pub env: BTreeMap<String, String>,
+    pub reviewed_env: BTreeSet<(String, String)>, // of `env` and the routes': name and value of what moves requests and a person with the right to the secrets saved
     pub limits: WatchdogOverrides,
     pub budget: Budget,                           // layered over the Operation's
     pub max_concurrent: Option<usize>,
@@ -1539,6 +1540,7 @@ pub struct Settings {
     pub operation_access: BTreeMap<String, OperationAccess>,   // operation_access records, by Operation ID
     pub unex: UnexRecord,                    // unex record
     pub limits: ConfigLimits,                // what the provider read these within
+    pub reviewed_writes: bool,               // SQL: the gateway notes `reviewed_env`; false for files
 }
 // The `provider` table of the `registry` record; also at the crate root. Default: 1 MiB, 4,096, 1 MiB, 2 s.
 #[non_exhaustive] #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
@@ -5809,6 +5811,13 @@ pub fn choose_route(strategies: &[PoolStrategy], open: &[RouteStanding], unknown
 pub trait AccountLogin: Send + Sync {
     fn login(&self, pool: &AccountPool, account: &Account, grant: &coqui_acp_api::AccountGrant, key: Option<&str>, home: &Path, credential: &str) -> Result<(), String>;
 }
+// directorates::q::moving: the variables of an Agent's or a loadout's `env` that say where requests go (an endpoint, a
+// proxy, whom a client trusts). A Run with a harness's own login or token starts only when each is in the record's `reviewed_env`.
+pub const REVIEWED_ENV: &str = "reviewed_env";
+pub fn moves_requests(name: &str) -> bool;
+pub fn moving_variables(record: ConfigRecord, definition: &StoredRecord) -> BTreeMap<String, BTreeSet<String>>;
+pub fn note_reviewed(record: ConfigRecord, definition: &mut StoredRecord, stored: Option<&StoredRecord>, with_right: bool);
+pub fn unreviewed_variables(record: ConfigRecord, definition: &StoredRecord) -> Vec<String>;
 // directorates::q::inline_seal: a pool record's credentials written in its accounts' settings, and the rewrite the gateway
 // makes when it moves each into a Registry secret (universal-exports' write of a pool; `credential_scope` picks the scope key).
 pub struct InlineCredential { pub account: String, pub key: String /* path joined with `.` */, pub path: Vec<String> /* from the record's root: `account`, the account, `settings`, ... */, pub value: Zeroizing<String> }   // no Debug of the value

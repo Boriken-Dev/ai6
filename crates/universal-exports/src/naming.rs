@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use ai6::directorates::m::provider_secrets::changed_destinations;
 use ai6::directorates::q::AccountKind;
+use ai6::directorates::q::moving::note_reviewed;
 use ai6::directorates::q::secret_use::SecretPlace;
 use ai6::guatiao::{List, Map, TryAsRef, Value};
 use ai6::{ConfigProvider, ConfigRecord, ConfigScope, Person, RosterErrorKind, StoredRecord};
@@ -27,6 +28,11 @@ mod view;
 
 #[path = "naming_settings.rs"]
 mod settings;
+
+#[path = "naming_held.rs"]
+mod held;
+
+pub(crate) use held::held_back;
 
 use settings::named_by_settings;
 use view::{Change, Turn, View, is_judged_with_others, turns};
@@ -64,6 +70,9 @@ enum Why {
     Setting,
     /// No host describes the provider, so that any of its settings may name one.
     Unread,
+    /// It says where credentials go that the record does not name: an account's, a harness's own login, all that a
+    /// Run holds.
+    Moves,
 }
 
 /// Where the value of a secret goes, as the place itself tells.
@@ -451,6 +460,26 @@ pub(crate) struct Named {
     /// What was read of the records that name a secret and of those that say where it goes, for a write without the right
     /// to it: they must still be so when it is stored.
     pub(crate) kept: Vec<(ConfigRecord, String, Option<StoredRecord>)>,
+    /// Whether the writer has the right to the secrets; false when nothing asked for it.
+    with_right: bool,
+}
+
+impl Named {
+    /// Notes in `definition`, `record`'s `key` as it is about to be stored, which of its variables that say where
+    /// requests go a person with the right to the secrets has saved. The note a sender writes counts for nothing.
+    pub(crate) fn note_reviewed(
+        &self,
+        record: ConfigRecord,
+        key: &str,
+        definition: &mut StoredRecord,
+    ) {
+        let stored = self
+            .kept
+            .iter()
+            .find(|(held, at, _)| *held == record && at == key)
+            .and_then(|(_, _, stored)| stored.as_ref());
+        note_reviewed(record, definition, stored, self.with_right);
+    }
 }
 
 /// A record that a write leaves with a secret it may not keep or name without the right.
@@ -582,6 +611,7 @@ fn judge_turn(
         let sent = turn.after.view(record, key, definition);
         let mut named = names_in(record, &sent.whole);
         named.extend(named_by_settings(record, &sent.whole, reports));
+        named.extend(sent.told.iter().cloned());
         // The route that stores an Operation compares the values it takes from the ones above it.
         if !(mine && record == ConfigRecord::Operation)
             && let Some(untyped_definition) = untyped.get(record, key)
@@ -612,15 +642,34 @@ fn judge_turn(
                     .map(|global| turn.global.view(record, key, global)),
             );
         }
-        let known: Vec<(View, Vec<Naming>)> = known
+        let mut known: Vec<(View, Vec<Naming>)> = known
             .into_iter()
             .map(|view| {
                 let mut held = names_in(record, &view.whole);
                 held.extend(named_by_settings(record, &view.whole, reports));
                 held.extend(values(&view.whole));
+                held.extend(view.told.iter().cloned());
                 (view, held)
             })
             .collect();
+        // What says where requests go is approved where the record takes it from: the Agent it extends, the global
+        // record a Station's own replaces.
+        if mine {
+            let global = turn
+                .global
+                .get(record, key)
+                .map(|global| turn.global.view(record, key, global));
+            known.extend(
+                turn.before
+                    .extended(record, definition)
+                    .into_iter()
+                    .chain(global)
+                    .map(|view| {
+                        let held = view.told.clone();
+                        (view, held)
+                    }),
+            );
+        }
         let asked = asked(record, (&sent, &named), &known);
         if here {
             read_with.extend(sent.read.iter().cloned());
@@ -789,6 +838,7 @@ async fn judge(
     if resource_action_allowed(gateway, person.clone(), SECRETS.to_owned(), MANAGE).await? {
         return Ok(Named {
             kept: Vec::new(),
+            with_right: true,
             ..found.named
         });
     }
@@ -875,6 +925,9 @@ fn refusal(asked: &[Asked]) -> String {
                 Some(Why::Unread) => {
                     return format!("{place}: changing {changed}, which may name a variable or say where its value is sent,");
                 }
+                Some(Why::Moves) => {
+                    return format!("{place}: setting what may say where a Run's credentials are sent");
+                }
                 Some(Why::Setting) | None => {}
             }
             match (&asked.naming.secret, changed) {
@@ -912,7 +965,14 @@ fn sent_beside(refused: &Refused, shown: bool) -> String {
                     None => "a credential".to_owned(),
                 };
                 let place = asked.naming.steps.join(".");
-                if asked.changed.is_empty() {
+                if asked
+                    .naming
+                    .told
+                    .as_ref()
+                    .is_some_and(|told| told.why == Why::Moves)
+                {
+                    format!("sends its credentials where {place} may say")
+                } else if asked.changed.is_empty() {
                     format!("is given {what} at {place}")
                 } else {
                     format!(
