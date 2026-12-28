@@ -16,7 +16,7 @@ final _forms = jsonDecode(
   File('assets/record_forms.json').readAsStringSync(),
 ) as Map<String, dynamic>;
 
-Map<String, Object?> _weakened({
+Map<String, Object?> _outside({
   List<Map<String, Object?>> covers = const [
     {'entry': 'operation:G', 'propagate': true},
   ],
@@ -26,7 +26,7 @@ Map<String, Object?> _weakened({
   'actions': ['mission.status', 'product.read'],
   'limits': {'max_fanout': 'none'},
   'weakenings': [
-    'compartment KESTREL: limits.max_fanout none is looser than the default 100',
+    'outside policy "default": compartment limits.max_fanout is none.',
   ],
   'covers': covers,
   'read_in': [
@@ -113,33 +113,32 @@ Future<void> _open(WidgetTester tester, MissionBoard board) async {
 }
 
 void main() {
-  testWidgets(
-    'the card shows what it grants, its entries and a weakening chip',
-    (tester) async {
-      await _open(tester, _board(_Gateway([_weakened()])));
-      expect(find.text('KESTREL'), findsOneWidget);
-      expect(find.text('product.read'), findsOneWidget);
-      expect(find.text('operation:G'), findsOneWidget);
-      expect(find.text('group:release'), findsOneWidget);
-      expect(
-        find.byKey(const Key('compartment-weakening-KESTREL')),
-        findsOneWidget,
-      );
-      expect(
-        find.byTooltip(
-          'compartment KESTREL: limits.max_fanout none is looser than the default 100',
-        ),
-        findsOneWidget,
-      );
-    },
-  );
+  testWidgets('the card shows what it grants, its entries and a policy chip', (
+    tester,
+  ) async {
+    await _open(tester, _board(_Gateway([_outside()])));
+    expect(find.text('KESTREL'), findsOneWidget);
+    expect(find.text('product.read'), findsOneWidget);
+    expect(find.text('operation:G'), findsOneWidget);
+    expect(find.text('group:release'), findsOneWidget);
+    expect(
+      find.byKey(const Key('compartment-weakening-KESTREL')),
+      findsOneWidget,
+    );
+    expect(
+      find.byTooltip(
+        'outside policy "default": compartment limits.max_fanout is none.',
+      ),
+      findsOneWidget,
+    );
+  });
 
-  testWidgets('a plain record shows no weakening chip', (tester) async {
+  testWidgets('a plain record shows no policy chip', (tester) async {
     await _open(
       tester,
       _board(
         _Gateway([
-          {..._weakened(), 'weakenings': <String>[]},
+          {..._outside(), 'weakenings': <String>[]},
         ]),
       ),
     );
@@ -152,7 +151,7 @@ void main() {
   testWidgets('the cover picker offers only the Operations that consent', (
     tester,
   ) async {
-    final gateway = _Gateway([_weakened(covers: const [])]);
+    final gateway = _Gateway([_outside(covers: const [])]);
     await _open(
       tester,
       _board(
@@ -184,7 +183,7 @@ void main() {
   testWidgets(
     'a person is read in through the dialog, and the gateway can refuse',
     (tester) async {
-      final gateway = _Gateway([_weakened()])
+      final gateway = _Gateway([_outside()])
         ..refusal = _json({'error': 'request is not authorized'}, 403);
       await _open(tester, _board(gateway));
       await tester.tap(find.text('Read in…'));
@@ -232,7 +231,7 @@ void main() {
   });
 
   testWidgets('removing an entry names it and keeps the rest', (tester) async {
-    final gateway = _Gateway([_weakened()]);
+    final gateway = _Gateway([_outside()]);
     await _open(tester, _board(gateway));
     await tester.tap(find.byTooltip('Remove operation:G'));
     await tester.pumpAndSettle();

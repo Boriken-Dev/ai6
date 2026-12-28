@@ -3,9 +3,9 @@
 # retired_words_do_not_grow fails on any file that holds more or less than its line).
 clients/outer-office/lib/access/access_api.dart 4
 clients/outer-office/lib/access/access_page.dart 2
-clients/outer-office/lib/compartments/compartments_page.dart 6
+clients/outer-office/lib/compartments/compartments_page.dart 5
 clients/outer-office/test/access_test.dart 1
-clients/outer-office/test/compartments_test.dart 14
+clients/outer-office/test/compartments_test.dart 5
 clients/outer-office/test/table_pages_test.dart 1
 crates/ai6/AGENTS.md 8
 crates/ai6/kinds.json 1

@@ -424,9 +424,9 @@ class _CompartmentCard extends StatelessWidget {
               for (final action
                   in view.settings['actions'] as List<dynamic>? ?? const [])
                 Chip(label: Text('$action')),
-              for (final weakening in view.weakenings)
+              for (final finding in view.weakenings)
                 Tooltip(
-                  message: weakening,
+                  message: finding,
                   child: Chip(
                     label: const Text('Setting differs from default'),
                     key: Key('compartment-weakening-${view.id}'),
