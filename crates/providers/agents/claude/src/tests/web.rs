@@ -298,7 +298,7 @@ fn an_agents_web_rule_beyond_a_locked_ceiling_is_dropped_and_otherwise_kept() {
         !allowed.contains("other.example.net") && !allowed.contains("WebSearch"),
         "{allowed}"
     );
-    // Unlocked, the Agent's own rules stay: a reported weakening, as before.
+    // Unlocked, the Agent's own rules stay, and are reported.
     let (argv, _) = web_launch(&web_net("limited", &["docs.example.com"]), &settings);
     let (_, _, allowed) = field_flags(&argv);
     assert!(

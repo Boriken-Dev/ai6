@@ -253,7 +253,7 @@ fn rule_lines<T: Describe>(prefix: &str, keep: &dyn Fn(&str) -> bool) -> Vec<Str
             continue;
         };
         let title = item.title.replace('"', "'");
-        // The rank runs from looser to stricter, so "no looser than the default" is `at_least`.
+        // A key's rank rises as its setting accepts less, so the rule is `at_least` the default.
         let note = if item.rank == Rank::Ascending {
             format!("{title}: a value below {default} accepts less than the default does")
         } else {

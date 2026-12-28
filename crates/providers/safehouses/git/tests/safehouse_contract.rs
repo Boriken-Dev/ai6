@@ -424,8 +424,8 @@ fn a_branch_made_before_a_history_reset_is_refused_at_push() {
         "nothing was pushed"
     );
 
-    // A reset also rewrites the base, so an operator who weakens the check weakens both: the
-    // shared-root check alone still leaves the push refused.
+    // A reset also rewrites the base, so two checks refuse it: with the shared-root check off,
+    // the rewritten-base check still refuses the push.
     let root = tempfile::tempdir().unwrap();
     let weak = Git::new(GitConfig {
         require_shared_root: false,
