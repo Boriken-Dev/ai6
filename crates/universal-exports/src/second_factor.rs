@@ -33,6 +33,7 @@ use guatiao::{FromValue, ToValue};
 
 use crate::access_admin::{AdminError, audit};
 use crate::factor_seal::FactorSealer;
+use crate::negotiate::{self, Proven};
 use crate::throttle::Counted;
 use crate::{
     AccessProviders, ApiError, Gateway, LoginRequest, Signer, access_token_digest, bearer,
@@ -63,21 +64,18 @@ fn registry(gateway: &Gateway) -> Result<Arc<dyn RegistryBackend>, ApiError> {
 
 impl Gateway {
     /// Keeps a sign-in that `factors` took as far as they did, to wait for the next step
-    /// `decision` offers, and answers `202`. `marks` say when each factor was given.
+    /// `decision` offers, and answers `202`. `asked` is what its last step is to answer with, and
+    /// `marks` say when each factor was given.
     pub(crate) async fn wait_for_next_step(
         &self,
         person: &Person,
         factors: Vec<SignInFactor>,
         decision: SignInDecision,
         from_browser: bool,
-        request: &LoginRequest,
+        asked: waiting::Asked,
         marks: Marks,
     ) -> Result<Response, ApiError> {
         let flow = self.flow()?;
-        let asked = waiting::Asked {
-            ttl_seconds: request.ttl_seconds,
-            session_cookie: request.session_cookie,
-        };
         let note = asked.to_value().map_err(|_| ApiError::internal())?;
         let who = SignedIn::new(waiting::kept_by(person), Gateway::passed(&factors))
             .name(person.name.clone())
@@ -188,13 +186,15 @@ fn asked(providers: &AccessProviders, offered: &[String]) -> Vec<Signer> {
 }
 
 /// `POST /v1/auth/login` with a `method` that checks a code, or with a `pending` sign-in:
-/// the next step of a sign-in.
+/// the next step of a sign-in. `proven` is the step a Kerberos ticket already made, which only
+/// `POST /v1/auth/negotiate` has.
 pub(crate) async fn continue_login(
     gateway: &Gateway,
     connection: Option<SocketAddr>,
     certificates: Option<Vec<Vec<u8>>>,
     headers: &HeaderMap,
     request: LoginRequest,
+    proven: Option<Proven>,
 ) -> Result<Response, ApiError> {
     let from_browser = headers.contains_key(ORIGIN);
     if from_browser {
@@ -236,6 +236,7 @@ pub(crate) async fn continue_login(
             method,
             context,
             source,
+            proven,
         },
     )
     .await;
@@ -249,6 +250,7 @@ struct Named<'a> {
     method: String,
     context: SignInContext,
     source: std::net::IpAddr,
+    proven: Option<Proven>,
 }
 
 /// The step itself, once its address may try it.
@@ -266,7 +268,9 @@ async fn next_step(
         method,
         context,
         source,
+        proven,
     } = named;
+    let until = proven.as_ref().and_then(|proven| proven.until_unix);
     let from_browser = headers.contains_key(ORIGIN);
     let flow = gateway.flow()?;
     // Only the kind of request that began a sign-in continues it.
@@ -355,6 +359,18 @@ async fn next_step(
                 )
                 .await?
             }
+            // Judged before this step began; `/v1/auth/login` carries no ticket to judge.
+            method_words::NEGOTIATE => {
+                let proven = proven.ok_or_else(ApiError::bad_request)?;
+                let through = proven.step.provider().unwrap_or_default();
+                if !negotiate::lists(&offer.providers, through) {
+                    return Err(sign_in::not_accepted());
+                }
+                if proven.person.id != person.id {
+                    return Err(ApiError::unauthorized());
+                }
+                proven.step
+            }
             // A certificate the gateway's own TLS proved is named by the page authenticator.
             "certificate" if certificates.as_ref().is_some_and(|chain| !chain.is_empty()) => {
                 certificate_step(providers, &person, certificates.unwrap_or_default(), source)
@@ -418,10 +434,22 @@ async fn next_step(
         provider: factor.provider().map(str::to_owned),
         person: factor.person().map(str::to_owned),
     };
+    // The sign-in's first token ends with the soonest ticket among its steps.
+    let note = match until {
+        Some(until) => {
+            let mut asked = waiting::Asked::from_value(trying.note()).unwrap_or_default();
+            asked.until_unix = Some(asked.until_unix.map_or(until, |kept| kept.min(until)));
+            Some(asked.to_value().map_err(|_| ApiError::internal())?)
+        }
+        None => None,
+    };
     // A step that names another person than the sign-in is a wrong one.
     let mut step = trying
         .pass(kept, marks)
         .map_err(|_| ApiError::unauthorized())?;
+    if let Some(note) = note {
+        step = step.note(note);
+    }
     loop {
         // A policy that cannot answer is "try again": the sign-in keeps waiting.
         let decision = gateway
@@ -442,6 +470,7 @@ async fn next_step(
                     &gateway.config.unex().gateway,
                     crate::access_token_ttl(gateway, asked.ttl_seconds)?,
                 );
+                let ttl = negotiate::capped(ttl, asked.until_unix)?;
                 let factors = waiting::kept_steps(&who.steps)?;
                 return complete_login(gateway, from_browser, wants_cookie, ttl, person, factors)
                     .await;

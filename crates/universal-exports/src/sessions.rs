@@ -156,7 +156,8 @@ pub(super) async fn issue_first_start_access_token(
 #[derive(Serialize)]
 pub(super) struct AuthMethods {
     /// What the sign-in policy offers this request: `password` (a name and a secret), `proxy` (an
-    /// identity the reverse proxy asserts), or any other method the policy names.
+    /// identity the reverse proxy asserts), `negotiate` (a Kerberos ticket, at
+    /// `POST /v1/auth/negotiate`), or any other method the policy names.
     methods: Vec<String>,
     /// `next` while a sign-in that has passed some steps waits for the rest.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -241,6 +242,11 @@ async fn login_step(
     Json(request): Json<LoginRequest>,
 ) -> Result<Response, ApiError> {
     let address = connection.map(|Extension(ConnectInfo(address))| address);
+    if request.method.as_deref() == Some(ai6::directorates::m::access::methods::NEGOTIATE) {
+        return Err(ApiError::invalid(
+            "a ticket is sent to POST /v1/auth/negotiate".to_owned(),
+        ));
+    }
     // A passkey names its own person: with no sign-in under way it is the first step.
     if request.pending.is_none()
         && request.method.as_deref() == Some(ai6::directorates::m::access::methods::PASSKEY)
@@ -254,7 +260,8 @@ async fn login_step(
         })
     {
         let chain = certificates.map(|Extension(tls::ClientCertificates(chain))| chain);
-        return second_factor::continue_login(&gateway, address, chain, &headers, request).await;
+        return second_factor::continue_login(&gateway, address, chain, &headers, request, None)
+            .await;
     }
     // A browser always names the page's origin on a POST, and nothing else this gateway serves
     // does, so that is what tells a web sign-in from a desktop app's or an API client's.
@@ -354,7 +361,14 @@ async fn login_step(
                 counted.not_judged().await;
             }
             gateway
-                .wait_for_next_step(&person, factors, decision, from_browser, &request, marks)
+                .wait_for_next_step(
+                    &person,
+                    factors,
+                    decision,
+                    from_browser,
+                    waiting::Asked::from(&request),
+                    marks,
+                )
                 .await
         }
         // A right password the policy gives nothing to is refused as a wrong one is, and counted

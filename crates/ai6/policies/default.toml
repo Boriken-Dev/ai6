@@ -134,6 +134,10 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "secret_prompts.message_bytes" = { expect = "at_least", value = "81920", note = "Largest prompt answer: a value above 81920, or no bound, lets more through than the default does" }
 "relay.mail_ttl" = { expect = "at_least", value = "60s", note = "Mail waits: a value above 60s, or no bound, lets more through than the default does" }
 "moved_credentials.remove_attempts" = { expect = "at_least", value = "5", note = "Removals asked before giving up: a value above 5, or no bound, lets more through than the default does" }
+"negotiate.max_ttl" = { expect = "at_least", value = "none", note = "Longest first token: a value above none, or no bound, lets more through than the default does" }
+"negotiate.context_seconds" = { expect = "at_least", value = "30s", note = "A second round trip waits: a value above 30s, or no bound, lets more through than the default does" }
+"negotiate.header_bytes" = { expect = "at_least", value = "90000", note = "Longest ticket header: a value above 90000, or no bound, lets more through than the default does" }
+"negotiate.plain" = { expect = "equal", value = "false", note = "a ticket signs in over a request that did not come by HTTPS" }
 "key_ttl" = { expect = "at_most", value = "0.000001", note = "a personal API key made with no expiry of its own lasts until it is revoked" }
 
 # The Registry's record: what it keeps and accepts, and what its configuration provider reads.
@@ -614,6 +618,8 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "pools.inline_credentials" = { expect = "items_equal", values = [], note = "an account holds a credential inline in its pool record rather than a sealed secret" }
 "records.inline_credentials" = { expect = "items_equal", values = [], note = "a record holds a credential as a value in the settings of a provider it chose (a secret provider, an Operation's Source, a Theater's transport, an Agent's handler): the finding names the record and the setting; store the text as a secret and write the reference to it in its place, then rewrite the record (older versions of the record keep the text until they are pruned from the history)" }
 "unex.inline_credentials" = { expect = "items_equal", values = [], note = "a universal-exports provider configuration holds a credential inline instead of a secret reference" }
+"unex.negotiate_binding" = { expect = "items_equal", values = [], note = "a Kerberos ticket signs in without being bound to the certificate the client saw, so one relayed from another server is accepted" }
+"unex.negotiate_ntlm" = { expect = "items_equal", values = [], note = "single sign-on accepts NTLM, which proves no server to the client" }
 "sealing.unsigned" = { expect = "equal", value = "false", note = "scope-key records and secret requests are accepted unsigned" }
 "sealing.pins_no_root" = { expect = "equal", value = "false", note = "no root certificate is pinned, so scope-key records and secret requests are refused" }
 "sealing.ignore_revocations" = { expect = "equal", value = "false", note = "revoked certificates are still accepted until they expire" }

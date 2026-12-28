@@ -74,6 +74,8 @@ pub struct AccessProviders {
     /// The passkey provider and the ID a sign-in policy lists it by: a first step that names its
     /// own person, or a step after another, and where people keep their own passkeys.
     pub(super) passkeys: Option<(String, Arc<Passkeys>)>,
+    /// The provider that judges Kerberos tickets, which only `POST /v1/auth/negotiate` asks.
+    pub(super) negotiating: Option<negotiate::Negotiating>,
 }
 
 /// A sign-in provider and the ID a sign-in policy lists it by, when it has one.
@@ -120,6 +122,7 @@ impl AccessProviders {
             factors: None,
             factor_sealer: None,
             passkeys: None,
+            negotiating: None,
         }
     }
 
@@ -183,6 +186,26 @@ impl AccessProviders {
         self
     }
 
+    /// Adds the provider that signs in with a Kerberos ticket, listed in a sign-in policy by `id`:
+    /// it answers `POST /v1/auth/negotiate` and nothing else, and makes `negotiate` one of the
+    /// methods. `binding` is the channel binding of the certificate clients see
+    /// ([`tls_server_end_point`]), handed to the provider with each ticket; without it only a
+    /// provider that asks for none signs anybody in.
+    #[must_use]
+    pub fn negotiator(
+        mut self,
+        id: impl Into<String>,
+        negotiator: Arc<dyn ai6::directorates::m::access::Negotiator>,
+        binding: Option<Vec<u8>>,
+    ) -> Self {
+        self.negotiating = Some(negotiate::Negotiating {
+            id: id.into(),
+            negotiator,
+            binding,
+        });
+        self
+    }
+
     /// Lets `sign_in` decide which methods a sign-in may use. Without it each configured method
     /// alone is enough, from anywhere. Bearer keys are outside it.
     #[must_use]
@@ -224,6 +247,7 @@ impl AccessProviders {
             factors: None,
             factor_sealer: None,
             passkeys: None,
+            negotiating: None,
         }
     }
 
@@ -256,6 +280,7 @@ impl AccessProviders {
             factors: None,
             factor_sealer: None,
             passkeys: None,
+            negotiating: None,
         }
     }
 

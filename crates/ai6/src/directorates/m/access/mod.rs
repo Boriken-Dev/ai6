@@ -27,9 +27,10 @@ use core::fmt;
 pub use certificate::{CertificateDirectory, RegistryPins};
 pub use coqui_access::{
     AccountInfo, AccountPut, Accounts, Attempt, Authenticator, AuthorizationDecision,
-    AuthorizationRequest, Authorizer, Claims, Description, Directory, Factor, KIND_PREFIX, Lookup,
-    Offer, Person, PutOutcome, SignInContext, SignInDecision, SignInPolicy, Subject, Verdict,
-    Waiting, clients, methods, purposes, takes,
+    AuthorizationRequest, Authorizer, Claims, Continuation, Description, Directory, Factor,
+    KIND_PREFIX, Lookup, Negotiated, Negotiation, NegotiationStep, Negotiator, Offer, Person,
+    PutOutcome, SignInContext, SignInDecision, SignInPolicy, Subject, Verdict, Waiting, clients,
+    methods, purposes, takes,
 };
 pub use coqui_roles::{
     Role, RoleAuthorizer, RoleAuthorizerBuilder, RolePolicy, RolePolicyError, Rule,

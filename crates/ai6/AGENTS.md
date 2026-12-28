@@ -68,6 +68,7 @@ The access kinds, their models and the first-match role authorizer belong to the
 [`coqui-access`](https://github.com/Boriken-Dev/coqui-access) and `coqui-roles` crates
 (their API headers describe every field and method) and are re-exported here and at the
 `ai6` root: `Authenticator`, `Directory`, `Authorizer`, `Accounts`, `Attempt`, `Lookup`,
+(in the module only) `Negotiator`, `Negotiation`, `NegotiationStep`, `Continuation`, `Negotiated`,
 `Verdict`, `Person`, `AuthorizationRequest`, `AuthorizationDecision`, `AccountInfo`,
 `AccountPut`, `PutOutcome`, `Waiting`, `Description`, `KIND_PREFIX`, `Role`, `Rule`,
 `RolePolicy`, `RolePolicyError`, `RoleAuthorizer` and `RoleAuthorizerBuilder`. The Guatiao
@@ -1630,12 +1631,17 @@ pub struct UnexRecord { authenticators: Vec<SignInProvider> /* ordered; each ans
     gateway: UnexGatewayLimits, controls: ControlLimits, timeline: UnexTimelineLimits,
     search: UnexSearchLimits /* page 25, max_page 200, scan 20000, filter_bytes 256 */,
     login: LoginTable /* ... enrol_fresh_seconds 300, max_pins 4: pins and map entries an account holds, no floor */,
+    negotiate: UnexNegotiate /* [negotiate]: single sign-on with a Kerberos ticket */,
     passkey: UnexPasskey /* [passkey]: off unless enabled */,
     text: TextLimits }          // [gateway] [controls] [timeline] [search] [login] [passkey] [text]
 // UnexPasskey (Deserialize + Serialize, every key optional; setters UnexPasskeySetters): enabled (false), rp_id (the host of
 //   public_origin), rp_name (rp_id), origins (public_origin), user_verification ("required"), resident_key ("required"),
 //   attestation ("none"), algorithms (es256, es384, rs256), reject_synced (false), enrol_seconds (600), ceremony_seconds (300),
 //   max_credentials (16), ceremonies_per_source (8), ceremonies_total (1024), counter_regression ("disable"); needs factor_key.
+// UnexNegotiate (every key optional, unknown keys refused; in UnexLimits too): binding_certificate: Option<String> (a PEM path,
+//   read at the gateway's start; the rest applies live), max_ttl: TimeLimit (none), context_seconds: Seconds (30),
+//   header_bytes: Limit (90000), plain: bool (false). SignInProvider::NEGOTIATE = "coqui_access_negotiate".
+//   Facts judged by a policy: `unex.negotiate_binding`, `unex.negotiate_ntlm` (UnexFacts), by entry of `authenticators`.
 // UnexGatewayLimits::mcp_requests_per_minute: Option<u64>. When set, it overrides the
 // assistant record's fallback for the per-person request ceiling at /v1/mcp.
 // feature `daemon`: ai6::directorates::m::access::{CertificateDirectory, RegistryPins}. CertificateDirectory::new(inner: Arc<dyn Directory>,
@@ -3713,7 +3719,8 @@ impl ControlRecord { pub fn expired(&self, at: f64, station_seen: Option<f64>) -
 //   passed_over: Vec<PassedOver> (omitted when empty) and is_expired(); PassedOver { family, key: Option, position: Option }
 //   (Display, Error: a stored record a cancel was routed past because it could not be read; never its text);
 //   ProbeRequest { run: Option<String> } (the `?run=` of a probe); VerdictRequest and VerifyRequest gain run: Option<String>.
-// ai6::wire::login: LoginRequest gains challenge: Option<String> (method "passkey"); PasskeyChallengeRequest { pending },
+// ai6::wire::login: NegotiateRequest { pending, ttl_seconds, session_cookie } (POST /v1/auth/negotiate; unknown keys refused);
+//   LoginRequest gains challenge: Option<String> (method "passkey"); PasskeyChallengeRequest { pending },
 //   PasskeyChallenge { challenge, options, expires_in }, PasskeyBegun { options }, PasskeyFinish { answer, label },
 //   PasskeyLabel { label }, PasskeyList { configured, may_register, passkeys: Vec<PasskeyView> },
 //   PasskeyView { id, label, made_unix, used_unix, disabled, synced } (options and answers are WebAuthn JSON as text).
@@ -8145,6 +8152,7 @@ before mapping them and retains the registry for the daemon process lifetime. `h
 `authorizers()` and `sign_in_policies()` list providers and their availability. `handler(provider, config)`,
 `terminal(provider, config)`, `safehouse(provider, config)`, `source(provider, config)`,
 `authenticator(provider, config)`, `directory(provider, config)`,
+`negotiator(provider, config)` (a Kerberos ticket, over several calls),
 `sign_in_policy(provider, config)` and
 `authorizer(provider, config)` construct typed providers, validating a supplied `Value`
 against the provider's schema. `None` builds a provider's default instance, or the provider

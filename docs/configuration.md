@@ -1373,6 +1373,22 @@ Unlike the tables below it applies as soon as the record changes, and a route ed
 | `config` | none | **Provider's configuration.** The provider's configuration, checked against the provider's own schema. |
 <!-- schema:record.unex.sign_in_policy:end -->
 
+#### Single sign-on
+
+`[negotiate]`: signing in with a Kerberos ticket at `POST /v1/auth/negotiate`
+([Single sign-on](access.md#single-sign-on-kerberos)). It has an effect once `authenticators` lists a provider that
+takes tickets. All of it applies as soon as the record changes but `binding_certificate`, which is read when the gateway starts.
+
+<!-- schema:record.unex.negotiate:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `binding_certificate` | none | **Certificate clients see.** The PEM file of the certificate clients see, its own certificate first: the proxy's where a proxy ends TLS. A client binds its ticket to that certificate, so a ticket relayed from another server is refused. Read when the gateway starts. Without it the provider's `channel_binding` must be `off`, or this way in is left out. |
+| `max_ttl` | none | **Longest first token.** Longest time the first token of such a sign-in lasts, however long the ticket or the gateway would let it; `none` leaves those two alone. |
+| `context_seconds` | 30 | **A second round trip waits.** Seconds the cookie of a sign-in that takes a second round trip lasts, more than 0. |
+| `header_bytes` | 90,000 | **Longest ticket header.** Longest `Authorization` header read, in bytes, at least 1. A ticket that lists many groups is long; a proxy in front has a limit of its own. |
+| `plain` | `false` | **Accept requests without HTTPS.** Whether a request that did not come over HTTPS may sign in this way. |
+<!-- schema:record.unex.negotiate:end -->
+
 ### Universal Exports limits
 
 Outer Office browser links use the HTTPS front door's existing WebSocket

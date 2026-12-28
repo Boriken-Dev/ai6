@@ -1457,11 +1457,12 @@ fn the_default_policy_holds_exactly_the_rules_the_table_lists() {
 /// Rules of `default.toml` no value can trip: a bound whose default is no bound, which "at least
 /// no bound" holds whatever is set, since no value ranks below no bound. They are kept so the policy
 /// says what it asks of each setting, and the test below holds each to being exactly that.
-const NOTHING_LOOSER: [(&str, &str); 4] = [
+const NOTHING_LOOSER: [(&str, &str); 5] = [
     ("assistant", "limits.conversation_cost_micro_usd"),
     ("assistant", "limits.turn_cost_micro_usd"),
     ("registry", "limits.reports.keep_closed"),
     ("unex", "gateway.session_max"),
+    ("unex", "negotiate.max_ttl"),
 ];
 
 #[test]

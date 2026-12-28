@@ -24,7 +24,7 @@ use crate::factor_seal::FactorSealer;
 use crate::totp_store::{RegistryTable, Sealable};
 use crate::{ApiError, Gateway};
 use ai6::SignInFactor;
-use ai6::wire::login::SignInStep;
+use ai6::wire::login::{LoginRequest, SignInStep};
 use coqui_access_kit::flow::WaitingRecord;
 
 /// The family of the Registry that holds waiting sign-ins.
@@ -41,11 +41,23 @@ pub(crate) fn what(from_browser: bool) -> &'static str {
 }
 
 /// What the first request of a sign-in asked for, kept in the waiting sign-in's note: how long a
-/// token it ends in lasts, and whether its browser gets a session cookie.
+/// token it ends in lasts, whether its browser gets a session cookie, and when that token ends at
+/// the latest whatever was asked (a Kerberos ticket's end), Unix seconds.
 #[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
 pub(crate) struct Asked {
     pub(crate) ttl_seconds: Option<u64>,
     pub(crate) session_cookie: Option<bool>,
+    pub(crate) until_unix: Option<i64>,
+}
+
+impl From<&LoginRequest> for Asked {
+    fn from(request: &LoginRequest) -> Self {
+        Self {
+            ttl_seconds: request.ttl_seconds,
+            session_cookie: request.session_cookie,
+            until_unix: None,
+        }
+    }
 }
 
 impl Sealable for WaitingRecord {

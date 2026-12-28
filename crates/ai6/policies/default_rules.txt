@@ -160,6 +160,8 @@ facts secrets.outside_secrets_dir
 facts secrets.providers_outside_secrets_dir
 facts secrets.served_to_every_operation
 facts unex.inline_credentials
+facts unex.negotiate_binding
+facts unex.negotiate_ntlm
 operation green_ink.charge_decides
 operation green_ink.check_issue_links
 operation green_ink.coalesce
@@ -508,6 +510,10 @@ unex login.name_bytes
 unex login.pending_seconds
 unex login.pending_tries
 unex moved_credentials.remove_attempts
+unex negotiate.context_seconds
+unex negotiate.header_bytes
+unex negotiate.max_ttl
+unex negotiate.plain
 unex pairing.pending_per_person
 unex pairing.pending_per_station
 unex pairing.wait

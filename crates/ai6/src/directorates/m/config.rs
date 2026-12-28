@@ -1052,6 +1052,9 @@ impl SignInProvider {
     /// The ID of the provider of one-time codes.
     pub const TOTP: &'static str = "coqui_access_totp";
 
+    /// The ID of the provider that signs in with a Kerberos ticket (HTTP Negotiate).
+    pub const NEGOTIATE: &'static str = "coqui_access_negotiate";
+
     /// The provider `provider` with no configuration.
     pub fn new(provider: impl Into<String>) -> Self {
         Self {
@@ -1331,6 +1334,10 @@ pub struct UnexRecord {
     #[schema(title = "Moved credentials")]
     #[map(default)]
     pub moved_credentials: super::unex_limits::UnexMovedCredentialLimits,
+    /// `[negotiate]`: signing in with the Kerberos ticket the client's machine already holds.
+    #[schema(title = "Single sign-on")]
+    #[map(default)]
+    pub negotiate: super::unex_limits::UnexNegotiate,
     /// `[passkey]`: signing in with a passkey (WebAuthn) and registering one.
     #[schema(title = "Passkeys")]
     #[map(default)]
@@ -1454,6 +1461,7 @@ impl Default for UnexRecord {
             secret_prompts: Default::default(),
             relay: Default::default(),
             moved_credentials: Default::default(),
+            negotiate: Default::default(),
             passkey: Default::default(),
         }
     }
@@ -1476,7 +1484,7 @@ impl UnexRecord {
 
     /// This record as a running gateway holds it, `self` being the one it started with and `latest`
     /// the record now: `latest`'s `[controls]`, `[timeline]`, `[search]`, `[attach]`, `[text]`
-    /// `[pairing]` and `[secret_prompts]` tables and Moneypenny's keys, `[login]` with the tries and address header it counts by, and the `[gateway]` keys read per request or per token issued, and `self`'s everything else. It differs
+    /// `[pairing]` and `[secret_prompts]` tables, `[negotiate]` but for its `binding_certificate`, Moneypenny's keys, `[login]` with the tries and address header it counts by, and the `[gateway]` keys read per request or per token issued, and `self`'s everything else. It differs
     /// from `latest` exactly where only a restart applies.
     #[must_use]
     pub fn to_running(&self, latest: &Self) -> Self {
@@ -1491,6 +1499,10 @@ impl UnexRecord {
         running.secret_prompts = latest.secret_prompts.clone();
         running.relay = latest.relay.clone();
         running.moved_credentials = latest.moved_credentials.clone();
+        running.negotiate = super::unex_limits::UnexNegotiate {
+            binding_certificate: self.negotiate.binding_certificate.clone(),
+            ..latest.negotiate.clone()
+        };
         running.assistant = latest.assistant;
         running.assistant_agent = latest.assistant_agent.clone();
         running.route_text_bytes = latest.route_text_bytes;
@@ -1530,6 +1542,7 @@ impl UnexRecord {
             secret_prompts: self.secret_prompts.clone(),
             relay: self.relay.clone(),
             moved_credentials: self.moved_credentials.clone(),
+            negotiate: self.negotiate.clone(),
         }
     }
 

@@ -1,0 +1,525 @@
+//! `POST /v1/auth/negotiate`: signing in with the Kerberos ticket the client's machine already
+//! holds, by the HTTP `Negotiate` scheme (RFC 4559).
+//!
+//! The ticket travels in `Authorization` and is judged by a `coqui_negotiator` provider; the
+//! directory names the person, and the sign-in policy decides `negotiate` as it does any other
+//! method. An exchange that takes another round trip is kept by the provider under a name this
+//! gateway hands the client in a cookie. No token, header or cookie is ever logged.
+//!
+//! A `401` with `WWW-Authenticate: Negotiate` asks for a ticket, or for the next one; a `401`
+//! without it refuses the one that came.
+
+use super::*;
+
+use ai6::directorates::m::access::{
+    Negotiated, Negotiation, NegotiationStep, Negotiator, methods, purposes,
+};
+use ai6::guatiao::library::ProviderError;
+use ai6::wire::login::NegotiateRequest;
+use ai6::{Limit, UnexNegotiate};
+use axum::http::header::WWW_AUTHENTICATE;
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use rustls::pki_types::CertificateDer;
+use rustls::pki_types::pem::PemObject as _;
+use sha2::{Sha224, Sha384, Sha512};
+use x509_parser::prelude::{FromDer as _, X509Certificate};
+use x509_parser::signature_algorithm::SignatureAlgorithm;
+
+/// The ID the Negotiate provider is listed under in `authenticators` and in a sign-in policy.
+pub const NEGOTIATE: &str = ai6::directorates::m::config::SignInProvider::NEGOTIATE;
+
+/// The scheme's name in `Authorization` and `WWW-Authenticate`.
+const SCHEME: &str = "Negotiate";
+
+/// The cookie that names an exchange between its round trips; only this route reads it.
+const CONTEXT_COOKIE: &str = "__Secure-ai6_negotiate";
+
+/// The Negotiate provider, and what it is told of the connection a ticket came on.
+#[derive(Clone)]
+pub(super) struct Negotiating {
+    /// The ID a sign-in policy lists it by.
+    pub(super) id: String,
+    pub(super) negotiator: Arc<dyn Negotiator>,
+    /// The channel binding of the certificate clients see; none when no certificate is named.
+    pub(super) binding: Option<Vec<u8>>,
+}
+
+/// The step a ticket proved, for a sign-in to begin with or to go on with.
+pub(super) struct Proven {
+    pub(super) person: Person,
+    pub(super) step: SignInFactor,
+    /// When the first token of the sign-in ends at the latest, Unix seconds.
+    pub(super) until_unix: Option<i64>,
+}
+
+/// `POST /v1/auth/negotiate`; a refusal says its word beside its status.
+pub(super) async fn negotiate(
+    State(gateway): State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    Json(request): Json<NegotiateRequest>,
+) -> Response {
+    let address = connection.map(|Extension(ConnectInfo(address))| address);
+    let mut response = match round(&gateway, address, &headers, request).await {
+        Ok(response) => response,
+        Err(error) => error.in_sign_in().into_response(),
+    };
+    // An answer that names no next round ends the exchange the cookie named.
+    let goes_on = response
+        .headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .any(|cookie| cookie.as_bytes().starts_with(CONTEXT_COOKIE.as_bytes()));
+    if !goes_on
+        && context_of(&headers).is_some()
+        && let Ok(ended) = context_cookie("", 0)
+    {
+        response.headers_mut().append(SET_COOKIE, ended);
+    }
+    response
+}
+
+/// One round trip: asks for a ticket, sends the provider's next token, or ends the sign-in's step.
+async fn round(
+    gateway: &Gateway,
+    address: Option<SocketAddr>,
+    headers: &HeaderMap,
+    request: NegotiateRequest,
+) -> Result<Response, ApiError> {
+    let from_browser = headers.contains_key(ORIGIN);
+    if from_browser {
+        require_login_origin(gateway, headers)?;
+    }
+    let settings = gateway.config.unex().negotiate.clone();
+    let secure = headers
+        .get("x-forwarded-proto")
+        .is_some_and(|proto| proto == "https");
+    if !secure && !settings.plain {
+        journal_login_refusal(LoginCheck::ForwardedProto);
+        return Err(ApiError::forbidden());
+    }
+    let providers = gateway.access.clone().ok_or_else(ApiError::not_found)?;
+    let negotiating = providers
+        .negotiating
+        .clone()
+        .ok_or_else(ApiError::not_found)?;
+    let ttl = sign_in_ttl(
+        &gateway.config.unex().gateway,
+        access_token_ttl(gateway, request.ttl_seconds)?,
+    );
+    let context = gateway.sign_in_context(purposes::SIGN_IN, headers, address, sign_in::SERVICE);
+    // Decided before the provider is asked or a try is counted: a refusal costs the address
+    // nothing. The next step of a sign-in under way is decided with its person, further on.
+    if request.pending.is_none() {
+        offered(gateway, &providers, &negotiating.id, context.clone()).await?;
+    }
+    let Some(ticket) = presented(headers, settings.header_bytes)? else {
+        return challenge(None);
+    };
+    let source = gateway.login_guard().source(headers, address);
+    let counted = gateway
+        .login_guard()
+        .probe(source)
+        .await
+        .map_err(ApiError::too_many_attempts)?;
+    let negotiation = Negotiation {
+        token: ticket.into(),
+        context: context_of(headers),
+        peer: Some(source.to_string()),
+        secure: Some(secure),
+        // A request that did not come over TLS was bound to no certificate.
+        channel_binding: negotiating
+            .binding
+            .clone()
+            .filter(|_| secure)
+            .map(Into::into),
+    };
+    let ended = match ask(&negotiating, negotiation).await {
+        Ok(NegotiationStep::Continue(next)) => {
+            // No guess and no failure, but the provider now keeps something for this address:
+            // counted as a passkey challenge is. One too many stays a failure as well.
+            if let Some(wait) = gateway.login_guard().asked(source, None).await {
+                return Err(ApiError::too_many_attempts(wait));
+            }
+            counted.not_judged().await;
+            let mut response = challenge(Some(&next.token.0))?;
+            let seconds = settings.context_seconds.0.as_secs_f64().ceil() as u64;
+            response
+                .headers_mut()
+                .append(SET_COOKIE, context_cookie(&next.context, seconds)?);
+            return Ok(response);
+        }
+        Ok(NegotiationStep::Done(negotiated)) => Ok(negotiated),
+        Err(error) => Err(error),
+    };
+    let named = match ended {
+        Ok(negotiated) => {
+            let reply = negotiated.token.clone();
+            proven(&providers, &negotiating.id, negotiated, &settings)
+                .await
+                .map(|proven| (proven, reply))
+        }
+        Err(error) => Err(error),
+    };
+    // A right ticket is no failure, whatever the policy still asks for after it.
+    counted.settle(&named).await;
+    let (proven, reply) = named?;
+    let mut response = match request.pending {
+        Some(pending) => {
+            let next = LoginRequest {
+                pending: Some(pending),
+                method: Some(methods::NEGOTIATE.to_owned()),
+                ..LoginRequest::default()
+            };
+            second_factor::continue_login(gateway, address, None, headers, next, Some(proven))
+                .await?
+        }
+        None => {
+            let asked = waiting::Asked {
+                ttl_seconds: request.ttl_seconds,
+                session_cookie: request.session_cookie,
+                until_unix: proven.until_unix,
+            };
+            first_step(
+                gateway,
+                &providers,
+                from_browser,
+                ttl,
+                context,
+                proven,
+                asked,
+            )
+            .await?
+        }
+    };
+    // The provider's last token, by which the client knows the server it asked.
+    if let Some(reply) = reply {
+        response
+            .headers_mut()
+            .insert(WWW_AUTHENTICATE, scheme_line(Some(&reply.0))?);
+    }
+    Ok(response)
+}
+
+/// Decides a sign-in whose first step is a ticket: complete, waiting for its next step, or refused.
+async fn first_step(
+    gateway: &Gateway,
+    providers: &AccessProviders,
+    from_browser: bool,
+    ttl: Duration,
+    context: SignInContext,
+    proven: Proven,
+    asked: waiting::Asked,
+) -> Result<Response, ApiError> {
+    let Proven { person, step, .. } = proven;
+    let factors = vec![step];
+    let decision = gateway
+        .decide_sign_in(
+            providers,
+            SignInContext {
+                done: Gateway::passed(&factors),
+                person: Some(person.clone()),
+                ..context
+            },
+        )
+        .await;
+    match decision {
+        Some(decision) if decision.complete => {
+            let wants_cookie = from_browser && asked.session_cookie != Some(false);
+            let ttl = capped(ttl, asked.until_unix)?;
+            complete_login(gateway, from_browser, wants_cookie, ttl, person, factors).await
+        }
+        Some(decision) if !decision.methods.is_empty() => {
+            gateway
+                .wait_for_next_step(
+                    &person,
+                    factors,
+                    decision,
+                    from_browser,
+                    asked,
+                    Marks::default(),
+                )
+                .await
+        }
+        _ => Err(ApiError::unauthorized()),
+    }
+}
+
+/// `ttl`, or what is left until `until_unix` when that is sooner.
+///
+/// # Errors
+///
+/// `401` when that time has passed.
+pub(super) fn capped(ttl: Duration, until_unix: Option<i64>) -> Result<Duration, ApiError> {
+    let Some(until) = until_unix else {
+        return Ok(ttl);
+    };
+    let left = until as f64 - unix_timestamp()?;
+    if left <= 0.0 {
+        return Err(ApiError::unauthorized());
+    }
+    Ok(Duration::try_from_secs_f64(left).map_or(ttl, |left| ttl.min(left)))
+}
+
+/// Refuses unless the policy offers `negotiate` for `context` through the provider `id`.
+async fn offered(
+    gateway: &Gateway,
+    providers: &AccessProviders,
+    id: &str,
+    context: SignInContext,
+) -> Result<(), ApiError> {
+    gateway
+        .decide_sign_in(providers, context)
+        .await
+        .into_iter()
+        .flat_map(|decision| decision.methods)
+        .find(|offer| offer.method == methods::NEGOTIATE)
+        .filter(|offer| lists(&offer.providers, id))
+        .map(|_| ())
+        .ok_or_else(sign_in::not_accepted)
+}
+
+/// Whether an offer that names `providers` is for the provider `id`; one that names none is for
+/// every provider.
+pub(super) fn lists(providers: &[String], id: &str) -> bool {
+    providers.is_empty() || providers.iter().any(|listed| listed == id)
+}
+
+/// Asks the provider, whose own failure is no verdict on the client: `503`, and why in the log.
+async fn ask(
+    negotiating: &Negotiating,
+    negotiation: Negotiation,
+) -> Result<NegotiationStep, ApiError> {
+    let negotiator = Arc::clone(&negotiating.negotiator);
+    tokio::task::spawn_blocking(move || negotiator.negotiate(negotiation))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|error: ProviderError| {
+            tracing::warn!(
+                provider = negotiating.id,
+                "single sign-on could not judge a ticket: {error}"
+            );
+            let mut refusal = ApiError::refused(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "single sign-on is not available now; try again or sign in another way".to_owned(),
+            );
+            if coqui_access::error::is_busy(&error) {
+                refusal.retry_after_seconds = Some(1);
+            }
+            refusal
+        })
+}
+
+/// The person an exchange proved, as the directory has them, and how long their first token may
+/// last by the ticket and by `max_ttl`.
+async fn proven(
+    providers: &AccessProviders,
+    id: &str,
+    negotiated: Negotiated,
+    settings: &UnexNegotiate,
+) -> Result<Proven, ApiError> {
+    let Verdict::Valid(lookup) = negotiated.verdict else {
+        return Err(ApiError::unauthorized());
+    };
+    let directory = providers.directory.clone();
+    let person = tokio::task::spawn_blocking(move || directory.lookup(lookup))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?
+        .ok_or_else(|| {
+            journal_login_refusal(LoginCheck::DirectoryMiss);
+            ApiError::unauthorized()
+        })?;
+    let now = unix_timestamp()? as i64;
+    let most = settings.max_ttl.get().map(|most| {
+        let seconds = i64::try_from(most.as_secs().max(1)).unwrap_or(i64::MAX);
+        now.saturating_add(seconds)
+    });
+    let until_unix = match (negotiated.expires_unix, most) {
+        (Some(ticket), Some(most)) => Some(ticket.min(most)),
+        (ticket, most) => ticket.or(most),
+    };
+    capped(Duration::MAX, until_unix)?;
+    Ok(Proven {
+        step: sign_in::step(methods::NEGOTIATE, Some(id), &person)?,
+        person,
+        until_unix,
+    })
+}
+
+/// The ticket of the request, decoded; `None` when it carries none of this scheme.
+fn presented(headers: &HeaderMap, most: Limit) -> Result<Option<Vec<u8>>, ApiError> {
+    let Some(value) = headers.get(AUTHORIZATION) else {
+        return Ok(None);
+    };
+    if !most.allows(value.len()) {
+        return Err(ApiError::refused(
+            StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE,
+            "the ticket is longer than this gateway reads".to_owned(),
+        ));
+    }
+    let Some((scheme, token)) = value
+        .to_str()
+        .ok()
+        .and_then(|value| value.trim().split_once(' '))
+    else {
+        return Ok(None);
+    };
+    let token = token.trim();
+    if !scheme.eq_ignore_ascii_case(SCHEME) || token.is_empty() {
+        return Ok(None);
+    }
+    STANDARD
+        .decode(token)
+        .map(Some)
+        .map_err(|_| ApiError::bad_request())
+}
+
+/// The `401` that asks for a ticket, or, with the provider's `token`, for the next one.
+fn challenge(token: Option<&[u8]>) -> Result<Response, ApiError> {
+    let line = scheme_line(token)?;
+    let mut response = ApiError::unauthorized().into_response();
+    response.headers_mut().insert(WWW_AUTHENTICATE, line);
+    Ok(response)
+}
+
+fn scheme_line(token: Option<&[u8]>) -> Result<HeaderValue, ApiError> {
+    let Some(token) = token else {
+        return Ok(HeaderValue::from_static(SCHEME));
+    };
+    let mut line = HeaderValue::from_str(&format!("{SCHEME} {}", STANDARD.encode(token)))
+        .map_err(|_| ApiError::internal())?;
+    line.set_sensitive(true);
+    Ok(line)
+}
+
+/// The provider's name of the exchange this request goes on with.
+fn context_of(headers: &HeaderMap) -> Option<String> {
+    let value = URL_SAFE_NO_PAD
+        .decode(only_cookie(headers, CONTEXT_COOKIE)?)
+        .ok()?;
+    String::from_utf8(value).ok()
+}
+
+/// The cookie that names an exchange; `0` seconds and no name end it.
+fn context_cookie(context: &str, seconds: u64) -> Result<HeaderValue, ApiError> {
+    let value = URL_SAFE_NO_PAD.encode(context);
+    let mut cookie = HeaderValue::from_str(&format!(
+        "{CONTEXT_COOKIE}={value}; Path=/v1/auth/negotiate; HttpOnly; Secure; SameSite=Strict; \
+         Max-Age={seconds}"
+    ))
+    .map_err(|_| ApiError::internal())?;
+    cookie.set_sensitive(true);
+    Ok(cookie)
+}
+
+/// The channel binding of a TLS server that presents the first certificate of `pem`:
+/// `tls-server-end-point:` and the certificate's hash, by the hash of its own signature, and
+/// SHA-256 where that is MD5 or SHA-1 (RFC 5929 section 4.1).
+///
+/// # Errors
+///
+/// What is wrong with the PEM, or that the certificate's signature names no single hash, for
+/// which no binding is defined (Ed25519).
+pub fn tls_server_end_point(pem: &[u8]) -> Result<Vec<u8>, String> {
+    let certificate = CertificateDer::pem_slice_iter(pem)
+        .next()
+        .ok_or("the file holds no certificate")?
+        .map_err(|error| format!("the certificate: {error}"))?;
+    let (_, parsed) = X509Certificate::from_der(&certificate)
+        .map_err(|error| format!("the certificate: {error}"))?;
+    let signature = &parsed.signature_algorithm;
+    let named = match SignatureAlgorithm::try_from(signature) {
+        Ok(SignatureAlgorithm::RSASSA_PSS(parameters)) => {
+            parameters.hash_algorithm_oid().to_id_string()
+        }
+        _ => signature.algorithm.to_id_string(),
+    };
+    let hash = match named.as_str() {
+        // MD5 and SHA-1 with RSA, SHA-1 with ECDSA, and SHA-1 as PSS names it by default; then
+        // SHA-256 with RSA, with ECDSA, and by itself.
+        "1.2.840.113549.1.1.4"
+        | "1.2.840.113549.1.1.5"
+        | "1.2.840.10045.4.1"
+        | "1.3.14.3.2.26"
+        | "1.2.840.113549.1.1.11"
+        | "1.2.840.10045.4.3.2"
+        | "2.16.840.1.101.3.4.2.1" => Sha256::digest(&certificate).to_vec(),
+        "1.2.840.113549.1.1.14" | "1.2.840.10045.4.3.1" | "2.16.840.1.101.3.4.2.4" => {
+            Sha224::digest(&certificate).to_vec()
+        }
+        "1.2.840.113549.1.1.12" | "1.2.840.10045.4.3.3" | "2.16.840.1.101.3.4.2.2" => {
+            Sha384::digest(&certificate).to_vec()
+        }
+        "1.2.840.113549.1.1.13" | "1.2.840.10045.4.3.4" | "2.16.840.1.101.3.4.2.3" => {
+            Sha512::digest(&certificate).to_vec()
+        }
+        other => {
+            return Err(format!(
+                "the certificate's signature algorithm ({other}) names no hash a channel binding \
+                 is defined for"
+            ));
+        }
+    };
+    let mut binding = b"tls-server-end-point:".to_vec();
+    binding.extend(hash);
+    Ok(binding)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_context_goes_out_in_a_cookie_and_comes_back_as_it_was() {
+        let cookie = context_cookie("one; two=\u{e9}", 30).ok().unwrap();
+        let cookie = cookie.to_str().unwrap();
+        let (pair, rest) = cookie.split_once("; ").unwrap();
+        assert_eq!(
+            rest,
+            "Path=/v1/auth/negotiate; HttpOnly; Secure; SameSite=Strict; Max-Age=30"
+        );
+        let mut headers = HeaderMap::new();
+        headers.append(COOKIE, pair.parse().unwrap());
+        assert_eq!(context_of(&headers).as_deref(), Some("one; two=\u{e9}"));
+        // Two of the name are none: which is this exchange's cannot be told.
+        headers.append(COOKIE, pair.parse().unwrap());
+        assert_eq!(context_of(&headers), None);
+    }
+
+    #[test]
+    fn only_a_ticket_of_the_scheme_is_presented_and_only_up_to_the_bound() {
+        let of = |value: &str, most: Limit| {
+            let mut headers = HeaderMap::new();
+            headers.insert(AUTHORIZATION, value.parse().unwrap());
+            presented(&headers, most).map_err(|error| error.status)
+        };
+        let any = Limit::UNBOUNDED;
+        assert_eq!(of("Negotiate dGlja2V0", any), Ok(Some(b"ticket".to_vec())));
+        assert_eq!(of("negotiate  dGlja2V0", any), Ok(Some(b"ticket".to_vec())));
+        for none in ["Negotiate", "Negotiate ", "Bearer dGlja2V0"] {
+            assert_eq!(of(none, any), Ok(None), "{none:?}");
+        }
+        assert_eq!(of("Negotiate *", any), Err(StatusCode::BAD_REQUEST));
+        assert_eq!(
+            of("Negotiate dGlja2V0", Limit::at(17)),
+            Err(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE)
+        );
+        assert!(of("Negotiate dGlja2V0", Limit::at(18)).is_ok());
+    }
+
+    #[test]
+    fn a_first_token_ends_with_the_ticket() {
+        let hour = Duration::from_secs(3_600);
+        let now = unix_timestamp().ok().unwrap() as i64;
+        assert_eq!(capped(hour, None).ok(), Some(hour));
+        assert_eq!(capped(hour, Some(i64::MAX)).ok(), Some(hour));
+        let soon = capped(hour, Some(now + 60)).ok().unwrap();
+        assert!(soon <= Duration::from_secs(60) && soon > Duration::from_secs(55));
+        assert_eq!(
+            capped(hour, Some(now)).map_err(|error| error.status),
+            Err(StatusCode::UNAUTHORIZED)
+        );
+    }
+}

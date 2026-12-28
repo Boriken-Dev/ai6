@@ -11539,6 +11539,88 @@
             "remove_attempts": 5
           }
         },
+        "negotiate": {
+          "type": "object",
+          "properties": {
+            "binding_certificate": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "path",
+              "title": "Certificate clients see",
+              "description": "The PEM file of the certificate clients see, its own certificate first: the proxy's where a proxy ends TLS. A client binds its ticket to that certificate, so a ticket relayed from another server is refused. Read when the gateway starts. Without it the provider's `channel_binding` must be `off`, or this way in is left out."
+            },
+            "max_ttl": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "seconds",
+              "title": "Longest first token",
+              "description": "Longest time the first token of such a sign-in lasts, however long the ticket or the gateway would let it; `none` leaves those two alone.",
+              "default": "none",
+              "x-null-reads-as": "default"
+            },
+            "context_seconds": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A second round trip waits",
+              "description": "Seconds the cookie of a sign-in that takes a second round trip lasts, more than 0.",
+              "default": 30.0
+            },
+            "header_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Longest ticket header",
+              "description": "Longest `Authorization` header read, in bytes, at least 1. A ticket that lists many groups is long; a proxy in front has a limit of its own.",
+              "default": 90000,
+              "x-null-reads-as": "none"
+            },
+            "plain": {
+              "type": "boolean",
+              "title": "Accept requests without HTTPS",
+              "description": "Whether a request that did not come over HTTPS may sign in this way.",
+              "default": false
+            }
+          },
+          "additionalProperties": false,
+          "title": "Single sign-on",
+          "description": "`[negotiate]`: signing in with the Kerberos ticket the client's machine already holds.",
+          "default": {
+            "max_ttl": "none",
+            "context_seconds": 30.0,
+            "header_bytes": 90000,
+            "plain": false
+          }
+        },
         "passkey": {
           "type": "object",
           "properties": {

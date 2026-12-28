@@ -458,7 +458,7 @@ pub(crate) async fn first_step(
                     factors,
                     decision,
                     from_browser,
-                    &request,
+                    waiting::Asked::from(&request),
                     coqui_access_kit::flow::Marks::default(),
                 )
                 .await

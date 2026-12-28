@@ -2040,6 +2040,7 @@ impl EffectivePolicy {
             secret_prompts: limits.secret_prompts.clone(),
             relay: limits.relay.clone(),
             moved_credentials: limits.moved_credentials.clone(),
+            negotiate: limits.negotiate.clone(),
             ..Default::default()
         };
         self.judge_section("unex", &record)
