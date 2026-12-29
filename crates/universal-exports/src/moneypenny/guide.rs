@@ -177,6 +177,7 @@ mod tests {
             assert!(text.starts_with('#') || text.contains("\n#"), "{topic}");
         }
         assert!(guide("missions").is_some() && guide("nowhere").is_none());
+        assert!(guide("certificate-trust").is_some());
         assert!(!guide("access").unwrap().starts_with("---"));
     }
 }
