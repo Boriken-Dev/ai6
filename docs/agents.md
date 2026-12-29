@@ -1666,7 +1666,7 @@ strategy = "headroom"           # or "round_robin" or "priority", or several in 
 [pool.claude-team.account.alice]
 kind = "claude-oauth-token"     # from `claude setup-token`
 secret = "alice-token"          # a [secret.<name>]; default: the account's name
-max_concurrent = 2              # Runs at once, across every Station; default: no limit
+max_concurrent = 2              # Runs at once on its login, across every Station; default: no limit
 priority = 1                    # ties, and the priority strategy; default 0
 
 [pool.claude-team.account.bob]
@@ -1930,6 +1930,16 @@ a person approved.
   `[providers.codex] limit_kinds` (`usage_quota`, `rate_limit`, `credit` and `context_window` by default)
   names the errors that limit an account; an overload (`serverOverloaded`, `flexUnavailable`,
   `policyCapacityUnavailable`) fails the turn once Codex stops retrying and marks no account.
+- **Accounts over one login**: accounts that lead to one login, in one pool or in several, share what is the login's.
+  Their Runs count together, against the least `max_concurrent` any of them sets (also for one that sets none); a limit on
+  one keeps a Run off all of them, and lifting it lifts it for all; and the quota windows reported last through any of them
+  are the windows of each. The Registry decides, for every Station that shares it. Two accounts lead to one login when they
+  read one secret (one sealed in the Registry on any Station, one read elsewhere as one Station reads it, under whatever
+  names) or hand over one `config-dir` on one Station; a key used at two addresses is two logins. Where nothing says that
+  two logins are one they count apart: a login kept sealed for each account (`files`, `credentials = "sign-in"`), a
+  `harness-login` without `files` and a route's own login, which are whatever the host has, a credential typed into the
+  record, and two credentials of one account at the provider. Each account is marked as needing a sign-in by itself. The
+  Registry keeps a digest that names the login, never the secret, its name or the directory.
 - **Reported**, and logged at start: a `config-dir` account hands the harness a login kept on
   disk; a Codex login kind writes its login to a `CODEX_HOME` under the Station's state
   directory (mode `0700` on Unix; on Windows it keeps the access list it inherits, logged as
