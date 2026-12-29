@@ -172,13 +172,14 @@ pub struct BoardAccount {
     pub notices: Vec<String>,
     /// Its priority.
     pub priority: i64,
-    /// The most Runs that may use it at once.
+    /// The most Runs that may use its login at once: the least any account over the login sets.
     pub max_concurrent: Option<usize>,
     /// Labels configured for it.
     pub labels: BTreeMap<String, String>,
     /// This Operation's Runs using it now.
     pub active: Vec<BoardClaim>,
-    /// How many Runs of other Operations use it now: who they are is theirs to see.
+    /// How many other Runs use its login now, of other Operations or through another account:
+    /// who they are is theirs to see.
     pub other_runs: usize,
     /// The quota windows last reported.
     pub windows: Vec<BoardWindow>,
@@ -248,6 +249,9 @@ fn entry(
     let (own, others): (Vec<_>, Vec<_>) = state
         .live_claims(now)
         .partition(|claim| claim.operation.as_deref() == operation);
+    let max_concurrent = state.login_cap(profile.as_ref().and_then(|p| p.max_concurrent));
+    let through_others = state.shared.active.iter();
+    let through_others = through_others.filter(|claim| claim.expires >= now).count();
     let login = board_login(
         state.login.as_ref(),
         sealed,
@@ -272,7 +276,7 @@ fn entry(
                 since: claim.since,
             })
             .collect(),
-        other_runs: others.len(),
+        other_runs: others.len() + through_others,
         windows: state
             .windows
             .iter()
@@ -296,7 +300,7 @@ fn entry(
         settings,
         notices,
         priority: profile.as_ref().map_or(0, |p| p.priority),
-        max_concurrent: profile.as_ref().and_then(|p| p.max_concurrent),
+        max_concurrent,
         labels: profile.map(|p| p.labels).unwrap_or_default(),
     }
 }
@@ -919,6 +923,66 @@ mod tests {
             .send()
             .await
             .unwrap()
+    }
+
+    /// Two accounts over one login: each shows the Runs, the cap and the limit of the login, and nothing says which
+    /// other account they came through.
+    #[tokio::test]
+    async fn the_board_shows_what_is_left_of_a_login_whichever_account_leads_to_it() {
+        let served = served_with(ROLES).await;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+            .floor();
+        let login = "0123456789abcdef";
+        let mut pools = Vec::new();
+        for (pool, account, operation, most) in
+            [("team", "alpha", "G", None), ("late", "beta", "L", Some(1))]
+        {
+            let mut own = Account::new(account, AccountKind::ClaudeOauthToken);
+            if let Some(most) = most {
+                own = own.max_concurrent(most);
+            }
+            let pool = AccountPool::new(pool, "claude").account(own);
+            let mut profile =
+                AccountProfile::of(&pool, account, vec![operation.to_owned()]).unwrap();
+            profile.login = Some(login.to_owned());
+            let reference = AccountRef::new(pool.id(), account);
+            served
+                .registry
+                .declare_account(&reference, "worker", &profile)
+                .unwrap();
+            pools.push(pool);
+        }
+        let ttl = Duration::from_secs(60);
+        let claim = |pool: &AccountPool, mission: &str| {
+            let request = AccountClaimRequest::new(pool, "worker", mission, ttl)
+                .operation(Some("L".to_owned()));
+            served.registry.claim_account(&request, now).unwrap()
+        };
+        assert!(claim(&pools[1], "SECRET-MISSION-L").is_some());
+        assert!(
+            claim(&pools[0], "mission-g").is_none(),
+            "the login has one place"
+        );
+        let late = AccountRef::new("late", "beta");
+        served.registry.limit_account(&late, now + 600.0).unwrap();
+
+        let response = board(&served, &served.viewer, "G").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let shown: serde_json::Value = response.json().await.unwrap();
+        let accounts = shown["accounts"].as_array().unwrap();
+        assert_eq!(accounts.len(), 1, "{shown}");
+        assert_eq!(accounts[0]["account"], "alpha");
+        assert_eq!(accounts[0]["active"], serde_json::json!([]));
+        assert_eq!(accounts[0]["other_runs"], 1);
+        assert_eq!(accounts[0]["max_concurrent"], 1);
+        assert_eq!(accounts[0]["limited_until"], now + 600.0);
+        let text = shown.to_string();
+        for hidden in ["SECRET", "beta", "late", login] {
+            assert!(!text.contains(hidden), "{hidden}: {text}");
+        }
     }
 
     #[tokio::test]
