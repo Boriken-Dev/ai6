@@ -400,6 +400,7 @@ pub const AUDIT_TARGET_BYTES: usize = 512;
 /// # Errors
 ///
 /// Names `setting`, what it holds and the bound.
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub(crate) fn check_audit_target_setting(
     setting: &str,
     bytes: crate::bounds::Limit,
