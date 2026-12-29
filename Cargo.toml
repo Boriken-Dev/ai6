@@ -217,3 +217,31 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["ring",
 # to hash; optimized, a scan of a whole deps directory takes seconds, not minutes.
 [profile.dev.package.sha2]
 opt-level = 3
+
+# Unoptimised encryption makes the tests of links slow.
+[profile.dev.package.aes]
+opt-level = 3
+
+[profile.dev.package.aes-gcm]
+opt-level = 3
+
+[profile.dev.package.cipher]
+opt-level = 3
+
+[profile.dev.package.coqui-peer-noise]
+opt-level = 3
+
+[profile.dev.package.ctr]
+opt-level = 3
+
+[profile.dev.package.ghash]
+opt-level = 3
+
+[profile.dev.package.hybrid-array]
+opt-level = 3
+
+[profile.dev.package.polyval]
+opt-level = 3
+
+[profile.dev.package.universal-hash]
+opt-level = 3
