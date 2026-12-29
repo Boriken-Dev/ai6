@@ -1666,20 +1666,14 @@ mod tests {
 [agent.007]
 handler = "mock-agent"
 priority = 5
-roles = [
-    "a",
-    "b",
-]
+roles = ["a", "b"]
 
 [agent.007.handler_settings]
 model = "m"
 
 [agent.007.handler_settings.nested]
 z = 1.5
-a = [
-    1,
-    2,
-]
+a = [1, 2]
 
 [agent.008]
 extends = "007"
