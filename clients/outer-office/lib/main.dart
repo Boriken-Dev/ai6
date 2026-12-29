@@ -2539,7 +2539,10 @@ class MissionBoard extends ChangeNotifier
     ),
   ];
 
-  Future<List<GreenInkRequestSummary>> loadGreenInk(String operationId) async {
+  Future<List<GreenInkRequestSummary>> loadGreenInk(
+    String operationId, {
+    ValueChanged<String>? leftOut,
+  }) async {
     if (demo) return _demoGreenInk();
     final path = canDecideGreenInk(operationId)
         ? '/v1/user/operations/${Uri.encodeComponent(operationId)}/green-ink'
@@ -2555,6 +2558,7 @@ class MissionBoard extends ChangeNotifier
         'The gateway refused the green ink inbox.',
       );
     }
+    _noteLeftOut(response, leftOut);
     return [
       for (final request in jsonDecode(response.body) as List<dynamic>)
         GreenInkRequestSummary.fromJson(request as Map<String, dynamic>),
@@ -2565,8 +2569,9 @@ class MissionBoard extends ChangeNotifier
 
   /// The requests of an Operation that expired with no decision, the newest first.
   Future<List<ExpiredGreenInkSummary>> loadExpiredGreenInk(
-    String operationId,
-  ) async {
+    String operationId, {
+    ValueChanged<String>? leftOut,
+  }) async {
     if (demo) {
       return [
         ExpiredGreenInkSummary(
@@ -2585,6 +2590,7 @@ class MissionBoard extends ChangeNotifier
         'The gateway refused the expired green ink.',
       );
     }
+    _noteLeftOut(response, leftOut);
     return [
       for (final record in jsonDecode(response.body) as List<dynamic>)
         ExpiredGreenInkSummary.fromJson(record as Map<String, dynamic>),
