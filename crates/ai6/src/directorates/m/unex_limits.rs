@@ -847,8 +847,9 @@ pub struct TextLimits {
     #[map(default = TextLimits::default().held_reason_chars)]
     #[builder(rank = "descending")]
     pub held_reason_chars: Limit,
-    /// Bytes of a roster record's target line; longer text is cut.
-    #[schema(title = "Longest roster target line", format = "bytes")]
+    /// Bytes of the target of the audit records the gateway writes; longer text is cut. At most 512
+    /// when written: the Registry keeps no more of one, whatever an older record says here.
+    #[schema(title = "Longest audit target of the gateway", format = "bytes")]
     #[map(default = TextLimits::default().roster_target_bytes)]
     #[builder(rank = "descending")]
     pub roster_target_bytes: Limit,

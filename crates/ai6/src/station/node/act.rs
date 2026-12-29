@@ -5,20 +5,31 @@
 //! is written first, and an act whose record cannot be written does not run. A command line holds
 //! no secret: what must stay secret travels as a file or a handle, never as an argument.
 //!
-//! The command is recorded whole, as a JSON array so `["a b"]` and `["a","b"]` differ, up to
-//! `[node] command_audit_bytes`; a longer one is cut there and the record carries the SHA-256 of all
-//! of it with `truncated=true`. The working directory, the names of the environment variables the
-//! request sets (never their values) and whether standard input is a pipe are recorded too.
+//! The command is recorded as a JSON array, so `["a b"]` and `["a","b"]` differ, up to
+//! `[node] command_audit_bytes` and to what the rest of the record leaves of the Registry's bound
+//! ([`AUDIT_TARGET_BYTES`]); a longer one is cut there with `truncated=true`, and the record always
+//! carries the SHA-256 of all of it. The working directory, the names of the environment variables
+//! the request sets (never their values) and whether standard input is a pipe are recorded too, each
+//! ending in `…` when it is cut.
 
 use std::fmt;
 use std::io;
 
 use sha2::{Digest, Sha256};
 
-use super::audit::{ACT_ACTION, AuditSink, record_with};
+use super::audit::{ACT_ACTION, AuditSink, record};
+use crate::bounds::{Limit, one_line_cut};
+use crate::directorates::registry::store::AUDIT_TARGET_BYTES;
 
 /// Bytes of the command an act's record keeps whole unless `[node] command_audit_bytes` says.
 pub const COMMAND_BYTES: usize = 2048;
+
+/// Bytes a record keeps of the working directory, of the variables' names and of the Theater, each:
+/// together they leave the command room beside its hash.
+const FIELD_BYTES: Limit = Limit::at(48);
+
+/// Bytes of the command a long decision and its reason leave room for.
+const COMMAND_ROOM: usize = 96;
 
 /// An act AI6 is about to start on `station`'s host.
 #[non_exhaustive]
@@ -96,34 +107,53 @@ impl<'a> Act<'a> {
         self
     }
 
-    /// The words of the record: the verb, the command as a JSON array (and its hash when it is cut),
-    /// and what else the act asks for.
+    /// The words of the record: the verb, the hash of the command, what else the act asks for, and
+    /// the command as a JSON array.
     #[must_use]
     pub fn detail(&self) -> String {
+        self.detail_beside("")
+    }
+
+    /// As [`detail`](Self::detail), with `beside` (a decision and why) before the command. The
+    /// command comes last and is cut to the room the others leave, so no cut takes the hash or the
+    /// decision; `beside` is cut only where the command would keep less than [`COMMAND_ROOM`].
+    #[must_use]
+    pub(crate) fn detail_beside(&self, beside: &str) -> String {
         let json = serde_json::to_string(self.argv).unwrap_or_default();
         let sha: String = data_encoding::HEXLOWER.encode(&Sha256::digest(json.as_bytes()));
-        let truncated = json.len() > self.limit;
-        let mut shown = json;
-        if truncated {
-            let mut end = self.limit;
-            while !shown.is_char_boundary(end) {
-                end -= 1;
-            }
-            shown.truncate(end);
-        }
-        let mut detail = format!(
-            "verb={} argc={} argv={shown} argv_sha256={sha} truncated={truncated} cwd={} env={} stdin={}",
-            self.verb,
-            self.argv.len(),
-            self.cwd.unwrap_or("-"),
-            self.env.join(","),
+        let mut rest = format!(
+            "cwd={} env={} stdin={}",
+            one_line_cut(self.cwd.unwrap_or("-"), FIELD_BYTES),
+            one_line_cut(&self.env.join(","), FIELD_BYTES),
             self.stdin,
         );
         if let Some(target) = self.target {
-            detail.push_str(" theater=");
-            detail.push_str(target);
+            rest.push_str(" theater=");
+            rest.push_str(&one_line_cut(target, FIELD_BYTES));
         }
-        detail
+        let head = |truncated: bool, rest: &str| {
+            format!(
+                "verb={} argc={} argv_sha256={sha} truncated={truncated} {rest} argv=",
+                self.verb,
+                self.argv.len(),
+            )
+        };
+        // `false` is the longer word: what fits beside it fits beside `true`.
+        let left = |rest: &str| {
+            let before = "station: ".len() + self.station.len() + head(false, rest).len();
+            AUDIT_TARGET_BYTES.saturating_sub(before)
+        };
+        if !beside.is_empty() {
+            let command = json.len().min(self.limit).min(COMMAND_ROOM);
+            let most = left(&rest).saturating_sub(command + 1);
+            rest.push(' ');
+            rest.push_str(&one_line_cut(beside, Limit::at(most as u64)));
+        }
+        let mut end = left(&rest).min(self.limit).min(json.len());
+        while !json.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}{}", head(end < json.len(), &rest), &json[..end])
     }
 }
 
@@ -162,14 +192,8 @@ pub fn audited<T, E>(
     act: &Act<'_>,
     call: impl FnOnce() -> Result<T, E>,
 ) -> Result<T, ActError<E>> {
-    sink.record(&record_with(
-        act.station,
-        act.actor,
-        ACT_ACTION,
-        &act.detail(),
-        act.limit + 1024,
-    ))
-    .map_err(ActError::NotAudited)?;
+    sink.record(&record(act.station, act.actor, ACT_ACTION, &act.detail()))
+        .map_err(ActError::NotAudited)?;
     call().map_err(ActError::Failed)
 }
 

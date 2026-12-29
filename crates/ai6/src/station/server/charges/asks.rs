@@ -32,7 +32,7 @@ use crate::directorates::section_00::agent::{
 use crate::directorates::section_00::hub::RunTarget;
 use crate::directorates::section_00::loadout::RESERVED_SERVERS;
 use crate::station::node::act::Act;
-use crate::station::node::audit::{AuditSink, record_with};
+use crate::station::node::audit::{AuditSink, record};
 use crate::station::node::host::RegistrySink;
 
 /// The audit action of a harness's ask.
@@ -168,25 +168,25 @@ impl Judge {
         let limit = self.state.station.limits().node.command_audit_bytes as usize;
         let verb = asked.verb.unwrap_or("tool");
         let act = Act::new(&self.actor, &self.state.station_id, verb, &asked.words).limit(limit);
-        let mut detail = format!(
-            "{} tool={:?} kind={:?}",
-            act.detail(),
-            asked.tool,
-            asked.kind
+        // The decision stands first and the reason last: a cut takes the end of the reason.
+        let decision = if refusal.is_some() {
+            "refused"
+        } else {
+            "allowed"
+        };
+        let mut beside = format!(
+            "decision={decision} tool={:?} kind={:?}",
+            asked.tool, asked.kind
         );
-        match refusal {
-            None => detail.push_str(" decision=allowed"),
-            Some(reason) => {
-                detail.push_str(" decision=refused reason=");
-                detail.push_str(reason);
-            }
+        if let Some(reason) = refusal {
+            beside.push_str(" reason=");
+            beside.push_str(reason);
         }
-        RegistrySink(Arc::clone(&self.state.intake)).record(&record_with(
+        RegistrySink(Arc::clone(&self.state.intake)).record(&record(
             &self.state.station_id,
             &self.actor,
             ACTION,
-            &detail,
-            limit + 1024,
+            &act.detail_beside(&beside),
         ))
     }
 }
@@ -297,19 +297,17 @@ impl Offered {
             .collect();
         let act = Act::new(&actor, &state.station_id, "tool", &verbs).limit(limit);
         let reasons: Vec<&str> = self.held.iter().map(|(_, why)| why.as_str()).collect();
-        let detail = format!(
-            "{} clearance={:?} offered_at={:?} decision=narrowed reason={}",
-            act.detail(),
+        let beside = format!(
+            "decision=narrowed clearance={:?} offered_at={:?} reason={}",
             self.from,
             self.clearance,
             reasons.join("; ")
         );
-        RegistrySink(Arc::clone(&state.intake)).record(&record_with(
+        RegistrySink(Arc::clone(&state.intake)).record(&record(
             &state.station_id,
             &actor,
             ACTION,
-            &detail,
-            limit + 1024,
+            &act.detail_beside(&beside),
         ))
     }
 }

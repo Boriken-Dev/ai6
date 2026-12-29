@@ -31,7 +31,7 @@ use bohio::node::{LogEvents, NodeEvent, NodeEvents};
 use super::local::unix_now;
 use super::settings;
 use crate::bounds::Limit;
-use crate::directorates::registry::store::AuditRecord;
+use crate::directorates::registry::store::{AUDIT_TARGET_BYTES, AuditRecord};
 
 /// The spooled records, one JSON document a line, in the node's directory.
 pub const SPOOL_FILE: &str = "audit-spool.jsonl";
@@ -42,9 +42,8 @@ pub const DROPPED_ACTION: &str = "station.host.audit_dropped";
 /// The audit action of an act AI6 started over a node.
 pub const ACT_ACTION: &str = "station.host.act";
 
-/// The most bytes of the target of an audit record of an event; an act's record keeps its command
-/// as `[node] command_audit_bytes` says.
-pub const TARGET_BYTES: usize = 512;
+/// The most bytes of the target of an audit record about a node: what the Registry keeps of one.
+pub const TARGET_BYTES: usize = AUDIT_TARGET_BYTES;
 
 /// The audit action of keys that proved themselves and were refused, counted over a window.
 pub const STRANGER_ACTION: &str = "station.host.stranger";
@@ -408,22 +407,10 @@ fn describe(event: &NodeEvent) -> Option<(&'static str, Option<String>, String)>
 static SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// An audit record about `station`'s node: `detail` follows the target `station:<id>`, cut at
-/// [`TARGET_BYTES`] and with no control characters.
+/// [`TARGET_BYTES`] and with no control characters. The ID names the Station and carries a random
+/// part, so two nodes that record the same moment never share one.
 #[must_use]
 pub fn record(station: &str, actor: &str, action: &str, detail: &str) -> AuditRecord {
-    record_with(station, actor, action, detail, TARGET_BYTES)
-}
-
-/// As [`record`], cut at `bytes`. The ID names the Station and carries a random part, so two nodes
-/// that record the same moment never share one.
-#[must_use]
-pub fn record_with(
-    station: &str,
-    actor: &str,
-    action: &str,
-    detail: &str,
-    bytes: usize,
-) -> AuditRecord {
     let station = if station.is_empty() {
         "unknown"
     } else {
@@ -447,7 +434,7 @@ pub fn record_with(
         action: action.to_owned(),
         operation: String::new(),
         resource: Some(format!("station:{station}")),
-        target: cut(target, bytes),
+        target: cut(target, TARGET_BYTES),
         at,
     }
 }
