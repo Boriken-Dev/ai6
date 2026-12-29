@@ -52,6 +52,7 @@ pub(crate) const ROLES: &str = r#"
 pub(crate) struct Rig {
     pub(crate) served: Served,
     pub(crate) source: Arc<SqlProvider>,
+    pub(crate) gateway: crate::Gateway,
     _directory: CaseDir,
 }
 
@@ -66,7 +67,12 @@ pub(crate) async fn rig_as(roles: &str) -> Rig {
     let directory = CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
-    let served = served_configured(roles, Some(source.clone()), None, |gateway| gateway).await;
+    let mut kept = None;
+    let served = served_configured(roles, Some(source.clone()), None, |gateway| {
+        kept = Some(gateway.clone());
+        gateway
+    })
+    .await;
     let account = json!({"id": "gateway_accounts", "name": "g", "version": "0", "digest": "",
     "kinds": ["account_provider"],
     "account_kinds": [{"id": "test-gateway", "title": "t", "provides": ["anthropic-api"],
@@ -126,6 +132,7 @@ pub(crate) async fn rig_as(roles: &str) -> Rig {
     Rig {
         served,
         source,
+        gateway: kept.unwrap(),
         _directory: directory,
     }
 }

@@ -413,6 +413,10 @@ pub(crate) struct Scoped {
     /// does not.
     #[serde(default)]
     pub(super) confirm: bool,
+    /// For a write that was held because it says yes to what stood there before: the `approves` it was answered. The
+    /// `confirm` counts for that alone.
+    #[serde(default)]
+    pub(super) approves: Option<String>,
 }
 
 pub(super) fn scope_of(

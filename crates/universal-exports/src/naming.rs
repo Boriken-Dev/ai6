@@ -34,10 +34,14 @@ mod settings;
 #[path = "naming_sent.rs"]
 mod sent;
 
+#[path = "naming_shown.rs"]
+mod shown;
+
 #[path = "naming_held.rs"]
 mod held;
 
 pub(crate) use held::{Waits, unsaved};
+pub(crate) use shown::Asks;
 
 use settings::named_by_settings;
 use view::{Change, Turn, View, is_judged_with_others, turns};
@@ -88,7 +92,7 @@ struct Told {
     /// Whether both the name and where its value goes are the provider's own defaults.
     by_default: bool,
     /// The settings of `goes` that are not the provider's defaults, where a provider's settings name the secret.
-    chosen: Map,
+    chosen: Goes,
 }
 
 /// The settings that say where a value goes.
@@ -483,11 +487,11 @@ struct Mark {
 #[derive(Debug, Default)]
 pub(crate) struct Named {
     marks: Vec<Mark>,
-    /// What was read of the records that name a secret and of those that say where it goes, for a write without the right
-    /// to it: they must still be so when it is stored.
+    /// What was read of the records that name a secret and of those that say where it goes: they must still be so when
+    /// it is stored, whoever writes.
     pub(crate) kept: Vec<(ConfigRecord, String, Option<StoredRecord>)>,
-    /// The families that were read together to judge it, for a write without the right too: another record may have
-    /// come to send a secret where this one says, in any scope.
+    /// The families that were read together to judge it: another record may have come to send a secret where this one
+    /// says, in any scope.
     pub(crate) families: Vec<FamilyAsRead>,
     /// Whether the writer has the right to the secrets; false when nothing asked for it.
     with_right: bool,
@@ -495,10 +499,12 @@ pub(crate) struct Named {
     held: Vec<(ConfigRecord, String, Vec<StoredRecord>)>,
     /// Where the written records send credentials, to be kept as saved by a person with the right.
     confirmed: Vec<sent::Confirmed>,
-    /// What this save is the first by a person with the right to say yes to although it stood there before: a line for
-    /// each record. Such a save waits for `confirm`, so that the person reads it first.
-    pub(crate) stood: Vec<String>,
-    /// The variables this save is the first by such a person to store, a line for each record.
+    /// What this save is the first by a person with the right to say yes to although it stood there before. Such a save
+    /// waits for a yes to it ([`Named::asks`]).
+    stood: Vec<shown::Stands>,
+    /// The families whose records the person may read: a value is shown of those alone.
+    readable: BTreeSet<ConfigRecord>,
+    /// The variables this save sets as the first of such a person, a line for each record.
     first: Vec<String>,
 }
 
@@ -517,34 +523,27 @@ impl Named {
             .flat_map(|(_, _, stored)| stored)
             .collect();
         let first = note_reviewed(record, definition, &held, self.with_right);
-        let target = target_of(record, scope, key);
-        let names = |stood: Option<bool>| -> Vec<String> {
-            first
-                .iter()
-                .filter(|first| stood.is_none_or(|stood| first.stood == stood))
-                .map(|first| first.name.clone())
-                .collect()
-        };
-        let (stood, all) = (names(Some(true)), names(None));
-        if !stood.is_empty() {
-            self.stood.push(stood_line(&target, &stood));
-        }
-        if !all.is_empty() {
+        let (stood, set): (Vec<_>, Vec<_>) = first.into_iter().partition(|first| first.stood);
+        self.stood.extend(
+            stood.iter().map(|first| {
+                shown::Stands::variable((record, scope, key), &first.name, definition)
+            }),
+        );
+        if !set.is_empty() {
+            let names: Vec<String> = set.into_iter().map(|first| first.name).collect();
             self.first.push(format!(
-                "{target}: saved with the right to the secrets for the first time: {}",
-                all.join(", ")
+                "{}: saved with the right to the secrets for the first time: {}",
+                target_of(record, scope, key),
+                names.join(", ")
             ));
         }
     }
-}
 
-/// What a save of `target` says yes to besides what it changes.
-fn stood_line(target: &str, places: &[String]) -> String {
-    format!(
-        "{target}: saving also approves {}, which was there before, may say where credentials are sent, and was not \
-         saved by anybody with {MANAGE} on {SECRETS} yet",
-        places.join(", ")
-    )
+    /// What the save has to be answered yes to before it is made. Asked once every record went through
+    /// [`Self::note_reviewed`].
+    pub(crate) fn asks(&self, gateway: &Gateway) -> Asks {
+        shown::asks(gateway, &self.stood, &self.readable)
+    }
 }
 
 /// A record that a write leaves with a secret it may not keep or name without the right.
@@ -635,10 +634,7 @@ fn read(
     }
     let (confirmed, stood) = sent::confirmed(source, scope, changes, reports)?;
     found.named.confirmed = confirmed;
-    found.named.stood = stood
-        .iter()
-        .map(|(target, places)| stood_line(target, places))
-        .collect();
+    found.named.stood = stood;
     Ok(found)
 }
 
@@ -913,6 +909,7 @@ async fn judge(
         .await
         .unwrap_or_default();
     let (reading, at) = (source.clone(), scope.clone());
+    let written: BTreeSet<ConfigRecord> = changes.iter().map(|(record, _, _)| *record).collect();
     let found =
         tokio::task::spawn_blocking(move || read(reading.as_ref(), &at, &changes, &reports))
             .await
@@ -926,9 +923,15 @@ async fn judge(
         return Ok(found.named);
     }
     if resource_action_allowed(gateway, person.clone(), SECRETS.to_owned(), MANAGE).await? {
+        let mut readable = BTreeSet::new();
+        // An Operation is saved with the overlays it names.
+        for record in written.into_iter().chain([ConfigRecord::Overlay]) {
+            if may_read(gateway, person, record).await? {
+                readable.insert(record);
+            }
+        }
         return Ok(Named {
-            kept: Vec::new(),
-            families: Vec::new(),
+            readable,
             with_right: true,
             ..found.named
         });
@@ -1146,14 +1149,27 @@ fn sent_beside(refused: &Refused, readable: &BTreeSet<ConfigRecord>) -> String {
 
 /// Writes in the record of each moved secret that `named` found where it is named now, and drops the places of the same
 /// record that name it no more; and keeps where the records send credentials as saved by a person with the right.
-/// Answers what the save approved. The records are stored already: what could not be written is said, not refused.
+/// Answers what the save approved, which one audit row names. The records are stored already: what could not be written
+/// is said, not refused.
 pub(crate) async fn mark(
     gateway: &Gateway,
     person: &Person,
     source: &Arc<dyn ConfigProvider>,
     named: Named,
 ) -> Vec<String> {
-    let mut said = named.first;
+    let mut said = shown::approved(&named.stood, &named.readable);
+    said.extend(named.first);
+    if !named.stood.is_empty() {
+        let approved = shown::names(&named.stood);
+        if audit(gateway, person, SECRETS, "roster.approve", &approved)
+            .await
+            .is_err()
+        {
+            eprintln!(
+                "universal-exports: the audit row of what was approved could not be written: {approved}"
+            );
+        }
+    }
     if !named.confirmed.is_empty() {
         let (writing, confirmed) = (source.clone(), named.confirmed);
         let kept = tokio::task::spawn_blocking(move || {

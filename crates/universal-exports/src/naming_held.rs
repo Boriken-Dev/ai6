@@ -9,7 +9,7 @@ use ai6::directorates::q::moving::unreviewed_variables;
 use ai6::guatiao::{List, Map, TryAsRef};
 use ai6::{ConfigProvider, ConfigRecord, ConfigScope, Person, StoredRecord};
 
-use super::sent::{noted, places};
+use super::sent::{Sent, noted, places, undescribed};
 use super::view::{World, texts, worlds};
 use super::{ApiError, Gateway, may_read, table, text};
 
@@ -31,7 +31,17 @@ pub(crate) struct Unsaved {
     pub(crate) scope: ConfigScope,
     pub(crate) key: String,
     pub(crate) places: Vec<String>,
+    /// Its Sources whose provider no Station describes, so that nobody knows whether they are such places.
+    pub(crate) undescribed: Vec<String>,
     pub(crate) waits: Waits,
+}
+
+/// What [`unsaved`] found.
+#[derive(Default)]
+pub(crate) struct Found {
+    pub(crate) records: Vec<Unsaved>,
+    /// Whether what the Stations' providers say of their settings was read: without it no Source is judged.
+    pub(crate) described: bool,
 }
 
 const FAMILIES: [ConfigRecord; 6] = [
@@ -44,15 +54,13 @@ const FAMILIES: [ConfigRecord; 6] = [
 ];
 
 /// The records that wait for a person with the right, of the families `person` may read.
-pub(crate) async fn unsaved(gateway: &Gateway, person: &Person) -> Result<Vec<Unsaved>, ApiError> {
+pub(crate) async fn unsaved(gateway: &Gateway, person: &Person) -> Result<Found, ApiError> {
     let Some(source) = gateway.roster.clone() else {
-        return Ok(Vec::new());
+        return Ok(Found::default());
     };
-    // Without a host to ask, no Source is known to name a variable.
-    let reports = crate::providers::every_host(gateway)
-        .await
-        .unwrap_or_default();
-    let found = tokio::task::spawn_blocking(move || held(source.as_ref(), &reports))
+    let reports = crate::providers::every_host(gateway).await.ok();
+    let described = reports.is_some();
+    let found = tokio::task::spawn_blocking(move || held(source.as_ref(), reports.as_deref()))
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::unavailable())?;
@@ -66,15 +74,19 @@ pub(crate) async fn unsaved(gateway: &Gateway, person: &Person) -> Result<Vec<Un
             shown.push(record);
         }
     }
-    Ok(found
-        .into_iter()
-        .filter(|held| shown.contains(&held.record))
-        .collect())
+    Ok(Found {
+        records: found
+            .into_iter()
+            .filter(|held| shown.contains(&held.record))
+            .collect(),
+        described,
+    })
 }
 
+/// The records that wait, by what the hosts report; with no `reports` nothing is said of the Sources.
 pub(super) fn held(
     source: &dyn ConfigProvider,
-    reports: &ai6::providers::Reports,
+    reports: Option<&ai6::providers::Reports>,
 ) -> Result<Vec<Unsaved>, ai6::RosterError> {
     let mut found: Vec<Unsaved> = Vec::new();
     // Whoever writes a configuration that keeps no such note holds the secrets too, and nothing is held back there.
@@ -84,7 +96,14 @@ pub(super) fn held(
     for (at, world, own) in worlds(source, &FAMILIES)? {
         let mut here = in_world(&world);
         here.extend(sent_elsewhere(&world, &at, &noted, reports));
-        for (record, key, places, waits) in here {
+        for Waiting {
+            record,
+            key,
+            places,
+            undescribed,
+            waits,
+        } in here
+        {
             let scope = if own.get(record, &key).is_some() {
                 at.clone()
             } else {
@@ -101,6 +120,7 @@ pub(super) fn held(
                     scope,
                     key,
                     places,
+                    undescribed,
                     waits,
                 }),
             }
@@ -110,7 +130,13 @@ pub(super) fn held(
 }
 
 /// A record of one view: its family and key, its places, and what waits.
-type Found = (ConfigRecord, String, Vec<String>, Waits);
+struct Waiting {
+    record: ConfigRecord,
+    key: String,
+    places: Vec<String>,
+    undescribed: Vec<String>,
+    waits: Waits,
+}
 
 /// Who signs a harness in, as a Station picks it for an Agent.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -144,15 +170,21 @@ fn signs_in(world: &World, handler: Option<&str>, pool: Option<&str>) -> SignsIn
 }
 
 /// The Agents and loadouts of one view with a variable that nobody with the right has saved.
-fn in_world(world: &World) -> Vec<Found> {
-    let mut found: Vec<Found> = Vec::new();
+fn in_world(world: &World) -> Vec<Waiting> {
+    let mut found: Vec<Waiting> = Vec::new();
     let mut own_logins = world
         .family(ConfigRecord::Pool)
         .any(|(_, pool)| gives_own_login(pool));
     let mut note = |record: ConfigRecord, key: &str, definition: &StoredRecord, waits: Waits| {
         let variables = unreviewed_variables(record, definition);
         if !variables.is_empty() {
-            found.push((record, key.to_owned(), variables, waits));
+            found.push(Waiting {
+                record,
+                key: key.to_owned(),
+                places: variables,
+                undescribed: Vec::new(),
+                waits,
+            });
         }
     };
     for (key, agent) in world.family(ConfigRecord::Agent) {
@@ -184,8 +216,13 @@ fn in_world(world: &World) -> Vec<Found> {
         if ways.is_empty() {
             continue;
         }
-        let waits = if ways.contains(&SignsIn::Own) {
-            own_logins = true;
+        let own = ways.contains(&SignsIn::Own);
+        own_logins |= own;
+        // A route whose model is checked first is closed until its environment is saved, whatever pool serves it.
+        let checked = routes
+            .iter()
+            .any(|route| route.get("model_check").is_some());
+        let waits = if own || checked {
             Waits::Runs
         } else {
             // A review signs in as its harness does by itself, whatever pool serves the Agent.
@@ -220,13 +257,13 @@ fn sent_elsewhere(
     world: &World,
     at: &ConfigScope,
     noted: &ai6::ReviewedDestinations,
-    reports: &ai6::providers::Reports,
-) -> Vec<Found> {
-    let is_noted = |record: ConfigRecord, key: &str, digest: &String| {
+    reports: Option<&ai6::providers::Reports>,
+) -> Vec<Waiting> {
+    let is_noted = |record: ConfigRecord, key: &str, sent: &Sent| {
         [at, &ConfigScope::Global].into_iter().any(|scope| {
             noted
                 .get(&(record, scope.clone(), key.to_owned()))
-                .is_some_and(|digests| digests.contains(digest))
+                .is_some_and(|digests| sent.is_in(digests))
         })
     };
     let above = |operation: &StoredRecord| {
@@ -241,18 +278,28 @@ fn sent_elsewhere(
         }
         line
     };
-    let mut found: Vec<Found> = Vec::new();
+    let mut found: Vec<Waiting> = Vec::new();
     let mut note = |record: ConfigRecord, key: &str, definition: &StoredRecord, line: &[String]| {
-        let open: Vec<String> = places(record, definition, reports)
+        let undescribed = match reports {
+            Some(reports) if record == ConfigRecord::Operation => undescribed(definition, reports),
+            _ => Vec::new(),
+        };
+        let open: Vec<String> = places(record, definition, reports.unwrap_or_default())
             .into_iter()
-            .filter(|(digest, _)| {
-                !is_noted(record, key, digest)
-                    && !line.iter().any(|above| is_noted(record, above, digest))
+            .filter(|sent| {
+                !is_noted(record, key, sent)
+                    && !line.iter().any(|above| is_noted(record, above, sent))
             })
-            .map(|(_, place)| place)
+            .map(|sent| sent.place)
             .collect();
-        if !open.is_empty() {
-            found.push((record, key.to_owned(), open, Waits::Nothing));
+        if !open.is_empty() || !undescribed.is_empty() {
+            found.push(Waiting {
+                record,
+                key: key.to_owned(),
+                places: open,
+                undescribed,
+                waits: Waits::Nothing,
+            });
         }
     };
     let mut overlays: BTreeSet<String> = BTreeSet::new();

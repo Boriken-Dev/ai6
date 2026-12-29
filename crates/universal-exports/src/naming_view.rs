@@ -77,7 +77,7 @@ fn moving(steps: Vec<String>, goes: Map) -> Naming {
             },
             why: Why::Moves,
             by_default: false,
-            chosen: Map::new(),
+            chosen: Goes::default(),
         }),
     }
 }
