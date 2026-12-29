@@ -231,7 +231,7 @@ pub(super) async fn scheduler_loop(base: DaemonState) {
         })
         .await
         .unwrap_or_default();
-        health::settle_poll_board(&state, is_headquarters);
+        health::settle_source_boards(&state, is_headquarters);
         charges::tend(&state, is_headquarters, check_in).await;
         #[cfg(feature = "publisher")]
         if check_in {

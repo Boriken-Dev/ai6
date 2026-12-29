@@ -536,7 +536,8 @@ tells the Chief of Station of the instance (`health`, flag `source-write-failing
 failing again at the next check is the same failure, and a check that passes clears it, so a later
 failure is told afresh. `station_report` lists the failing instances as `source_writes` while they
 fail. The reason can quote what the tracker answered, so the event is untrusted text; it never carries
-a credential. The Chief acts with `notify_person`.
+a credential. The Chief acts with `notify_person`. A Station that no longer holds the Headquarters lease
+drops its failed checks, and checks again at once when it takes the lease back.
 
 `surrender_claim` is the one way the charge ends a Run, and the Station, not the charge, decides
 whether it may: a Mission that is not stalled, one that waits on someone, one that is over, or one

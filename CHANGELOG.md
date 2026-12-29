@@ -122,6 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A Station that is no longer Headquarters stops reporting a tracker's failed write check (`source-write`), which it kept saying until it was restarted.
 - **A Claude Code Run that was resumed no longer ends early.** A turn Claude Code began by itself was taken for the end of the prompt that was sent, and the Run ended with that turn's text as its result.
 - **Refused Kerberos tickets hold nobody off from another way in.** They are counted by address in a count of their own, so a second step or a passkey from that address goes on.
 - **A renewed certificate needs no restart for single sign-on.** The gateway reads the file `[unex.negotiate] binding_certificate` names again when it changes, and keeps the last good certificate while the file cannot be read.
