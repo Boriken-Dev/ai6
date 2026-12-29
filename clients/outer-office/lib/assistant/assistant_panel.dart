@@ -49,6 +49,7 @@ import 'images.dart';
 import 'export.dart' as exporting;
 import 'mission_draft.dart';
 import 'pages.dart';
+import 'transcript_scroll.dart';
 import 'transcripts.dart';
 import '../widgets/oo_copy.dart';
 import 'navigation_card.dart';
@@ -850,23 +851,27 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   /// The conversation, which alone is built at each notification of the controller.
-  Widget _conversation() => ListenableBuilder(
-    listenable: widget.controller,
-    builder: (context, _) {
-      final controller = widget.controller;
-      return ChatTranscript(
-        key: _transcript,
-        entries: ooChatEntries(
-          controller.entries,
-          busy: controller.busy,
-          earlier: controller.earlier,
-        ),
-        working: controller.busy,
-        agentName: 'Moneypenny',
-        narrow: true,
-        renderers: _renderersNow(),
-      );
-    },
+  Widget _conversation() => SteadyTranscript(
+    transcript: _transcript,
+    builder: (scroll) => ListenableBuilder(
+      listenable: widget.controller,
+      builder: (context, _) {
+        final controller = widget.controller;
+        return ChatTranscript(
+          key: _transcript,
+          controller: scroll,
+          entries: ooChatEntries(
+            controller.entries,
+            busy: controller.busy,
+            earlier: controller.earlier,
+          ),
+          working: controller.busy,
+          agentName: 'Moneypenny',
+          narrow: true,
+          renderers: _renderersNow(),
+        );
+      },
+    ),
   );
 
   // The links and the pictures tell of nothing but their own changes, so each draws the panel.

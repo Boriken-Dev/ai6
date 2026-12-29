@@ -103,6 +103,10 @@ A message written while a permission request waits is held in the app (`WaitingM
 drawn by the package's `QueuePanel`, and only the end of the turn sends it. A Mission's Run sends no `turn` frame
 (`Attachment.tellsTurns`): there the answer to the request does.
 
+Both wrap the transcript in `SteadyTranscript` (`lib/assistant/transcript_scroll.dart`) and give it the controller: a
+change of size keeps the end in view, or for who reads further up the entry at the top. Without it `ChatTranscript` takes
+the list's own spring back for the person scrolling and stops following (`test/transcript_resize_test.dart`).
+
 The transcript draws again only what changed, so what a renderer reads has to reach it:
 - An entry of the chat carries a key (its role and ID, else its place) and a version (`OoVersion`: role, text, time and the
   whole tree of the entry's `data`, maps and lists compared by what they hold), so `ooChatEntries` can make them again at each

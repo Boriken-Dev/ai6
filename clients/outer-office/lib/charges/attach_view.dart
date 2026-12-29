@@ -5,6 +5,7 @@ import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart'
         ChatLookOf,
         ChatRenderers,
         ChatTranscript,
+        ChatTranscriptState,
         Composer,
         MessageBox,
         PermissionCard;
@@ -17,6 +18,7 @@ import '../assistant/chat_entries.dart';
 import '../assistant/chat_look.dart';
 import '../assistant/chat_parts.dart';
 import '../assistant/surface_text.dart';
+import '../assistant/transcript_scroll.dart';
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../assistant/turns.dart' show SourcesChecked;
 import '../assistant/waiting_messages.dart';
@@ -85,6 +87,7 @@ class _AttachViewState extends State<AttachView> {
   )..connect();
   final _message = TextEditingController();
   final _composer = FocusNode();
+  final _transcript = GlobalKey<ChatTranscriptState>();
 
   @override
   void initState() {
@@ -131,18 +134,23 @@ class _AttachViewState extends State<AttachView> {
   );
 
   /// The conversation, which alone is built at each frame of the Run.
-  Widget _conversation(String label) => ListenableBuilder(
-    listenable: _attachment,
-    builder: (context, _) => ChatTranscript(
-      entries: ooChatEntries(
-        attachEntries(_attachment, me: widget.me),
-        busy: _attachment.busy,
-        byReads: false,
+  Widget _conversation(String label) => SteadyTranscript(
+    transcript: _transcript,
+    builder: (scroll) => ListenableBuilder(
+      listenable: _attachment,
+      builder: (context, _) => ChatTranscript(
+        key: _transcript,
+        controller: scroll,
+        entries: ooChatEntries(
+          attachEntries(_attachment, me: widget.me),
+          busy: _attachment.busy,
+          byReads: false,
+        ),
+        working: _attachment.busy,
+        agentName: label,
+        narrow: true,
+        renderers: _renderersFor(label, _attachment),
       ),
-      working: _attachment.busy,
-      agentName: label,
-      narrow: true,
-      renderers: _renderersFor(label, _attachment),
     ),
   );
 

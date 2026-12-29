@@ -129,6 +129,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A chat stays where you read it when its window or panel changes size.** In Outer Office, Moneypenny's chat and an attached Run stay at their end if you were there, and keep the message you were reading in view if you had scrolled up.
 - **A Claude Code Run that was resumed no longer ends early.** A turn Claude Code began by itself was taken for the end of the prompt that was sent, and the Run ended with that turn's text as its result.
 - **An attached Run counts tools used, not sources checked.** Its row of tool calls is headed "Tools used (N)", since a call may have failed; Moneypenny's chat still says "Sources checked" for the reads that answered.
 - **A list of green ink says what it left out.** The inbox and the Expired tab show Universal Exports' note above a list that leaves out stored records it cannot read.
