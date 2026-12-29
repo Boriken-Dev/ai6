@@ -11,11 +11,12 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use ai6::bootstrap::SecretRef;
 use ai6::directorates::m::provider_secrets::{changed_destinations, credential_name};
 use ai6::directorates::q::AccountKind;
 use ai6::directorates::q::moving::note_reviewed;
 use ai6::directorates::q::secret_use::SecretPlace;
-use ai6::guatiao::{List, Map, TryAsRef, Value};
+use ai6::guatiao::{FromValue as _, List, Map, TryAsRef, Value};
 use ai6::{
     ConfigProvider, ConfigRecord, ConfigScope, FamilyAsRead, Person, RosterErrorKind, StoredRecord,
 };
@@ -67,6 +68,9 @@ const PLAIN: [&str; 7] = [
 struct Naming {
     /// None where the record holds a credential as a value.
     secret: Option<String>,
+    /// The reference as a Station reads it, which says the provider and its fields besides the secret; None where the
+    /// secret is named another way.
+    written: Option<SecretRef>,
     steps: Vec<String>,
     /// What the place itself tells of where the value goes; None where the record around it does ([`beside`]).
     told: Option<Told>,
@@ -125,7 +129,10 @@ impl Naming {
     /// Whether `other` names the same secret at the same place, wherever each sends it.
     fn is_like(&self, other: &Self) -> bool {
         let why = |naming: &Self| naming.told.as_ref().map(|told| told.why);
-        self.secret == other.secret && self.steps == other.steps && why(self) == why(other)
+        self.secret == other.secret
+            && self.steps == other.steps
+            && self.written == other.written
+            && why(self) == why(other)
     }
 }
 
@@ -137,7 +144,21 @@ fn text(value: &Value) -> Option<&str> {
     TryAsRef::<str>::try_as_ref(value)
 }
 
-/// What a table names when it is a secret reference: `{ secret = "..." }`, or a provider and its key.
+/// What `value`, a setting of a provider, names when a Station reads it as a secret reference, which it does of every
+/// [`SecretRef`]: the secret, the key at the provider, or the provider where that needs no key. An `inline` one
+/// names nothing.
+fn read_as(value: &Value) -> Option<String> {
+    match SecretRef::from_value(value).ok()? {
+        SecretRef::Named(name) => Some(name),
+        SecretRef::Provider(source) if source.provider == "inline" => None,
+        SecretRef::Provider(source) if source.key.is_empty() => Some(source.provider),
+        SecretRef::Provider(source) => Some(source.key),
+        _ => None,
+    }
+}
+
+/// What a table outside a provider's settings names when it is a secret reference: `{ secret = "..." }`, or a provider
+/// and its key. A provider alone is no reference there: a record chooses its providers so, their settings beside them.
 fn referenced(table: &Map) -> Option<&str> {
     let held = |key: &str| {
         table
@@ -153,7 +174,7 @@ fn referenced(table: &Map) -> Option<&str> {
     }
 }
 
-/// Whether `value` is a secret reference.
+/// Whether `value`, from anywhere in a record, is a secret reference by its own form ([`referenced`]).
 fn is_reference(value: &Value) -> bool {
     table(value).is_some_and(|table| referenced(table).is_some())
 }
@@ -167,31 +188,48 @@ fn names_in(record: ConfigRecord, definition: &StoredRecord) -> Vec<Naming> {
             record,
             definition.value(),
             &mut Vec::new(),
-            false,
+            Within::Record,
             &mut found,
         );
     }
     found
 }
 
+/// Where a value of a record stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Within {
+    Record,
+    /// It is the settings of a provider.
+    Settings,
+    /// It is a setting, or in one.
+    Setting,
+}
+
 fn look(
     record: ConfigRecord,
     value: &Value,
     steps: &mut Vec<String>,
-    settings: bool,
+    within: Within,
     found: &mut Vec<Naming>,
 ) {
-    let mut name = |secret: &str, steps: &[String]| {
+    let mut name = |secret: &str, written: Option<&Value>, steps: &[String]| {
         found.push(Naming {
             secret: Some(secret.to_owned()),
+            written: written.and_then(|written| SecretRef::from_value(written).ok()),
             steps: steps.to_vec(),
             told: None,
         });
     };
+    if within == Within::Setting
+        && let Some(secret) = read_as(value)
+    {
+        name(&secret, Some(value), steps);
+        return;
+    }
     if let Some(items) = TryAsRef::<List>::try_as_ref(value) {
         for (at, item) in items.iter().enumerate() {
             steps.push(at.to_string());
-            look(record, item, steps, settings, found);
+            look(record, item, steps, within, found);
             steps.pop();
         }
         return;
@@ -202,15 +240,15 @@ fn look(
     // A record, and a Source, hold a provider's name beside its settings and are no reference themselves.
     let whole = steps.is_empty() || (steps.len() == 2 && steps[0] == "sources");
     if !whole && let Some(secret) = referenced(held) {
-        name(secret, steps);
+        name(secret, Some(value), steps);
         return;
     }
     let account = record == ConfigRecord::Pool && steps.len() == 2 && steps[0] == "account";
     if account {
         match held.get("secret").and_then(text) {
-            Some(secret) => name(secret, steps),
+            Some(secret) => name(secret, None, steps),
             // One that names no credential reads the secret of its own name.
-            None if reads_its_own(held) => name(&steps[1].clone(), steps),
+            None if reads_its_own(held) => name(&steps[1].clone(), None, steps),
             None => {}
         }
     }
@@ -218,22 +256,30 @@ fn look(
         let key = entry.key();
         steps.push(key.to_owned());
         if key == "secrets"
-            && !settings
+            && within == Within::Record
             && let Some(listed) = TryAsRef::<List>::try_as_ref(entry.value())
         {
             for secret in listed.iter().filter_map(text) {
                 found.push(Naming {
                     secret: Some(secret.to_owned()),
+                    written: None,
                     steps: steps.clone(),
                     told: None,
                 });
             }
         } else {
-            let settings = settings
-                || ["settings", "handler_settings", "config"].contains(&key)
+            // A secret provider's record holds its settings beside the provider, as a Source does.
+            let within = if within != Within::Record || record == ConfigRecord::SecretProvider {
+                Within::Setting
+            } else if ["settings", "handler_settings", "config"].contains(&key)
                 || key.ends_with("_config")
-                || (steps.len() == 2 && steps[0] == "sources");
-            look(record, entry.value(), steps, settings, found);
+                || (steps.len() == 2 && steps[0] == "sources")
+            {
+                Within::Settings
+            } else {
+                Within::Record
+            };
+            look(record, entry.value(), steps, within, found);
         }
         steps.pop();
     }
@@ -251,7 +297,7 @@ fn reads_its_own(account: &Map) -> bool {
             .and_then(table)
             .is_some_and(|settings| {
                 settings.iter().any(|entry| {
-                    is_reference(entry.value())
+                    SecretRef::from_value(entry.value()).is_ok()
                         || (text(entry.value()).is_some() && holds_credential(entry.key()))
                 })
             })
@@ -668,6 +714,7 @@ fn judge_turn(
             .filter(move |steps| !typed.contains(steps))
             .map(|steps| Naming {
                 secret: None,
+                written: None,
                 steps,
                 told: None,
             })
