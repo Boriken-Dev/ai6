@@ -30,12 +30,18 @@ AppWindow openAppWindow(
 }) {
   final registry = WindowRegistry.of(context);
   late final _RegisteredWindow window;
+  var shown = title();
   final controller = WindowController(
     size: size,
-    title: title(),
+    title: shown,
     delegate: _WindowDelegate(onDestroyed: () => window._gone()),
   );
-  void rename() => controller.setTitle(title());
+  void rename() {
+    final now = title();
+    if (now == shown) return;
+    controller.setTitle(shown = now);
+  }
+
   retitle?.addListener(rename);
   window = _RegisteredWindow(
     registry,
