@@ -319,12 +319,12 @@ The first command is what keeps the rest offline: pub's own `--offline` is a fla
 it once `pub get` has written newer files than `pubspec.yaml`. `tools/sdk/README.md` has the rest.
 
 On Linux the runner (`linux/runner/my_application.cc`) draws with the engine's software renderer (Skia; Impeller has
-none) when the display is X11 and `FLUTTER_LINUX_RENDERER` is not set, since the engine's OpenGL context was refused at
-the first window under Xvfb (`BadAccess` from GLX, release build, Mesa software GL, arm64) and the app ended there; on
+none) when the display is X11 and `FLUTTER_LINUX_RENDERER` is not set, since with OpenGL the first window under Xvfb
+stays black (the engine logs that it timed out waiting for an OpenGL frame; release build, Mesa software GL, arm64); on
 Wayland the engine keeps OpenGL. It has not been tried on an X11 desktop with a graphics card: a person who has one starts
-the app with `FLUTTER_LINUX_RENDERER=opengl` to have the card draw, and if the driver refuses the context the app ends at
-its first window, or as Moneypenny's own window opens (what was typed there and not sent is lost). Without the variable it
-starts again with the software renderer. Its application id is `Dev.Boriken.OuterOffice`, the name the
+the app with `FLUTTER_LINUX_RENDERER=opengl` to have the card draw, and if the driver does not serve the context a window
+stays black or the app ends, at its first window or as Moneypenny's own window opens (what was typed there and not sent
+is lost). Without the variable it starts again with the software renderer. Its application id is `Dev.Boriken.OuterOffice`, the name the
 notices carry (`lib/app_name.dart`). Dropped and pasted pictures and the notices are caney's: GTK 3 over `dart:ffi`, and
 `org.freedesktop.Notifications` on the D-Bus session bus.
 

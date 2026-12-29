@@ -110,6 +110,11 @@ The transcript draws again only what changed, so what a renderer reads has to re
   attachment and whether it is attached). The theme reaches a drawn entry through the widgets that read it, and `ooChatLook`
   gives one `ChatLook` for the same tokens, width and centring, since a new one at each build changes the theme under every
   entry. A card keeps its own state (a timer, a form) because the same widget stays in the tree.
+- Around the transcript (the header, the notices, the composer) both files draw from one record, `_Chrome`, through `DrawnFrom`
+  (`lib/assistant/chat_parts.dart`), which builds again only when the record is another value; the transcript listens on its
+  own. What is drawn there reads the record (`now`), not the controller. A new value goes in the record, one that a widget
+  given the controller reads itself included, with a test in `test/chat_chrome_test.dart` that changes it alone; the panel's
+  own state changes in a `setState`, since a notification may draw nothing.
 - `test/chat_stream_cost_test.dart` counts what one streamed piece costs in a conversation of 500 entries, for Moneypenny's chat
   and an attached Run.
 

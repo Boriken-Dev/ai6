@@ -199,17 +199,19 @@ void main() {
       // ignore: avoid_print
       print(out.join('\n'));
       // Each row is read once to be sorted, and a search reads each row's text once.
-      // A row in view is also named for a screen reader from its search text, so a drawn row adds a
-      // read; what is never read again is the whole list (at most 30 rows are in view).
-      expect(first.$1, lessThanOrEqualTo(30));
+      // A built row is also named for a screen reader from its search text, so it adds a read;
+      // what is never read again is the whole list. Built are the rows in view and those of the
+      // framework's cache extent, 0.8 of the view's height beyond it: 33 here at the top.
+      const built = 35;
+      expect(first.$1, lessThanOrEqualTo(built));
       expect(first.$2, count);
       expect(poll.$2, 0, reason: 'the same rows sort nothing again');
-      expect(poll.$1, lessThanOrEqualTo(30 * 5), reason: 'only rows in view');
+      expect(poll.$1, lessThanOrEqualTo(built * 5), reason: 'only built rows');
       expect(typed.$1, inInclusiveRange(count, count + 60));
       expect(scrolled.$2, 0, reason: 'a scroll sorts nothing');
-      expect(scrolled.$1, lessThanOrEqualTo(30 * 11));
+      expect(scrolled.$1, lessThanOrEqualTo(built * 11));
       expect(keys.$2, 0, reason: 'a key on the list sorts nothing');
-      expect(keys.$1, lessThanOrEqualTo(30 * 11));
+      expect(keys.$1, lessThanOrEqualTo(built * 11));
     });
   }
 

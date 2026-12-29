@@ -19,10 +19,10 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
 }
 
-// Chooses how the engine draws. On X11 the engine's OpenGL context was refused by every virtual
-// X server tried (GLX BadAccess: at the first window under Xvfb), and Moneypenny's own window is a
-// second one, so there the engine draws with its software renderer, in Skia (Impeller has none),
-// unless the person set FLUTTER_LINUX_RENDERER themselves (`opengl` keeps OpenGL). On Wayland the
+// Chooses how the engine draws. On X11 under Xvfb the engine's OpenGL leaves the first window
+// black (it times out waiting for a frame), and Moneypenny's own window is a second one, so on X11
+// the engine draws with its software renderer, in Skia (Impeller has none), unless the person set
+// FLUTTER_LINUX_RENDERER themselves (`opengl` keeps OpenGL). On Wayland the
 // engine keeps OpenGL. A release build reads no engine switch from the environment, so Impeller
 // is turned off here.
 static void choose_renderer(FlDartProject* project) {

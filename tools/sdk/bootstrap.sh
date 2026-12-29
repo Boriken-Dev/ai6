@@ -527,6 +527,9 @@ verify_flutter() {
   got=$(cat "$1/bin/cache/engine.stamp")
   want=$(lock_field app flutter-engine 3)
   [ "$got" = "$want" ] || die "flutter's engine is $got, sdk.lock says $want"
+  got=$(json_field "$version_file" engineRevision)
+  want=$(lock_field app flutter-web-engine 3)
+  [ "$got" = "$want" ] || die "flutter's web builds name engine $got, sdk.lock says $want"
   got=$(json_field "$version_file" dartSdkVersion)
   want=$(lock_field app dart 3)
   case $got in

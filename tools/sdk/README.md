@@ -73,7 +73,8 @@ Running it again does nothing when the versions match.
 | --- | --- | --- |
 | `sdk.lock` | this repository | it is the root of trust |
 | Pub cache, CDN files | the `deps` branch, at the commit the lock names | that commit; `pubspec.lock` hashes; `tool/cdn_files.json` |
-| Flutter | its git repository | the commit in the lock; the version and engine hash it reports |
+| Flutter | its git repository | the commit in the lock; the version, engine hash and web engine revision it reports |
+| Flutter's web SDK | a release on GitHub, at the address in `bin/internal/flutter_web_sdk.version` of the locked commit | the address is part of that commit; the archive carries no checksum |
 | `rustup-init` | static.rust-lang.org | SHA-256 in the lock |
 | Rust toolchains | static.rust-lang.org, through rustup | rustup checks each component against its channel manifest |
 | Crates | crates.io and pinned git revisions, or the `deps` branch's `crates/` (below) | `Cargo.lock`'s checksums and revisions; the files each vendored package lists in its `.cargo-checksum.json` |
@@ -82,6 +83,12 @@ Running it again does nothing when the versions match.
 
 Flutter's engine downloads carry no checksum of their own: `flutter` fetches them from
 storage.googleapis.com, or `FLUTTER_STORAGE_BASE_URL`, unverified.
+
+The locked Flutter is a branch of the mirror with patches to the web engine alone, so its engine
+version is upstream's and every download but one is upstream's too. The web SDK is built from the
+branch and published as a GitHub release, at the address the commit's
+`bin/internal/flutter_web_sdk.version` holds. Neither `AI6_SDK_FLUTTER_URL` nor
+`FLUTTER_STORAGE_BASE_URL` redirects it: a machine installing the SDKs reaches `github.com` for it.
 
 Flutter names a commit with no version tag of its own after the newest version tag in its clone,
 whether or not the commit descends from it. So that `flutter-version` stays what the pinned commit
@@ -158,7 +165,10 @@ output is newer than `pubspec.yaml`, so the `flutter build`, `test` and `run` th
 `deps`' `pub-git/` on its copy of the cache, which makes the clones pub reads under `git/cache` from the
 checkouts.
 
-The web build needs no network either. After that `pub get`, in `clients/outer-office`:
+The web build needs no network either, once the bootstrap has run: its `flutter precache` puts the
+web SDK, the patched one from GitHub included, in the Flutter checkout under the prefix. A Flutter
+that did not come from the bootstrap needs `flutter precache --web` once, with the network. After
+that `pub get`, in `clients/outer-office`:
 
 ```sh
 dart run tool/build_guatiao_wasm.dart
@@ -197,9 +207,11 @@ lacks, so a new dependency cannot land ahead of a refreshed branch.
 - **Rust stable**: the newest tested on merge. The lock is for repeatable builds; CI keeps legs on
   floating stable, so a new compiler is still noticed.
 - **Flutter**: one change. Refresh the `deps` branch for the new engine, then update the lock
-  (`flutter`, `flutter-version`, `flutter-engine`, `dart`, `deps`), `tool/cdn_files.json` and the
-  defaults of the `deps` branch's Dockerfiles together. `check_lock.py` wants the lock's engine
-  among the list's `engine_revisions`; other engines it lists are allowed.
+  (`flutter`, `flutter-upstream`, `flutter-web-engine`, `flutter-version`, `flutter-engine`, `dart`,
+  `deps`), `clients/outer-office/.metadata`, `tool/cdn_files.json` and the defaults of the `deps`
+  branch's Dockerfiles together. `flutter-web-engine` is the `engineRevision` of
+  `bin/cache/flutter.version.json`; `check_lock.py` wants it among the list's `engine_revisions`
+  (other engines listed are allowed) and in the `deps` README.
 - **`pubspec.lock`**: refresh `pub/` on the `deps` branch (its README says how) and update `deps`.
 - **`Cargo.lock`**: `python3 tools/sdk/crates.py refresh DEPS_DIR`, with `DEPS_DIR` a worktree on the
   `deps` branch, then push that branch first, without rebasing it. `check_lock.py` fails when the

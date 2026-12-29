@@ -422,6 +422,8 @@ function VerifyFlutter([string] $root) {
     $engine = (Get-Content -LiteralPath (Join-Path $root 'bin\cache\engine.stamp') -Raw).Trim()
     $want = (LockItem app flutter-engine).Version
     if ($engine -ne $want) { Die "flutter's engine is $engine, sdk.lock says $want" }
+    $want = (LockItem app flutter-web-engine).Version
+    if ($reported.engineRevision -ne $want) { Die "flutter's web builds name engine $($reported.engineRevision), sdk.lock says $want" }
     $want = (LockItem app dart).Version
     if (-not $reported.dartSdkVersion.Contains($want)) { Die "flutter's Dart is $($reported.dartSdkVersion), sdk.lock says $want" }
 }
