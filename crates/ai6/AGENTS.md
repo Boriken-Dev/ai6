@@ -1644,7 +1644,7 @@ pub struct UnexRecord { authenticators: Vec<SignInProvider> /* ordered; each ans
 //   attestation ("none"), algorithms (es256, es384, rs256), reject_synced (false), enrol_seconds (600), ceremony_seconds (300),
 //   max_credentials (16), ceremonies_per_source (8), ceremonies_total (1024), counter_regression ("disable"); needs factor_key.
 // UnexNegotiate (every key optional, unknown keys refused; in UnexLimits too): binding_certificate: Option<String> (a PEM path,
-//   read at the gateway's start; the rest applies live), max_ttl: TimeLimit (none), context_seconds: Seconds (30),
+//   taken at the gateway's start, the file read again when it changes; the rest applies live), max_ttl: TimeLimit (none), context_seconds: Seconds (30),
 //   header_bytes: Limit (90000), plain: bool (false). SignInProvider::NEGOTIATE = "coqui_access_negotiate".
 //   Facts judged by a policy: `unex.negotiate_binding`, `unex.negotiate_ntlm` (UnexFacts), by entry of `authenticators`.
 // UnexGatewayLimits::mcp_requests_per_minute: Option<u64>. When set, it overrides the
@@ -5697,12 +5697,15 @@ marks a record as a sign-in's session cookie (`is_session_cookie()`) and `in_sig
 bearer token as belonging to that sign-in (`sign_in()`). `factors(Vec<SignInFactor>)` and `factors()` keep the
 steps a sign-in passed (`SignInFactor`: `try_new(method, provider?, person?)`, `method()`, `provider()`, `person()`;
 `with_credential(id)` and `credential()`, the passkey a passkey step used, `None` where nothing said which),
-so a renewal is decided again by them; a token no sign-in made has none.
+so a renewal is decided again by them; a token no sign-in made has none. The builder's `asked_ttl(Duration)` keeps
+the lifetime a token was asked for, which `AccessTokenStore::asked_ttl` answers.
 `AccessTokenStore` (`store_access_token`; `find_access_token`, which never answers with a session
 cookie, nor with a token whose sign-in was revoked; `find_session_cookie`, the converse;
 `login_by_id`, an active session cookie or bearer record (whose sign-in stands) by its ID;
 `revoke_access_token`, where a token of a sign-in takes the sign-in with it;
 `extend_access_token`, which moves an active bearer record's expiry later and never earlier;
+`asked_ttl(token_id) -> io::Result<Option<Duration>>`, the lifetime a token was asked for, `None` where none was
+named or the token is older than the keeping of it;
 `revoke_passkey_logins(person, credential)`, which ends each sign-in a removed passkey opened and each that
 names none, cookie and tokens, and answers `PasskeySignIns { opened, unknown }`);
 `FileRegistry` stores and validates records in the `access-tokens/` and `access-token-digests/`

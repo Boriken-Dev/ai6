@@ -109,6 +109,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Refused Kerberos tickets hold nobody off from another way in.** They are counted by address in a count of their own, so a second step or a passkey from that address goes on.
+- **A renewed certificate needs no restart for single sign-on.** The gateway reads the file `[unex.negotiate] binding_certificate` names again when it changes, and keeps the last good certificate while the file cannot be read.
+- **A renewed token keeps the lifetime it was asked for.** One asked for with `ttl_seconds` gets that again at each renewal, where it got `access_token_ttl`; that of `ai6ctl --negotiate` stays a minute.
+- **A ticket for a sign-in that is over is told so.** `POST /v1/auth/negotiate` with a `pending` that names no sign-in under way answers `401` with reason `ended` and does not look at the ticket.
 - **A Station's sign says what its word says.** Outer Office showed a healthy Station's tick beside the word "Degraded" in a Station's header, card and list row. Sign, colour and word now come from one place: a tick (Online), a warning (Degraded), a stop sign (Stopped on purpose) or a broken link (Dark), also on Overview, which now names a degraded Station. A Station stopped on purpose is no longer called Dark in its header. A Theater's chip is red when the Theater cannot be reached and amber when its requirements are not met.
 - **Overview counts Stations by their state.** The Stations tile names each state that a Station is in, in its colour (`1 online · 1 degraded · 1 stopped · 1 dark`), and the list has a filter for each of those besides All. It counted a degraded Station as online and a stopped one as dark.
 - **A Station on Overview shows its name and state whole.** The state stands on a line under the name, as an Operation's does, where both were cut short on one line.

@@ -9373,7 +9373,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "A sign-in lasts",
-              "description": "Seconds a sign-in that names no lifetime gets, and each renewal gives from then, more than 0 and within `access_token_max_ttl`. Longer: a stolen token works that long.",
+              "description": "Seconds a sign-in that names no lifetime gets, and each of its renewals gives from then, more than 0 and within `access_token_max_ttl`. Longer: a stolen token works that long.",
               "default": 3600.0
             },
             "access_token_max_ttl": {
@@ -9395,7 +9395,7 @@
               ],
               "format": "seconds",
               "title": "Longest token a request may ask for",
-              "description": "The longest lifetime a request for a token may name, in seconds.",
+              "description": "The longest lifetime a request for a token may name, in seconds; a renewal gives that lifetime again, within this.",
               "default": 86400.0,
               "x-null-reads-as": "none"
             },
@@ -11570,7 +11570,7 @@
               ],
               "format": "path",
               "title": "Certificate clients see",
-              "description": "The PEM file of the certificate clients see, its own certificate first: the proxy's where a proxy ends TLS. A client binds its ticket to that certificate, so a ticket relayed from another server is refused. Read when the gateway starts. Without it the provider's `channel_binding` must be `off`, or this way in is left out."
+              "description": "The PEM file of the certificate clients see, its own certificate first: the proxy's where a proxy ends TLS. A client binds its ticket to that certificate, so a ticket relayed from another server is refused. The file is read again when it changes, so a renewed certificate needs no restart; naming another file does. Without it the provider's `channel_binding` must be `off`, or this way in is left out."
             },
             "max_ttl": {
               "anyOf": [

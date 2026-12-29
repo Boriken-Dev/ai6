@@ -1388,12 +1388,13 @@ Unlike the tables below it applies as soon as the record changes, and a route ed
 
 `[negotiate]`: signing in with a Kerberos ticket at `POST /v1/auth/negotiate`
 ([Single sign-on](access.md#single-sign-on-kerberos)). It has an effect once `authenticators` lists a provider that
-takes tickets. All of it applies as soon as the record changes but `binding_certificate`, which is read when the gateway starts.
+takes tickets. All of it applies as soon as the record changes but which file `binding_certificate` names, which is
+taken when the gateway starts; the file itself is read again when it changes.
 
 <!-- schema:record.unex.negotiate:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `binding_certificate` | none | **Certificate clients see.** The PEM file of the certificate clients see, its own certificate first: the proxy's where a proxy ends TLS. A client binds its ticket to that certificate, so a ticket relayed from another server is refused. Read when the gateway starts. Without it the provider's `channel_binding` must be `off`, or this way in is left out. |
+| `binding_certificate` | none | **Certificate clients see.** The PEM file of the certificate clients see, its own certificate first: the proxy's where a proxy ends TLS. A client binds its ticket to that certificate, so a ticket relayed from another server is refused. The file is read again when it changes, so a renewed certificate needs no restart; naming another file does. Without it the provider's `channel_binding` must be `off`, or this way in is left out. |
 | `max_ttl` | none | **Longest first token.** Longest time the first token of such a sign-in lasts, however long the ticket or the gateway would let it; `none` leaves those two alone. |
 | `context_seconds` | 30 | **A second round trip waits.** Seconds the cookie of a sign-in that takes a second round trip lasts, more than 0. |
 | `header_bytes` | 90,000 | **Longest ticket header.** Longest `Authorization` header read, in bytes, at least 1. A ticket that lists many groups is long; a proxy in front has a limit of its own. |
@@ -1501,8 +1502,8 @@ pending_per_station = 8
 | `write_lease_ttl` | 30 | **A terminal write lease lasts.** Seconds a terminal write lease lives, more than 0. |
 | `station_token_min_bytes` | 32 | **Shortest Station token.** Characters the Station token holds at least; a smaller value accepts a shorter token. |
 | `origin_bytes` | 2 KiB | **Longest public origin.** Bytes of the public origin. |
-| `access_token_ttl` | 3,600 | **A sign-in lasts.** Seconds a sign-in that names no lifetime gets, and each renewal gives from then, more than 0 and within `access_token_max_ttl`. Longer: a stolen token works that long. |
-| `access_token_max_ttl` | 86,400 (a day) | **Longest token a request may ask for.** The longest lifetime a request for a token may name, in seconds. |
+| `access_token_ttl` | 3,600 | **A sign-in lasts.** Seconds a sign-in that names no lifetime gets, and each of its renewals gives from then, more than 0 and within `access_token_max_ttl`. Longer: a stolen token works that long. |
+| `access_token_max_ttl` | 86,400 (a day) | **Longest token a request may ask for.** The longest lifetime a request for a token may name, in seconds; a renewal gives that lifetime again, within this. |
 | `session_idle` | 1,800 | **Idle sign-in ends after.** Seconds a sign-in may go without a renewal before it ends; each renewal, which an open app makes while its person works, moves the deadline on. A token lasts the shorter of this and `access_token_ttl`. `"none"` turns the idle limit off. |
 | `session_max` | none | **Longest renewed sign-in.** How long renewing keeps a sign-in going, in seconds from when it was made; the password is not asked again until then. `0` turns renewal off, `"none"` (the default) lets it run on while the person keeps working. |
 | `session_cookie` | `true` | **Keep a browser's sign-in in a cookie.** Whether a browser's sign-in also gets an HttpOnly cookie, so a reload signs it back in up to `session_max` after signing in; with `false`, or `session_max` at `0`, a sign-in lives in the app's memory alone. |
