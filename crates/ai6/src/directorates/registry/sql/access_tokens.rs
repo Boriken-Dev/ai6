@@ -5,6 +5,7 @@
 
 use std::io;
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use coqui_db::records::{Expr, Filter, Order, Query, Table};
 use guatiao::Timestamp;
@@ -14,7 +15,7 @@ use super::db::{Row, Tx};
 use super::moves::{Family, GiveBack};
 use super::rows::{bounded, end, exact, seconds, unread};
 use super::runs::listed;
-use super::{SqlRegistry, to_json};
+use super::{SqlRegistry, lifetimes, to_json};
 use crate::AccessTokenRecord;
 use crate::bounds::Limit;
 use crate::directorates::m::identity::{RunId, SignInFactor};
@@ -323,7 +324,12 @@ impl AccessTokenStore for SqlRegistry {
             return Err(invalid_data("access token record exceeds the size limit"));
         }
         let row = TokenRow::of(&record)?;
-        self.write_tokens(|tx, _| {
+        let asked = record.asked_ttl();
+        self.db.write_records(|tx| {
+            match asked {
+                Some(_) => tx.records()?.hold(&[&*TABLE, &*lifetimes::TABLE])?,
+                None => tx.records()?.hold(&[&*TABLE])?,
+            }
             tx.records()?.insert(&TABLE, &row).map_err(|error| {
                 if error.kind() == coqui_db::ErrorKind::Conflict {
                     io::Error::new(
@@ -334,8 +340,16 @@ impl AccessTokenStore for SqlRegistry {
                     error.into()
                 }
             })?;
-            Ok(())
+            match asked {
+                Some(asked) => lifetimes::keep(tx, record.token_id(), asked),
+                None => Ok(()),
+            }
         })
+    }
+
+    fn asked_ttl(&self, token_id: &str) -> io::Result<Option<Duration>> {
+        validate_token_id(token_id)?;
+        self.lifetime_of(token_id)
     }
 
     fn find_access_token(&self, digest: &str) -> io::Result<Option<AccessTokenRecord>> {

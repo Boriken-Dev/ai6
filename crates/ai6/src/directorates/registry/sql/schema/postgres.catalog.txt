@@ -959,6 +959,9 @@ column ai6_rec_timeline mission text YES
 column ai6_rec_timeline operation text NO 
 column ai6_rec_timeline run text YES 
 column ai6_rec_timeline station text YES 
+column ai6_rec_token_lifetimes coqui_db_revision bigint NO 0
+column ai6_rec_token_lifetimes seconds bigint NO 
+column ai6_rec_token_lifetimes token_id text NO 
 column ai6_rec_usage cache_kind text YES 
 column ai6_rec_usage cache_lifetime text YES 
 column ai6_rec_usage cache_read bigint NO 
@@ -1111,6 +1114,7 @@ index ai6_rec_sleeper_authorizations_pkey ai6_rec_sleeper_authorizations CREATE 
 index ai6_rec_source_cursors_pkey ai6_rec_source_cursors CREATE UNIQUE INDEX ai6_rec_source_cursors_pkey ON ai6_rec_source_cursors USING btree (operation, provider)
 index ai6_rec_station_stops_pkey ai6_rec_station_stops CREATE UNIQUE INDEX ai6_rec_station_stops_pkey ON ai6_rec_station_stops USING btree (station)
 index ai6_rec_timeline_pkey ai6_rec_timeline CREATE UNIQUE INDEX ai6_rec_timeline_pkey ON ai6_rec_timeline USING btree (id)
+index ai6_rec_token_lifetimes_pkey ai6_rec_token_lifetimes CREATE UNIQUE INDEX ai6_rec_token_lifetimes_pkey ON ai6_rec_token_lifetimes USING btree (token_id)
 index ai6_rec_usage_pkey ai6_rec_usage CREATE UNIQUE INDEX ai6_rec_usage_pkey ON ai6_rec_usage USING btree (operation, mission, part, name)
 index ai6_sealed_values_pkey ai6_sealed_values CREATE UNIQUE INDEX ai6_sealed_values_pkey ON ai6_sealed_values USING btree (name)
 index ai6_sealing_keys_pkey ai6_sealing_keys CREATE UNIQUE INDEX ai6_sealing_keys_pkey ON ai6_sealing_keys USING btree (station)

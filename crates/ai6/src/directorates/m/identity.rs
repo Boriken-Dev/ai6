@@ -162,6 +162,9 @@ pub struct AccessTokenRecord {
     /// The Run whose registration authorized a certified Station to issue this bearer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     station_run: Option<RunId>,
+    /// Seconds the request that made the token asked it to last; none when it named no lifetime.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    asked_ttl: Option<u64>,
 }
 
 impl AccessTokenRecord {
@@ -205,7 +208,15 @@ impl AccessTokenRecord {
             factors: Vec::new(),
             browser_keys: Vec::new(),
             station_run: None,
+            asked_ttl: None,
         })
+    }
+
+    /// The lifetime the token was asked for, where this record is one to store or a file of the
+    /// Registry; a SQL Registry keeps it beside the token
+    /// ([`asked_ttl`](crate::AccessTokenStore::asked_ttl) answers for both).
+    pub(crate) fn asked_ttl(&self) -> Option<std::time::Duration> {
+        self.asked_ttl.map(std::time::Duration::from_secs)
     }
 
     /// The steps the sign-in passed; empty when no sign-in made this token.
@@ -316,6 +327,7 @@ impl AccessTokenRecord {
         record.factors.clone_from(&self.factors);
         record.browser_keys.clone_from(&self.browser_keys);
         record.station_run.clone_from(&self.station_run);
+        record.asked_ttl = self.asked_ttl;
         Ok(if self.session_cookie {
             record.into_session_cookie()
         } else {
@@ -415,6 +427,13 @@ impl AccessTokenRecordBuilder {
     #[cfg(any(feature = "sqlite", feature = "postgres"))]
     pub(crate) fn browser_keys(mut self, keys: Vec<String>) -> Self {
         self.0.browser_keys = keys;
+        self
+    }
+
+    /// Records that the token was asked to last `ttl`, in whole seconds, which its renewals keep:
+    /// [`AccessTokenStore::asked_ttl`](crate::AccessTokenStore::asked_ttl) answers it.
+    pub fn asked_ttl(mut self, ttl: std::time::Duration) -> Self {
+        self.0.asked_ttl = Some(ttl.as_secs());
         self
     }
 

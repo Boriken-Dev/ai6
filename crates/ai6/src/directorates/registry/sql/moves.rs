@@ -27,9 +27,9 @@ use guatiao::value::visit::FromWalk;
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
 use super::{
     access_tokens, accounts, agents, api_keys, approvals, assistant_log, audit, brief_rows, cables,
-    charges, contexts, final_reports, holds, ledgers, logbook, mission_book, proposals,
-    quarantines, records_1, records_2, records_3, records_4, records_5, records_stops, report_rows,
-    runs, sleepers, source_cursors, timeline, usage,
+    charges, contexts, final_reports, holds, ledgers, lifetimes, logbook, mission_book, proposals,
+    quarantines, records_1, records_2, records_3, records_4, records_5, records_lifetimes,
+    records_stops, report_rows, runs, sleepers, source_cursors, stops, timeline, usage,
 };
 
 /// The last schema version whose families were all text.
@@ -378,25 +378,44 @@ pub(super) fn run(
     move_in(&Database::moving(store_over(text)?, dialect)?)
 }
 
-/// The record schemas of every version, in the order a database is given them: the first is the
-/// store's own ([`Store::schema`]), the stops' last, since a reader of a database no start of this
-/// build has opened has none of the stops' table ([`store_without_stops`]).
-fn all_schemas() -> io::Result<Vec<RecordSchema>> {
-    let mut schemas = schemas_without_stops()?;
-    schemas.push(records_stops()?);
-    Ok(schemas)
+/// The tables that came without a schema version of their own, each with its record schema, in the
+/// order they came: a reader of a database no start of this build has opened may lack the last.
+fn later_schemas() -> io::Result<[(&'static str, RecordSchema); 2]> {
+    Ok([
+        (stops::TABLE_NAME, records_stops()?),
+        (lifetimes::TABLE_NAME, records_lifetimes()?),
+    ])
 }
 
-/// [`all_schemas`] without the stops' table, which came without a schema version of its own.
-fn schemas_without_stops() -> io::Result<Vec<RecordSchema>> {
-    Ok(vec![
+/// The record schemas of every version, in the order a database is given them, without those of
+/// the tables it `lacks`: the first is the store's own ([`Store::schema`]), and the
+/// [`later_schemas`] are the last.
+fn schemas_without(lacks: &[&str]) -> io::Result<Vec<RecordSchema>> {
+    let mut schemas = vec![
         records_1()?,
         records_2()?,
         records_3()?,
         records_4()?,
         records_5()?,
         accounts::SEATS.schema().clone(),
-    ])
+    ];
+    schemas.extend(
+        later_schemas()?
+            .into_iter()
+            .filter(|(table, _)| !lacks.contains(table))
+            .map(|(_, schema)| schema),
+    );
+    Ok(schemas)
+}
+
+/// The tables of [`later_schemas`] that `database` does not hold.
+pub(super) fn lacking(database: &Database) -> io::Result<Vec<&'static str>> {
+    let held = tables(database.inner())?;
+    Ok(later_schemas()?
+        .into_iter()
+        .map(|(table, _)| table)
+        .filter(|table| !held.contains(*table))
+        .collect())
 }
 
 /// A store over `database` of `schemas`, opened with one question to the bookkeeping.
@@ -407,20 +426,20 @@ fn store_of(database: coqui_db::Database, schemas: &[RecordSchema]) -> coqui_db:
 
 /// The tables of records of every version over `database`, made where they are missing.
 pub(super) fn store_over(database: coqui_db::Database) -> io::Result<Store> {
-    Ok(store_of(database, &all_schemas()?)?)
+    store_without(database, &[])
 }
 
-/// [`store_over`] for a handle that only reads a database no start of this build has opened yet:
-/// the table of the Stations stopped on purpose came without a schema version of its own.
-pub(super) fn store_without_stops(database: coqui_db::Database) -> io::Result<Store> {
-    Ok(store_of(database, &schemas_without_stops()?)?)
+/// [`store_over`] for a handle that only reads a database no start of this build has opened yet,
+/// without the tables it `lacks`.
+pub(super) fn store_without(database: coqui_db::Database, lacks: &[&str]) -> io::Result<Store> {
+    Ok(store_of(database, &schemas_without(lacks)?)?)
 }
 
 /// As [`store_over`] over what `open` opens, waiting for other processes that open the database.
 pub(super) fn store_after_others(
     open: impl Fn() -> coqui_db::Result<coqui_db::Database>,
 ) -> io::Result<Store> {
-    let schemas = all_schemas()?;
+    let schemas = schemas_without(&[])?;
     after_others(OTHERS, || store_of(open()?, &schemas))
 }
 
@@ -1043,14 +1062,15 @@ mod tests {
                 .map(|schema| schema.name().to_owned())
                 .collect()
         };
-        let all = names(all_schemas().unwrap());
-        let without = names(schemas_without_stops().unwrap());
-        assert_eq!(all.len(), 7, "{all:?}");
+        let all = names(schemas_without(&[]).unwrap());
+        let later = [stops::TABLE_NAME, lifetimes::TABLE_NAME];
+        let without = names(schemas_without(&later).unwrap());
+        assert_eq!(all.len(), 8, "{all:?}");
         assert_eq!(all[0], "ai6_records_1", "the first is the store's own");
         assert_eq!(
-            all.last().map(String::as_str),
-            Some("ai6_records_stops"),
-            "the marks' table, which a reader may find missing, is the last"
+            all[6..],
+            ["ai6_records_stops", "ai6_records_lifetimes"],
+            "the tables a reader may find missing are the last"
         );
         assert_eq!(all[..6], without[..], "{all:?} against {without:?}");
         let mut sorted = all.clone();

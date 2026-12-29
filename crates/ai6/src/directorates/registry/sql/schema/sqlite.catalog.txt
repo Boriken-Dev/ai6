@@ -959,6 +959,9 @@ column ai6_rec_timeline mission TEXT 0 0
 column ai6_rec_timeline operation TEXT 1 0 
 column ai6_rec_timeline run TEXT 0 0 
 column ai6_rec_timeline station TEXT 0 0 
+column ai6_rec_token_lifetimes coqui_db_revision INTEGER 1 0 0
+column ai6_rec_token_lifetimes seconds INTEGER 1 0 
+column ai6_rec_token_lifetimes token_id TEXT 1 1 
 column ai6_rec_usage cache_kind TEXT 0 0 
 column ai6_rec_usage cache_lifetime TEXT 0 0 
 column ai6_rec_usage cache_read INTEGER 1 0 
@@ -1172,6 +1175,7 @@ index sqlite_autoindex_ai6_rec_sleeper_authorizations_1 ai6_rec_sleeper_authoriz
 index sqlite_autoindex_ai6_rec_source_cursors_1 ai6_rec_source_cursors 
 index sqlite_autoindex_ai6_rec_station_stops_1 ai6_rec_station_stops 
 index sqlite_autoindex_ai6_rec_timeline_1 ai6_rec_timeline 
+index sqlite_autoindex_ai6_rec_token_lifetimes_1 ai6_rec_token_lifetimes 
 index sqlite_autoindex_ai6_rec_usage_1 ai6_rec_usage 
 index sqlite_autoindex_ai6_sealed_values_1 ai6_sealed_values 
 index sqlite_autoindex_ai6_sealing_keys_1 ai6_sealing_keys 

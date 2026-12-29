@@ -548,9 +548,9 @@ pub(crate) struct Database {
     /// The tables the move to this build's kept, of those it can keep: what is removed for good
     /// goes from them too. Read once: only a move, before any handle, makes or renames one.
     keeps: Vec<&'static str>,
-    /// Whether the table of the Stations stopped on purpose is there: only a handle that reads can
-    /// find a database of this schema without it.
-    stops: bool,
+    /// The tables that came without a schema version of their own and are not there: only a handle
+    /// that reads can find a database of this schema without one.
+    lacks: Vec<&'static str>,
     /// When each Station last checked in through this handle, by the database's clock: one that did
     /// lately was not silent, so nothing need be read to know it.
     checked_in: std::sync::Mutex<std::collections::BTreeMap<String, f64>>,
@@ -623,15 +623,13 @@ impl Database {
             reading,
             stored: SCHEMA_VERSION,
             keeps: Vec::new(),
-            stops: true,
+            lacks: Vec::new(),
             checked_in: std::sync::Mutex::default(),
             answered: std::sync::Mutex::new(None),
         };
         if reading {
             database.stored = database.stored_version()?;
-            let postgres = database.is_postgres();
-            database.stops =
-                database.read(|tx| moves::holds(tx, postgres, super::stops::TABLE_NAME))?;
+            database.lacks = moves::lacking(&database)?;
         }
         if database.stored == SCHEMA_VERSION {
             if reading {
@@ -652,13 +650,12 @@ impl Database {
             reading,
             stored,
             keeps,
-            stops,
+            lacks,
             checked_in,
             answered,
         } = self;
         let kept = match kept {
-            Kept::Plain(inner) if stops => Kept::Records(moves::store_over(inner)?),
-            Kept::Plain(inner) => Kept::Records(moves::store_without_stops(inner)?),
+            Kept::Plain(inner) => Kept::Records(moves::store_without(inner, &lacks)?),
             records @ Kept::Records(_) => records,
         };
         Ok(Self {
@@ -667,7 +664,7 @@ impl Database {
             reading,
             stored,
             keeps,
-            stops,
+            lacks,
             checked_in,
             answered,
         })
@@ -705,7 +702,7 @@ impl Database {
             reading: false,
             stored: SCHEMA_VERSION,
             keeps: Vec::new(),
-            stops: true,
+            lacks: Vec::new(),
             checked_in: std::sync::Mutex::default(),
             answered: std::sync::Mutex::new(None),
         })
@@ -748,9 +745,9 @@ impl Database {
             .insert(station.to_owned(), now);
     }
 
-    /// Whether the table of the Stations stopped on purpose is there to be read.
-    pub(super) fn has_stops(&self) -> bool {
-        self.stops
+    /// Whether `table`, one that came without a schema version of its own, is there to be read.
+    pub(super) fn has(&self, table: &str) -> bool {
+        !self.lacks.contains(&table)
     }
 
     pub(super) fn inner(&self) -> &coqui_db::Database {
