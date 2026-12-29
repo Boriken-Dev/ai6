@@ -203,16 +203,17 @@ still can: see below).
 **Who may write a scope key record.** M signs each one (and each rotation step) with Ed25519: the signature covers the
 scope, M's epoch, the Registry revision, the key ID and every wrap, and a Station refuses a record that is unsigned,
 expired, below the newest (epoch, revision) it accepted, signed for another revision, or signed by a key no pinned root
-certified. A person keeps a root key where no Station runs (`ai6 secret-trust keygen`, which writes a file only that user can open, on Windows too), certifies M's key and the
-gateway's (`ai6 secret-trust certify --subject m --purpose scope-key-records --purpose secret-requests --purpose
-station-sealing --serial 1 --days 90`), and pins the root on each Station (`ai6 secret-trust pin --out sealing.trust
---root ed25519:HEX`). The trust file is the Station's own, never a Registry record, so a Registry writer cannot change it, and it is a guatiao value in guatiao's wire form, not text to edit by hand: write it with `ai6 secret-trust pin`; a Station that an earlier release left with a JSON one converts it, and its marks, revocations, succession (`identity.succession`) and peer addresses (`peers/addresses`, both renamed from `….json`), with `ai6 identity rewrite` while stopped (`ai6 config check` names the files still in the old encoding or under an old name, and a Station refuses to start on one). `--unsigned` is the reported choice that accepts everything unsigned and signs nothing, and a Station with no root
-refuses every record and says so. M's key is held in a file a vault or HSM agent writes (`signer_file` in the trust
-file, its certificate in `FILE.cert`), or, as the fallback the Station reports, sealed in the Registry to the
-Headquarters-eligible Stations (`ai6 secret-trust seal-key`), any of which can then sign. To replace M's key, certify the
-next one at a higher serial and run `ai6 secret-trust resign`: a Station that saw the higher serial refuses the old key
-from then on, even before its certificate expires. A Station that holds no key M signs with leaves a request that changes
-a scope key record for one that does.
+certified. A person keeps a root key where no Station runs, certifies M's key and the gateway's with it, and pins the
+root on each Station; [Certificate trust across a fleet](certificate-trust.md) gives the steps and commands. The trust
+file is the Station's own, never a Registry record, so a Registry writer cannot change it, and it is a guatiao value in
+guatiao's wire form, not text to edit by hand. A Station that an earlier release left with a JSON one converts it, and
+its marks, revocations, succession (`identity.succession`) and peer addresses (`peers/addresses`, both renamed from
+`….json`), with `ai6 identity rewrite` while stopped (`ai6 config check` names the files still in the old encoding or
+under an old name, and a Station refuses to start on one). M's key is held in a file a vault or HSM agent writes
+(`signer_file` in the trust file, its certificate in `FILE.cert`), or, as the fallback the Station reports, sealed in
+the Registry to the Headquarters-eligible Stations, any of which can then sign. A Station that saw M's next key at a
+higher serial refuses the old one from then on, even before its certificate expires. A Station that holds no key M
+signs with leaves a request that changes a scope key record for one that does.
 
 **M's epoch.** M signs in an epoch of its own, kept signed by M beside its key (sealed in the Registry with it, or in
 `sealing.epoch` beside a signer file) and raised each time a Station takes the key up, to one above both what is kept
@@ -228,12 +229,9 @@ epoch.
 Registry. A scope key is wrapped, a harness login sealed, a gateway request sealed and M's key sealed only to the key a
 Station certificate names: the root, or M's key certified for `station-sealing`, signs the Station's ID, its sealing key
 and the key it signs its answers with (`sealing.sign`, beside its sealing key), with a serial and a validity period; M's
-certificate travels with one M issued, and M can make a Station nothing more than a Station. On the Station's own host,
-`ai6 secret-trust station-keys` prints both keys; carry them to the certifying host by hand (the Registry's copy is what
-anyone could write), and run `ai6 secret-trust certify-station --issuer m.key --issuer-certificate m.cert --station ID
---sealing-key KEY --signing-key ed25519:HEX --serial 1 --days 90`, with `--headquarters` for a Station M's key may be
-sealed to, then `--publish` to store it in the Registry or `--out` to leave it in the Station's sealing directory as
-`sealing.cert`, which the Station publishes itself at start. A grant or login seal to a Station with no valid certificate
+certificate travels with one M issued, and M can make a Station nothing more than a Station. The keys are carried to the
+certifying host by hand, since the Registry's copy is what anyone could write
+([Certify each Station](certificate-trust.md#step-6)). A grant or login seal to a Station with no valid certificate
 is refused, naming what to run; a `pins` entry is an extra check beside it. A Station accepts a higher serial of a
 Station's certificate from then on, as it does M's. `uncertified_stations` in the trust file (`ai6 secret-trust pin
 --uncertified-stations`) is the reported choice that wraps and seals to a published key with no certificate, as

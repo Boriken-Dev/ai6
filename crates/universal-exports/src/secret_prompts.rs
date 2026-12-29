@@ -308,14 +308,16 @@ pub(crate) async fn certify_device(
     let (signer, _) = gateway.secret_requester.as_ref().ok_or_else(|| {
         unready(
             "this gateway has no certified key for devices: set AI6_EXPORTS_SECRET_REQUESTER to \
-             a key certified with `ai6 secret-trust certify --purpose secret-frontends`",
+             a key certified with `ai6 secret-trust certify --purpose secret-frontends` \
+             (https://boriken-dev.github.io/ai6/certificate-trust/#step-2)",
         )
     })?;
     let held = signer.certificate();
     if !held.purposes.contains(&Purpose::SecretFrontends) {
         return Err(unready(
             "this gateway's key is not certified for devices: run `ai6 secret-trust certify \
-             --purpose secret-frontends` for it",
+             --purpose secret-frontends` for it \
+             (https://boriken-dev.github.io/ai6/certificate-trust/#step-2)",
         ));
     }
     // The proof binds the gateway that will certify the device, so it is checked against this one.
@@ -561,7 +563,9 @@ pub(crate) fn check_chain(
 ) -> Result<DeviceIdentity, ChainError> {
     if !trust.can_verify() {
         return Err(ChainError::Unavailable(
-            "no root is pinned: set AI6_EXPORTS_SECRET_TRUST".to_owned(),
+            "no root is pinned: set AI6_EXPORTS_SECRET_TRUST \
+             (https://boriken-dev.github.io/ai6/certificate-trust/#step-4)"
+                .to_owned(),
         ));
     }
     trust

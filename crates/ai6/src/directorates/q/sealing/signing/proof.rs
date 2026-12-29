@@ -154,7 +154,9 @@ impl Trust {
         }
         if !self.pins_roots() {
             return Err(
-                "this gateway pins no root, so it believes no Station certificate".to_owned(),
+                "this gateway pins no root, so it believes no Station certificate \
+                 (https://boriken-dev.github.io/ai6/certificate-trust/#step-4)"
+                    .to_owned(),
             );
         }
         let proof: Proof = from_base64(value)

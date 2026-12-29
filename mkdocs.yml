@@ -49,6 +49,7 @@ nav:
       - Stations and failover: stations.md
       - Chief of Station: chief-of-station.md
       - Identity, pairing and the gateway link: identity.md
+      - Certificate trust across a fleet: certificate-trust.md
       - The Station's Bohío node: bohio-node.md
       - "Provider libraries: pins and publishers": provider-libraries.md
       - Theaters: theaters.md

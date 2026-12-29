@@ -248,7 +248,16 @@
           "terminals",
           "watchdog",
           "medical",
-          "hooks"
+          "hooks",
+          "run-tools",
+          "cables",
+          "credentials",
+          "loadouts",
+          "chief-of-station",
+          "identity",
+          "certificate-trust",
+          "bohio-node",
+          "provider-libraries"
         ],
         "description": "The page."
       }

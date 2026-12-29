@@ -3949,7 +3949,8 @@ fn secret_trust_command(
                 if !held.purposes.contains(&Purpose::StationSealing) {
                     return Err(
                         "the issuer's certificate does not allow station-sealing: certify M's key \
-                         with --purpose station-sealing"
+                         with --purpose station-sealing \
+                         (https://boriken-dev.github.io/ai6/certificate-trust/#step-2)"
                             .to_owned(),
                     );
                 }
@@ -4193,7 +4194,8 @@ fn secret_trust_command(
                     .map_err(|error| format!("this host's sealing key: {error}"))?;
             if !vault.can_sign() {
                 return Err(format!(
-                    "this host holds no key M signs with (see {TRUST_FILE})"
+                    "this host holds no key M signs with (see {TRUST_FILE} and \
+                     https://boriken-dev.github.io/ai6/certificate-trust/#step-7)"
                 ));
             }
             let done = vault.resign_scope_keys(now).map_err(|e| e.to_string())?;

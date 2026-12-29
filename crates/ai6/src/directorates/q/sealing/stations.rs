@@ -21,7 +21,7 @@ use std::sync::Arc;
 pub(crate) const UNSET_WORDS: &str = "sealed secrets are not set up on this Station: it pins no root certificate, \
      so a secret request is refused, and it holds no certificate of its own. Nothing is wrong; to use \
      them, pin the root that certifies M and the Stations (`ai6 secret-trust pin`) and certify this \
-     Station (`ai6 secret-trust certify-station`)";
+     Station (`ai6 secret-trust certify-station`): https://boriken-dev.github.io/ai6/certificate-trust/#step-3";
 
 /// The facts [`UNSET_WORDS`] says in one line of the log.
 pub(crate) const UNSET_FACTS: [&str; 2] = ["sealing.pins_no_root", "sealing.station_not_certified"];
@@ -343,7 +343,8 @@ impl Vault {
         let certificate = self.own_certificate(now)?;
         if certificate.certificate.prompt.is_none() {
             return Err("this Station's certificate names no prompt key: run `ai6 \
-                        secret-trust certify-station --prompt-key`"
+                        secret-trust certify-station --prompt-key` \
+                        (https://boriken-dev.github.io/ai6/certificate-trust/#step-6)"
                 .to_owned());
         }
         Ok(PromptParts {
@@ -463,11 +464,14 @@ impl Vault {
             return Ok((best, published));
         }
         if !why.is_empty() {
-            return Err(why);
+            return Err(format!(
+                "{why} (https://boriken-dev.github.io/ai6/certificate-trust/#step-6)"
+            ));
         }
         Err(
             "no certificate is in the Registry or this Station's sealing directory: run \
-             `ai6 secret-trust certify-station` for it"
+             `ai6 secret-trust certify-station` for it \
+             (https://boriken-dev.github.io/ai6/certificate-trust/#step-6)"
                 .to_owned(),
         )
     }

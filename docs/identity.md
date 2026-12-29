@@ -165,95 +165,20 @@ other. `AI6_EXPORTS_SHARED_STATION_TOKEN` on the gateway sets whether it is stil
 | `on` | Accepted always. The gateway reports that it accepts the shared token. |
 | `off` | Refused always. |
 
-While the token is accepted the gateway says so on standard error at start and `/v1/stations` lists it among the
-gateway's degradations (`station-credentials`). `AI6_EXPORTS_STATION_PROOF_NONCES` (100000 by default) is how many
+While the token is accepted the gateway says so on standard error at start, and `/v1/stations` and
+`ai6ctl stations` report it as a gateway finding (`gateway.shared_station_token_accepted`). `AI6_EXPORTS_STATION_PROOF_NONCES` (100000 by default) is how many
 proof nonces the gateway keeps, each for twice its clock skew; a proof is refused when they are all in use.
 
-**Moving a Station off the shared token.** A Station that proves itself and one that sends the token can use
-one gateway together, so a deployment moves one Station at a time:
-
-1. Upgrade the gateway first: an older one does not read proofs, so a Station that proves itself is refused by it.
-   A gateway that already pins a root refuses the token under `auto` as soon as it is upgraded, so put
-   `AI6_EXPORTS_SHARED_STATION_TOKEN=on` in its environment before the upgrade. The gateway reports the
-   setting at start-up and in `/v1/stations`. Stations that have not moved keep working.
-2. Make each Station prove itself: pin the root in its `sealing.trust` and certify it (`ai6 secret-trust pin` and
-   `certify-station`, see [Secrets](credentials.md#logins-kept-in-the-registry)), then upgrade and restart it. It sends
-   proofs from its first request; with no certificate that holds it sends the token and says so on its standard
-   error (`cannot prove itself`).
-3. When every Station has moved, restart the gateway with `AI6_EXPORTS_SHARED_STATION_TOKEN=on` and watch its
-   standard error: it prints `a Station request used the shared Station token` at the first use after it
-   starts, so no such line after a few minutes of polling means no Station uses the token any more.
-4. Set `AI6_EXPORTS_SHARED_STATION_TOKEN=off`, or remove the setting (`auto` refuses the token while a root is pinned).
-   A Station's `[unex] station_token` is then never sent while its certificate holds; the gateway still needs its own
-   copy to start.
+**Setting this up, or moving Stations off the shared token:** follow
+[Certificate trust across a fleet](certificate-trust.md), which gives every step in order.
 
 TLS protects the request body in transit. A gateway behind a reverse proxy that ends TLS should be
 reached from the proxy over a network no one else is on.
 
 ### Renew a Station certificate without interrupting it
 
-This procedure is certificate **renewal** with the Station's **same existing keys** (`sealing.key` and
-`sealing.sign`) for expiry — for example, the deployed Stations' serial-1 certificates, which expire on
-**2027-02-26**. Renew each Station early enough to allow seven days of overlap, one Station at a time.
-
-> **Compromised key:** This renewal procedure does **not** rotate keys. If a Station's sealing or
-> signing key is compromised, it needs new keys (revoke the affected serial first, then provision new
-> keys; key replacement is not covered by `rotate-station` yet).
-
-1. Upgrade Universal Exports first. It must provide the Station-proof-only
-   `GET /v1/station/credential` route, which verifies the candidate and audits a Station and serial
-   not already recorded (`station.certificate.verified`).
-2. On the Station host, run `ai6 secret-trust station-keys --config STATION_CONFIG`. Carry the
-   Station ID and both printed **public** keys to the certifying host over a trusted channel.
-3. On the certifying host, sign a replacement using those same public keys, with a higher serial and
-   an overlapping validity period (or a new validity period if renewing an already expired
-   certificate). Include `--headquarters` if the current certificate has that purpose. This example
-   renews serial 1.
-
-   ```sh
-   ai6 secret-trust certify-station --issuer ROOT_KEY --station STATION_ID \
-     --sealing-key SEALING_PUBLIC_KEY --signing-key SIGNING_PUBLIC_KEY \
-     --serial 2 --days 90 --out replacement.cert
-   ```
-
-   Keep the root key on the certifying host. Carry `replacement.cert` back to the Station. Use a
-   staging path outside the Station's active `sealing.cert` and leave `--publish` off at issuance.
-4. Activate the staged certificate on the Station.
-
-   ```sh
-   ai6 secret-trust rotate-station --config STATION_CONFIG --certificate replacement.cert
-   ```
-
-   The command checks the signed replacement against the Station's pinned root, local keys and
-   current certificate (even if the current certificate has already expired, the candidate is still
-   verified against the pinned root). It refuses a replacement whose `not_after` is earlier than the
-   current certificate's unless `--force` is passed. After verifying the candidate with Universal
-   Exports, it writes a `station.certificate.activate.intent` audit record (aborting on failure),
-   updates the shared Registry using compare-and-swap on the read revision, keeps the replaced
-   certificate as the previous copy (`sealing.cert.prev` locally and `cert.prev` in the Registry)
-   until that old serial is revoked (the Station falls back to it only if the current certificate is
-   unusable), installs the replacement as `sealing.cert`, and records `station.certificate.activated`.
-   Running Station publishers pick up the new serial within 30 seconds. The shared Station token can
-   remain disabled throughout. A refusal from the gateway leaves the current certificate active. If
-   publication succeeds and the local write fails, rerun with the same replacement file.
-5. Confirm that the command reported the new serial. Check the Station and its traffic in Universal
-   Exports. In a deployment with multiple gateways, verify that every instance pins the issuer and
-   accepts the successor. Keep both serials valid during the overlap (normally seven days for a
-   planned expiry renewal; wait until all active Stations/gateways have adopted the new serial and
-   in-flight requests using the old serial have finished) so requests still carrying the old
-   certificate succeed. Only **after** the replacement serial is verified and active everywhere,
-   publish the previous serial's revocation from the root host:
-
-   ```sh
-   ai6 secret-trust revoke --config REGISTRY_CONFIG --root ROOT_KEY \
-     --subject station:STATION_ID --serial 1 --publish
-   ```
-
-   `revoke --publish` writes a `station.certificate.revoke.intent` audit before publishing and
-   `station.certificate.revoked` after (removing any kept `sealing.cert.prev` / `cert.prev` copy of
-   that serial). It refuses to revoke the serial the Station currently uses unless `--force` is
-   passed. Gateways refresh the root-signed revocation within the configured refresh interval (5
-   seconds by default). Peer TLS uses the separately pinned `identity.pem`.
+See [Renew a Station's certificate](certificate-trust.md#renew-a-stations-certificate-without-interrupting-it)
+in the certificate steps.
 
 ## When Universal Exports goes away
 

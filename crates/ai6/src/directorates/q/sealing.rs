@@ -416,13 +416,15 @@ impl fmt::Display for VaultError {
             ),
             Self::Untrusted(label, why) => write!(f, "{label:?} is refused: {why}"),
             Self::NoSigner => f.write_str(
-                "this Station holds no key M signs scope-key records with, so it cannot change one",
+                "this Station holds no key M signs scope-key records with, so it cannot change one \
+                 (https://boriken-dev.github.io/ai6/certificate-trust/#step-7)",
             ),
             Self::NoTerm => f.write_str("M's key has not been taken up, so nothing is signed"),
             Self::Uncertified(station, why) => write!(
                 f,
                 "Station {station:?} is not certified: {why}; certify it with \
-                 `ai6 secret-trust certify-station`"
+                 `ai6 secret-trust certify-station` \
+                 (https://boriken-dev.github.io/ai6/certificate-trust/#step-6)"
             ),
             Self::NotYetValid(label) => write!(
                 f,

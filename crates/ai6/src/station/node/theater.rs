@@ -279,7 +279,8 @@ impl StationNodes for RegistryNodes {
             })?;
         let checker = self.checker.as_deref().ok_or_else(|| {
             format!(
-                "this Station pins no root to check the node record of Station {station:?} against"
+                "this Station pins no root to check the node record of Station {station:?} \
+                 against (https://boriken-dev.github.io/ai6/certificate-trust/#step-3)"
             )
         })?;
         check(

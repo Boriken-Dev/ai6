@@ -66,6 +66,10 @@ const SHIPPED: &[(&str, &str)] = &[
         include_str!("../../../../../docs/credentials.md"),
     ),
     (
+        "docs/certificate-trust.md",
+        include_str!("../../../../../docs/certificate-trust.md"),
+    ),
+    (
         "docs/loadouts.md",
         include_str!("../../../../../docs/loadouts.md"),
     ),
@@ -300,6 +304,7 @@ mod tests {
                 .starts_with("Who may sign in")
         );
         assert!(report.topics.iter().any(|topic| topic == "sign-in"));
+        assert!(find("built-in.docs.certificate-trust").is_some());
         assert!(!report.text.starts_with("---"));
         assert_eq!(body("no front matter"), "no front matter");
     }

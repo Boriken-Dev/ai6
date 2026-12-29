@@ -335,6 +335,9 @@ struct Setup {
     keys: Option<Arc<external::Keys>>,
     /// The gateway's `unex` limits, when a test changes them.
     unex: Option<ai6::UnexLimits>,
+    /// Whether a reverse proxy signs people in: it names them in `x-forwarded-user` and proves
+    /// itself with [`PROXY_TEST_SECRET`](crate::test_support::PROXY_TEST_SECRET).
+    proxied: bool,
 }
 
 /// A test gateway over `registry`, keeping pages in `pages_dir`; with `pages_origin` its pages
@@ -368,6 +371,15 @@ fn test_gateway(
             keys.clone(),
             keys.clone(),
         ));
+    }
+    if setup.proxied {
+        access = access
+            .proxy_identity(
+                axum::http::HeaderName::from_static("x-forwarded-user"),
+                "name",
+            )
+            .proxy_secret(crate::test_support::PROXY_TEST_SECRET, 32)
+            .unwrap();
     }
     let mut config = GatewayConfig::new(
         setup
@@ -549,6 +561,7 @@ async fn served_full(
         public_origin: None,
         keys: None,
         unex: None,
+        proxied: false,
     })
     .await
 }
@@ -7195,6 +7208,7 @@ mod pool_frames;
 mod privacy;
 mod proposals;
 mod provenance;
+mod proxied;
 mod relay;
 mod sharing;
 mod sources;

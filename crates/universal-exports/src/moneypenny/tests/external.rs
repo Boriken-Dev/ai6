@@ -119,6 +119,7 @@ pub(super) async fn served_with_keys(config: AssistantConfig) -> Served {
         public_origin: None,
         keys: Some(Arc::new(Keys::default())),
         unex: None,
+        proxied: false,
     })
     .await
 }
@@ -1035,6 +1036,7 @@ pub(super) async fn served_with_limits(limits: ai6::UnexLimits) -> Served {
         public_origin: None,
         keys: Some(Arc::new(Keys::default())),
         unex: Some(limits),
+        proxied: false,
     })
     .await
 }

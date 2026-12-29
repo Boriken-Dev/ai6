@@ -325,7 +325,9 @@ pub fn assemble(
     let Some(checker) = checker else {
         if !docs.nodes.is_empty() || !docs.grants.is_empty() || !docs.keys.is_empty() {
             snapshot.refused.push(
-                "this Station pins no root to check the Registry's documents against".to_owned(),
+                "this Station pins no root to check the Registry's documents against \
+                 (https://boriken-dev.github.io/ai6/certificate-trust/#step-3)"
+                    .to_owned(),
             );
         }
         return snapshot;

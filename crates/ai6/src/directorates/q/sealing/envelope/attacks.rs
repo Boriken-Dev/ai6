@@ -407,6 +407,7 @@ fn a_grant_to_an_uncertified_station_is_refused_and_a_pin_still_checks() {
     assert!(matches!(refused, VaultError::Uncertified(..)), "{refused}");
     let words = refused.to_string();
     assert!(words.contains("certify-station"), "{words}");
+    assert!(words.contains("certificate-trust/#step-6"), "{words}");
     // c is certified; a pin c's published key is not signed by is refused all the same.
     let pinned = Recipient::named("c").pinned("sha256:00");
     assert!(matches!(
@@ -868,6 +869,7 @@ fn a_station_with_no_root_says_in_words_that_sealing_is_not_set_up_and_its_facts
         "{facts:?}"
     );
     let words = unset.unset_words().expect("it says so");
+    assert!(words.contains("certificate-trust/#step-3"), "{words}");
     assert!(
         words.contains("not set up") && words.contains("secret-trust pin"),
         "{words}"
@@ -881,6 +883,47 @@ fn a_station_with_no_root_says_in_words_that_sealing_is_not_set_up_and_its_facts
         .build();
     assert!(set.sealing_facts(NOW).station_not_certified);
     assert_eq!(set.unset_words(), None);
+    let words = set.own_certificate(NOW).unwrap_err();
+    assert!(words.contains("certificate-trust/#step-6"), "{words}");
+}
+
+/// A refusal about certificates names the page that sets them up, at a step the page has.
+#[test]
+fn every_step_a_refusal_names_is_on_the_page() {
+    const PAGE: &str = include_str!("../../../../../../../docs/certificate-trust.md");
+    const ADDRESS: &str = "https://boriken-dev.github.io/ai6/certificate-trust/#";
+    let sources = [
+        ("sealing.rs", include_str!("../../sealing.rs")),
+        ("signing.rs", include_str!("../signing.rs")),
+        ("proof.rs", include_str!("../signing/proof.rs")),
+        ("stations.rs", include_str!("../stations.rs")),
+        ("main.rs", include_str!("../../../../main.rs")),
+        (
+            "theater.rs",
+            include_str!("../../../../station/node/theater.rs"),
+        ),
+        (
+            "trust.rs",
+            include_str!("../../../../station/node/trust.rs"),
+        ),
+    ];
+    for (name, source) in sources {
+        let steps: Vec<String> = source
+            .split(ADDRESS)
+            .skip(1)
+            .map(|after| {
+                after
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                    .collect()
+            })
+            .collect();
+        assert!(!steps.is_empty(), "{name} names no step");
+        for step in steps {
+            let anchor = format!("<a id=\"{step}\"></a>");
+            assert!(PAGE.contains(&anchor), "{name}: {step} is not on the page");
+        }
+    }
 }
 
 #[test]

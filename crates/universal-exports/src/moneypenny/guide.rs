@@ -76,6 +76,10 @@ pub(crate) const GUIDES: &[(&str, &str)] = &[
         include_str!("../../../../docs/chief-of-station.md"),
     ),
     ("identity", include_str!("../../../../docs/identity.md")),
+    (
+        "certificate-trust",
+        include_str!("../../../../docs/certificate-trust.md"),
+    ),
     ("bohio-node", include_str!("../../../../docs/bohio-node.md")),
     (
         "provider-libraries",
@@ -173,6 +177,7 @@ mod tests {
             assert!(text.starts_with('#') || text.contains("\n#"), "{topic}");
         }
         assert!(guide("missions").is_some() && guide("nowhere").is_none());
+        assert!(guide("certificate-trust").is_some());
         assert!(!guide("access").unwrap().starts_with("---"));
     }
 }

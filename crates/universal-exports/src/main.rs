@@ -1000,22 +1000,24 @@ fn unset_secret_lines(first_start: bool, trust_set: bool, requester_set: bool) -
             "secrets are not set up on this first start, so a request for a secret value is \
              refused. Nothing is wrong: to be asked for secrets, set AI6_EXPORTS_SECRET_TRUST to a \
              trust file (`ai6 secret-trust pin`) and AI6_EXPORTS_SECRET_REQUESTER to a certified \
-             key"
-            .to_owned(),
+             key: https://boriken-dev.github.io/ai6/certificate-trust/#step-4"
+                .to_owned(),
         ];
     }
     let mut lines = Vec::new();
     if !trust_set {
         lines.push(
             "secret requests are refused: set AI6_EXPORTS_SECRET_TRUST to a trust file \
-             (`ai6 secret-trust pin`) naming the root that certifies M and the Stations"
+             (`ai6 secret-trust pin`) naming the root that certifies M and the Stations: \
+             https://boriken-dev.github.io/ai6/certificate-trust/#step-4"
                 .to_owned(),
         );
     }
     if !requester_set {
         lines.push(
             "secret requests are left unsigned: set AI6_EXPORTS_SECRET_REQUESTER to a certified \
-             key, or a Station that pins a root refuses them"
+             key, or a Station that pins a root refuses them: \
+             https://boriken-dev.github.io/ai6/certificate-trust/#step-4"
                 .to_owned(),
         );
     }
@@ -2710,6 +2712,9 @@ mod tests {
                 .starts_with("secret requests are left unsigned")
         );
         assert!(unset_secret_lines(false, true, true).is_empty());
+        for line in first.iter().chain(&configured) {
+            assert!(line.ends_with("certificate-trust/#step-4"), "{line}");
+        }
     }
 
     #[test]
