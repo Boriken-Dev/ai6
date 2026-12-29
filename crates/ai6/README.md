@@ -76,6 +76,7 @@ ai6 peer [--config PATH] accept FINGERPRINT
 ai6 sleeper [--config PATH] list
 ai6 sleeper [--config PATH] authorize OPERATION NAME
 ai6 sleeper [--config PATH] revoke OPERATION NAME
+ai6 sleeper [--config PATH] renew OPERATION NAME
 ai6 quarantine [--config PATH] list|add|release ...
 ai6 pools [--config PATH] list
 ai6 pools [--config PATH] add-login POOL ACCOUNT --handler HANDLER [--from DIR] [--station STATION]... [--replace]

@@ -2255,7 +2255,8 @@
           "revoke",
           "fire",
           "disable",
-          "enable"
+          "enable",
+          "renew"
         ],
         "description": "What to do."
       },

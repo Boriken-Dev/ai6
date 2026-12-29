@@ -356,6 +356,10 @@ impl Gateway {
                 post(sleepers::revoke_sleeper),
             )
             .route(
+                "/v1/user/operations/{operation_id}/sleepers/{name}/renew",
+                post(sleepers::renew_sleeper),
+            )
+            .route(
                 "/v1/user/operations/{operation_id}/sleepers/{name}/fire",
                 post(sleepers::fire_sleeper),
             )

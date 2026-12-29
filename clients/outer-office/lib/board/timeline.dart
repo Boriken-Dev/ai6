@@ -91,8 +91,8 @@ extension MissionBoardBoardTimeline on MissionBoard {
   List<String> get sleeperControlOperations =>
       _operationsWith('mission.control');
 
-  /// Sends a verb (`authorize`, `revoke`, `disable`, `enable` or `fire`) for a Sleeper and
-  /// returns what to tell the person. A refusal throws [GatewayRefused] with the gateway's
+  /// Sends a verb (`authorize`, `revoke`, `disable`, `enable`, `renew` or `fire`) for a
+  /// Sleeper and returns what to tell the person. A refusal throws [GatewayRefused] with the gateway's
   /// own words.
   Future<String> sleeperVerb(
     String operationId,
@@ -128,6 +128,8 @@ extension MissionBoardBoardTimeline on MissionBoard {
       'waiting' =>
         'Superseding the Run in flight; $name runs as window '
             '${answer['window']} once it is out of the way.',
+      'renewed' =>
+        '$name has a new standing Mission; the next window due starts it.',
       final String state => '$name is $state.',
       _ => 'Done.',
     };

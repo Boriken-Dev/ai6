@@ -909,6 +909,26 @@ impl FileRegistry {
         mission_ids::allot(&mut FileBook(self), entry, &self.current_limits().briefs)
     }
 
+    /// The Mission `entry` names, when it was deleted, while the caller holds the Registry lock.
+    pub(super) fn deleted_entry_locked(
+        &self,
+        entry: &MissionEntry,
+    ) -> io::Result<Option<MissionHandle>> {
+        let Some(name) = entry.book_name() else {
+            return Ok(None);
+        };
+        match self.entered_id(&name)? {
+            Some(mission) if self.tombstoned_locked(&mission.mission_id)? => Ok(Some(mission)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Gives `entry` a new Mission in place of the one it names, while the caller holds the
+    /// Registry lock.
+    pub(super) fn give_locked(&self, entry: &MissionEntry) -> io::Result<MissionHandle> {
+        mission_ids::give(&mut FileBook(self), entry, &self.current_limits().briefs)
+    }
+
     fn book_entry_path(&self, name: &str) -> PathBuf {
         self.root
             .join("mission-ids")

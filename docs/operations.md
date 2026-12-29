@@ -693,7 +693,8 @@ queued and is on the timeline as `skipped` with the reason. See [Sleepers](missi
 
 A failed run leaves a standing order standing; a stalled one is superseded by the next window;
 one late firing follows a missed window, within `[registry.limits.sleepers] catch_up`; and every
-window that passes unfired is on the timeline, with why. See [Sleepers](missions.md#sleepers).
+window that passes unfired is on the timeline, with why. A standing order whose Mission was deleted
+starts nothing until it is renewed. See [Sleepers](missions.md#sleepers).
 
 ## Subordinate Operations
 

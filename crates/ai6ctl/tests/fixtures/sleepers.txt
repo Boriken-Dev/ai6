@@ -1,7 +1,7 @@
 $ sleeper list G
 sent: GET /v1/user/operations/G/sleepers 
 ok: true
-stdout: "SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAST_STATE\tWHY\tPIN\tLOADOUTS\tLOADOUT_PROBLEM\tSWEEP\ndeps\t0 3 * * *\tyes\tauthorized\t20270115T0800Z\t20261025T0300Z\tG-4\tdone\t-\t-\t-\t-\tgh\ntidy�\tsource:gh:push\tno\twaiting\t-\t-\t-\t-\tdisabled\tits pin is unqualified: Agent 009 is retired (on 2026-01-01)\treview-tools,wide\tits loadouts are refused: role \"writer\" does not accept the loadout \"wide\"\t-\n"
+stdout: "SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAST_STATE\tWHY\tPIN\tLOADOUTS\tLOADOUT_PROBLEM\tSWEEP\tDELETED_MISSION\ndeps\t0 3 * * *\tyes\tauthorized\t20270115T0800Z\t20261025T0300Z\tG-4\tdone\t-\t-\t-\t-\tgh\t-\ntidy�\tsource:gh:push\tno\twaiting\t-\t-\t-\t-\tdisabled\tits pin is unqualified: Agent 009 is retired (on 2026-01-01)\treview-tools,wide\tits loadouts are refused: role \"writer\" does not accept the loadout \"wide\"\t-\tG-tidy-2\n"
 stderr: ""
 
 $ sleeper authorize G deps
@@ -20,6 +20,12 @@ $ sleeper fire G deps --supersede
 sent: POST /v1/user/operations/G/sleepers/deps/fire {"supersede":true}
 ok: true
 stdout: "SLEEPER\tSTATE\tWINDOW\ndeps\tfired\tmanual-1\n"
+stderr: ""
+
+$ sleeper renew G tidy
+sent: POST /v1/user/operations/G/sleepers/tidy/renew 
+ok: true
+stdout: "SLEEPER\tSTATE\tWINDOW\ntidy\trenewed\t\n"
 stderr: ""
 
 $ quarantine list --operation G

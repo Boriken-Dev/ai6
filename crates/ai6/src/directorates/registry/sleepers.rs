@@ -19,7 +19,7 @@ use super::approvals::{ApprovalStore, decision_pause};
 use super::bona_fides::{Origin, Provenance, now_secs};
 use super::brief_data::{BriefData, OriginEvent, OriginManual, SleeperOrigin};
 use super::limits::SleeperLimits;
-use super::mission_ids::MissionEntry;
+use super::mission_ids::{MissionEntry, MissionHandle};
 use super::store::{
     Brief, FileRegistry, Reentry, hex_digest, invalid_data, safe_component, unix_time,
     validate_station_id,
@@ -450,6 +450,19 @@ pub enum Fire {
     /// A standing Sleeper's run of an earlier window is still queued, held or running, so
     /// this window has not fired.
     InFlight,
+    /// A standing Sleeper's Mission was deleted, so no window of it fires until the Sleeper is
+    /// given a new one ([`SleeperStore::renew_standing_mission`]).
+    MissionDeleted,
+}
+
+/// The new Mission of a standing Sleeper, and the deleted one it takes the place of.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RenewedMission {
+    /// The Mission that was deleted: its record of deletion, its handles and its audit stay.
+    pub deleted: MissionHandle,
+    /// The Mission the Sleeper's windows are runs of from now on.
+    pub successor: MissionHandle,
 }
 
 /// A parsed five-field cron expression, evaluated in UTC.
@@ -884,6 +897,75 @@ pub trait SleeperStore {
         name: &str,
         request: Option<&FireRequest>,
     ) -> io::Result<bool>;
+
+    /// The Mission of the standing order `name`, by the handle it had, when it was deleted; `None`
+    /// when it was not, or the order has none yet.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the Registry cannot be read.
+    fn deleted_standing_mission(
+        &self,
+        operation: &str,
+        name: &str,
+    ) -> io::Result<Option<MissionHandle>>;
+
+    /// Gives the standing order `name`, whose Mission was deleted, a new one with a handle of its
+    /// own, in one step, and puts it on the timeline (`sleeper`, `renewed`) as done `by` at `at`.
+    /// The next window that is due is its first run. The deleted Mission's record stays, and so
+    /// does the order's approval. `None`, with nothing changed, when its Mission was not deleted.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the Registry cannot be read or written.
+    fn renew_standing_mission(
+        &self,
+        operation: &str,
+        name: &str,
+        by: &str,
+        at: i64,
+    ) -> io::Result<Option<RenewedMission>>;
+}
+
+/// Why nothing starts `sleeper`, and it is not authorized, while its standing Mission is a
+/// deleted one: a sentence about the order, naming the Mission. `None` for an order that is not
+/// standing or whose Mission was not deleted.
+///
+/// # Errors
+///
+/// Returns an error when the Registry cannot be read.
+pub fn deleted_mission_problem<R: SleeperStore + ?Sized>(
+    registry: &R,
+    operation: &str,
+    name: &str,
+    sleeper: &Sleeper,
+) -> io::Result<Option<String>> {
+    if !sleeper.standing {
+        return Ok(None);
+    }
+    Ok(registry
+        .deleted_standing_mission(operation, name)?
+        .map(|mission| {
+            format!(
+                "its standing Mission {} was deleted, and nothing starts it again; renew the \
+                 Sleeper to give it a new Mission",
+                mission.handle
+            )
+        }))
+}
+
+/// The timeline's word of a standing order given a new Mission.
+pub(super) fn renewed_event(
+    (operation, name): (&str, &str),
+    renewed: &RenewedMission,
+    by: &str,
+    at: i64,
+) -> TimelineEvent {
+    TimelineEvent::new("sleeper", "renewed", operation, at as f64)
+        .actor(by)
+        .mission(renewed.successor.mission_id.clone())
+        .detail(TimelineDetailKey::Sleeper, name)
+        .detail(TimelineDetailKey::Previous, renewed.deleted.handle.clone())
 }
 
 /// Where one window of a sleeper enters: its own Mission, or for a standing Sleeper the one
@@ -967,6 +1049,10 @@ pub fn run_sleeper_now<R: ApprovalStore + BriefStore + SleeperStore + ?Sized>(
     let label = manual_label(at);
     match registry.fire_sleeper_manual(operation, name, sleeper, (&label, by), received_by)? {
         Fire::Queued | Fire::AlreadyFired => Ok(RunNow::Fired(label)),
+        Fire::MissionDeleted => Ok(RunNow::Refused(
+            deleted_mission_problem(registry, operation, name, sleeper)?
+                .unwrap_or_else(|| "its standing Mission was deleted".to_owned()),
+        )),
         Fire::InFlight => {
             let mission = registry.entered_mission_id(&MissionEntry::standing(operation, name))?;
             let state = match &mission {
@@ -1130,7 +1216,17 @@ fn fire_labelled<R: RegistryBackend + ?Sized>(
     };
     let enter = || match registry.enter_brief(&brief, &entry) {
         Ok(entered) => queued(&entered),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(Fire::AlreadyFired),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            let deleted = sleeper.standing
+                && registry
+                    .deleted_standing_mission(operation, name)?
+                    .is_some();
+            Ok(if deleted {
+                Fire::MissionDeleted
+            } else {
+                Fire::AlreadyFired
+            })
+        }
         Err(error) => Err(error),
     };
     if !sleeper.standing {
@@ -1321,6 +1417,35 @@ impl SleeperStore for FileRegistry {
         fire_manual_round(self, (operation, name, sleeper), window, received_by)
     }
 
+    fn deleted_standing_mission(
+        &self,
+        operation: &str,
+        name: &str,
+    ) -> io::Result<Option<MissionHandle>> {
+        let _lock = self.lock()?;
+        self.deleted_entry_locked(&MissionEntry::standing(operation, name))
+    }
+
+    fn renew_standing_mission(
+        &self,
+        operation: &str,
+        name: &str,
+        by: &str,
+        at: i64,
+    ) -> io::Result<Option<RenewedMission>> {
+        let entry = MissionEntry::standing(operation, name);
+        let _lock = self.lock()?;
+        let Some(deleted) = self.deleted_entry_locked(&entry)? else {
+            return Ok(None);
+        };
+        let renewed = RenewedMission {
+            deleted,
+            successor: self.give_locked(&entry)?,
+        };
+        let _ = record_event_locked(self, &renewed_event((operation, name), &renewed, by, at));
+        Ok(Some(renewed))
+    }
+
     fn set_sleeper_fire_request(
         &self,
         operation: &str,
@@ -1357,6 +1482,7 @@ pub(super) mod tests {
     use crate::directorates::registry::suite::{Store, backend_tests};
 
     backend_tests!(
+        a_deleted_standing_mission_is_named_and_only_a_renewal_starts_another,
         a_window_fires_once_however_many_stations_evaluate_it,
         approval_covers_one_exact_definition,
         a_standing_sleeper_s_windows_are_runs_of_one_mission,
@@ -1374,6 +1500,114 @@ pub(super) mod tests {
         a_failed_window_leaves_the_cursor,
         a_sweep_brief_says_how_many_items_the_bound_left_out,
     );
+
+    fn a_deleted_standing_mission_is_named_and_only_a_renewal_starts_another(store: &dyn Store) {
+        let registry = store.handle();
+        let standing = Sleeper {
+            standing: true,
+            ..nightly()
+        };
+        let window = |day: i64| at("2026-10-25") + 3 * 3600 + day * 86_400;
+        let fire = |sleeper: &Sleeper, name: &str, day: i64| {
+            registry
+                .fire_sleeper("G", name, sleeper, window(day), "hq")
+                .unwrap()
+        };
+        let deleted = || registry.deleted_standing_mission("G", "deps").unwrap();
+        let renew = || {
+            registry
+                .renew_standing_mission("G", "deps", "ana", window(2))
+                .unwrap()
+        };
+        assert_eq!(deleted(), None, "it has no Mission yet");
+        assert_eq!(renew(), None, "nothing to take the place of");
+
+        registry
+            .authorize_sleeper("G", "deps", &standing, "operator", window(0) - 60)
+            .unwrap();
+        assert_eq!(fire(&standing, "deps", 0), Fire::Queued);
+        let first = registry.list_new().unwrap().remove(0).mission_handle();
+        assert_eq!(renew(), None, "a Mission that is there is not replaced");
+        settle_queued(registry.as_ref(), true);
+        registry.delete_mission(&first.mission_id, None).unwrap();
+
+        // A window, a run by hand and the approval given again all leave it deleted.
+        assert_eq!(deleted().as_ref(), Some(&first));
+        assert_eq!(fire(&standing, "deps", 1), Fire::MissionDeleted);
+        let RunNow::Refused(why) = run_sleeper_now(
+            registry.as_ref(),
+            ("G", "deps", &standing),
+            ("ana", window(1) + 60, false),
+            "universal-exports",
+            true,
+        )
+        .unwrap() else {
+            panic!("a deleted Mission is not run");
+        };
+        assert!(
+            why.contains(&first.handle) && why.contains("was deleted"),
+            "{why}"
+        );
+        registry
+            .authorize_sleeper("G", "deps", &standing, "operator", window(1) + 90)
+            .unwrap();
+        assert_eq!(fire(&standing, "deps", 1), Fire::MissionDeleted);
+        assert!(registry.list_new().unwrap().is_empty());
+
+        // A one-shot order has a Mission for each window: a deleted one had fired.
+        assert_eq!(fire(&nightly(), "once", 0), Fire::Queued);
+        let once = registry.list_new().unwrap().remove(0).key();
+        settle_queued(registry.as_ref(), true);
+        registry.delete_mission(&once, None).unwrap();
+        assert_eq!(fire(&nightly(), "once", 0), Fire::AlreadyFired);
+        assert_eq!(
+            deleted_mission_problem(registry.as_ref(), "G", "once", &nightly()).unwrap(),
+            None
+        );
+
+        let renewed = renew().expect("its Mission was deleted");
+        assert_eq!(renewed.deleted, first);
+        assert_ne!(renewed.successor.mission_id, first.mission_id);
+        assert_ne!(renewed.successor.handle, first.handle);
+        assert_eq!(renew(), None, "once");
+        assert_eq!(deleted(), None);
+        assert!(registry.mission_deleted(&first.mission_id).unwrap());
+        assert_eq!(
+            registry
+                .resolve_mission(&first.handle)
+                .unwrap()
+                .map(|mission| mission.mission_id),
+            Some(first.mission_id.clone()),
+            "the deleted Mission keeps its handle"
+        );
+        let told: Vec<_> = registry
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == "sleeper" && event.action == "renewed")
+            .collect();
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].actor.as_deref(), Some("ana"));
+        assert_eq!(
+            told[0].mission.as_deref(),
+            Some(renewed.successor.mission_id.as_str())
+        );
+        assert_eq!(told[0].detail[TimelineDetailKey::Previous], first.handle);
+
+        assert_eq!(fire(&standing, "deps", 1), Fire::Queued);
+        let queued = registry.list_new().unwrap().remove(0);
+        assert_eq!(queued.mission_handle(), renewed.successor);
+        settle_queued(registry.as_ref(), true);
+        assert_eq!(
+            fire(&standing, "deps", 2),
+            Fire::Queued,
+            "a run of the same"
+        );
+        assert_eq!(
+            registry.list_new().unwrap().remove(0).key(),
+            renewed.successor.mission_id
+        );
+    }
 
     fn sweep_item(id: &str, updated: &str) -> crate::SourceItem {
         crate::SourceItem {

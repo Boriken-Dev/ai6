@@ -30,7 +30,7 @@ use crate::directorates::registry::outcome::MissionOutcome;
 use crate::directorates::registry::reports::{Report, ReportFiler, ReportLink, ReportState};
 use crate::directorates::registry::sleepers::{
     Fire, FireRequest, Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark,
-    standing_decision_pause, window_label,
+    deleted_mission_problem, standing_decision_pause, window_label,
 };
 use crate::directorates::registry::source_items::{self, Offered};
 use crate::directorates::registry::sources::{
@@ -505,6 +505,10 @@ fn fire_event_sleepers(
             Ok(Fire::InFlight) => tell(
                 "skipped",
                 Some(&in_flight_why(registry, operation, order.name)),
+            ),
+            Ok(Fire::MissionDeleted) => tell(
+                "skipped",
+                Some(&deleted_why(registry, operation, order.name, order.sleeper)),
             ),
             Err(error) => {
                 tracing::warn!("sleeper {} of Operation {operation}: {error}", order.name)
@@ -2148,6 +2152,12 @@ fn fire_requested(
             0
         }
         Ok(Fire::InFlight) => 0,
+        Ok(Fire::MissionDeleted) => {
+            let why = deleted_why(registry, operation, name, order.sleeper);
+            order.tell("skipped", request.label.clone(), Some(&why));
+            clear();
+            0
+        }
         Err(error) => {
             tracing::warn!(%error, "sleeper {name} of Operation {operation}");
             0
@@ -2165,10 +2175,17 @@ fn fire_window(
 ) -> usize {
     let (registry, operation, name, sleeper) =
         (order.registry, order.operation, order.name, order.sleeper);
-    let before = sleeper
+    let mission = sleeper
         .standing
-        .then(|| standing_brief(registry, operation, name))
-        .flatten();
+        .then(|| registry.entered_mission_id(&MissionEntry::standing(operation, name)))
+        .and_then(|found| found.ok().flatten());
+    let before = mission
+        .as_deref()
+        .and_then(|id| registry.filed_brief(id).ok().flatten());
+    if mission.is_some() && before.is_none() && mark.settled && mark.why.is_none() {
+        // The window fired as a run of a Mission since deleted: the next Mission does not run it.
+        return 0;
+    }
     let was_fingerprint = before
         .as_ref()
         .and_then(|filed| fingerprint_of(&filed.brief));
@@ -2231,6 +2248,16 @@ fn fire_window(
             mark.settled = true;
             mark.why = None;
         }
+        Ok(Fire::MissionDeleted) => {
+            let why = deleted_why(registry, operation, name, sleeper);
+            if !mark.settled {
+                tracing::warn!("sleeper {name} of Operation {operation} did not fire: {why}");
+                order.tell("skipped", window_label(window), Some(&why));
+                mark.settled = true;
+            }
+            // Kept while the window is due, so a renewal fires it late.
+            mark.why = Some(why);
+        }
         Err(error) => tracing::warn!(%error, "sleeper {name} of Operation {operation}"),
     }
     queued
@@ -2266,6 +2293,19 @@ fn in_flight_why(registry: &dyn RegistryBackend, operation: &str, name: &str) ->
         || IN_FLIGHT.to_owned(),
         |verifying| format!("the last run is {verifying}"),
     )
+}
+
+/// Why nothing starts a standing Sleeper whose Mission was deleted, naming that Mission.
+fn deleted_why(
+    registry: &dyn RegistryBackend,
+    operation: &str,
+    name: &str,
+    sleeper: &Sleeper,
+) -> String {
+    deleted_mission_problem(registry, operation, name, sleeper)
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "its standing Mission was deleted".to_owned())
 }
 
 /// `verifying since T` when the latest Run of the standing Mission on the board reports its
@@ -4516,6 +4556,83 @@ title = \"Update dependencies\"
                 "the last run was in flight".to_owned()
             )]
         );
+    }
+
+    /// Runs the one queued brief of `registry` to its end and deletes its Mission; its handle.
+    fn done_and_deleted(registry: &FileRegistry) -> String {
+        let brief = registry.claim_new(None).unwrap().unwrap();
+        registry
+            .finish(&brief, &crate::MissionOutcome::bare(true), true, None, None)
+            .unwrap();
+        registry.delete_mission(&brief.key(), None).unwrap();
+        brief.shown_handle()
+    }
+
+    #[test]
+    fn a_window_of_a_deleted_standing_mission_is_skipped_once_and_fires_late_once_renewed() {
+        let (_dir, roster, sleeper) = order("0 3 * * *", "standing = true\n");
+        let state = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(state.path());
+        registry
+            .authorize_sleeper("G", "deps", &sleeper, "operator", MARK - DAY)
+            .unwrap();
+        let mut warned = BTreeSet::new();
+        let fire = |now: i64, warned: &mut BTreeSet<String>| {
+            fire_due_sleepers(&registry, &roster, "station-a", now, warned)
+        };
+        assert_eq!(fire(MARK + 60, &mut warned), 1);
+        let handle = done_and_deleted(&registry);
+        assert_eq!(fire(MARK + 120, &mut warned), 0);
+        assert!(skipped(&registry).is_empty(), "that window fired");
+
+        for tick in [60, 120, 180] {
+            assert_eq!(fire(MARK + DAY + tick, &mut warned), 0);
+        }
+        let told = skipped(&registry);
+        assert_eq!(told.len(), 1, "once: {told:?}");
+        assert_eq!(told[0].0, window_label(MARK + DAY));
+        assert!(
+            told[0].1.contains(&handle) && told[0].1.contains("was deleted"),
+            "{told:?}"
+        );
+
+        registry
+            .renew_standing_mission("G", "deps", "ana", MARK + DAY + 200)
+            .unwrap()
+            .expect("its Mission was deleted");
+        assert_eq!(fire(MARK + DAY + 240, &mut warned), 1, "late, once");
+        assert_eq!(fire(MARK + DAY + 300, &mut warned), 0);
+        let queued = registry.list_new().unwrap();
+        assert_eq!(queued.len(), 1);
+        assert_ne!(queued[0].shown_handle(), handle);
+        assert_eq!(skipped(&registry).len(), 1);
+    }
+
+    #[test]
+    fn a_window_that_fired_before_its_mission_was_deleted_is_not_run_again_by_the_next_one() {
+        let (_dir, roster, sleeper) = order("0 3 * * *", "standing = true\n");
+        let state = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(state.path());
+        registry
+            .authorize_sleeper("G", "deps", &sleeper, "operator", MARK - DAY)
+            .unwrap();
+        let mut warned = BTreeSet::new();
+        let fire = |now: i64, warned: &mut BTreeSet<String>| {
+            fire_due_sleepers(&registry, &roster, "station-a", now, warned)
+        };
+        assert_eq!(fire(MARK + 60, &mut warned), 1);
+        done_and_deleted(&registry);
+        registry
+            .renew_standing_mission("G", "deps", "ana", MARK + 90)
+            .unwrap()
+            .expect("its Mission was deleted");
+        assert_eq!(fire(MARK + 120, &mut warned), 0, "its work was done");
+        assert_eq!(
+            fire(MARK + DAY + 60, &mut warned),
+            1,
+            "the next window runs"
+        );
+        assert!(skipped(&registry).is_empty());
     }
 
     /// Fires the first window of a standing `deps`, then puts its Mission's Run on the board as

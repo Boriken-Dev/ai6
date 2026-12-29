@@ -127,6 +127,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A Sleeper whose standing Mission was deleted says so.** Its list entry, authorizing it, running it now and its windows name the deleted Mission; they said the window had fired, or nothing. Authorizing it again starts nothing; the new act `renew` (`ai6ctl sleeper renew`, `ai6 sleeper renew`, "Start a new Mission" on the Sleepers page) gives it a new Mission, is audited, and keeps the deleted one's record.
 - **Missions that fail to start together do not come back together.** Each adds up to `[scheduler] retry_spread_permille` (500) of the wait to it, a provider's limit that says when it lifts is waited for, and a restart of the Station keeps the wait and the count of failures.
 - **A Claude Code Run that was resumed no longer ends early.** A turn Claude Code began by itself was taken for the end of the prompt that was sent, and the Run ended with that turn's text as its result.
 - **An attached Run counts tools used, not sources checked.** Its row of tool calls is headed "Tools used (N)", since a call may have failed; Moneypenny's chat still says "Sources checked" for the reads that answered.

@@ -380,6 +380,76 @@ async fn run_now_on_a_standing_sleeper_with_a_run_in_flight_is_refused_unless_it
     );
 }
 
+#[tokio::test]
+async fn a_deleted_standing_mission_is_named_everywhere_and_only_renew_starts_another() {
+    let standing = Sleeper {
+        standing: true,
+        ..nightly()
+    };
+    let fixture = fixture(&[("deps", standing.clone())]).await;
+    let registry = &fixture.served.registry;
+    let (status, body) = fixture.post("G/sleepers/deps/renew", json!({})).await;
+    assert_eq!(status, 409, "it has no Mission yet: {body}");
+    registry
+        .authorize_sleeper("G", "deps", &standing, "operator", 1)
+        .unwrap();
+    assert_eq!(fixture.post("G/sleepers/deps/fire", json!({})).await.0, 200);
+    assert!(fixture.list().await["deleted_mission"].is_null());
+    let (status, _) = fixture.post("G/sleepers/deps/renew", json!({})).await;
+    assert_eq!(status, 409, "its Mission is there");
+
+    let brief = registry.claim_new(None).unwrap().unwrap();
+    registry
+        .finish(&brief, &ai6::MissionOutcome::bare(true), true, None, None)
+        .unwrap();
+    registry.delete_mission(&brief.key(), None).unwrap();
+    let handle = brief.shown_handle();
+    assert_eq!(fixture.list().await["deleted_mission"], json!(handle));
+    for (verb, refused) in [("authorize", 422), ("fire", 409)] {
+        let (status, body) = fixture
+            .post(&format!("G/sleepers/deps/{verb}"), json!({}))
+            .await;
+        let said = body["error"].as_str().unwrap_or_default();
+        assert_eq!(status, refused, "{verb}: {body}");
+        assert!(
+            said.contains(&handle) && said.contains("was deleted"),
+            "{verb}: {body}"
+        );
+    }
+    assert!(registry.list_new().unwrap().is_empty());
+
+    let (status, _) = fixture
+        .send(
+            &fixture.served.viewer,
+            "POST",
+            "G/sleepers/deps/renew",
+            json!({}),
+        )
+        .await;
+    assert_eq!(status, 403);
+    let (status, body) = fixture.post("G/sleepers/deps/renew", json!({})).await;
+    assert_eq!((status, &body["state"]), (200, &json!("renewed")), "{body}");
+    assert!(fixture.list().await["deleted_mission"].is_null());
+    assert!(
+        registry
+            .audit_records()
+            .unwrap()
+            .iter()
+            .any(|record| record.action == "sleeper.renew" && record.target.contains(&handle))
+    );
+    let approval = registry.sleeper_authorization("G", "deps").unwrap();
+    assert_eq!(approval.unwrap().at, 1, "the approval stays as it was");
+    assert!(registry.mission_deleted(&brief.key()).unwrap());
+    // The successor's first window, by the schedule's own act.
+    assert_eq!(
+        registry
+            .fire_sleeper("G", "deps", &standing, 1_792_897_200, "hq")
+            .unwrap(),
+        ai6::Fire::Queued
+    );
+    assert_ne!(registry.list_new().unwrap()[0].key(), brief.key());
+}
+
 /// The access rules that let the operator of `ROLES` also read the loadout catalog.
 const LOADOUT_READER: &str = r#"
     [role.loadout-reader]

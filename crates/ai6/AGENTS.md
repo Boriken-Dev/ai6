@@ -5039,7 +5039,10 @@ pub fn run_sleeper_now<R: ApprovalStore + BriefStore + SleeperStore + ?Sized>(re
 pub fn manual_label(at: i64) -> String;   // "manual-20261025T030012Z", to the second
 pub struct SleeperMark { pub since: i64, pub window: i64, pub settled: bool, pub why: Option<String> }
 impl SleeperMark { pub fn new(since: i64, window: i64) -> Self; }   // settled when window <= since
-pub enum Fire { Queued, AlreadyFired, InFlight /* a standing Sleeper's earlier run is still in flight */ }
+pub enum Fire { Queued, AlreadyFired, InFlight /* a standing Sleeper's earlier run is still in flight */, MissionDeleted /* its standing Mission was deleted: nothing fires until renew_standing_mission */ }
+pub struct RenewedMission { pub deleted: MissionHandle, pub successor: MissionHandle }
+/// The sentence the list, authorize, run now and the schedule refuse with while the standing Mission is a deleted one.
+pub fn deleted_mission_problem<R: SleeperStore + ?Sized>(registry: &R, operation: &str, name: &str, sleeper: &Sleeper) -> io::Result<Option<String>>;
 pub fn window_of(brief: &Brief) -> Option<&str>;   // the window a Sleeper's brief was queued for
 pub const SLEEPER_BRIEF_SOURCE: &str = "sleeper";
 
@@ -5072,6 +5075,8 @@ SleeperStore::fire_sleeper(operation: &str, name: &str, sleeper: &Sleeper, windo
 SleeperStore::fire_sleeper_manual(operation: &str, name: &str, sleeper: &Sleeper, window: (&str /* manual_label */, &str /* by */), received_by: &str) -> io::Result<Fire>   // a manual window beside the schedule; InFlight for a standing order's Run in flight
 SleeperStore::set_sleeper_fire_request(operation: &str, name: &str, request: Option<&FireRequest>) -> io::Result<bool>   // false with no approval
 SleeperStore::fire_sleeper_event(operation: &str, name: &str, sleeper: &Sleeper, event: &SleeperEvent, received_by: &str) -> io::Result<Fire>   // once per label; the brief names the event and item, quotes none of the item's text
+SleeperStore::deleted_standing_mission(operation: &str, name: &str) -> io::Result<Option<MissionHandle>>
+SleeperStore::renew_standing_mission(operation: &str, name: &str, by: &str, at: i64) -> io::Result<Option<RenewedMission>>   // None when its Mission was not deleted; timeline `sleeper` `renewed`; the caller audits
 ```
 
 Cron fields take `*`, numbers, `a-b`, `,` lists and `/step`; day-of-week is 0-7 (0 and 7 are

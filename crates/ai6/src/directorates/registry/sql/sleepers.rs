@@ -8,13 +8,15 @@ use coqui_db::records::Table;
 use guatiao::Timestamp;
 
 use super::db::{Row, Tx, Value};
+use super::mission_book::{COUNTERS, IDS, deleted_entry, give_in};
 use super::moves::{Family, GiveBack};
 use super::rows::{unix, unread};
 use super::{SqlRegistry, timeline, to_json};
 use crate::TimelineDetailKey;
+use crate::directorates::registry::mission_ids::{MissionEntry, MissionHandle};
 use crate::directorates::registry::sleepers::{
-    Fire, FireRequest, Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark, SleeperStore,
-    fire_event_round, fire_manual_round, fire_round,
+    Fire, FireRequest, RenewedMission, Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark,
+    SleeperStore, fire_event_round, fire_manual_round, fire_round, renewed_event,
 };
 use crate::directorates::registry::store::{invalid_data, unix_time};
 use crate::directorates::registry::timeline::TimelineEvent;
@@ -328,6 +330,38 @@ impl SleeperStore for SqlRegistry {
     ) -> io::Result<bool> {
         self.change_sleeper(operation, name, None, |approval| {
             approval.fire_request = request.cloned();
+        })
+    }
+
+    fn deleted_standing_mission(
+        &self,
+        operation: &str,
+        name: &str,
+    ) -> io::Result<Option<MissionHandle>> {
+        let entry = MissionEntry::standing(operation, name);
+        self.read(|tx| deleted_entry(tx, &entry))
+    }
+
+    fn renew_standing_mission(
+        &self,
+        operation: &str,
+        name: &str,
+        by: &str,
+        at: i64,
+    ) -> io::Result<Option<RenewedMission>> {
+        let entry = MissionEntry::standing(operation, name);
+        self.write(|tx, _| {
+            tx.records()?
+                .hold(&[&*IDS, &*COUNTERS, &*timeline::TABLE])?;
+            let Some(deleted) = deleted_entry(tx, &entry)? else {
+                return Ok(None);
+            };
+            let renewed = RenewedMission {
+                deleted,
+                successor: give_in(tx, &entry, &self.current_limits().briefs)?,
+            };
+            self.note_event(tx, &renewed_event((operation, name), &renewed, by, at))?;
+            Ok(Some(renewed))
         })
     }
 }

@@ -652,6 +652,11 @@ pub(super) fn routes() -> Vec<Route> {
         ),
         route(
             Method::POST,
+            "/v1/user/operations/{operation_id}/sleepers/{name}/renew",
+            crate::sleepers::renew_sleeper,
+        ),
+        route(
+            Method::POST,
             "/v1/user/operations/{operation_id}/sleepers/{name}/revoke",
             crate::sleepers::revoke_sleeper,
         ),

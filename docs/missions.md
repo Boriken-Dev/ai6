@@ -1916,9 +1916,10 @@ ai6 sleeper list
 ai6 sleeper authorize G nightly-deps
 ai6 sleeper revoke G nightly-deps
 ai6 sleeper fire G nightly-deps [--supersede]
+ai6 sleeper renew G nightly-deps
 ```
 
-Outer Office's Sleepers page, `ai6ctl sleeper list|authorize|revoke|fire|disable|enable OPERATION NAME`
+Outer Office's Sleepers page, `ai6ctl sleeper list|authorize|revoke|fire|disable|enable|renew OPERATION NAME`
 and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a Station is needed.
 
 - **Authorization.** `authorize` approves the sleeper exactly as written. Editing its
@@ -2012,6 +2013,17 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
   Run otherwise, as it does when the provider refuses the resume; the timeline says which
   (`sleeper`, `resumed` or `started`, with the window). `resume` without `standing` is refused when
   the roster loads.
+- **A deleted standing Mission.** Deleting a standing Sleeper's Mission, by hand or by the Operation's
+  retention, stops the Sleeper: a deleted Mission is never started again. The list names it
+  (`deleted_mission`, `DELETED_MISSION`), authorizing the Sleeper is refused with 422 and running it now
+  with 409, both naming it, and a window that comes is on the timeline as `skipped` with the same words,
+  once. Authorizing it again starts nothing. `ai6ctl sleeper renew G nightly-deps`, `ai6 sleeper renew`,
+  **Start a new Mission** on the Sleepers page or `POST .../sleepers/{name}/renew` (`mission.control`,
+  audited as `sleeper.renew`, on the timeline as `renewed`) gives it a new Mission with a handle of its
+  own; 409 when its Mission was not deleted. The approval stays as it was, and so do the deleted
+  Mission's handle and the record that it was deleted. The first run of the new Mission is the latest
+  window that did not fire, late and within `catch_up`, or else the next one; a window that fired before
+  the Mission was deleted is not run again.
 - **A failed run.** A failed run leaves the order standing: the next window fires as the
   next run, and the reason is in the run's outcome. The run of any Sleeper that fails
   is on the timeline (`sleeper`, `run-failed`, with the window and the reason, or a line saying

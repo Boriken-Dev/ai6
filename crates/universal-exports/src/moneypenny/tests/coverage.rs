@@ -985,6 +985,11 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/v1/user/operations/{operation_id}/sleepers/{name}/renew",
+        Cover::Propose("propose_sleeper"),
+    ),
+    (
+        "POST",
         "/v1/user/operations/{operation_id}/sleepers/{name}/revoke",
         Cover::Propose("propose_sleeper"),
     ),

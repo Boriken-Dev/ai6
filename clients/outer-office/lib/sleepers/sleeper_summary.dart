@@ -81,6 +81,7 @@ class SleeperSummary {
     this.loadouts = const [],
     this.loadoutProblem,
     this.sweep,
+    this.deletedMission,
     this.runNowWaiting = false,
   });
 
@@ -129,6 +130,10 @@ class SleeperSummary {
   /// The Source whose changed items each of its briefs lists, when it sweeps one.
   final String? sweep;
 
+  /// The handle of its standing Mission, when that was deleted: nothing fires, and the gateway
+  /// refuses to authorize or run it, until it is given a new one.
+  final String? deletedMission;
+
   /// Whether a run now waits for the Run in flight to be superseded.
   final bool runNowWaiting;
 
@@ -156,6 +161,7 @@ class SleeperSummary {
     loadouts: [...?(json['loadouts'] as List<dynamic>?)?.cast<String>()],
     loadoutProblem: json['loadout_problem'] as String?,
     sweep: json['sweep'] as String?,
+    deletedMission: json['deleted_mission'] as String?,
     runNowWaiting: json['run_now_waiting'] as bool? ?? false,
   );
 

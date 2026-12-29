@@ -326,9 +326,9 @@ pub use directorates::registry::runs::{
     RunResult, RunStart, RunStatus, RunUpdate, WorkspaceNotes, WorkspaceRollover, judged_run,
 };
 pub use directorates::registry::sleepers::{
-    Cron, CronError, EventTrigger, Fire, FireRequest, RunNow, SLEEPER_BRIEF_SOURCE, Sleeper,
-    SleeperAuthorization, SleeperEvent, SleeperMark, manual_label, run_sleeper_now, window_label,
-    window_of,
+    Cron, CronError, EventTrigger, Fire, FireRequest, RenewedMission, RunNow, SLEEPER_BRIEF_SOURCE,
+    Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark, deleted_mission_problem,
+    manual_label, run_sleeper_now, window_label, window_of,
 };
 pub use directorates::registry::sources::{
     FinishedSourceBrief, Ingest, IntakeRoles, SOURCE_BRIEF_PREFIX, Source, SourceBatch,
