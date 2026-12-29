@@ -6841,7 +6841,7 @@ fn source_line(poll: &BoardSourcePoll, now: f64) -> String {
         line.push_str(&format!(", held back until {}", describe::age(now, until)));
     }
     if let Some(moved) = poll.cursor_updated {
-        line.push_str(&format!(", read on {}", describe::age(now, moved)));
+        line.push_str(&format!(", cursor moved {}", describe::age(now, moved)));
     }
     line
 }
@@ -7762,7 +7762,7 @@ mod tests {
                 100.0
             ),
             "source G/gh: ok; began 10 (90 s ago), finished 11 (89 s ago), \
-             succeeded 11 (89 s ago), read on 5 (95 s ago)"
+             succeeded 11 (89 s ago), cursor moved 5 (95 s ago)"
         );
     }
 

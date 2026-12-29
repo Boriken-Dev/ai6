@@ -51,6 +51,7 @@ class _SourceRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
     final text = Theme.of(context).textTheme;
+    final muted = text.bodySmall?.copyWith(color: tokens.muted);
     final (icon, color) = switch (poll.state) {
       'ok' => (Icons.check_circle, tokens.success),
       'failed' => (Icons.warning_amber, tokens.warning),
@@ -91,13 +92,13 @@ class _SourceRow extends StatelessWidget {
           Wrap(
             spacing: 14,
             children: [
-              _when('Began', poll.lastStarted, text.bodySmall),
-              _when('Finished', poll.lastCompleted, text.bodySmall),
-              _when('Succeeded', poll.lastOk, text.bodySmall),
+              _when('Began', poll.lastStarted, muted),
+              _when('Finished', poll.lastCompleted, muted),
+              _when('Succeeded', poll.lastOk, muted),
               if (poll.deferredUntil case final until?)
                 OoTime(until, prefix: 'Held back by its tracker, next '),
               if (poll.cursorUpdated case final moved?)
-                OoTime(moved, prefix: 'Read on '),
+                OoTime(moved, prefix: 'Cursor moved '),
             ],
           ),
         ],
