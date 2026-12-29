@@ -1147,6 +1147,27 @@ written and goes back into the record with whatever the person saves next, so mo
 versions loses nothing. The gateway's log names each such key once, never its value. A key a person
 or a tool adds is still refused by name.
 
+#### What Outer Office reads from the gateway
+
+The app's own settings are `[oo]`, above. What it offers, orders and names is the gateway's, read
+once a person has signed in and again whenever their sign-in is renewed:
+
+| Route | What it answers |
+| --- | --- |
+| `GET /v1/user/schemas` | Every list of words as one JSON Schema object, a property for each list: the actions of an Operation and of a Station, the states of a Mission, the verdicts, outcomes and likelihoods of a Report, the clearances, the kinds of record and what each is called. A list is an `enum`, with `x-enum-labels` where a person reads something other than the word |
+| `GET /v1/user/schemas/{name}` | One list, such as `operation_actions`; `404` for a name it does not have |
+| `GET /v1/user/view-catalog` | The [A2UI catalog](assistant.md#views-she-shows) Moneypenny's views are checked against |
+| `GET /v1/user/roster/{kind}/schema` | The schema and form of a kind of record |
+
+All of them need a sign-in and no action. The adapters shown on **Your agents** come with
+`GET /v1/user/assistant/agent-links`, from `[assistant.own_agent] adapters`.
+
+The app and the gateway may be of different versions. An app older than its gateway shows a word it
+does not know as it came: a Mission's state, a record's kind, a component of a view or a kind of
+chart (its name and what it was given). In a page link, a tab, a sort order or a state it does not
+know leaves the page as it is without one. An app newer than its gateway uses the lists and the
+catalog it was built with for whatever the gateway does not serve, as the app's demo mode does.
+
 ## Agent handler settings
 
 An Agent's `handler_settings` table in the roster (`agents` family) configures its handler
