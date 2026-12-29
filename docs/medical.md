@@ -44,14 +44,20 @@ run_tokens = 2000000
 mission_tokens = 5000000
 ```
 
+`[operation.<id>.budget]` and `[agent.<id>.budget]` take the same keys. `strict` sets 2M
+tokens per Run, 5M per Mission, $10 per Mission and $50 per Operation per day, and a key
+written beside it replaces its value.
+
+<!-- schema:record.operation.budget:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `run_tokens` | unset | Tokens one Run may use |
-| `mission_tokens` | unset | Tokens all of a Mission's Runs may use |
-| `mission_cost_usd` | unset | Dollars all of a Mission's Runs may spend |
-| `operation_cost_usd_per_day` | unset | Dollars an Operation's Missions may spend per UTC day |
-| `warn_at` | `0.8` | Fraction (above 0, at most 1) of a limit that raises a warning |
-| `preset` | none | `strict` sets conservative limits (2M tokens per Run, 5M per Mission, $10 per Mission, $50 per Operation per day); keys written beside it override it |
+| `preset` | none | **Starting point.** A starting point the values below are laid over. Measuring only sets no limit. |
+| `run_tokens` | none | **Tokens per Run.** The tokens one Run may use. Leave it empty for no limit. |
+| `mission_tokens` | none | **Tokens per Mission.** The tokens all of a Mission's Runs may use. Leave it empty for no limit. |
+| `mission_cost_usd` | none | **Dollars per Mission.** The dollars all of a Mission's Runs may spend. Leave it empty for no limit. |
+| `operation_cost_usd_per_day` | none | **Dollars per day.** The dollars an Operation's Missions may spend in one UTC day. Leave it empty for no limit. |
+| `warn_at` | 0.8 | **Warn at.** The share of a limit at which a warning goes out, above 0 and at most 1. |
+<!-- schema:record.operation.budget:end -->
 
 No limit is set unless you set one or choose `strict`: subscription quotas are already
 handled by [parking](missions.md#provider-limits-park-and-resume). A negative, fractional
@@ -94,12 +100,24 @@ restrict = ["proposals", "cables"]     # choose restrictions one by one (optiona
 tools = ["WebFetch", "WebSearch", "Browse"]
 ```
 
+`[operation.<id>.exposure]` takes these keys:
+
+<!-- schema:record.operation.exposure:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `preset` | `strict` | **Starting point.** A starting point the values below replace. |
+| `restrict` | the preset's | **Restrictions.** What applies to a Run once it has read outside text. |
+| `tools` | `WebFetch`, `WebSearch` | **Tools that read outside text.** The tools whose results count as outside text. |
+<!-- schema:record.operation.exposure:end -->
+
+What each restriction does:
+
 | Restriction | Effect on an exposed Run |
 | --- | --- |
 | `proposals` | Mission proposals carry its exposure into the Mission they become, so they are never auto-promoted |
 | `cables` | It may send a Cable only as a reply inside an existing conversation (`send_cable` is refused, naming the exposure) |
 | `approvals` | Its requests for authorization always go to a human, never to a class authorization |
-| `secrets` | It is given no new secret leases, except the credential its harness reaches its model with: its pool account, or a loadout secret in a provider credential variable. Without that one it could not run. A loadout's [`env`](agents.md#values-that-are-no-secret) is no secret and stays |
+| `secrets` | It is given no new secret leases, except the credential its harness reaches its model with: its pool account, or a loadout secret in a provider credential variable. Without that one it could not run. A loadout's [`env`](credentials.md#values-that-are-no-secret) is no secret and stays |
 | `issues` | It posts directly only on the issue whose text exposed it (the source) and the children it created; any other post waits for a person's green ink (`issue-comment`) |
 
 `strict` applies all five; `strict-except-secrets` applies all but `secrets`, for an Operation whose
@@ -145,6 +163,20 @@ window_hours = 24
 reroute = true      # move its Missions to the next qualified Agent for their role
 reset_on_lift = false  # a lift that does not choose keeps the incidents (the strict default)
 ```
+
+`[operation.<id>.quarantine]` takes these keys:
+
+<!-- schema:record.operation.quarantine:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `window_hours` | 24 | **Counting window.** How far back incidents count. |
+| `stalls` | 3 | **Stalls and loops.** Stalls or loops within the window that take an Agent off work; 0 turns this off. |
+| `budget_stops` | 2 | **Budget stops.** Budget hard stops within the window that take an Agent off work; 0 turns this off. |
+| `blown` | `true` | **A blown cover.** Take an Agent off work for one blown cover. |
+| `reroute` | `true` | **Reroute Missions.** Move a Mission whose Agent is quarantined to the next qualified Agent for its role; off holds it until an operator lifts the quarantine. |
+| `reset_on_lift` | `false` | **Reset the count on lift.** A lift that does not choose drops the incidents before it from the count; off keeps them, so a lifted Agent with a full count trips again at its next incident. |
+| `lift_after_hours` | 24 | **Lift by itself after.** Lift the quarantine by itself once this long has passed with no new incident; 0 leaves it to an operator or M. Default: the counting window. |
+<!-- schema:record.operation.quarantine:end -->
 
 An operator can quarantine an Agent at any time:
 

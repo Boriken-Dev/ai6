@@ -68,6 +68,50 @@ is refused for that Station with the usual "no checkout" reason, naming the Stat
 `ai6ctl operations show ID --effective --station S` prints the `checkout` path that Station
 reads.
 
+## The record's keys
+
+Every key an `operation` record takes. The sections below say more about the ones that
+need it.
+
+<!-- schema:record.operation:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `name` | none | **Project name.** A longer name for the project; it finds this Operation as its codename does. |
+| `description` | empty | **Description.** What this project is, for the people and Agents working on it. |
+| `parent` | none | **Parent Operation.** The Operation this one sits under. It takes its parent's settings unless told not to. |
+| `inherit` | `true` | **Take settings from the parent.** Layer this Operation's settings over its parent's. Off, it takes no settings from them; access, account pools and Cables still follow the tree. |
+| `path` | none | **Checkout path.** The project's checkout on the Station, such as /srv/projects/alpha. Leave it empty for work on a Theater. |
+| `repository` | none | **Repository address.** Where the project's repository is read from, such as `https://git.example.com/team/alpha`: an `https` or `ssh` address with no password or token, and a plain user only in an `ssh` one (the Station's own credentials sign in). The Station checks a branch deliverable and answers a Run's `repo_ref` against it, never against what the checkout says. It wins over a Source's repository page; a child Operation does not take its parent's, because a child with its own checkout path is another repository. |
+| `theater` | none | **Theater.** The Theater where the project is, when it is not on the Station. |
+| `trial_theater` | none | **Trial Theater.** The ephemeral Theater template a trial runs in instead of the one above. Without it a trial uses that one, and is refused when its container options mount a volume or pass an environment variable (`-v`, `-e`, `--mount`), which would reach the Operation's own files or secrets. |
+| `config` | none | **Project settings directory.** Where this project's own settings are, when they are not in its checkout's `.ai6`. |
+| `private` | `false` | **Private.** Keep this Operation's work off any route whose source may train on what it is sent. Set it for a project whose text must not reach such a source; unset, its Runs may use those routes. |
+| `roster` | none | **Agents.** The Agents allowed to work here, by codename. Empty allows every Agent. |
+| `clearance` | `field` | **Highest clearance.** The highest clearance any Agent has while working here. |
+| `stations` | none | **Stations.** The Stations allowed to run these Missions. Empty allows every Station. |
+| `station_labels` | none | **Station labels.** Labels a Station needs before it takes these Missions, such as os = linux. |
+| `placement` | `spread` | **Placement.** Whether Missions go to the least busy place, or fill the busiest place with room. |
+| `pools` | none | **Account pools.** The account pools its Missions may draw from. Leave it unset for every pool that admits this Operation. |
+| `overlays` | none | **Overlays.** The overlays its Missions' Runs get after their Agent's loadout's, each an `[overlay.<name>]`. They add to what the loadout issues and never take any of it away. |
+| `cover` | `covert` | **Cover policy.** The rule its commits follow about naming Agents and models. |
+| `on_blown` | `flag` | **When a cover is blown.** What happens when a commit breaks the cover policy. |
+| `max_concurrent` | none | **Missions at once.** How many of its Missions may run at once. Leave it empty for no limit of its own. |
+| `on_limit` | `rotate` | **When a usage limit is hit.** What happens when a provider's usage limit stops a Run. |
+| `limit_fallback_secs` | 1,800 | **Wait when no reset time is given.** How long a Run waits when a provider reports a limit but no reset time. |
+| `on_lost` | `retry` | **When a Run is lost.** What happens when a Run is lost with its Station. |
+| `lost_after_secs` | 45 | **Lost after.** How long a Run's runner may stay out of reach before its Station gives it up as lost. |
+| `locked` | none | **Locked keys.** Keys whose value here is a ceiling for every Operation under it: a child may set one tighter, never past it, and `inherit = false` is no way out. Leave it empty to lock none. |
+| `memory_write` | none | **Agents who write its memory at once.** The clearance from which an Agent changes this Operation's memory at once, `field` or `00`. Below it, or with none, its change is a proposal a person decides. |
+| `vetting` | none | **Vetting.** How briefs are checked before they are placed. |
+| `web` | `denied` | **Web.** What its Missions' web tools may reach: nothing (the default), only the hosts listed in Web hosts, or everything the Station reaches and web search. |
+| `web_hosts` | none | **Web hosts.** The hosts a Mission's WebFetch reaches when Web is limited: a name, or `*.name` for every name under it. |
+| `web_denied` | `loopback`, `link-local`, `metadata`, `private` | **Web denied.** What its Missions' web tools may not reach, however Web is set: categories (loopback, private, link-local, metadata), networks, addresses and host names. The default is loopback, link-local, metadata and private: the Station's own machine, its network and the cloud metadata services. The check looks at the addresses a name resolves to before the fetch, so it does not see a redirect or a changed address; an entry removed can be fetched. |
+| `sources` | none | **Work sources.** Trackers and CI this Operation takes briefs from; each source's settings are its own. |
+| `intake` | `charge` | **Source intake.** Whether Source items are reported to the charge, which decides what each becomes, or queued as briefs at once. |
+| `intake_role` | none | **Role an intake brief takes when nothing names one.** The Agent role the first run of a Source item takes when nothing else names one: the role its assessment gives comes first, then one the queued brief already has. It must be a role of the roster. Unset, the run takes none. |
+| `sleepers` | none | **Standing orders.** Briefs queued on a schedule, once an operator authorizes them. |
+<!-- schema:record.operation:end -->
+
 ## Workspace
 
 `workspace` says where a Mission's Agent works. A **safe-house provider** makes the
@@ -75,11 +119,22 @@ workspace: `git` cuts a worktree on a new branch under the AI6 state directory. 
 untouched safe house is removed when the Mission ends; one with changes is retained and
 recorded in the Mission report.
 
+The `workspace` table takes these keys. With no safe house, Missions work in `path`
+directly and cover is not checked.
+
+<!-- schema:record.operation.workspace:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `provider` | `git` when the path is a Git checkout, else none | The safe-house provider ID. With none, Missions work in `path` directly and cover is not checked |
-| `source` | the Operation's `path` | Where the work comes from (a local path) |
-| `settings` | `{}` | The chosen safe house's own settings for this Operation, drawn in Outer Office from the provider's schema (the fields it marks `operation`). A safe house that cuts copies takes the keys below |
+| `provider` | none | **Safe house.** The safe house that makes each Mission's copy. Leave it empty to use git when the checkout is a git repository. |
+| `source` | none | **Source.** Where the work comes from, when it is not the checkout path. |
+| `settings` | none | **Safe house settings.** The chosen safe house's own settings for this Operation. |
+<!-- schema:record.operation.workspace:end -->
+
+A safe house that cuts copies takes these in `settings`, which Outer Office draws from the
+provider's schema:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
 | `settings.base` | `HEAD` | Revision a safe house starts from |
 | `settings.branch` | `{id}-{slug}` | Branch name template; `{id}`, `{slug}` and `{operation}` are filled in |
 | `settings.isolate` | `true` | Each Mission has a copy (a Git worktree) with a branch of its own. The Station makes, reads, saves and removes it through a git directory of its own, so nothing the checkout's or the copy's configuration, hooks, attributes or submodules name is started by the Station; the Run's own Git goes by them as usual. An object a partial clone lacks, or a Git LFS file the checkout does not have, is fetched from the Operation's `repository`, and is an error without one. The server a project's `.lfsconfig` names is not asked: run `git lfs fetch` in the checkout, or set `lfs.url` in the Station user's own Git configuration. `false` works in `source` itself instead of a separate copy: no branch of its own, no checkpoints, never removed. The Station reads the work there through a git directory of its own, so nothing the checkout's configuration, hooks or submodules name is started; its line-ending, ignore, file-mode and diff-layout settings hold. A changed Git LFS file shows as its pointer; one of another filter that only the checkout defines shows as the file holds it |
@@ -118,6 +173,31 @@ on_blown = "fail" # or "flag"
 The identity is applied as the Git author and committer. AI6 checks Mission commits
 against the configured cover policy and records any violations in the Mission report.
 
+The `cover_identity` table is the author of the commits:
+
+<!-- schema:record.operation.cover_identity:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `name` | none | **Author name.** The name on its commits. |
+| `email` | none | **Author email.** The email address on its commits. |
+<!-- schema:record.operation.cover_identity:end -->
+
+`cover` names `covert`, `partial`, `overt` or a `[cover.<name>]` record of your own, which
+takes these keys:
+
+<!-- schema:record.cover:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `description` | empty | **Description.** What this cover is for. |
+| `agent_author` | `false` | **Agent as author.** Let an Agent be the commit's author, instead of the Operation's commit author. |
+| `model` | `false` | **Name the model.** Let commits name the model. |
+| `announce` | `false` | **Say it was generated.** Let commits say they were generated, as a footer or a mark. |
+| `trailers` | none | **Allowed attribution lines.** Attribution lines commits may carry, such as Co-Authored-By. |
+| `suggest` | empty | **Suggested attribution line.** The attribution line Agents are told to use; {agent} and {model} are filled in. |
+| `footer` | empty | **Required footer.** Text every commit must end with. |
+| `forbid` | none | **Forbidden text.** Patterns no commit message may match, as regular expressions. |
+<!-- schema:record.cover:end -->
+
 ## Provider limits
 
 When a provider refuses work until a quota resets (a usage or rate limit), the Operation
@@ -132,7 +212,7 @@ pools = ["claude-team"]    # the account pools its Missions may draw from; defau
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `on_limit` | `rotate` | `rotate` moves the Run to another account of its [pools](agents.md#account-pools) that has headroom: a Claude Run on an environment credential resumes the same Run there; a Codex or `config-dir` Run, whose history stays with its account, is tried again as a new run with a hand-off. Without a pooled account to move to it waits. `wait` parks the Mission and resumes the same Run when the quota resets. `backup` posts the next qualified Agent whose handler is different, as a new run in the same safe house, and parks only when there is none |
+| `on_limit` | `rotate` | `rotate` moves the Run to another account of its [pools](credentials.md#account-pools) that has headroom: a Claude Run on an environment credential resumes the same Run there; a Codex or `config-dir` Run, whose history stays with its account, is tried again as a new run with a hand-off. Without a pooled account to move to it waits. `wait` parks the Mission and resumes the same Run when the quota resets. `backup` posts the next qualified Agent whose handler is different, as a new run in the same safe house, and parks only when there is none |
 | `pools` | every pool | The account pools whose own `operations` admit this Operation that its Missions may use; an empty list uses none |
 | `limit_fallback_secs` | `1800` | Seconds to park when the provider reports no reset time (or one already past). Must be above zero |
 
@@ -277,18 +357,36 @@ lists its own (`reply_authors` and `labels` on all three, `reply_min_access` on 
 `status_labels` and `status_transitions` name a label or a workflow transition for `working`,
 `waiting`, `paused`, `done` and `failed`.
 
+`status_labels` (a label each) and `status_transitions` (a workflow transition each) take
+the same keys:
+
+<!-- schema:record.source.status_labels:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `working` | none | **While working.** While an Agent works. |
+| `waiting` | none | **While waiting for an answer.** While the Mission waits for an answer on the issue. |
+| `paused` | none | **While paused.** While the Mission is paused. |
+| `done` | none | **When done.** When the Mission ended successfully. |
+| `failed` | none | **When failed.** When the Mission ended without completing. |
+<!-- schema:record.source.status_labels:end -->
+
 `preflight` asks, before a brief of the instance is placed, whether its change is already on the
 Operation's target branch (`workspace.settings.base`; a `HEAD` or commit base asks the repository's
 default branch). Both parts are off, and turning one on is not reported
 ([work already on the branch](missions.md#work-already-on-the-branch)):
 
+The `preflight` table takes these keys. `check` is skipped for a brief that a plan or output
+review applies to, and `settle_unverified = true` is reported.
+
+<!-- schema:record.source.preflight:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `check` | `false` | Ask the instance's Tracker whether the issue is closed as completed, a pull or merge request linked to it was merged into the branch, or a commit on it closes the issue. Proof settles the brief as `already_implemented`, with no Run; what the tracker cannot answer lets the brief go on. Skipped for a brief a plan or output review applies to. |
-| `decide` | `false` | Give the first turn of the Run to one question, answered through a tool that exists for that turn only: is the work already on the branch? `done` ends the Mission as `already_implemented` through the same review and verification as any Mission; anything else goes on with the brief in the same Run. |
-| `decide_secs` | 300 | Seconds the deciding turn may take; past them the question is dropped and the brief goes on. |
-| `settle_unverified` | `false` | Settle a brief the tracker proves already implemented at once. By default it is held for a person, who confirms it or releases it to be placed. `true` is reported. |
-| `decide_tokens` | none | Tokens the deciding turn may spend, counted in the Run's usage; past them the question is dropped. Unset leaves the time bound alone. |
+| `check` | `false` | **Check the tracker first.** Ask the tracker what it already knows before the brief is placed: whether the issue is closed as completed, a pull or merge request linked to it was merged into the target branch, or a commit on that branch says it closes the issue. What the tracker proves settles the brief as `already_implemented` with no Run; what it cannot answer lets the brief go on. |
+| `decide` | `false` | **Ask the Agent first.** Give the first turn of the Run to one narrow question, whether the work is already on the target branch, answered through a tool before the real brief is sent in the same Run. A "done" answer settles the brief as `already_implemented`, through the review and verification the Operation requires; any other answer goes on with the brief. Not asked of a Mission whose plan is reviewed first. |
+| `decide_secs` | 300 | **The deciding turn may take.** Seconds the deciding turn may take; past it the question is dropped and the brief goes on. |
+| `decide_tokens` | none | **The deciding turn may spend.** Tokens the deciding turn may spend; past them the question is dropped and the brief goes on. Unset leaves only the time bound. |
+| `settle_unverified` | `false` | **Settle without verification.** Settle a brief the tracker proves already implemented at once, without a person's verification. By default such a brief is held for a person, who confirms that it is done or releases it to be placed, as a finished Mission waits for verification. |
+<!-- schema:record.source.preflight:end -->
 
 `comments` chooses which of its own comments AI6 writes on the instance's issues: `off`, `claim-only`
 (the progress status: working, waiting, paused), `settle-only` (the report when the Mission ends, and
@@ -301,6 +399,16 @@ the Mission, its branch and its Agent.
 `decisions = { approvers = ["ACCOUNT-ID"] }` lets those accounts decide a Mission's green ink with
 a `/approve` or `/reject REASON` comment on its linked item; it is off without approvers
 ([Missions](missions.md#deciding-green-ink-from-the-tracker)).
+
+The `decisions` table takes these keys:
+
+<!-- schema:record.source.decisions:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `approvers` | none | **Approvers.** The tracker's account IDs whose `/approve` and `/reject` comments decide green ink. Empty turns tracker decisions off, and such comments are ordinary comments. |
+| `approval_secs` | none | **An approval lasts.** Seconds an approval given by comment covers its step; the same default as an approval given in the app when unset. |
+| `clock_skew_secs` | none | **Tracker clock skew.** Seconds the tracker's clock may be ahead of the Station's. A comment decides the revision that waited when it was made, by the tracker's own time, so one made less than this long after the Agent asked again may have been written before it: it decides nothing, and its author comments again. |
+<!-- schema:record.source.decisions:end -->
 
 `retakes` (default 1; `0` turns it off; no upper limit) bounds how many times an item whose Mission
 failed is queued again, as the same Mission's next run, while the item still reads as labeled for work. A
@@ -317,7 +425,7 @@ the provider's main target, as in `sources = { jira = "GUA" }`.
 
 `[operation.ID.issues]` says what AI6 writes on the issues a Mission is linked to, and how
 much ([Linked issues](missions.md#linked-issues)). Strict unless configured. A value outside the
-[policy in force](configuration.md#policies-the-policies-record) is printed when a Station starts and listed on the
+[policy in force](policies.md#policies-the-policies-record) is printed when a Station starts and listed on the
 Operation's page.
 
 ```toml
@@ -369,8 +477,8 @@ formatting = "Lead with the result. Remove internal identifiers and paths."
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `role` | `publisher` | **Publisher role.** The Agent role that reviews drafts. |
-| `tone` | `` | **Tone.** The tone to use in the tracker. |
-| `formatting` | `` | **Formatting and redaction.** Formatting and redaction instructions. |
+| `tone` | empty | **Tone.** The tone to use in the tracker. |
+| `formatting` | empty | **Formatting and redaction.** Formatting and redaction instructions. |
 <!-- schema:record.operation.issues.publisher:end -->
 
 Register the role and assign it to an Agent. Configure model authentication in the
@@ -385,8 +493,8 @@ the reviewed text. Omit `publisher` to send directly through the same outbox.
 
 `green_ink` says which irreversible steps an Agent must ask a person to sign
 ([Green ink](missions.md#green-ink)). The default, `strict`, asks for every governed step
-at every clearance and lets no `desk` Agent ask; `licensed` also lets `00` Agents push and
-merge without asking. Every key overrides the preset:
+at every clearance and lets no `desk` Agent ask; `licensed` also lets `00` Agents push,
+merge and close linked issues without asking. Every key overrides the preset:
 
 ```toml
 [operation.G.green_ink]
@@ -404,20 +512,28 @@ deny = ["release refs/tags/v0.*"]        # KIND PATTERN: refused before anything
 park = ["merge PR 7"]                    # KIND PATTERN: always waits for a person
 ```
 
+The `green_ink` table takes these keys, and a key left out comes from the preset. An Agent may
+not ask for a kind of step that is not governed, and each clearance named in `unattended`
+replaces that clearance's list.
+
+<!-- schema:record.operation.green_ink:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `preset` | `strict` | Starting point for the keys left out |
-| `kinds` | none | Step kinds the Operation governs besides the built-ins; an Agent may not ask for an ungoverned kind |
-| `requesters` | `["field", "00"]` | Clearances whose Agents may ask |
-| `unattended` | none (`licensed`: `00 = ["push", "merge", "issue-close"]`) | Kinds a clearance takes without asking; each clearance named replaces its list |
-| `protected` | `refs/heads/main`, `refs/heads/master`, `refs/heads/release/*`, `refs/tags/*` | Ref globs a `push` needs green ink for; a push elsewhere does not |
-| `request_ttl_secs` | `86400` | How long a request waits for a decision |
-| `approval_ttl_secs` | `3600` | How long an approval covers its step when the signer does not choose |
-| `coalesce` | `incident` | One open green ink decision per Mission. `step` groups requests by the exact step |
-| `pause_lane` | `true` | Holds further attempts on the same Mission while a green ink request waits for a person |
-| `check_issue_links` | `true` | An `issue-close`, `issue-assign` or `issue-comment` request is refused unless it names an issue the Mission is actively linked to, with the links named in the refusal. `false` lets any well-formed issue be asked for, and is reported |
-| `deny` | none | Steps refused outright, each `KIND PATTERN` (a glob on the target; a pushed or released ref is matched by its full name). No request is filed for one |
-| `park` | none | Steps that always wait for a person, whatever the clearance, `unattended` list or class authorisation says |
+| `preset` | `strict` | **Starting point.** A starting point the values below are laid over. |
+| `kinds` | none | **More kinds of step.** More kinds of step that wait for a person, beside the built-in ones. |
+| `requesters` | `field`, `00` | **Who may ask.** The clearances whose Agents may ask. |
+| `unattended` | see meaning | **Without asking.** For each clearance (desk, field or 00), the kinds of step it takes without asking. Default: the preset's. `strict` names none; `licensed` lets `00` push, merge and close linked issues. |
+| `protected` | see meaning | **Protected branches.** Branch patterns a push to which always waits for a person, such as main. Default: `refs/heads/main`, `refs/heads/master`, `refs/heads/release/*` and `refs/tags/*`. |
+| `request_ttl_secs` | 86,400 (a day) | **A request waits.** How long a request waits for a decision before it expires as refused. |
+| `approval_ttl_secs` | 3,600 | **An approval lasts.** How long an approval covers its step when the signer does not choose. A standing Mission whose windows are further apart than this loses the approval before it can spend it. |
+| `coalesce` | incident | **Coalesce requests.** Group open requests by Mission incident or by exact step. |
+| `pause_lane` | `true` | **Pause the Mission route.** Pause further attempts on the Mission's route while a decision waits for a person. |
+| `check_issue_links` | `true` | **Refuse issues the Mission is not linked to.** Refuse an `issue-close`, `issue-assign` or `issue-comment` request for an issue the Mission is not linked to. Off, any well-formed issue is filed, linked or not. |
+| `deny` | none | **Steps refused outright.** Steps refused outright, each as `KIND PATTERN` (a glob on the target; a pushed or released ref is matched by its full name), such as `release refs/tags/v0.*`. No request is filed for one. |
+| `park` | none | **Steps that always wait for a person.** Steps that always wait for a person, each as `KIND PATTERN`: no clearance, unattended list or class authorisation lets one through. |
+| `charge_decides` | see meaning | **Kinds its charge decides.** The kinds of step the Operation's charge decides, audited, without a person. Default: every built-in kind but `clearance`. `[]` leaves every request for a person. |
+| `person` | none | **Kinds a person decides.** The kinds of step this Operation asks a person for although its charge could decide them, such as `release`. The Operation's rules say so, AI6 enforces it and the charge reads it. |
+<!-- schema:record.operation.green_ink:end -->
 
 A request is refused when it is filed if its target names nothing a person can decide on, so no
 one signs blind: a `merge` target is `PR N`, `PR OWNER/REPO#N` or the URL of a pull or merge
@@ -440,13 +556,13 @@ setting that is outside the policy in force; under the shipped `default` that in
 ## Private Operations
 
 `private = true` keeps an Operation's Missions off every route whose source may train on what it is
-sent (a route marked `trains_on_input`, [Agents](agents.md#routes)). Such a route is passed over
+sent (a route marked `trains_on_input`, [Agents](credentials.md#routes)). Such a route is passed over
 for its Runs, with the reason in the Mission's record; an Agent whose routes are all marked waits.
 It is off by default, and a subordinate Operation that sets `private = false`, or `inherit =
 false`, lifts it from its parent. A watch (charge) of an Operation follows its mark; Moneypenny's
 conversations name no Operation, so `[assistant] conversations_private` keeps them off those routes
 ([Moneypenny](assistant.md#routes-and-quota)). An Operation that is not marked uses those routes; a private
-[overlay](agents.md#overlays) does the same for the Runs that carry it.
+[overlay](loadouts.md#overlays) does the same for the Runs that carry it.
 
 ## Harness project settings
 
@@ -464,6 +580,15 @@ written all of it ([Hooks](hooks.md)).
 project_settings = "pinned"       # ignore (default) | pinned | load
 pin = "sha256:..."                # what `ai6 harness pin DIR` prints
 ```
+
+The `harness` table takes these keys:
+
+<!-- schema:record.operation.harness:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `project_settings` | `ignore` | **Settings in the checkout.** What a harness may do with the settings its working directory carries. |
+| `pin` | none | **Pinned digest.** The digest those settings must have, from `ai6 harness pin DIR`. |
+<!-- schema:record.operation.harness:end -->
 
 | `project_settings` | The harness loads |
 | --- | --- |
@@ -608,7 +733,7 @@ path = "~/projects/fortitude-south"
   Operation's own `parent` and `inherit`. A child does not read its parent's `.ai6/agents` file either.
 - **`inherit = false`** takes no policy from above, and nothing under it takes policy from
   above it either. The Operation stays in the tree for [access](access.md#the-access-policy),
-  [pools](agents.md#account-pools) and [Cables](agents.md#cables). A child cannot return a
+  [pools](credentials.md#account-pools) and [Cables](cables.md#cables). A child cannot return a
   parent's key to unset in any other way.
 - **Counters stay per Operation**: `max_concurrent`, `budget.operation_cost_usd_per_day` and
   the vetting rates count the one Operation, never its children.
@@ -670,6 +795,16 @@ path = "~/projects/fortitude-south"
 Universal Exports serves the resolved record and the Operation that wrote each key (`GET
 /v1/user/roster/operation/{id}/effective`); `ai6ctl operations show G --effective` prints
 it, and Outer Office marks each inherited key "from P".
+
+The `subtree` table of an Operation takes these keys. `parent`, `inherit` and `locked` are
+keys of [the record](#the-records-keys).
+
+<!-- schema:record.operation.subtree:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `max_concurrent` | none | **Missions at once, whole subtree.** How many Missions may run at once in this Operation and everything under it. Leave it empty for no limit. |
+| `cost_usd_per_day` | none | **Dollars per day, whole subtree.** The dollars the Missions of this Operation and everything under it may spend in one UTC day. Leave it empty for no limit. |
+<!-- schema:record.operation.subtree:end -->
 
 ## An Operation's page in Outer Office
 
@@ -746,7 +881,7 @@ bootstrap says about them: where the provider is.
   through Outer Office.
 
 Each Station reads its loadouts and Cable settings from the same provider, as the `loadout`
-families and `cables` record ([Configuration](configuration.md#configuration-providers)).
+families and `cables` record ([Configuration](configuration-providers.md#configuration-providers)).
 
 ### Changing the configuration of running Stations
 
@@ -766,7 +901,7 @@ withdraws the ones it no longer has. A secret's value is read from its source ea
 is leased, so it never needs a reload.
 
 Almost every family applies live. What waits for a restart, and why, is listed in
-[Configuration](configuration.md#what-stays-restart-only); the bootstrap file `ai6.cfg` (listen
+[Configuration](configuration-providers.md#what-stays-restart-only); the bootstrap file `ai6.cfg` (listen
 address, Registry and provider locations, Station ID, plugin paths, the Headquarters lease) is
 read at start only.
 

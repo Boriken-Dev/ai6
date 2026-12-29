@@ -35,6 +35,15 @@ A policy, a seat that names an Agent or role the global roster does not have, or
 names a policy that does not exist, makes the configuration invalid. A review reads only the
 global roster: a checkout's `.ai6/` files have no say in what reviews a Mission.
 
+The `arbiter` seat of a policy names an Agent or a role, one of the two:
+
+<!-- schema:record.review.arbiter:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `agent` | none | **Agent.** The Agent who arbitrates, by codename; leave it empty to name a role. |
+| `role` | none | **Role.** The role an Agent must hold to arbitrate; leave it empty to name an Agent. |
+<!-- schema:record.review.arbiter:end -->
+
 ## How votes decide
 
 A vote is `pass`, `redo` with reasons, or `abstain`.
@@ -70,6 +79,15 @@ A vote is `pass`, `redo` with reasons, or `abstain`.
 
 The Mission's, then the role's, then the Operation's. A brief names a policy per gate in its `data`:
 `{ "review": { "output": "two-models" } }`.
+
+The `review` table of an Operation, and of a role, takes these keys:
+
+<!-- schema:record.operation.review:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `plan` | none | **Review the plan.** The policy that reviews a plan before work starts, or none. |
+| `output` | none | **Review the output.** The policy that reviews the output before the Mission is done, or none. |
+<!-- schema:record.operation.review:end -->
 
 | Who wrote the brief | Naming a stricter policy | Naming one that asks less, or `none` |
 | --- | --- | --- |
@@ -111,7 +129,7 @@ Each reviewer's turn is an answer-only Run of its own, on the Station's own host
 that changes anything, in an empty directory, started as a [Chief of Staff review](missions.md#vetting-and-held-briefs)
 is. It gets the goals, the Agent's own report (which is where any test results are: AI6 runs no
 tests of its own), the branch, its commits and the change, each cut to the Station's
-[`[review]` limits](configuration.md), a cut one saying so.
+[`[review]` limits](records.md#station-runtime-limits), a cut one saying so.
 
 Everything the author wrote, and any other reviewer's reasons in a later round, is quoted between
 markers no line of it contains. Whatever it says, it reaches a decision only through a reviewer's

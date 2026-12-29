@@ -458,8 +458,10 @@ pub enum GreenInkPreset {
     /// default.
     #[schema(label = "Strict: every step waits for a person")]
     Strict,
-    /// As `strict`, except `00` Agents push and merge without asking.
-    #[schema(label = "Licensed: as strict, but 00 Agents push and merge without asking")]
+    /// As `strict`, except `00` Agents push, merge and close linked issues without asking.
+    #[schema(
+        label = "Licensed: as strict, but 00 Agents push, merge and close linked issues without asking"
+    )]
     Licensed,
 }
 
@@ -729,19 +731,22 @@ impl GreenInkPolicy {
 )]
 #[map(deny_unknown_fields)]
 pub struct GreenInkDefinition {
-    /// A starting point the values below are laid over.
+    /// A starting point the values below are laid over. Default: `strict`.
     #[schema(title = "Starting point")]
     preset: Option<GreenInkPreset>,
     /// More kinds of step that wait for a person, beside the built-in ones.
     #[schema(title = "More kinds of step")]
     kinds: Option<Vec<String>>,
-    /// The clearances whose Agents may ask.
+    /// The clearances whose Agents may ask. Default: `field`, `00`.
     #[schema(title = "Who may ask")]
     requesters: Option<Vec<ClearanceLevel>>,
     /// For each clearance (desk, field or 00), the kinds of step it takes without asking.
+    /// Default: the preset's. `strict` names none; `licensed` lets `00` push, merge and close
+    /// linked issues.
     #[schema(title = "Without asking")]
     unattended: Option<BTreeMap<String, Vec<String>>>,
-    /// Branch patterns a push to which always waits for a person, such as main.
+    /// Branch patterns a push to which always waits for a person, such as main. Default:
+    /// `refs/heads/main`, `refs/heads/master`, `refs/heads/release/*` and `refs/tags/*`.
     #[schema(title = "Protected branches")]
     protected: Option<Vec<String>>,
     /// How long a request waits for a decision before it expires as refused.

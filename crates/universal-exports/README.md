@@ -307,7 +307,7 @@ name), and the last two are printed as a warning at start.
 | `AI6_CONFIG` | The bootstrap file; must exist when set. | `ai6.cfg` in the user's, then the system's configuration directory |
 
 A secret reference in `ai6.cfg` may name an environment variable (`{ provider = "env", key =
-"NAME" }`), which is reported. The `unex` record's keys are listed in [Configuration](https://boriken-dev.github.io/ai6/configuration/).
+"NAME" }`), which is reported. The `unex` record's keys are listed in [Configuration](https://boriken-dev.github.io/ai6/records/#the-unex-record).
 
 ## Exit status
 

@@ -97,13 +97,13 @@ goes only as far as its mark, and a Report with none is marked the narrowest.
 ## Filing
 
 **Agents.** Every Agent's Run has `file_report` on its AI6 MCP server, filed against its
-Mission's Operation and linked to its Mission ([Agents](agents.md#reports)). It takes a summary
+Mission's Operation and linked to its Mission ([Agents](cables.md#reports)). It takes a summary
 (its first line is the title), detail, typed findings, a proposed priority and deadline, and the
 markings. `reports` lists and `read_report` reads what the Run may, inside `<ai6-data>`; a
 Report from another Operation marks the Run exposed as that Operation's product.
 
 The **Station charge's** `file_report` keeps its logbook, check-in and channel
-([Stations](stations.md#chief-of-station)), and is also stored as a Report of its Station, kind
+([Stations](chief-of-station.md#chief-of-station)), and is also stored as a Report of its Station, kind
 `station`, filed by the charge and linked to no Mission.
 
 An Agent's filings are rate limited per Run (`per_run`) and per scope (`per_operation`)
@@ -219,7 +219,7 @@ for it to be read, as for every Report, and nobody hides a Report from themselve
 
 A write names the revision it read and is refused (`409`, with the revision it is at) once the Report
 has moved on. Each revision it replaces is kept, up to `versions` of
-[`[registry.limits.reports]`](configuration.md) (8 by default; `0` keeps none). Forgetting a `memory`
+[`[registry.limits.reports]`](records.md#limits-the-registry-record) (8 by default; `0` keeps none). Forgetting a `memory`
 removes it with its revisions, and the audit keeps that it was forgotten and by whom, never its text.
 Tradecraft, a rule or a contact is retired instead: `closed` with the resolution `retired`, kept.
 
@@ -333,7 +333,7 @@ Markdown**, the document of [As Markdown documents](#as-markdown-documents). Mon
 
 ### Limits
 
-`[registry.limits.reports]` ([Configuration](configuration.md#limits-the-registry-record)) holds what one scope may hold of
+`[registry.limits.reports]` ([Configuration](records.md#limits-the-registry-record)) holds what one scope may hold of
 knowledge: `knowledge_text_bytes` (256 KiB, a known Report's text; observations keep `text_bytes`, 16 KiB), `scope_entries` (1,024) and `scope_bytes` (8 MiB) standing Reports, `proposals` waiting
 (64), `versions` kept of each (8), `summary_bytes`, `topics`, and for a search `search_results` (50),
 `query_bytes` (4 KiB) and `index_bytes`. Hidden Reports count toward a scope's limits, so a full scope
@@ -618,10 +618,24 @@ rating_confirms = ["mission_done", "mission_failed", "decision_approved"]
 rating_bands = [90, 75, 50, 25]                                    # percent confirmed for A, B, C, D; below, E
 ```
 
+The `[roster.reports]` table takes these keys:
+
+<!-- schema:record.roster.reports:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `classifications` | `unclassified`, `restricted`, `confidential` | **Classifications, lowest first.** A Report carries one of these or none, which is the lowest; reading it needs a clearance at or above it. |
+| `handlings` | `operation`, `compartments`, `peers` | **Handling marks, narrowest first.** How far a Report may go. |
+| `priorities` | `critical`, `high`, `normal`, `low` | **Priorities, most urgent first.** A Report's proposed or assessed urgency; one without comes last. |
+| `rating_min_reports` | 5 | **Counted Reports before a source is rated.** How many of a source's closed Reports the rule counts before it is rated; until then it stays `F`. |
+| `rating_counts` | `mission_done`, `mission_failed`, `decision_approved`, `decision_rejected`, `no_action` | **Outcomes that count toward a rating.** The outcomes of a closed Report that count toward its source's rating: `mission_done`, `mission_failed`, `decision_approved`, `decision_rejected`, `duplicate`, `related`, `no_action`. |
+| `rating_confirms` | `mission_done`, `mission_failed`, `decision_approved` | **Counted outcomes that confirm a source.** The counted outcomes that show the Report was right. |
+| `rating_bands` | 90, 75, 50, 25 | **Percent confirmed for A, B, C and D.** Percent of counted Reports confirmed at which a source is rated `A`, `B`, `C` and `D`, highest first; below the last it is `E`. |
+<!-- schema:record.roster.reports:end -->
+
 A Report filed or remarked with a value outside these lists is refused. One already stored with a
 classification since removed from the list is shown to nobody but by its ID and markings.
 
 Sizes, counts and rates are Registry limits, `[registry.limits.reports]` of the `registry` record of the configuration provider, applied by
-the Stations and the gateway alike at the next poll, with no restart ([Configuration](configuration.md#limits-the-registry-record)):
+the Stations and the gateway alike at the next poll, with no restart ([Configuration](records.md#limits-the-registry-record)):
 `record_bytes`, `reports`, `text_bytes`, `name_bytes`, `links`, `page`, `per_run`,
 `per_operation`, `window` and `keep_closed`.

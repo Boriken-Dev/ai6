@@ -288,7 +288,7 @@ Moneypenny's views come from the gateway after sign-in: `lib/wire/vocabularies.d
 `lib/wire/vocabularies.g.dart` and `view_catalog.g.dart` are the copies of the version the app was built
 with, for the preview, the tests and a gateway that does not serve them; `app_routes.g.dart` is the
 table of the app's pages and their fields. The same `settings_reference` command writes all three.
-[What Outer Office reads from the gateway](../../docs/configuration.md#what-outer-office-reads-from-the-gateway)
+[What Outer Office reads from the gateway](../../docs/clients.md#what-outer-office-reads-from-the-gateway)
 says what happens when the two are of different versions.
 
 The forms need the `guatiao_intake` surface and `ai6.cfg` the `guatiao_serde` one (`lib/settings/oo_config.dart`
@@ -568,7 +568,7 @@ Moneypenny's chat is hidden behind the top bar's Moneypenny button until opened;
 the button says she answered or proposed something meanwhile. Docked, it sits beside the
 page from 1200 px wide (drag the handle, or focus it and use the arrow keys, to make it 320
 to 720 px wide; `ai6.cfg`'s `[oo.chat]` changes these and its other sizes, see
-[Configuration](https://boriken-dev.github.io/ai6/configuration/)), is a modal sheet over the
+[Configuration](https://boriken-dev.github.io/ai6/clients/#outer-office-unex-and-oo)), is a modal sheet over the
 page from 900 px, and fills the screen below
 that. Expanded, it takes the centre, the rail stays, and the page keeps its scroll and
 filters for **Back to …**; below 900 px it is the same as docked. **Float over the page** makes

@@ -37,14 +37,27 @@ nav:
   - Architecture: architecture.md
   - Organization: organization.md
   - Access and sign-in: access.md
-  - Configuration: configuration.md
+  - Configuration:
+      - The bootstrap file: configuration.md
+      - Policies: policies.md
+      - Configuration providers: configuration-providers.md
+      - Records and limits: records.md
+      - Clients: clients.md
   - Stricter profiles: profiles.md
   - Guides:
       - Operations: operations.md
       - Stations and failover: stations.md
+      - Chief of Station: chief-of-station.md
+      - Identity, pairing and the gateway link: identity.md
+      - The Station's Bohío node: bohio-node.md
+      - "Provider libraries: pins and publishers": provider-libraries.md
       - Theaters: theaters.md
       - Missions and intake: missions.md
       - Agents and clearance: agents.md
+      - What a Run may call: run-tools.md
+      - Credentials and accounts: credentials.md
+      - Loadouts and overlays: loadouts.md
+      - Cables and Reports: cables.md
       - Charges: charges.md
       - Compartments: compartments.md
       - Liaison, A2A as Cables: liaison.md

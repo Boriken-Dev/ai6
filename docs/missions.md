@@ -155,7 +155,7 @@ request: the charge that assigns the Mission chooses its Agent and its loadouts 
 from the request is written on the Mission's timeline (`loadouts-assigned`), and with no charge deciding the
 request stands. Two loadouts that conflict (a different sandbox profile, a different value of one variable) are
 refused at the assignment, naming both and the item, and a role's `loadouts` list refuses one it does not accept,
-naming the role. An Agent has no loadout of its own; [Loadouts](agents.md#loadouts-are-catalog-entries-the-charge-assigns)
+naming the role. An Agent has no loadout of its own; [Loadouts](loadouts.md#loadouts-are-catalog-entries-the-charge-assigns)
 has the rest.
 
 `"stations": ["ID", ...]` pins the Mission to those Stations. A pin is an exact Station ID (`[station]
@@ -256,6 +256,15 @@ An Operation can have its done and failed Missions deleted by itself once they a
 settled_missions = "30d"   # 45s, 90m, 12h or 30d; unset keeps every Mission
 max_per_pass = 100         # most Missions one pass removes from the Operation, oldest first; "none" lifts it
 ```
+
+The `retention` table takes these keys:
+
+<!-- schema:record.operation.retention:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `settled_missions` | none | **Keep settled Missions for.** How long a done or failed Mission is kept after it settled, such as `30d`, `12h`, `90m` or `45s`. Leave it empty to keep every Mission: nothing is purged unless this is set. |
+| `max_per_pass` | 100 | **Most Missions one pass removes.** Missions one pass removes from this Operation, oldest first; `none` removes every one that is due. |
+<!-- schema:record.operation.retention:end -->
 
 A Mission is old once its last Run ended that long ago, or once its brief was made when it never had a
 Run; a brief with neither time is never purged, and neither is a Mission that is queued, working or has
@@ -727,7 +736,7 @@ person = ["release"]            # kinds a person decides, though the charge coul
 # charge_decides = []           # or: leave every kind to a person
 ```
 
-The `attended` [policy](configuration.md) keeps today's behaviour: its rule for `green_ink.charge_decides` is `[]`, so
+The `attended` [policy](policies.md) keeps today's behaviour: its rule for `green_ink.charge_decides` is `[]`, so
 the Station routes every request to a person and reports an Operation that lists kinds. An Operation with no
 charge, a step parked or denied by the Operation's `park` and `deny` lists, a request the Station asks always, and
 a `clearance` or `secret-use` request are a person's. A request that expires undecided is asked again (`default_on_expiry =
@@ -1017,7 +1026,7 @@ approval is not tied to one commit.
 The **credential** is the guarantee. A loadout secret marked `green_ink` (say, the token
 that can push to `main`) reaches a Run only while the Mission holds a live approval of a
 kind and target it names, once per approval on any Station, and its lease is revoked as soon
-as the approval expires or is revoked (see [Credentials](agents.md#credentials)). Credentials already on the
+as the approval expires or is revoked (see [Credentials](credentials.md#credentials)). Credentials already on the
 Theater are outside that, which is why the Station reports them.
 
 ## Activity timeline
@@ -1379,13 +1388,13 @@ tells it to carry on; the Mission returns to `working`. Parking survives a daemo
 and an operator can resume a parked Mission early with the ordinary resume request.
 
 **A reset time only says when to look first.** A limit can lift early, or move later, so a Station reads
-the usage of a limited pool account again, with no model turn, [on its own interval](agents.md#reading-usage-again):
+the usage of a limited pool account again, with no model turn, [on its own interval](credentials.md#reading-usage-again):
 room for the Mission's model frees the account and resumes the Missions parked on it at the next scheduler
 pass, hours before the time they were parked to; a reset the provider moved later parks them to the new time.
 
 An Operation chooses the response with `on_limit` ([settings](operations.md#provider-limits)):
 
-- `rotate` (the default, also for a Mission outside any Operation) first marks the Run's [pool account](agents.md#account-pools)
+- `rotate` (the default, also for a Mission outside any Operation) first marks the Run's [pool account](credentials.md#account-pools)
   limited until the reset and frees it. When another account of the Agent's pools has
   headroom, a Run whose history goes with it (Claude Code on an environment
   credential, moving to another environment credential) is parked only until the next
@@ -1412,7 +1421,7 @@ when every account is limited) is recorded once on the Operation's timeline (`ac
 `waiting`), and the brief is placed on the first pass after an account frees up.
 Outer Office's **Account pools** view and `ai6ctl pools --operation <id>` show each account's
 Runs, quota used, limit and tokens today (`pool.read`); an account's usage is read from its provider only when
-something asks ([Reading usage again](agents.md#reading-usage-again)).
+something asks ([Reading usage again](credentials.md#reading-usage-again)).
 
 ### Budgets, exposure and quarantine
 
@@ -1580,7 +1589,7 @@ the charge, or a person, decides it** ([Items are Reports](#items-are-reports)).
   Operation's cover policy allows. `covert` says only that the work finished or could not
   be completed, and the branch; `partial` adds that AI helped and the Mission ID; `overt`
   also names the Agent and the provider IDs. `partial` and `overt` also list the tools
-  the harness [refused in its last turn](agents.md#what-a-claude-code-mission-may-call). A report
+  the harness [refused in its last turn](run-tools.md#what-a-claude-code-mission-may-call). A report
   that fails is retried a few times, then dropped.
 - **Limits.** Jira issues are not transitioned when a Mission starts, only when it ends.
   Review comments reach a Mission only while it is unfinished (see Review comments below).
@@ -1938,7 +1947,7 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
 - **Loadouts.** `loadouts = ["read-only", "review-tools"]` asks for catalog entries (`[loadout.<id>]`) for every
   brief the Sleeper queues, in the order they combine, and the brief carries them as a person's request
   for a Mission does. The check is the one a person's Mission, the loadout preview and the Sleeper share
-  ([Loadouts](agents.md#loadouts-are-catalog-entries-the-charge-assigns)): the person who authorizes
+  ([Loadouts](loadouts.md#loadouts-are-catalog-entries-the-charge-assigns)): the person who authorizes
   the Sleeper needs `config.read` on `config:loadout`, the role it asks for (else the Operation's intake
   role) must accept each entry, and the catalog of the Station its briefs are limited to (the global one
   when `stations` is empty; a Sleeper limited to several Stations is left to the one that claims the

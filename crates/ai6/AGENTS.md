@@ -456,7 +456,7 @@ outcome's other keys (Run IDs, who recovered it) are not part of a product.
 pub fn schema(section: &str) -> Option<serde_json::Value>;   // a dotted path: provider, record.registry.limits.runs, record.station.scheduler
 pub fn sections() -> Vec<(String, String)>;                  // every table's path and title
 pub mod reference {
-    pub const DOCS: [&str; 4];                               // the docs holding generated tables
+    pub const DOCS: [&str; 16];                              // the docs holding generated tables
     pub const OO_DART: &str;                                 // Outer Office's copy of [oo]
     pub fn table(section: &str) -> Result<String, String>;   // one section's Markdown table
     pub fn rewritten(text: &str) -> Result<String, String>;  // a doc with each marked table written anew
@@ -486,7 +486,7 @@ is no JSON object nothing is in force, and its text stays in the record as `unre
 The `station` record's tables, kept by a Station as it starts (they apply at restart). Each
 table derives `ToValue`, `FromValue` and `Schema` with `deny_unknown_fields`; its keys, titles,
 defaults and units are its declaration, which `ai6 config schema record.station.<table>` prints and
-`docs/configuration.md` renders. Counts and sizes are `Limit`, ceilings on durations `TimeLimit`,
+`docs/records.md` renders. Counts and sizes are `Limit`, ceilings on durations `TimeLimit`,
 other durations `Seconds`; a queue, page or attempt count is a plain integer. Not re-exported at
 the crate root: several table names repeat the Registry's (`AccountLimits`, `ApprovalLimits`,
 `AuditLimits`, `SourceLimits`, `StationLimits`).
@@ -956,7 +956,7 @@ impl AssistantViewLimits {
     pub fn set(&self) -> Vec<(&'static str, u64)>;     // the ones given
 }
 // [assistant.limits], [assistant.desk], [assistant.gateway]: #[non_exhaustive], Default = the
-// documented defaults (docs/configuration.md "Moneypenny's limits"), serde(default,
+// documented defaults (docs/records.md "Moneypenny's limits"), serde(default,
 // deny_unknown_fields); Limit / TimeLimit fields take a number, null or "none".
 pub struct AssistantLimits { pub cable_grants, message_bytes, context_bytes, event_bytes,
     events, change_bytes, change_files, commit_message_bytes, shared_bases, skills,
@@ -2500,7 +2500,7 @@ impl SqlOptions { pub fn open_registry(&self, location: &str) -> io::Result<Arc<
 ```rust
 // The `limits` of the `registry` record: one table per family, each #[non_exhaustive],
 // ToValue, FromValue, Schema, deny_unknown_fields, Default = the documented defaults
-// (docs/configuration.md "Limits"). Counts and sizes are Limit, ages TimeLimit, days u32.
+// (docs/records.md "Limits"). Counts and sizes are Limit, ages TimeLimit, days u32.
 pub struct RegistryLimits { pub accounts: AccountLimits, pub agents: AgentLimits, pub agent_roles: AgentRoleLimits,
     pub approvals: ApprovalLimits, pub assistant_log: AssistantLogLimits, pub audit: AuditLimits,
     pub briefs: BriefLimits, pub cables: CableLimits, pub clearance: ClearanceLimits,

@@ -273,7 +273,7 @@ Mission lists include only Missions with a Run registered at the gateway.
 
 ### Records
 
-The records of the configuration provider (`docs/configuration.md`), through the gateway's
+The records of the configuration provider (`docs/configuration-providers.md`), through the gateway's
 `/v1/user/roster/{kind}` and `/v1/user/resources` routes. A KIND is a family's name or its
 plural (`charge`, `agents`); every verb takes `--station ID` for a Station's own records.
 

@@ -15,7 +15,7 @@ Mission.
 
 The Operation's charge decides the Missions that wait in `verifying`
 ([Missions](missions.md#verifying)) and what the Operation's [Sources](#source-items) report. The
-Station's charge, the [Chief of Station](stations.md#chief-of-station), keeps its Station fit and
+Station's charge, the [Chief of Station](chief-of-station.md#chief-of-station), keeps its Station fit and
 provides what the Operations ask of it. [M's charge](#m-and-the-board) watches the whole deployment.
 This page describes the Run they all run in.
 
@@ -78,7 +78,7 @@ allow `00` as well, or the Agent cannot serve it.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `agent` | none | **Agent.** The Agent that keeps the charge, by codename: its handler, model, effort, route and pool account run the charge's Run. |
-| `orders` | `` | **Standing orders.** Operator standing orders the charge reads at every wake, after the platform's own duties; they extend its duties, never its tools or area. An edit applies at its next wake. |
+| `orders` | empty | **Standing orders.** Operator standing orders the charge reads at every wake, after the platform's own duties; they extend its duties, never its tools or area. An edit applies at its next wake. |
 | `orders_chars` | 8,000 | **Longest standing orders.** Characters the standing orders may run to; `none` lifts the bound. |
 | `triage` | none | **Triage Agent.** A second, cheap Agent that takes every wake first, in a Run of its own, with read-only tools over the charge's area and two decisions: it settles the wake, or escalates it to the charge's own Agent. It never acts. Without one, the charge's Agent takes every wake. |
 | `loadouts` | none | **Loadouts.** The catalog loadouts (`[loadout.<id>]`) the charge's own Runs are handed the environment of, combined in the order listed: the tools of a charge are its own, and no Agent's record names any. A loadout's secrets are never leased to a charge, which reads untrusted text. |
@@ -113,7 +113,7 @@ allow `00` as well, or the Agent cannot serve it.
 | `max_text_chars` | 500 | **Text one act records.** Characters of text one of the charge's acts records in the audit log and on the timeline (a target, a reason); the rest is cut. `none` records it whole. |
 <!-- schema:record.charge:end -->
 
-The Registry bounds what a charge's record keeps in [`[registry.limits.charges]`](configuration.md).
+The Registry bounds what a charge's record keeps in [`[registry.limits.charges]`](records.md#limits-the-registry-record).
 
 ## One Run, resumed
 
@@ -521,8 +521,8 @@ queues what people ask for each Station, which takes it with its next poll
 
 | Setting | Where | Default |
 | --- | --- | --- |
-| `history_frames`, `clients`, `client_backlog`, `waiting_prompts`, `permission_wait`, `delivery_frames`, `delivery_attempts`, `command_wait`, `retry_delay`, `call_margin`, `poll_slice`, `pause_slice` | the `station` record's `[attach]` | see [Configuration](configuration.md) |
-| `clients`, `queue`, `backlog`, `prompt_bytes`, `frame_slack`, `socket_bytes`, `hello_timeout`, `max_wait`, `poll_wait`, `recheck_every` | the `unex` record's `[attach]` | see [Configuration](configuration.md) |
+| `history_frames`, `clients`, `client_backlog`, `waiting_prompts`, `permission_wait`, `delivery_frames`, `delivery_attempts`, `command_wait`, `retry_delay`, `call_margin`, `poll_slice`, `pause_slice` | the `station` record's `[attach]` | see [Configuration](records.md#station-runtime-limits) |
+| `clients`, `queue`, `backlog`, `prompt_bytes`, `frame_slack`, `socket_bytes`, `hello_timeout`, `max_wait`, `poll_wait`, `recheck_every` | the `unex` record's `[attach]` | see [Configuration](records.md#universal-exports-limits) |
 
 None has a floor; `none` lifts each bound that is a count or a time limit.
 
@@ -545,7 +545,7 @@ A charge's tools are its scope's, and their rules are Station code:
 
 - **Cables**, on a charge whose Cables have an Operation: its own, or for M's and a Station's charge
   the `operation` its table names. It sends, reads and replies under that Operation's Cable grants
-  like any Agent ([Agents](agents.md#cables)).
+  like any Agent ([Agents](cables.md#cables)).
 - **The area tools**, on every charge, each acting in the charge's own scope
   ([below](#keeping-the-area-working)): `board`, `settle_mission`, `retry_mission`,
   `resume_mission`, `cancel_mission`, `wake_charge` and `notify_person`, and for a Station's charge
@@ -557,15 +557,15 @@ A charge's tools are its scope's, and their rules are Station code:
   has cleared (its answer and `open_reports` say which still stand).
 - **The Station charge's tools**, on a Station's charge: `station_report`, `file_report`,
   `tidy_safe_house`, `provision_theater`, `restart_source`, `surrender_claim` and `answer_request`, each call checking
-  that this Station still runs the charge ([Stations](stations.md#chief-of-station)), and
+  that this Station still runs the charge ([Stations](chief-of-station.md#chief-of-station)), and
   `host_exec`, `host_read`, `host_write`, `host_list` and `host_terminal`, with which it acts on its
   own host and on the Theaters it manages to keep them working, and heals its Station with them
-  ([Stations](stations.md#the-station-charge-acts-on-its-host-and-its-theaters), [healing](stations.md#healing)).
+  ([Stations](chief-of-station.md#the-station-charge-acts-on-its-host-and-its-theaters), [healing](chief-of-station.md#healing)).
 - **The Operation charge's tools**, on an Operation's charge: `operation_missions`, `mission_detail`,
   `deliverables`, `deliverable_probe`, `verify_mission`, `redispatch` and `propose_mission`
   ([below](#deciding-missions)), the read-only tools of [Reading the Operation](#reading-the-operation),
   and `request_resources` to ask a Station for what the Operation
-  needs to run ([Stations](stations.md#what-an-operation-asks-of-a-station)).
+  needs to run ([Stations](chief-of-station.md#what-an-operation-asks-of-a-station)).
 - **A triage Agent's tools**, on the Run of a charge's [triage Agent](#triage) alone: `board`,
   `mission_detail`, `charge_detail`, `station_report` (a Station's charge), `settle_wake` and
   `escalate`. None of the others exists for it.
@@ -648,7 +648,7 @@ the charge's lease. A Mission outside the charge's scope answers as one that doe
 | `wake_charge` | Wakes another charge, with an optional note | any | Operations whose Missions it holds | Stations that hold its Missions, with no note or an AI6 code only |
 | `notify_person` | Files a Report in the charge's scope for a person, saying what it found, did and could not do | yes | yes | yes |
 | `verify_mission`, `redispatch` | Decide a Mission waiting for its outcome | any Operation | never | its Operation |
-| `station_heal`, `station_host_status`, `station_host_logs`, `station_host_exec`, `station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal`, `station_repair` | Heal a dark Station (status, log, restart, then a rollback to the release before when it does not check in within `[node] health_wait`, each step audited and one Report that closes itself when the Station checks in, see [Healing](stations.md#healing)); read, run a command on, read, write and list files on, drive a terminal on, or repair another Station's host through its node, or (`station_host_*` with `theater`) do the same on a Theater that Station manages, each audited first as `charge:m` with the Station and the Theater named and judged by the repair profile in force ([M on every Station and Theater](stations.md#m-on-every-station-and-theater)); a verb the profile holds files a request, and M is woken `repair_decided:<request>` | yes | never | never |
+| `station_heal`, `station_host_status`, `station_host_logs`, `station_host_exec`, `station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal`, `station_repair` | Heal a dark Station (status, log, restart, then a rollback to the release before when it does not check in within `[node] health_wait`, each step audited and one Report that closes itself when the Station checks in, see [Healing](chief-of-station.md#healing)); read, run a command on, read, write and list files on, drive a terminal on, or repair another Station's host through its node, or (`station_host_*` with `theater`) do the same on a Theater that Station manages, each audited first as `charge:m` with the Station and the Theater named and judged by the repair profile in force ([M on every Station and Theater](provider-libraries.md#m-on-every-station-and-theater)); a verb the profile holds files a request, and M is woken `repair_decided:<request>` | yes | never | never |
 
 Outcomes are an Operation's: its 00 is the first to verify its own Missions. A Station's charge
 decides none, and a `settle_mission` on a Mission waiting for its outcome is refused; with no
@@ -696,7 +696,7 @@ decision. At `desk`, which a Keep-on-desk retirement or a lowered clearance gran
 its decisions are recommendations a person confirms.
 
 A Cable to the Operation (its coordinating role) goes to its charge alone when the Operation has one,
-and reaches it as a message ([Agents](agents.md#cables)); it creates no Mission. Only the
+and reaches it as a message ([Agents](cables.md#cables)); it creates no Mission. Only the
 Operation's own 00 Agents see it when there is no charge. A charge that leaves a Mission
 `verifying` leaves it for a person, shown on the board.
 

@@ -117,8 +117,6 @@ pub struct AssistantSettings {
     #[schema(title = "Run on an elevated Station", section = "reach", advanced)]
     #[map(default)]
     allow_elevated: bool,
-    /// Let her run on a Station that also runs Missions on its own host. They run as the same OS
-    /// user, so a command in one can read her tokens from her harness's environment and act as
     /// The programs her scripts may run.
     #[schema(title = "Script programs", section = "reach")]
     #[map(default = AssistantSettings::default().interpreters)]

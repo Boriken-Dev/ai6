@@ -746,7 +746,7 @@ impl SignInByTicket {
 #[map(deny_unknown_fields)]
 pub struct UnexSettings {
     /// Universal Exports' origin, where a Station publishes and `ai6ctl` and Outer Office connect.
-    /// Default: none; a Station publishes nothing, and `ai6ctl` tries its loopback default.
+    /// Unset, a Station publishes nothing and `ai6ctl` tries its loopback default. Default: none.
     #[schema(
         title = "Universal Exports' origin",
         format = "uri",

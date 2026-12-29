@@ -840,12 +840,12 @@ mod tests {
         let read = OoSettings::from_value(&guatiao_serde::from_serde(&example["oo"]).unwrap());
         assert!(read.is_ok(), "{read:?}");
 
-        let docs = repository("docs/configuration.md");
+        let docs = repository("docs/clients.md");
         let start = docs.find("```toml\n[unex]\nurl =").expect("the sample") + "```toml\n".len();
         let sample = &docs[start..];
         let sample = &sample[..sample.find("```").unwrap()];
         let sample: serde_json::Value = toml::from_str(sample).unwrap();
-        says_the_defaults(&sample, "docs/configuration.md");
+        says_the_defaults(&sample, "docs/clients.md");
     }
 
     #[test]

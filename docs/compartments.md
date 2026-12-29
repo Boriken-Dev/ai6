@@ -43,6 +43,16 @@ rate = 10.0
 burst = 50
 ```
 
+A `[compartment.<id>]` record takes these keys besides its lists:
+
+<!-- schema:record.compartment:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `description` | empty | **Description.** What this compartment is for. |
+| `actions` | none | **What it grants.** What it grants on what it covers. |
+| `min_clearance` | none | **Clearance floor.** The clearance a Run needs for the compartment to apply to it. |
+<!-- schema:record.compartment:end -->
+
 | Action | Grants | To |
 | --- | --- | --- |
 | `mission.status` | IDs, states, roles, Agent codenames, runs and times, with no text | both |

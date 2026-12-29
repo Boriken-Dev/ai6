@@ -172,7 +172,7 @@ environment-substituted `--mcp-config`; Codex app-server receives per-process co
 overrides. Both read bearer credentials from the launch environment, never from argv or
 persisted configuration. A harness under a field runner reaches it through the runner's
 relay, which carries each request over the runner's connection to the Station; the detached
-wrapper's harness through a reverse forward ([Agents](agents.md#cables)).
+wrapper's harness through a reverse forward ([Agents](cables.md#cables)).
 MCP is the agent-to-tool interface. [A2A](https://a2a-protocol.org/latest/) is the wire format of
 Cables at AI6's boundary, while AI6's relay remains authoritative for local identity and scope
 permissions. [Claude Code's cross-session messaging](https://code.claude.com/docs/en/cross-session-messaging)
@@ -197,7 +197,7 @@ Runs) or a provider-issued **Run ID** (one resumable agent run). Inbox
 delivery is by polling through `read_cables` at agent-selected checkpoints, and a Station
 also starts a turn with a Cable in a live Run that is waiting at a prompt, unless its Agent has
 `wake_on_cable = false`; a Cable to an Agent with no Run waits for the brief of its next
-([Cables](agents.md#a-cable-that-finds-nobody-at-the-prompt)).
+([Cables](cables.md#a-cable-that-finds-nobody-at-the-prompt)).
 
 ## Terminal handshakes
 

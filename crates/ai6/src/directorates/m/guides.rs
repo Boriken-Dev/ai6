@@ -54,6 +54,22 @@ const SHIPPED: &[(&str, &str)] = &[
         include_str!("../../../../../docs/agents.md"),
     ),
     (
+        "docs/run-tools.md",
+        include_str!("../../../../../docs/run-tools.md"),
+    ),
+    (
+        "docs/cables.md",
+        include_str!("../../../../../docs/cables.md"),
+    ),
+    (
+        "docs/credentials.md",
+        include_str!("../../../../../docs/credentials.md"),
+    ),
+    (
+        "docs/loadouts.md",
+        include_str!("../../../../../docs/loadouts.md"),
+    ),
+    (
         "docs/compartments.md",
         include_str!("../../../../../docs/compartments.md"),
     ),
@@ -239,6 +255,24 @@ mod tests {
         );
         assert_eq!(find("built-in.docs.reports").unwrap().title, "Reports");
         assert!(find("kb/writing_a_brief").is_none());
+    }
+
+    #[test]
+    fn what_a_shipped_guide_moved_to_another_page_is_shipped_too() {
+        let moved: Vec<&str> = SHIPPED
+            .iter()
+            .flat_map(|(_, text)| text.lines())
+            .filter(|line| line.starts_with("- <a id="))
+            .filter_map(|line| line.split_once("](")?.1.split_once(".md#"))
+            .map(|(page, _)| page)
+            .collect();
+        assert!(moved.contains(&"cables"), "{moved:?}");
+        for page in moved {
+            assert!(
+                find(&format!("{ID_PREFIX}docs.{page}")).is_some(),
+                "{page} is not shipped"
+            );
+        }
     }
 
     #[test]

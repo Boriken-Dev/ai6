@@ -64,6 +64,23 @@ pub(crate) const GUIDES: &[(&str, &str)] = &[
     ("watchdog", include_str!("../../../../docs/watchdog.md")),
     ("medical", include_str!("../../../../docs/medical.md")),
     ("hooks", include_str!("../../../../docs/hooks.md")),
+    ("run-tools", include_str!("../../../../docs/run-tools.md")),
+    ("cables", include_str!("../../../../docs/cables.md")),
+    (
+        "credentials",
+        include_str!("../../../../docs/credentials.md"),
+    ),
+    ("loadouts", include_str!("../../../../docs/loadouts.md")),
+    (
+        "chief-of-station",
+        include_str!("../../../../docs/chief-of-station.md"),
+    ),
+    ("identity", include_str!("../../../../docs/identity.md")),
+    ("bohio-node", include_str!("../../../../docs/bohio-node.md")),
+    (
+        "provider-libraries",
+        include_str!("../../../../docs/provider-libraries.md"),
+    ),
 ];
 
 /// The guide of `topic`.
@@ -104,6 +121,21 @@ mod tests {
 
     fn context_text() -> String {
         context().join("\n\n")
+    }
+
+    #[test]
+    fn what_a_guide_moved_to_another_page_is_a_guide_too() {
+        let moved: Vec<&str> = GUIDES
+            .iter()
+            .flat_map(|(_, text)| text.lines())
+            .filter(|line| line.starts_with("- <a id="))
+            .filter_map(|line| line.split_once("](")?.1.split_once(".md#"))
+            .map(|(page, _)| page)
+            .collect();
+        assert!(moved.contains(&"cables"), "{moved:?}");
+        for page in moved {
+            assert!(guide(page).is_some(), "{page} is no guide");
+        }
     }
 
     #[test]

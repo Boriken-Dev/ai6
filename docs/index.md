@@ -39,6 +39,10 @@ gateway, and says what each start writes. The stricter choices, where a person i
 - [Organization](organization.md): the directorates, the names and what each one owns.
 - Guides: [Operations](operations.md), [Stations](stations.md),
   [Theaters](theaters.md), [Missions and intake](missions.md), [Agents](agents.md),
+  [What a Run may call](run-tools.md), [Cables and Reports](cables.md),
+  [Credentials](credentials.md), [Loadouts and overlays](loadouts.md),
+  [Chief of Station](chief-of-station.md), [Identity and pairing](identity.md),
+  [the Bohío node](bohio-node.md), [provider libraries](provider-libraries.md),
   [Charges](charges.md),
   [Reports](reports.md),
   [Terminals](terminals.md), [the Watchdog](watchdog.md), [Hooks](hooks.md) and

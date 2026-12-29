@@ -200,7 +200,7 @@ You have run out of credits ...`). The handler reads the error as `Internal erro
 Payment Required): ...`, the message with that reason after it, so such a turn stops as limited.
 The handler's `limit_phrases` setting says what words mark a failed turn as a limit, found in
 that error without regard to case; its default names Grok's and those other agents commonly use. Such
-a Run stops as limited rather than failed, so [its route](agents.md#routes) or account is passed
+a Run stops as limited rather than failed, so [its route](credentials.md#routes) or account is passed
 over. An agent that dies is never limited, whatever it last wrote: its Run fails.
 
 `--no-auto-update` and `--disable-web-search` go before `agent`. AI6 cannot see the tools Grok offers

@@ -37,7 +37,7 @@ tail_lines = 16                       # lines of a failed Run's output quoted
 ```
 
 Every key has a default and a table may name only what it changes
-([Station runtime limits](configuration.md#station-runtime-limits)).
+([Station runtime limits](records.md#station-runtime-limits)).
 
 ## Queue a Mission
 

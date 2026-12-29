@@ -413,7 +413,7 @@
                 "null"
               ],
               "title": "Warn at",
-              "description": "The share of a limit at which a warning goes out, above 0 and at most 1."
+              "description": "The share of a limit at which a warning goes out, above 0 and at most 1. Default: 0.8."
             }
           },
           "additionalProperties": false,
@@ -486,7 +486,7 @@
                 }
               ],
               "title": "Starting point",
-              "description": "A starting point the values below replace."
+              "description": "A starting point the values below replace. Default: `strict`."
             },
             "restrict": {
               "type": [
@@ -511,7 +511,7 @@
                 }
               },
               "title": "Restrictions",
-              "description": "What applies to a Run once it has read outside text."
+              "description": "What applies to a Run once it has read outside text. Default: the preset's."
             },
             "tools": {
               "type": [
@@ -522,7 +522,7 @@
                 "type": "string"
               },
               "title": "Tools that read outside text",
-              "description": "The tools whose results count as outside text."
+              "description": "The tools whose results count as outside text. Default: `WebFetch`, `WebSearch`."
             }
           },
           "additionalProperties": false,
@@ -623,7 +623,7 @@
                   ],
                   "x-enum-labels": {
                     "strict": "Strict: every step waits for a person",
-                    "licensed": "Licensed: as strict, but 00 Agents push and merge without asking"
+                    "licensed": "Licensed: as strict, but 00 Agents push, merge and close linked issues without asking"
                   }
                 },
                 {
@@ -631,7 +631,7 @@
                 }
               ],
               "title": "Starting point",
-              "description": "A starting point the values below are laid over."
+              "description": "A starting point the values below are laid over. Default: `strict`."
             },
             "kinds": {
               "type": [
@@ -663,7 +663,7 @@
                 }
               },
               "title": "Who may ask",
-              "description": "The clearances whose Agents may ask."
+              "description": "The clearances whose Agents may ask. Default: `field`, `00`."
             },
             "unattended": {
               "type": [
@@ -677,7 +677,7 @@
                 }
               },
               "title": "Without asking",
-              "description": "For each clearance (desk, field or 00), the kinds of step it takes without asking."
+              "description": "For each clearance (desk, field or 00), the kinds of step it takes without asking. Default: the preset's. `strict` names none; `licensed` lets `00` push, merge and close linked issues."
             },
             "protected": {
               "type": [
@@ -688,7 +688,7 @@
                 "type": "string"
               },
               "title": "Protected branches",
-              "description": "Branch patterns a push to which always waits for a person, such as main."
+              "description": "Branch patterns a push to which always waits for a person, such as main. Default: `refs/heads/main`, `refs/heads/master`, `refs/heads/release/*` and `refs/tags/*`."
             },
             "request_ttl_secs": {
               "type": [
@@ -2892,7 +2892,7 @@
                 "null"
               ],
               "title": "Warn at",
-              "description": "The share of a limit at which a warning goes out, above 0 and at most 1."
+              "description": "The share of a limit at which a warning goes out, above 0 and at most 1. Default: 0.8."
             }
           },
           "additionalProperties": false,
@@ -3333,7 +3333,7 @@
             "type": "string"
           },
           "title": "Script programs",
-          "description": "Let her run on a Station that also runs Missions on its own host. They run as the same OS user, so a command in one can read her tokens from her harness's environment and act as The programs her scripts may run.",
+          "description": "The programs her scripts may run.",
           "x-section": "reach",
           "default": [
             "python3"
@@ -11948,7 +11948,7 @@
                 "type": "string"
               },
               "title": "Origins",
-              "description": "The origins a passkey may be used from, each a scheme, a host and optionally a port, the host being the relying party ID or under it. Default: `[unex] public_origin`.",
+              "description": "The origins a passkey may be used from, each a scheme, a host and optionally a port, the host being the relying party ID or under it. Empty takes `[unex] public_origin`.",
               "default": []
             },
             "user_verification": {
@@ -11981,7 +11981,7 @@
                 "type": "string"
               },
               "title": "Algorithms",
-              "description": "The signature algorithms a registration offers, in order: `es256`, `es384`, `rs256`. Default: those three.",
+              "description": "The signature algorithms a registration offers, in order: `es256`, `es384`, `rs256`. Empty offers all three.",
               "default": []
             },
             "reject_synced": {
@@ -19706,8 +19706,8 @@
                       }
                     }
                   ],
-                  "title": "Holds",
-                  "description": "Holds.",
+                  "title": "Holds kept",
+                  "description": "Holds on Agents and routes the Registry keeps; past it a new one is refused.",
                   "default": 10000,
                   "x-null-reads-as": "none"
                 },

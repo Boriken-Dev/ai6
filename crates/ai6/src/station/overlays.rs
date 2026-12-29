@@ -2405,7 +2405,7 @@ impl Prepared {
     }
 
     /// `python -m venv` and pip, in hash-checking mode for a lock, from an environment of this
-    /// overlay's digest alone (`docs/agents.md`).
+    /// overlay's digest alone (`docs/loadouts.md`).
     fn install_python(
         &self,
         ready: &Ready,
