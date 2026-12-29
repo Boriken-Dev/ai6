@@ -14,6 +14,7 @@
 
 pub mod access;
 pub mod agents;
+pub mod app_routes;
 pub mod assistant_events;
 pub mod assistant_proposals;
 pub mod attach;
@@ -49,6 +50,7 @@ pub mod secrets;
 pub mod sleepers;
 pub mod station_host;
 pub mod trials;
+pub mod vocabularies;
 pub use ai6_api::OpaqueJson;
 pub(crate) use members::Ordered;
 #[cfg(feature = "daemon")]

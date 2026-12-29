@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 use ai6::directorates::registry::store::BriefSearch;
 use ai6::wire::purge::{FoundMission as Found, MissionSearchPage as Page};
+use ai6::wire::vocabularies::BRIEF_STATES;
 use ai6::{Authorizer as _, CompartmentAction, FiledBrief};
 use axum::Json;
 use axum::extract::{Query, State};
@@ -43,8 +44,6 @@ pub(crate) struct SearchQuery {
     /// How many Missions to return; the `[search]` page by default.
     limit: Option<usize>,
 }
-
-const STATES: [&str; 5] = ["new", "held", "claimed", "done", "failed"];
 
 /// A filter that is text: not empty, short, one line.
 fn filter(value: Option<&String>, longest: usize) -> Result<Option<String>, ApiError> {
@@ -109,7 +108,7 @@ pub(crate) async fn search(
     if request
         .state
         .as_deref()
-        .is_some_and(|state| !STATES.contains(&state))
+        .is_some_and(|state| !BRIEF_STATES.contains(&state))
     {
         return Err(ApiError::bad_request());
     }

@@ -409,6 +409,25 @@ pub(super) fn links_of(served: &Served, person: &str) -> Vec<ai6::AgentLinkRecor
 }
 
 #[tokio::test]
+async fn the_list_comes_with_the_adapters_the_settings_name() {
+    let table = json!({"adapters": [{"name": "Ours", "command": "ours --acp"}]});
+    let served = served(own_agent_config(table)).await;
+    let body: Value = reqwest::Client::new()
+        .get(format!("{}/v1/user/assistant/agent-links", served.base))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        body["adapters"],
+        json!([{"name": "Ours", "command": "ours --acp"}])
+    );
+}
+
+#[tokio::test]
 async fn a_good_code_binds_a_peer_once() {
     let served = served(AssistantConfig::default()).await;
     let (code, gateway) = new_code(&served, &served.operator).await;

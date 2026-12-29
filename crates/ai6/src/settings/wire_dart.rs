@@ -1,6 +1,6 @@
 //! Outer Office's models of what the gateway serves, written from the guatiao schemas of the shapes
 //! in [`crate::wire`]: `clients/outer-office/lib/wire/*.g.dart`, one file for the board, one for
-//! Missions and one for Stations.
+//! Missions and one for Stations, and beside them the table of the app's pages and the vocabularies.
 //!
 //! A shape's object is a Dart class with a `fromJson`; an object inside it is a class of its own,
 //! named for the one that holds it and the field. A schema that says nothing of a value's kind
@@ -12,6 +12,8 @@ use std::fmt::Write as _;
 use guatiao::schema::{FieldRef, KindRef, SchemaDoc, SchemaRef};
 use guatiao::{Schema, Value};
 
+use crate::wire::app_routes::{self, Kind, Page};
+use crate::wire::vocabularies::vocabularies;
 use crate::wire::{BoardMission, BoardOperation, BoardQueueEntry, BoardRun, StationBoard};
 
 /// Where the models are written, from the repository's root.
@@ -67,6 +69,116 @@ fn files() -> Vec<File> {
 ///
 /// When a shape has no schema.
 pub fn generated() -> Result<Vec<(String, String)>, String> {
+    let mut all = models()?;
+    all.push((format!("{DIR}/app_routes.g.dart"), route_table()));
+    all.push((format!("{DIR}/vocabularies.g.dart"), words()?));
+    Ok(all)
+}
+
+const WRITTEN_BY: &str = "a test there fails when it differs.\n\
+     // To write it: cargo run -p ai6 --features cli --example settings_reference\n\
+     // dart format off\n";
+
+/// A raw Dart string holding `text`.
+///
+/// # Errors
+///
+/// When `text` would end it.
+pub(super) fn raw(text: &str) -> Result<String, String> {
+    if text.contains("'''") {
+        return Err("a generated document holds three quotes in a row".to_owned());
+    }
+    Ok(format!("r'''\n{}\n'''", text.trim_end()))
+}
+
+/// The vocabularies this version declares, as the document `GET /v1/user/schemas` answers.
+fn words() -> Result<String, String> {
+    let schema = vocabularies().map_err(|error| error.to_string())?;
+    let json = serde_json::to_string_pretty(&schema).map_err(|error| error.to_string())?;
+    Ok(format!(
+        "// Generated from crates/ai6/src/wire/vocabularies.rs; {WRITTEN_BY}\n\
+         /// The word lists of the version the app was built with, one enum schema for each.\n\
+         const bundledVocabulariesJson = {};\n",
+        raw(&json)?
+    ))
+}
+
+fn dart_words(words: &[&str]) -> String {
+    let quoted: Vec<String> = words.iter().map(|word| format!("'{word}'")).collect();
+    format!("[{}]", quoted.join(", "))
+}
+
+/// Each page's fields, and the lists the app names apart.
+fn route_table() -> String {
+    let mut out = format!(
+        "// Generated from crates/ai6/src/wire/app_routes.rs; {WRITTEN_BY}\n\
+         /// What a route's field holds.\n\
+         enum RouteKind {{ identifier, text, states, list, oneOf }}\n\n\
+         /// One field of a page's route.\n\
+         class RouteField {{\n  const RouteField(this.name, this.kind, [this.words = const []]);\n\n  \
+         final String name;\n  final RouteKind kind;\n\n  \
+         /// The words a [RouteKind.oneOf] or [RouteKind.states] field takes.\n  \
+         final List<String> words;\n}}\n"
+    );
+    for (name, about, words) in [
+        (
+            "boardStates",
+            "The states of a Mission or Run on the board, in the board's order.",
+            &app_routes::STATES[..],
+        ),
+        (
+            "stationHubTabWords",
+            "The tabs of a Station's hub, in order.",
+            app_routes::STATION_TABS,
+        ),
+        (
+            "agentHubTabWords",
+            "The Agents page's two lists, then the tabs of an Agent's hub.",
+            app_routes::AGENT_TABS,
+        ),
+        (
+            "missionHubTabWords",
+            "The tabs of a Mission's page, in order.",
+            app_routes::MISSION_TABS,
+        ),
+        (
+            "operationHubTabWords",
+            "The tabs of an Operation's hub, in order.",
+            app_routes::OPERATION_TABS,
+        ),
+        (
+            "profileTabWords",
+            "The tabs of a person's page, in order.",
+            app_routes::PROFILE_TABS,
+        ),
+        (
+            "systemSettingsSections",
+            "The sections of the System settings page, in order.",
+            app_routes::SYSTEM_SECTIONS,
+        ),
+    ] {
+        let _ = writeln!(out, "\n/// {about}\nconst {name} = {};", dart_words(words));
+    }
+    out.push_str("\n/// Each page's fields, in link order, by the page's name.\nconst routeTable = <String, List<RouteField>>{\n");
+    for page in Page::ALL {
+        let _ = writeln!(out, "  '{}': [", page.name());
+        for (name, kind) in page.fields() {
+            let kind = match kind {
+                Kind::Identifier => "RouteKind.identifier".to_owned(),
+                Kind::Text => "RouteKind.text".to_owned(),
+                Kind::States => format!("RouteKind.states, {}", dart_words(&app_routes::STATES)),
+                Kind::List => "RouteKind.list".to_owned(),
+                Kind::OneOf(words) => format!("RouteKind.oneOf, {}", dart_words(words)),
+            };
+            let _ = writeln!(out, "    RouteField('{name}', {kind}),");
+        }
+        out.push_str("  ],\n");
+    }
+    out.push_str("};\n");
+    out
+}
+
+fn models() -> Result<Vec<(String, String)>, String> {
     files()
         .into_iter()
         .map(|file| {

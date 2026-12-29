@@ -165,6 +165,7 @@ mod unstarted_tests;
 mod user_admin;
 mod validation;
 mod verdicts;
+mod vocabularies;
 mod waiting;
 
 use ai6::TimelineDetailKey;

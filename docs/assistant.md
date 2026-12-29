@@ -1117,6 +1117,11 @@ says "View refused" with the reason for the rest.
 The layout components (`Column`, `Row`) of a view are at most `layouts` (48), in the gateway and
 in the app, and the `ui_catalog` tool's description lists the components the catalog declares.
 
+Outer Office reads the catalog from the gateway (`GET /v1/user/view-catalog`), so a view is checked
+by the same document on both sides whatever their versions. A component of it the app has no drawing
+for, or a kind of chart, graph layout or card it does not know, is shown as it came: its name and
+what it was given, beside the rest of the view.
+
 An SVG drawing holds drawing elements (`svg`, `g`, `defs`, `title`, `desc`, `path`, `rect`,
 `circle`, `ellipse`, `line`, `polyline`, `polygon`, `text`, `tspan`, `linearGradient`,
 `radialGradient`, `stop`, `clipPath`), their geometry and presentation attributes and `id`,
@@ -1554,10 +1559,15 @@ A person who holds `assistant.own_agent` on `config:assistant` (every seeded rol
 command once. Linking needs the action; cutting a link off does not, so a person who lost it still lists
 and revokes their own links.
 
+**Your agents** shows the programs of
+`[[assistant.own_agent.adapters]]` as examples of what to run behind the command, each a `name`, a
+`command` and an optional `note`. Unset, they are the four of
+[The Agent Client Protocol](acp.md); an empty list shows none.
+
 | Route | Needs | Answers |
 | --- | --- | --- |
 | `POST /v1/user/assistant/agent-links` | a signed-in person holding `assistant.own_agent` | `{code, expires_at, gateway_peer_id}`: the one-time code, when it lapses (Unix seconds) and the gateway's key ID to give `--peer`; `409` naming `links_per_person` when the person already holds that many links, `503` when she is not served |
-| `GET /v1/user/assistant/agent-links` | a signed-in person | `{links: [{link_id, person_id, label, peer_id, created_at, pending, confirmed_at, last_seen, revoked_at, connected}]}`, the person's own, revoked ones included. `?person_id=ID` or `?all=true` name others', which needs `account.manage` on `config:accounts` (`403` otherwise) and is audited `moneypenny.own_agent.listed` |
+| `GET /v1/user/assistant/agent-links` | a signed-in person | `{links: [{link_id, person_id, label, peer_id, created_at, pending, confirmed_at, last_seen, revoked_at, connected}], adapters: [{name, command, note?}]}`, the person's own links, revoked ones included, and the adapters to show. `?person_id=ID` or `?all=true` name others', which needs `account.manage` on `config:accounts` (`403` otherwise) and is audited `moneypenny.own_agent.listed` |
 | `POST /v1/user/assistant/agent-links/{id}/confirm` | a signed-in person holding `assistant.own_agent`, and the link is theirs (another person's is `404`; a revoked one, or one not confirmed within `pending_ttl`, `409`) | the link, no longer pending |
 | `DELETE /v1/user/assistant/agent-links/{id}` | a signed-in person whose link it is, or `account.manage` on `config:accounts` (anyone else's is `404`) | `{revoked, link_id, tokens_withdrawn, audited}`: the record is revoked, the link closed and the tool tokens given to its agent withdrawn before this answers, and only then audited: a failure to write the audit record is reported in `audited` and does not undo the revoke. The key then needs a new code |
 | `GET /v1/assistant/agent-link` | no bearer: a key proved in-band | the WebSocket the command dials, a [link](https://github.com/Boriken-Dev/cabuya) whose peers prove their keys inside it, so it holds through a proxy that ends TLS. The gateway proves by Noise, and a relay whose key proves by WebCrypto is not admitted |
@@ -1664,6 +1674,7 @@ The bounds are settings, `[assistant.own_agent]` in the `assistant` record:
 | `busy_retry` | 5 | **A relay turned away tries again after.** Seconds a relay turned away for too many sockets is told to wait before it tries again, at least 1. |
 | `cables_page` | 20 | **Cables in a page.** Cables one call of `cable_read` returns when the agent names no number, at least 1. |
 | `cables_max_page` | 1,000 | **Cables in the longest page.** Cables the longest `cable_read` returns, at least 1; a call for more is answered with this many. |
+| `adapters` | `{"name":"Claude (Node 22 or later)","command":"npx -y @agentclientprotocol/claude-agent-acp@0.99.1","note":"Set CLAUDE_CODE_EXECUTABLE to the claude binary it drives."}`, `{"name":"Codex (Node 22 or later)","command":"npx -y @agentclientprotocol/codex-acp@2.5.0"}`, `{"name":"Gemini","command":"gemini --acp"}`, `{"name":"Grok","command":"grok agent stdio"}` | **Adapters shown as examples.** The adapters the **Your agents** page shows a person as examples, in this order; AI6 runs none of them. |
 <!-- schema:record.assistant.own_agent:end -->
 
 Revoked links are kept for the person to see for `[registry.limits.agent_links] revoked_keep` (90 days), and a link never confirmed lapses after `pending_ttl` (a day), and

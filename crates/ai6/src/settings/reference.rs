@@ -26,6 +26,9 @@ pub const DOCS: [&str; 6] = [
 /// default as a constant, since a default is written in a `const` constructor.
 pub const OO_DART: &str = "clients/outer-office/lib/settings/oo_settings.g.dart";
 const RECORD_FORMS: &str = "clients/outer-office/assets/record_forms.json";
+/// The catalog of views the gateway serves, and the app's copy of it.
+const VIEW_CATALOG: &str = "crates/universal-exports/src/moneypenny/a2ui/ai6_views_catalog.json";
+const VIEW_CATALOG_DART: &str = "clients/outer-office/lib/wire/view_catalog.g.dart";
 
 const KIB: u64 = 1024;
 const MIB: u64 = 1024 * 1024;
@@ -330,6 +333,21 @@ fn oo_dart() -> Result<String, String> {
     Ok(out)
 }
 
+/// The app's copy of the catalog of views, for a gateway that serves none.
+fn view_catalog(root: &Path) -> Result<String, String> {
+    let json = std::fs::read_to_string(root.join(VIEW_CATALOG))
+        .map_err(|error| format!("{VIEW_CATALOG}: {error}"))?;
+    Ok(format!(
+        "// Generated from {VIEW_CATALOG}; a test of\n\
+         // crates/ai6/src/settings/reference.rs fails when it differs. To write it:\n\
+         // cargo run -p ai6 --features cli --example settings_reference\n\
+         // dart format off\n\n\
+         /// The catalog of views of the version the app was built with.\n\
+         const bundledViewCatalogJson = {};\n",
+        wire_dart::raw(&json)?
+    ))
+}
+
 /// What the app's wire models should hold, each by its path from the repository's root.
 ///
 /// # Errors
@@ -349,6 +367,7 @@ fn generated(root: &Path) -> Result<Vec<(String, String)>, String> {
         ),
     ];
     files.extend(models()?);
+    files.push((VIEW_CATALOG_DART.to_owned(), view_catalog(root)?));
     for doc in DOCS {
         let text =
             std::fs::read_to_string(root.join(doc)).map_err(|error| format!("{doc}: {error}"))?;
@@ -441,7 +460,7 @@ mod tests {
             .collect();
         let files = DOCS
             .into_iter()
-            .chain([OO_DART, RECORD_FORMS])
+            .chain([OO_DART, RECORD_FORMS, VIEW_CATALOG, VIEW_CATALOG_DART])
             .chain(models.iter().map(String::as_str));
         for file in files {
             let to = copy.path().join(file);
@@ -477,6 +496,20 @@ mod tests {
         assert_eq!(stale(copy.path()), Ok(vec![RECORD_FORMS.to_owned()]));
         write(copy.path()).unwrap();
         assert_eq!(stale(copy.path()), Ok(Vec::<String>::new()));
+    }
+
+    #[test]
+    fn a_changed_catalog_leaves_the_apps_copy_behind_until_it_is_written() {
+        let copy = copied(VIEW_CATALOG, |text| {
+            let title = "dev.coqui.ai6/views/1.0";
+            assert!(text.contains(title), "the ID this test changes");
+            text.replace(title, "dev.coqui.ai6/views/1.1")
+        });
+        assert_eq!(stale(copy.path()), Ok(vec![VIEW_CATALOG_DART.to_owned()]));
+        write(copy.path()).unwrap();
+        assert_eq!(stale(copy.path()), Ok(Vec::<String>::new()));
+        let dart = std::fs::read_to_string(copy.path().join(VIEW_CATALOG_DART)).unwrap();
+        assert!(dart.contains("dev.coqui.ai6/views/1.1"));
     }
 
     #[test]
@@ -531,6 +564,8 @@ mod tests {
                 "clients/outer-office/lib/wire/board.g.dart",
                 "clients/outer-office/lib/wire/mission.g.dart",
                 "clients/outer-office/lib/wire/station.g.dart",
+                "clients/outer-office/lib/wire/app_routes.g.dart",
+                "clients/outer-office/lib/wire/vocabularies.g.dart",
             ]
         );
     }

@@ -518,6 +518,9 @@ impl Gateway {
                 "/v1/user/stations/{station_id}/libraries/approve",
                 post(libraries::approve),
             )
+            .route("/v1/user/schemas", get(vocabularies::list))
+            .route("/v1/user/schemas/{name}", get(vocabularies::show))
+            .route("/v1/user/view-catalog", get(vocabularies::view_catalog))
             .route("/v1/user/resources", get(roster::resources))
             .route("/v1/user/policies/effective", get(policy::effective_view))
             .route("/v1/user/resources/apply", post(roster::apply))
