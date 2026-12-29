@@ -954,6 +954,30 @@ pub struct AssistantOwnAgentLimits {
     #[map(default = AssistantOwnAgentLimits::default().commands)]
     #[builder(rank = "descending")]
     pub commands: Limit,
+    /// Seconds between a refused code and the end of its connection, in which the agent's relay
+    /// is told why.
+    #[schema(title = "A refused link is told why for")]
+    #[map(default = AssistantOwnAgentLimits::default().refusal_grace)]
+    pub refusal_grace: Seconds,
+    /// Seconds between two writes of when a link was last seen; a link that connects again
+    /// sooner keeps the time it had. 0 writes at every connection.
+    #[schema(title = "Last seen is written at most every")]
+    #[map(default = AssistantOwnAgentLimits::default().touch_every)]
+    pub touch_every: Seconds,
+    /// Seconds a relay turned away for too many sockets is told to wait before it tries again,
+    /// at least 1.
+    #[schema(title = "A relay turned away tries again after")]
+    #[map(default = AssistantOwnAgentLimits::default().busy_retry)]
+    pub busy_retry: Seconds,
+    /// Cables one call of `cable_read` returns when the agent names no number, at least 1.
+    #[schema(title = "Cables in a page")]
+    #[map(default = AssistantOwnAgentLimits::default().cables_page)]
+    pub cables_page: Limit,
+    /// Cables the longest `cable_read` returns, at least 1; a call for more is answered with
+    /// this many.
+    #[schema(title = "Cables in the longest page")]
+    #[map(default = AssistantOwnAgentLimits::default().cables_max_page)]
+    pub cables_max_page: Limit,
 }
 
 impl Default for AssistantOwnAgentLimits {
@@ -986,6 +1010,11 @@ impl Default for AssistantOwnAgentLimits {
             send_wait: Seconds::new(30),
             tool_cards_per_turn: Limit::at(1024),
             commands: Limit::at(256),
+            refusal_grace: Seconds(std::time::Duration::from_millis(500)),
+            touch_every: Seconds::new(60),
+            busy_retry: Seconds::new(5),
+            cables_page: Limit::at(20),
+            cables_max_page: Limit::at(1000),
         }
     }
 }
@@ -1011,6 +1040,7 @@ impl AssistantOwnAgentLimits {
             ("send_wait", self.send_wait),
             ("page_token_ttl", self.page_token_ttl),
             ("token_ttl", self.token_ttl),
+            ("busy_retry", self.busy_retry),
         ] {
             if seconds.0.is_zero() {
                 return Err(format!("assistant.own_agent.{key}: more than 0"));
@@ -1033,6 +1063,8 @@ impl AssistantOwnAgentLimits {
                 ("stream_queue", self.stream_queue),
                 ("tool_cards_per_turn", self.tool_cards_per_turn),
                 ("commands", self.commands),
+                ("cables_page", self.cables_page),
+                ("cables_max_page", self.cables_max_page),
             ],
         )
     }
@@ -1344,6 +1376,14 @@ default_ttl = 3600",
         assert_eq!(limits.send_wait, Seconds::new(30));
         assert_eq!(limits.tool_cards_per_turn.get(), Some(1024));
         assert_eq!(limits.commands.get(), Some(256));
+        assert_eq!(
+            limits.refusal_grace.0,
+            std::time::Duration::from_millis(500)
+        );
+        assert_eq!(limits.touch_every, Seconds::new(60));
+        assert_eq!(limits.busy_retry, Seconds::new(5));
+        assert_eq!(limits.cables_page.get(), Some(20));
+        assert_eq!(limits.cables_max_page.get(), Some(1000));
         let set: AssistantOwnAgentLimits = from_toml(
             "idle_misses = 5\nrecheck = 0.25\nstream_queue = 8\nsend_wait = 2\ntool_cards_per_turn = 10\ncommands = 4",
         )
@@ -1455,6 +1495,9 @@ default_ttl = 3600",
             "send_wait",
             "tool_cards_per_turn",
             "commands",
+            "busy_retry",
+            "cables_page",
+            "cables_max_page",
         ] {
             let zero: AssistantOwnAgentLimits = from_toml(&format!("{key} = 0")).unwrap();
             let refused = zero.validate().unwrap_err();

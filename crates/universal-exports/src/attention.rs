@@ -177,7 +177,7 @@ impl Coverage {
             "an attention source could not be read"
         );
         if self.cause.is_none() {
-            self.cause = Some(crate::roster::bounded(cause, bytes));
+            self.cause = Some(ai6::bounds::one_line_cut(cause, bytes));
         }
         self.unavailable.push(scope);
     }

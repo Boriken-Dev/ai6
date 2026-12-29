@@ -1558,6 +1558,78 @@ async fn a_key_closed_late_is_counted_a_refusal_against_its_address() {
 }
 
 #[tokio::test]
+async fn a_refused_link_stays_up_for_as_long_as_the_grace_says() {
+    for (grace, ends) in [(0.1, true), (600.0, false)] {
+        let served = served(own_agent_config(
+            json!({"refusal_grace": grace, "code_timeout": 25}),
+        ))
+        .await;
+        let (_code, gateway) = new_code(&served, &served.operator).await;
+        let mut relay = Relay::new();
+        relay.dial(&served, &gateway, hello("not-a-code", "laptop"));
+        until("the code to be refused", || relay.stream_end().is_some()).await;
+        if ends {
+            until("the refused link to end", || relay.ended()).await;
+        } else {
+            tokio::time::sleep(Duration::from_millis(1_500)).await;
+            assert!(!relay.ended(), "a grace of 600 s has not passed");
+        }
+        relay.finished().await;
+    }
+}
+
+#[tokio::test]
+async fn when_a_link_was_last_seen_is_written_as_often_as_the_setting_says() {
+    for (every, moves) in [(0.0, true), (3_600.0, false)] {
+        let served = served(own_agent_config(json!({"touch_every": every}))).await;
+        let (code, gateway) = new_code(&served, &served.operator).await;
+        let mut relay = Relay::new();
+        relay.dial(&served, &gateway, hello(&code, "laptop"));
+        until("the link to bind", || {
+            !links_of(&served, "operator-007").is_empty()
+        })
+        .await;
+        relay.finished().await;
+        let mut seen = Vec::new();
+        for _ in 0..2 {
+            let before = audits(&served, "moneypenny.own_agent.connected").len();
+            let mut again = Relay::with(relay.identity.clone());
+            again.dial(&served, &gateway, Some(Vec::new()));
+            until("the link to connect again", || {
+                audits(&served, "moneypenny.own_agent.connected").len() > before
+            })
+            .await;
+            seen.push(links_of(&served, "operator-007")[0].last_seen);
+            again.finished().await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(seen[0].is_some());
+        assert_eq!(seen[0] != seen[1], moves, "{every}: {seen:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_relay_turned_away_is_told_to_wait_as_long_as_the_setting_says() {
+    let served = served(own_agent_config(
+        json!({"sockets_per_address": 1, "busy_retry": 7}),
+    ))
+    .await;
+    let url = format!(
+        "{}/v1/assistant/agent-link",
+        served.base.replacen("http", "ws", 1)
+    );
+    let held = tokio_tungstenite::connect_async(url.clone()).await.unwrap();
+    let Err(tokio_tungstenite::tungstenite::Error::Http(refused)) =
+        tokio_tungstenite::connect_async(url).await
+    else {
+        panic!("the second socket was not turned away");
+    };
+    assert_eq!(refused.status(), 429);
+    assert_eq!(refused.headers()["retry-after"], "7");
+    drop(held);
+}
+
+#[tokio::test]
 async fn a_lost_action_ends_a_running_link_at_the_next_recheck() {
     for (recheck, ends) in [(0.2, true), (600.0, false)] {
         let served = served(own_agent_config(json!({"recheck": recheck}))).await;

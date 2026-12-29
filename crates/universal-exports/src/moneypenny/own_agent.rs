@@ -1775,12 +1775,7 @@ fn shown_input(
         .map(|conv| conv.secrets())
         .unwrap_or_default();
     let text = super::log::redact(&serde_json::to_string(input).ok()?, &secrets);
-    let shown = cut(&text, limit);
-    Some(if shown.len() < text.len() {
-        format!("{shown}...")
-    } else {
-        shown
-    })
+    Some(cut(&text, limit))
 }
 
 fn pick_option(options: &[AskedOption], wanted_kinds: &[&str]) -> Option<String> {

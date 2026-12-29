@@ -1573,8 +1573,8 @@ async fn what_an_agent_names_is_cut_and_its_commands_are_checked_and_its_input_i
     let card = card_of(&frames).unwrap()["entry"]["data"].clone();
     assert!(card["title"].as_str().unwrap().len() <= 100, "{card}");
     let input = card["input"].as_str().unwrap();
-    assert!(input.len() <= 110, "{input}");
-    assert!(input.ends_with("..."), "{input}");
+    assert!(input.len() <= 100, "{input}");
+    assert!(input.ends_with(" more bytes)"), "{input}");
     assert!(
         !serde_json::to_string(&frames)
             .unwrap()

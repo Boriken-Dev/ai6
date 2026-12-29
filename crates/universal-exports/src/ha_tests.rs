@@ -4636,6 +4636,32 @@ async fn ha_run_a_gateway_that_stopped_loses_its_write_lease_though_the_taker_re
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ha_run_the_lease_of_a_stopped_gateway_is_taken_only_within_the_tries_set() {
+    let mut limits = test_limits();
+    limits.relay.presence_ttl = ai6::Seconds(Duration::from_secs(1));
+    limits.relay.holder_tries = 1;
+    let pair = pair(Backing::File, limits.clone()).await.unwrap();
+    let (a, b) = (&pair.a, &pair.b);
+    assert_eq!(register_run(a, "run-ht", Some("x")).await.status(), 201);
+    let _writer = attach_at(b, b, b, "run-ht", AttachMode::Write)
+        .await
+        .unwrap();
+    b.relay().go_silent_for_test();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    a.relay().forget_presence_for_test();
+    let refused = attach_at(a, a, a, "run-ht", AttachMode::Write).await;
+    assert_eq!(
+        refused.unwrap_err(),
+        crate::GatewayError::Conflict,
+        "the one try learns B is gone and takes nothing"
+    );
+    limits.relay.holder_tries = 2;
+    a.gateway.config.set_unex_limits(limits);
+    let granted = attach_at(a, a, a, "run-ht", AttachMode::Write).await;
+    assert!(granted.is_ok(), "{:?}", granted.err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ha_run_a_mission_is_claimed_by_a_run_of_a_gateway_that_is_up_though_the_asker_read_no_presence()
  {
     let limits = test_limits();

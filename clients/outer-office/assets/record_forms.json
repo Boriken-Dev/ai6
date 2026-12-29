@@ -6234,6 +6234,72 @@
               "description": "Slash commands of an agent's announcement that are kept; the event says how many were left out.",
               "default": 256,
               "x-null-reads-as": "none"
+            },
+            "refusal_grace": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A refused link is told why for",
+              "description": "Seconds between a refused code and the end of its connection, in which the agent's relay is told why.",
+              "default": 0.5
+            },
+            "touch_every": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Last seen is written at most every",
+              "description": "Seconds between two writes of when a link was last seen; a link that connects again sooner keeps the time it had. 0 writes at every connection.",
+              "default": 60.0
+            },
+            "busy_retry": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A relay turned away tries again after",
+              "description": "Seconds a relay turned away for too many sockets is told to wait before it tries again, at least 1.",
+              "default": 5.0
+            },
+            "cables_page": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Cables in a page",
+              "description": "Cables one call of `cable_read` returns when the agent names no number, at least 1.",
+              "default": 20,
+              "x-null-reads-as": "none"
+            },
+            "cables_max_page": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Cables in the longest page",
+              "description": "Cables the longest `cable_read` returns, at least 1; a call for more is answered with this many.",
+              "default": 1000,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -6268,7 +6334,12 @@
             "stream_queue": 256,
             "send_wait": 30.0,
             "tool_cards_per_turn": 1024,
-            "commands": 256
+            "commands": 256,
+            "refusal_grace": 0.5,
+            "touch_every": 60.0,
+            "busy_retry": 5.0,
+            "cables_page": 20,
+            "cables_max_page": 1000
           }
         },
         "external": {
@@ -9872,6 +9943,22 @@
               "maximum": 18446744073709551615,
               "title": "Outside assistant requests a minute per person",
               "description": "Requests to `/v1/mcp` per person in one minute across all credentials and gateways. Default: the `assistant.external.tool_calls_per_minute` setting (120)."
+            },
+            "usage_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A usage read waits",
+              "description": "Seconds a request to read an account's usage waits for a Station's answer, more than 0; past it the person is told the read is still asked for, and the answer shows later.",
+              "default": 20.0
+            },
+            "link_key_kept": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Another gateway's link key counts for",
+              "description": "Seconds the link key another host's gateway recorded still counts, more than 0. Past it that host is taken as retired, and a different key there is no longer reported. Read when a gateway starts.",
+              "default": 2592000.0
             }
           },
           "additionalProperties": false,
@@ -9933,7 +10020,9 @@
             "theater_grant_roots": [
               "/"
             ],
-            "attach_tries": 60
+            "attach_tries": 60,
+            "usage_wait": 20.0,
+            "link_key_kept": 2592000.0
           }
         },
         "controls": {
@@ -11133,6 +11222,50 @@
               "title": "A document waits for boards",
               "description": "Seconds a document waits for the Headquarters Station to name the boards of the Sources a Mission or Operation reference leads to; past it the reference carries none.",
               "default": 5.0
+            },
+            "review_reason_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Longest reason over a review",
+              "description": "Bytes of the reason a person gives when they decide over a review; a longer one is refused.",
+              "default": 2048,
+              "x-null-reads-as": "none"
+            },
+            "host_grant_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Longest text of a host grant",
+              "description": "Bytes of each text of a grant to a Station's host: its ID, a directory, a program, a forward rule, and the label of a person's key. A longer one is refused.",
+              "default": 256,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -11153,7 +11286,9 @@
             "mission_prompt_bytes": 65536,
             "document_bytes": 1048576,
             "document_references": 256,
-            "document_board_wait": 5.0
+            "document_board_wait": 5.0,
+            "review_reason_bytes": 2048,
+            "host_grant_bytes": 256
           }
         },
         "pairing": {
@@ -11279,6 +11414,14 @@
               "description": "Rows of the longest page a request may ask of a link; a request for more is answered with this many.",
               "default": 100,
               "x-null-reads-as": "none"
+            },
+            "answer_tries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "An answer is written again",
+              "description": "Times a peer's answer to a Cable is tried again when it could not be written, one look for Cables apart; past it the sender gets no reply and the audit log says so. 0 tries once.",
+              "default": 30
             }
           },
           "additionalProperties": false,
@@ -11288,7 +11431,8 @@
             "dial_wait": 10.0,
             "proof_wait": 10.0,
             "page": 50,
-            "max_page": 100
+            "max_page": 100,
+            "answer_tries": 30
           }
         },
         "secret_prompts": {
@@ -11496,6 +11640,22 @@
               "title": "A count in the Registry waits",
               "description": "Seconds a login try, a Station proof or a Liaison claim waits for the Registry to count it, more than 0. A Registry that has not answered by then refuses the try (or the proof), as it does one it cannot write, and does not leave the request waiting.",
               "default": 5.0
+            },
+            "failure_log_interval": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Relay failures are logged at most every",
+              "description": "Seconds between two log lines about mail the relay refused, and between two about a Registry that fails; what happens between them is counted and not logged. 0 logs each.",
+              "default": 30.0
+            },
+            "holder_tries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Tries to take what another gateway held",
+              "description": "Times a gateway tries to take a Run's write lease, or a Cable to carry, when who holds it changes meanwhile, at least 1. Past it the other gateway keeps it. With 1, what a gateway that stopped held is not taken over.",
+              "default": 3
             }
           },
           "additionalProperties": false,
@@ -11516,7 +11676,9 @@
             "hold_ttl": 30.0,
             "gap_wait": 1.0,
             "catch_up": 5.0,
-            "registry_wait": 5.0
+            "registry_wait": 5.0,
+            "failure_log_interval": 30.0,
+            "holder_tries": 3
           }
         },
         "moved_credentials": {
@@ -11550,6 +11712,14 @@
               "description": "Times the removal of one retired value is asked before the sweep stops asking and reports it, at least 1. More: a value that cannot be removed is asked about for longer; `none` never stops.",
               "default": 5,
               "x-null-reads-as": "none"
+            },
+            "mark_tries": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Tries to write where a secret is named",
+              "description": "Times the gateway tries to write in a secret's record which record names it, when another change to that secret comes between, at least 1. Past it the person is told to save again.",
+              "default": 5
             }
           },
           "additionalProperties": false,
@@ -11557,7 +11727,8 @@
           "description": "`[moved_credentials]`: the sweep of credentials the gateway moved out of pool records.",
           "default": {
             "sweep_every": 30.0,
-            "remove_attempts": 5
+            "remove_attempts": 5,
+            "mark_tries": 5
           }
         },
         "negotiate": {

@@ -395,7 +395,7 @@ fn audit_row(
         action: action.to_owned(),
         operation: operation.to_owned(),
         resource: None,
-        target: crate::roster::bounded(target, gateway.config.unex().text.roster_target_bytes),
+        target: ai6::bounds::one_line_cut(target, gateway.config.unex().text.roster_target_bytes),
         at: unix_timestamp()?,
     })
 }

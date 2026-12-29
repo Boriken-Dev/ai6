@@ -1320,6 +1320,28 @@ async fn gateways_with_different_link_keys_on_one_registry_say_so() {
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_key_another_host_recorded_counts_as_long_as_the_setting_says() {
+    let rig = rig().await;
+    rig.gateway.record_link_key_as("host-a").unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    for (kept, listed) in [
+        (Duration::from_millis(50), 0),
+        (Duration::from_secs(600), 1),
+    ] {
+        let mut unex = ai6::UnexLimits::default();
+        unex.gateway.link_key_kept = ai6::Seconds(kept);
+        let key = rig._directory.path().join(format!("link-key-{listed}"));
+        let other = restarted_configured(&rig.served, unex, move |gateway| {
+            gateway.browser_links(&key, false).unwrap()
+        })
+        .await;
+        // One name for both, so the second replaces the record of the first.
+        let disagreeing = other.gateway.record_link_key_as("host-b").unwrap();
+        assert_eq!(disagreeing.len(), listed, "{kept:?}: {disagreeing:?}");
+    }
+}
+
 /// Types `text` into `run` as a person attached with the write lease, and returns the frame.
 async fn type_into(rig: &Rig, run: &str, text: &[u8]) -> Vec<u8> {
     let run = RunId::new(run).unwrap();

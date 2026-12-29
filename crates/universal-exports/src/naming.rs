@@ -1094,9 +1094,10 @@ pub(crate) async fn mark(
     let mut said = Vec::new();
     for mark in named.marks {
         let (writing, actor, wanted) = (source.clone(), crate::actor_of(person), mark.clone());
+        let tries = gateway.config.unex().moved_credentials.mark_tries;
         let marked = tokio::task::spawn_blocking(move || {
             let _acting = ai6::acting_as(&actor);
-            write_mark(writing.as_ref(), &wanted)
+            write_mark(writing.as_ref(), &wanted, tries)
         })
         .await;
         let target = format!("secret {} named by {}", mark.secret, mark.place);
@@ -1116,11 +1117,14 @@ pub(crate) async fn mark(
     said
 }
 
-/// How often a mark is tried when another writer changes the secret's record meanwhile.
-const MARK_TRIES: usize = 5;
-
-fn write_mark(source: &dyn ConfigProvider, mark: &Mark) -> Result<bool, ai6::RosterError> {
-    for _ in 0..MARK_TRIES {
+/// Writes `mark` in its secret's record, tried `tries` times when another writer changes the
+/// record meanwhile; `false` when each try met one.
+fn write_mark(
+    source: &dyn ConfigProvider,
+    mark: &Mark,
+    tries: u32,
+) -> Result<bool, ai6::RosterError> {
+    for _ in 0..tries {
         let Some(stored) = stored_record(source, ConfigRecord::Secret, &mark.scope, &mark.secret)?
         else {
             return Ok(false);

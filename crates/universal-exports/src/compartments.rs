@@ -29,7 +29,6 @@ use guatiao::library::ProviderError;
 use uuid::Uuid;
 
 use crate::access_admin::token;
-use crate::roster::bounded;
 use crate::tree::{OperationTree, operation_request};
 use crate::{
     ApiError, Gateway, authorize_resource_action, bearer, operation_tree, resolve_user,
@@ -562,7 +561,7 @@ async fn write_audit(
         action: action.to_owned(),
         operation: String::new(),
         resource: Some(scope(id)),
-        target: bounded(target, gateway.config.unex().text.roster_target_bytes),
+        target: ai6::bounds::one_line_cut(target, gateway.config.unex().text.roster_target_bytes),
         at: unix_timestamp()?,
     };
     tokio::task::spawn_blocking(move || registry.record_audit(&record))

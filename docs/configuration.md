@@ -1536,6 +1536,8 @@ pending_per_station = 8
 | `theater_grant_roots` | `/` | **Directories of a Station on a Theater's host.** The directories the file operations of those grants reach. |
 | `attach_tries` | 60 | **Attach tries from one address.** Attach tokens, connection tickets and socket opens one client address may try in a minute (an IPv6 address counts as its /64 network), at least 1. A try past it is refused with a wait, whatever it names. |
 | `mcp_requests_per_minute` | see meaning | **Outside assistant requests a minute per person.** Requests to `/v1/mcp` per person in one minute across all credentials and gateways. Default: the `assistant.external.tool_calls_per_minute` setting (120). |
+| `usage_wait` | 20 | **A usage read waits.** Seconds a request to read an account's usage waits for a Station's answer, more than 0; past it the person is told the read is still asked for, and the answer shows later. |
+| `link_key_kept` | 2,592,000 (30 days) | **Another gateway's link key counts for.** Seconds the link key another host's gateway recorded still counts, more than 0. Past it that host is taken as retired, and a different key there is no longer reported. Read when a gateway starts. |
 <!-- schema:record.unex.gateway:end -->
 
 `[controls]`
@@ -1651,6 +1653,8 @@ pending_per_station = 8
 | `document_bytes` | 1 MiB | **Longest document.** Bytes of one document's Markdown (a brief, a green ink request, a held brief, a review, a charge's report or a Report); the author's body is cut to fit after the frontmatter. |
 | `document_references` | 256 | **References resolved in a document.** References resolved in one document; those past it stay plain text. |
 | `document_board_wait` | 5 | **A document waits for boards.** Seconds a document waits for the Headquarters Station to name the boards of the Sources a Mission or Operation reference leads to; past it the reference carries none. |
+| `review_reason_bytes` | 2 KiB | **Longest reason over a review.** Bytes of the reason a person gives when they decide over a review; a longer one is refused. |
+| `host_grant_bytes` | 256 | **Longest text of a host grant.** Bytes of each text of a grant to a Station's host: its ID, a directory, a program, a forward rule, and the label of a person's key. A longer one is refused. |
 <!-- schema:record.unex.text:end -->
 
 `[pairing]`
@@ -1673,6 +1677,7 @@ pending_per_station = 8
 | `proof_wait` | 10 | **A proof waits.** Seconds the other end of a link has to prove itself. |
 | `page` | 50 | **Rows in a page.** Rows of a page of what a link lists when the request names no size. |
 | `max_page` | 100 | **Rows in the longest page.** Rows of the longest page a request may ask of a link; a request for more is answered with this many. |
+| `answer_tries` | 30 | **An answer is written again.** Times a peer's answer to a Cable is tried again when it could not be written, one look for Cables apart; past it the sender gets no reply and the audit log says so. 0 tries once. |
 <!-- schema:record.unex.liaison:end -->
 
 `[secret_prompts]`
@@ -1714,6 +1719,8 @@ long. A table that cannot work is refused (a count of 0 where nothing could pass
 | `gap_wait` | 1 | **A missing frame is waited for.** Seconds a viewer's gateway waits for a frame that another gateway holds before it sends the frames after it with a gap, more than 0. A Station that publishes through several gateways has each frame reach the viewers in order; a frame that does not come is a gap after this. |
 | `catch_up` | 5 | **A new viewer waits for earlier frames.** Seconds a viewer who attaches waits for the frames another gateway holds of a Run before it is sent what the gateway has, more than 0. |
 | `registry_wait` | 5 | **A count in the Registry waits.** Seconds a login try, a Station proof or a Liaison claim waits for the Registry to count it, more than 0. A Registry that has not answered by then refuses the try (or the proof), as it does one it cannot write, and does not leave the request waiting. |
+| `failure_log_interval` | 30 | **Relay failures are logged at most every.** Seconds between two log lines about mail the relay refused, and between two about a Registry that fails; what happens between them is counted and not logged. 0 logs each. |
+| `holder_tries` | 3 | **Tries to take what another gateway held.** Times a gateway tries to take a Run's write lease, or a Cable to carry, when who holds it changes meanwhile, at least 1. Past it the other gateway keeps it. With 1, what a gateway that stopped held is not taken over. |
 <!-- schema:record.unex.relay:end -->
 `[moved_credentials]` finishes the removal of the Registry secrets the gateway made from credentials written in pool
 records ([Credentials](agents.md#account-pools)): `universal-exports` sweeps at its own interval, whatever the provider poll
@@ -1723,6 +1730,7 @@ is, and gives up on a value whose removal fails `remove_attempts` times, which i
 | --- | --- | --- |
 | `sweep_every` | 30 | **The sweep runs every.** Seconds between sweeps, more than 0. A sweep retires secrets no pool names, asks the Stations to remove the values of retired ones and deletes their records. |
 | `remove_attempts` | 5 | **Removals asked before giving up.** Times the removal of one retired value is asked before the sweep stops asking and reports it, at least 1. More: a value that cannot be removed is asked about for longer; `none` never stops. |
+| `mark_tries` | 5 | **Tries to write where a secret is named.** Times the gateway tries to write in a secret's record which record names it, when another change to that secret comes between, at least 1. Past it the person is told to save again. |
 <!-- schema:record.unex.moved_credentials:end -->
 
 ### Station runtime limits

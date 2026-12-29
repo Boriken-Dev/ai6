@@ -450,6 +450,53 @@ fn an_extended_agent_is_read_as_the_roster_resolves_it() {
     assert_eq!(whole(json!({"extends": "loop"})), json!({}));
 }
 
+/// A source on which another writer comes first, as many times as it says.
+struct Contended<'a> {
+    source: &'a dyn ConfigProvider,
+    left: std::sync::atomic::AtomicUsize,
+}
+
+impl<'a> Contended<'a> {
+    fn new(source: &'a dyn ConfigProvider, times: usize) -> Self {
+        Self {
+            source,
+            left: std::sync::atomic::AtomicUsize::new(times),
+        }
+    }
+}
+
+impl ConfigProvider for Contended<'_> {
+    fn load(&self, station: &str) -> Result<ai6::ConfigSnapshot, ai6::RosterError> {
+        self.source.load(station)
+    }
+
+    fn definitions(
+        &self,
+        record: ConfigRecord,
+        scope: &ConfigScope,
+    ) -> Result<ai6::ConfigDefinitions, ai6::RosterError> {
+        self.source.definitions(record, scope)
+    }
+
+    fn put_if(
+        &self,
+        record: ConfigRecord,
+        scope: &ConfigScope,
+        key: &str,
+        expected: Option<&ai6::StoredRecord>,
+        definition: &ai6::StoredRecord,
+    ) -> Result<ai6::ConfigRevision, ai6::RosterError> {
+        use std::sync::atomic::Ordering::SeqCst;
+        // A write made over what is not stored is refused as another writer's would be.
+        let other = crate::rec(json!({"another": "writer"}));
+        let left = self.left.load(SeqCst);
+        let first = left > 0;
+        self.left.store(left.saturating_sub(1), SeqCst);
+        let expected = if first { Some(&other) } else { expected };
+        self.source.put_if(record, scope, key, expected, definition)
+    }
+}
+
 /// What is asked and marked, over a store that keeps its records in a database.
 fn asks_and_marks(source: &dyn ConfigProvider) {
     let put = |record, scope: &ConfigScope, key: &str, definition: Value| {
@@ -486,7 +533,11 @@ fn asks_and_marks(source: &dyn ConfigProvider) {
     for scope in [&GLOBAL, &own] {
         let (asked, marks) = write(scope, "tools", json!(["team", MOVED]));
         assert_eq!((asked, marks.len()), (1, 1));
-        assert!(write_mark(source, &marks[0]).unwrap());
+        assert!(
+            !write_mark(&Contended::new(source, 2), &marks[0], 2).unwrap(),
+            "two tries met another writer"
+        );
+        assert!(write_mark(&Contended::new(source, 2), &marks[0], 3).unwrap());
     }
     let held = crate::roster::stored_record(source, ConfigRecord::Secret, &GLOBAL, MOVED)
         .unwrap()

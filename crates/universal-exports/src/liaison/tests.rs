@@ -1898,6 +1898,58 @@ async fn ha_liaison_an_answer_that_could_not_be_written_is_written_again_and_the
     }
 }
 
+/// A pair over files whose gateways run by the cases' limits as `change` leaves them.
+async fn file_pair(change: impl FnOnce(&mut ai6::UnexLimits)) -> crate::ha_tests::Pair {
+    let mut limits = crate::ha_tests::test_limits();
+    change(&mut limits);
+    crate::ha_tests::pair(crate::ha_tests::Backing::File, limits)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_liaison_an_answer_is_written_again_as_often_as_the_setting_says() {
+    for (tries, replied) in [(1, false), (3, true)] {
+        let pair = file_pair(|limits| limits.liaison.answer_tries = tries).await;
+        let site = Site::new(&pair, Duration::ZERO, FAST);
+        for liaison in [&site.liaison_a, &site.liaison_b] {
+            liaison.inner.answer_fails.store(3, Ordering::SeqCst);
+        }
+        let sent = site.send();
+        assert_eq!(site.replied(&sent, if replied { 60 } else { 4 }), replied);
+        assert_eq!(site.sent_to_peer(), 1, "{tries}: the peer was sent it once");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_liaison_what_a_gone_gateway_claimed_is_taken_only_within_the_tries_set() {
+    let pair = file_pair(|limits| limits.relay.holder_tries = 1).await;
+    let site = Site::new(&pair, Duration::ZERO, Duration::from_secs(1));
+    let sent = site.send();
+    let relay = site.a.relay().unwrap();
+    let far = relay.store_now().unwrap() + 3_600.0;
+    let key = crate::run_share::digest(&format!("{}|acme", sent.id));
+    relay
+        .doc_update(super::CARRY_FAMILY, &key, &mut |_| {
+            Ok(ai6::directorates::registry::factors::FactorChange::Put(
+                format!(r#"{{"gateway":"a-gateway-that-died","expires":{far}}}"#),
+            ))
+        })
+        .unwrap();
+    assert!(
+        !site.replied(&sent, 4),
+        "the one try learns the gateway is gone and takes nothing"
+    );
+    assert_eq!(site.sent_to_peer(), 0);
+    // The setting is read at each claim: with a second try the Cable goes.
+    for gateway in [&site.a, &site.b] {
+        let mut limits = gateway.config.unex().as_ref().clone();
+        limits.relay.holder_tries = 2;
+        gateway.config.set_unex_limits(limits);
+    }
+    assert!(site.replied(&sent, 60));
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ha_liaison_a_gateway_that_cannot_list_the_cables_does_not_hold_the_others_off() {
     for pair in crate::ha_tests::pairs(crate::ha_tests::test_limits()).await {

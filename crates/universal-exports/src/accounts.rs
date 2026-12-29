@@ -43,7 +43,7 @@ pub(crate) async fn audit(
         action: action.to_owned(),
         operation: String::new(),
         resource: Some(CONFIG_ACCOUNTS.to_owned()),
-        target: crate::roster::bounded(target, gateway.config.unex().text.roster_target_bytes),
+        target: ai6::bounds::one_line_cut(target, gateway.config.unex().text.roster_target_bytes),
         at: unix_timestamp()?,
     };
     tokio::task::spawn_blocking(move || registry.record_audit(&record))

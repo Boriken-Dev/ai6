@@ -418,6 +418,33 @@ async fn a_key_enrolment_waits_for_a_handshake() {
 }
 
 #[tokio::test]
+async fn the_texts_of_a_grant_and_a_key_are_held_to_the_setting() {
+    let mut unex = ai6::UnexLimits::default();
+    unex.text.host_grant_bytes = ai6::Limit::at(8);
+    let served = served_configured(ROLES, None, Some(unex), signing).await;
+    for (text, fits) in [("/nine/by", true), ("/nine/byt", false)] {
+        let (status, answer) = send(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            &grants("worker"),
+            Some(json!({"subject": "headquarters", "allow": ["fs.read"], "fs_roots": [text]})),
+        )
+        .await;
+        assert_eq!(status == StatusCode::BAD_REQUEST, !fits, "{text}: {answer}");
+        let (status, answer) = send(
+            &served,
+            &served.viewer,
+            reqwest::Method::POST,
+            "/v1/user/me/bohio-keys",
+            Some(json!({"id": KEY, "label": text})),
+        )
+        .await;
+        assert_eq!(status == StatusCode::BAD_REQUEST, !fits, "{text}: {answer}");
+    }
+}
+
+#[tokio::test]
 async fn a_key_enrolled_by_one_person_is_refused_for_another() {
     let served = served().await;
     let keys = "/v1/user/me/bohio-keys";
