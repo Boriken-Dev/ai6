@@ -5241,7 +5241,7 @@ pub type ai6::directorates::q::host::bohio::FindWay = alloc::boxed::Box<(dyn cor
 pub mod ai6::directorates::q::host::ssh
 pub struct ai6::directorates::q::host::ssh::SshReach
 impl ai6::directorates::q::host::ssh::SshReach
-pub fn ai6::directorates::q::host::ssh::SshReach::new(&bohio_provider_ssh::settings::SshSettings) -> core::result::Result<Self, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::host::ssh::SshReach::new(&bohio_ssh::settings::SshSettings) -> core::result::Result<Self, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::host::ssh::SshReach::platform_probe(&self) -> ai6::directorates::q::host::PlatformProbe
 impl ai6::directorates::q::host::Reach for ai6::directorates::q::host::ssh::SshReach
 pub fn ai6::directorates::q::host::ssh::SshReach::forward(&self, &ai6::directorates::q::transport::ForwardSpec) -> core::result::Result<ai6::directorates::q::transport::Forward, guatiao::library::kind::ProviderError>

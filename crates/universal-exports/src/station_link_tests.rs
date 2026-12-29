@@ -32,7 +32,7 @@ use ai6::directorates::registry::factors::FactorStore as _;
 use crate::controls::tests::{
     ROLES, Restarted, STATION_TOKEN, Served, ask, restarted_configured, served_configured,
 };
-use crate::{AttachGrant, AttachMode, Gateway};
+use crate::{AttachGrant, AttachMode, Gateway, older_links};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -295,6 +295,58 @@ fn hold<C: coqui_transport_web::Channel>(mux: &Mux<'_, C>, stop: &AtomicBool) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_station_on_the_link_publishes_a_run_and_takes_a_control() {
+    publishes_a_run_and_takes_a_control(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_station_on_the_link_publishes_a_run_and_takes_a_control() {
+    publishes_a_run_and_takes_a_control(true).await;
+}
+
+/// What a Station publishes on `mux`, and what the gateway answers to each.
+fn publish_a_run<'c, C: coqui_transport_web::Channel>(
+    mux: &Mux<'c, C>,
+) -> cabuya::mux::Stream<'c, C> {
+    let stream = mux.open(DIPTEL).unwrap();
+    let registered = publish(
+        &stream,
+        &Publish::Register(RunRegistration {
+            operation_id: "G".to_owned(),
+            mission_id: "mission-g".to_owned(),
+            run_id: "run-linked".to_owned(),
+            mission: None,
+            station: None,
+        }),
+    );
+    assert_eq!(registered.status, 201);
+    assert_eq!(registered.registered.unwrap().next_sequence, 1);
+    let output = |sequence, frame: &[u8]| terminal("run-linked", sequence, frame);
+    // Longer than one frame of the link, so it crosses in parts.
+    let long = b"a long line of output ".repeat(5_000);
+    assert_eq!(publish(&stream, &output(1, &long)).status, 202);
+    let sized = |run: &str, columns| Publish::Size {
+        run_id: run.to_owned(),
+        columns,
+        rows: 30,
+    };
+    assert_eq!(publish(&stream, &sized("run-linked", 100)).status, 202);
+    assert_eq!(publish(&stream, &sized("run-linked", 0)).status, 400);
+    assert_eq!(publish(&stream, &sized("run-nobody", 100)).status, 404);
+    let state = Publish::Lifecycle {
+        run_id: "run-linked".to_owned(),
+        sequence: 2,
+        report: LifecycleReport::new("G", "mission-g", "working", None),
+    };
+    assert_eq!(publish(&stream, &state).status, 202);
+    // Sent again, an event the gateway holds is a conflict, as over HTTP.
+    assert_eq!(publish(&stream, &output(3, b"third")).status, 202);
+    assert_eq!(publish(&stream, &output(3, b"third")).status, 409);
+    let unknown = terminal("run-nobody", 1, b"x");
+    assert_eq!(publish(&stream, &unknown).status, 404);
+    stream
+}
+
+async fn publishes_a_run_and_takes_a_control(older: bool) {
     let rig = rig().await;
     let station = identity();
     let base = rig.served.base.clone();
@@ -306,44 +358,24 @@ async fn a_station_on_the_link_publishes_a_run_and_takes_a_control() {
         let (stop, offer) = (Arc::clone(&stop), offer.clone());
         tokio::task::spawn_blocking(move || {
             connect(&base, &offer, &station, "worker", |sealed| {
-                serve(sealed, &offer, Script { orders }, |mux| {
-                    let stream = mux.open(DIPTEL).unwrap();
-                    let registered = publish(
-                        &stream,
-                        &Publish::Register(RunRegistration {
-                            operation_id: "G".to_owned(),
-                            mission_id: "mission-g".to_owned(),
-                            run_id: "run-linked".to_owned(),
-                            mission: None,
-                            station: None,
-                        }),
-                    );
-                    assert_eq!(registered.status, 201);
-                    assert_eq!(registered.registered.unwrap().next_sequence, 1);
-                    let output = |sequence, frame: &[u8]| terminal("run-linked", sequence, frame);
-                    assert_eq!(publish(&stream, &output(1, b"first")).status, 202);
-                    let sized = |run: &str, columns| Publish::Size {
-                        run_id: run.to_owned(),
-                        columns,
-                        rows: 30,
-                    };
-                    assert_eq!(publish(&stream, &sized("run-linked", 100)).status, 202);
-                    assert_eq!(publish(&stream, &sized("run-linked", 0)).status, 400);
-                    assert_eq!(publish(&stream, &sized("run-nobody", 100)).status, 404);
-                    let state = Publish::Lifecycle {
-                        run_id: "run-linked".to_owned(),
-                        sequence: 2,
-                        report: LifecycleReport::new("G", "mission-g", "working", None),
-                    };
-                    assert_eq!(publish(&stream, &state).status, 202);
-                    // Sent again, an event the gateway holds is a conflict, as over HTTP.
-                    assert_eq!(publish(&stream, &output(3, b"third")).status, 202);
-                    assert_eq!(publish(&stream, &output(3, b"third")).status, 409);
-                    let unknown = terminal("run-nobody", 1, b"x");
-                    assert_eq!(publish(&stream, &unknown).status, 404);
-                    let _ = published.send(());
-                    hold(mux, &stop);
-                });
+                let script = Script { orders };
+                if older {
+                    let ((), streams) = older_links::older(sealed, Side::Dialed, |near| {
+                        serve(near, &offer, script, |mux| {
+                            let _stream = publish_a_run(mux);
+                            let _ = published.send(());
+                            hold(mux, &stop);
+                        });
+                    });
+                    // The stream the Station publishes on, and the one it is given orders on.
+                    assert_eq!(streams, 2);
+                } else {
+                    serve(sealed, &offer, script, |mux| {
+                        let _stream = publish_a_run(mux);
+                        let _ = published.send(());
+                        hold(mux, &stop);
+                    });
+                }
             })
         })
     };

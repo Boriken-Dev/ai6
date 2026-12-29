@@ -19,6 +19,7 @@ use rustls::pki_types::PrivatePkcs8KeyDer;
 
 use super::*;
 use crate::station::limits::GatewayLink;
+use crate::station::older_links;
 use crate::wire::link::{
     DIPTEL, Enrolment, Handed, Hello, LinkDocument, ORDERS, Offer, Publish, Reply, Transport,
     Welcome, decode, encode,
@@ -51,6 +52,10 @@ pub(super) struct FakeLink {
     losing_reply: AtomicBool,
     /// Answers a size as a gateway of an earlier version, which does not know the request.
     older: AtomicBool,
+    /// Holds its links with the mux of a gateway that was not replaced yet.
+    older_mux: AtomicBool,
+    /// Streams that went through that mux.
+    through_older_mux: AtomicUsize,
     /// What the link document offers, most preferred first.
     document: Mutex<Vec<Transport>>,
     /// The transport each link that was welcomed came over, in order.
@@ -85,6 +90,8 @@ impl FakeLink {
             ending: AtomicBool::new(false),
             losing_reply: AtomicBool::new(false),
             older: AtomicBool::new(false),
+            older_mux: AtomicBool::new(false),
+            through_older_mux: AtomicUsize::new(0),
             document: Mutex::new(vec![Transport::WebSocket]),
             came_over: Mutex::new(Vec::new()),
             orders: Mutex::new(orders),
@@ -321,19 +328,29 @@ impl FakeLink {
         let mut options = Options::default();
         options.limits.max_message = MAX_MESSAGE;
         options.recheck = Duration::from_millis(50);
-        link::serve_with(
-            &sealed,
-            Side::Answered,
-            options,
-            None,
-            &peer,
-            &host,
-            |mux| {
-                self.carry_orders(mux);
-            },
-        );
+        if self.older_mux.load(Ordering::SeqCst) {
+            let ((), streams) = older_links::older(&sealed, Side::Answered, |near| {
+                self.hold(near, options, &peer, &host);
+            });
+            self.through_older_mux.fetch_add(streams, Ordering::SeqCst);
+        } else {
+            self.hold(&sealed, options, &peer, &host);
+        }
         self.up.store(false, Ordering::SeqCst);
         sealed.close();
+    }
+
+    /// Serves `channel` and gives the Station its orders, until the link ends.
+    fn hold<C: coqui_transport_web::Channel>(
+        &self,
+        channel: &C,
+        options: Options,
+        peer: &str,
+        host: &Host<'_>,
+    ) {
+        link::serve_with(channel, Side::Answered, options, None, peer, host, |mux| {
+            self.carry_orders(mux);
+        });
     }
 
     /// What the gateway does with one request on the stream: the HTTP route's answer.
@@ -460,11 +477,26 @@ fn until_linked(gateway: &Restartable, publisher: &Publisher) {
 
 #[test]
 fn a_station_on_the_link_publishes_a_run_and_receives_a_control_over_it() {
+    publishes_a_run_and_receives_a_control(&Restartable::start_with_link());
+}
+
+#[test]
+fn a_station_works_the_same_on_a_link_to_an_older_gateway() {
     let gateway = Restartable::start_with_link();
+    gateway.link().older_mux.store(true, Ordering::SeqCst);
+    publishes_a_run_and_receives_a_control(&gateway);
+    gateway.link().end_for_good();
+    until("the older gateway's link is over", || {
+        // The stream the Station publishes on, and the one the gateway gives orders on.
+        gateway.link().through_older_mux.load(Ordering::SeqCst) == 2
+    });
+}
+
+fn publishes_a_run_and_receives_a_control(gateway: &Restartable) {
     let directory = tempfile::tempdir().unwrap();
-    let publisher = linked(&gateway, quick(), directory.path());
+    let publisher = linked(gateway, quick(), directory.path());
     let mut deliveries = publisher.receive_controls("hq").unwrap();
-    until_linked(&gateway, &publisher);
+    until_linked(gateway, &publisher);
     // What a Station was handed and never reported is asked for once a process, by whichever of
     // its HTTP poll and its link asks first; here the poll did.
     assert_eq!(*gateway.link().fresh.lock().unwrap(), Some(false));
@@ -473,8 +505,12 @@ fn a_station_on_the_link_publishes_a_run_and_receives_a_control_over_it() {
     telemetry.bind(RunId::try_new("run-a").unwrap());
     telemetry.publish_lifecycle("working");
     telemetry.publish_terminal(b"over the link");
+    // Longer than one frame of the link, so it crosses in parts.
+    let long = "a long line of output ".repeat(20_000);
+    telemetry.publish_terminal(long.as_bytes());
+    let expected = [b"over the link", long.as_bytes()].concat();
     until("the Run's output reaches the gateway", || {
-        gateway.output("run-a") == b"over the link"
+        gateway.output("run-a") == expected
     });
     assert_eq!(
         gateway.lifecycle("run-a"),

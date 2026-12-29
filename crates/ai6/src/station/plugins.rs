@@ -1334,7 +1334,7 @@ impl Plugins {
         if provider == "ssh"
             && let Some(config) = &config
         {
-            let settings = bohio_provider_ssh::SshSettings::from_value(config)
+            let settings = bohio_ssh::SshSettings::from_value(config)
                 .map_err(|error| format!("provider {provider:?}: {error}"))?;
             let ssh = SshReach::new(&settings)
                 .map_err(|error| format!("provider {provider:?}: {error}"))?;

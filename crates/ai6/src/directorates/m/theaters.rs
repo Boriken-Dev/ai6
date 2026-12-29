@@ -869,7 +869,7 @@ impl Theater {
                 if transport.provider == "ssh" {
                     transport
                         .config
-                        .read::<bohio_provider_ssh::SshSettings>()
+                        .read::<bohio_ssh::SshSettings>()
                         .map_err(|error| {
                             TheaterError(format!("Theater {id:?}: ssh transport settings: {error}"))
                         })?;

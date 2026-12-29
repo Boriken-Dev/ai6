@@ -5,7 +5,7 @@
 //! What a Theater's ssh connection gives besides its sources: Bohío's ssh provider as a library, for
 //! the reverse forward and the host's system.
 
-use bohio_provider_ssh::{Connection, ReverseForward, SshSettings};
+use bohio_ssh::{Connection, ReverseForward, SshSettings};
 use guatiao::library::ProviderError;
 
 use super::{PlatformProbe, Reach};

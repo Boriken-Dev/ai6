@@ -25,6 +25,9 @@ pub(crate) mod issues;
 pub mod limits;
 #[cfg(feature = "host-node")]
 pub mod node;
+#[cfg(all(test, feature = "publisher"))]
+#[path = "../../tests/older_links/mod.rs"]
+mod older_links;
 #[cfg(feature = "daemon")]
 pub(crate) mod overlays;
 #[cfg(all(feature = "daemon", feature = "station-tls"))]

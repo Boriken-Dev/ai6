@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cabuya::auth::{Identity as NodeKey, Method};
 use coqui_peer::PeerId;
@@ -244,13 +244,10 @@ fn headquarters_follows_the_lease_and_is_the_repair_key() {
     let (a, b) = (Peer::new(&world, "a", true), Peer::new(&world, "b", true));
     world.registry.publish_station_node(&a.signed()).unwrap();
     world.registry.publish_station_node(&b.signed()).unwrap();
-    assert!(
-        world
-            .registry
-            .elect("a", Duration::from_millis(300))
-            .unwrap()
-    );
     let trust = world.trust_of(state.path(), world.source());
+    // A process's first refresh is its slowest: made before the election, it takes nothing of the lease.
+    trust.refresh().unwrap();
+    assert!(world.registry.elect("a", Duration::from_secs(5)).unwrap());
     trust.refresh().unwrap();
     // The default grant is to Headquarters, which is the lease holder's repair key and nobody else.
     assert!(trust.is_accepted(&a.repair), "the lease holder was refused");
@@ -265,8 +262,14 @@ fn headquarters_follows_the_lease_and_is_the_repair_key() {
         "the lease holder's node key, which a Theater's work dials with, was Headquarters"
     );
 
-    std::thread::sleep(Duration::from_millis(500));
-    assert!(world.registry.elect("b", Duration::from_secs(60)).unwrap());
+    let asked = Instant::now();
+    while !world.registry.elect("b", Duration::from_secs(60)).unwrap() {
+        assert!(
+            asked.elapsed() < Duration::from_secs(30),
+            "the lease of a did not end"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     trust.refresh().unwrap();
     assert!(trust.is_accepted(&b.repair), "the new holder was refused");
     assert!(

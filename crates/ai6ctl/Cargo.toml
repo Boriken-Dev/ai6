@@ -60,7 +60,7 @@ coqui-syshttp = { workspace = true, features = ["negotiate", "reqwest"] }
 
 [dev-dependencies]
 coqui-sslcontext = { workspace = true, features = ["issue"] }
-coqui-access-mtls = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
+coqui-access-mtls = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
 coqui-access-kit = { workspace = true }
 ai6 = { path = "../ai6", features = ["sqlite", "daemon", "publisher", "station-tls", "cables-mcp"] }
 axum = { workspace = true }

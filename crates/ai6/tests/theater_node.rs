@@ -2,12 +2,15 @@
 //! through the node of another, with real nodes on loopback.
 #![cfg(unix)]
 
+use std::io::Write as _;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use agentic_host::exec::{ReadCount, STDOUT};
+use agentic_host::model::ExecStart;
 use ai6::RegistryBackend;
 use ai6::directorates::m::theaters::{NodeAccess, Theater, TheaterAccess, Theaters};
 use ai6::directorates::q::transport::{RunSpec, TransportClient};
@@ -246,6 +249,83 @@ fn a_node_out_of_reach_is_reached_through_the_node_of_another_theater() {
     wait_until("the link through the edge", || {
         says(&client, "again").is_ok_and(|said| said == "again")
     });
+}
+
+/// `AI6_TEST_CARRIED_ECHO_BYTES` sets how much each command echoes: 12000000 fills every queue on the way, in both
+/// directions. The time and how far each command came are then written out.
+#[test]
+fn six_commands_at_once_through_a_carrying_node_get_back_all_they_send() {
+    let asked = std::env::var("AI6_TEST_CARRIED_ECHO_BYTES").ok();
+    let bytes: usize = asked
+        .as_deref()
+        .map_or(300_000, |bytes| bytes.parse().expect("a number of bytes"));
+    let limit = if asked.is_some() { WAIT * 4 } else { WAIT };
+    let (station, far, edge) = (Station::new(), Machine::new(), Machine::new());
+    far.grant(station.id, needs());
+    edge.grant(station.id, carries(&far.endpoint));
+    let client = station.reach(&[
+        ("far", far.access().through("edge")),
+        ("edge", edge.access()),
+    ]);
+    let host = client.environment().expect("a node is an environment");
+    let wanted: Arc<[u8]> = (0..bytes).map(|at| (at % 251) as u8).collect();
+
+    // The threads are not joined: one that waits for ever must not keep the test from telling.
+    let (done, ended) = mpsc::channel();
+    let mut progress = Vec::new();
+    let began = Instant::now();
+    for _ in 0..6 {
+        let program = host.start(ExecStart::argv(["cat"]).stdin(true)).unwrap();
+        let program = Arc::new(program);
+        let so_far = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
+        progress.push(Arc::clone(&so_far));
+        let (input, sent, all) = (
+            Arc::clone(&program),
+            Arc::clone(&so_far),
+            Arc::clone(&wanted),
+        );
+        std::thread::spawn(move || {
+            for part in all.chunks(60_000) {
+                assert_eq!(input.write(part).unwrap(), part.len() as u64);
+                sent.0.fetch_add(part.len(), Ordering::Relaxed);
+            }
+            input.close_input().unwrap();
+        });
+        let (done, all) = (done.clone(), Arc::clone(&wanted));
+        std::thread::spawn(move || {
+            let (mut back, mut room) = (Vec::with_capacity(all.len()), vec![0; 64 * 1024]);
+            loop {
+                match ReadCount::of_exec(program.read(STDOUT, &mut room, 1_000).unwrap()) {
+                    ReadCount::Bytes(count) => {
+                        back.extend_from_slice(&room[..count]);
+                        so_far.1.fetch_add(count, Ordering::Relaxed);
+                    }
+                    ReadCount::Nothing => {}
+                    _ => break,
+                }
+            }
+            let _ = done.send((began.elapsed(), back == *all));
+        });
+    }
+    let mut times = Vec::new();
+    while times.len() < progress.len() {
+        let Ok((took, whole)) = ended.recv_timeout(limit.saturating_sub(began.elapsed())) else {
+            break;
+        };
+        assert!(whole, "a command got back something else than it sent");
+        times.push(took);
+    }
+    let came: Vec<_> = progress
+        .iter()
+        .map(|one| (one.0.load(Ordering::Relaxed), one.1.load(Ordering::Relaxed)))
+        .collect();
+    let told = format!("{bytes} bytes each, ended after {times:?}, (sent, got back) {came:?}");
+    // Past the harness's capture: with a link that stands still, the nodes' own ending may hang too.
+    if asked.is_some() || times.len() < progress.len() {
+        let _ = writeln!(std::io::stderr(), "{told}");
+    }
+    assert_eq!(times.len(), progress.len(), "{told}");
+    assert_eq!(says(&client, "still").unwrap(), "still");
 }
 
 #[test]

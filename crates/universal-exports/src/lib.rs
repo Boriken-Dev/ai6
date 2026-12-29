@@ -78,6 +78,9 @@ pub use station_link::StationWebTransport;
 mod hash_bound;
 mod moneypenny;
 mod node_link;
+#[cfg(test)]
+#[path = "../../ai6/tests/older_links/mod.rs"]
+mod older_links;
 mod oo_preferences;
 #[cfg(test)]
 mod oo_preferences_tests;

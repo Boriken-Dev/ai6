@@ -14,7 +14,7 @@ class OoFormWords extends FormWords {
   const OoFormWords();
 
   @override
-  FieldText? textOf(String path, FieldSchema field) {
+  FieldText? textOf(String path, String fieldPath, FieldSchema field) {
     final unit = unitOfFormat(field.format);
     return unit == null ? null : FieldText(unit: unit);
   }
@@ -63,6 +63,10 @@ class OoFormModel extends FormModel {
   final _folded = <String>{};
   final _matched = <String, bool>{};
   List<ModifiedField>? _modified;
+
+  /// Set while the whole value is read to find what is modified: reading it asks which fields are
+  /// visible, and "modified only" would ask for what is modified again.
+  bool _readingWhole = false;
   Map<String, String>? _sections;
 
   /// The words a field must hold, in its title, its help or its key; empty shows every field.
@@ -120,7 +124,7 @@ class OoFormModel extends FormModel {
     if (!super.isVisible(path, key, at)) return false;
     final full = memberPath(path, key);
     if (path.isEmpty && _folded.contains(sectionOf(key))) return false;
-    if (!narrowed) return true;
+    if (!narrowed || _readingWhole) return true;
     final member = at?.member(key) ?? field(full);
     if (member == null) return true;
     if (_modifiedOnly && !_isModified(full, member)) return false;
@@ -177,7 +181,12 @@ class OoFormModel extends FormModel {
     final known = _modified;
     if (known != null) return known;
     final found = <ModifiedField>[];
-    _collect(super.value(placeholder: redacted), schema, '', '', found);
+    _readingWhole = true;
+    try {
+      _collect(super.value(placeholder: redacted), schema, '', '', found);
+    } finally {
+      _readingWhole = false;
+    }
     return _modified = found;
   }
 
