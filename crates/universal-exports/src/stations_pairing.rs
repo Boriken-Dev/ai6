@@ -462,7 +462,7 @@ async fn write_audit(
         action: action.to_owned(),
         operation: String::new(),
         resource: Some(format!("station:{station_id}")),
-        target: crate::roster::bounded(target, gateway.config.unex().text.roster_target_bytes),
+        target: ai6::bounds::one_line_cut(target, gateway.config.unex().text.roster_target_bytes),
         at: crate::unix_timestamp()?,
     };
     tokio::task::spawn_blocking(move || registry.record_audit(&record))

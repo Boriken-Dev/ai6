@@ -11,7 +11,7 @@
 use ai6::directorates::registry::cables::{
     CableEndpoint, CablePrincipal, CableRelay, CableSendRequest, CableTarget,
 };
-use ai6::{AssistantCableGrant, AuditRecord, CableScope, Person};
+use ai6::{AssistantCableGrant, AssistantOwnAgentLimits, AuditRecord, CableScope, Person};
 use coqui_acp_api::mcp::{ToolCall, ToolInfo};
 use guatiao::{FromValue, Schema};
 use serde::Serialize;
@@ -55,7 +55,8 @@ pub(crate) struct DiscoverArgs {
 pub(crate) struct ReadArgs {
     /// The Operation whose Cables to read; the person needs cable.read there.
     operation: String,
-    /// Most deliveries to return (1 to 1000, 20 when left out).
+    /// Most deliveries to return: 20 when left out and never more than 1000, unless the
+    /// operator set other numbers.
     limit: Option<ToolInteger>,
 }
 
@@ -120,6 +121,13 @@ fn label(scope: CableScope, name: Option<&str>) -> String {
 /// The Run her Cables are delivered to on this conversation.
 fn run_of(conversation_id: &str) -> String {
     format!("assistant-{}", &digest(conversation_id)[..32])
+}
+
+/// Cables one read returns: what was `asked`, or `cables_page`, within `cables_max_page`.
+fn page_of(asked: Option<usize>, settings: &AssistantOwnAgentLimits) -> usize {
+    asked
+        .unwrap_or_else(|| settings.cables_page.or_max())
+        .clamp(1, settings.cables_max_page.or_max().max(1))
 }
 
 /// The relay over the Registry, and the principal `moneypenny for <person>` in `operation`.
@@ -285,10 +293,11 @@ impl Assistant {
         {
             return Outcome::error(UNAVAILABLE);
         }
-        let limit = args
-            .limit
-            .map_or(20, |limit| usize::try_from(limit.0).unwrap_or(1000))
-            .clamp(1, 1000);
+        let limit = page_of(
+            args.limit
+                .map(|limit| usize::try_from(limit.0).unwrap_or(usize::MAX)),
+            &self.config().own_agent,
+        );
         let (gateway_copy, agent) = (gateway.clone(), self.config().agent_id.clone());
         let (run, person_id) = (run_of(&granted.conversation_id), person.id.clone());
         let operation = args.operation;
@@ -556,4 +565,21 @@ fn finish_own(
         outcome.map(|cable_id| format!("Sent as Cable {cable_id}.")),
         after,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_of_cables_is_as_long_as_the_settings_say() {
+        let mut settings = AssistantOwnAgentLimits::default();
+        let pages = |settings: &AssistantOwnAgentLimits| {
+            [None, Some(0), Some(7), Some(usize::MAX)].map(|asked| page_of(asked, settings))
+        };
+        assert_eq!(pages(&settings), [20, 1, 7, 1000]);
+        settings.cables_page = ai6::Limit::at(3);
+        settings.cables_max_page = ai6::Limit::at(5);
+        assert_eq!(pages(&settings), [3, 1, 5, 5]);
+    }
 }

@@ -78,9 +78,6 @@ const LEAST_SLEEP: Duration = Duration::from_millis(5);
 /// How many pages of new mail one look reads before it leaves the rest for the next.
 const PAGES_PER_LOOK: usize = 8;
 
-/// How long a failure of the Registry stays unsaid after it was said once.
-const SAY_EVERY: Duration = Duration::from_secs(30);
-
 /// Why mail did not go or come.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -1580,11 +1577,12 @@ impl Relay {
         result.is_ok() && first
     }
 
-    /// Counts what was refused and says so, at most every [`SAY_EVERY`].
+    /// Counts what was refused and says so, at most every `[relay] failure_log_interval`.
     fn refuse(&self, what: &str) {
         self.stats.refused.fetch_add(1, Ordering::Relaxed);
+        let every = self.limits().relay.failure_log_interval.0;
         let mut said = locked(&self.refused_at);
-        if said.is_none_or(|at| at.elapsed() >= SAY_EVERY) {
+        if said.is_none_or(|at| at.elapsed() >= every) {
             *said = Some(Instant::now());
             tracing::warn!("the gateway relay refused: {what}");
         }
@@ -2402,8 +2400,9 @@ impl Relay {
     }
 
     fn say(&self, what: &str, error: &io::Error) {
+        let every = self.limits().relay.failure_log_interval.0;
         let mut said = locked(&self.said_at);
-        if said.is_none_or(|at| at.elapsed() >= SAY_EVERY) {
+        if said.is_none_or(|at| at.elapsed() >= every) {
             *said = Some(Instant::now());
             tracing::warn!("the gateway relay: {what}: {error}");
         }
@@ -3156,6 +3155,27 @@ pub(crate) mod tests {
 
     fn key(byte: u8) -> RelayKey {
         RelayKey::parse(&URL_SAFE_NO_PAD.encode([byte; 32])).unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_the_relay_refuses_or_fails_at_is_logged_as_often_as_the_setting_says() {
+        use crate::ha_tests::{Backing, pair, test_limits};
+        for (every, again) in [(0, true), (3_600, false)] {
+            let mut limits = test_limits();
+            limits.relay.failure_log_interval = ai6::Seconds::new(every);
+            let pair = pair(Backing::File, limits).await.unwrap();
+            let relay = pair.a.gateway.relay().unwrap();
+            relay.refuse("a piece of mail");
+            let refused = *locked(&relay.refused_at);
+            relay.say("a write failed", &io::Error::other("busy"));
+            let said = *locked(&relay.said_at);
+            assert!(refused.is_some() && said.is_some());
+            std::thread::sleep(Duration::from_millis(20));
+            relay.refuse("a piece of mail");
+            relay.say("a write failed", &io::Error::other("busy"));
+            assert_eq!(*locked(&relay.refused_at) != refused, again, "{every}");
+            assert_eq!(*locked(&relay.said_at) != said, again, "{every}");
+        }
     }
 
     /// Gateways of two builds share these: a document kept under another name is not found, and

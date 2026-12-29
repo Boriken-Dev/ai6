@@ -74,9 +74,14 @@ impl LoginDesk {
             .collect()
     }
 
-    /// What tells which account a login copy belongs to.
-    fn reader(&self) -> &dyn crate::directorates::q::logins::AccountReader {
-        self.reader.as_deref().unwrap_or(&NoAccountReader)
+    /// What tells which account a login copy belongs to, reading as `limits` says.
+    fn reader(
+        &self,
+        limits: &crate::station::limits::AccountLimits,
+    ) -> &dyn crate::directorates::q::logins::AccountReader {
+        let reader = self.reader.as_deref().unwrap_or(&NoAccountReader);
+        reader.set_limits(limits);
+        reader
     }
 }
 /// Builds a [`LoginDesk`]: set what differs from the defaults, then [`build`](Self::build).
@@ -329,6 +334,7 @@ pub(super) fn hand_over(
     let reference = AccountRef::new(pool.id(), account.name());
     let entry = Arc::clone(lock(&desk.logins.homes).entry(home.clone()).or_default());
     let mut held_login = lock(&entry);
+    let reader = desk.logins.reader(&state.station.limits().accounts);
     if let Some(login) = held_login.as_mut() {
         let now = state.clock.now() as f64;
         let held = vault
@@ -339,19 +345,14 @@ pub(super) fn hand_over(
             .map(|record| record.revision);
         let retry = state.station.limits().accounts.login_read_retry.0;
         let synced = login
-            .sync_read(vault, held, now, desk.logins.reader(), retry)
+            .sync_read(vault, held, now, reader, retry)
             .map_err(|error| format!("account {name}'s login could not be read: {error}"))?;
         report_sync(state, login, &synced);
         login.harness_starts();
     } else {
-        let mut login = RunLogin::materialize_read(
-            vault,
-            &reference,
-            account.login_files(),
-            &home,
-            desk.logins.reader(),
-        )
-        .map_err(|error| format!("account {name}'s login could not be written: {error}"))?;
+        let mut login =
+            RunLogin::materialize_read(vault, &reference, account.login_files(), &home, reader)
+                .map_err(|error| format!("account {name}'s login could not be written: {error}"))?;
         login.harness_starts();
         *held_login = Some(login);
     }
@@ -429,6 +430,7 @@ pub(super) fn tend(state: &DaemonState) {
     };
     let now = state.clock.now() as f64;
     let retry = state.station.limits().accounts.login_read_retry.0;
+    let reader = desk.reader(&state.station.limits().accounts);
     for (home, entry) in homes {
         let mut entry = lock(&entry);
         // Its Mission's end may have removed it since the list was taken.
@@ -436,7 +438,7 @@ pub(super) fn tend(state: &DaemonState) {
             continue;
         };
         let held = revisions.get(&sealed_name(&login.account)).copied();
-        match login.sync_read(vault, held, now, desk.reader(), retry) {
+        match login.sync_read(vault, held, now, reader, retry) {
             Ok(synced) => {
                 lock(&desk.failed).remove(&home);
                 report_sync(state, login, &synced);

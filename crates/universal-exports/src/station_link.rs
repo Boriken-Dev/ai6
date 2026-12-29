@@ -1262,9 +1262,6 @@ fn inputs<C: Channel>(
 /// The family each gateway records its link key under, one document per host.
 const KEY_FAMILY: &str = "gateway-link-keys";
 
-/// How long a gateway's record of its key counts: past it the host is taken as retired.
-const KEY_KEPT: f64 = 30.0 * 24.0 * 3600.0;
-
 /// What a gateway records of its link key.
 #[derive(Debug, Serialize, Deserialize)]
 struct KeyRecord {
@@ -1317,12 +1314,13 @@ impl Gateway {
                 text.clone(),
             ))
         })?;
+        let kept = self.config.unex().gateway.link_key_kept.0.as_secs_f64();
         let mut others = Vec::new();
         for (other, text) in registry.factor_documents(KEY_FAMILY)? {
             let Ok(record) = serde_json::from_str::<KeyRecord>(&text) else {
                 continue;
             };
-            if other != host && record.peer != mine && now - record.at < KEY_KEPT {
+            if other != host && record.peer != mine && now - record.at < kept {
                 others.push(format!("{other} ({})", record.peer));
             }
         }

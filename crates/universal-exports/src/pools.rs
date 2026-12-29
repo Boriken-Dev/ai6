@@ -413,17 +413,13 @@ pub(crate) async fn operation_pools(
     }))
 }
 
-/// How long a request to read an account's usage waits for a Station's answer before the gateway
-/// replies that it is still waiting.
-const USAGE_WAIT: std::time::Duration =
-    std::time::Duration::from_millis(if cfg!(test) { 1_500 } else { 20_000 });
 /// How often the gateway looks at the Registry while it waits.
 const USAGE_POLL: std::time::Duration = std::time::Duration::from_millis(200);
 
 /// `POST /v1/user/operations/{operation_id}/pools/{pool}/{account}/usage`: asks a Station that
 /// holds the account to read its usage from its provider now, and answers the account's board
 /// entry once one has answered: `200` with the new reading, or `202` with the request still
-/// waiting after a while. A reading made a moment ago is reused, so asking often reaches the
+/// waiting after `[unex.gateway] usage_wait`. A reading made a moment ago is reused, so asking often reaches the
 /// provider once. Needs `pool.read` on the Operation, as the board does; `404` for an account not
 /// declared for the Operation.
 pub(crate) async fn read_usage(
@@ -459,7 +455,7 @@ pub(crate) async fn read_usage(
     })
     .await
     .map_err(|_| ApiError::internal())??;
-    let deadline = std::time::Instant::now() + USAGE_WAIT;
+    let deadline = std::time::Instant::now() + gateway.config.unex().gateway.usage_wait.0;
     loop {
         let (looking, target) = (registry.clone(), account.clone());
         let states = tokio::task::spawn_blocking(move || looking.accounts())
@@ -1040,7 +1036,9 @@ mod tests {
 
     #[tokio::test]
     async fn asking_for_usage_needs_pool_read_and_a_station_answers_it_through_the_registry() {
-        let served = served_with(ROLES).await;
+        let mut unex = ai6::UnexLimits::default();
+        unex.gateway.usage_wait = ai6::Seconds(Duration::from_millis(1_500));
+        let served = crate::controls::tests::served_with_unex(ROLES, None, Some(unex)).await;
         declare(&served);
         let alpha = AccountRef::new("team", "alpha");
         assert_eq!(
@@ -1053,8 +1051,14 @@ mod tests {
             "beta is not declared for G"
         );
         // No Station answers: the ask stays on record and the gateway says so.
+        let started = std::time::Instant::now();
         let (status, waiting) = ask_usage(&served, &served.viewer, "alpha").await;
         assert_eq!(status, StatusCode::ACCEPTED, "{waiting}");
+        assert!(
+            started.elapsed() < Duration::from_secs(15),
+            "it waited the 1.5 seconds set, not 20: {:?}",
+            started.elapsed()
+        );
         assert!(
             waiting["usage_read"]["requested_at"].is_number(),
             "{waiting}"

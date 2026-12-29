@@ -238,3 +238,41 @@ fn an_unbounded_deadline_is_reported_and_the_default_is_not() {
     assert_eq!(findings.len(), 1, "{findings:?}");
     assert_eq!(findings[0].key, "sources.poll_deadline");
 }
+
+/// A Source that echoes a whole response when it fails.
+struct Echo;
+
+impl Source for Echo {
+    fn poll(&self, _request: SourcePoll) -> Result<SourceBatch, ProviderError> {
+        Err(ProviderError::new(
+            guatiao::Status::GUATIAO_ERR_INTERNAL,
+            &"a long page ".repeat(100),
+        ))
+    }
+}
+
+#[test]
+fn how_a_poll_failed_is_kept_to_the_setting_and_marked() {
+    let dir = tempfile::tempdir().unwrap();
+    let roster = roster(dir.path());
+    let state = tempfile::tempdir().unwrap();
+    let registry = FileRegistry::open(state.path());
+    let board = Arc::new(PollBoard::default());
+    let desk = SourceDesk::new(
+        "station-a",
+        SourceLimits {
+            error_bytes: crate::Limit::at(40),
+            ..limits(TimeLimit::UNBOUNDED)
+        },
+    )
+    .board(board.clone());
+    let build =
+        |_: &str, _: &SourceSettings| -> Result<Box<dyn Source>, String> { Ok(Box::new(Echo)) };
+    let build_tracker = |_: &str, _: &SourceSettings| -> Result<Box<dyn Tracker>, String> {
+        Err("no tracker".to_owned())
+    };
+    desk.run_with(&roster, &registry, &build, &build_tracker);
+    let polls: BTreeMap<_, _> = board.snapshot().into_iter().collect();
+    let error = &polls["G/a"].failed.as_ref().expect("it failed").error;
+    assert!(error.len() <= 40 && error.ends_with('…'), "{error}");
+}

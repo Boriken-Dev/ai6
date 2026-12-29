@@ -108,10 +108,6 @@ fn write_lease_holder(
     Ok(format!("{connection}@{gateway}~{expires}~{seal}"))
 }
 
-/// How many times a take of the write lease asks the Registry about the gateway that holds it,
-/// when the holder changes between the asking and the take.
-const LEASE_TRIES: usize = 3;
-
 /// The kind of mail that asks a gateway for the frames it holds of a Run.
 const WANTED_KIND: &str = "run_wanted";
 
@@ -1352,7 +1348,7 @@ impl Gateway {
             let me = relay.instance();
             // The gateway whose presence the Registry was asked for, and what it said.
             let mut looked: Option<(String, bool)> = None;
-            for _ in 0..LEASE_TRIES {
+            for _ in 0..relay.limits().relay.holder_tries {
                 // A gateway the copy of presence does not say is up: asked about after this try, so
                 // the Registry is not read inside the take, which runs under its lock.
                 let unknown = Mutex::new(None::<String>);

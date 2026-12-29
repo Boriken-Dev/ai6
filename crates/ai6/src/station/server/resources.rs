@@ -384,7 +384,7 @@ fn audit(state: &DaemonState, action: &str, operation: &str, agent: &str, target
         action: action.to_owned(),
         operation: operation.to_owned(),
         resource: Some(format!("station:{}", state.station_id)),
-        target: target.chars().take(500).collect(),
+        target: crate::bounds::one_line_cut(&target, state.station.limits().audit.target_bytes),
         at: state.clock.now() as f64,
     };
     if let Err(error) = state.intake.record_audit(&record) {

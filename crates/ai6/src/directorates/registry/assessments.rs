@@ -1121,7 +1121,10 @@ pub fn reopen(
         REOPEN_ACTION,
         &stored.scope,
         by,
-        format!("{id} {}", one_line(why)),
+        format!(
+            "{id} {}",
+            crate::bounds::one_line_cut(why.trim(), crate::bounds::Limit::at(200))
+        ),
         at,
     )?;
     let report = store.change_report(id, &mut |report| {
@@ -1135,18 +1138,6 @@ pub fn reopen(
     })?;
     timeline(store, &report.scope, "reopened", by, at);
     Ok(report)
-}
-
-fn one_line(text: &str) -> String {
-    let flat: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let mut end = flat.trim().len().min(200);
-    while !flat.trim().is_char_boundary(end) {
-        end -= 1;
-    }
-    flat.trim()[..end].to_owned()
 }
 
 /// Opens again the assessed Reports `filter` matches whose `awaiting` deadline or `later` time

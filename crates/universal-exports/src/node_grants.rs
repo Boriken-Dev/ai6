@@ -38,9 +38,6 @@ use crate::{
 /// What a person's Bohío key audits against: the person's own account.
 const ACCOUNTS: &str = ai6::CONFIG_ACCOUNTS;
 
-/// The most bytes in the label of a key, in a directory or program entry, and in a grant's ID.
-const TEXT_BYTES: usize = 256;
-
 /// What a grant says, as a person writes it.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -152,9 +149,10 @@ async fn blocking<T: Send + 'static>(
         .map_err(|_| ApiError::internal())
 }
 
-/// Whether `text` may stand in a record: not empty, short, with no control characters.
-fn plain(text: &str) -> bool {
-    !text.is_empty() && text.len() <= TEXT_BYTES && !text.chars().any(char::is_control)
+/// Whether `text` may stand in a record: not empty, within `most` bytes (`[text]
+/// host_grant_bytes`), with no control characters.
+fn plain(text: &str, most: ai6::Limit) -> bool {
+    !text.is_empty() && most.allows(text.len()) && !text.chars().any(char::is_control)
 }
 
 async fn audit(
@@ -171,7 +169,7 @@ async fn audit(
         action: action.to_owned(),
         operation: String::new(),
         resource: Some(resource.to_owned()),
-        target: crate::roster::bounded(target, gateway.config.unex().text.roster_target_bytes),
+        target: ai6::bounds::one_line_cut(target, gateway.config.unex().text.roster_target_bytes),
         at: unix_timestamp()?,
     };
     blocking(move || registry.record_audit(&record)).await
@@ -279,7 +277,7 @@ pub(crate) async fn list(
 }
 
 /// What a grant request asks, checked: Bohío's permission names, plain text, a future end.
-fn check(request: &HostGrantRequest) -> Result<(), ApiError> {
+fn check(request: &HostGrantRequest, most: ai6::Limit) -> Result<(), ApiError> {
     if request.allow.is_empty() {
         return Err(ApiError::invalid("a grant must allow something".to_owned()));
     }
@@ -287,7 +285,7 @@ fn check(request: &HostGrantRequest) -> Result<(), ApiError> {
         permission(name).map_err(ApiError::invalid)?;
     }
     if let Some(id) = &request.id
-        && !plain(id)
+        && !plain(id, most)
     {
         return Err(ApiError::invalid(
             "the grant's ID is not plain text".to_owned(),
@@ -299,7 +297,7 @@ fn check(request: &HostGrantRequest) -> Result<(), ApiError> {
         .chain(&request.programs)
         .chain(&request.forward_connect)
         .chain(&request.forward_listen)
-        .all(|entry| plain(entry))
+        .all(|entry| plain(entry, most))
     {
         return Err(ApiError::invalid(
             "a directory, program or forward rule is not plain text".to_owned(),
@@ -353,7 +351,7 @@ pub(crate) async fn create(
         ));
     }
     may_grant(&gateway, &person, &scope).await?;
-    check(&request)?;
+    check(&request, gateway.config.unex().text.host_grant_bytes)?;
     if let NodeScope::Station(id) = &scope {
         ensure_known(&gateway, id).await?;
     }
@@ -485,7 +483,12 @@ pub(crate) async fn enrol(
     Json(request): Json<BohioKeyRequest>,
 ) -> Result<(StatusCode, Json<BohioKey>), ApiError> {
     let person = resolve_signed_in(&gateway, bearer(&headers)?).await?;
-    if request.label.as_deref().is_some_and(|label| !plain(label)) {
+    let most = gateway.config.unex().text.host_grant_bytes;
+    if request
+        .label
+        .as_deref()
+        .is_some_and(|label| !plain(label, most))
+    {
         return Err(ApiError::invalid("the label is not plain text".to_owned()));
     }
     let now = unix_timestamp()?;

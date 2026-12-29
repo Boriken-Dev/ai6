@@ -268,6 +268,13 @@ fn a_request_that_stays_parked_after_its_re_asks_goes_to_the_charge_and_then_to_
     let to_m = events(&state, ChargeScope::M, 30.0);
     assert_eq!(to_m.len(), 1, "{to_m:?}");
 
+    // One that expired longer ago than `[charges] unanswered_window` is not looked for.
+    let mut short = state.clone();
+    let mut limits = short.station.limits().clone();
+    limits.charges.unanswered_window = crate::Seconds::new(30);
+    short.station = short.station.clone().into_builder().limits(limits).build();
+    assert!(events(&short, ChargeScope::Operation("G".to_owned()), 600.0).is_empty());
+
     // An Operation with no charge goes to M at once: it never parks unseen.
     let other = tempfile::tempdir().unwrap();
     let bare = station(other.path(), "", "default", false);

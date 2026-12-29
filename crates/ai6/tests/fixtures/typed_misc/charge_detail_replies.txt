@@ -70,7 +70,8 @@
       "agent": null,
       "text": "turn 2 <b>"
     }
-  ]
+  ],
+  "older": 2
 }
 </ai6-data>
 == live

@@ -251,6 +251,24 @@ fn cases() -> Vec<Case> {
                 s.oversight.missions_page = 5;
                 s.transports.host_probe_wait = Seconds::new(1);
                 s.transports.node_offers_wait = Seconds::new(1);
+                s.sources.error_bytes = Limit::UNBOUNDED;
+                s.accounts.login_read_timeout = Seconds::new(1);
+                s.accounts.login_read_bytes = Limit::UNBOUNDED;
+                s.accounts.usage_reads = 1;
+                s.overlays.step_grace = Seconds::new(1);
+                s.overlays.copy_timeout = Seconds::new(1);
+                s.overlays.tools_timeout = Seconds::new(1);
+                s.api.event_wait = Seconds::new(1);
+                s.theater_tools.client_margin = Seconds::new(1);
+                s.charges.tool_error_bytes = Limit::UNBOUNDED;
+                s.charges.failure_chars = Limit::UNBOUNDED;
+                s.charges.unanswered_window = Seconds::new(1);
+                s.charges.detail_entries = Limit::UNBOUNDED;
+                s.charges.heal_log_lines = 1;
+                s.charges.heal_report_lines = Limit::UNBOUNDED;
+                s.charges.heal_answer_wait = Seconds::new(1);
+                s.ledger.held_lines = Limit::UNBOUNDED;
+                s.probes.claims = Limit::UNBOUNDED;
             },
         ),
         ("gate_check_tries 0", &["recovery.gate_check_tries"], |s| {

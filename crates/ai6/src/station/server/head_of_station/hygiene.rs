@@ -26,6 +26,7 @@ use serde::Serialize;
 
 use super::safe_houses::{is_over, kept_report, rebuildable, reopen};
 use super::survey::survey;
+use crate::bounds::{first_bytes, one_line_cut};
 use crate::directorates::m::approvals::{ActionScope, SAFE_HOUSE_DELETE};
 use crate::directorates::m::mission::Mission;
 use crate::directorates::q::safehouse::{SafeHouseExports, SafeHouseReport};
@@ -339,9 +340,9 @@ fn remove_with_green_ink(
                 agent,
                 kind: scope.kind.clone(),
                 target: scope.target.clone(),
-                reason: bounded(
+                reason: first_bytes(
                     reason.trim(),
-                    state.station.limits().head_of_station.reason_bytes.or_max(),
+                    state.station.limits().head_of_station.reason_bytes,
                 ),
                 links: Vec::new(),
                 options: Vec::new(),
@@ -423,15 +424,6 @@ fn discard(
     Ok(tidied)
 }
 
-/// `text` cut to at most `max` bytes on a character boundary.
-fn bounded(text: &str, max: usize) -> String {
-    let mut end = text.len().min(max);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
-}
-
 fn audit(state: &DaemonState, asker: &Asker<'_>, mission: &Mission, action: &str, target: &str) {
     let record = AuditRecord {
         id: format!("{action}-{}", uuid::Uuid::new_v4().simple()),
@@ -439,7 +431,10 @@ fn audit(state: &DaemonState, asker: &Asker<'_>, mission: &Mission, action: &str
         action: action.to_owned(),
         operation: mission.operation_id.clone().unwrap_or_default(),
         resource: Some(format!("station:{}", state.station_id)),
-        target: bounded(target, 500),
+        target: one_line_cut(
+            target,
+            state.station.limits().head_of_station.audit_target_bytes,
+        ),
         at: state.clock.now() as f64,
     };
     if let Err(error) = state.intake.record_audit(&record) {

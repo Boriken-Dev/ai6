@@ -63,16 +63,12 @@ const REFUSED: &str = "moneypenny.own_agent.refused";
 const UNBOUNDED_FRAME: usize = 16 * 1024 * 1024;
 /// What the WebSocket allows beyond the sealed record the link's bound gives.
 const SOCKET_SLACK: usize = 4096;
-/// How long a refused code's stream has to tell the relay why before the link is closed.
-const REFUSAL_GRACE: Duration = Duration::from_millis(500);
 /// How often a running link looks at its own state.
 const WATCH: Duration = Duration::from_millis(50);
 /// How often an attached `acp/1` stream polls for outgoing/incoming JSON-RPC messages.
 const STREAM_POLL: Duration = Duration::from_millis(25);
 /// The queue of a link whose `stream_queue` is `none`: the channel's own ceiling is far above it.
 const UNBOUNDED_QUEUE: usize = u32::MAX as usize;
-/// A link is not touched in the Registry more often than this, in seconds.
-const TOUCH_WITHIN: f64 = 60.0;
 
 // ---------------------------------------------------------------------------------------
 // What the gateway keeps of links
@@ -1022,9 +1018,11 @@ fn admit_known(context: &Arc<Context>, conn: &Arc<Conn>, link: AgentLinkRecord) 
         conn.close();
         return;
     }
-    let _ = context
-        .registry
-        .touch_agent_link(&link.link_id, now(), TOUCH_WITHIN);
+    let _ = context.registry.touch_agent_link(
+        &link.link_id,
+        now(),
+        context.settings.touch_every.0.as_secs_f64(),
+    );
     if !context.audit(
         &link.person_id,
         "moneypenny.own_agent.connected",
@@ -1181,6 +1179,7 @@ fn watch(
     let hello_within = context.settings.hello_timeout.0;
     let code_within = context.settings.code_timeout.0;
     let recheck = context.settings.recheck.0;
+    let refusal_grace = context.settings.refusal_grace.0;
     let mut checked = Instant::now();
     let mut refused_since: Option<Instant> = None;
     while matches!(mux.link_state(), LinkState::Up) {
@@ -1200,7 +1199,7 @@ fn watch(
             refused_since.get_or_insert_with(Instant::now);
         }
         // The refusal reaches the relay before the link is closed on it.
-        let refused = refused_since.is_some_and(|at| at.elapsed() >= REFUSAL_GRACE);
+        let refused = refused_since.is_some_and(|at| at.elapsed() >= refusal_grace);
         let lapsed = linked
             && checked.elapsed() >= recheck
             && conn.link().is_some_and(|link| {
@@ -1649,7 +1648,7 @@ pub(crate) async fn socket(
     let source = gateway.login_guard().source(&headers, address);
     let Some(proving) = links.take_socket(source, settings.sockets_per_address, settings.sockets)
     else {
-        return busy(Duration::from_secs(5));
+        return busy(settings.busy_retry.0);
     };
     let context = Arc::new(Context {
         links,

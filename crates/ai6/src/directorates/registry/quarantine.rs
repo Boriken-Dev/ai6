@@ -254,10 +254,10 @@ pub fn lift_audit_target(agent: &str, reset: Option<bool>, reason: &str) -> Stri
         Some(false) => "kept",
         None => "default",
     };
-    format!("{agent} [{choice}]: {reason}")
-        .chars()
-        .take(512)
-        .collect()
+    crate::bounds::one_line_cut(
+        &format!("{agent} [{choice}]: {reason}"),
+        crate::bounds::Limit::at(512),
+    )
 }
 
 /// Adds `incident` to an Agent's history, dropping incidents older than

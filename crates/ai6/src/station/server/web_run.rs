@@ -116,7 +116,10 @@ fn refusal_reporter(
                 action: "web.refused".to_owned(),
                 operation: operation.clone().unwrap_or_default(),
                 resource: Some(format!("mission:{mission_id}")),
-                target: refused.host.chars().take(200).collect(),
+                target: crate::bounds::one_line_cut(
+                    &refused.host,
+                    state.station.limits().audit.target_bytes,
+                ),
                 at: state.clock.now() as f64,
             };
             if let Err(error) = state.intake.record_audit(&record) {

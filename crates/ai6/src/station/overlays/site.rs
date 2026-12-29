@@ -168,6 +168,8 @@ pub(super) struct Step<'a> {
     pub(super) env: &'a BTreeMap<String, String>,
     /// How long it gets; `None` for no limit.
     pub(super) limit: Option<Duration>,
+    /// How long past `limit` its host has to end it and answer (`[overlays] step_grace`).
+    pub(super) grace: Duration,
     /// Bytes of each output stream kept.
     pub(super) max_output: u64,
 }
@@ -232,12 +234,22 @@ pub(crate) enum Site {
         files: bool,
         /// Whether it runs as root, whom file modes do not stop.
         root_user: bool,
+        /// How long one step of placing or checking a copy may take.
+        copy_wait: Duration,
+        /// How long a look at what it has may take.
+        look_wait: Duration,
     },
 }
 
 impl Site {
-    /// A Theater reached through `client`, its overlay directory made if need be.
-    pub(crate) fn theater(id: &str, client: Arc<TransportClient>) -> Result<Self, String> {
+    /// A Theater reached through `client`, its overlay directory made if need be. What is done
+    /// there waits as `limits` says.
+    pub(crate) fn theater(
+        id: &str,
+        client: Arc<TransportClient>,
+        limits: &crate::station::limits::OverlayLimits,
+    ) -> Result<Self, String> {
+        let look_wait = limits.tools_timeout.0;
         let capabilities = client.capabilities().map_err(|error| describe(&error))?;
         if !capabilities.run {
             return Err(format!(
@@ -254,7 +266,7 @@ impl Site {
         let output = client
             .run(&RunSpec {
                 argv: shell(HOME, &[THEATER_ROOT]),
-                timeout_ms: 60_000,
+                timeout_ms: millis(look_wait),
                 ..RunSpec::default()
             })
             .map_err(|error| format!("Theater {id:?}: {}", describe(&error)))?;
@@ -279,6 +291,8 @@ impl Site {
             root,
             files: capabilities.files,
             root_user,
+            copy_wait: limits.copy_timeout.0,
+            look_wait,
         })
     }
 
@@ -328,7 +342,7 @@ impl Site {
     }
 
     fn script(
-        client: &TransportClient,
+        (client, wait): (&TransportClient, Duration),
         script: &str,
         args: &[&str],
         stdin: Option<Vec<u8>>,
@@ -337,19 +351,19 @@ impl Site {
             .run(&RunSpec {
                 argv: shell_argv(script, args),
                 stdin: stdin.map(Bytes),
-                timeout_ms: 600_000,
+                timeout_ms: millis(wait),
                 ..RunSpec::default()
             })
             .map_err(|error| describe(&error))
     }
 
     fn checked(
-        client: &TransportClient,
+        (client, wait): (&TransportClient, Duration),
         script: &str,
         args: &[&str],
         stdin: Option<Vec<u8>>,
     ) -> Result<(), String> {
-        let output = Self::script(client, script, args, stdin)?;
+        let output = Self::script((client, wait), script, args, stdin)?;
         if output.code == Some(0) {
             Ok(())
         } else {
@@ -361,8 +375,13 @@ impl Site {
     pub(super) fn login_path(&self) -> Result<String, String> {
         match self {
             Self::Here { .. } => Ok(programs::NO_PATH_SEARCH.to_owned()),
-            Self::Theater { client, id, .. } => {
-                let output = Self::script(client, LOGIN_PATH, &[], None)
+            Self::Theater {
+                client,
+                id,
+                look_wait,
+                ..
+            } => {
+                let output = Self::script((client, *look_wait), LOGIN_PATH, &[], None)
                     .map_err(|why| format!("Theater {id:?}: {why}"))?;
                 Ok(String::from_utf8_lossy(&output.stdout.0).trim().to_owned())
             }
@@ -373,9 +392,9 @@ impl Site {
     pub(super) fn exists(&self, path: &str) -> Result<bool, String> {
         match self {
             Self::Here { .. } => Ok(Path::new(path).exists()),
-            Self::Theater { client, .. } => {
-                Ok(Self::script(client, EXISTS, &[path], None)?.code == Some(0))
-            }
+            Self::Theater {
+                client, copy_wait, ..
+            } => Ok(Self::script((client, *copy_wait), EXISTS, &[path], None)?.code == Some(0)),
         }
     }
 
@@ -388,7 +407,9 @@ impl Site {
                 }
                 fs::create_dir_all(path).map_err(|why| why.to_string())
             }
-            Self::Theater { client, .. } => Self::checked(client, OPEN, &[path], None),
+            Self::Theater {
+                client, copy_wait, ..
+            } => Self::checked((client, *copy_wait), OPEN, &[path], None),
         }
     }
 
@@ -402,7 +423,9 @@ impl Site {
                     Ok(())
                 }
             }
-            Self::Theater { client, .. } => Self::checked(client, CLOSE, &[path], None),
+            Self::Theater {
+                client, copy_wait, ..
+            } => Self::checked((client, *copy_wait), CLOSE, &[path], None),
         }
     }
 
@@ -415,7 +438,9 @@ impl Site {
                 }
                 fs::create_dir_all(path).map_err(|why| why.to_string())
             }
-            Self::Theater { client, .. } => Self::checked(client, EMPTY, &[path], None),
+            Self::Theater {
+                client, copy_wait, ..
+            } => Self::checked((client, *copy_wait), EMPTY, &[path], None),
         }
     }
 
@@ -429,7 +454,9 @@ impl Site {
                     Ok(())
                 }
             }
-            Self::Theater { client, .. } => Self::checked(client, REMOVE, &[path], None),
+            Self::Theater {
+                client, copy_wait, ..
+            } => Self::checked((client, *copy_wait), REMOVE, &[path], None),
         }
     }
 
@@ -444,7 +471,9 @@ impl Site {
                     .map(drop)
                     .map_err(|why| format!("{target}: {why}"))
             }
-            Self::Theater { client, .. } => Self::checked(client, COPY, &[source, target], None),
+            Self::Theater {
+                client, copy_wait, ..
+            } => Self::checked((client, *copy_wait), COPY, &[source, target], None),
         }
     }
 
@@ -458,9 +487,9 @@ impl Site {
                 }
                 fs::write(path, bytes).map_err(|why| format!("{}: {why}", path.display()))
             }
-            Self::Theater { client, .. } => {
-                Self::checked(client, COPY_IN, &[path], Some(bytes.to_vec()))
-            }
+            Self::Theater {
+                client, copy_wait, ..
+            } => Self::checked((client, *copy_wait), COPY_IN, &[path], Some(bytes.to_vec())),
         }
     }
 
@@ -481,9 +510,14 @@ impl Site {
                 }
                 Ok(())
             }
-            Self::Theater { client, .. } => {
-                Self::checked(client, WRITE_PROGRAM, &[path], Some(bytes.to_vec()))
-            }
+            Self::Theater {
+                client, copy_wait, ..
+            } => Self::checked(
+                (client, *copy_wait),
+                WRITE_PROGRAM,
+                &[path],
+                Some(bytes.to_vec()),
+            ),
         }
     }
 
@@ -500,7 +534,13 @@ impl Site {
         limits: &Settings,
     ) -> Result<String, String> {
         let target = self.path(&format!("{kind}/{}", hex_of(digest)));
-        let Self::Theater { client, id, .. } = self else {
+        let Self::Theater {
+            client,
+            id,
+            copy_wait,
+            ..
+        } = self
+        else {
             return Ok(target);
         };
         let room = limits
@@ -512,7 +552,7 @@ impl Site {
         let hashed = client
             .run(&RunSpec {
                 argv: shell_argv(HASH_TREE, &[&target]),
-                timeout_ms: 600_000,
+                timeout_ms: millis(*copy_wait),
                 max_output: room,
                 ..RunSpec::default()
             })
@@ -552,6 +592,7 @@ impl Site {
             client,
             id,
             files: writes,
+            copy_wait,
             ..
         } = self
         else {
@@ -578,17 +619,18 @@ impl Site {
                     })
                     .map_err(|error| refuse(describe(&error)))?;
             } else {
-                Self::checked(client, COPY_IN, &[&file], Some(bytes)).map_err(refuse)?;
+                Self::checked((client, *copy_wait), COPY_IN, &[&file], Some(bytes))
+                    .map_err(refuse)?;
             }
         }
         Self::checked(
-            client,
+            (client, *copy_wait),
             PLACE_TREE,
             &[&partial, &target],
             Some(executable.into_bytes()),
         )
         .map_err(|why| {
-            let _ = Self::checked(client, REMOVE, &[&partial], None);
+            let _ = Self::checked((client, *copy_wait), REMOVE, &[&partial], None);
             refuse(why)
         })
     }
@@ -609,9 +651,9 @@ impl Site {
                         env: Some(step.env.clone()),
                         stdin: None,
                         // The script keeps the time itself, and ends what the step started.
-                        timeout_ms: step.limit.map_or(0, |limit| {
-                            millis(limit.saturating_add(Duration::from_secs(30)))
-                        }),
+                        timeout_ms: step
+                            .limit
+                            .map_or(0, |limit| millis(limit.saturating_add(step.grace))),
                         max_output: step.max_output,
                     })
                     .map_err(|error| format!("Theater {id:?}: {}", describe(&error)))?;
@@ -629,7 +671,12 @@ impl Site {
     ) -> Result<BTreeMap<String, Found>, String> {
         match self {
             Self::Here { .. } => Ok(find_here(names, path)),
-            Self::Theater { client, id, .. } => {
+            Self::Theater {
+                client,
+                id,
+                look_wait,
+                ..
+            } => {
                 let mut env = BTreeMap::new();
                 if !path.is_empty() {
                     env.insert("PATH".to_owned(), path.to_owned());
@@ -638,7 +685,7 @@ impl Site {
                     .run(&RunSpec {
                         argv: shell_argv(FIND_TOOLS, names),
                         env: Some(env),
-                        timeout_ms: 60_000,
+                        timeout_ms: millis(*look_wait),
                         ..RunSpec::default()
                     })
                     .map_err(|error| format!("Theater {id:?}: {}", describe(&error)))?;
@@ -823,9 +870,8 @@ fn run_here(step: &Step<'_>) -> Result<Finished, String> {
     let output = run_command(
         command,
         None,
-        step.limit.map_or(0, |limit| {
-            millis(limit.saturating_add(Duration::from_secs(30)))
-        }),
+        step.limit
+            .map_or(0, |limit| millis(limit.saturating_add(step.grace))),
         step.max_output,
     )
     .map_err(|error| describe(&error))?;
@@ -991,6 +1037,8 @@ mod tests {
             root: "/home/a/.ai6/overlays".to_owned(),
             files: true,
             root_user: false,
+            copy_wait: Duration::from_secs(1),
+            look_wait: Duration::from_secs(1),
         };
         assert_eq!(theater.path("trees/x"), "/home/a/.ai6/overlays/trees/x");
         assert_eq!(theater.key(), "theater-box");

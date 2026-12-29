@@ -129,10 +129,6 @@ fn working_on(state: &DaemonState, id: &str) -> Vec<String> {
 
 fn audit(state: &DaemonState, asker: &Asker<'_>, target: &str) {
     let bound = state.station.limits().head_of_station.audit_target_bytes;
-    let mut end = target.len().min(bound.or_max());
-    while !target.is_char_boundary(end) {
-        end -= 1;
-    }
     let record = AuditRecord {
         id: format!(
             "head_of_station.provisioned-{}",
@@ -142,7 +138,7 @@ fn audit(state: &DaemonState, asker: &Asker<'_>, target: &str) {
         action: "head_of_station.provisioned".to_owned(),
         operation: String::new(),
         resource: Some(format!("station:{}", state.station_id)),
-        target: target[..end].to_owned(),
+        target: crate::bounds::one_line_cut(target, bound),
         at: state.clock.now() as f64,
     };
     if let Err(error) = state.intake.record_audit(&record) {

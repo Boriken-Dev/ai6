@@ -3022,12 +3022,9 @@ fn page_line(route: &OpaqueJson, limits: routes::Limits) -> Option<String> {
     Some(format!("[App page: {}]", route.to_uri()))
 }
 
+/// `text` within `limit` bytes, saying at its end how much was left out.
 fn cut(text: &str, limit: usize) -> String {
-    let mut end = text.len().min(limit);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
+    ai6::bounds::within_bytes(text, Limit::at(limit as u64))
 }
 
 /// Records one harness event in the conversation (shared by Station pool reports and own-agent ACP updates).

@@ -6,12 +6,12 @@
 //! into a [`Deliverable`] the probes read back. A name that cannot be handed to `git` or the
 //! filesystem as an argument is dropped here, and the probes refuse it again.
 
+use std::collections::BTreeSet;
+
 use super::deliverables::{Deliverable, DeliverableKind};
+use crate::bounds::Limit;
 
-/// The most claims of one kind read from one report.
-const MOST: usize = 16;
-
-/// Longest name a claim may carry.
+/// Longest name a claim may carry: a longer one is no branch `git` or file a system takes.
 const LONGEST: usize = 200;
 
 /// The bases a merge may name without quotes.
@@ -38,6 +38,8 @@ pub struct Claims {
     pub commented: bool,
     /// Files it says it wrote, relative to the Mission's working directory.
     pub files: Vec<String>,
+    /// Claims past the bound of their kind, which are in none of the lists.
+    pub left_out: usize,
 }
 
 /// One word of a sentence: its text without the quotes around it, and whether it was quoted.
@@ -48,10 +50,21 @@ struct Word {
 }
 
 impl Claims {
-    /// Reads `report`.
+    /// Reads `report`, at most `most` claims of each kind (`[probes] claims`).
     #[must_use]
-    pub fn read(report: &str) -> Self {
+    pub fn read(report: &str, most: Limit) -> Self {
         let mut claims = Self::default();
+        let mut over: BTreeSet<(&'static str, String)> = BTreeSet::new();
+        let mut keep = |kind: &'static str, into: &mut Vec<String>, name: String| {
+            if into.contains(&name) {
+                return;
+            }
+            if most.allows(into.len() + 1) {
+                into.push(name);
+            } else {
+                over.insert((kind, name));
+            }
+        };
         for sentence in report.split('\n').flat_map(|line| line.split(". ")) {
             let words: Vec<Word> = sentence.split_whitespace().map(word).collect();
             for (at, found) in words.iter().enumerate() {
@@ -60,27 +73,27 @@ impl Claims {
                         if let Some(name) =
                             name_after(&words, at).or_else(|| branch_before(&words, at))
                         {
-                            push_unique(&mut claims.pushed, name);
+                            keep("pushed", &mut claims.pushed, name);
                         }
                     }
                     "merged" => {
                         if let Some(base) = base_after(&words, at) {
-                            push_unique(&mut claims.merged_into, base);
+                            keep("merged", &mut claims.merged_into, base);
                         }
                     }
                     "opened" | "created" | "filed" | "raised" => {
                         if let Some(request) = request_after(&words, at) {
-                            push_unique(&mut claims.requests, request);
+                            keep("request", &mut claims.requests, request);
                         }
                         if found.lower != "opened"
                             && let Some(file) = file_after(&words, at)
                         {
-                            push_unique(&mut claims.files, file);
+                            keep("file", &mut claims.files, file);
                         }
                     }
                     "wrote" | "written" | "saved" | "generated" | "added" => {
                         if let Some(file) = file_after(&words, at) {
-                            push_unique(&mut claims.files, file);
+                            keep("file", &mut claims.files, file);
                         }
                     }
                     "commented" => claims.commented = true,
@@ -96,6 +109,7 @@ impl Claims {
                 }
             }
         }
+        claims.left_out = over.len();
         claims
     }
 
@@ -123,12 +137,6 @@ impl Claims {
             add(DeliverableKind::File, Some(file));
         }
         all
-    }
-}
-
-fn push_unique(into: &mut Vec<String>, name: String) {
-    if into.len() < MOST && !into.contains(&name) {
-        into.push(name);
     }
 }
 
@@ -257,7 +265,7 @@ fn request_after(words: &[Word], at: usize) -> Option<String> {
             .find(|next| next.text.starts_with('#') || next.text.starts_with("http"))
             .map_or_else(
                 || "-".to_owned(),
-                |next| next.text.chars().take(LONGEST).collect(),
+                |next| crate::bounds::first_chars(&next.text, Limit::at(LONGEST as u64)),
             ),
     )
 }
@@ -278,7 +286,7 @@ mod tests {
     use super::*;
 
     fn read(text: &str) -> Claims {
-        Claims::read(text)
+        Claims::read(text, Limit::at(16))
     }
 
     #[test]
@@ -351,8 +359,12 @@ mod tests {
     }
 
     #[test]
-    fn a_report_names_no_more_than_the_most() {
+    fn a_report_names_no_more_than_the_most_and_says_how_many_it_left_out() {
         let text: String = (0..40).map(|n| format!("pushed `b{n}`\n")).collect();
-        assert_eq!(read(&text).pushed.len(), MOST);
+        let read = |most| Claims::read(&format!("{text}pushed `b39`"), most);
+        let some = read(Limit::at(3));
+        assert_eq!((some.pushed.len(), some.left_out), (3, 37));
+        let all = read(Limit::UNBOUNDED);
+        assert_eq!((all.pushed.len(), all.left_out), (40, 0));
     }
 }

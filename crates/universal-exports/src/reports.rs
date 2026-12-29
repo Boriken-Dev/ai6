@@ -231,7 +231,7 @@ impl PersonReader {
                 action: action.to_owned(),
                 operation,
                 resource,
-                target: knowledge::bounded(
+                target: ai6::bounds::one_line_cut(
                     target,
                     self.registry.limits().runs.exposure_source_bytes,
                 ),
@@ -963,7 +963,7 @@ impl OpenReports {
             .unwrap_or_else(|| "the read failed".to_owned());
         tracing::warn!(?scopes, %cause, "a scope's open Reports could not be read");
         if self.cause.is_none() {
-            self.cause = Some(crate::roster::bounded(&cause, bytes));
+            self.cause = Some(ai6::bounds::one_line_cut(&cause, bytes));
         }
         self.unavailable.extend(scopes);
     }

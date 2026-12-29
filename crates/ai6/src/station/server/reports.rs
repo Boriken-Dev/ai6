@@ -23,13 +23,13 @@ use uuid::Uuid;
 
 use super::compartments::Reader;
 use super::{DaemonState, agents};
-use crate::bounds::Limit;
+use crate::bounds::{Limit, one_line_cut};
 use crate::directorates::m::compartments::{
     CompartmentAction, CompartmentResource, CompiledCompartments, FieldPrincipal,
 };
 use crate::directorates::m::knowledge::{
     self, GLOBAL_RESOURCE, KnowledgeCaller, KnowledgeChange, KnowledgeForgotten, KnowledgeOutcome,
-    KnowledgeRight, bounded, fenced,
+    KnowledgeRight, fenced,
 };
 use crate::directorates::m::reports::{
     ReportFiling, ReportReader, ReportRules, ReportSettings, ReportSight, ReportView, report_view,
@@ -47,9 +47,6 @@ use crate::directorates::registry::reports::{
 };
 use crate::directorates::registry::store::AuditRecord;
 use crate::directorates::registry::timeline::TimelineEvent;
-
-/// What an audit record's text may hold.
-const AUDIT_BYTES: Limit = Limit::at(512);
 
 /// What a call answers when who is asking cannot be settled.
 const UNAVAILABLE: &str = "reports are unavailable";
@@ -104,7 +101,10 @@ impl RunReader<'_> {
                     action: "compartment.read".to_owned(),
                     operation: self.reader.operation.clone(),
                     resource: Some(format!("operation:{operation}")),
-                    target: bounded(&format!("{compartment} reports -"), AUDIT_BYTES),
+                    target: one_line_cut(
+                        &format!("{compartment} reports -"),
+                        self.state.station.limits().audit.target_bytes,
+                    ),
                     at: self.state.clock.now() as f64,
                 })
                 .is_ok()
@@ -253,7 +253,7 @@ impl KnowledgeCaller for RunReader<'_> {
                 action: action.to_owned(),
                 operation,
                 resource,
-                target: bounded(target, AUDIT_BYTES),
+                target: one_line_cut(target, self.state.station.limits().audit.target_bytes),
                 at: self.now(),
             })
             .map_err(|_| "it could not be audited, so it was not done".to_owned())

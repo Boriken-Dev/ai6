@@ -693,6 +693,14 @@ it.
 | `refused_audit_window` | 60 | **Audit a Run's refused compartment calls every.** Seconds between the audit records of one Run's refused compartment calls; the calls refused in between are counted into the next record. `0` writes every one. |
 <!-- schema:record.registry.limits.runs:end -->
 
+`[registry.limits.sealed]`: records sealed for one reader, such as a secret or a claim on a Run's prompts.
+
+<!-- schema:record.registry.limits.sealed:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `write_tries` | 8 | **Tries of a sealed write.** Times a write of a sealed record (a secret moved to a new key, a claim on a Run's prompts, an answer, M's epoch) that lost to another writer's is read and tried again, at least 1 (0 is read as 1). Past them the write is refused as changed meanwhile. |
+<!-- schema:record.registry.limits.sealed:end -->
+
 `[registry.limits.sleepers]`
 
 <!-- schema:record.registry.limits.sleepers:begin -->
@@ -1536,6 +1544,8 @@ pending_per_station = 8
 | `theater_grant_roots` | `/` | **Directories of a Station on a Theater's host.** The directories the file operations of those grants reach. |
 | `attach_tries` | 60 | **Attach tries from one address.** Attach tokens, connection tickets and socket opens one client address may try in a minute (an IPv6 address counts as its /64 network), at least 1. A try past it is refused with a wait, whatever it names. |
 | `mcp_requests_per_minute` | see meaning | **Outside assistant requests a minute per person.** Requests to `/v1/mcp` per person in one minute across all credentials and gateways. Default: the `assistant.external.tool_calls_per_minute` setting (120). |
+| `usage_wait` | 20 | **A usage read waits.** Seconds a request to read an account's usage waits for a Station's answer, more than 0; past it the person is told the read is still asked for, and the answer shows later. |
+| `link_key_kept` | 2,592,000 (30 days) | **Another gateway's link key counts for.** Seconds the link key another host's gateway recorded still counts, more than 0. Past it that host is taken as retired, and a different key there is no longer reported. Read when a gateway starts. |
 <!-- schema:record.unex.gateway:end -->
 
 `[controls]`
@@ -1651,6 +1661,8 @@ pending_per_station = 8
 | `document_bytes` | 1 MiB | **Longest document.** Bytes of one document's Markdown (a brief, a green ink request, a held brief, a review, a charge's report or a Report); the author's body is cut to fit after the frontmatter. |
 | `document_references` | 256 | **References resolved in a document.** References resolved in one document; those past it stay plain text. |
 | `document_board_wait` | 5 | **A document waits for boards.** Seconds a document waits for the Headquarters Station to name the boards of the Sources a Mission or Operation reference leads to; past it the reference carries none. |
+| `review_reason_bytes` | 2 KiB | **Longest reason over a review.** Bytes of the reason a person gives when they decide over a review; a longer one is refused. |
+| `host_grant_bytes` | 256 | **Longest text of a host grant.** Bytes of each text of a grant to a Station's host: its ID, a directory, a program, a forward rule, and the label of a person's key. A longer one is refused. |
 <!-- schema:record.unex.text:end -->
 
 `[pairing]`
@@ -1673,6 +1685,7 @@ pending_per_station = 8
 | `proof_wait` | 10 | **A proof waits.** Seconds the other end of a link has to prove itself. |
 | `page` | 50 | **Rows in a page.** Rows of a page of what a link lists when the request names no size. |
 | `max_page` | 100 | **Rows in the longest page.** Rows of the longest page a request may ask of a link; a request for more is answered with this many. |
+| `answer_tries` | 30 | **An answer is written again.** Times a peer's answer to a Cable is tried again when it could not be written, one look for Cables apart; past it the sender gets no reply and the audit log says so. 0 tries once. |
 <!-- schema:record.unex.liaison:end -->
 
 `[secret_prompts]`
@@ -1714,6 +1727,8 @@ long. A table that cannot work is refused (a count of 0 where nothing could pass
 | `gap_wait` | 1 | **A missing frame is waited for.** Seconds a viewer's gateway waits for a frame that another gateway holds before it sends the frames after it with a gap, more than 0. A Station that publishes through several gateways has each frame reach the viewers in order; a frame that does not come is a gap after this. |
 | `catch_up` | 5 | **A new viewer waits for earlier frames.** Seconds a viewer who attaches waits for the frames another gateway holds of a Run before it is sent what the gateway has, more than 0. |
 | `registry_wait` | 5 | **A count in the Registry waits.** Seconds a login try, a Station proof or a Liaison claim waits for the Registry to count it, more than 0. A Registry that has not answered by then refuses the try (or the proof), as it does one it cannot write, and does not leave the request waiting. |
+| `failure_log_interval` | 30 | **Relay failures are logged at most every.** Seconds between two log lines about mail the relay refused, and between two about a Registry that fails; what happens between them is counted and not logged. 0 logs each. |
+| `holder_tries` | 3 | **Tries to take what another gateway held.** Times a gateway tries to take a Run's write lease, or a Cable to carry, when who holds it changes meanwhile, at least 1. Past it the other gateway keeps it. With 1, what a gateway that stopped held is not taken over. |
 <!-- schema:record.unex.relay:end -->
 `[moved_credentials]` finishes the removal of the Registry secrets the gateway made from credentials written in pool
 records ([Credentials](agents.md#account-pools)): `universal-exports` sweeps at its own interval, whatever the provider poll
@@ -1723,6 +1738,7 @@ is, and gives up on a value whose removal fails `remove_attempts` times, which i
 | --- | --- | --- |
 | `sweep_every` | 30 | **The sweep runs every.** Seconds between sweeps, more than 0. A sweep retires secrets no pool names, asks the Stations to remove the values of retired ones and deletes their records. |
 | `remove_attempts` | 5 | **Removals asked before giving up.** Times the removal of one retired value is asked before the sweep stops asking and reports it, at least 1. More: a value that cannot be removed is asked about for longer; `none` never stops. |
+| `mark_tries` | 5 | **Tries to write where a secret is named.** Times the gateway tries to write in a secret's record which record names it, when another change to that secret comes between, at least 1. Past it the person is told to save again. |
 <!-- schema:record.unex.moved_credentials:end -->
 
 ### Station runtime limits
@@ -1849,6 +1865,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `retry_untold_every` | 60 | **Tell a missed item again after.** Seconds before an item whose charge could not be told of it is told again, each pass of the Headquarters poll tick; `none` tells it again only when the item changes. |
 | `poll_deadline` | 120 | **Longest poll of a Source.** Seconds one poll of a Source may run, fetching included, before it is abandoned: the poll is marked failed, the desk goes on to the other Sources, and what the abandoned poll returns later is dropped. `none` waits without end, so one wedged poll stalls every Source. |
 | `retry_after_max` | 3,600 | **Longest wait a tracker may ask for.** The longest, in seconds, a Source is left alone after its tracker asked for a wait (a rate limit's `Retry-After`): a longer ask is cut to this. 0 ignores what the tracker asks and polls at the normal interval. |
+| `error_bytes` | 1 KiB | **Longest Source failure kept.** Bytes kept of why a Source's poll failed, or why its charge was not told of an item; a longer reason is cut and ends in `…`. `none` keeps it whole. |
 <!-- schema:record.station.sources:end -->
 
 `[transports]`
@@ -1944,6 +1961,9 @@ provider applied before it was a key; the provider's API header lists them with 
 | `usage_result_chars` | 300 | **Longest usage request result kept.** Characters of the result of a person's request to read an account's usage that are kept; the request says how many were cut. `none` keeps it whole. |
 | `login_read_retry` | 60 | **Ask again whose a renewed login is after.** Seconds before a provider that could not say whose a login a Run renewed is (a timeout, a 429, a 5xx) is asked again; until it answers the renewed login is neither kept nor replaced. |
 | `login_read_keep` | 3,600 | **Keep a finished Mission's unread login for.** Seconds the home of a Mission that is over is kept for a renewed login whose account the provider could not say; after them the home is removed and that login with it. |
+| `login_read_timeout` | 15 | **Longest read of a login's account.** Seconds one read of whose a Claude login is may take, more than 0; past it the login's account stays unknown until the next read. |
+| `login_read_bytes` | 256 KiB | **Largest answer to whose a login is.** Bytes read of the provider's answer to whose a login is; a longer answer is not read, and the login's account stays unknown. `none` reads it whole. |
+| `usage_reads` | 4 | **Usage reads at once.** Accounts whose usage is read at once before a Run is given one of them, at least 1; the rest wait their turn, so fewer make a start with many accounts slower. |
 <!-- schema:record.station.accounts:end -->
 
 `[approvals]`: green ink steps.
@@ -1995,6 +2015,9 @@ a Run. `unpinned = true` is reported, named each time such an overlay is issued.
 | `context_bytes` | 24 KiB | **Largest overlay context.** Bytes of the rules, routing and context a Run's overlays add to its initial context together. Past it the Run is refused, naming this setting, rather than its text cut. |
 | `fetch_timeout` | 300 | **Longest overlay fetch.** Seconds a fetch of one overlay's Git source may take. |
 | `deps_timeout` | 600 | **Longest dependency install.** Seconds installing one overlay's dependency file may take. |
+| `step_grace` | 30 | **Wait past an overlay step's limit.** Seconds a Theater, or this host, has past a step's own limit to end what the step started and answer; past them the step fails with no result. |
+| `copy_timeout` | 600 | **Longest step of an overlay's copy.** Seconds one step of placing an overlay's copy on a Theater, or of checking it, may take, more than 0; past them the Run is refused. |
+| `tools_timeout` | 60 | **Longest look for an overlay's tools.** Seconds a look at a Theater for its overlay directory, its `PATH` and the tools an overlay needs may take, more than 0; past them the Run is refused. |
 | `output_bytes` | 1 MiB | **Largest output of an overlay's step.** Bytes of each output stream kept from an overlay's setup, env script or package manager. |
 | `knowledge_file_bytes` | 1 MiB | **Largest knowledge file.** Bytes of one knowledge file an overlay serves to a Run; a larger one is skipped. |
 | `knowledge_read_bytes` | 64 KiB | **Largest knowledge read.** Bytes of one `kb_read` answer; a longer file is read in lines. |
@@ -2122,6 +2145,7 @@ a Run. `unpinned = true` is reported, named each time such an overlay is issued.
 | `refused_body_drain_bytes` | 64 KiB | **Refused request body read.** Bytes of a refused request's body the Station's own API reads before it answers. |
 | `audit_reads` | `true` | **Audit reads of Mission data on the Station API.** Whether a read of a Mission's data through the Station's own API (the Mission, and its Cable inbox and held list) is written to the audit log before it is answered. Off, such a read leaves no record. |
 | `ready_answer_life` | 5 | **Ready answer kept.** How long the Station keeps its answer to `GET /ready`, so a probe asks the Registry no more often than that; 0 asks on every probe. |
+| `event_wait` | 30 | **Longest wait for a Run's next event.** The longest a request for a Run's next event waits for one, in seconds; a request that asks for more is answered with none after this. 0 answers every request at once. |
 <!-- schema:record.station.api:end -->
 
 `[audit]`
@@ -2152,6 +2176,7 @@ a Run. `unpinned = true` is reported, named each time such an overlay is issued.
 | `max_timeout` | 3,600 | **Longest a command may ask for.** The longest a command may ask for, in seconds. |
 | `git_timeout` | 30 | **A git command may take.** Seconds each git command the tools run for green ink may take. |
 | `take_over_wait` | 30 | **A take-over hook may take to start.** Seconds a Run whose harness's own tools are taken over waits, before its first message, for the harness's hook to report that it is in force; past it the Run does not start. None waits as long as it takes. A Run never goes on without the take-over. |
+| `client_margin` | 30 | **Harness waits past a command's limit.** Seconds a harness waits for a Theater tool past `max_timeout`, so the tool's own limit answers before the harness gives up. Read as a Run starts. |
 <!-- schema:record.station.theater_tools:end -->
 
 `[head_of_station]`
@@ -2172,6 +2197,13 @@ a Run. `unpinned = true` is reported, named each time such an overlay is issued.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `said_bytes` | 1 KiB | **Longest answer kept of a turn.** Bytes of what a charge said that its logbook keeps of one turn; a longer answer is cut and the entry says how many bytes were left out. `none` keeps it whole. |
+| `tool_error_bytes` | 300 | **Longest tool error quoted.** Bytes of the first failed tool call's error that a failed turn quotes; a longer one is cut and says how many bytes were left out. `none` quotes it whole. |
+| `failure_chars` | 1,024 | **Longest turn failure kept.** Characters of how a charge's failed turn ended that its record keeps; a longer text is cut and says how many characters were left out. `none` keeps it whole. |
+| `unanswered_window` | 604,800 (7 days) | **Tell of unanswered green ink for.** Seconds an expired green ink request nobody answered is told to the charges, more than 0; an older one stays parked and is told no more. |
+| `detail_entries` | 10 | **Logbook entries `charge_detail` shows.** Entries of a charge's logbook `charge_detail` shows, newest first; the answer says how many it left out. `none` shows them all. |
+| `heal_log_lines` | 40 | **Log lines a heal reads.** Lines of a dark Station's log a heal reads, at least 1. |
+| `heal_report_lines` | 12 | **Log lines a heal's Report quotes.** Of the lines a heal read, the last ones its Report quotes; the Report says how many it left out. `none` quotes them all. |
+| `heal_answer_wait` | 45 | **Wait of `station_heal` for a heal.** Seconds `station_heal` waits for a heal before it answers that the heal goes on, more than 0. A harness gives a tool call 60 seconds when nothing sets it: a longer wait than that can end in the harness's own timeout. |
 <!-- schema:record.station.charges:end -->
 
 `[safehouses]`: what a Station keeps when a safe house is rolled over to a new one.
@@ -2213,6 +2245,21 @@ a Run. `unpinned = true` is reported, named each time such an overlay is issued.
 | `pause_slice` | 0.05 | **Between looks while pausing.** Seconds between looks at whether the Station stops, while pausing after a failed call. |
 <!-- schema:record.station.attach:end -->
 
+`[probes]`: how the Station reads a Mission's deliverables back, and what it checks of a Run's
+report ([Deliverables](missions.md)).
+
+<!-- schema:record.station.probes:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `git_timeout` | 30 | **Longest git probe.** Seconds a `git` read of a remote may take before the branch or commit is reported unread. |
+| `http_timeout` | 20 | **Longest HTTP probe.** Seconds an HTTP request for an artifact may take. |
+| `tracker_timeout` | 30 | **Longest tracker probe.** Seconds a read of a tracker item and its comments may take. |
+| `file_timeout` | 5 | **Longest file probe.** Seconds a look at a file in a Mission's working directory may take. |
+| `comments` | 100 | **Comments a probe reads.** Comments of a tracker item a probe reads, the latest. |
+| `retry_after` | 60 | **Probe retried after.** Seconds before a probe that could not run (a remote that did not answer, a tracker with no credential) is tried again while its Mission is verifying. Such a finding is `unknown`: it is never taken for a deliverable that is missing. |
+| `claims` | 16 | **Claims read from a report.** Claims of one kind (branches pushed, bases merged into, files written, requests opened) read from a Run's report, at least 1; the timeline says how many more were not read. `none` reads them all. |
+<!-- schema:record.station.probes:end -->
+
 `[ledger]`: the Run ledger the Station keeps in the Registry ([Run ledger](missions.md#run-ledger)).
 Turning `redact_issued_secrets` off is reported when the Station starts.
 
@@ -2229,6 +2276,7 @@ Turning `redact_issued_secrets` off is reported when the Station starts.
 | `bytes_per_token` | 4 | **Ledger bytes per token.** Bytes of ledger text the Station counts as one token when it tells a seeded Run's compaction how large the history is. History text runs about four bytes to a token in English and fewer in other scripts and in code; a smaller value counts a larger history. |
 | `subagents` | 64 | **Subagents kept per turn.** Subagents of one turn the ledger keeps of what the harness reports; the rest are left out and counted in the turn's `truncated`. `none` keeps every one. |
 | `subagent_text_bytes` | 2 KiB | **Longest subagent answer kept.** Bytes of what one subagent answered that the ledger keeps; a longer answer is cut and counted in the turn's `truncated`. `none` keeps it whole. |
+| `held_lines` | 100,000 | **Ledger lines held for the Registry.** Lines of one Mission's ledger held while the Registry refuses them, at least 1; past it the oldest go, and a line in the ledger says how many. `none` holds them all, in memory. |
 <!-- schema:record.station.ledger:end -->
 
 `[peers]`: how other Stations pair with this one, and how the peer listener bounds its
@@ -2251,7 +2299,7 @@ Station's peer listener loop itself without restarting the Station.
 | `invitation_uses` | 1 | **Uses an invitation allows.** Maximum uses one invitation may allow; `none` sets no upper bound. |
 | `invitation_ttl` | 86,400 (a day) | **Longest invitation lifetime.** Seconds an invitation may remain valid at most; `none` sets no upper bound. |
 | `max_connections` | 256 | **Connections at once.** Connections served at once on the listener; more are closed unanswered. |
-| `handshake_timeout` | 10 | **Handshake time.** Seconds a connection has to finish its TLS handshake. |
+| `handshake_timeout` | 10 | **Handshake time.** Seconds a connection has to finish its TLS handshake, and that `ai6 peer ping` waits for what the other Station says. |
 | `rotate_margin` | 2,592,000 (30 days) | **Renew identity before expiry.** Seconds before its certificate ends that this Station makes a successor and announces it to the Stations that accepted it. |
 | `rotate_check` | 3,600 | **Identity check interval.** Seconds between this Station's looks at whether its certificate is due and its peers have the successor. |
 | `retire_after` | 604,800 (7 days) | **Old certificate stays accepted.** Seconds a peer's old certificate stays accepted here after its successor is promoted. Longer: a leaked old key works that much longer. |

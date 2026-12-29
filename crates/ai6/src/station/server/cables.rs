@@ -55,11 +55,6 @@ fn crossing_cable_audit(
     };
     target.push(' ');
     target.push_str(record.cable_id.as_deref().unwrap_or("-"));
-    let mut end = target.len().min(500);
-    while !target.is_char_boundary(end) {
-        end -= 1;
-    }
-    target.truncate(end);
     Some(crate::directorates::registry::store::AuditRecord {
         id: format!("cable.crossing-{}", uuid::Uuid::new_v4().simple()),
         actor: record
@@ -69,9 +64,16 @@ fn crossing_cable_audit(
         action: if reading { "cable.read" } else { "cable.send" }.to_owned(),
         operation: record.operation.clone(),
         resource: Some(resource),
-        target,
+        target: audit_target(&target),
         at: record.at,
     })
+}
+
+/// A Cable's audit target within `[audit] target_bytes` as shipped: its names and ID have bounds of
+/// their own that leave it shorter.
+fn audit_target(target: &str) -> String {
+    let bound = crate::station::limits::AuditLimits::default().target_bytes;
+    crate::bounds::one_line_cut(target, bound)
 }
 
 fn person_cable_audit(
@@ -86,24 +88,19 @@ fn person_cable_audit(
         Some(name) => format!("{:?}:{name}", record.target_scope).to_lowercase(),
         None => format!("{:?}", record.target_scope).to_lowercase(),
     };
-    let mut target = format!(
+    let target = format!(
         "{} {} {target} {}",
         record.agent,
         record.decision,
         record.cable_id.as_deref().unwrap_or("-")
     );
-    let mut end = target.len().min(500);
-    while !target.is_char_boundary(end) {
-        end -= 1;
-    }
-    target.truncate(end);
     Some(crate::directorates::registry::store::AuditRecord {
         id: format!("cable.send-{}", uuid::Uuid::new_v4().simple()),
         actor: person.clone(),
         action: "cable.send".to_owned(),
         operation: record.operation.clone(),
         resource: Some(format!("station:{station}")),
-        target,
+        target: audit_target(&target),
         at: record.at,
     })
 }

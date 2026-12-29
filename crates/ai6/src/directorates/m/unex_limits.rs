@@ -320,6 +320,17 @@ pub struct UnexGatewayLimits {
     /// Default: the `assistant.external.tool_calls_per_minute` setting (120).
     #[schema(title = "Outside assistant requests a minute per person")]
     pub mcp_requests_per_minute: Option<u64>,
+    /// Seconds a request to read an account's usage waits for a Station's answer, more than 0;
+    /// past it the person is told the read is still asked for, and the answer shows later.
+    #[schema(title = "A usage read waits")]
+    #[map(default = UnexGatewayLimits::default().usage_wait)]
+    pub usage_wait: Seconds,
+    /// Seconds the link key another host's gateway recorded still counts, more than 0. Past it that
+    /// host is taken as retired, and a different key there is no longer reported. Read when a
+    /// gateway starts.
+    #[schema(title = "Another gateway's link key counts for")]
+    #[map(default = UnexGatewayLimits::default().link_key_kept)]
+    pub link_key_kept: Seconds,
 }
 
 impl Default for UnexGatewayLimits {
@@ -376,6 +387,8 @@ impl Default for UnexGatewayLimits {
             theater_grant_roots: vec!["/".to_owned()],
             attach_tries: 60,
             mcp_requests_per_minute: None,
+            usage_wait: Seconds::new(20),
+            link_key_kept: Seconds::new(30 * DAY),
         }
     }
 }
@@ -889,6 +902,16 @@ pub struct TextLimits {
     #[schema(title = "A document waits for boards")]
     #[map(default = TextLimits::default().document_board_wait)]
     pub document_board_wait: Seconds,
+    /// Bytes of the reason a person gives when they decide over a review; a longer one is
+    /// refused.
+    #[schema(title = "Longest reason over a review", format = "bytes")]
+    #[map(default = TextLimits::default().review_reason_bytes)]
+    pub review_reason_bytes: Limit,
+    /// Bytes of each text of a grant to a Station's host: its ID, a directory, a program, a
+    /// forward rule, and the label of a person's key. A longer one is refused.
+    #[schema(title = "Longest text of a host grant", format = "bytes")]
+    #[map(default = TextLimits::default().host_grant_bytes)]
+    pub host_grant_bytes: Limit,
 }
 
 impl Default for TextLimits {
@@ -909,6 +932,8 @@ impl Default for TextLimits {
             document_bytes: Limit::at(MIB),
             document_references: Limit::at(256),
             document_board_wait: Seconds::new(5),
+            review_reason_bytes: Limit::at(2048),
+            host_grant_bytes: Limit::at(256),
         }
     }
 }
@@ -971,6 +996,11 @@ pub struct UnexLiaisonLimits {
     #[map(default = UnexLiaisonLimits::default().max_page)]
     #[builder(rank = "descending")]
     pub max_page: Limit,
+    /// Times a peer's answer to a Cable is tried again when it could not be written, one look for
+    /// Cables apart; past it the sender gets no reply and the audit log says so. 0 tries once.
+    #[schema(title = "An answer is written again")]
+    #[map(default = UnexLiaisonLimits::default().answer_tries)]
+    pub answer_tries: u32,
 }
 
 impl Default for UnexLiaisonLimits {
@@ -980,6 +1010,7 @@ impl Default for UnexLiaisonLimits {
             proof_wait: Seconds::new(10),
             page: Limit::at(50),
             max_page: Limit::at(100),
+            answer_tries: 30,
         }
     }
 }
@@ -1162,6 +1193,17 @@ pub struct UnexRelayLimits {
     #[schema(title = "A count in the Registry waits")]
     #[map(default = UnexRelayLimits::default().registry_wait)]
     pub registry_wait: Seconds,
+    /// Seconds between two log lines about mail the relay refused, and between two about a Registry
+    /// that fails; what happens between them is counted and not logged. 0 logs each.
+    #[schema(title = "Relay failures are logged at most every")]
+    #[map(default = UnexRelayLimits::default().failure_log_interval)]
+    pub failure_log_interval: Seconds,
+    /// Times a gateway tries to take a Run's write lease, or a Cable to carry, when who holds it
+    /// changes meanwhile, at least 1. Past it the other gateway keeps it. With 1, what a gateway that
+    /// stopped held is not taken over.
+    #[schema(title = "Tries to take what another gateway held")]
+    #[map(default = UnexRelayLimits::default().holder_tries)]
+    pub holder_tries: u32,
 }
 
 impl Default for UnexRelayLimits {
@@ -1182,6 +1224,8 @@ impl Default for UnexRelayLimits {
             gap_wait: Seconds::new(1),
             catch_up: Seconds::new(5),
             registry_wait: Seconds::new(5),
+            failure_log_interval: Seconds::new(30),
+            holder_tries: 3,
         }
     }
 }
@@ -1203,6 +1247,11 @@ pub struct UnexMovedCredentialLimits {
     #[map(default = UnexMovedCredentialLimits::default().remove_attempts)]
     #[builder(rank = "descending")]
     pub remove_attempts: Limit,
+    /// Times the gateway tries to write in a secret's record which record names it, when another
+    /// change to that secret comes between, at least 1. Past it the person is told to save again.
+    #[schema(title = "Tries to write where a secret is named")]
+    #[map(default = UnexMovedCredentialLimits::default().mark_tries)]
+    pub mark_tries: u32,
 }
 
 impl Default for UnexMovedCredentialLimits {
@@ -1210,6 +1259,7 @@ impl Default for UnexMovedCredentialLimits {
         Self {
             sweep_every: Seconds::new(30),
             remove_attempts: Limit::at(5),
+            mark_tries: 5,
         }
     }
 }
@@ -1290,6 +1340,7 @@ impl UnexRelayLimits {
             ("mail_per_addressee", self.mail_per_addressee),
             ("frames_rows", self.frames_rows),
             ("frames_bytes", self.frames_bytes),
+            ("holder_tries", u64::from(self.holder_tries)),
         ] {
             if value == 0 {
                 return Err(format!("relay.{key}: at least 1"));
@@ -1393,6 +1444,8 @@ impl UnexLimits {
             ("host_answer_life", gateway.host_answer_life),
             ("bohio_key_proof_wait", gateway.bohio_key_proof_wait),
             ("host_act_wait", gateway.host_act_wait),
+            ("usage_wait", gateway.usage_wait),
+            ("link_key_kept", gateway.link_key_kept),
         ] {
             if value.0.is_zero() {
                 return Err(format!("gateway.{key}: more than 0"));
@@ -1522,6 +1575,13 @@ impl UnexLimits {
             }
         }
         at_least_one(
+            "text",
+            &[
+                ("review_reason_bytes", self.text.review_reason_bytes),
+                ("host_grant_bytes", self.text.host_grant_bytes),
+            ],
+        )?;
+        at_least_one(
             "secret_prompts",
             &[
                 ("nonces_per_person", self.secret_prompts.nonces_per_person),
@@ -1534,6 +1594,9 @@ impl UnexLimits {
         )?;
         if self.moved_credentials.sweep_every.0.is_zero() {
             return Err("moved_credentials.sweep_every: more than 0".to_owned());
+        }
+        if self.moved_credentials.mark_tries == 0 {
+            return Err("moved_credentials.mark_tries: at least 1".to_owned());
         }
         at_least_one(
             "negotiate",
@@ -1751,6 +1814,38 @@ mod tests {
             let zero = read(&format!("[relay]\n{table}\n")).unwrap().limits();
             assert_eq!(zero.validate(), Err(wanted.to_owned()), "{key}");
         }
+    }
+
+    #[test]
+    fn the_waits_tries_and_texts_of_the_gateway_keep_their_defaults_and_refuse_what_cannot_work() {
+        let read = crate::directorates::m::records::from_toml::<UnexRecord>;
+        let limits = UnexLimits::default();
+        assert_eq!(limits.gateway.usage_wait, Seconds::new(20));
+        assert_eq!(limits.gateway.link_key_kept, Seconds::new(2_592_000));
+        assert_eq!(limits.text.review_reason_bytes, Limit::at(2048));
+        assert_eq!(limits.text.host_grant_bytes, Limit::at(256));
+        assert_eq!(limits.liaison.answer_tries, 30);
+        assert_eq!(limits.relay.failure_log_interval, Seconds::new(30));
+        assert_eq!(limits.relay.holder_tries, 3);
+        assert_eq!(limits.moved_credentials.mark_tries, 5);
+        for (table, key) in [
+            ("gateway", "usage_wait"),
+            ("gateway", "link_key_kept"),
+            ("text", "review_reason_bytes"),
+            ("text", "host_grant_bytes"),
+            ("relay", "holder_tries"),
+            ("moved_credentials", "mark_tries"),
+        ] {
+            let zero = read(&format!("[{table}]\n{key} = 0\n")).unwrap().limits();
+            let refused = zero.validate().unwrap_err();
+            assert!(refused.contains(&format!("{table}.{key}")), "{refused}");
+        }
+        // One try of an answer, and a line for each failure, are choices.
+        let none = read("[liaison]\nanswer_tries = 0\n[relay]\nfailure_log_interval = 0\n")
+            .unwrap()
+            .limits();
+        assert_eq!(none.validate(), Ok(()));
+        assert!(unex_findings(&none).is_empty());
     }
 
     #[test]

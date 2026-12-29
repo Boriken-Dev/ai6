@@ -24,9 +24,6 @@ use crate::{
     ensure_operation_registered, resolve_user, unix_timestamp,
 };
 
-/// The longest reason an overrule keeps, in bytes.
-const REASON_BYTES: usize = 2048;
-
 fn registry_error(error: std::io::Error) -> ApiError {
     match error.kind() {
         std::io::ErrorKind::NotFound => ApiError::not_found(),
@@ -180,7 +177,8 @@ pub(crate) async fn overrule(
     let mission_id = crate::mission_key(&gateway, &mission_id).await?;
     let gate = ai6_diptel::from_word::<ReviewGate>(&gate).ok_or_else(ApiError::bad_request)?;
     let reason = request.reason.trim().to_owned();
-    if reason.is_empty() || reason.len() > REASON_BYTES || reason.chars().any(char::is_control) {
+    let most = gateway.config.unex().text.review_reason_bytes;
+    if reason.is_empty() || !most.allows(reason.len()) || reason.chars().any(char::is_control) {
         return Err(ApiError::bad_request());
     }
     let (person, operation, registry) =
@@ -308,6 +306,25 @@ mod tests {
             request = request.json(&body);
         }
         request.send().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_reason_longer_than_the_setting_is_refused() {
+        let mut unex = ai6::UnexLimits::default();
+        unex.text.review_reason_bytes = ai6::Limit::at(8);
+        let served = crate::controls::tests::served_with_unex(ROLES, None, Some(unex)).await;
+        waiting(&served, "G-1");
+        for (reason, status) in [("nine byte", 400), ("8 bytes!", 200)] {
+            let answered = call(
+                &served,
+                &served.operator,
+                reqwest::Method::POST,
+                "G/missions/G-1/reviews/output/overrule",
+                Some(serde_json::json!({ "decision": "pass", "reason": reason })),
+            )
+            .await;
+            assert_eq!(answered.status(), status, "{reason}");
+        }
     }
 
     #[tokio::test]

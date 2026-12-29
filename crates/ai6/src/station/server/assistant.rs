@@ -105,12 +105,8 @@ use self::roots::*;
 #[cfg(test)]
 use self::test_support::*;
 
-/// How long one read of a harness's events waits, so a message never waits long for the lock.
-const READ_SLICE_MS: i64 = 250;
 /// The prefix of the directory that holds the assistants' working directories.
 const AREA_PREFIX: &str = "ai6-assistant-";
-/// How long a stopping desk waits between looks at its queue.
-const STOP_CHECK: Duration = Duration::from_millis(250);
 
 /// The `[assistant]` tables the desk works by, read afresh each time they are asked for:
 /// `[assistant.limits]` and `[assistant.desk]`.

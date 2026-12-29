@@ -29,9 +29,6 @@ use crate::directorates::registry::runs::{RunError, RunStatus, RunUpdate};
 use crate::directorates::registry::store::Reentry;
 use crate::station::publisher::{ControlDelivery, ControlOutcome};
 
-/// How often the consumer looks up from an empty queue to see whether the Station is stopping.
-const STOP_CHECK: Duration = Duration::from_millis(250);
-
 /// Starts applying this Station's controls; `None` without a Universal Exports publisher.
 pub(super) fn spawn(state: &DaemonState) -> std::io::Result<Option<JoinHandle<()>>> {
     let Some(publisher) = &state.publisher else {
@@ -57,7 +54,7 @@ where
 {
     while !state.stopping.load(Ordering::Acquire) {
         health::control_beat(&state);
-        match tokio::time::timeout(STOP_CHECK, receiver.recv()).await {
+        match tokio::time::timeout(super::STOP_CHECK, receiver.recv()).await {
             Ok(Some(delivery)) => {
                 let mission = delivery.control.mission_id().as_str().to_owned();
                 health::control_started(&state, &mission);
@@ -439,7 +436,7 @@ async fn stop_runner_run(
                         .map(|held| held.is_some_and(|report| !report.ended))
                 },
                 wait,
-                STOP_CHECK,
+                super::STOP_CHECK,
             )
         })
         .await

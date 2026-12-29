@@ -147,6 +147,10 @@ pub struct RegistryLimits {
     #[schema(title = "Run records")]
     #[map(default)]
     pub runs: RunLimits,
+    /// `[registry.limits.sealed]`: sealed records.
+    #[schema(title = "Sealed records")]
+    #[map(default)]
+    pub sealed: SealedLimits,
     /// `[registry.limits.sleepers]`: Sleepers.
     #[schema(title = "Sleepers")]
     #[map(default)]
@@ -1335,6 +1339,32 @@ impl Default for RunLimits {
             prompt_excerpt_chars: Limit::at(200),
             refused_audit_window: Seconds::new(60),
         }
+    }
+}
+
+/// `[registry.limits.sealed]`.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
+#[map(deny_unknown_fields)]
+pub struct SealedLimits {
+    /// Times a write of a sealed record (a secret moved to a new key, a claim on a Run's prompts, an
+    /// answer, M's epoch) that lost to another writer's is read and tried again, at least 1 (0 is
+    /// read as 1). Past them the write is refused as changed meanwhile.
+    #[schema(title = "Tries of a sealed write")]
+    #[map(default = SealedLimits::default().write_tries)]
+    pub write_tries: u32,
+}
+
+impl SealedLimits {
+    /// `write_tries`, at least 1.
+    pub fn tries(&self) -> u32 {
+        self.write_tries.max(1)
+    }
+}
+
+impl Default for SealedLimits {
+    fn default() -> Self {
+        Self { write_tries: 8 }
     }
 }
 

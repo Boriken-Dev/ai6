@@ -1659,6 +1659,11 @@ The bounds are settings, `[assistant.own_agent]` in the `assistant` record:
 | `send_wait` | 30 | **A message waits for room on a link for.** Seconds an outbound message waits on a full queue before the link is closed. |
 | `tool_cards_per_turn` | 1,024 | **Tool cards per turn.** Tool calls of one turn that get a card; a later call gets none, and the turn says how many were left out. |
 | `commands` | 256 | **Commands kept of an announcement.** Slash commands of an agent's announcement that are kept; the event says how many were left out. |
+| `refusal_grace` | 0.5 | **A refused link is told why for.** Seconds between a refused code and the end of its connection, in which the agent's relay is told why. |
+| `touch_every` | 60 | **Last seen is written at most every.** Seconds between two writes of when a link was last seen; a link that connects again sooner keeps the time it had. 0 writes at every connection. |
+| `busy_retry` | 5 | **A relay turned away tries again after.** Seconds a relay turned away for too many sockets is told to wait before it tries again, at least 1. |
+| `cables_page` | 20 | **Cables in a page.** Cables one call of `cable_read` returns when the agent names no number, at least 1. |
+| `cables_max_page` | 1,000 | **Cables in the longest page.** Cables the longest `cable_read` returns, at least 1; a call for more is answered with this many. |
 <!-- schema:record.assistant.own_agent:end -->
 
 Revoked links are kept for the person to see for `[registry.limits.agent_links] revoked_keep` (90 days), and a link never confirmed lapses after `pending_ttl` (a day), and

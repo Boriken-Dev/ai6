@@ -43,22 +43,18 @@ use crate::directorates::section_00::gate::{
 /// Asks the Station whether a Mission's Agent may take steps now (`check_approval`).
 pub(super) type StepCheck = Arc<dyn Fn(&[ActionScope]) -> Result<Answers, String> + Send + Sync>;
 
-/// Time added to the longest command for the harness's MCP client, so the tool's own
-/// timeout answers before the client gives up.
-const ROUND_TRIP_MARGIN: Duration = Duration::from_secs(30);
-
 /// The most milliseconds an MCP client's timer takes (a 32-bit signed count); an unlimited
 /// `max_timeout` gets this.
 const LONGEST_CLIENT_TIMEOUT_MS: u64 = i32::MAX as u64;
 
 /// Milliseconds a harness's MCP client should wait for one tool call: the longest command
-/// may take plus [`ROUND_TRIP_MARGIN`], at most [`LONGEST_CLIENT_TIMEOUT_MS`].
+/// may take plus `[theater_tools] client_margin`, at most [`LONGEST_CLIENT_TIMEOUT_MS`].
 pub(super) fn client_timeout_ms(limits: &TheaterToolLimits) -> u64 {
     limits
         .max_timeout
         .get()
         .map_or(LONGEST_CLIENT_TIMEOUT_MS, |longest| {
-            millis(longest.saturating_add(ROUND_TRIP_MARGIN)).min(LONGEST_CLIENT_TIMEOUT_MS)
+            millis(longest.saturating_add(limits.client_margin.0)).min(LONGEST_CLIENT_TIMEOUT_MS)
         })
 }
 
@@ -709,6 +705,8 @@ mod tests {
         assert_eq!(client_timeout_ms(&limits), (3_600 + 30) * 1_000);
         limits.max_timeout = crate::bounds::TimeLimit::secs(90);
         assert_eq!(client_timeout_ms(&limits), 120_000);
+        limits.client_margin = crate::Seconds::new(5);
+        assert_eq!(client_timeout_ms(&limits), 95_000);
         limits.max_timeout = crate::bounds::TimeLimit::UNBOUNDED;
         assert_eq!(client_timeout_ms(&limits), LONGEST_CLIENT_TIMEOUT_MS);
         limits.max_timeout = crate::bounds::TimeLimit::secs(u64::MAX / 4);

@@ -1482,8 +1482,6 @@ impl TrustBuilder {
 const M_KEY: &str = "secret-m-key";
 const M_CERTIFICATE: &str = "secret-m-certificate";
 const M_EPOCH: &str = "secret-m-epoch";
-/// How many times taking up M's key retries an epoch another Station raised meanwhile.
-const EPOCH_ATTEMPTS: usize = 8;
 
 impl Signer {
     /// The key in `path` (PKCS#8, base64) with its certificate in `<path>.cert`: what a vault or
@@ -1686,7 +1684,7 @@ impl super::Vault {
             }
             EpochStore::Registry => {
                 let mut raised = None;
-                for _ in 0..EPOCH_ATTEMPTS {
+                for _ in 0..self.registry.limits().sealed.tries() {
                     let recipients = self.open(M_KEY)?.recipients;
                     let (held, expect) = match self.open(M_EPOCH) {
                         Ok(opened) => (

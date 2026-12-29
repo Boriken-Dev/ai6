@@ -297,6 +297,7 @@ async fn stations_pair_invite_joins_second_station_and_shows_both_in_stations_li
             &Policy::default(),
             link.address.as_deref().unwrap(),
             &effective,
+            PeerLimits::default().handshake_timeout.0,
         )
         .await
         .unwrap(),

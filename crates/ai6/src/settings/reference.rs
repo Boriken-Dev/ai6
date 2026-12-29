@@ -541,7 +541,6 @@ mod tests {
     /// it has a table in a doc (a `<!-- schema:SECTION:begin -->` pair, written by this program) or is
     /// named here.
     const UNTABLED: &[&str] = &[
-        "record.station.probes",
         "record.station.denials",
         "record.station.placement",
         "record.station.ops",

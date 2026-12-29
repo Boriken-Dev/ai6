@@ -204,7 +204,8 @@ pub(super) async fn next_event(
     axum::extract::Path(mission_id): axum::extract::Path<String>,
     axum::extract::Query(query): axum::extract::Query<EventQuery>,
 ) -> Result<Json<MissionEvent>, ApiErrorResponse> {
-    let timeout_ms = query.timeout_ms.unwrap_or(0).clamp(0, 30_000);
+    let asked = Duration::from_millis(u64::try_from(query.timeout_ms.unwrap_or(0)).unwrap_or(0));
+    let wait = asked.min(state.station.limits().api.event_wait.0);
     if state
         .missions
         .lock()
@@ -214,10 +215,10 @@ pub(super) async fn next_event(
     {
         return Err(mission_error(MissionError::NotFound));
     }
-    let event = if timeout_ms == 0 {
+    let event = if wait.is_zero() {
         pop_event(&state, &mission_id)
     } else {
-        tokio::time::timeout(std::time::Duration::from_millis(timeout_ms as u64), async {
+        tokio::time::timeout(wait, async {
             loop {
                 let notified = state.event_ready.notified();
                 tokio::pin!(notified);

@@ -22,19 +22,12 @@ use super::{Liaison, LiaisonPeer, now};
 use crate::relay::{Relay, RelayError};
 use crate::run_share::digest;
 
-/// How many times the answer to a Cable is tried again, a poll apart, when it could not be written.
-const ANSWER_RETRIES: u32 = 30;
-
 /// The family of the claims on Cables being carried: one document per Cable and peer, so the
 /// gateways of one Registry carry each once.
 pub(crate) const CARRY_FAMILY: &str = "liaison-carry";
 
 /// The family of the notes a gateway leaves while a peer holds a link open to it.
 pub(crate) const LINK_FAMILY: &str = "liaison-link";
-
-/// How many times a claim on a Cable asks the Registry about the gateway that holds it, when the
-/// holder changes between the asking and the claim.
-const CLAIM_TRIES: usize = 3;
 
 /// What a claim step learned of the gateway that holds a claim: the answer the Registry gave for
 /// one, and the one it could not judge from the copy of presence.
@@ -265,9 +258,10 @@ impl Outbound {
         }
         let left = (delivery.expires_at - now()).max(0.0);
         let own = relay.instance().to_owned();
-        let dial_wait = self.liaison.inner.gateway.config.unex().liaison.dial_wait.0;
+        let limits = relay.limits();
+        let dial_wait = limits.liaison.dial_wait.0;
         let mut asked = Asked::default();
-        for _ in 0..CLAIM_TRIES {
+        for _ in 0..limits.relay.holder_tries {
             let mut won = false;
             let result = relay.doc_update_timed(CARRY_FAMILY, &key, &mut |held, at| {
                 won = !held.is_some_and(|text| Self::claim_stands(&relay, text, at, &asked));
@@ -531,7 +525,15 @@ impl Outbound {
         // Only the answer is retried, never the send: the Cable was sent once, and what came back
         // is kept until it is written or the Cable ends.
         let (mut answered, mut acknowledged) = self.answer(peer, &delivery, text.clone());
-        for _ in 0..ANSWER_RETRIES {
+        let tries = self
+            .liaison
+            .inner
+            .gateway
+            .config
+            .unex()
+            .liaison
+            .answer_tries;
+        for _ in 0..tries {
             if (answered && acknowledged) || now() >= delivery.expires_at {
                 break;
             }
@@ -680,14 +682,7 @@ impl Outbound {
         } else {
             text
         };
-        let body_bytes = relay.body_bytes();
-        let text = if body_bytes.allows(text.len()) {
-            text
-        } else {
-            let mut cut = text;
-            super::cut(&mut cut, body_bytes.or_max());
-            cut
-        };
+        let text = ai6::bounds::within_bytes(&text, relay.body_bytes());
         let replied = relay
             .reply(
                 &principal,

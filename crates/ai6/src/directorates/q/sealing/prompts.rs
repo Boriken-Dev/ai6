@@ -34,16 +34,14 @@ const LABEL: &str = "record";
 const CLAIM: &str = "claim";
 const WANTED: &str = "wanted";
 const ANSWER: &str = "answer";
-/// How many times a write that lost a race to another is read and tried again.
-const TRIES: usize = 8;
 /// Milliseconds a writer that lost a race waits, per try so far, before it reads and writes again:
 /// two gateways that collide do not collide again in step.
 const RETRY_BACKOFF_MS: u64 = 5;
 
-fn backoff(attempt: usize) {
+fn backoff(attempt: u32) {
     if attempt > 0 {
         std::thread::sleep(std::time::Duration::from_millis(
-            RETRY_BACKOFF_MS * attempt as u64,
+            RETRY_BACKOFF_MS * u64::from(attempt),
         ));
     }
 }
@@ -357,7 +355,7 @@ pub fn take_claim_at(
     live: &dyn Fn(&Holder) -> io::Result<bool>,
     now: f64,
 ) -> Result<Taken, TakeError> {
-    for attempt in 0..TRIES {
+    for attempt in 0..registry.limits().sealed.tries() {
         backoff(attempt);
         let held = read_claim(registry, run).map_err(TakeError::Registry)?;
         let (generation, previous) = match &held {
@@ -469,7 +467,7 @@ pub fn end_claim(
     ended: (ClaimEnd, Option<&str>),
     now: f64,
 ) -> Result<Holder, EndError> {
-    for attempt in 0..TRIES {
+    for attempt in 0..registry.limits().sealed.tries() {
         backoff(attempt);
         let Some(held) = read_claim(registry, run).map_err(EndError::Registry)? else {
             return Err(EndError::NotHeld);
@@ -502,7 +500,7 @@ pub fn lapse_claim(
     generation: u64,
     now: f64,
 ) -> io::Result<Option<Holder>> {
-    for attempt in 0..TRIES {
+    for attempt in 0..registry.limits().sealed.tries() {
         backoff(attempt);
         let Some(held) = read_claim(registry, run)? else {
             return Ok(None);
@@ -845,7 +843,7 @@ pub fn store_answer(
         return Err(StoreError::Gone);
     }
     let at = name(run, &format!("{request}/{ANSWER}"));
-    for attempt in 0..TRIES {
+    for attempt in 0..registry.limits().sealed.tries() {
         backoff(attempt);
         let expect = match load_or_remove::<Answer>(registry, &at)? {
             None => SealedExpect::Absent,

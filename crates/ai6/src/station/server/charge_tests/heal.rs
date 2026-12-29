@@ -36,6 +36,8 @@ struct Node {
     /// A rollback that finds nothing to go back to.
     no_release_before: bool,
     ran: Mutex<Vec<String>>,
+    /// The arguments of each command, in order.
+    asked: Mutex<Vec<Vec<String>>>,
 }
 
 impl Node {
@@ -45,6 +47,7 @@ impl Node {
             revives,
             no_release_before: false,
             ran: Mutex::default(),
+            asked: Mutex::default(),
         })
     }
 
@@ -57,6 +60,7 @@ impl HostRun for Node {
     fn run(&self, _station: &str, spec: &RunSpec) -> Result<Output, String> {
         let verb = spec.argv[3].clone();
         self.ran.lock().unwrap().push(verb.clone());
+        self.asked.lock().unwrap().push(spec.argv.clone());
         let mut code: i64 = 0;
         let report = match verb.as_str() {
             "status" => Report::Status(StatusReport {
@@ -119,6 +123,17 @@ async fn m_heals(
     policy: Option<Arc<crate::directorates::m::policies::EffectivePolicy>>,
     handle: impl Fn(&Tools, &str) + Send + Sync + 'static,
 ) -> (DaemonState, String, Arc<Node>, tempfile::TempDir) {
+    m_heals_with(tag, |_| {}, node, policy, handle).await
+}
+
+/// [`m_heals`] on a Station whose limits `change` sets.
+async fn m_heals_with(
+    tag: &str,
+    change: impl FnOnce(&mut crate::station::limits::StationLimits),
+    node: impl FnOnce(&DaemonState) -> Arc<Node>,
+    policy: Option<Arc<crate::directorates::m::policies::EffectivePolicy>>,
+    handle: impl Fn(&Tools, &str) + Send + Sync + 'static,
+) -> (DaemonState, String, Arc<Node>, tempfile::TempDir) {
     let root = tempfile::tempdir().unwrap();
     let mut state = kit(
         root.path(),
@@ -129,6 +144,7 @@ async fn m_heals(
     );
     let mut limits = state.station.limits().clone();
     limits.node.health_wait = Seconds::new(1);
+    change(&mut limits);
     state.station = state.station.clone().into_builder().limits(limits).build();
     let node = node(&state);
     state.plugins.set_host_run(node.clone());
@@ -484,4 +500,75 @@ async fn m_charge_moves_to_the_station_that_takes_the_headquarters_lease() {
     charges::close_all(&second).await;
     // The Run name of M's charge is the same in every test: leave no resume for one that counts them.
     forget_calls(&charges::run_key(&ChargeScope::M));
+}
+
+/// A heal asks the node for `[charges] heal_log_lines` lines, and its Report shows the last
+/// `heal_report_lines` of them and how many it left out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_heal_reads_and_reports_the_lines_of_log_the_settings_say() {
+    let _only = M_CHARGE.lock().await;
+    let (state, m_key, node, _root) = m_heals_with(
+        "g8",
+        |limits| {
+            limits.charges.heal_log_lines = 7;
+            limits.charges.heal_report_lines = crate::Limit::at(1);
+        },
+        |state| Node::new(state, &["restart"]),
+        None,
+        heal,
+    )
+    .await;
+    headquarters_until(&state, "M heals it", || {
+        !answered(&m_key, "station_heal").is_empty()
+    })
+    .await;
+    let asked = node.asked.lock().unwrap().clone();
+    let logs = asked.iter().find(|argv| argv[3] == "logs").unwrap();
+    assert!(
+        logs.iter()
+            .any(|argument| argument == "7" || argument.ends_with("=7")),
+        "{logs:?}"
+    );
+    let filed = reports(&state);
+    assert!(
+        filed[0]
+            .text
+            .contains("log, last lines (1 before them left out):\nai6: the process was killed"),
+        "{}",
+        filed[0].text
+    );
+    assert!(
+        !filed[0].text.contains("ai6: starting"),
+        "{}",
+        filed[0].text
+    );
+    charges::close_all(&state).await;
+}
+
+/// `station_heal` answers after `[charges] heal_answer_wait` while the heal goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_heal_tool_call_waits_as_long_as_the_setting_says() {
+    let _only = M_CHARGE.lock().await;
+    let (state, m_key, node, _root) = m_heals_with(
+        "g9",
+        |limits| {
+            limits.charges.heal_answer_wait = Seconds(std::time::Duration::from_millis(100));
+        },
+        |state| Node::new(state, &["rollback"]),
+        None,
+        heal,
+    )
+    .await;
+    headquarters_until(&state, "the call answers", || {
+        !answered(&m_key, "station_heal").is_empty()
+    })
+    .await;
+    let first = data(&answered(&m_key, "station_heal")[0]);
+    assert_eq!(first["result"], "healing", "{first}");
+    headquarters_until(&state, "the heal ends", || {
+        audited(&state, "station.heal.end").len() == 1
+    })
+    .await;
+    assert_eq!(node.verbs(), ["status", "logs", "restart", "rollback"]);
+    charges::close_all(&state).await;
 }

@@ -10,6 +10,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::{DaemonState, agents};
+use crate::bounds::one_line_cut;
 use crate::directorates::m::compartments::{
     CompartmentAction, CompartmentLimits, CompartmentResource, CompiledCompartments, FieldPrincipal,
 };
@@ -429,6 +430,7 @@ fn audit(
     resource: &str,
     target: &str,
 ) -> Result<(), ()> {
+    let bound = state.station.limits().audit.target_bytes;
     state
         .intake
         .record_audit(&AuditRecord {
@@ -436,8 +438,8 @@ fn audit(
             actor: format!("agent:{}", reader.agent),
             action: action.to_owned(),
             operation: reader.operation.clone(),
-            resource: Some(bounded(resource, 512)),
-            target: bounded(target, 512),
+            resource: Some(one_line_cut(resource, bound)),
+            target: one_line_cut(target, bound),
             at: state.clock.now() as f64,
         })
         .map_err(|error| {
@@ -485,28 +487,6 @@ fn audit_refused(state: &DaemonState, reader: &Reader, action: &str, resource: &
         held => format!("{target} (and {held} more refused since the last record)"),
     };
     let _ = audit(state, reader, action, resource, &target);
-}
-
-/// `text` on one line within `bytes`: an audit record holds no controls and has a bound.
-fn bounded(text: &str, bytes: usize) -> String {
-    let mut line: String = text
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect();
-    if line.len() > bytes {
-        let mut end = bytes;
-        while !line.is_char_boundary(end) {
-            end -= 1;
-        }
-        line.truncate(end);
-    }
-    line
 }
 
 #[cfg(test)]

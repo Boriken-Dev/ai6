@@ -534,8 +534,10 @@ impl Liaison {
         let Some(registry) = self.inner.gateway.registry.clone() else {
             return;
         };
-        let mut target = format!("peer:{} {target}", peer.name);
-        cut(&mut target, 500);
+        let target = ai6::bounds::one_line_cut(
+            &format!("peer:{} {target}", peer.name),
+            self.inner.gateway.config.unex().text.roster_target_bytes,
+        );
         let record = AuditRecord {
             id: format!("liaison-{}", uuid::Uuid::new_v4().simple()),
             actor: peer.principal.clone(),
@@ -1328,14 +1330,17 @@ fn write_cable_audit(
     record: &CableAuditRecord,
 ) -> Result<(), String> {
     let scope = format!("{:?}", record.target_scope).to_lowercase();
-    let mut target = format!(
-        "{} {} {scope}:{} {}",
-        record.agent,
-        record.decision,
-        record.target_name.as_deref().unwrap_or(""),
-        record.cable_id.as_deref().unwrap_or("-")
+    // The relay hands this its Registry alone, so the bound is the one that ships.
+    let target = ai6::bounds::one_line_cut(
+        &format!(
+            "{} {} {scope}:{} {}",
+            record.agent,
+            record.decision,
+            record.target_name.as_deref().unwrap_or(""),
+            record.cable_id.as_deref().unwrap_or("-")
+        ),
+        ai6::UnexLimits::default().text.roster_target_bytes,
     );
-    cut(&mut target, 500);
     registry
         .record_audit(&AuditRecord {
             id: format!("liaison.cable-{}", uuid::Uuid::new_v4().simple()),
@@ -1386,16 +1391,6 @@ fn pause(poll: Duration, open: &Open) {
         let step = left.min(slice);
         std::thread::sleep(step);
         left -= step;
-    }
-}
-
-fn cut(text: &mut String, bytes: usize) {
-    if text.len() > bytes {
-        let mut end = bytes;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
     }
 }
 

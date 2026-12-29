@@ -442,29 +442,6 @@ pub(super) fn source(
     gateway.roster.clone().ok_or_else(ApiError::unavailable)
 }
 
-/// `text` on one line, cut to the audit target's bound at a character boundary.
-pub(crate) fn bounded(text: &str, bytes: ai6::Limit) -> String {
-    let mut line = text
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect::<String>();
-    if !bytes.allows(line.len()) {
-        let mut end = bytes.or_max().saturating_sub('…'.len_utf8());
-        while !line.is_char_boundary(end) {
-            end -= 1;
-        }
-        line.truncate(end);
-        line.push('…');
-    }
-    line
-}
-
 /// What an edit came to: accepted at a revision, refused with a reason, or a failure.
 /// `findings` and `changes` are what an accepted edit leaves outside the policy and what else it
 /// changes.
