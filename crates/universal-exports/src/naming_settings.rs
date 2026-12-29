@@ -54,7 +54,7 @@ pub(super) fn named_by_settings(
                             goes,
                             why: Why::Unread,
                             by_default: false,
-                            chosen: Map::new(),
+                            chosen: Goes::default(),
                         }),
                     });
                 }
@@ -268,13 +268,16 @@ fn addresses_of(settings: &Map) -> Map {
 
 /// What of [`goes`] is not the provider's own default, beside the provider's name: the same after the provider gains
 /// a setting nobody has set.
-fn chosen(described: &Described<'_>, settings: &Map) -> Map {
+fn chosen(described: &Described<'_>, settings: &Map) -> Goes {
     let untold = goes(described, &Map::new(), false);
     let told = goes(described, settings, false);
-    let mut chosen = told.beside;
+    let mut chosen = Goes {
+        marked: Map::new(),
+        beside: told.beside,
+    };
     for entry in told.marked.iter() {
         if entry.key() == "provider" || untold.marked.get(entry.key()) != Some(entry.value()) {
-            chosen.set(entry.key(), entry.value().clone());
+            chosen.marked.set(entry.key(), entry.value().clone());
         }
     }
     chosen

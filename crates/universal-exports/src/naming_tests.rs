@@ -121,6 +121,50 @@ impl Rig {
     async fn with_right(&self, path: &str, definition: &Value) {
         let (status, answer) = self.put_as(&self.served.viewer, path, definition).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
+        let answer: Value = serde_json::from_str(&answer).unwrap();
+        if let Some(approves) = answer["approves"].as_str() {
+            let joined = if path.contains('?') { '&' } else { '?' };
+            let path = format!("{path}{joined}approves={approves}");
+            let (status, answer) = self.put_as(&self.served.viewer, &path, definition).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            assert!(!answer.contains("\"applied\":false"), "{answer}");
+        }
+    }
+
+    /// The viewer's apply of the Agent 007 as `agent`, with `more` in the request.
+    async fn applies(&self, agent: &Value, more: Value) -> Value {
+        let mut request =
+            json!({"records": [{"kind": "agent", "key": "007", "definition": agent}]});
+        for (key, value) in more.as_object().unwrap() {
+            request[key] = value.clone();
+        }
+        reqwest::Client::new()
+            .post(format!("{}/v1/user/resources/apply", self.served.base))
+            .bearer_auth(&self.served.viewer)
+            .json(&request)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+
+    /// The targets of the audit rows of what was approved.
+    fn approvals(&self) -> Vec<String> {
+        use ai6::directorates::registry::backend::*;
+
+        self.served
+            .registry
+            .list_audit(200)
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.action == "roster.approve")
+            .map(|row| {
+                assert_eq!(row.resource.as_deref(), Some("config:secret"));
+                row.target
+            })
+            .collect()
     }
 
     async fn without_right(&self, path: &str, definition: &Value) {
@@ -1380,7 +1424,7 @@ async fn a_record_stored_before_is_listed_until_a_person_with_the_right_saves_it
 /// The stored records that wait for a person with the right, of those whose `waits` it is, with their places.
 fn listed(rig: &Rig, waits: Waits) -> Vec<(String, Vec<String>)> {
     let reports = reports(&rig.served);
-    let mut found: Vec<(String, Vec<String>)> = held(rig.source.as_ref(), &reports)
+    let mut found: Vec<(String, Vec<String>)> = held(rig.source.as_ref(), Some(&reports))
         .unwrap()
         .into_iter()
         .filter(|held| held.waits == waits)
@@ -1445,8 +1489,10 @@ async fn first_save(rig: &Rig, path: &str, definition: &Value) -> Value {
         .send()
         .await
         .unwrap();
-    assert_eq!(answer.status(), StatusCode::OK);
-    answer.json().await.unwrap()
+    let status = answer.status();
+    let said = answer.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{path}: {said}");
+    serde_json::from_str(&said).unwrap()
 }
 
 /// A person with the right who changes something else is told what stood in the record before the save says yes to it.
@@ -1462,40 +1508,45 @@ async fn a_save_names_what_it_approves_before_it_is_made() {
     let held = first_save(&rig, "agent/007", &agent).await;
     assert_eq!(held["applied"], false, "{held}");
     assert!(
-        said(&held).contains("agent 007: saving also approves HTTPS_PROXY"),
+        said(&held).contains(
+            r#"agent 007: saving also approves HTTPS_PROXY = \"http://old.example\", which"#
+        ),
         "{held}"
     );
-    assert!(
-        !said(&held).contains("SSL_CERT_FILE") && !said(&held).contains("example"),
-        "{held}"
-    );
+    assert!(!said(&held).contains("SSL_CERT_FILE"), "{held}");
     assert_eq!(rig.held(ConfigRecord::Agent, "007"), stored);
     // An apply waits as well, and its dry run says it.
-    let apply = async |dry_run: bool, confirm: bool| -> Value {
-        reqwest::Client::new()
-            .post(format!("{}/v1/user/resources/apply", rig.served.base))
-            .bearer_auth(&rig.served.viewer)
-            .json(&json!({"dry_run": dry_run, "confirm": confirm, "records": [
-                {"kind": "agent", "key": "007", "definition": agent}]}))
-            .send()
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap()
-    };
-    for dry_run in [true, false] {
-        let held = apply(dry_run, false).await;
+    let approves = held["approves"].clone();
+    assert!(approves.is_string(), "{held}");
+    // A yes that does not say to what is none.
+    for more in [
+        json!({"dry_run": true}),
+        json!({}),
+        json!({"confirm": true}),
+        json!({"approves": approves}),
+        json!({"confirm": true, "dry_run": true, "approves": approves}),
+    ] {
+        let held = rig.applies(&agent, more).await;
         assert_eq!(held["applied"], false, "{held}");
         assert!(said(&held).contains("approves HTTPS_PROXY"), "{held}");
+        assert_eq!(held["approves"], approves, "{held}");
     }
+    let (_, held) = rig.put_as(&rig.served.viewer, "agent/007", &agent).await;
+    assert!(held.contains("\"applied\":false"), "{held}");
     assert_eq!(rig.held(ConfigRecord::Agent, "007"), stored);
-    let saved = apply(false, true).await;
+    assert!(rig.approvals().is_empty());
+    let saved = rig
+        .applies(&agent, json!({"confirm": true, "approves": approves}))
+        .await;
     assert_eq!(saved["applied"], true, "{saved}");
-    assert!(
-        said(&saved).contains("HTTPS_PROXY, SSL_CERT_FILE"),
-        "{saved}"
+    assert_eq!(
+        saved["changes"],
+        json!([
+            "agent 007: approved HTTPS_PROXY = \"http://old.example\", which was there before",
+            "agent 007: saved with the right to the secrets for the first time: SSL_CERT_FILE"
+        ])
     );
+    assert_eq!(rig.approvals(), ["agent 007: HTTPS_PROXY"]);
     // Saved once, it says nothing more.
     agent["description"] = json!("Reads the other wiki.");
     let saved = first_save(&rig, "agent/007", &agent).await;
@@ -1627,5 +1678,262 @@ fn nothing_waits_in_a_configuration_of_files() {
         "[agent.007]\nhandler = \"claude\"\nenv = { HTTPS_PROXY = \"http://old.example\" }\n",
     );
     let source = ai6::FileProvider::new(directory.path());
-    assert!(held(&source, &[]).unwrap().is_empty());
+    assert!(held(&source, Some(&[])).unwrap().is_empty());
+}
+
+/// The yes counts for what the person read: what was changed meanwhile is shown, and waits for a yes of its own.
+#[tokio::test]
+async fn a_yes_counts_for_what_was_shown_and_for_nothing_else() {
+    let rig = rig().await;
+    let proxy = |address: &str| json!({"handler": "claude", "env": {"HTTPS_PROXY": address}});
+    let said = |answer: &Value| answer["changes"].to_string();
+    rig.seed(ConfigRecord::Agent, "007", &proxy("http://old.example"));
+    let first = first_save(&rig, "agent/007", &proxy("http://old.example")).await;
+    // Another writer, who does not go through the gateway, sends it elsewhere.
+    let other = proxy("http://other.example");
+    rig.seed(ConfigRecord::Agent, "007", &other);
+    let yes = |held: &Value| json!({"confirm": true, "approves": held["approves"]});
+    let second = rig.applies(&other, yes(&first)).await;
+    assert_eq!(second["applied"], false, "{second}");
+    assert!(said(&second).contains("other.example"), "{second}");
+    assert_ne!(first["approves"], second["approves"]);
+    let path = format!("agent/007?approves={}", first["approves"].as_str().unwrap());
+    let (_, held) = rig.put_as(&rig.served.viewer, &path, &other).await;
+    assert!(held.contains("\"applied\":false"), "{held}");
+    assert!(rig.held(ConfigRecord::Agent, "007").unwrap()["reviewed_env"].is_null());
+    let saved = rig.applies(&other, yes(&second)).await;
+    assert_eq!(saved["applied"], true, "{saved}");
+
+    // A login in the address is not shown, and its change is held all the same.
+    let mut digests = Vec::new();
+    for login in ["me:planted-one", "me:planted-two"] {
+        let agent = proxy(&format!("http://{login}@proxy.example"));
+        rig.seed(ConfigRecord::Agent, "007", &agent);
+        let held = first_save(&rig, "agent/007", &agent).await;
+        assert!(!held.to_string().contains("planted"), "{held}");
+        assert!(said(&held).contains("<redacted>@proxy.example"), "{held}");
+        digests.push(held["approves"].clone());
+    }
+    assert_ne!(digests[0], digests[1]);
+}
+
+/// What was approved of a record and is something else now is shown as such, for a number as for an address.
+#[tokio::test]
+async fn a_place_that_differs_from_what_was_approved_says_so_and_waits() {
+    let rig = rig().await;
+    let theater = |host: &str, port: u16| json!({"access": {"ssh": {"host": host, "user": "field", "port": port}}});
+    rig.seed(ConfigRecord::Theater, "lab", &theater("old.example", 22));
+    let held = first_save(&rig, "theater/lab", &theater("old.example", 22)).await;
+    let line = held["changes"].to_string();
+    assert!(line.contains("access.ssh.port = 22"), "{held}");
+    assert!(!line.contains("differs"), "{held}");
+    rig.with_right("theater/lab", &theater("old.example", 22))
+        .await;
+    assert_eq!(rig.approvals(), ["theater lab: access"]);
+    assert!(listed(&rig, Waits::Nothing).is_empty());
+    for (host, port) in [("old.example", 2222), ("new.example", 22)] {
+        rig.seed(ConfigRecord::Theater, "lab", &theater(host, port));
+        assert_eq!(
+            listed(&rig, Waits::Nothing),
+            [("theater lab".to_owned(), vec!["access".to_owned()])]
+        );
+        let held = first_save(&rig, "theater/lab", &theater(host, port)).await;
+        let line = held["changes"].to_string();
+        for said in [
+            host,
+            &port.to_string(),
+            "(differs from what was last approved)",
+        ] {
+            assert!(line.contains(said), "{said}: {held}");
+        }
+    }
+}
+
+/// A digest kept of the texts alone says of its record what it said when it was kept.
+#[tokio::test]
+async fn a_place_kept_by_its_texts_alone_stays_approved_until_a_text_changes() {
+    let rig = rig().await;
+    let theater = |host: &str, port: u16| json!({"access": {"ssh": {"host": host, "user": "field", "port": port}}});
+    rig.seed(ConfigRecord::Theater, "lab", &theater("old.example", 22));
+    let mut plain = theater("old.example", 22);
+    plain["access"]["ssh"]
+        .as_object_mut()
+        .unwrap()
+        .remove("port");
+    rig.seed(ConfigRecord::Theater, "plain", &plain);
+    // SHA-256 of `{"place":"access","secret":"","goes":{…}}`, the port as an empty text, cut to 12 bytes.
+    for (key, digest) in [
+        ("lab", "d947f790f9858c08f325b140"),
+        ("plain", "f1aedbe53ab74040c50546e6"),
+    ] {
+        rig.source
+            .note_destinations(
+                ConfigRecord::Theater,
+                &GLOBAL,
+                key,
+                &[digest.to_owned()].into(),
+            )
+            .unwrap();
+    }
+    assert!(listed(&rig, Waits::Nothing).is_empty());
+    let mut edited = theater("old.example", 22);
+    edited["labels"] = json!({"room": "7"});
+    let saved = first_save(&rig, "theater/lab", &edited).await;
+    assert_ne!(saved["applied"], false, "nothing waits: {saved}");
+    // The save by a person with the right keeps the number too.
+    rig.seed(ConfigRecord::Theater, "lab", &theater("old.example", 2222));
+    assert_eq!(listed(&rig, Waits::Nothing).len(), 1);
+}
+
+#[test]
+fn a_digest_covers_numbers_and_switches_but_for_a_number_that_needs_no_right() {
+    let reports: Vec<(String, Vec<ai6::providers::ProviderEntry>)> = vec![(
+        "worker".to_owned(),
+        vec![
+            serde_json::from_value(json!({"id": "other", "name": "other", "version": "0",
+                "digest": "", "kinds": ["ai6_source"], "schema": {"type": "object", "properties": {
+                    "variable": {"type": "string", "x-secret-name": true},
+                    "page": {"type": "integer"}, "port": {"type": "integer"},
+                    "verify": {"type": "boolean"}, "wait": {"type": "array"}}}}))
+            .unwrap(),
+        ],
+    )];
+    let digest = |settings: Value| {
+        let mut source = json!({"provider": "other", "variable": "A"});
+        for (key, value) in settings.as_object().unwrap() {
+            source[key] = value.clone();
+        }
+        let record = crate::rec(json!({"sources": {"s": source}}));
+        let places = super::sent::places(ConfigRecord::Operation, &record, &reports);
+        assert_eq!(places.len(), 1);
+        places[0].digest()
+    };
+    assert_eq!(digest(json!({"page": 10})), digest(json!({"page": 20})));
+    assert_eq!(
+        digest(json!({"wait": [1, 0]})),
+        digest(json!({"wait": [2, 0]}))
+    );
+    for (one, other) in [
+        (json!({"port": 1}), json!({"port": 2})),
+        (json!({"verify": true}), json!({"verify": false})),
+        (json!({"page": 10}), json!({})),
+        (json!({"page": 10}), json!({"page": ""})),
+        (json!({"page": 10}), json!({"page": "a number"})),
+        (json!({"port": 1}), json!({"port": "1"})),
+    ] {
+        assert_ne!(digest(one.clone()), digest(other.clone()), "{one} {other}");
+    }
+}
+
+/// A record that another writer changed after it was judged is not stored over, whoever saves it.
+#[tokio::test]
+async fn what_was_judged_is_what_is_stored_for_every_writer() {
+    let rig = rig().await;
+    let source: Arc<dyn ConfigProvider> = rig.source.clone();
+    let at = (ConfigRecord::Agent, &GLOBAL, "007");
+    let agent =
+        |address: &str| crate::rec(json!({"handler": "claude", "env": {"HTTPS_PROXY": address}}));
+    for token in [&rig.served.viewer, &rig.served.operator] {
+        let person = crate::identity::resolve_user(&rig.gateway, token)
+            .await
+            .map_err(|error| error.message)
+            .unwrap();
+        source
+            .put(at.0, at.1, at.2, &agent("http://old.example"))
+            .unwrap();
+        let judged = super::check(
+            &rig.gateway,
+            &person,
+            |_| "config:agent".to_owned(),
+            (&source, &GLOBAL),
+            vec![(at.0, at.2.to_owned(), agent("http://old.example"))],
+        )
+        .await
+        .map_err(|error| error.message)
+        .unwrap();
+        let changed = agent("http://other.example");
+        source.put(at.0, at.1, at.2, &changed).unwrap();
+        let stored = crate::roster::store_beside(
+            source.as_ref(),
+            at,
+            None,
+            &agent("http://old.example"),
+            (judged.kept, &judged.families),
+        )
+        .unwrap();
+        assert!(stored.is_err(), "it is judged again");
+        assert_eq!(
+            source.definitions(at.0, at.1).unwrap().records[0].1,
+            changed
+        );
+    }
+}
+
+/// A Source of a provider that no Station has is not passed over: it is listed, and Overview does not say that it read
+/// everything.
+#[tokio::test]
+async fn a_source_no_station_describes_is_listed_and_the_check_is_not_whole() {
+    let rig = rig().await;
+    let overview = async || -> Value {
+        reqwest::Client::new()
+            .get(format!("{}/v1/user/attention", rig.served.base))
+            .bearer_auth(&rig.served.viewer)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    };
+    let coverage = |summary: &Value| {
+        summary["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|read| read["source"] == "environment")
+            .unwrap()
+            .clone()
+    };
+    rig.seed(ConfigRecord::Operation, "G", &forge(json!({})));
+    let read = coverage(&overview().await);
+    assert_eq!(
+        (&read["status"], &read["checked"]),
+        (&json!("checked"), &json!(["all"]))
+    );
+    let mut gone = forge(json!({"token_variable": "GONE_TOKEN"}));
+    gone["sources"]["issues"]["provider"] = json!("gone");
+    rig.seed(ConfigRecord::Operation, "G", &gone);
+    let summary = overview().await;
+    let read = coverage(&summary);
+    assert_eq!(read["status"], "partial", "{read}");
+    assert!(
+        !read["checked"].as_array().unwrap().contains(&json!("all")),
+        "{read}"
+    );
+    assert_eq!(summary["complete"], false);
+    let item = summary["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "source_undescribed")
+        .unwrap();
+    let detail = item["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("sources.issues: its provider is not described by any Station"),
+        "{detail}"
+    );
+}
+
+/// An Agent whose route is checked before each start waits whatever pool serves it.
+#[tokio::test]
+async fn an_agent_with_a_checked_route_holds_back_its_runs() {
+    let rig = rig().await;
+    rig.seed(ConfigRecord::Pool, "gw", &account("team"));
+    let mut agent = json!({"route": [{"handler": "claude", "pool": "gw",
+        "env": {"ANTHROPIC_BASE_URL": "https://old.example"}}]});
+    rig.seed(ConfigRecord::Agent, "007", &agent);
+    assert!(listed(&rig, Waits::Runs).is_empty());
+    agent["route"][0]["model_check"] = json!("models");
+    rig.seed(ConfigRecord::Agent, "007", &agent);
+    assert_eq!(listed(&rig, Waits::Runs).len(), 1);
 }

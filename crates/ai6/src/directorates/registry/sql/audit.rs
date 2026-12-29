@@ -203,11 +203,12 @@ impl AuditStore for SqlRegistry {
         let limits = &self.current_limits().audit;
         let mut rows = Vec::with_capacity(entries.len());
         for entry in entries {
+            let entry = entry.within_bound();
             entry.validate()?;
-            if !bounded(entry, limits.record_bytes)? {
+            if !bounded(entry.as_ref(), limits.record_bytes)? {
                 return Err(invalid_data("audit entry exceeds the size limit"));
             }
-            rows.push(AuditRow::of(entry)?);
+            rows.push(AuditRow::of(&entry)?);
         }
         // The retention is counted from the newest entry; an instant before the year 0 has
         // nothing before it to remove.

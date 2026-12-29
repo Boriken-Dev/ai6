@@ -14,6 +14,9 @@ pub(crate) struct ApplyRequest {
     /// Store though a record of a trust-root family has a finding the stored one does not.
     #[serde(default)]
     confirm: bool,
+    /// The `approves` of the answer that held these records, which `confirm` says yes to.
+    #[serde(default)]
+    approves: Option<String>,
     /// The records, as `kind/key`, an apply may replace whole: one that removes fields the stored
     /// record holds is refused unless it is named here.
     #[serde(default)]
@@ -82,6 +85,10 @@ struct Applied {
     /// and what a dry run would seal.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     changes: Vec<String>,
+    /// The digest of what `changes` says the records approve, for `approves` of the request that says yes to it; absent
+    /// when they approve nothing that stood there before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approves: Option<String>,
     /// The credentials moved out of the records into Registry secrets, each with the request to read the answer of.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     sealed: Vec<crate::SealedCredential>,
@@ -189,6 +196,7 @@ pub(crate) async fn apply(
         station: request.station,
         force: false,
         confirm: false,
+        approves: None,
     };
     let mut seen = Vec::new();
     for (family, _, _) in &records {
@@ -280,7 +288,8 @@ pub(crate) async fn apply(
     for (family, key, definition) in &mut records {
         naming.note_reviewed((family.record, &scope, key), definition);
     }
-    let stood = naming.stood.clone();
+    let asks = naming.asks(&gateway);
+    let approved = asks.answered(request.confirm, request.approves.as_deref());
     for (family, key, definition) in &records {
         if let Some(refused) = placeholder_refusal(definition) {
             let target = format!("{} {key}", family.record.name());
@@ -429,7 +438,16 @@ pub(crate) async fn apply(
         )
             .into_response());
     }
-    let hold = (leaves.holds_apply || !stood.is_empty()) && !confirm && !dry_run;
+    // A Theater on a Station's host needs the right to grant there, as when it is stored alone. A dry
+    // run asks too, so it never says that what would be refused can be stored.
+    let theaters: Vec<(String, StoredRecord)> = records
+        .iter()
+        .filter(|(family, _, _)| family.record == ConfigRecord::Theater)
+        .map(|(_, key, definition)| (key.clone(), definition.clone()))
+        .collect();
+    crate::node_grants::may_store_theaters(&gateway, &person, &source, &scope, &theaters).await?;
+    let hold = ((leaves.holds_apply && !confirm) || !approved) && !dry_run;
+    let (stood, approves) = (asks.lines, asks.approves);
     let findings = leaves.wire();
     // The records as they are stored that a credential is moved out of, for the values a write replaces, and the
     // credentials moved into Registry secrets: asked of the Stations before anything is stored (nothing is asked for a dry
@@ -464,7 +482,7 @@ pub(crate) async fn apply(
     let mut sealed: Vec<crate::SealedCredential> = Vec::new();
     let mut moved_secrets: Vec<(Family, String, StoredRecord)> = Vec::new();
     // What the stored records must still be for the move to hold: each moved record as it was read, each secret new.
-    // Each record that keeps a secret's name without the right to it, as it was read, too.
+    // So must each record this was judged with.
     let mut expected: Vec<(ConfigRecord, String, Option<StoredRecord>)> = naming.kept.clone();
     let judged_on = naming.families.clone();
     let mut notes: Vec<String> = Vec::new();
@@ -686,8 +704,8 @@ pub(crate) async fn apply(
                 said.extend(settings.redirects_from(&current));
             }
         }
-        // What the records say yes to though nobody here wrote it waits for `confirm`, also when nothing else changes.
-        if stored.is_empty() && (stood.is_empty() || (confirm && !dry_run)) {
+        // What the records say yes to though nobody here wrote it waits for that yes, also when nothing else changes.
+        if stored.is_empty() && (stood.is_empty() || (approved && !dry_run)) {
             return Ok(Applying::Done(changes, None, said, Vec::new(), Vec::new(), Vec::new()));
         }
         if dry_run || hold {
@@ -921,6 +939,7 @@ pub(crate) async fn apply(
                 records: view(changes),
                 findings,
                 changes: said,
+                approves,
                 sealed: Vec::new(),
                 warnings: shadowed,
             })
@@ -1009,6 +1028,7 @@ pub(crate) async fn apply(
                 records: view(changes),
                 findings,
                 changes: said,
+                approves: None,
                 sealed,
                 warnings,
             })

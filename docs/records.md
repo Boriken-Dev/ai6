@@ -936,7 +936,7 @@ pending_per_station = 8
 | `green_ink_note_bytes` | 1,024 | **Longest green ink note.** Bytes of a green ink note, counted as the Registry counts it. |
 | `green_ink_expired_window` | 2,592,000 (30 days) | **Expired green ink listed by default.** How far back the list of expired green ink requests reaches when it is not told. |
 | `held_reason_chars` | 1,024 | **Longest reason for a held brief's decision.** Characters of the reason for a held brief's decision. |
-| `roster_target_bytes` | 512 | **Longest roster target line.** Bytes of a roster record's target line; longer text is cut. |
+| `roster_target_bytes` | 512 | **Longest audit target of the gateway.** Bytes of the target of the audit records the gateway writes; longer text is cut. At most 512 when written: the Registry keeps no more of one, whatever an older record says here. |
 | `attention_cause_bytes` | 160 | **Longest cause of an unread attention source.** Bytes of the cause the attention summary names for a source it could not read; longer text is cut. |
 | `roster_key_bytes` | 128 | **Longest roster key.** Bytes of a roster record's key. |
 | `roster_history` | 10 | **Definitions kept of a roster record.** How many definitions of a roster record the store keeps for `ai6ctl history` and `restore`: the last ones, each with its revision, time and person; `0` keeps none. |
@@ -1439,7 +1439,7 @@ a Run. `unpinned = true` is reported, named each time such an overlay is issued.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `names_detail_chars` | 240 | **Secret names a credential event lists.** Characters of the secret names a credential timeline event lists. |
-| `target_bytes` | 512 | **Longest refused configuration target.** Bytes of a refused configuration's audit target. |
+| `target_bytes` | 512 | **Longest audit target.** Bytes of the target of the audit records the Station writes; a longer one is cut. At most 512 when written: the Registry keeps no more of one, whatever an older record says here. |
 <!-- schema:record.station.audit:end -->
 
 `[theaters]`
@@ -1472,7 +1472,7 @@ a Run. `unpinned = true` is reported, named each time such an overlay is issued.
 | `listed_changes` | 20 | **Safe house changes in one report.** Changes of a kept safe house listed in one report. |
 | `survey_entries` | 500,000 | **Directory entries one survey walks.** Directory entries one survey of a safe house walks before it reports a partial size. |
 | `reason_bytes` | 2,000 | **Longest reason for a safe house deletion.** Bytes of the reason the charge gives when it asks to delete a safe house; longer is cut. |
-| `audit_target_bytes` | 500 | **Longest provisioning audit target.** Bytes of what a provisioning audit record names; longer is cut. |
+| `audit_target_bytes` | 500 | **Longest provisioning audit target.** Bytes of what a provisioning audit record names; longer is cut. At most 512 when written: the Registry keeps no more of one, whatever an older record says here. |
 | `dark_window` | 86,400 (a day) | **How far back a dark Station is looked for.** Seconds back from now in which a Station that checked in and has not since is reported gone dark by M's charge, more than 0. |
 <!-- schema:record.station.head_of_station:end -->
 
@@ -1561,7 +1561,7 @@ Turning `redact_issued_secrets` off is reported when the Station starts.
 | `bytes_per_token` | 4 | **Ledger bytes per token.** Bytes of ledger text the Station counts as one token when it tells a seeded Run's compaction how large the history is. History text runs about four bytes to a token in English and fewer in other scripts and in code; a smaller value counts a larger history. |
 | `subagents` | 64 | **Subagents kept per turn.** Subagents of one turn the ledger keeps of what the harness reports; the rest are left out and counted in the turn's `truncated`. `none` keeps every one. |
 | `subagent_text_bytes` | 2 KiB | **Longest subagent answer kept.** Bytes of what one subagent answered that the ledger keeps; a longer answer is cut and counted in the turn's `truncated`. `none` keeps it whole. |
-| `held_lines` | 100,000 | **Ledger lines held for the Registry.** Lines of one Mission's ledger held while the Registry refuses them, at least 1; past it the oldest go, and a line in the ledger says how many. `none` holds them all, in memory. |
+| `held_lines` | 100,000 | **Ledger lines held for the Registry.** Lines of one Mission's ledger held after the Registry refused a write of it, at least 1; past it the oldest go, and a line in the ledger says how many. `none` holds them all, in memory. A ledger whose writes are taken loses no line, whatever the number. |
 <!-- schema:record.station.ledger:end -->
 
 `[peers]`: how other Stations pair with this one, and how the peer listener bounds its
@@ -1623,7 +1623,7 @@ dark; a change applies at its restart.
 | `strangers_kept` | 64 | **Strangers kept.** Keys that proved themselves and were refused that the node remembers. |
 | `stranger_window` | 60 | **Stranger audit window.** Seconds over which refused keys from one source are counted into a single audit record. |
 | `audit_queue` | 1,024 | **Audit queue.** Audit records the node queues before it refuses what asks to be audited. |
-| `command_audit_bytes` | 2 KiB | **Audited command bytes.** Bytes of a command the audit record keeps whole; a longer one is kept to this length beside the SHA-256 of all of it. |
+| `command_audit_bytes` | 2 KiB | **Audited command bytes.** Bytes of a command its audit record keeps, as far as the rest of the record leaves room within the 512 the Registry keeps; a longer one is cut beside the SHA-256 of all of it. |
 | `health_stable` | 3 | **Release health check-ins.** Consecutive check-ins a new release's Station must make, with its process restarted, before the release counts as healthy. |
 | `host_wait` | 120 | **Host command time.** Seconds a command asked of a host runs when the asker names no limit. |
 | `host_output` | 256 KiB | **Host command output.** Bytes of each output stream a command asked of a host keeps. |
@@ -1794,7 +1794,7 @@ report; `unlocked_stale` when the desk starts.
 | `route_bytes` | 4 MiB | **Largest route answer to her tools.** Bytes of an AI6 route's answer to one of her tools. |
 | `result_chars` | 200,000 | **Longest tool answer she is given.** Characters of one tool's answer she is given; longer is cut. |
 | `author_chars` | 200 | **Longest name and email on her commits.** Characters of a person's name and email on her commits. |
-| `audit_target_bytes` | 512 | **Longest audit record target.** Bytes of an audit record's target. |
+| `audit_target_bytes` | 512 | **Longest audit record target.** Bytes of an audit record's target; longer is cut. At most 512 when written: the Registry keeps no more of one, whatever an older record says here. |
 | `proposal_reads` | 16 | **Reads a proposal lists.** Read tool calls of one turn a proposal lists as what she had read. |
 | `log_age` | 7,776,000 (90 days) | **Keep her conversation log for.** Seconds an entry of her conversation log is kept; `none` keeps every entry. |
 | `log_bytes` | 1 GiB | **Her conversation log, in size.** Bytes of her conversation log kept, every conversation's together; the oldest entries go first, and `none` keeps every entry. |

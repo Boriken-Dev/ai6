@@ -247,6 +247,7 @@ class Checker:
                 self.error(f"{row.name} is not a commit: {row.version}", row.line)
         if not HEX40.match(deps.version):
             self.error(f"deps is not a commit: {deps.version}", deps.line)
+        self.check_web_sdk()
         app = ROOT / "clients/outer-office"
         cdn = json.loads((app / "tool/cdn_files.json").read_text(encoding="utf-8"))
         engines = cdn.get("engine_revisions")
@@ -273,6 +274,12 @@ class Checker:
         elif named[1] != web.version:
             self.error(f"deps at {deps.version} names Flutter {named[1]}, the lock {web.version}", web.line)
         self.check_pub(deps)
+
+    def check_web_sdk(self) -> None:
+        """The bootstraps unpack the web SDK only after they compared it with this line's digest."""
+        item = self.one("app", "flutter-web-sdk")
+        if item and not (HEX64.match(item.sha256) and item.url.startswith("https://")):
+            self.error("flutter-web-sdk needs the SHA-256 and the https address of its archive", item.line)
 
     def check_pub(self, deps: Item) -> None:
         """Every package pubspec.lock names is in deps' pub cache, or the offline build stops there.
@@ -428,7 +435,9 @@ class Checker:
                     node_sums[folder] = {r.split()[1]: r.split()[0] for r in rows}
                 expected = node_sums[folder].get(item.url.rsplit("/", 1)[1], "")
             elif item.name == "llvm":
-                expected = llvm_digest(item)
+                expected = release_digest("llvm/llvm-project", f"llvmorg-{item.version}", item)
+            elif item.name == "flutter-web-sdk":
+                expected = release_digest("Boriken-Dev/flutter", f"web-sdk-{item.version}", item)
             else:
                 continue
             if expected != item.sha256:
@@ -447,9 +456,8 @@ def fetch(url: str) -> str:
         return response.read().decode("utf-8")
 
 
-def llvm_digest(item: Item) -> str:
-    tag = f"llvmorg-{item.version}"
-    release = json.loads(fetch(f"https://api.github.com/repos/llvm/llvm-project/releases/tags/{tag}"))
+def release_digest(repository: str, tag: str, item: Item) -> str:
+    release = json.loads(fetch(f"https://api.github.com/repos/{repository}/releases/tags/{tag}"))
     name = item.url.rsplit("/", 1)[1]
     for asset in release["assets"]:
         if asset["name"] == name:

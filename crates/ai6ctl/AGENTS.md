@@ -294,6 +294,9 @@ plural (`charge`, `agents`); every verb takes `--station ID` for a Station's own
   the policy in force that refuses is unmet (REASON names the policy, its layer and the rule). A
   record of a trust-root family (or an `assistant` record) with a new finding is held: the findings
   are printed and the command asks `Store them? [y/N]` on a terminal, else refuses unless `-y`.
+  So is one that approves a place where a secret is sent; the yes, `-y` too, gives back the answer's
+  `approves`, the digest of the `change` lines printed. When other lines are held by then they are
+  printed and asked again; with `-y` nothing is stored and the exit is 1.
 - `ai6ctl set KIND KEY FIELD=VALUE ...` changes fields of the stored record (made when there is
   none), a dotted FIELD for a nested table. VALUE is read as the field's type in the kind's
   `/schema` (`4`, `true`, `a,b` or JSON for a list, JSON for a table, `none` for an unbounded

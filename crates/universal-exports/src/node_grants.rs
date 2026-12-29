@@ -12,12 +12,14 @@
 //! gateway's latest answer says the person holds `station.host` on that Station: [`HostChecks`]
 //! asks again every `[unex.gateway] host_recheck`.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ai6::AuditRecord;
 use ai6::RegistryBackend;
+use ai6::directorates::m::theaters::{NodeAccess, Theater, TheaterAccess};
 use ai6::directorates::registry::node_grants::{
     BohioKey, Enrolled, HostAnswer, KeyRemoved, NodeGrant, NodeGrantStore as _, NodeScope,
     NodeSubject, seal,
@@ -760,17 +762,158 @@ pub(crate) async fn theater_wants(
         .collect())
 }
 
-/// Holds `station.host.grant` on every host `wanted` names, and what the policy in force says of
-/// the grant a Theater makes does not refuse it; or the refusal.
-pub(crate) async fn may_grant_theater(
+/// The Theaters whose nodes carry the link to `theater`, as far as `declared` names them.
+fn carriers(declared: &ai6::Theaters, theater: &Theater) -> Vec<Theater> {
+    let mut found: Vec<Theater> = Vec::new();
+    let mut at = theater.clone();
+    while let TheaterAccess::Node(NodeAccess {
+        through: Some(next),
+        ..
+    }) = &at.access
+    {
+        let Some(carrier) = declared.find(next) else {
+            break;
+        };
+        if found.iter().any(|seen| seen.id == carrier.id) {
+            break;
+        }
+        found.push(carrier.clone());
+        at = carrier;
+    }
+    found
+}
+
+/// The Theaters each Station that manages records of `scope` declares, with `written` stored: its
+/// own over those of every Station. The first is of no Station's own.
+async fn declared_with(
+    gateway: &Gateway,
+    source: &Arc<dyn ai6::ConfigProvider>,
+    scope: &ai6::ConfigScope,
+    written: &ai6::Theaters,
+) -> Result<Vec<ai6::Theaters>, ApiError> {
+    let stations = match scope {
+        ai6::ConfigScope::Station(station) => vec![station.clone()],
+        _ => known_stations(gateway).await?,
+    };
+    let (source, scope, written) = (Arc::clone(source), scope.clone(), written.clone());
+    tokio::task::spawn_blocking(move || -> Result<Vec<ai6::Theaters>, String> {
+        let stored = |of: &ai6::ConfigScope| {
+            let held = source
+                .definitions(ai6::ConfigRecord::Theater, of)
+                .map_err(|error| error.to_string())?;
+            let mut theaters =
+                ai6::Theaters::from_records(held.records).map_err(|error| error.to_string())?;
+            if *of == scope {
+                theaters.merge(written.clone());
+            }
+            Ok::<_, String>(theaters)
+        };
+        let every = stored(&ai6::ConfigScope::Global)?;
+        let mut declared = vec![every.clone()];
+        for station in stations {
+            let mut own = every.clone();
+            own.merge(stored(&ai6::ConfigScope::Station(station))?);
+            declared.push(own);
+        }
+        Ok(declared)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|why| {
+        ApiError::refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("the Theaters that carry this one's link cannot be read: {why}"),
+        )
+    })
+}
+
+/// The Stations whose hosts the Theater records `written` of `scope` reach, whichever way they name
+/// one: `station`, a `node` whose `server` is a Station's node or repair key, and the Theaters that
+/// carry the link. A Station's own host is left out of its own records.
+async fn hosts_reached(
+    gateway: &Gateway,
+    source: &Arc<dyn ai6::ConfigProvider>,
+    scope: &ai6::ConfigScope,
+    written: &[(String, ai6::StoredRecord)],
+) -> Result<BTreeSet<String>, ApiError> {
+    // A record that is no Theater reaches nothing: storing it is refused.
+    let mut theaters = ai6::Theaters::default();
+    let mut reached: Vec<Theater> = Vec::new();
+    for (key, definition) in written {
+        let record = [(key.clone(), definition.clone())];
+        if let Ok(one) = ai6::Theaters::from_records(record) {
+            reached.extend(one.find(key));
+            theaters.merge(one);
+        }
+    }
+    let carried: Vec<Theater> = reached
+        .iter()
+        .filter(|theater| {
+            matches!(&theater.access, TheaterAccess::Node(node) if node.through.is_some())
+        })
+        .cloned()
+        .collect();
+    if !carried.is_empty() {
+        for declared in declared_with(gateway, source, scope, &theaters).await? {
+            for theater in &carried {
+                reached.extend(carriers(&declared, theater));
+            }
+        }
+    }
+    let (mut hosts, mut nodes) = (BTreeSet::new(), BTreeSet::new());
+    for theater in reached {
+        match theater.access {
+            TheaterAccess::Station(station) => {
+                hosts.insert(station);
+            }
+            TheaterAccess::Node(node) => {
+                nodes.insert(node.server);
+            }
+            _ => {}
+        }
+    }
+    if !nodes.is_empty() {
+        let registry = registry_of(gateway)?;
+        let whose = tokio::task::spawn_blocking(move || {
+            nodes
+                .iter()
+                .map(|node| registry.station_of_node(node))
+                .collect::<std::io::Result<Vec<_>>>()
+        })
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|error| {
+            ApiError::refused(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!(
+                    "whether this Theater's node is a Station's is not known, so it is not stored: \
+                     {error}"
+                ),
+            )
+        })?;
+        hosts.extend(whose.into_iter().flatten());
+    }
+    if let ai6::ConfigScope::Station(own) = scope {
+        hosts.remove(own);
+    }
+    Ok(hosts)
+}
+
+/// Holds `station.host.grant` on every Station's host the Theater records `written` reach, and what
+/// the policy in force says of the grant a Theater makes does not refuse it; or the refusal. Every
+/// route that stores a Theater asks this first.
+pub(crate) async fn may_store_theaters(
     gateway: &Gateway,
     person: &ai6::Person,
-    wanted: &[Wanted],
+    source: &Arc<dyn ai6::ConfigProvider>,
+    scope: &ai6::ConfigScope,
+    written: &[(String, ai6::StoredRecord)],
 ) -> Result<(), ApiError> {
-    let mut hosts: Vec<&String> = wanted.iter().map(|(host, _)| host).collect();
-    hosts.sort();
-    hosts.dedup();
-    for host in hosts {
+    if written.is_empty() {
+        return Ok(());
+    }
+    let hosts = hosts_reached(gateway, source, scope, written).await?;
+    for host in &hosts {
         authorize_resource_action(
             gateway,
             person.clone(),
@@ -779,7 +922,7 @@ pub(crate) async fn may_grant_theater(
         )
         .await?;
     }
-    if !wanted.is_empty() {
+    if !hosts.is_empty() {
         judged(gateway, &gateway.config.unex().gateway.theater_grant).await?;
     }
     Ok(())

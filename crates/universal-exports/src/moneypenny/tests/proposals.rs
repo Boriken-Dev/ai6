@@ -1319,3 +1319,90 @@ async fn a_done_card_shows_what_the_mission_is_still_owed_and_never_passes_over_
     let run = served.registry.run("m-owing-1").unwrap().unwrap();
     assert!(run.verdict.is_none(), "nothing was decided");
 }
+
+/// A card that saves an Agent says what the save approves that stood in it before, and Confirm says yes to what the card
+/// said: with one place more standing there by then, the save is held.
+#[cfg(feature = "cli")]
+#[tokio::test]
+async fn a_cards_confirm_is_a_yes_to_the_places_it_showed() {
+    use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
+
+    let agent = |all: &str| {
+        json!({"handler": "mock-agent",
+            "env": {"HTTPS_PROXY": "http://old.example", "ALL_PROXY": all}})
+    };
+    for (tool, moved) in [
+        ("propose_roster_edit", false),
+        ("propose_roster_edit", true),
+        ("propose_resources_apply", false),
+        ("propose_resources_apply", true),
+    ] {
+        let directory = crate::controls::tests::CaseDir::new();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(SqlProvider::open(&location).unwrap());
+        let seed = |all: &str| {
+            source
+                .put(
+                    ConfigRecord::Agent,
+                    &ai6::ConfigScope::Global,
+                    "007",
+                    &crate::rec(agent(all)),
+                )
+                .unwrap();
+        };
+        seed("http://first.example");
+        let served = served_with(AssistantConfig::default(), Some(source.clone())).await;
+        let keeper = issue_access_token_record(
+            Arc::new(served.registry.clone()),
+            "keeper-007".to_owned(),
+            Duration::from_secs(600),
+            ai6::TimeLimit::UNBOUNDED,
+        )
+        .await
+        .ok()
+        .unwrap()
+        .token;
+        let (mut app, job) = accepted(&served, &keeper, "Describe Agent 007.").await;
+        let mut definition = agent("http://second.example");
+        definition["description"] = json!("Reads the wiki.");
+        let input = if tool == "propose_roster_edit" {
+            json!({"kind": "agents", "key": "007", "definition": definition})
+        } else {
+            json!({"records": [{"kind": "agents", "key": "007", "definition": definition}]})
+        };
+        let proposed = call_tool(&served, &job.mcp_token, tool, input).await;
+        assert_eq!(proposed["isError"], false, "{proposed}");
+        let frames = finish(&served, &mut app, &job).await;
+        let card = proposal_of(&frames);
+        let shown = card["changes"].to_string();
+        assert!(
+            shown.contains("saving also approves HTTPS_PROXY")
+                && !shown.contains("saving also approves ALL_PROXY"),
+            "{tool}: {card}"
+        );
+        if moved {
+            seed("http://second.example");
+        }
+        app.send(WsMessage::Text(
+            json!({"type": "confirm", "proposal": card["id"]})
+                .to_string()
+                .into(),
+        ))
+        .await
+        .unwrap();
+        let frames = receive_until(&mut app, |frame| {
+            frame["type"] == "proposal"
+                && frame["proposal"]["status"] != "pending"
+                && frame["proposal"]["status"] != "confirming"
+        })
+        .await;
+        let status = frames.last().unwrap()["proposal"]["status"].clone();
+        let expected = if moved { "held" } else { "done" };
+        assert_eq!(status, expected, "{tool}: {frames:?}");
+        let stored = source
+            .definitions(ConfigRecord::Agent, &ai6::ConfigScope::Global)
+            .unwrap();
+        let agent = stored.records[0].1.to_string();
+        assert_eq!(agent.contains("Reads the wiki."), !moved, "{tool}: {agent}");
+    }
+}

@@ -25,7 +25,9 @@ use coqui_transport_web::{
 use reqwest::StatusCode;
 
 use super::{Patience, RELAYED_ACTION, Standing};
-use crate::controls::tests::{CaseDir, People, STATION_TOKEN, Served, served_configured};
+#[cfg(all(feature = "cli", unix))]
+use crate::controls::tests::STATION_TOKEN;
+use crate::controls::tests::{CaseDir, People, Served, served_configured};
 use crate::{Gateway, older_links};
 
 const WAIT: Duration = Duration::from_secs(10);

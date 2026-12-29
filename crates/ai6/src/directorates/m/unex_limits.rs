@@ -331,6 +331,7 @@ pub struct UnexGatewayLimits {
     /// gateway starts.
     #[schema(title = "Another gateway's link key counts for")]
     #[map(default = UnexGatewayLimits::default().link_key_kept)]
+    #[builder(rank = "ascending")]
     pub link_key_kept: Seconds,
 }
 
@@ -847,8 +848,9 @@ pub struct TextLimits {
     #[map(default = TextLimits::default().held_reason_chars)]
     #[builder(rank = "descending")]
     pub held_reason_chars: Limit,
-    /// Bytes of a roster record's target line; longer text is cut.
-    #[schema(title = "Longest roster target line", format = "bytes")]
+    /// Bytes of the target of the audit records the gateway writes; longer text is cut. At most 512
+    /// when written: the Registry keeps no more of one, whatever an older record says here.
+    #[schema(title = "Longest audit target of the gateway", format = "bytes")]
     #[map(default = TextLimits::default().roster_target_bytes)]
     #[builder(rank = "descending")]
     pub roster_target_bytes: Limit,
@@ -1198,6 +1200,7 @@ pub struct UnexRelayLimits {
     /// that fails; what happens between them is counted and not logged. 0 logs each.
     #[schema(title = "Relay failures are logged at most every")]
     #[map(default = UnexRelayLimits::default().failure_log_interval)]
+    #[builder(rank = "descending")]
     pub failure_log_interval: Seconds,
     /// Times a gateway tries to take a Run's write lease, or a Cable to carry, when who holds it
     /// changes meanwhile, at least 1. Past it the other gateway keeps it. With 1, what a gateway that
@@ -1848,6 +1851,26 @@ mod tests {
             .limits();
         assert_eq!(none.validate(), Ok(()));
         assert!(unex_findings(&none).is_empty());
+    }
+
+    #[test]
+    fn a_shorter_memory_of_a_link_key_and_a_rarer_log_line_are_findings() {
+        let mut limits = UnexLimits::default();
+        limits.gateway.link_key_kept = Seconds::new(60 * DAY);
+        limits.relay.failure_log_interval = Seconds::new(5);
+        assert!(unex_findings(&limits).is_empty(), "they say more");
+        limits.gateway.link_key_kept = Seconds::new(DAY);
+        limits.relay.failure_log_interval = Seconds::new(3_600);
+        let mut keys: Vec<String> = unex_findings(&limits)
+            .found
+            .into_iter()
+            .map(|finding| finding.key)
+            .collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            ["gateway.link_key_kept", "relay.failure_log_interval"]
+        );
     }
 
     #[test]

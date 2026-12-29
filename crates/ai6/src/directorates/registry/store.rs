@@ -390,7 +390,47 @@ pub struct AuditRecord {
     pub at: f64,
 }
 
+/// The most bytes of [`AuditRecord::target`] and [`AuditRecord::resource`] a Registry keeps. A
+/// longer target is cut as it is written; a longer resource is refused, since it is a scope.
+pub const AUDIT_TARGET_BYTES: usize = 512;
+
+/// Refuses a setting that says how long an audit target may be when it says more than
+/// [`AUDIT_TARGET_BYTES`], or no bound: past it the Registry cuts whatever the setting says.
+///
+/// # Errors
+///
+/// Names `setting`, what it holds and the bound.
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(crate) fn check_audit_target_setting(
+    setting: &str,
+    bytes: crate::bounds::Limit,
+) -> Result<(), String> {
+    if bytes.or_max() <= AUDIT_TARGET_BYTES {
+        return Ok(());
+    }
+    Err(format!(
+        "{setting} is {bytes}: a write takes at most {AUDIT_TARGET_BYTES}, the most bytes of an \
+         audit target the Registry keeps"
+    ))
+}
+
 impl AuditRecord {
+    /// This record with its target cut to [`AUDIT_TARGET_BYTES`], so an act is never left without
+    /// its line because its target is long. Every write of a record goes through it.
+    pub(super) fn within_bound(&self) -> std::borrow::Cow<'_, Self> {
+        if self.target.len() <= AUDIT_TARGET_BYTES {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut end = AUDIT_TARGET_BYTES - '…'.len_utf8();
+        while !self.target.is_char_boundary(end) {
+            end -= 1;
+        }
+        std::borrow::Cow::Owned(Self {
+            target: format!("{}…", &self.target[..end]),
+            ..self.clone()
+        })
+    }
+
     pub(super) fn validate(&self) -> io::Result<()> {
         if self.id.len() > 128 {
             return Err(io::Error::new(
@@ -412,7 +452,7 @@ impl AuditRecord {
             validate_audit_text(&self.operation, 256, "operation")?;
         }
         if let Some(resource) = &self.resource {
-            validate_audit_text(resource, 512, "resource")?;
+            validate_audit_text(resource, AUDIT_TARGET_BYTES, "resource")?;
             if !AUDIT_RESOURCE_KINDS
                 .iter()
                 .any(|kind| resource.starts_with(kind))
@@ -423,7 +463,7 @@ impl AuditRecord {
                 ));
             }
         }
-        validate_audit_text(&self.target, 512, "target")?;
+        validate_audit_text(&self.target, AUDIT_TARGET_BYTES, "target")?;
         if !self.at.is_finite() || self.at <= 0.0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -4363,7 +4403,8 @@ pub(crate) fn record_audits_or_each(store: &(impl AuditStore + ?Sized), entries:
 /// Metadata-only audit records.
 pub trait AuditStore {
     /// Stores one metadata-only audit event without retaining request content, and removes the
-    /// records older than `[registry.limits.audit] retention` before it.
+    /// records older than `[registry.limits.audit] retention` before it. A target longer than
+    /// [`AUDIT_TARGET_BYTES`] is cut to it and ends in `…`.
     fn record_audit(&self, entry: &AuditRecord) -> io::Result<()>;
 
     /// [`record_audit`](Self::record_audit) for each of `entries`. A Registry in a database writes
@@ -4522,9 +4563,10 @@ impl FileRegistry {
 
 impl AuditStore for FileRegistry {
     fn record_audit(&self, entry: &AuditRecord) -> io::Result<()> {
+        let entry = entry.within_bound();
         entry.validate()?;
         let _registry_lock = self.lock()?;
-        self.record_audit_locked(entry)
+        self.record_audit_locked(&entry)
     }
 
     fn list_audit(&self, limit: usize) -> io::Result<Vec<AuditRecord>> {
@@ -5553,6 +5595,7 @@ mod tests {
         audit_entries_are_metadata_only_bounded_and_sorted_newest_first,
         an_audit_log_past_its_bound_still_lists_and_retention_prunes_it,
         audit_pages_filter_in_the_query_and_read_on,
+        a_long_audit_target_is_cut_and_its_line_is_kept,
         an_account_pools_lookup_is_audited_under_its_pool,
         one_station_claims_a_brief,
         a_leased_claim_is_listed_and_renewed_only_by_its_holder,
@@ -6108,6 +6151,46 @@ mod tests {
             resource: None,
             target: "key=k".to_owned(),
             at,
+        }
+    }
+
+    fn a_long_audit_target_is_cut_and_its_line_is_kept(store: &dyn Store) {
+        let registry = store.handle();
+        let whole = "k".repeat(AUDIT_TARGET_BYTES);
+        // Two bytes a character, so the cut falls inside one.
+        for (n, target) in [
+            (1, whole.clone()),
+            (2, format!("{whole}k")),
+            (3, "é".repeat(2_000)),
+        ] {
+            registry
+                .record_audit(&AuditRecord {
+                    target,
+                    ..audit_event(n, 1000.0 + f64::from(n))
+                })
+                .unwrap();
+        }
+        // Written together, one long target keeps none of the others out.
+        registry
+            .record_audits(&[
+                AuditRecord {
+                    target: "x".repeat(5_000),
+                    ..audit_event(4, 1004.0)
+                },
+                audit_event(5, 1005.0),
+            ])
+            .unwrap();
+        let mut held = store.handle().audit_records().unwrap();
+        held.sort_by(|left, right| left.id.cmp(&right.id));
+        assert_eq!(held.len(), 5);
+        assert_eq!(held[0].target, whole, "one at the bound is kept whole");
+        for (record, start) in held[1..4].iter().zip(["k", "é", "x"]) {
+            assert!(record.target.len() <= AUDIT_TARGET_BYTES, "{record:?}");
+            assert!(record.target.len() > AUDIT_TARGET_BYTES - 4, "{record:?}");
+            assert!(
+                record.target.starts_with(start) && record.target.ends_with('…'),
+                "{record:?}"
+            );
         }
     }
 

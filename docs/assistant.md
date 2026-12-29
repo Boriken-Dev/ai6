@@ -2135,7 +2135,8 @@ failed and a charge whose lease lapsed (`charge_failed`, `charge_lapsed`: no Sta
 harness login that needs a person (`login_needs_person`: its renewals failed, or none was added; the
 item says what to run), and an Agent or a loadout whose variables hold Runs back until a person with
 `config.manage` on `config:secret` saves it (`environment_unreviewed`), and a record that waits for the
-same person and holds nothing back (`destination_unreviewed`). Each opens its page: Reports on that Report, Charges on that charge, Account
+same person and holds nothing back (`destination_unreviewed`), and an Operation with a Source whose
+provider no Station describes (`source_undescribed`). Each opens its page: Reports on that Report, Charges on that charge, Account
 Pools on that pool. A refusal item names its revision and
 offers the record editor on that Station's records (Stations → Configuration), where a change is
 reviewed and saved; "Why did this Station refuse its configuration?" is answered from her

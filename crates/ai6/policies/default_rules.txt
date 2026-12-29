@@ -416,6 +416,7 @@ station api.audit_reads
 station approvals.enact_on_expiry_for_green_ink
 station approvals.re_asks
 station approvals.validate_targets
+station charges.unanswered_window
 station ledger.redact_issued_secrets
 station overlays.bytes
 station overlays.context_bytes
@@ -488,6 +489,7 @@ unex gateway.clients_per_run
 unex gateway.compartment_audit
 unex gateway.frame_bytes
 unex gateway.input_frames_per_second
+unex gateway.link_key_kept
 unex gateway.node_joins
 unex gateway.node_joins_per_opener
 unex gateway.node_links
@@ -518,6 +520,7 @@ unex pairing.pending_per_person
 unex pairing.pending_per_station
 unex pairing.wait
 unex provider_config_depth
+unex relay.failure_log_interval
 unex relay.mail_ttl
 unex search.filter_bytes
 unex search.max_page

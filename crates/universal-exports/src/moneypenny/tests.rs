@@ -160,27 +160,34 @@ impl Authenticator for People {
 }
 
 impl Directory for People {
-    /// Operator 007 and member 007 are in directory group `ops`; viewer 007 and admin 007 in
+    /// Operator 007 and member 007 are in directory group `ops`; viewer 007, admin 007 and keeper 007 in
     /// none.
     fn lookup(&self, lookup: Lookup) -> Result<Option<Person>, ProviderError> {
-        Ok(["operator-007", "viewer-007", "admin-007", "member-007"]
-            .contains(&lookup.value.as_str())
-            .then(|| Person {
-                id: lookup.value.clone(),
-                groups: if ["operator-007", "member-007"].contains(&lookup.value.as_str()) {
-                    vec!["ops".to_owned()]
-                } else {
-                    Vec::new()
-                },
-                name: lookup.value,
-                ..Person::default()
-            }))
+        Ok([
+            "operator-007",
+            "viewer-007",
+            "admin-007",
+            "member-007",
+            "keeper-007",
+        ]
+        .contains(&lookup.value.as_str())
+        .then(|| Person {
+            id: lookup.value.clone(),
+            groups: if ["operator-007", "member-007"].contains(&lookup.value.as_str()) {
+                vec!["ops".to_owned()]
+            } else {
+                Vec::new()
+            },
+            name: lookup.value,
+            ..Person::default()
+        }))
     }
 }
 
 /// Operator 007 reads and audits Operation G, reads its Runs' contexts, manages the roster
 /// and may read anyone's memory (`assistant.memory.admin`); viewer 007 only reads G; admin 007
-/// administers everything; member 007 holds no rule.
+/// administers everything; member 007 holds no rule; keeper 007 reads G, manages the roster
+/// and has the right to the secrets.
 const ROLES: &str = r#"
     [role.admin]
     actions = [
@@ -206,6 +213,24 @@ const ROLES: &str = r#"
 
     [role.roster-reader]
     actions = ["roster.read", "roster.manage"]
+
+    [role.secret-keeper]
+    actions = ["config.read", "config.manage"]
+
+    [[rule]]
+    subject = "person:keeper-007"
+    scope = "operation:G"
+    role = "viewer"
+
+    [[rule]]
+    subject = "person:keeper-007"
+    scope = "config:roster"
+    role = "roster-reader"
+
+    [[rule]]
+    subject = "person:keeper-007"
+    scope = "config:secret"
+    role = "secret-keeper"
 
     [role.memory-admin]
     actions = ["assistant.memory.admin", "assistant.own_agent", "assistant.external", "run.context"]

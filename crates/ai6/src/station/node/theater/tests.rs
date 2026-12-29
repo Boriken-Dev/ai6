@@ -25,6 +25,8 @@ struct Fake {
     state: PathBuf,
     sink: Arc<Memory>,
     address: Result<NodeAddress, String>,
+    /// Whose node the id a Theater's record names is.
+    whose: Result<Option<String>, String>,
 }
 
 impl StationNodes for Fake {
@@ -52,6 +54,10 @@ impl StationNodes for Fake {
         self.address.clone()
     }
 
+    fn station_of(&self, _node: &str) -> Result<Option<String>, String> {
+        self.whose.clone()
+    }
+
     fn sink(&self) -> Arc<dyn AuditSink> {
         self.sink.clone()
     }
@@ -64,6 +70,7 @@ fn host(address: Result<NodeAddress, String>) -> (StationHost, Arc<Memory>, temp
         state: state.path().to_owned(),
         sink: sink.clone(),
         address,
+        whose: Ok(None),
     };
     let host = StationHost::new("b", Arc::new(nodes), Duration::from_secs(30));
     (host, sink, state)
@@ -106,9 +113,8 @@ fn a_command_whose_record_cannot_be_written_is_not_run() {
     assert_eq!(held[0].actor, "station:a");
     assert_eq!(held[0].resource.as_deref(), Some("station:b"));
     assert!(
-        held[0]
-            .target
-            .contains(r#"verb=exec argc=3 argv=["rm","-rf","scratch"]"#),
+        held[0].target.contains("verb=exec argc=3 ")
+            && held[0].target.ends_with(r#" argv=["rm","-rf","scratch"]"#),
         "{}",
         held[0].target
     );

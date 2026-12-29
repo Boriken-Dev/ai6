@@ -1,5 +1,5 @@
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use super::*;
 
@@ -122,6 +122,71 @@ fn a_command_longer_than_the_cap_is_cut_beside_the_hash_of_all_of_it() {
     assert!(
         !target.contains("secret-value"),
         "only the names of variables are recorded"
+    );
+}
+
+/// The registries a Station keeps its log in.
+fn registries(root: &std::path::Path) -> Vec<Arc<dyn crate::RegistryBackend>> {
+    let mut all: Vec<Arc<dyn crate::RegistryBackend>> = vec![Arc::new(
+        crate::FileRegistry::builder(root.join("registry")).build(),
+    )];
+    #[cfg(feature = "sqlite")]
+    all.push(Arc::new(
+        crate::SqlRegistry::open(&format!("sqlite:{}", root.join("registry.db").display()))
+            .unwrap(),
+    ));
+    all
+}
+
+#[test]
+fn a_long_command_runs_and_its_record_keeps_the_hash_and_the_decision() {
+    let root = tempfile::tempdir().unwrap();
+    let argv = ["sh".to_owned(), "-c".to_owned(), "é".repeat(3_000)];
+    let env = vec!["A_LONG_VARIABLE_NAME".to_owned(); 40];
+    let digest: String = data_encoding::HEXLOWER.encode(&sha2::Sha256::digest(
+        serde_json::to_string(&argv).unwrap().as_bytes(),
+    ));
+    for registry in registries(root.path()) {
+        let sink = crate::station::node::host::RegistrySink(Arc::clone(&registry));
+        let cwd = format!("/{}", "d".repeat(900));
+        let act = Act::new("station:a", "a", "exec", &argv)
+            .cwd(Some(&cwd))
+            .env(&env)
+            .target(Some("build"));
+        let ran = audited(&sink, &act, || Ok::<_, io::Error>(7)).unwrap();
+        assert_eq!(ran, 7, "the act was done");
+        let detail = act.detail_beside(&format!("decision=refused reason={}", "r".repeat(900)));
+        sink.record(&record("a", "charge:m", "station.host.ask", &detail))
+            .unwrap();
+        let held = registry.list_audit(10).unwrap();
+        assert_eq!(held.len(), 2, "each act has its line");
+        for line in &held {
+            assert!(line.target.len() <= AUDIT_TARGET_BYTES, "{line:?}");
+            for part in [
+                "verb=exec argc=3 ",
+                &format!("argv_sha256={digest} truncated=true "),
+                " theater=build ",
+                r#" argv=["sh","-c","#,
+            ] {
+                assert!(line.target.contains(part), "{part}: {line:?}");
+            }
+        }
+        let ask = held
+            .iter()
+            .find(|line| line.action == "station.host.ask")
+            .unwrap();
+        assert!(ask.target.contains(" decision=refused "), "{ask:?}");
+    }
+}
+
+#[test]
+fn a_command_the_record_has_room_for_is_whole_and_says_so() {
+    let argv = ["echo".to_owned(), "x".repeat(200)];
+    let detail = Act::new("station:a", "a", "exec", &argv).detail();
+    assert!(detail.contains(" truncated=false "), "{detail}");
+    assert!(
+        detail.ends_with(&serde_json::to_string(&argv).unwrap()),
+        "{detail}"
     );
 }
 

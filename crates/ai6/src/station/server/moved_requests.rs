@@ -83,12 +83,28 @@ pub(super) fn check_unpooled(
     {
         return Ok(());
     }
-    let login = if route.is_some_and(|route| !route.secrets.is_empty()) {
+    check(&agent.id, login_of(route), unreviewed)
+}
+
+/// [`check`] for what the Station itself asks of `route`, which claims no account of the pool that may serve it.
+///
+/// # Errors
+///
+/// As [`check`].
+pub(super) fn check_route(
+    agent: &Agent,
+    route: &AgentRoute,
+    unreviewed: &[String],
+) -> Result<(), String> {
+    check(&agent.id, login_of(Some(route)), unreviewed)
+}
+
+fn login_of(route: Option<&AgentRoute>) -> &'static str {
+    if route.is_some_and(|route| !route.secrets.is_empty()) {
         "a secret of its route"
     } else {
         "the login of its harness"
-    };
-    check(&agent.id, login, unreviewed)
+    }
 }
 
 /// [`check`] for a review by `agent`, which signs in with the login of its harness, or what the Agent's own

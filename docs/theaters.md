@@ -215,7 +215,7 @@ access = { node = { endpoint = "tcp://192.0.2.5:7000", server = "sha256:…", th
 | Key | Meaning |
 | --- | --- |
 | `endpoint` | Where the node listens: `tcp://`, `ws://`, `wss://`, `webtransport://`, `pipe://` or `serial://`. `stdio://` is refused, since the Station would run a program that a record names, and so is an address with a user or password in it. A host name is looked up on the Station |
-| `server` | The id the node must prove, always named: `sha256:` and 64 hex digits, as `bohio id` prints it there. A node that proves another is refused, whatever carries the link |
+| `server` | The id the node must prove, always named: `sha256:` and 64 hex digits, as `bohio id` prints it there. A node that proves another is refused, whatever carries the link. The id of a Station's node is refused: that host is `access = { station = "<id>" }` |
 | `through` | The Theater whose node carries the link, when the Station cannot dial the endpoint itself: one whose access is `station` or `node`, which may name a further one. The endpoint is then `tcp://` or `pipe://`, as that Theater's machine reaches it |
 
 What the Station shows the node is its own node key, and what is granted to that key there is what the

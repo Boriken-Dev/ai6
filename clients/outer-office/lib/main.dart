@@ -2362,10 +2362,12 @@ class MissionBoard extends ChangeNotifier
     String? key,
     String? station,
     bool confirm = false,
+    String? approves,
   }) {
     final query = [
       if (station != null) 'station=${Uri.encodeQueryComponent(station)}',
       if (confirm) 'confirm=true',
+      if (approves != null) 'approves=${Uri.encodeQueryComponent(approves)}',
     ].join('&');
     return '/v1/user/roster/${Uri.encodeComponent(kind)}'
         '${key == null ? '' : '/${Uri.encodeComponent(key)}'}'
@@ -2396,20 +2398,28 @@ class MissionBoard extends ChangeNotifier
   /// Stores one record's definition; returns the roster revision it moved to and what the
   /// stored record has outside the policy in force. Throws [RosterRefused] with the reason when the roster it would
   /// leave is not acceptable, and [RosterChanged] when `revision`, the one the record was read
-  /// at (`0`: there was none), is no longer its own.
+  /// at (`0`: there was none), is no longer its own. `approves` is [RosterHeld.approves] of the
+  /// hold the person says yes to.
   Future<RosterChange> saveRosterRecord(
     String kind,
     String key,
     Map<String, dynamic> definition, {
     String? revision,
     bool confirm = false,
+    String? approves,
     String? station,
   }) async {
     if (demo) throw StateError('Roster changes are unavailable in preview.');
     return _rosterChange(
       await _userRequest(
         'PUT',
-        _rosterPath(kind, key: key, station: station, confirm: confirm),
+        _rosterPath(
+          kind,
+          key: key,
+          station: station,
+          confirm: confirm,
+          approves: approves,
+        ),
         body: definition,
         headers: {if (revision != null) 'if-match': '"$revision"'},
       ),

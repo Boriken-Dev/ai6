@@ -120,15 +120,23 @@ class RosterRefused implements Exception {
 }
 
 /// The gateway held a change back: the record would be outside the policy in force in a way it
-/// is not now. Sending it again with the confirmation stores it.
+/// is not now, or saving it approves what stood in it. Sending it again with the confirmation and
+/// [approves] stores it.
 class RosterHeld implements Exception {
-  const RosterHeld({this.findings = const [], this.changes = const []});
+  const RosterHeld({
+    this.findings = const [],
+    this.changes = const [],
+    this.approves,
+  });
 
   /// The new values outside the policy.
   final List<SettingFinding> findings;
 
   /// What the change does, in the gateway's words.
   final List<String> changes;
+
+  /// The digest of what [changes] says the save approves: a yes counts for that and nothing else.
+  final String? approves;
 }
 
 /// An accepted roster change: the revision it moved to, the values of the stored record outside

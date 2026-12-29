@@ -1096,7 +1096,11 @@ impl Theaters {
 
     /// The Theaters of `theater` records, each the keys of a `[theater.<id>]` table, as a
     /// configuration provider holds them.
-    pub(crate) fn from_records(
+    ///
+    /// # Errors
+    ///
+    /// A record that is no Theater.
+    pub fn from_records(
         records: impl IntoIterator<Item = (String, crate::directorates::m::config::StoredRecord)>,
     ) -> Result<Self, TheaterError> {
         let mut theater = guatiao::Map::new();

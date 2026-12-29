@@ -262,7 +262,6 @@ fn cases() -> Vec<Case> {
                 s.theater_tools.client_margin = Seconds::new(1);
                 s.charges.tool_error_bytes = Limit::UNBOUNDED;
                 s.charges.failure_chars = Limit::UNBOUNDED;
-                s.charges.unanswered_window = Seconds::new(1);
                 s.charges.detail_entries = Limit::UNBOUNDED;
                 s.charges.heal_log_lines = 1;
                 s.charges.heal_report_lines = Limit::UNBOUNDED;
@@ -271,6 +270,14 @@ fn cases() -> Vec<Case> {
                 s.probes.claims = Limit::UNBOUNDED;
             },
         ),
+        (
+            "unanswered_window shorter",
+            &["charges.unanswered_window"],
+            |s| s.charges.unanswered_window = Seconds::new(24 * 3600),
+        ),
+        ("unanswered_window longer", &[], |s| {
+            s.charges.unanswered_window = Seconds::new(30 * 24 * 3600)
+        }),
         ("gate_check_tries 0", &["recovery.gate_check_tries"], |s| {
             s.recovery.gate_check_tries = 0
         }),

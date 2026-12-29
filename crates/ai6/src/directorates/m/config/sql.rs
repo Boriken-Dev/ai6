@@ -121,29 +121,59 @@ fn check_written(
     (record, scope, key): (ConfigRecord, &str, &str),
     definition: &StoredRecord,
 ) -> io::Result<()> {
-    use crate::UnexRecord;
-    // What does not read is refused by the load that follows every write, naming it.
-    let relay = |definition: &StoredRecord| {
-        let unex = definition.read::<UnexRecord>().ok();
-        unex.map(|unex| unex.relay)
-    };
-    if record != ConfigRecord::Unex {
+    let mut refused = refused_values(record, definition);
+    if refused.is_empty() {
         return Ok(());
     }
-    let Some(Err(refused)) = relay(definition).map(|relay| relay.check_written()) else {
-        return Ok(());
-    };
     let stored = family(tx, record)?
         .into_iter()
         .find(|(row_scope, row_key, _)| row_scope == scope && row_key == key)
-        .and_then(|(_, _, text)| relay(&StoredRecord::from_text(&text).ok()?));
-    if stored.map(|relay| relay.frames_rows) == relay(definition).map(|relay| relay.frames_rows) {
-        return Ok(());
+        .and_then(|(_, _, text)| StoredRecord::from_text(&text).ok())
+        .map(|stored| refused_values(record, &stored))
+        .unwrap_or_default();
+    refused.retain(|reason| !stored.contains(reason));
+    match refused.first() {
+        None => Ok(()),
+        Some(reason) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("{SOURCE}: {record}: {reason}"),
+        )),
     }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        format!("{SOURCE}: unex: {refused}"),
-    ))
+}
+
+/// Why each value of `definition` that a write does not take is refused, naming its key and what it
+/// holds. A record that does not read has none: the load that follows every write refuses it.
+fn refused_values(record: ConfigRecord, definition: &StoredRecord) -> Vec<String> {
+    use crate::directorates::registry::store::check_audit_target_setting as audit_target;
+    let checks = match record {
+        ConfigRecord::Unex => definition.read::<crate::UnexRecord>().map(|unex| {
+            vec![
+                unex.relay.check_written(),
+                audit_target("text.roster_target_bytes", unex.text.roster_target_bytes),
+            ]
+        }),
+        ConfigRecord::Station => definition.read::<super::StationRuntime>().map(|station| {
+            let limits = station.limits();
+            vec![
+                audit_target("audit.target_bytes", limits.audit.target_bytes),
+                audit_target(
+                    "head_of_station.audit_target_bytes",
+                    limits.head_of_station.audit_target_bytes,
+                ),
+            ]
+        }),
+        ConfigRecord::Assistant => definition
+            .read::<crate::AssistantSettings>()
+            .map(|assistant| {
+                vec![audit_target(
+                    "gateway.audit_target_bytes",
+                    assistant.gateway().audit_target_bytes,
+                )]
+            }),
+        _ => return Vec::new(),
+    };
+    let checks = checks.unwrap_or_default();
+    checks.into_iter().filter_map(Result::err).collect()
 }
 
 /// The records by scope.
@@ -2389,6 +2419,63 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(refused.contains("65536"), "{refused}");
+    }
+
+    /// A setting of how long an audit target may be that is above what the Registry keeps still loads
+    /// when it is stored, and is refused, naming the bound, when it is written.
+    fn a_longer_audit_target_than_the_registry_keeps_loads_and_is_not_written(location: &str) {
+        let provider = SqlProvider::open(location).unwrap();
+        for (record, table_name, key) in [
+            (ConfigRecord::Station, "audit", "target_bytes"),
+            (
+                ConfigRecord::Station,
+                "head_of_station",
+                "audit_target_bytes",
+            ),
+            (ConfigRecord::Unex, "text", "roster_target_bytes"),
+            (ConfigRecord::Assistant, "gateway", "audit_target_bytes"),
+        ] {
+            let stored = |value: &serde_json::Value| json!({table_name: {key: value}});
+            for above in [serde_json::json!(2_000), serde_json::json!("none")] {
+                store_raw(
+                    &provider,
+                    &table(record),
+                    ConfigRecord::SINGLETON_KEY,
+                    &stored(&above).to_string(),
+                );
+                provider
+                    .load("")
+                    .unwrap_or_else(|why| panic!("{record} {key} {above}: {why}"));
+            }
+            let write = |value: serde_json::Value| {
+                provider.put(
+                    record,
+                    &GLOBAL,
+                    ConfigRecord::SINGLETON_KEY,
+                    &stored(&value),
+                )
+            };
+            // What is stored may be written back, so the rest of the record can be changed.
+            write("none".into()).unwrap();
+            for above in [513, 2_000] {
+                let refused = write(above.into()).unwrap_err().to_string();
+                assert!(
+                    refused.contains("512") && refused.contains(&format!("{table_name}.{key}")),
+                    "{refused}"
+                );
+            }
+            write(512.into()).unwrap();
+            let refused = write("none".into()).unwrap_err().to_string();
+            assert!(refused.contains("at most 512"), "{refused}");
+            provider
+                .remove(record, &GLOBAL, ConfigRecord::SINGLETON_KEY)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_longer_audit_target_than_the_registry_keeps_loads_and_is_not_written_on_every_database() {
+        run(a_longer_audit_target_than_the_registry_keeps_loads_and_is_not_written);
     }
 
     #[test]

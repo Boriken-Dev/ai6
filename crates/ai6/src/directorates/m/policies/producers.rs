@@ -117,7 +117,12 @@ pub(super) fn looser(item: &Ranked) -> Vec<Value> {
         }
         "Seconds" => {
             let n = Seconds::from_text(default).unwrap().0;
-            values.push(Seconds(n + Duration::from_secs(1)).to_value().unwrap());
+            let step = Duration::from_secs(1);
+            values.push(
+                Seconds(if down { n - step } else { n + step })
+                    .to_value()
+                    .unwrap(),
+            );
         }
         "u32" => {
             let n: u32 = default.parse().unwrap();

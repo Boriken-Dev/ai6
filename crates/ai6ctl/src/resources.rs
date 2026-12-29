@@ -305,6 +305,8 @@ struct Change {
     findings: Vec<ai6::wire::SettingFinding>,
     #[serde(default)]
     changes: Vec<String>,
+    /// The digest of what `changes` says a held save approves, which the yes gives back.
+    approves: Option<String>,
     #[serde(default)]
     warnings: Vec<String>,
 }
@@ -316,6 +318,8 @@ struct ApplyRequest<'a> {
     replace: Vec<String>,
     dry_run: bool,
     confirm: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approves: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     station: Option<&'a str>,
     #[serde(skip_serializing_if = "StationPins::is_keep")]
@@ -521,26 +525,17 @@ impl<'a> Gateway<'a> {
         definition: SerdeValue,
         yes: bool,
     ) -> Result<(), String> {
-        let mut query: Vec<(&str, &str)> = station.map(|id| ("station", id)).into_iter().collect();
-        if yes {
-            query.push(("confirm", "true"));
-        }
-        let mut changed: Change = self
-            .send(
-                Method::PUT,
-                &["roster", kind, key],
-                &query,
-                Some(revision),
-                Some(&definition),
-            )
-            .await?;
-        // A record with a finding the stored one does not have waits for a person to say so.
-        if changed.applied == Some(false) {
-            if !confirmed(&changed)? {
-                return Err("nothing stored".to_owned());
+        let (mut confirm, mut approves) = (yes, None::<String>);
+        let changed: Change = loop {
+            let mut query: Vec<(&str, &str)> =
+                station.map(|id| ("station", id)).into_iter().collect();
+            if confirm {
+                query.push(("confirm", "true"));
             }
-            query.push(("confirm", "true"));
-            changed = self
+            if let Some(approves) = &approves {
+                query.push(("approves", approves));
+            }
+            let changed: Change = self
                 .send(
                     Method::PUT,
                     &["roster", kind, key],
@@ -549,10 +544,35 @@ impl<'a> Gateway<'a> {
                     Some(&definition),
                 )
                 .await?;
-        }
+            if changed.applied != Some(false) {
+                break changed;
+            }
+            approves = said_yes(&changed, yes, approves.as_deref())?;
+            confirm = true;
+        };
         println!("{}/{} configured", plain(kind), plain(key));
         print_change(&changed);
         Ok(())
+    }
+
+    /// Sends `request`, and again with the yes to what the answer held it for, until it is stored or was a dry run.
+    async fn apply(&self, mut request: ApplyRequest<'_>, yes: bool) -> Result<Applied, String> {
+        loop {
+            let answer: Applied = self
+                .send(
+                    Method::POST,
+                    &["resources", "apply"],
+                    &[],
+                    None,
+                    Some(&request),
+                )
+                .await?;
+            if answer.change.applied != Some(false) || request.dry_run {
+                return Ok(answer);
+            }
+            request.approves = said_yes(&answer.change, yes, request.approves.as_deref())?;
+            request.confirm = true;
+        }
     }
 }
 
@@ -764,8 +784,25 @@ fn read_documents(files: &[String], format: Option<Format>) -> Result<Vec<ApplyR
     Ok(found)
 }
 
-fn confirmed(change: &Change) -> Result<bool, String> {
+/// Prints what `change` was held for and answers the digest the next request says yes to, which is of the lines just
+/// printed: `--yes` (`yes`) says it once, to what stood when the command ran, and a person at a terminal each time.
+/// `answered` is the digest the held request gave.
+fn said_yes(change: &Change, yes: bool, answered: Option<&str>) -> Result<Option<String>, String> {
     print_outside(change);
+    if yes {
+        if change.approves.is_none() || answered.is_some() {
+            return Err(
+                "nothing stored: what the lines above say is not what --yes was given for; run it again"
+                    .to_owned(),
+            );
+        }
+    } else if !confirmed()? {
+        return Err("nothing stored".to_owned());
+    }
+    Ok(change.approves.clone())
+}
+
+fn confirmed() -> Result<bool, String> {
     if !std::io::stdin().is_terminal() {
         return Err(
             "nothing is stored until you say yes to the lines above; repeat with --yes to store it"
@@ -843,38 +880,16 @@ pub(crate) async fn apply(gateway: &Gateway<'_>, mut command: Apply) -> Result<(
             .collect(),
         Some(named) => named,
     };
-    let mut request = ApplyRequest {
+    let request = ApplyRequest {
         records: documents,
         replace,
         dry_run: command.dry_run,
         confirm: command.yes,
+        approves: None,
         station: station_of(&command.scope),
         station_pins: command.station_pins,
     };
-    let mut answer: Applied = gateway
-        .send(
-            Method::POST,
-            &["resources", "apply"],
-            &[],
-            None,
-            Some(&request),
-        )
-        .await?;
-    if answer.change.applied == Some(false) && !command.dry_run {
-        if !confirmed(&answer.change)? {
-            return Err("nothing stored".to_owned());
-        }
-        request.confirm = true;
-        answer = gateway
-            .send(
-                Method::POST,
-                &["resources", "apply"],
-                &[],
-                None,
-                Some(&request),
-            )
-            .await?;
-    }
+    let answer = gateway.apply(request, command.yes).await?;
     for record in &answer.records {
         let change = plain(&record.change);
         let verb = if command.dry_run {
@@ -1008,24 +1023,10 @@ pub(crate) async fn restore(gateway: &Gateway<'_>, command: Restore) -> Result<(
         dry_run: command.dry_run,
         station_pins: StationPins::Keep,
         confirm: command.yes,
+        approves: None,
         station,
     };
-    let path = ["resources", "apply"];
-    let mut answer: Applied = gateway
-        .send(Method::POST, &path, &[], None, Some(&request))
-        .await?;
-    if answer.change.applied == Some(false) && !command.dry_run {
-        if !confirmed(&answer.change)? {
-            return Err("nothing stored".to_owned());
-        }
-        let again = ApplyRequest {
-            confirm: true,
-            ..request
-        };
-        answer = gateway
-            .send(Method::POST, &path, &[], None, Some(&again))
-            .await?;
-    }
+    let answer = gateway.apply(request, command.yes).await?;
     for record in &answer.records {
         println!(
             "{}/{} {}",

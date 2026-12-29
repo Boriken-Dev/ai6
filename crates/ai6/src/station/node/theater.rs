@@ -10,7 +10,7 @@
 //!
 //! `access = { node = { … } }` is the same for a node that is no Station's: the Theater's record
 //! names where it listens and the id it must prove, and may name the Theater whose node carries the
-//! link. The Registry knows nothing of it.
+//! link. An id that is a Station's is refused, naming the Station: its host has one form.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -141,6 +141,14 @@ pub trait StationNodes: Send + Sync {
     /// Why it cannot be found: the Registry cannot be read, the Station published no node, or its
     /// record does not verify.
     fn address(&self, station: &str) -> Result<NodeAddress, String>;
+
+    /// The Station whose node or repair key `node` is, this one included; none when it is no
+    /// Station's.
+    ///
+    /// # Errors
+    ///
+    /// Why that is not known: the node records or this Station's own key cannot be read.
+    fn station_of(&self, node: &str) -> Result<Option<String>, String>;
 
     /// Where acts on the host are audited.
     fn sink(&self) -> Arc<dyn AuditSink>;
@@ -302,6 +310,23 @@ impl StationNodes for RegistryNodes {
             program: Some(node.program).filter(|text| !text.is_empty()),
             config: Some(node.config).filter(|text| !text.is_empty()),
         })
+    }
+
+    fn station_of(&self, node: &str) -> Result<Option<String>, String> {
+        // This Station's own keys say so before it published a record.
+        for file in [self.key_file(), self.repair_key_file()] {
+            if !file.exists() {
+                continue;
+            }
+            let key = crate::private_file::open_link_key(&file, Method::DEFAULT)
+                .map_err(|error| format!("{}: {error}", file.display()))?;
+            if key.peer_id().to_string().eq_ignore_ascii_case(node) {
+                return Ok(Some(self.own.clone()));
+            }
+        }
+        self.registry
+            .station_of_node(node)
+            .map_err(|error| format!("the node records cannot be read: {error}"))
     }
 
     fn sink(&self) -> Arc<dyn AuditSink> {
@@ -494,12 +519,34 @@ impl StationHost {
     fn address(&self) -> Result<NodeAddress, String> {
         match &self.whose {
             Whose::Station(station) => self.nodes.address(station),
-            Whose::Theater { access, .. } => Ok(NodeAddress {
-                endpoint: Some(access.endpoint.clone()),
-                node_id: access.server.clone(),
-                program: None,
-                config: None,
-            }),
+            Whose::Theater { id, access, .. } => {
+                self.is_no_stations(id, &access.server)?;
+                Ok(NodeAddress {
+                    endpoint: Some(access.endpoint.clone()),
+                    node_id: access.server.clone(),
+                    program: None,
+                    config: None,
+                })
+            }
+        }
+    }
+
+    /// Refuses a Theater whose record gives the address of a Station's node: that host is reached as
+    /// the Station's, by its signed record.
+    fn is_no_stations(&self, theater: &str, server: &str) -> Result<(), String> {
+        let whose = self.nodes.station_of(server).map_err(|why| {
+            format!("whose node Theater {theater:?} names is not known, so it is not opened: {why}")
+        })?;
+        match whose {
+            None => Ok(()),
+            Some(station) if station == self.nodes.own() => Err(format!(
+                "Theater {theater:?} names the node of this Station, {station:?}, by its address: \
+                 its own host is the Theater `local`, and to other Stations `access = {{ station = {station:?} }}`"
+            )),
+            Some(station) => Err(format!(
+                "Theater {theater:?} names the node of Station {station:?} by its address: a \
+                 Station's host is reached with `access = {{ station = {station:?} }}`"
+            )),
         }
     }
 

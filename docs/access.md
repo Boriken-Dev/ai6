@@ -139,9 +139,21 @@ Roster page, `ai6ctl` (`apply`, `edit`, `set`, `restore`), Moneypenny's proposal
   (`destination_unreviewed`): an Operation with a Source that reads another variable than its provider's own or goes to
   another address, or with `overlays`; an overlay an Operation uses; a Theater with an `access`, `egress` or `runner` of
   its own; and a loadout with secrets and such a variable. A person with the right saves each once, as it is.
+- A Source whose provider no Station describes is listed too (`source_undescribed`): whether it names a secret, and where
+  that goes, is not known. It holds nothing back, saving it does not end it, and Overview does not say that all is clear
+  meanwhile. It ends when a Station that has the provider is connected, or the Source is taken out.
 - A save by a person with the right approves all of these places in the record, also those it does not change. The save
-  waits and names the ones nobody with the right had saved; Outer Office shows them with **Save and approve**, `ai6ctl`
-  asks, and Moneypenny's card lists them.
+  waits and names the ones nobody with the right had saved, with the value of each that is no secret (an address, a
+  Source), and says when a place differs from what was approved last. A login in an address, a header and a value of a
+  record the person may not read are left out. Outer Office shows them with **Save and approve**, `ai6ctl` asks, and
+  Moneypenny's card lists them.
+- A yes counts for what was shown. The answer that waits gives a digest of the places and their values (`approves`), and
+  the request that confirms gives it back; when something else stands there by then, or the digest is missing, the save
+  waits again with the new text. The digest is keyed with a key that only the gateways hold, so it does not tell whether a
+  guess at a value it left out is right. `ai6ctl --yes` answers the digest of the lines it printed.
+- The answer to a confirmed save names each place it approved, and so does one audit record (`roster.approve`, on
+  `config:secret`), which has the names and no values. A number or a switch beside a place, such as a port, is part of what
+  was approved.
 - Without the right the answer is `403`, starts with the place, and names the secret and the right. It is the same
   whether or not there is such a secret, and is audited (`roster.refused`). Taking a name away needs no right.
 - Outer Office offers the names of the stored secrets only to a person who may write them there.

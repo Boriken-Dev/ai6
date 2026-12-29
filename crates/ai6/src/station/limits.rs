@@ -1951,8 +1951,9 @@ pub struct AuditLimits {
     #[schema(title = "Secret names a credential event lists")]
     #[map(default = AuditLimits::default().names_detail_chars)]
     pub names_detail_chars: Limit,
-    /// Bytes of a refused configuration's audit target.
-    #[schema(title = "Longest refused configuration target", format = "bytes")]
+    /// Bytes of the target of the audit records the Station writes; a longer one is cut. At most
+    /// 512 when written: the Registry keeps no more of one, whatever an older record says here.
+    #[schema(title = "Longest audit target", format = "bytes")]
     #[map(default = AuditLimits::default().target_bytes)]
     pub target_bytes: Limit,
 }
@@ -2054,7 +2055,8 @@ pub struct HeadOfStationLimits {
     #[schema(title = "Longest reason for a safe house deletion", format = "bytes")]
     #[map(default = HeadOfStationLimits::default().reason_bytes)]
     pub reason_bytes: Limit,
-    /// Bytes of what a provisioning audit record names; longer is cut.
+    /// Bytes of what a provisioning audit record names; longer is cut. At most 512 when written:
+    /// the Registry keeps no more of one, whatever an older record says here.
     #[schema(title = "Longest provisioning audit target", format = "bytes")]
     #[map(default = HeadOfStationLimits::default().audit_target_bytes)]
     pub audit_target_bytes: Limit,
@@ -2106,6 +2108,7 @@ pub struct ChargeLimits {
     /// an older one stays parked and is told no more.
     #[schema(title = "Tell of unanswered green ink for")]
     #[map(default = ChargeLimits::default().unanswered_window)]
+    #[builder(rank = "ascending")]
     pub unanswered_window: Seconds,
     /// Entries of a charge's logbook `charge_detail` shows, newest first; the answer says how many
     /// it left out. `none` shows them all.
@@ -2300,8 +2303,9 @@ pub struct LedgerSettings {
     #[map(default = LedgerSettings::default().subagent_text_bytes)]
     #[builder(rank = "descending")]
     pub subagent_text_bytes: Limit,
-    /// Lines of one Mission's ledger held while the Registry refuses them, at least 1; past it the
-    /// oldest go, and a line in the ledger says how many. `none` holds them all, in memory.
+    /// Lines of one Mission's ledger held after the Registry refused a write of it, at least 1;
+    /// past it the oldest go, and a line in the ledger says how many. `none` holds them all, in
+    /// memory. A ledger whose writes are taken loses no line, whatever the number.
     #[schema(title = "Ledger lines held for the Registry")]
     #[map(default = LedgerSettings::default().held_lines)]
     pub held_lines: Limit,
@@ -2731,8 +2735,8 @@ pub struct NodeLimits {
     #[schema(title = "Audit queue")]
     #[map(default = NodeLimits::default().audit_queue)]
     pub audit_queue: u32,
-    /// Bytes of a command the audit record keeps whole; a longer one is kept to this length
-    /// beside the SHA-256 of all of it.
+    /// Bytes of a command its audit record keeps, as far as the rest of the record leaves room
+    /// within the 512 the Registry keeps; a longer one is cut beside the SHA-256 of all of it.
     #[schema(title = "Audited command bytes", format = "bytes")]
     #[map(default = NodeLimits::default().command_audit_bytes)]
     pub command_audit_bytes: u32,

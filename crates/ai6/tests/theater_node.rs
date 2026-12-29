@@ -221,7 +221,7 @@ fn a_command_runs_on_a_machine_whose_node_is_no_stations_and_is_audited_first() 
         acts.iter().any(|record| record.actor == "station:a"
             && record.resource.as_deref() == Some("station:a")
             && record.target.contains("echo from-build")
-            && record.target.ends_with(" theater=build")),
+            && record.target.contains(" theater=build ")),
         "{acts:?}"
     );
 }
@@ -448,4 +448,99 @@ fn a_node_that_went_away_is_used_again_when_it_is_back() {
     wait_until("the node's return", || {
         says(&client, "back").is_ok_and(|said| said == "back")
     });
+}
+
+/// Station `station`'s node record in the Registry: its node and the key its repairs dial with.
+fn publish(on: &Station, station: &str, node: &PeerId, repair: &str) {
+    use ai6::directorates::registry::node_grants::{NodeGrantStore as _, StationNode};
+    on.registry
+        .publish_station_node(
+            &StationNode::unsigned(station, node.to_string(), Vec::new(), "ai6", "1", 10.0)
+                .repairing(repair),
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_stations_host_named_by_its_nodes_address_is_not_opened_and_the_station_form_is_named() {
+    let (station, other) = (Station::new(), Machine::new());
+    other.grant(station.id, needs());
+    let upper = NodeAccess::new(
+        &other.endpoint,
+        format!("sha256:{}", other.id.to_string()[7..].to_uppercase()),
+    );
+    let client = station.reach(&[("b-host", other.access())]);
+    assert_eq!(
+        says(&client, "before").unwrap(),
+        "before",
+        "no Station's yet"
+    );
+
+    // By the node's id, in letters of either case, and by the key its repairs dial with.
+    let unrelated = Machine::new();
+    for (node, repair) in [
+        (other.id, String::new()),
+        (unrelated.id, other.id.to_string()),
+    ] {
+        publish(&station, "b", &node, &repair);
+        for access in [other.access(), upper.clone()] {
+            let client = station.reach(&[("b-host", access)]);
+            assert!(client.run(&shell("true".to_owned())).is_err());
+            let why = why_not(&client);
+            assert!(
+                why.contains("Theater \"b-host\"") && why.contains("access = { station = \"b\" }"),
+                "{why}"
+            );
+        }
+    }
+    // One that is open is closed once the Station's record is there.
+    wait_until("the refusal of the open Theater", || {
+        says(&client, "after").is_err_and(|why| why.contains("Station \"b\""))
+    });
+}
+
+#[test]
+fn a_stations_node_carries_no_link_for_a_theater_that_names_it_by_address() {
+    let (station, far, edge) = (Station::new(), Machine::new(), Machine::new());
+    far.grant(station.id, needs());
+    edge.grant(station.id, carries(&far.endpoint));
+    publish(&station, "b", &edge.id, "");
+    let why = why_not(&station.reach(&[
+        ("far", far.access().through("edge")),
+        ("edge", edge.access()),
+    ]));
+    assert!(
+        why.contains("Theater \"edge\"") && why.contains("access = { station = \"b\" }"),
+        "{why}"
+    );
+}
+
+#[test]
+fn this_stations_own_node_is_not_a_theater_by_its_address() {
+    let (station, machine) = (Station::new(), Machine::new());
+    let own = NodeAccess::new(&machine.endpoint, station.id.to_string());
+    let why = why_not(&station.reach(&[("me", own)]));
+    assert!(
+        why.contains("this Station") && why.contains("`local`"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_node_record_that_does_not_read_keeps_the_theater_closed_and_says_which() {
+    use ai6::directorates::registry::factors::FactorChange;
+    let (station, build) = (Station::new(), Machine::new());
+    build.grant(station.id, needs());
+    station
+        .registry
+        .factor_update("station_nodes", "b", &mut |_| {
+            Ok(FactorChange::Put("{".to_owned()))
+        })
+        .unwrap();
+    let client = station.reach(&[("build", build.access())]);
+    let why = why_not(&client);
+    assert!(
+        why.contains("not opened") && why.contains("Station \"b\""),
+        "{why}"
+    );
 }

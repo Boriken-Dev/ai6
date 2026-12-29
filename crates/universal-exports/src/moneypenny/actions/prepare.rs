@@ -4,8 +4,8 @@
 
 use ai6::wire::OpaqueJson;
 use axum::http::{Method, StatusCode};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use super::more::{GreenInkDecision, ReportChange};
 use super::{Call, Draft, Guard, Named, Preview};
@@ -42,6 +42,7 @@ pub(crate) async fn prepare(
 ) -> Result<Option<Guard>, Outcome> {
     match preview {
         Preview::Apply { records } => apply(gateway, bearer, *records, draft).await?,
+        Preview::RosterEdit { kind, key } => roster_edit(gateway, bearer, kind, key, draft).await?,
         Preview::Library => library_approval(gateway, bearer, draft).await?,
         Preview::GreenInk(decision) => {
             return green_ink(gateway, bearer, decision, draft).await.map(Some);
@@ -176,6 +177,24 @@ struct DryApply {
     findings: Vec<ai6_diptel::station::SettingFinding>,
     #[serde(default)]
     changes: Vec<String>,
+    /// The digest of what `changes` says the records approve, for the request that says yes to it.
+    #[serde(default)]
+    approves: Option<String>,
+}
+
+/// One record asked of the roster as a dry run.
+#[derive(Serialize)]
+struct DryEdit<'a> {
+    dry_run: bool,
+    replace: [String; 1],
+    records: [DryEdited<'a>; 1],
+}
+
+#[derive(Serialize)]
+struct DryEdited<'a> {
+    kind: &'a str,
+    key: &'a str,
+    definition: &'a OpaqueJson,
 }
 
 /// One record of a dry run: its kind, key and what applying it would do.
@@ -199,6 +218,44 @@ struct DryRecord {
 #[derive(Deserialize)]
 struct DryRefusal {
     refused: Option<String>,
+}
+
+/// `propose_roster_edit`: when saving the record approves what stood in it before, the card says so and the person's
+/// Confirm says yes to that. Anything else the roster has to say of the record it says when it is confirmed.
+async fn roster_edit(
+    gateway: &Gateway,
+    bearer: &str,
+    kind: &str,
+    key: &str,
+    draft: &mut Draft,
+) -> Result<(), Outcome> {
+    let Some(definition) = &draft.call.body else {
+        return Ok(());
+    };
+    let body = OpaqueJson::capture(DryEdit {
+        dry_run: true,
+        replace: [format!("{kind}/{key}")],
+        records: [DryEdited {
+            kind,
+            key,
+            definition,
+        }],
+    })
+    .expect("a record is written as JSON");
+    let path = "/v1/user/resources/apply".to_owned();
+    let (status, value) = ask(gateway, bearer, Method::POST, path, Some(body)).await?;
+    if !status.is_success() {
+        return Ok(());
+    }
+    let dry: DryApply = expect(&value, "dry run of the record")?;
+    if let Some(approves) = dry.approves {
+        draft
+            .call
+            .path
+            .push_str(&format!("?confirm=true&approves={approves}"));
+        draft.outside.add(dry.findings, dry.changes);
+    }
+    Ok(())
 }
 
 /// `propose_resources_apply`: runs the apply as a dry run and puts what each record would come to
@@ -276,6 +333,13 @@ async fn apply(
     let mut outside = std::mem::take(&mut draft.outside);
     outside.add(dry.findings, dry.changes);
     draft.outside = outside;
+    // What the records approve is on the card, and Confirm says yes to that and nothing else.
+    if let Some(approves) = &dry.approves {
+        body.remove("dry_run");
+        body.insert("confirm", true);
+        body.insert("approves", approves);
+        draft.call.body = Some(OpaqueJson::capture(&body).expect("a body is written as JSON"));
+    }
     draft.summary = format!(
         "Apply {} roster records at once ({})",
         records,

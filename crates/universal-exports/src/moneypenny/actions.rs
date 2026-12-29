@@ -292,6 +292,11 @@ pub(crate) enum Preview {
     Apply {
         records: usize,
     },
+    /// One roster record: what saving it approves that stood there before.
+    RosterEdit {
+        kind: String,
+        key: String,
+    },
     Library,
     GreenInk(GreenInkPreview),
     Key(String),
@@ -1572,7 +1577,11 @@ static WRITE_TOOLS: &[WriteTool] = &[
             };
             Ok(Planned {
                 assistant: assistant.into_iter().collect(),
-                ..draft.into()
+                preview: Preview::RosterEdit {
+                    kind: kind.to_owned(),
+                    key: key.to_owned(),
+                },
+                draft,
             })
         }
     ),

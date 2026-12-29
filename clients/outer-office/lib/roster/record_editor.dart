@@ -467,7 +467,8 @@ class _RecordEditorState extends State<_RecordEditor> {
     }
   }
 
-  Future<void> _save({bool confirm = false}) async {
+  /// Saves the form; [confirming] is the hold the person read and says yes to.
+  Future<void> _save({RosterHeld? confirming}) async {
     final model = _model!;
     final spec = _spec!;
     final key = spec.fixedKey ?? widget.recordKey ?? _key.text.trim();
@@ -514,7 +515,8 @@ class _RecordEditorState extends State<_RecordEditor> {
         key,
         definition,
         revision: _revision,
-        confirm: confirm,
+        confirm: confirming != null,
+        approves: confirming?.approves,
         station: widget.station,
       );
       if (mounted) Navigator.of(context).pop(change);
@@ -673,7 +675,7 @@ class _RecordEditorState extends State<_RecordEditor> {
                             held: held,
                             onConfirm: _saving
                                 ? null
-                                : () => unawaited(_save(confirm: true)),
+                                : () => unawaited(_save(confirming: held)),
                           ),
                         ),
                       if (_problem case final problem?)

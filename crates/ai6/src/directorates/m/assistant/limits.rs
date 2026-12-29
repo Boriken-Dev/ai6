@@ -448,7 +448,8 @@ pub struct AssistantGatewayLimits {
     #[map(default = AssistantGatewayLimits::default().author_chars)]
     #[builder(rank = "descending")]
     pub author_chars: Limit,
-    /// Bytes of an audit record's target.
+    /// Bytes of an audit record's target; longer is cut. At most 512 when written: the Registry
+    /// keeps no more of one, whatever an older record says here.
     #[schema(title = "Longest audit record target", format = "bytes")]
     #[map(default = AssistantGatewayLimits::default().audit_target_bytes)]
     #[builder(rank = "descending")]
