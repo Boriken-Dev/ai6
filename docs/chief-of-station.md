@@ -132,6 +132,12 @@ Station does not hold the lease, and a Station that takes it again starts from a
 acknowledgement: there is no verb to dismiss a `source-poll` entry. A poll that finds nothing still finishes and
 clears it.
 
+People read the same in `GET /v1/stations`, as each Station's `source_polls`, in `ai6ctl stations` (a line for each
+Source) and on Outer Office's Stations page: how the last poll ended, and when one last began, finished and
+succeeded. Only the Sources of Operations the person may read (`mission.read`) are there. A failed poll names its
+step to all of them; the error, which may name the tracker's address, is for a person with `station.read` on the
+Station. A user name or password in an address is taken out of the error before the Station reports it.
+
 ## Trackers that do not take writes
 
 The Headquarters Station checks every `canary_every` that each tracker instance of an Operation's

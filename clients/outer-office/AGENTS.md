@@ -255,6 +255,11 @@ a refusal shows in the gateway's own `{"error"}` words. Its verbs show only to w
 Run now on a standing Sleeper with a Run in flight asks before superseding it. A Mission's Sleeper origin
 (`MissionNameLine`) links to its row (`OoLinkTo.sleeper`).
 
+A person's page (`PersonHub`, `lib/access/person_hub.dart`) is titled by their name and asks
+`GET /v1/user/principals/{subject}` who they are; its Overview is a row (`OoFact`, `lib/widgets/oo_fact.dart`) for each
+field that came, the ID and the groups among them. The app never says that an address is withheld: it has not been told.
+`lib/stations/station_sources.dart` shows a Station's `source_polls` on its card.
+
 `lib/keys/keys_section.dart` is the Keys section of the account page (`lib/access/person_hub.dart`, `#/profile`): the signed-in
 person's API keys through `/v1/user/keys` (`?all=true` for an administrator with `account.manage`).
 A new key's secret is shown once in a dialog and held nowhere else; a revoke asks first.

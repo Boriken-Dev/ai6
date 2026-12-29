@@ -270,6 +270,16 @@ under `principals`, and names them where it shows an ID:
   Operation.
 - `GET /v1/user/principals?q=` finds people and groups whose name, account name or ID holds every
   word of `q`, for the rule picker; it needs `access.read`.
+- `GET /v1/user/principals/{subject}` says who one person is: `person:ID` for someone it has seen,
+  `account:NAME` for an account it keeps. It asks the directory at that moment and answers `name`, `label`,
+  `groups` and, where there is one, `display_name`, `first_name`, `last_name`, `email` and `last_seen`; a
+  field nobody gave is left out. The first and last name are the directory's `givenName` and `sn`, when its
+  access provider hands them over. A person the directory no longer has is answered as they were last seen.
+  Outer Office's person page shows it.
+- An **email address** is in that answer alone and is not kept. The person themself, `access.read` and
+  `account.manage` read it. With `audit.read` on an Operation the same person is answered without `email`,
+  and nothing says that there is one. Anyone else gets `403`; an account needs `account.manage`, or to be
+  the reader's own.
 - A page's classification bar says "for you" to its owner and names the owner to anyone it is shared
   with.
 
