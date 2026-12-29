@@ -50,8 +50,13 @@ class StationSummary {
     this.settings,
     this.degraded = const [],
     this.repositoryNotes = const {},
+    this.sourcePolls = const [],
     this.stopped,
   });
+
+  /// How the polls of each Source go, of the Operations this account reads; empty for a Station
+  /// that polls none.
+  final List<SourcePoll> sourcePolls;
 
   /// Set while a person or a deploy has said the Station is stopped on purpose; nobody is woken for
   /// its silence until then.
@@ -127,12 +132,16 @@ class StationSummary {
             .map(StationDegradation.fromWire)
             .toList(growable: false),
         repositoryNotes: wire.repositoryNotes,
+        sourcePolls: wire.sourcePolls,
         stopped: switch (wire.stopped) {
           final stopped? => StationStopped.fromWire(stopped),
           _ => null,
         },
       );
 }
+
+/// How the polls of one Source go.
+typedef SourcePoll = WireStationBoardStationsSourcePolls;
 
 /// A Station a person or a deploy said is stopped on purpose, until a time, by whom and why.
 class StationStopped {
