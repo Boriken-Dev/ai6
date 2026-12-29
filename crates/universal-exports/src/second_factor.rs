@@ -217,10 +217,15 @@ pub(crate) async fn continue_login(
     };
     // Counted against the address before the Registry is read, whether or not the sign-in is
     // there, so a client naming sign-ins at random is held off before it reads the store. A right
-    // step takes it back, so an office behind one address is not held off by signing in.
-    let source = gateway.login_guard().source(headers, connection);
-    let counted = gateway
-        .login_guard()
+    // step takes it back, so an office behind one address is not held off by signing in. A ticket
+    // is counted with the tickets, whatever it is refused for.
+    let guard = if proven.is_some() {
+        gateway.ticket_guard()
+    } else {
+        gateway.login_guard()
+    };
+    let source = guard.source(headers, connection);
+    let counted = guard
         .probe(source)
         .await
         .map_err(ApiError::too_many_attempts)?;

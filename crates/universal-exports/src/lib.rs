@@ -370,6 +370,9 @@ pub struct Gateway {
     hashing: Arc<hash_bound::HashBound>,
     /// Refused resumes, apart from `login_guard` so they cost nobody a try at their password.
     resume_guard: std::sync::Arc<std::sync::RwLock<std::sync::Arc<SignInThrottle>>>,
+    /// Refused tickets, apart from `login_guard`: a computer sends its ticket by itself, so those
+    /// of one office cost nobody there a code or a passkey.
+    ticket_guard: std::sync::Arc<std::sync::RwLock<std::sync::Arc<SignInThrottle>>>,
     /// The tries at an attach token, a ticket or a socket, by address, whatever they name.
     attach_guard: Arc<std::sync::Mutex<AttachGuard>>,
     controls: Arc<std::sync::Mutex<ControlBook>>,

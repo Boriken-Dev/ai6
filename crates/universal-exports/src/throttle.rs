@@ -44,6 +44,10 @@ pub(crate) const DEVICE_COOKIE: &str = "__Secure-ai6_device";
 /// The family of the requests that are no guesses: challenges asked for, factors begun.
 const ASKED: &str = "throttle-asked";
 
+/// The family of the ticket exchanges only begun, apart from [`ASKED`] so they cost nobody behind
+/// the same address a passkey challenge.
+const TICKETS_ASKED: &str = "throttle-ticket-asked";
+
 /// The seconds over which requests that are no guesses are counted, attaches too.
 pub(crate) const ASKED_WINDOW_S: u64 = 60;
 
@@ -156,13 +160,15 @@ impl Default for LoginLimits {
     }
 }
 
-/// Which budget a throttle keeps: the login routes', the resume route's, or the attach routes'.
+/// Which budget a throttle keeps: the login routes', the resume route's, the attach routes', or
+/// that of the tickets of single sign-on, which a computer sends by itself.
 /// Each has a family of documents of its own, so one never spends another's tries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
     Login,
     Resume,
     Attach,
+    Ticket,
 }
 
 impl Scope {
@@ -172,6 +178,15 @@ impl Scope {
             Self::Login => "throttle-login",
             Self::Resume => "throttle-resume",
             Self::Attach => "throttle-attach",
+            Self::Ticket => "throttle-ticket",
+        }
+    }
+
+    /// The family of the scope's requests that are no guesses.
+    const fn asked(self) -> &'static str {
+        match self {
+            Self::Ticket => TICKETS_ASKED,
+            Self::Login | Self::Resume | Self::Attach => ASKED,
         }
     }
 }
@@ -580,7 +595,7 @@ impl SignInThrottle {
         let throttle = kept(limits.tries, scope.family(), relay.as_ref());
         let mut asked = limits.tries;
         asked.window_s = ASKED_WINDOW_S;
-        let asks = kept(asked, ASKED, relay.as_ref());
+        let asks = kept(asked, scope.asked(), relay.as_ref());
         let registry_wait = relay
             .as_ref()
             .map(|relay| relay.limits().relay.registry_wait.0);
@@ -796,9 +811,9 @@ impl SignInThrottle {
     }
 
     /// Counts a request that is no guess and that nobody judges, but makes the gateway store
-    /// something: a passkey challenge (no `person` yet), or a factor or passkey a signed-in
-    /// `person` begins to set up. As many a minute as may fail in a window; the count stands
-    /// whatever comes of it. `Some(wait)` when it is one too many.
+    /// something: a passkey challenge or a ticket exchange begun (no `person` yet), or a factor
+    /// or passkey a signed-in `person` begins to set up. As many a minute as may fail in a
+    /// window; the count stands whatever comes of it. `Some(wait)` when it is one too many.
     pub(crate) async fn asked(&self, source: IpAddr, person: Option<&str>) -> Option<Duration> {
         let throttle = Arc::clone(&self.asks);
         let address = Self::known(source);

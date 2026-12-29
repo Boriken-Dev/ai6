@@ -114,9 +114,9 @@ async fn round(
     let Some(ticket) = presented(headers, settings.header_bytes)? else {
         return challenge(None);
     };
-    let source = gateway.login_guard().source(headers, address);
-    let counted = gateway
-        .login_guard()
+    let guard = gateway.ticket_guard();
+    let source = guard.source(headers, address);
+    let counted = guard
         .probe(source)
         .await
         .map_err(ApiError::too_many_attempts)?;
@@ -135,8 +135,9 @@ async fn round(
     let ended = match ask(&negotiating, negotiation).await {
         Ok(NegotiationStep::Continue(next)) => {
             // No guess and no failure, but the provider now keeps something for this address:
-            // counted as a passkey challenge is. One too many stays a failure as well.
-            if let Some(wait) = gateway.login_guard().asked(source, None).await {
+            // counted as a passkey challenge is, apart from those. One too many stays a failure
+            // as well.
+            if let Some(wait) = guard.asked(source, None).await {
                 return Err(ApiError::too_many_attempts(wait));
             }
             counted.not_judged().await;
