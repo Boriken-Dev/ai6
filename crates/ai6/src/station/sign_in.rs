@@ -19,7 +19,7 @@ use coqui_acp_api::{
 use coqui_acp_harness::LocalSpawner;
 use guatiao::schema::SchemaRef;
 
-use crate::directorates::m::provider_secrets::is_secret;
+use crate::directorates::m::provider_secrets::{in_place, is_secret};
 use crate::directorates::q::Account;
 use crate::directorates::q::sign_in::SignedIn;
 use crate::provider_settings::ChosenSettings;
@@ -190,7 +190,8 @@ pub fn sign_in(
         .logins
         .iter()
         .find(|login| login.id == chosen)
-        .and_then(|login| SchemaRef::new(&login.inputs));
+        .map(|login| in_place(&login.inputs));
+    let method_inputs = method_inputs.as_deref().and_then(SchemaRef::new);
     for (key, _) in inputs {
         let field = method_inputs.as_ref().and_then(|schema| schema.find(key));
         match field {
@@ -412,7 +413,8 @@ impl<I: BufRead + Send + 'static, O: Write + Send + 'static> LoginPrompter for T
     fn ask(&self, form: LoginForm) -> Result<LoginAnswer, ProviderError> {
         let mut io = self.io();
         let bad = |why: &str| ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, why);
-        let schema = SchemaRef::new(&form.schema).ok_or_else(|| bad("the form has no schema"))?;
+        let schema = in_place(&form.schema);
+        let schema = SchemaRef::new(&schema).ok_or_else(|| bad("the form has no schema"))?;
         writeln!(io.1, "{}", form.title).map_err(|error| io_error(&error))?;
         let mut values = ChosenSettings::new();
         let mut secrets = Credentials::new();

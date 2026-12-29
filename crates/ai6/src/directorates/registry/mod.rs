@@ -7,6 +7,7 @@
 //! [`FileRegistry`](store::FileRegistry) directory, or with the `sqlite` or `postgres`
 //! feature a SQL database (`sql::SqlRegistry`).
 
+pub mod account_logins;
 pub mod accounts;
 pub mod agent_links;
 pub mod agent_records;

@@ -240,6 +240,7 @@ pub use directorates::q::{
     SecretFields, SecretInstance, SecretKeeper, SecretLease, SecretLeaseRequest, SecretProvider,
     SecretProviderOffers, SecretProviderWrapper, SecretSource, SecretValue,
 };
+pub use directorates::registry::account_logins::SharedLogin;
 pub use directorates::registry::accounts::{
     AccountBook, AccountCandidate, AccountClaim, AccountClaimRequest, AccountProfile, AccountRef,
     AccountState, AccountUse, LoginRequest, LoginRequestAction, LoginState, QuotaWindow,

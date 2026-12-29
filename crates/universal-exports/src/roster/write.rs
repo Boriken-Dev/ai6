@@ -23,8 +23,12 @@ pub(crate) async fn records(
             .await
             .unwrap_or_default()
     };
-    // The policy in force, to say which settings of the assistant record differ from it.
-    let policy = if record == ConfigRecord::Assistant {
+    // The policy in force, to say which settings of the assistant record differ from it, and which of a secret
+    // provider's hold a credential as a value.
+    let policy = if matches!(
+        record,
+        ConfigRecord::Assistant | ConfigRecord::SecretProvider
+    ) {
         let gateway = gateway.clone();
         tokio::task::spawn_blocking(move || gateway.effective_policy().ok())
             .await
@@ -49,8 +53,11 @@ pub(crate) async fn records(
             .map(|(key, mut definition)| RosterRecord {
                 // The revision is of what is stored; what is shown holds no credential.
                 revision: token(Some(&definition)),
-                settings_differ: match (&policy, record == ConfigRecord::Assistant) {
-                    (Some(policy), true) => definition
+                settings_differ: match (&policy, record) {
+                    (Some(policy), ConfigRecord::SecretProvider) => {
+                        written_credentials(policy, &key, &definition, &reports)
+                    }
+                    (Some(policy), _) => definition
                         .read::<AssistantSettings>()
                         .map(|settings| {
                             policy
@@ -81,6 +88,29 @@ pub(crate) async fn records(
             })
             .collect(),
     }))
+}
+
+/// What `policy` says of the credentials the secret provider record `key` holds written as a value: the settings are
+/// named, never the texts.
+fn written_credentials(
+    policy: &ai6::directorates::m::policies::EffectivePolicy,
+    key: &str,
+    definition: &StoredRecord,
+    reports: &ai6::providers::Reports,
+) -> Vec<String> {
+    let record = ConfigRecord::SecretProvider;
+    let written = crate::config_secrets::written_credentials(record, definition, reports)
+        .into_iter()
+        .map(|(path, _)| format!("{}.{key}.{}", record.name(), path.join(".")))
+        .collect();
+    let facts =
+        ai6::directorates::m::policies::StationFacts::default().with_written_credentials(written);
+    let findings = policy.judge_facts(&facts).unwrap_or_default();
+    findings
+        .into_iter()
+        .filter(|finding| finding.key == "records.inline_credentials")
+        .map(|finding| finding.line())
+        .collect()
 }
 
 /// `GET /v1/user/roster/{kind}/schema`: needs `roster.read`. The record's schema, the form that

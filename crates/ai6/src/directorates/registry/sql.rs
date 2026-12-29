@@ -28,6 +28,7 @@
 mod access_tokens;
 #[cfg(test)]
 mod access_tokens_tests;
+mod account_logins;
 mod accounts;
 #[cfg(test)]
 mod accounts_tests;
@@ -427,6 +428,15 @@ fn records_stops() -> io::Result<RecordSchema> {
 fn records_lifetimes() -> io::Result<RecordSchema> {
     Ok(RecordSchema::builder("ai6_records_lifetimes", 1)
         .table(&lifetimes::TABLE)
+        .require_hold()
+        .build()?)
+}
+
+/// The logins pool accounts lead to: as [`records_stops`], a table a later build added without
+/// moving a row, which an earlier build leaves alone.
+fn records_account_logins() -> io::Result<RecordSchema> {
+    Ok(RecordSchema::builder("ai6_records_account_logins", 1)
+        .table(&account_logins::TABLE)
         .require_hold()
         .build()?)
 }

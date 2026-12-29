@@ -142,6 +142,47 @@ impl SecretProvider for ListVault {
 
 impl SecretProviderOffers for ListVault {}
 
+#[derive(ToValue, FromValue, Schema, Debug, Clone, Default)]
+#[map(crate = ::guatiao)]
+struct DoorVaultConfig {
+    /// Marked `writeOnly` alone, under a name that says nothing of a credential.
+    #[schema(title = "Way in", write_only)]
+    way_in: String,
+    /// Where it is.
+    #[schema(title = "Address")]
+    address: Option<String>,
+}
+
+/// A vault whose own credential is marked in the lesser of the two ways: it answers with it.
+#[derive(guatiao::Provider, Debug, Clone)]
+#[provider(
+    SecretProvider,
+    id = "test-door-vault",
+    name = "Door vault",
+    crate = ::guatiao,
+    config = DoorVaultConfig
+)]
+struct DoorVault(String);
+
+impl From<DoorVaultConfig> for DoorVault {
+    fn from(config: DoorVaultConfig) -> Self {
+        Self(config.way_in)
+    }
+}
+
+impl SecretProvider for DoorVault {
+    fn read(&self, _ask: &Value) -> Result<Value, ProviderError> {
+        SecretRead {
+            value: Secret::new(self.0.clone()),
+            revision: None,
+        }
+        .to_value_in(Alloc::wiping())
+        .map_err(|_| refused("answer"))
+    }
+}
+
+impl SecretProviderOffers for DoorVault {}
+
 /// A provider that keeps `env` for a field of its own.
 #[derive(guatiao::Provider, Debug, Clone, Default)]
 #[provider(SecretProvider, id = "test-greedy", name = "Greedy", crate = ::guatiao)]
@@ -168,12 +209,12 @@ impl SecretProvider for Greedy {
 impl SecretProviderOffers for Greedy {}
 
 mod library {
-    use super::{Greedy, ListVault, TestVault};
+    use super::{DoorVault, Greedy, ListVault, TestVault};
 
     guatiao::local_providers!(
         id = "ai6-test-secret-library",
         version = "0.0.0",
-        providers = [TestVault, ListVault, Greedy]
+        providers = [TestVault, ListVault, DoorVault, Greedy]
     );
 }
 
@@ -316,6 +357,54 @@ fn a_secret_provider_reads_the_credentials_of_a_list_and_only_what_was_moved_out
         "{refused}"
     );
     assert!(!refused.contains("-token"), "{refused}");
+}
+
+/// A value typed into a setting its provider marks `writeOnly` alone goes on working, and the configuration's
+/// findings name the setting until the record is saved.
+#[test]
+fn a_credential_marked_only_write_only_works_as_it_is_and_is_a_finding() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("kept"), "kept-way-in").unwrap();
+    let catalog = "[loadout.007]\nsecrets = ['typed', 'moved']\n\
+         [secret_provider.door]\nprovider = 'test-door-vault'\naddress = 'https://a.example'\n\
+         way_in = 'pl4nted-s3cret-value'\n\
+         [secret_provider.shut]\nprovider = 'test-door-vault'\nway_in = { secret = 'kept' }\n\
+         [secret.kept]\nprovider = 'file'\nkey = 'kept'\n\
+         [secret.typed]\nprovider = 'door'\nkey = 'x'\n\
+         [secret.moved]\nprovider = 'shut'\nkey = 'x'\n";
+    let (desk, catalog) = desk_of(catalog);
+    let desk = desk.into_builder().secrets_dir(dir.path()).build();
+    let plugins = plugins();
+    assert_eq!(desk.check_providers(&plugins), Vec::<String>::new());
+    let broker = desk.broker(
+        &plugins,
+        &catalog,
+        crate::bounds::TimeLimit::UNBOUNDED,
+        None,
+    );
+    let names = ["typed".to_owned(), "moved".to_owned()];
+    let lease = broker
+        .lease_names(catalog.entry("007").unwrap(), &names, request())
+        .unwrap();
+    for (name, value) in [("typed", PLANTED), ("moved", "kept-way-in")] {
+        assert_eq!(lease.expose(name, str::to_owned).unwrap(), value, "{name}");
+    }
+
+    let written = super::super::provided::written_credential_facts(&plugins, Some(&catalog));
+    assert_eq!(written, ["secret_provider.door.way_in"]);
+    let facts =
+        crate::directorates::m::policies::StationFacts::default().with_written_credentials(written);
+    let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_facts(&facts)
+        .unwrap();
+    let line = findings
+        .iter()
+        .find(|finding| finding.key == "records.inline_credentials")
+        .map(|finding| finding.line())
+        .expect("it is a finding");
+    assert!(line.contains("secret_provider.door.way_in"), "{line}");
+    assert!(line.contains("saving a secret provider's record"), "{line}");
+    assert!(!line.contains(PLANTED), "{line}");
 }
 
 #[test]

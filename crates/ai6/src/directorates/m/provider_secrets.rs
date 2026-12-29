@@ -12,12 +12,12 @@
 //! Anything that shows the record shows a reference as it is and a literal as [`REDACTED`], and a
 //! write that sends [`REDACTED`] back leaves the stored literal as it was.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use guatiao::schema::read::{FieldRef, SchemaRef};
-use guatiao::schema::vocab;
+use guatiao::schema::read::{FieldRef, Kind, SchemaRef};
+use guatiao::schema::{inline_refs, vocab};
 use guatiao::value::error::MAX_DEPTH;
-use guatiao::value::read::bool_or;
 use guatiao::{List, Map, TryAsMut, TryAsRef, Value};
 pub use zeroize::Zeroizing;
 
@@ -26,44 +26,53 @@ use crate::bootstrap::SecretRef;
 /// What a secret-bearing literal is shown as.
 pub const REDACTED: &str = "<redacted>";
 
-/// Whether `field` holds a secret: its schema sets `x-sensitive` or `writeOnly`, by itself, on what an optional
-/// wraps (`anyOf: [X, null]`) or on a member of an `allOf`: what guatiao's `redact` hides whole. A `$ref` that was
-/// not put in place says nothing here.
+/// Whether `field` holds a secret: guatiao's own answer ([`FieldRef::is_secret`]), but of a `$ref` that is still
+/// there after [`in_place`]. It leads nowhere, so nothing says what it declares: guatiao takes it for a secret, and
+/// here only a mark beside it does.
 #[must_use]
 pub fn is_secret(field: &FieldRef<'_>) -> bool {
-    fn marks(schema: &Value, depth: u32) -> bool {
-        // Past the depth guatiao reads, a mark can't be ruled out.
-        if depth >= MAX_DEPTH {
-            return true;
-        }
-        let Some(schema) = TryAsRef::<Map>::try_as_ref(schema) else {
-            return false;
-        };
-        let members = |keyword: &str| {
-            schema
-                .get(keyword)
-                .and_then(TryAsRef::<List>::try_as_ref)
-                .map(|members| &members[..])
-                .unwrap_or_default()
-        };
-        let null = |member: &Value| {
-            TryAsRef::<Map>::try_as_ref(member)
-                .and_then(|member| member.get(vocab::TYPE))
-                .and_then(TryAsRef::<str>::try_as_ref)
-                == Some(vocab::TYPE_NULL)
-        };
-        bool_or(schema.get(vocab::X_SENSITIVE), false)
-            || bool_or(schema.get(vocab::WRITE_ONLY), false)
-            || members(vocab::ALL_OF)
-                .iter()
-                .any(|member| marks(member, depth + 1))
-            || match members(vocab::ANY_OF) {
-                [one, other] if null(other) => marks(one, depth + 1),
-                [other, one] if null(other) => marks(one, depth + 1),
-                _ => false,
-            }
+    if !matches!(field.kind(), Kind::Unknown(vocab::REF)) {
+        return field.is_secret();
     }
-    marks(field.as_value(), 0)
+    let beside = without_reference(field.as_value(), 0);
+    FieldRef::new(field.key(), &beside).is_some_and(|field| field.is_secret())
+}
+
+/// `schema` without the `$ref` it holds itself, on what an optional wraps or on a member of an `allOf`.
+fn without_reference(schema: &Value, depth: u32) -> Value {
+    let mut bare = schema.clone();
+    if depth < MAX_DEPTH
+        && let Some(schema) = TryAsMut::<Map>::try_as_mut(&mut bare)
+    {
+        schema.remove(vocab::REF);
+        for wrapper in [vocab::ALL_OF, vocab::ANY_OF] {
+            let members = schema
+                .get_mut(wrapper)
+                .and_then(TryAsMut::<List>::try_as_mut);
+            for member in members.into_iter().flat_map(|members| members.iter_mut()) {
+                *member = without_reference(member, depth + 1);
+            }
+        }
+    }
+    bare
+}
+
+/// `schema` with every `$ref` to a definition of its own replaced by that definition, so that a field declared by
+/// one is judged by what it leads to; as it is when it holds none.
+#[must_use]
+pub fn in_place(schema: &Value) -> Cow<'_, Value> {
+    let mut left = vec![schema];
+    while let Some(value) = left.pop() {
+        if let Some(table) = TryAsRef::<Map>::try_as_ref(value) {
+            if table.get(vocab::REF).is_some() {
+                return inline_refs(schema).map_or(Cow::Borrowed(schema), Cow::Owned);
+            }
+            left.extend(table.iter().map(|entry| entry.value()));
+        } else if let Some(items) = TryAsRef::<List>::try_as_ref(value) {
+            left.extend(items.iter());
+        }
+    }
+    Cow::Borrowed(schema)
 }
 
 /// Which fields of a provider's configuration hold a credential.
@@ -187,21 +196,19 @@ pub fn holds_literal(value: &Value) -> bool {
     !found.is_empty()
 }
 
-impl<'a> SecretBearing<'a> {
-    /// The fields the provider's schema declares at the top.
-    fn declared(&self) -> Vec<FieldRef<'a>> {
-        self.schema
-            .and_then(SchemaRef::new)
-            .map(|schema| schema.fields().collect())
-            .unwrap_or_default()
-    }
-
+impl SecretBearing<'_> {
     /// The one walk: where each secret-bearing value of `config` stands, at any depth, in a table and in a list
     /// (an entry of a list whose items the schema marks, or a field of the tables a list holds). Redaction, the
     /// move into a sealed secret and the read of a reference all go where this says, so they cannot disagree.
     fn marked(&self, config: &Map) -> Vec<Path> {
+        let schema = self.schema.map(in_place);
+        let declared: Vec<FieldRef<'_>> = schema
+            .as_deref()
+            .and_then(SchemaRef::new)
+            .map(|schema| schema.fields().collect())
+            .unwrap_or_default();
         let mut found = Vec::new();
-        self.look(config, &self.declared(), &mut Vec::new(), &mut found);
+        self.look(config, &declared, &mut Vec::new(), &mut found);
         found
     }
 
@@ -916,6 +923,65 @@ mod tests {
             .unwrap();
         assert_eq!(text(&moved, "once"), Some("read-once"));
         assert_eq!(text(&moved, "maybe.pin"), Some("read-maybe-pin"));
+    }
+
+    /// A setting declared by a `$ref` is what the definition it leads to says, at any depth and through another
+    /// `$ref`; one that leads nowhere is a secret only where a mark stands beside it.
+    #[test]
+    fn a_field_declared_by_a_reference_is_judged_by_what_it_leads_to() {
+        let schema: Value = guatiao_serde::from_serde(json!({"type": "object", "properties": {
+            "pass": {"$ref": "#/$defs/Hidden"},
+            "again": {"$ref": "#/$defs/Alias"},
+            "maybe": {"anyOf": [{"$ref": "#/$defs/Hidden"}, {"type": "null"}]},
+            "login": {"$ref": "#/$defs/Login"},
+            "logins": {"type": "array", "items": {"$ref": "#/$defs/Login"}},
+            "plain": {"$ref": "#/$defs/Shown"},
+            "lost": {"$ref": "#/$defs/Nowhere"},
+            "afar": {"$ref": "https://a.example/schema"},
+            "marked": {"$ref": "#/$defs/Nowhere", "writeOnly": true},
+            "within": {"anyOf": [{"$ref": "#/$defs/Nowhere", "x-sensitive": true}, {"type": "null"}]}},
+            "$defs": {"Hidden": {"type": "string", "writeOnly": true}, "Alias": {"$ref": "#/$defs/Hidden"},
+                "Shown": {"type": "string"},
+                "Login": {"type": "object", "properties": {"user": {"type": "string"},
+                    "pin": {"$ref": "#/$defs/Hidden"}, "under": {"$ref": "#/$defs/Login"}}}}}))
+        .unwrap();
+        let whole = in_place(&schema);
+        let fields = SchemaRef::new(&whole).unwrap();
+        for (key, secret) in [
+            ("pass", true),
+            ("again", true),
+            ("maybe", true),
+            ("login", false),
+            ("plain", false),
+            ("lost", false),
+            ("afar", false),
+            ("marked", true),
+            ("within", true),
+        ] {
+            assert_eq!(is_secret(&fields.find(key).unwrap()), secret, "{key}");
+        }
+        assert!(matches!(in_place(&lists_schema()), Cow::Borrowed(_)));
+
+        let bearing = SecretBearing {
+            schema: Some(&schema),
+            listed: &[],
+        };
+        let mut shown = map_of(json!({"pass": PLANTED, "again": PLANTED, "maybe": PLANTED,
+            "login": {"user": "ada", "pin": PLANTED}, "logins": [{"user": "bob", "pin": PLANTED}],
+            "plain": "a", "lost": "b", "afar": "c", "marked": PLANTED}));
+        bearing.redact(&mut shown);
+        assert_eq!(texts_equal(&shown.clone().into(), PLANTED), 0, "{shown:?}");
+        assert_eq!(texts_equal(&shown.clone().into(), REDACTED), 6, "{shown:?}");
+        for (path, text) in [
+            (&["login", "user"][..], "ada"),
+            (&["plain"], "a"),
+            (&["lost"], "b"),
+            (&["afar"], "c"),
+        ] {
+            let path: Vec<String> = path.iter().map(|step| (*step).to_owned()).collect();
+            let held = lookup(&shown, &path).and_then(TryAsRef::<str>::try_as_ref);
+            assert_eq!(held, Some(text), "{path:?}");
+        }
     }
 
     fn lists_schema() -> guatiao::Value {

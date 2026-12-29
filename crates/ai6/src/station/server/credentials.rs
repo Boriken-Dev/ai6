@@ -402,7 +402,8 @@ impl Finder {
 }
 
 /// Refuses a credential written into the settings themselves, in a field marked `x-sensitive`. One in a field marked
-/// a secret in another way, or in a list, is used as it is until the record is saved, which moves it into a secret.
+/// a secret in another way, or in a list, is used as it is until the record is saved, which moves it into a secret;
+/// meanwhile it is a finding of the configuration ([`super::provided::written_credential_facts`]).
 fn refuse_literals(
     fields: Vec<guatiao::schema::read::FieldRef<'_>>,
     settings: &guatiao::Map,

@@ -11,13 +11,15 @@ higher and a lifted bound (`none`) ranks lowest, so `at_least = "8"` holds for 8
 A credential written as a value in the settings of a provider a record chose (a `secret_provider` record's, an
 Operation's Source, a Theater's transport, an Agent's `handler_settings`, also a route's) is a fact of the default
 policy, `records.inline_credentials`: the finding names the record and the setting (`agent.coder.handler_settings.api_key`),
-never the text. What to do: store the text as a secret, write `{ secret = "<name>" }` in its place and write the record
-again. The gateway does not move such a text into a sealed secret on its own (a pool's accounts have that move; these
-records' shapes have no place for the reference the move would leave), and no command clears the text from the older
+never the text. What to do with a `secret_provider` record: save it in Outer Office, which moves the text into a sealed
+secret (its page says which settings hold one). With the others: store the text as a secret, write `{ secret = "<name>" }`
+in its place and write the record again; the gateway does not move such a text on its own, since these records' shapes have
+no place for the reference the move would leave. No command clears the text from the older
 versions of a record the history kept: they hold it until the history is pruned, and are shown with it hidden. A setting
 counts when its name says it holds a credential (`password`, `passphrase`, `secret`, `token`, `api_key`, `private_key`) and
 is a text; a name that says it names a file, a variable or another secret (`_file`, `_path`, `_env`, `_name`, `_ref`,
-`_var`) does not.
+`_var`) does not. One of a `secret_provider` record counts whatever its name is when the provider's schema marks it a secret:
+marked `x-sensitive`, the Station refuses the provider until the text is moved; marked `writeOnly` alone, it works meanwhile.
 
 Three layers hold policies. The **install** ships the policies `default` (the lists and refusals AI6
 makes, as rules, with their explanations as their notes), `attended` (the default plus

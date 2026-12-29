@@ -7,7 +7,7 @@ use guatiao::{Alloc, FromValue, List, Map, TryAsMut, TryAsRef, Value};
 use guatiao_serde::SerdeValue;
 use serde::{Deserialize, Serialize};
 
-use crate::directorates::m::provider_secrets::{SecretBearing, is_secret};
+use crate::directorates::m::provider_secrets::{SecretBearing, in_place, is_secret};
 use crate::directorates::q::SecretProvider;
 use crate::provider_settings::ChosenSettings;
 
@@ -723,11 +723,9 @@ fn refuse_credentials_of_a_sign_in(
     schema_value: &Value,
     settings: &ChosenSettings,
 ) -> Result<(), String> {
-    let Some(schema) = SchemaRef::new(schema_value) else {
-        return Ok(());
-    };
+    let credentials = credential_keys(schema_value);
     for (key, _) in settings.iter() {
-        if schema.find(key).is_some_and(|field| is_secret(&field)) {
+        if credentials.iter().any(|credential| credential == key) {
             return Err(format!(
                 "{path}: {key:?} of provider {provider:?} kind {kind:?} is a credential, and the account takes its credentials from the provider's sign-in (credentials = \"sign-in\"): leave it out of the settings"
             ));
@@ -778,7 +776,7 @@ fn named_secret(value: &Value) -> bool {
 /// ([`is_secret`]).
 #[must_use]
 pub fn credential_keys(schema: &Value) -> Vec<String> {
-    SchemaRef::new(schema)
+    SchemaRef::new(&in_place(schema))
         .map(|schema| {
             schema
                 .fields()
@@ -828,6 +826,7 @@ pub fn check_kind_schema(
         .as_ref()
         .map(|schema| schema.fields().collect())
         .unwrap_or_default();
+    let credentials = credential_keys(schema_value);
     for (key, value) in settings.iter() {
         let Some(field) = allowed.iter().find(|field| field.key() == key) else {
             let names: Vec<&str> = allowed.iter().map(FieldRef::key).collect();
@@ -840,7 +839,7 @@ pub fn check_kind_schema(
                 "{path}: provider {provider:?} kind {kind:?} has no setting {key:?} ({has})"
             ));
         };
-        if is_secret(field) {
+        if credentials.iter().any(|credential| credential == key) {
             check_credential(path, provider, kind, key, value, inline)?;
         } else {
             validate_value(*field, value).map_err(|error| {
@@ -927,6 +926,10 @@ fn check_settings(
         Some(written) => written.clone(),
         None => Map::new(),
     };
+    let credentials = match entry.schema.as_deref() {
+        Some(schema) if kind == <dyn SecretProvider>::NAME => credential_keys(schema),
+        _ => Vec::new(),
+    };
     for entry in given.iter() {
         let (key, held): (&str, &Value) = (entry.key(), entry.value());
         let Some(field) = allowed.iter().find(|field| field.key() == key) else {
@@ -941,8 +944,7 @@ fn check_settings(
             ));
         };
         // Whether what a reference names is long enough, or of the right form, is seen when it is read.
-        if kind == <dyn SecretProvider>::NAME
-            && is_secret(field)
+        if credentials.iter().any(|credential| credential == key)
             && given_by_reference(settings.get(key))
         {
             continue;

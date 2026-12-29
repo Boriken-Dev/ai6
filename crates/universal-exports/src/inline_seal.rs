@@ -2908,6 +2908,24 @@ mod tests {
             texts.join("\n")
         };
         assert!(kept().contains(earlier), "the name `unlock` says nothing");
+        // Until it is saved, the record's page says which setting holds one, and what saving does.
+        let page = async || -> serde_json::Value {
+            let url = format!("{}/v1/user/roster/secret_provider", rig.served.base);
+            let read = reqwest::Client::new().get(url);
+            let read = read.bearer_auth(&rig.served.operator).send().await.unwrap();
+            assert_eq!(read.status(), StatusCode::OK);
+            read.json().await.unwrap()
+        };
+        let shown = page().await;
+        let said = shown["records"][0]["settings_differ"].as_array().unwrap();
+        assert_eq!(said.len(), 1, "{shown}");
+        let line = said[0].as_str().unwrap();
+        assert!(line.contains("secret_provider.v.unlock"), "{line}");
+        assert!(
+            line.contains("moves the text into a sealed secret"),
+            "{line}"
+        );
+        assert!(!shown.to_string().contains(earlier), "{shown}");
         let mut typed = vault(LATER);
         typed["login"] = json!({"user": "u", "pin": "sk-planted-pin-77"});
         let (status, answer) = put_vault(&rig, &rig.served.operator, typed).await;
@@ -2948,6 +2966,11 @@ mod tests {
         for value in [earlier, LATER, "sk-planted-pin-77"] {
             assert!(!seen.contains(value), "{seen}");
         }
+        let shown = page().await;
+        assert!(
+            shown["records"][0].get("settings_differ").is_none(),
+            "{shown}"
+        );
         assert!(
             kept().contains("https://a.example"),
             "the rest of a version stays"

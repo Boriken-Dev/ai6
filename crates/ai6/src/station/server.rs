@@ -789,6 +789,7 @@ where
             .vault()
             .map_or_else(Default::default, |vault| vault.sealing_facts(unix_now()));
         let inline_pool_credentials = provided::inline_credential_facts(&plugins, catalog);
+        let written_credentials = provided::written_credential_facts(&plugins, catalog);
         let elevated = crate::station::elevation::is_elevated().unwrap_or(true);
         let input = settings_report::StationEvalInput {
             station_id: &station_id,
@@ -799,6 +800,7 @@ where
             elevated,
             sealing,
             inline_pool_credentials,
+            written_credentials,
             bootstrap: bootstrap_keys.as_ref(),
             plugin_scan: Some(&plugins.scan_summary().policy_keys),
             system_limits: system_policies

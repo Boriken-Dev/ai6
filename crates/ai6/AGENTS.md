@@ -1504,7 +1504,8 @@ interpreters may never read; the state and secrets directories always are, sent 
 stored text back at the same place. A caller asks first what else the write changes:
 
 ```rust
-pub fn is_secret(field: &guatiao::schema::read::FieldRef<'_>) -> bool   // `x-sensitive` or `writeOnly`, by itself, on what an optional wraps or on a member of an `allOf`
+pub fn is_secret(field: &guatiao::schema::read::FieldRef<'_>) -> bool   // guatiao's `FieldRef::is_secret`, but a `$ref` that leads nowhere is one only by a mark beside it
+pub fn in_place(schema: &guatiao::Value) -> Cow<'_, guatiao::Value>   // each `$ref` to a definition of the schema's own replaced by it: ask `is_secret` of its fields
 pub fn holds_literal(value: &guatiao::Value) -> bool   // a text that is no part of a secret reference, at any depth
 pub fn held_paths(sent: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_destinations(sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
@@ -4204,20 +4205,27 @@ impl QuotaWindow { pub fn new(name, observed_at: f64) -> Self; .used_permille(u1
     pub fn use_at(&self, now: f64, unknown: u16) -> u16 }   // 0 once reset; `unknown` when no figure
 #[non_exhaustive] pub struct AccountProfile { pub handler: String, pub kind: String,
     pub operations: Vec<String>, pub priority: i64, pub max_concurrent: Option<usize>,
-    pub labels: BTreeMap<String, String> }   // never a secret name or directory
+    pub labels: BTreeMap<String, String>,   // never a secret name or directory
+    pub login: Option<String> }   // a digest that names the login it leads to; accounts that name one share its limit, windows and max_concurrent.
+                                  // Not serialized: the Registry keeps it beside the record (`ai6_rec_account_logins`, or `<account>.logins`)
 impl AccountProfile { pub fn of(pool: &AccountPool, account: &str, operations: Vec<String>) -> Option<Self> }
 #[non_exhaustive] pub struct AccountState { pub account: AccountRef,
     pub profiles: BTreeMap<String /* Station */, AccountProfile>,
     pub active: Vec<AccountClaim>, pub windows: Vec<QuotaWindow>, pub limited_until: Option<f64>,
     pub sign_in_needed: Option<String> /* why the provider refused the login; never lapses */,
     pub last_used: Option<f64>, pub daily_tokens: BTreeMap<String /* YYYY-MM-DD UTC */, u64>,
-    pub login: Option<LoginState>, pub usage_request: Option<UsageRequest> }
+    pub login: Option<LoginState>, pub usage_request: Option<UsageRequest>,
+    pub shared: SharedLogin }   // as a book answers it: `limited_until` and `windows` are then the login's; never stored
+#[non_exhaustive] pub struct SharedLogin { pub accounts: Vec<AccountRef>, pub active: Vec<AccountClaim>,
+    pub max_concurrent: Option<usize> }   // what the other accounts over the login say; empty when there is none
 #[non_exhaustive] pub struct UsageRequest { pub by: String, pub at: f64, pub done_at: Option<f64>,
     pub result: Option<String> /* `read`, `reading from 5s ago`, `not read: why`; no credential */ }
 impl UsageRequest { pub fn new(by, at: f64) -> Self; pub fn waits(&self) -> bool }   // nobody has answered
 impl AccountState { pub fn new(AccountRef) -> Self;
     pub fn profile(&self) -> Option<AccountProfile>;   // first Station's settings, operations of every Station
     pub fn live_claims(&self, now) -> impl Iterator<Item = &AccountClaim>;
+    pub fn runs_on_login(&self, now) -> usize;   // its live claims and those of the others over its login
+    pub fn login_cap(&self, own: Option<usize>) -> Option<usize>;   // the least of `own` and the others' max_concurrent
     pub fn is_limited(&self, now) -> bool; pub fn highest_use(&self, now, unknown: u16) -> u16; pub fn tokens_on_day(&self, now: i64) -> u64 }
 pub struct AccountCandidate { pub account: String, pub priority: i64, pub max_concurrent: Option<usize> }
 pub struct AccountClaimRequest;   // ::new(&AccountPool, station, mission, ttl) .prefer(account) .excluding(account) .only(account)
@@ -4239,7 +4247,7 @@ pub trait AccountStore {
     fn limit_account_for(&self, account: &AccountRef, reset: Option<f64>, fallback: Duration, horizon: Duration, now: f64) -> io::Result<f64>;
                                                                                                 // the instant it is limited until: `reset` while ahead, else `fallback` on, never past `horizon` on, all
                                                                                                 // added to the clock limits are judged by (the database's on SQL, `now` on files); a later limit is kept
-    fn clear_account_limit(&self, account: &AccountRef) -> io::Result<bool>;                   // whether it had one
+    fn clear_account_limit(&self, account: &AccountRef) -> io::Result<bool>;                   // and of the others over its login; whether there was one
     fn registry_clock(&self, station_now: f64) -> io::Result<f64>;                             // the clock limits and renewals are judged by: the database's on SQL, `station_now` on files
     fn mark_sign_in_needed(&self, account: &AccountRef, why: &str) -> io::Result<()>;          // its Runs go to another account until cleared
     fn clear_sign_in_needed(&self, account: &AccountRef) -> io::Result<bool>;                  // a login sealed or renewed clears it too
@@ -8545,6 +8553,6 @@ has rolled.
   after a failure) is judged by, `AccountStore::registry_clock`.
 - `directorates::m::placement::Degradation.kind` `charge-limit`: a charge whose every route is out at a limit that names its end; the subject
   is the charge's scope.
-- `directorates::m::policies::facts::RecordFacts` (`StationFacts.records`, `StationFacts::with_record_credentials`): `records.inline_credentials`,
+- `directorates::m::policies::facts::RecordFacts` (`StationFacts.records`, `StationFacts::with_record_credentials`, and `with_written_credentials` with what `RecordFacts::written_in_secret_providers` finds by the loaded providers' schemas): `records.inline_credentials`,
   the settings of a `secret_provider`, an Operation's Source, a Theater's transport and an Agent's (or route's) handler that hold a credential
   as a text, each `family.record.setting`, never the text.

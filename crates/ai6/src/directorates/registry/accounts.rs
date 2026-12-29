@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use super::account_logins::{self, SharedLogin};
 use super::limits::AccountLimits;
 use super::store::{FileRegistry, invalid_data};
 use crate::directorates::medical::usage::utc_day;
@@ -200,6 +201,11 @@ pub struct AccountProfile {
     /// Its login is kept sealed in the Registry: it has none to show until one is added.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sealed_login: bool,
+    /// Names the login the account leads to, and tells nothing of it: the accounts that name the
+    /// same share its limit and `max_concurrent`. `None` where the Station cannot say. The Registry
+    /// keeps it beside the record, whose stored profile an earlier build reads.
+    #[serde(skip)]
+    pub login: Option<String>,
 }
 
 impl AccountProfile {
@@ -219,6 +225,7 @@ impl AccountProfile {
             max_concurrent: account.concurrency(),
             labels: account.labels().clone(),
             sealed_login: account.keeps_login_files(),
+            login: None,
         })
     }
 }
@@ -404,6 +411,10 @@ pub struct AccountState {
     /// The last time a person asked for its usage to be read now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage_request: Option<UsageRequest>,
+    /// What the other accounts over its login say of it, as an [`AccountBook`] answers it; never
+    /// stored.
+    #[serde(skip)]
+    pub shared: SharedLogin,
 }
 
 impl AccountState {
@@ -420,6 +431,7 @@ impl AccountState {
             daily_tokens: BTreeMap::new(),
             login: None,
             usage_request: None,
+            shared: SharedLogin::default(),
         }
     }
 
@@ -441,6 +453,25 @@ impl AccountState {
     /// The claims still live at `now`.
     pub fn live_claims(&self, now: f64) -> impl Iterator<Item = &AccountClaim> {
         self.active.iter().filter(move |claim| claim.expires >= now)
+    }
+
+    /// The logins the Stations say it leads to.
+    pub(super) fn logins(&self) -> impl Iterator<Item = &str> {
+        self.profiles
+            .values()
+            .filter_map(|profile| profile.login.as_deref())
+    }
+
+    /// How many Runs are on its login at `now`: its own, and those of the other accounts over it.
+    pub fn runs_on_login(&self, now: f64) -> usize {
+        let others = self.shared.active.iter();
+        self.live_claims(now).count() + others.filter(|claim| claim.expires >= now).count()
+    }
+
+    /// The most Runs its login takes at once, where `own` is the account's `max_concurrent`: the
+    /// least that any account over the login sets.
+    pub fn login_cap(&self, own: Option<usize>) -> Option<usize> {
+        account_logins::least(own, self.shared.max_concurrent)
     }
 
     /// Whether its provider refuses work at `now`.
@@ -602,7 +633,7 @@ impl AccountClaimRequest {
 
 /// Which account a pool's `strategies` pick among `candidates` at `now`, given their states: each
 /// [`PoolStrategy`] settles the ties the ones before it left, after `prefer` when it has room. An account has room when it is
-/// not limited and has fewer live claims than its `max_concurrent`; one whose provider
+/// not limited and its login has fewer live claims than its `max_concurrent`; one whose provider
 /// reported no use counts as `unknown_use` thousandths used. An account whose login is kept sealed
 /// also needs a login that `station` may use.
 pub fn choose_account<'a>(
@@ -614,11 +645,7 @@ pub fn choose_account<'a>(
     unknown_use: u16,
     station: &str,
 ) -> Option<&'a AccountCandidate> {
-    let active = |name: &str| {
-        states
-            .get(name)
-            .map_or(0, |state| state.live_claims(now).count())
-    };
+    let active = |name: &str| states.get(name).map_or(0, |state| state.runs_on_login(now));
     let terms = Terms {
         strategies,
         prefer,
@@ -638,7 +665,7 @@ struct Terms<'a> {
     station: &'a str,
 }
 
-/// [`choose_account`], with the live claims on each account by its name.
+/// [`choose_account`], with the live claims on each account's login by the account's name.
 fn choose_among<'a, 's>(
     terms: &Terms<'_>,
     candidates: &'a [AccountCandidate],
@@ -661,7 +688,9 @@ fn choose_among<'a, 's>(
             let state = state_of(&candidate.account);
             pool_pick::Entry {
                 priority: candidate.priority,
-                max_concurrent: candidate.max_concurrent,
+                max_concurrent: state.map_or(candidate.max_concurrent, |state| {
+                    state.login_cap(candidate.max_concurrent)
+                }),
                 active: active(&candidate.account),
                 used_permille: Some(
                     state.map_or(unknown_use, |state| state.highest_use(now, unknown_use)),
@@ -688,8 +717,8 @@ fn choose_among<'a, 's>(
 }
 
 impl AccountClaimRequest {
-    /// The candidate that takes the Run at `now`, given each account's record and how many
-    /// other Runs are on it, by name.
+    /// The candidate that takes the Run at `now`, given each account's record, which the others
+    /// over its login were joined to, and how many other Runs are on that login, by name.
     pub(super) fn choose<'s>(
         &self,
         now: f64,
@@ -762,7 +791,9 @@ fn claim_among(
     limits: &AccountLimits,
 ) -> (Option<AccountRef>, Vec<AccountState>) {
     let chosen = {
-        let pool: BTreeMap<&str, &AccountState> = all
+        let mut joined = all.clone();
+        account_logins::share(&mut joined);
+        let pool: BTreeMap<&str, &AccountState> = joined
             .iter()
             .filter(|state| state.account.pool == request.pool)
             .map(|state| (state.account.account.as_str(), state))
@@ -771,7 +802,8 @@ fn claim_among(
             pool.get(name).map_or(0, |state| {
                 state
                     .live_claims(now)
-                    .filter(|claim| claim.mission != request.mission)
+                    .chain(state.shared.active.iter())
+                    .filter(|claim| claim.expires >= now && claim.mission != request.mission)
                     .count()
             })
         };
@@ -1044,7 +1076,8 @@ pub trait AccountStore {
         now: f64,
     ) -> io::Result<f64>;
 
-    /// Lifts an account's limit; whether it had one.
+    /// Lifts an account's limit, and that of every other account over its login; whether there
+    /// was one.
     ///
     /// # Errors
     ///
@@ -1074,7 +1107,9 @@ pub trait AccountStore {
     fn record_account_usage(&self, account: &AccountRef, tokens: u64, now: i64) -> io::Result<()>;
 
     /// Every account recorded, with the instant to judge them at: `now` in a Registry of files,
-    /// the database's clock in one.
+    /// the database's clock in one. Accounts over one login ([`AccountProfile::login`]) each have
+    /// its limit and its windows, whichever of them they were reported for, and the others' Runs in
+    /// [`AccountState::shared`].
     ///
     /// # Errors
     ///
@@ -1136,6 +1171,14 @@ impl FileRegistry {
             .join(format!("{}.json", account.account))
     }
 
+    /// Where the logins the Stations say an account leads to are kept, by Station: a file of its
+    /// own, which an earlier build passes over.
+    fn logins_path(&self, account: &AccountRef) -> PathBuf {
+        self.accounts_dir()
+            .join(&account.pool)
+            .join(format!("{}.logins", account.account))
+    }
+
     fn read_account(&self, account: &AccountRef) -> io::Result<AccountState> {
         let bytes = match fs::read(self.account_path(account)) {
             Ok(bytes) => bytes,
@@ -1144,7 +1187,82 @@ impl FileRegistry {
             }
             Err(error) => return Err(error),
         };
-        parse_state(&bytes, &self.current_limits().accounts)
+        let mut state = parse_state(&bytes, &self.current_limits().accounts)?;
+        self.name_logins(&mut state)?;
+        Ok(state)
+    }
+
+    /// Puts the login each Station says the account leads to with that Station's profile.
+    fn name_logins(&self, state: &mut AccountState) -> io::Result<()> {
+        let bytes = match fs::read(self.logins_path(&state.account)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let named: BTreeMap<String, String> = serde_json::from_slice(&bytes)
+            .map_err(|error| invalid_data(format!("invalid account logins: {error}")))?;
+        for (station, login) in named {
+            if let Some(profile) = state.profiles.get_mut(&station) {
+                profile.login = Some(login);
+            }
+        }
+        Ok(())
+    }
+
+    /// Changes what a Station says of an account, and which login it leads to.
+    fn update_profiles(
+        &self,
+        account: &AccountRef,
+        change: impl FnOnce(&mut BTreeMap<String, AccountProfile>),
+    ) -> io::Result<()> {
+        let named = |state: &AccountState| -> BTreeMap<String, String> {
+            let profiles = state.profiles.iter();
+            profiles
+                .filter_map(|(station, profile)| Some((station.clone(), profile.login.clone()?)))
+                .collect()
+        };
+        validate_ref(account)?;
+        let _lock = self.lock()?;
+        let mut state = self.read_account(account)?;
+        let before = named(&state);
+        change(&mut state.profiles);
+        self.write_account(&state)?;
+        let after = named(&state);
+        if after != before {
+            let bytes = serde_json::to_vec(&after).map_err(io::Error::other)?;
+            self.write_atomic(&self.logins_path(account), &bytes)?;
+        }
+        Ok(())
+    }
+
+    /// Every account as it is kept, by pool and name, with nothing of the others over its login.
+    fn kept_accounts(&self) -> io::Result<Vec<AccountState>> {
+        let mut states = Vec::new();
+        let pools = match fs::read_dir(self.accounts_dir()) {
+            Ok(pools) => pools,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(states),
+            Err(error) => return Err(error),
+        };
+        for pool in pools {
+            let pool = pool?.path();
+            if !pool.is_dir() {
+                continue;
+            }
+            for entry in fs::read_dir(&pool)? {
+                let path = entry?.path();
+                if path
+                    .extension()
+                    .is_some_and(|extension| extension == "json")
+                {
+                    let mut state =
+                        parse_state(&fs::read(&path)?, &self.current_limits().accounts)?;
+                    self.name_logins(&mut state)?;
+                    states.push(state);
+                }
+            }
+        }
+        states.sort_by(|left, right| left.account.cmp(&right.account));
+        Ok(states)
     }
 
     fn write_account(&self, state: &AccountState) -> io::Result<()> {
@@ -1207,14 +1325,14 @@ impl AccountStore for FileRegistry {
         station: &str,
         profile: &AccountProfile,
     ) -> io::Result<()> {
-        self.update_account(account, |state| {
-            state.profiles.insert(station.to_owned(), profile.clone());
+        self.update_profiles(account, |profiles| {
+            profiles.insert(station.to_owned(), profile.clone());
         })
     }
 
     fn withdraw_account(&self, account: &AccountRef, station: &str) -> io::Result<()> {
-        self.update_account(account, |state| {
-            state.profiles.remove(station);
+        self.update_profiles(account, |profiles| {
+            profiles.remove(station);
         })
     }
 
@@ -1226,7 +1344,7 @@ impl AccountStore for FileRegistry {
         request.accounts()?;
         let _lock = self.lock()?;
         let limits = &self.current_limits().accounts;
-        let (chosen, changed) = claim_among(self.accounts()?, request, now, limits);
+        let (chosen, changed) = claim_among(self.kept_accounts()?, request, now, limits);
         for state in &changed {
             self.write_account(state)?;
         }
@@ -1236,7 +1354,7 @@ impl AccountStore for FileRegistry {
     fn release_account(&self, station: &str, mission: &str) -> io::Result<bool> {
         let _lock = self.lock()?;
         let mut released = false;
-        for mut state in self.accounts()? {
+        for mut state in self.kept_accounts()? {
             if release_in(&mut state, station, mission) {
                 self.write_account(&state)?;
                 released = true;
@@ -1254,7 +1372,7 @@ impl AccountStore for FileRegistry {
     ) -> io::Result<()> {
         let _lock = self.lock()?;
         let uses = held();
-        for state in renew_among(self.accounts()?, station, &uses, ttl, now) {
+        for state in renew_among(self.kept_accounts()?, station, &uses, ttl, now) {
             self.write_account(&state)?;
         }
         Ok(())
@@ -1286,10 +1404,15 @@ impl AccountStore for FileRegistry {
     }
 
     fn clear_account_limit(&self, account: &AccountRef) -> io::Result<bool> {
+        validate_ref(account)?;
+        let _lock = self.lock()?;
         let mut cleared = false;
-        self.update_account(account, |state| {
-            cleared = state.limited_until.take().is_some();
-        })?;
+        for mut state in account_logins::over_login_of(self.kept_accounts()?, account) {
+            if state.limited_until.take().is_some() {
+                self.write_account(&state)?;
+                cleared = true;
+            }
+        }
         Ok(cleared)
     }
 
@@ -1314,33 +1437,9 @@ impl AccountStore for FileRegistry {
     }
 
     fn account_book(&self, now: f64) -> io::Result<AccountBook> {
-        let mut states = Vec::new();
-        let book = |accounts| Ok(AccountBook { now, accounts });
-        let pools = match fs::read_dir(self.accounts_dir()) {
-            Ok(pools) => pools,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return book(states),
-            Err(error) => return Err(error),
-        };
-        for pool in pools {
-            let pool = pool?.path();
-            if !pool.is_dir() {
-                continue;
-            }
-            for entry in fs::read_dir(&pool)? {
-                let path = entry?.path();
-                if path
-                    .extension()
-                    .is_some_and(|extension| extension == "json")
-                {
-                    states.push(parse_state(
-                        &fs::read(&path)?,
-                        &self.current_limits().accounts,
-                    )?);
-                }
-            }
-        }
-        states.sort_by(|left, right| left.account.cmp(&right.account));
-        book(states)
+        let mut accounts = self.kept_accounts()?;
+        account_logins::share(&mut accounts);
+        Ok(AccountBook { now, accounts })
     }
 
     fn change_login(
@@ -1375,7 +1474,7 @@ impl FileRegistry {
     /// Moves the claims of `missions` back in time by `by`.
     pub(crate) fn age_claims(&self, missions: &[&str], by: Duration) {
         let _lock = self.lock().unwrap();
-        for mut state in self.accounts().unwrap() {
+        for mut state in self.kept_accounts().unwrap() {
             for claim in &mut state.active {
                 if missions.contains(&claim.mission.as_str()) {
                     claim.since -= by.as_secs_f64();
@@ -1525,7 +1624,197 @@ mod tests {
         a_refused_claim_drops_the_stations_own_and_no_other,
         a_claim_made_during_a_check_in_is_not_dropped,
         an_account_withdrawn_or_replaced_keeps_the_runs_on_it,
+        accounts_over_one_login_share_its_places_across_pools_and_stations,
+        accounts_over_one_login_share_its_limit_and_what_is_left_of_it,
+        the_login_an_account_leads_to_is_what_its_stations_say_now,
+        stations_over_one_login_never_put_more_runs_on_it_than_it_allows,
     );
+
+    /// Declares `pool/account` as `station` configures it: over the login `login`, taking `most`
+    /// Runs at once. Answers its pool.
+    fn lead(
+        registry: &dyn TestRegistry,
+        station: &str,
+        (pool, account): (&str, &str),
+        login: Option<&str>,
+        most: Option<usize>,
+    ) -> AccountPool {
+        let mut own = Account::new(account, AccountKind::ClaudeOauthToken);
+        if let Some(most) = most {
+            own = own.max_concurrent(most);
+        }
+        let configured = AccountPool::new(pool, "claude").account(own);
+        let mut profile = AccountProfile::of(&configured, account, vec!["G".to_owned()]).unwrap();
+        profile.login = login.map(str::to_owned);
+        registry
+            .declare_account(&AccountRef::new(pool, account), station, &profile)
+            .unwrap();
+        configured
+    }
+
+    fn accounts_over_one_login_share_its_places_across_pools_and_stations(store: &dyn Store) {
+        let registry = store.handle();
+        let registry = registry.as_ref();
+        let one = lead(registry, "s1", ("one", "a"), Some("l"), Some(2));
+        let two = lead(registry, "s2", ("two", "b"), Some("l"), None);
+        let other = lead(registry, "s2", ("two", "c"), Some("m"), Some(1));
+        assert!(claim(registry, &one, "s1", "m1").is_some());
+        assert!(claim(registry, &two, "s2", "m2").is_some());
+        // Two is the most the login takes, whoever asks and through whichever account.
+        assert_eq!(claim(registry, &one, "s1", "m3"), None);
+        assert_eq!(claim(registry, &two, "s2", "m3"), None);
+        assert!(
+            claim(registry, &other, "s2", "m4").is_some(),
+            "another login"
+        );
+        // A Run that has a place keeps it when it moves to the other account.
+        assert_eq!(claim(registry, &two, "s2", "m1").as_deref(), Some("b"));
+        assert_eq!(claims(registry, "b"), [on("s2", "m1"), on("s2", "m2")]);
+        assert!(claims(registry, "a").is_empty());
+        let a = state(registry, "a");
+        assert_eq!(a.shared.accounts, [AccountRef::new("two", "b")]);
+        assert_eq!(
+            (a.runs_on_login(now(registry)), a.login_cap(None)),
+            (2, None)
+        );
+        assert_eq!(state(registry, "b").login_cap(None), Some(2));
+        assert_eq!(state(registry, "c").shared, SharedLogin::default());
+        // One that ended, or whose Station went dark, leaves its place to either.
+        assert!(registry.release_account("s2", "m1").unwrap());
+        assert_eq!(claim(registry, &one, "s1", "m3").as_deref(), Some("a"));
+        assert_eq!(claim(registry, &one, "s1", "m5"), None);
+        registry.age_claims(&["m2"], TTL + Duration::from_secs(1));
+        assert_eq!(claim(registry, &one, "s1", "m5").as_deref(), Some("a"));
+        // A Run found on its account is counted whatever the room, and its claims last as any do.
+        let found = AccountClaimRequest::new(&two, "s2", "m6", TTL).in_use();
+        assert_eq!(ask(registry, &found).as_deref(), Some("b"));
+        renew(registry, "s1", &[run("m3", None)]);
+        assert_eq!(claims(registry, "a"), [on("s1", "m3")]);
+        assert_eq!(claim(registry, &two, "s2", "m7"), None);
+    }
+
+    fn accounts_over_one_login_share_its_limit_and_what_is_left_of_it(store: &dyn Store) {
+        let registry = store.handle();
+        let registry = registry.as_ref();
+        let (a, b) = (AccountRef::new("one", "a"), AccountRef::new("two", "b"));
+        let one = lead(registry, "s1", ("one", "a"), Some("l"), None);
+        let two = lead(registry, "s2", ("two", "b"), Some("l"), None)
+            .account(Account::new("c", AccountKind::ClaudeOauthToken));
+        let until = now(registry) + 3_600.0;
+        registry.limit_account(&a, until).unwrap();
+        registry.limit_account(&b, until - 1_800.0).unwrap();
+        for name in ["a", "b"] {
+            assert_eq!(state(registry, name).limited_until, Some(until), "{name}");
+        }
+        assert_eq!(claim(registry, &one, "s1", "m1"), None);
+        assert_eq!(claim(registry, &two, "s2", "m2").as_deref(), Some("c"));
+        // Lifted through either, it is lifted; a claim meanwhile wrote no limit into the other.
+        assert!(registry.clear_account_limit(&b).unwrap());
+        assert!(!registry.clear_account_limit(&a).unwrap());
+        for name in ["a", "b"] {
+            assert_eq!(state(registry, name).limited_until, None, "{name}");
+        }
+        assert!(claim(registry, &one, "s1", "m1").is_some());
+
+        let report = |account: &AccountRef, used: u16, at: f64| {
+            let window = QuotaWindow::new("five_hour", at).used_permille(used);
+            registry.report_quota(account, &[window]).unwrap();
+        };
+        // `c` reported nothing and counts as half used; the latest reading of the login decides.
+        report(&b, 100, NOW);
+        report(&a, 900, NOW + 5.0);
+        assert_eq!(state(registry, "b").highest_use(NOW, 500), 900);
+        assert_eq!(claim(registry, &two, "s2", "m3").as_deref(), Some("c"));
+        report(&b, 200, NOW + 9.0);
+        assert_eq!(state(registry, "a").highest_use(NOW, 500), 200);
+        assert_eq!(claim(registry, &two, "s2", "m4").as_deref(), Some("b"));
+    }
+
+    fn the_login_an_account_leads_to_is_what_its_stations_say_now(store: &dyn Store) {
+        let registry = store.handle();
+        let registry = registry.as_ref();
+        let one = lead(registry, "s1", ("one", "a"), Some("l"), Some(1));
+        let two = lead(registry, "s2", ("two", "b"), Some("l"), None);
+        assert!(claim(registry, &one, "s1", "m1").is_some());
+        assert_eq!(claim(registry, &two, "s2", "m2"), None);
+        // Another login, then none that can be said, then the first again.
+        for login in [Some("other"), None] {
+            lead(registry, "s2", ("two", "b"), login, None);
+            assert!(claim(registry, &two, "s2", "m2").is_some(), "{login:?}");
+            assert!(registry.release_account("s2", "m2").unwrap());
+        }
+        let profile = lead(registry, "s2", ("two", "b"), Some("l"), None);
+        assert_eq!(claim(registry, &profile, "s2", "m2"), None);
+        let b = state(registry, "b");
+        assert_eq!(b.profiles["s2"].login.as_deref(), Some("l"));
+        // A Station that leads one of them elsewhere does not part what another joins.
+        lead(registry, "s3", ("two", "b"), Some("elsewhere"), None);
+        assert_eq!(claim(registry, &two, "s2", "m2"), None);
+        registry
+            .withdraw_account(&AccountRef::new("one", "a"), "s1")
+            .unwrap();
+        assert!(claim(registry, &two, "s2", "m2").is_some());
+        let again = lead(registry, "s1", ("one", "a"), None, Some(1));
+        assert_eq!(state(registry, "a").profiles["s1"].login, None);
+        assert_eq!(claim(registry, &again, "s1", "m3"), None, "its own Run");
+    }
+
+    /// Eight Stations, half of them through each of two accounts.
+    fn stations_over_one_login_never_put_more_runs_on_it_than_it_allows(store: &dyn Store) {
+        let watch = store.handle();
+        let pools = [
+            lead(watch.as_ref(), "s0", ("one", "a"), Some("l"), Some(3)),
+            lead(watch.as_ref(), "s1", ("two", "b"), Some("l"), None),
+        ];
+        let start = Arc::new(Barrier::new(8));
+        let claimed: Vec<Option<String>> = (0..8)
+            .map(|index| {
+                let (registry, start) = (store.handle(), start.clone());
+                let pool = pools[index % 2].clone();
+                std::thread::spawn(move || {
+                    start.wait();
+                    let station = format!("s{}", index % 2);
+                    claim(registry.as_ref(), &pool, &station, &format!("m{index}"))
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+        assert_eq!(claimed.iter().flatten().count(), 3, "{claimed:?}");
+        let at = now(watch.as_ref());
+        assert_eq!(state(watch.as_ref(), "a").runs_on_login(at), 3);
+    }
+
+    /// The build before reads every file it wrote, and passes over the one this build adds.
+    #[test]
+    fn a_registry_of_files_keeps_the_logins_out_of_the_records() {
+        let folder = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(folder.path());
+        lead(&registry, "s1", ("one", "a"), Some("name-of-it"), None);
+        let dir = folder.path().join("accounts").join("one");
+        let record = fs::read_to_string(dir.join("a.json")).unwrap();
+        assert!(!record.contains("name-of-it"), "{record}");
+        let record: serde_json::Value = serde_json::from_str(&record).unwrap();
+        for unknown in ["login", "shared"] {
+            assert!(record.get(unknown).is_none(), "{unknown}");
+            assert!(record["profiles"]["s1"].get(unknown).is_none(), "{unknown}");
+        }
+        let names: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .collect();
+        assert_eq!(names, [dir.join("a.json")]);
+        // One the build before withdrew leads nowhere, whatever was said of it.
+        let mut withdrawn = record.clone();
+        withdrawn["profiles"] = serde_json::json!({});
+        fs::write(dir.join("a.json"), withdrawn.to_string()).unwrap();
+        assert!(state(&registry, "a").profiles.is_empty());
+    }
 
     /// However they come together, and again after some have ended: as many as it allows, and
     /// every place taken.
@@ -2160,6 +2449,7 @@ mod tests {
             max_concurrent: Some(2),
             labels: BTreeMap::new(),
             sealed_login: false,
+            login: None,
         };
         registry
             .report_quota(

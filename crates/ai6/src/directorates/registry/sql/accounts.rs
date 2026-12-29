@@ -23,7 +23,10 @@ use super::db::{Row, Tx};
 use super::moves::{Family, forget_gone};
 use super::rows::{bounded, end, exact, seconds, unread};
 use super::runs::listed;
-use super::{SqlRegistry, to_json};
+use super::{SqlRegistry, account_logins, to_json};
+use crate::directorates::registry::account_logins::{
+    NamedLogin, beside, name, over_login_of, share,
+};
 use crate::directorates::registry::accounts::{
     AccountBook, AccountClaim, AccountClaimRequest, AccountProfile, AccountRef, AccountState,
     AccountStore, AccountUse, LoginRequest, LoginState, QuotaWindow, RenewalLease, UsageRequest,
@@ -441,15 +444,27 @@ fn with_claims(rows: Vec<AccountRow>, mut claims: Claims) -> Vec<AccountState> {
         .collect()
 }
 
-/// The database's clock, which `now` is the expression of, and the claims that have not lapsed by
-/// it, in the order [`Seats::live`] answers them: one statement, where that asks for the clock in
-/// one of its own.
-fn live_claims(tx: &mut Tx<'_>, now: &str) -> io::Result<(f64, Claims)> {
+/// The database's clock, which `now` is the expression of, the claims that have not lapsed by it,
+/// in the order [`Seats::live`] answers them, and, where the table is there (`named`), the logins
+/// the Stations name: one statement, since a Station far from its database waits for each.
+fn live_claims(
+    tx: &mut Tx<'_>,
+    now: &str,
+    named: bool,
+) -> io::Result<(f64, Claims, Vec<NamedLogin>)> {
+    let logins = if named {
+        "UNION ALL SELECT 0.0, NULL, account, station, login, 0, 0, 0, 0, pool \
+         FROM ai6_rec_account_logins "
+    } else {
+        ""
+    };
+    // The names come last: they alone have a pool.
     let sql = format!(
-        "SELECT clock.now, run, account, holder, project, since, since_nsec, expires, expires_nsec \
+        "SELECT clock.now, run, account, holder, project, since, since_nsec, expires, \
+         expires_nsec, CAST(NULL AS TEXT) AS pool \
          FROM (SELECT {now} AS now) AS clock LEFT JOIN seats \
          ON CAST(expires AS DOUBLE PRECISION) + CAST(expires_nsec AS DOUBLE PRECISION) / 1e9 \
-         >= clock.now ORDER BY account, since, since_nsec, run"
+         >= clock.now {logins}ORDER BY 1 DESC, 3, 6, 7, 2"
     );
     let rows = tx.query(&sql, &[])?;
     let now = match rows.first() {
@@ -457,7 +472,16 @@ fn live_claims(tx: &mut Tx<'_>, now: &str) -> io::Result<(f64, Claims)> {
         None => return Err(invalid_data("the database does not tell its time")),
     };
     let mut claims = Claims::new();
+    let mut logins = Vec::new();
     for row in &rows {
+        if let Some(pool) = row.opt_text(9)? {
+            logins.push(NamedLogin {
+                account: AccountRef::new(pool, row.text(2)?),
+                station: row.text(3)?,
+                login: row.text(4)?,
+            });
+            continue;
+        }
         // The one row of a database with no claim holds the clock alone.
         let Some(mission) = row.opt_text(1)? else {
             continue;
@@ -477,7 +501,7 @@ fn live_claims(tx: &mut Tx<'_>, now: &str) -> io::Result<(f64, Claims)> {
         };
         claims.entry(row.text(2)?).or_default().push(claim);
     }
-    Ok((now, claims))
+    Ok((now, claims, logins))
 }
 
 fn put_account(
@@ -490,6 +514,24 @@ fn put_account(
     }
     records.put(&TABLE, &AccountRow::of(state)?)?;
     Ok(())
+}
+
+/// Holds the accounts' table, and that of the logins they lead to where it is there.
+fn hold_accounts(records: &mut RecordTx<'_>, named: bool) -> io::Result<()> {
+    let tables: [&dyn AnyTable; 2] = [&*TABLE, &*account_logins::TABLE];
+    records.hold(if named { &tables } else { &tables[..1] })?;
+    Ok(())
+}
+
+/// The record of `account`, or a new one, with no claim and no login in it.
+fn kept(records: &mut RecordTx<'_>, account: &AccountRef) -> io::Result<AccountState> {
+    let key = [
+        account.pool.as_str().into(),
+        account.account.as_str().into(),
+    ];
+    Ok(records
+        .get(&TABLE, &key)?
+        .map_or_else(|| AccountState::new(account.clone()), |row| row.row.into()))
 }
 
 /// Why a claim was not made: the Registry failed, or no account has room. Either rolls the
@@ -526,18 +568,29 @@ impl SqlRegistry {
         if wanted.is_empty() {
             return answers;
         }
+        let named = self.db.has(account_logins::TABLE_NAME);
         let written = self.db.write_records(|tx| {
             let records = tx.records()?;
-            records.hold(&[&*TABLE])?;
+            hold_accounts(records, named)?;
             let pools: BTreeSet<&str> = wanted
                 .iter()
                 .map(|index| declared[*index].0.pool.as_str())
                 .collect();
-            let mut held: BTreeMap<(String, String), AccountState> =
-                rows_in(records, &Filter::in_list("pool", pools))?
-                    .into_iter()
-                    .map(|row| ((row.pool.clone(), row.account.clone()), row.into()))
-                    .collect();
+            let mut states: Vec<AccountState> = rows_in(records, &Filter::in_list("pool", pools))?
+                .into_iter()
+                .map(Into::into)
+                .collect();
+            if named {
+                let own = account_logins::read(records, &Filter::eq("station", station))?;
+                name(&mut states, &own);
+            }
+            let mut held: BTreeMap<(String, String), AccountState> = states
+                .into_iter()
+                .map(|state| {
+                    let AccountRef { pool, account } = state.account.clone();
+                    ((pool, account), state)
+                })
+                .collect();
             let mut refused = Vec::new();
             for index in &wanted {
                 let (account, profile) = &declared[*index];
@@ -549,9 +602,13 @@ impl SqlRegistry {
                 if state.profiles.get(station) == Some(profile) {
                     continue;
                 }
-                state.profiles.insert(station.to_owned(), profile.clone());
+                let earlier = state.profiles.insert(station.to_owned(), profile.clone());
                 if bounded(&state, limits.record_bytes)? {
                     put_account(records, &state, limits)?;
+                    if named && earlier.and_then(|profile| profile.login) != profile.login {
+                        let login = profile.login.as_deref();
+                        account_logins::keep(records, account, station, login)?;
+                    }
                     held.insert(key, state);
                 } else {
                     refused.push(*index);
@@ -586,16 +643,37 @@ impl SqlRegistry {
         self.db.write_records(|tx| {
             let records = tx.records()?;
             records.hold(&[&*TABLE])?;
-            let key = [
-                account.pool.as_str().into(),
-                account.account.as_str().into(),
-            ];
-            let mut state = records
-                .get(&TABLE, &key)?
-                .map_or_else(|| AccountState::new(account.clone()), |row| row.row.into());
+            let mut state = kept(records, account)?;
             let done = change(&mut state);
             put_account(records, &state, limits)?;
             Ok(done)
+        })
+    }
+
+    /// Changes what `station` says of `account`, and which login it leads to; none withdraws it.
+    fn set_profile(
+        &self,
+        account: &AccountRef,
+        station: &str,
+        profile: Option<&AccountProfile>,
+    ) -> io::Result<()> {
+        validate_ref(account)?;
+        let limits = &self.current_limits().accounts;
+        let named = self.db.has(account_logins::TABLE_NAME);
+        self.db.write_records(|tx| {
+            let records = tx.records()?;
+            hold_accounts(records, named)?;
+            let mut state = kept(records, account)?;
+            match profile {
+                Some(profile) => state.profiles.insert(station.to_owned(), profile.clone()),
+                None => state.profiles.remove(station),
+            };
+            put_account(records, &state, limits)?;
+            if named {
+                let login = profile.and_then(|profile| profile.login.as_deref());
+                account_logins::keep(records, account, station, login)?;
+            }
+            Ok(())
         })
     }
 
@@ -621,16 +699,47 @@ impl SqlRegistry {
         let lifetime = lifetime(request.ttl())?;
         let holder = holder(request.station());
         let (run, project) = (request.mission(), request.of_operation());
-        let names: Vec<String> = accounts.iter().map(AccountRef::to_string).collect();
-        self.write_seats(&[&*TABLE], |held| {
-            let candidates = Filter::eq("pool", request.pool()).and(Filter::in_list(
-                "account",
-                accounts.iter().map(|account| account.account.as_str()),
-            ));
-            let mut states: BTreeMap<String, AccountState> = rows_in(held.tx(), &candidates)?
+        // A Run on an account it uses already is counted there whatever its login's room.
+        let named = self.db.has(account_logins::TABLE_NAME) && !request.is_in_use();
+        let tables: [&dyn AnyTable; 2] = [&*TABLE, &*account_logins::TABLE];
+        self.write_seats(if named { &tables } else { &tables[..1] }, |held| {
+            let logins = if named {
+                account_logins::read(held.tx(), &Filter::all())?
+            } else {
+                Vec::new()
+            };
+            // Whatever their pools, the others over a candidate's login count too.
+            let others = beside(&logins, accounts);
+            let which = if others.is_empty() {
+                Filter::eq("pool", request.pool()).and(Filter::in_list(
+                    "account",
+                    accounts.iter().map(|account| account.account.as_str()),
+                ))
+            } else {
+                let pools: BTreeSet<&str> = accounts
+                    .iter()
+                    .chain(&others)
+                    .map(|account| account.pool.as_str())
+                    .collect();
+                Filter::in_list("pool", pools)
+            };
+            let states: Vec<AccountState> = rows_in(held.tx(), &which)?
                 .into_iter()
-                .map(|row| (row.account.clone(), row.into()))
+                .map(AccountState::from)
+                .filter(|state| {
+                    accounts.contains(&state.account) || others.contains(&state.account)
+                })
                 .collect();
+            let mut joined = states.clone();
+            name(&mut joined, &logins);
+            share(&mut joined);
+            let of_pool: BTreeMap<&str, &AccountState> = joined
+                .iter()
+                .filter(|state| state.account.pool == request.pool())
+                .map(|state| (state.account.account.as_str(), state))
+                .collect();
+            let counted: Vec<&AccountRef> = accounts.iter().chain(&others).collect();
+            let names: Vec<String> = counted.iter().map(|each| each.to_string()).collect();
             let (index, at) = if request.is_in_use() {
                 let name = names.first().ok_or(Unclaimed::NoRoom)?;
                 let seat = held
@@ -639,15 +748,20 @@ impl SqlRegistry {
                 (0, seat.since)
             } else {
                 let taken = held.take(run, &holder, project, lifetime, &names, |room| {
-                    let active: BTreeMap<&str, usize> = accounts
+                    let active: BTreeMap<&AccountRef, usize> = counted
                         .iter()
                         .zip(&room.accounts)
-                        .map(|(account, on_it)| (account.account.as_str(), on_it.active as usize))
+                        .map(|(account, on_it)| (*account, on_it.active as usize))
                         .collect();
+                    let on = |account: &AccountRef| active.get(account).copied().unwrap_or(0);
                     let chosen = request.choose(
                         seconds(room.now),
-                        |name| states.get(name),
-                        |name| active.get(name).copied().unwrap_or(0),
+                        |name| of_pool.get(name).copied(),
+                        |name| {
+                            let own = on(&AccountRef::new(request.pool(), name));
+                            let shared = of_pool.get(name).map(|state| &state.shared.accounts);
+                            own + shared.into_iter().flatten().map(on).sum::<usize>()
+                        },
                     );
                     chosen
                         .and_then(|chosen| {
@@ -666,7 +780,8 @@ impl SqlRegistry {
             };
             let account = &accounts[index];
             let mut state = states
-                .remove(&account.account)
+                .into_iter()
+                .find(|state| state.account == *account)
                 .unwrap_or_else(|| AccountState::new(account.clone()));
             state.last_used = Some(seconds(at));
             put_account(held.tx(), &state, limits)?;
@@ -682,9 +797,7 @@ impl AccountStore for SqlRegistry {
         station: &str,
         profile: &AccountProfile,
     ) -> io::Result<()> {
-        self.update_account(account, |state| {
-            state.profiles.insert(station.to_owned(), profile.clone());
-        })
+        self.set_profile(account, station, Some(profile))
     }
 
     fn declare_accounts(
@@ -696,9 +809,7 @@ impl AccountStore for SqlRegistry {
     }
 
     fn withdraw_account(&self, account: &AccountRef, station: &str) -> io::Result<()> {
-        self.update_account(account, |state| {
-            state.profiles.remove(station);
-        })
+        self.set_profile(account, station, None)
     }
 
     fn claim_account(
@@ -772,7 +883,37 @@ impl AccountStore for SqlRegistry {
     }
 
     fn clear_account_limit(&self, account: &AccountRef) -> io::Result<bool> {
-        self.update_account(account, |state| state.limited_until.take().is_some())
+        validate_ref(account)?;
+        let limits = &self.current_limits().accounts;
+        let named = self.db.has(account_logins::TABLE_NAME);
+        self.db.write_records(|tx| {
+            let records = tx.records()?;
+            hold_accounts(records, named)?;
+            let logins = if named {
+                account_logins::read(records, &Filter::all())?
+            } else {
+                Vec::new()
+            };
+            let mut pools: BTreeSet<String> = beside(&logins, std::slice::from_ref(account))
+                .into_iter()
+                .map(|other| other.pool)
+                .collect();
+            pools.insert(account.pool.clone());
+            let which = Filter::in_list("pool", pools.iter().map(String::as_str));
+            let mut states: Vec<AccountState> = rows_in(records, &which)?
+                .into_iter()
+                .map(Into::into)
+                .collect();
+            name(&mut states, &logins);
+            let mut cleared = false;
+            for mut state in over_login_of(states, account) {
+                if state.limited_until.take().is_some() {
+                    put_account(records, &state, limits)?;
+                    cleared = true;
+                }
+            }
+            Ok(cleared)
+        })
     }
 
     fn mark_sign_in_needed(&self, account: &AccountRef, why: &str) -> io::Result<()> {
@@ -806,13 +947,7 @@ impl AccountStore for SqlRegistry {
             let until = limited_until(reset, fallback, horizon, now);
             let records = tx.records()?;
             records.hold(&[&*TABLE])?;
-            let key = [
-                account.pool.as_str().into(),
-                account.account.as_str().into(),
-            ];
-            let mut state = records
-                .get(&TABLE, &key)?
-                .map_or_else(|| AccountState::new(account.clone()), |row| row.row.into());
+            let mut state = kept(records, account)?;
             state.limited_until = Some(state.limited_until.map_or(until, |own| own.max(until)));
             put_account(records, &state, limits)?;
             Ok(until)
@@ -830,18 +965,20 @@ impl AccountStore for SqlRegistry {
     /// claim that is refused.
     fn account_book(&self, _now: f64) -> io::Result<AccountBook> {
         let now = self.db.dialect().now_expr();
+        let named = self.db.has(account_logins::TABLE_NAME);
         let (claims, accounts) = std::thread::scope(|scope| {
-            let claims = scope.spawn(|| self.db.read_lone(|tx| live_claims(tx, now)));
+            let claims = scope.spawn(|| self.db.read_lone(|tx| live_claims(tx, now, named)));
             let accounts = self
                 .db
                 .read_lone(|tx| rows_in(tx.records()?, &Filter::all()));
             (claims.join(), accounts)
         });
-        let (now, claims) = claims.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
-        Ok(AccountBook {
-            now,
-            accounts: with_claims(accounts?, claims),
-        })
+        let (now, claims, logins) =
+            claims.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+        let mut accounts = with_claims(accounts?, claims);
+        name(&mut accounts, &logins);
+        share(&mut accounts);
+        Ok(AccountBook { now, accounts })
     }
 
     fn registry_clock(&self, _station_now: f64) -> io::Result<f64> {

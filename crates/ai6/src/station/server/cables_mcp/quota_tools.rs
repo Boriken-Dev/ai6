@@ -144,6 +144,7 @@ mod tests {
             max_concurrent: None,
             labels: BTreeMap::new(),
             sealed_login: false,
+            login: None,
         };
         state
             .intake
