@@ -5,10 +5,14 @@ use std::time::Duration;
 
 use super::*;
 use crate::directorates::m::deliverables::{Deliverable, DeliverableKind};
+use crate::directorates::registry::approvals::{Decision, EXPIRY_SIGNER, OnExpiry};
+use crate::directorates::registry::logbook::Severity;
+use crate::directorates::registry::referrals::{Recommended, Referral};
 use crate::directorates::registry::runs::{Evidence, NewRun, RunLaunch, RunResult, RunUpdate};
 use crate::directorates::registry::source_items::{Offered, offer};
 use crate::directorates::registry::suite::brief;
 use crate::station::server::tests::test_state;
+use crate::station::server::{Clock, assessing};
 
 const AGENTS: &str = "[agent.007]\nhandler = \"mock-recorder\"\nclearance = \"00\"\n\
      [agent.008]\nhandler = \"mock-recorder\"\nclearance = \"desk\"\n";
@@ -280,6 +284,157 @@ fn the_verifying_run_behind_a_lost_attempt_is_the_one_probed_and_decided() {
     )
     .unwrap();
     assert!(held(&elsewhere).verdict.is_some());
+}
+
+/// The rows of a listing, checking it is fenced as data.
+fn rows(reply: Result<String, String>) -> Vec<serde_json::Value> {
+    let text = reply.unwrap();
+    let (fence, rest) = text.split_once('\n').unwrap();
+    assert!(fence.starts_with("<ai6-data"), "{text}");
+    serde_json::from_str(rest.strip_suffix("\n</ai6-data>").unwrap()).unwrap()
+}
+
+#[test]
+fn a_mission_whose_verifying_run_has_a_lost_one_above_it_is_listed() {
+    let root = tempfile::tempdir().unwrap();
+    let state = station(root.path());
+    let key = filed(&state, "G-7", "verifying");
+    lost_second_run(&state, &key);
+    let of_m = DecisionDesk::for_m(state.clone(), "007".to_owned(), "charge--m".to_owned());
+    for desk in [desk(&state, "007"), of_m] {
+        let listed = rows(desk.missions());
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0]["mission"], key.as_str());
+        assert_eq!(listed[0]["number"], 1, "the Run that is judged");
+        assert_eq!(listed[0]["state"], "verifying");
+    }
+}
+
+/// Operation `G` whose charge, kept by 007, has `default_on_expiry` `switch`, with the open Report
+/// `r-1`.
+fn with_switch(root: &Path, switch: &str) -> DaemonState {
+    std::fs::write(
+        root.join("charges.toml"),
+        format!("[charge.\"operation:G\"]\nagent = \"007\"\ndefault_on_expiry = \"{switch}\"\n"),
+    )
+    .unwrap();
+    let state = station(root);
+    let report = Report::new(
+        "r-1",
+        ReportScope::Operation("G".to_owned()),
+        "finding",
+        Severity::Info,
+        "The old API",
+        "It is still there.",
+        ReportFiler::BuiltIn,
+        100.0,
+    );
+    state.intake.file_report(&report).unwrap();
+    state
+}
+
+/// The charge's `decision` on `r-1`.
+fn refers(recommended: Option<&str>, on_expiry: Option<OnExpiry>) -> AssessCall {
+    AssessCall {
+        report: "r-1".to_owned(),
+        assessment: "decision".to_owned(),
+        reason: "it is a person's call".to_owned(),
+        question: Some("May we drop the old API?".to_owned()),
+        recommended: recommended.map(str::to_owned),
+        recommended_reason: recommended.map(|_| "nobody calls it".to_owned()),
+        on_expiry,
+        ..AssessCall::default()
+    }
+}
+
+/// Runs the Station's pass twice once the question of `r-1` has expired: the Report, and the
+/// request and its referral as they then stand.
+fn past_expiry(state: &mut DaemonState) -> (Report, ApprovalStatus, Referral) {
+    let ttl = state.roster.operation("G").unwrap().green_ink.request_ttl();
+    let later = state.clock.now() + ttl.as_secs() as i64 + 60;
+    state.clock = Clock(std::sync::Arc::new(move || later));
+    assessing::settle(state);
+    assessing::settle(state);
+    let report = state.intake.report("r-1").unwrap().unwrap();
+    let request = report
+        .links
+        .iter()
+        .find(|link| link.kind == ReportLinkKind::Decision)
+        .unwrap()
+        .id
+        .clone();
+    let status = state.intake.approval("G", &request, later as f64).unwrap();
+    let referral = state.intake.referral("G", &request).unwrap();
+    (report, status.unwrap(), referral.unwrap())
+}
+
+#[tokio::test]
+async fn a_recommendation_is_enacted_only_under_the_switch_of_its_operations_charge() {
+    for switch in ["enact_recommendation", "re_ask", "park"] {
+        let enacts = switch == "enact_recommendation";
+        let root = tempfile::tempdir().unwrap();
+        let mut state = with_switch(root.path(), switch);
+        let call = refers(Some("approve"), Some(OnExpiry::EnactRecommendation));
+        let answer = desk(&state, "007").assess(call).unwrap();
+        let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(answer["state"], "assessed", "{answer}");
+        let does = if enacts { switch } else { "park" };
+        assert_eq!(answer["on_expiry"], does, "the charge is told: {answer}");
+        assert_eq!(answer["parks_because"].is_string(), !enacts, "{answer}");
+
+        let (report, status, referral) = past_expiry(&mut state);
+        let ApprovalStatus::Decided(approval) = status else {
+            panic!("{switch}: it is not asked again");
+        };
+        assert_eq!(referral.by, "charge:operation:G");
+        if enacts {
+            assert_eq!(report.state, ReportState::Closed);
+            assert_eq!(approval.decision, Decision::Approved);
+            assert_eq!(approval.signer, EXPIRY_SIGNER);
+        } else {
+            assert_eq!(report.state, ReportState::Assessed, "{switch}: it stays");
+            assert_eq!(approval.decision, Decision::Expired);
+            let why = referral.parked_since(&approval).unwrap();
+            assert!(why.contains("default_on_expiry"), "{switch}: {why}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_question_that_names_no_expiry_follows_the_switch_and_a_wrong_one_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let mut state = with_switch(root.path(), "re_ask");
+    let own = desk(&state, "007");
+    let elsewhere = AssessCall {
+        assessment: "no_action".to_owned(),
+        ..refers(Some("approve"), None)
+    };
+    for (call, says) in [
+        (refers(Some("maybe"), None), "approve or reject"),
+        (
+            refers(None, Some(OnExpiry::EnactRecommendation)),
+            "needs recommended",
+        ),
+        (elsewhere, "only with decision"),
+    ] {
+        let why = refused(own.assess(call));
+        assert!(why.contains(says), "{why}");
+    }
+    let report = state.intake.report("r-1").unwrap().unwrap();
+    assert_eq!(
+        report.state,
+        ReportState::Open,
+        "a refusal assesses nothing"
+    );
+
+    own.assess(refers(Some("reject"), None)).unwrap();
+    let (report, status, referral) = past_expiry(&mut state);
+    assert_eq!(report.state, ReportState::Assessed);
+    let ApprovalStatus::Pending(asked) = status else {
+        panic!("it is asked again");
+    };
+    assert_eq!(asked.re_asks, 1, "once for one expiry");
+    assert_eq!(referral.recommended, Some(Recommended::Reject));
 }
 
 #[test]

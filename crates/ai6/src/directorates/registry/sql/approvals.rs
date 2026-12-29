@@ -27,8 +27,8 @@ use crate::directorates::registry::approvals::{
     ApprovalOption, ApprovalRequest, ApprovalStatus, ApprovalStore, Awaiting, ClassAuthorization,
     Decision, OnExpiry, Reading, Rearming, Revision, Revocation, Ruling, ThreadEntry,
     already_decided, amended, check_read, enacted, expired, expired_undecided, first_open_decision,
-    match_class_approval, pending_for_amendment, rearmed, ruled, validate_note, validate_rearming,
-    validate_ruling,
+    match_class_approval, pending_for_amendment, rearmed, ruled, settled_expired,
+    validate_expiry_ruling, validate_note, validate_rearming, validate_ruling,
 };
 use crate::directorates::registry::limits::ApprovalLimits;
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
@@ -1214,6 +1214,25 @@ impl ApprovalStore for SqlRegistry {
                 }
             })
         })?
+    }
+
+    fn settle_expired_approval(
+        &self,
+        operation: &str,
+        id: &str,
+        ruling: &Ruling,
+    ) -> io::Result<Option<Approval>> {
+        validate_registry_key(operation)?;
+        validate_registry_key(id)?;
+        validate_expiry_ruling(ruling, &self.current_limits().approvals)?;
+        self.write_approvals(|tx, limits| {
+            let (seq, status) = status_in(tx, operation, id, ruling.at, limits)?.unzip();
+            let settled = settled_expired(status, ruling)?;
+            if let Some(approval) = &settled {
+                settle(tx, seq.unwrap_or_default(), approval, limits)?;
+            }
+            Ok(settled)
+        })
     }
 
     fn amend_approval(

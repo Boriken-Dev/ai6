@@ -2,6 +2,29 @@
 
 use super::*;
 
+/// What becomes of a request of `operation` that names no mode and expires undecided: its
+/// charge's `default_on_expiry`.
+pub(in super::super) fn default_on_expiry(state: &DaemonState, operation: &str) -> OnExpiry {
+    let scope = crate::directorates::m::charges::ChargeScope::Operation(operation.to_owned());
+    let charge = state.roster.charges().get(&scope.to_string());
+    let mode = charge.map_or(
+        crate::directorates::m::charges::ChargeDefinition::DEFAULTS.default_on_expiry,
+        |charge| charge.settings.default_on_expiry,
+    );
+    // Asking again is the charge's choice only where the effective policy accepts it.
+    match (mode, state.roster.operation(operation)) {
+        (OnExpiry::ReAsk, Ok(record))
+            if !state.config.effective_policy().accepts_operation(
+                &crate::directorates::m::policies::OperationKeys::of(record).with_charge(charge),
+                "green_ink.re_asks_on_expiry",
+            ) =>
+        {
+            OnExpiry::Park
+        }
+        (mode, _) => mode,
+    }
+}
+
 impl Desk {
     /// `[approvals] checked_steps`.
     pub(in super::super) fn checked_steps(&self) -> crate::bounds::Limit {
@@ -95,7 +118,7 @@ impl Desk {
         .form(asked.form)
         .recommending(
             None,
-            match self.default_on_expiry(&asked.operation) {
+            match default_on_expiry(&self.state, &asked.operation) {
                 // A question offers no option to enact.
                 OnExpiry::EnactRecommendation => OnExpiry::Park,
                 mode => mode,
@@ -321,30 +344,6 @@ impl Desk {
         }
     }
 
-    /// What becomes of a request of `operation` that names no mode and expires undecided: its
-    /// charge's `default_on_expiry`.
-    fn default_on_expiry(&self, operation: &str) -> OnExpiry {
-        let scope = crate::directorates::m::charges::ChargeScope::Operation(operation.to_owned());
-        let charge = self.state.roster.charges().get(&scope.to_string());
-        let mode = charge.map_or(
-            crate::directorates::m::charges::ChargeDefinition::DEFAULTS.default_on_expiry,
-            |charge| charge.settings.default_on_expiry,
-        );
-        // Asking again is the charge's choice only where the effective policy accepts it.
-        match (mode, self.state.roster.operation(operation)) {
-            (OnExpiry::ReAsk, Ok(record))
-                if !self.state.config.effective_policy().accepts_operation(
-                    &crate::directorates::m::policies::OperationKeys::of(record)
-                        .with_charge(charge),
-                    "green_ink.re_asks_on_expiry",
-                ) =>
-            {
-                OnExpiry::Park
-            }
-            (mode, _) => mode,
-        }
-    }
-
     /// Whether the Operation's charge decides a request of `kind` first: the Operation keeps a
     /// charge, its settings give the kind to it (and not to a person), and the effective policy
     /// accepts that choice.
@@ -458,7 +457,7 @@ impl Desk {
             Some(mode) => mode,
             // The charge's default is an offer to every request: one with no recommendation, or
             // one the policy does not let be enacted, is parked instead.
-            None => match self.default_on_expiry(&asked.operation) {
+            None => match default_on_expiry(&self.state, &asked.operation) {
                 OnExpiry::EnactRecommendation
                     if asked.recommended.is_none() || enact_refusal().is_some() =>
                 {

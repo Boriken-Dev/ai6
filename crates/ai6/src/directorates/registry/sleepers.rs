@@ -8,6 +8,7 @@
 //! revision of it the Source saw, so it fires once per event in the same way.
 
 use crate::TimelineDetailKey;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -952,6 +953,34 @@ pub fn deleted_mission_problem<R: SleeperStore + ?Sized>(
                 mission.handle
             )
         }))
+}
+
+/// The Missions of `operation` its standing orders in `sleepers` go on running in, each with the
+/// order's name: what retention leaves however long ago one settled. An order an operator disabled
+/// names none.
+///
+/// # Errors
+///
+/// Returns an error when the Registry cannot be read.
+pub fn standing_missions<R: BriefStore + SleeperStore + ?Sized>(
+    registry: &R,
+    operation: &str,
+    sleepers: &BTreeMap<String, Sleeper>,
+) -> io::Result<BTreeMap<String, String>> {
+    let mut missions = BTreeMap::new();
+    for (name, _) in sleepers.iter().filter(|(_, sleeper)| sleeper.standing) {
+        let disabled = registry
+            .sleeper_authorization(operation, name)?
+            .is_some_and(|approval| approval.disabled);
+        if disabled {
+            continue;
+        }
+        let entry = MissionEntry::standing(operation, name);
+        if let Some(mission) = registry.entered_mission_id(&entry)? {
+            missions.insert(mission, name.clone());
+        }
+    }
+    Ok(missions)
 }
 
 /// The timeline's word of a standing order given a new Mission.

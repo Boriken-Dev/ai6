@@ -95,6 +95,7 @@ mod quarantines;
 #[cfg(test)]
 mod quarantines_tests;
 mod records;
+mod referrals;
 mod report_rows;
 mod reports;
 #[cfg(test)]
@@ -447,6 +448,15 @@ fn records_account_logins() -> io::Result<RecordSchema> {
 fn records_mission_waits() -> io::Result<RecordSchema> {
     Ok(RecordSchema::builder("ai6_records_mission_waits", 1)
         .table(&mission_waits::TABLE)
+        .require_hold()
+        .build()?)
+}
+
+/// What charges said of the questions they referred: as [`records_stops`], a table a later build
+/// added without moving a row, which an earlier build leaves alone.
+fn records_referrals() -> io::Result<RecordSchema> {
+    Ok(RecordSchema::builder("ai6_records_referrals", 1)
+        .table(&referrals::TABLE)
         .require_hold()
         .build()?)
 }

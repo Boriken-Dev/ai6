@@ -266,7 +266,9 @@ pub struct ChargeDefinition {
     /// names no `on_expiry` and expires undecided. `park` leaves it expired for a person to
     /// re-arm, `re_ask` files it again with a new deadline, and `enact_recommendation` takes its
     /// recommended option, which for a step that needs green ink the effective policy must accept
-    /// (`approvals.enact_on_expiry_for_green_ink`).
+    /// (`approvals.enact_on_expiry_for_green_ink`). It is also what becomes of a Report's question
+    /// this charge refers to a person: only `enact_recommendation` here lets the charge's own
+    /// recommendation settle one that nobody decided.
     #[schema(title = "Default on expiry of a request")]
     #[map(default = ChargeDefinition::DEFAULTS.default_on_expiry)]
     pub default_on_expiry: OnExpiry,

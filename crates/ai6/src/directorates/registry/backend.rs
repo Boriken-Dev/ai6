@@ -45,6 +45,7 @@ pub use super::oo_preferences::OoPreferenceStore;
 pub use super::principals::PrincipalStore;
 pub use super::purge::PurgeStore;
 pub use super::quarantine::QuarantineStore;
+pub use super::referrals::ReferralStore;
 pub use super::reports::ReportStore;
 pub use super::reviews::MissionReviewStore;
 pub use super::runs::RunStore;
@@ -113,6 +114,7 @@ pub trait RegistryBackend:
     + MissionWaitStore
     + OoPreferenceStore
     + QuarantineStore
+    + ReferralStore
     + ReportStore
     + SealedStore
     + RunContextStore
@@ -219,6 +221,7 @@ impl<T> RegistryBackend for T where
         + MissionWaitStore
         + OoPreferenceStore
         + QuarantineStore
+        + ReferralStore
         + ReportStore
         + SealedStore
         + RunContextStore

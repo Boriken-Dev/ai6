@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use ai6::directorates::registry::backend::*;
 use ai6::wire::green_ink::{
-    ApproveRequest, ClassRequest, REVISION_MISSING, RearmRequest, RejectRequest, RevisionConflict,
-    RevokeRequest, UNREADABLE_HEADER,
+    ApproveRequest, ClassRequest, Listed, REVISION_MISSING, RearmRequest, RejectRequest,
+    RevisionConflict, RevokeRequest, UNREADABLE_HEADER,
 };
 use ai6::{
     Amendment, Approval, ApprovalAnswers, ApprovalRequest, ApprovalStatus, AuditRecord,
@@ -247,22 +247,75 @@ fn listed<T>(reading: Reading<T>) -> (HeaderMap, Json<Vec<T>>) {
     (headers, Json(reading.rows))
 }
 
+/// `reading` with what charges said of the questions among it. One that cannot be read is left out
+/// of its row, which still shows the request.
+fn with_referrals<T: Clone>(
+    registry: &dyn RegistryBackend,
+    reading: Reading<T>,
+    status: impl Fn(T) -> ApprovalStatus,
+    request: impl Fn(&mut T) -> &mut ApprovalRequest,
+) -> Reading<Listed<T>> {
+    let rows = reading.rows.into_iter().map(|mut record| {
+        let referred =
+            ai6::referral_of(registry, &status(record.clone())).unwrap_or_else(|error| {
+                tracing::warn!(%error, "what a charge said of a referred question was not read");
+                None
+            });
+        if let Some(referred) = &referred {
+            told(request(&mut record), referred);
+        }
+        Listed { record, referred }
+    });
+    Reading {
+        rows: rows.collect(),
+        unreadable: reading.unreadable,
+    }
+}
+
+/// Says in `request`'s own words what its charge recommends and what its expiry does, which is
+/// nothing more once it is parked.
+fn told(request: &mut ApprovalRequest, referred: &ai6::Referral) {
+    request.on_expiry = match referred.parked_at {
+        Some(_) => ai6::OnExpiry::Park,
+        None => referred.on_expiry,
+    };
+    request.recommended = referred.recommended.map(|each| each.as_str().to_owned());
+}
+
+/// [`with_referrals`] of decisions.
+fn decided_with_referrals(
+    registry: &dyn RegistryBackend,
+    reading: Reading<Approval>,
+) -> Reading<Listed<Approval>> {
+    with_referrals(registry, reading, ApprovalStatus::Decided, |approval| {
+        &mut approval.request
+    })
+}
+
 /// `GET /v1/user/operations/{operation_id}/green-ink`: the requests waiting for a decision,
-/// oldest first. the `UNREADABLE_HEADER` names the stored requests that could not be read.
+/// oldest first, each with what the charge that referred it says of it. The `UNREADABLE_HEADER`
+/// names the stored requests that could not be read.
 pub(crate) async fn pending(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(operation_id): Path<String>,
-) -> Result<(HeaderMap, Json<Vec<ApprovalRequest>>), ApiError> {
+) -> Result<(HeaderMap, Json<Vec<Listed<ApprovalRequest>>>), ApiError> {
     let (_, operation, registry) =
         authorized(&gateway, &headers, operation_id, "approval.decide").await?;
     let now = unix_timestamp()?;
     let operation = operation.to_string();
-    let requests =
-        tokio::task::spawn_blocking(move || registry.pending_approvals_reading(&operation, now))
-            .await
-            .map_err(|_| ApiError::internal())?
-            .map_err(registry_error)?;
+    let requests = tokio::task::spawn_blocking(move || {
+        let reading = registry.pending_approvals_reading(&operation, now)?;
+        Ok(with_referrals(
+            registry.as_ref(),
+            reading,
+            ApprovalStatus::Pending,
+            |request| request,
+        ))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(registry_error)?;
     Ok(listed(requests))
 }
 
@@ -299,12 +352,22 @@ pub(crate) async fn document(
         authorized(&gateway, &headers, operation_id, "approval.decide").await?;
     let now = unix_timestamp()?;
     let wanted = (operation.to_string(), request_id);
-    let status = tokio::task::spawn_blocking(move || registry.approval(&wanted.0, &wanted.1, now))
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(registry_error)?
-        .ok_or_else(ApiError::not_found)?;
-    let request = status.request();
+    let (status, referred) = tokio::task::spawn_blocking(move || {
+        let status = registry.approval(&wanted.0, &wanted.1, now)?;
+        let referred = match &status {
+            Some(status) => ai6::referral_of(registry.as_ref(), status)?,
+            None => None,
+        };
+        Ok(status.map(|status| (status, referred)))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(registry_error)?
+    .ok_or_else(ApiError::not_found)?;
+    let mut request = status.request().clone();
+    if let Some(referred) = &referred {
+        told(&mut request, referred);
+    }
     let mut draft = crate::documents::Draft::new("green_ink", Some(operation.as_str()))
         .with("operation", operation.to_string())
         .with("id", request.id.clone())
@@ -325,6 +388,19 @@ pub(crate) async fn document(
         .serialized("rearmed", &request.rearmed)
         .serialized("links", &request.links);
     let mut body = request.reason.clone();
+    if let Some(referred) = &referred {
+        draft = draft
+            .with("recommended_by", referred.by.clone())
+            .with("parks_because", referred.parks_because.clone())
+            .with("parked_at", referred.parked_at)
+            .with("parked_because", referred.parked_because.clone());
+        if let Some(reason) = &referred.reason {
+            body.push_str(&format!(
+                "\n\n## Recommended by {}\n\n{reason}\n",
+                referred.by
+            ));
+        }
+    }
     if let ApprovalStatus::Decided(approval) = &status {
         draft = draft
             .with("signer", approval.signer.clone())
@@ -375,7 +451,7 @@ pub(crate) async fn rejected(
     headers: HeaderMap,
     Path(operation_id): Path<String>,
     Query(query): Query<ExpiredQuery>,
-) -> Result<(HeaderMap, Json<Vec<Approval>>), ApiError> {
+) -> Result<(HeaderMap, Json<Vec<Listed<Approval>>>), ApiError> {
     if query.since.is_some_and(|since| !since.is_finite()) {
         return Err(ApiError::bad_request());
     }
@@ -389,11 +465,13 @@ pub(crate) async fn rejected(
             .map_or(0.0, |window| now - window.as_secs_f64())
     });
     let operation = operation.to_string();
-    let found =
-        tokio::task::spawn_blocking(move || registry.rejected_approvals_reading(&operation, since))
-            .await
-            .map_err(|_| ApiError::internal())?
-            .map_err(registry_error)?;
+    let found = tokio::task::spawn_blocking(move || {
+        let reading = registry.rejected_approvals_reading(&operation, since)?;
+        Ok(decided_with_referrals(registry.as_ref(), reading))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(registry_error)?;
     Ok(listed(found))
 }
 
@@ -404,7 +482,7 @@ pub(crate) async fn expired(
     headers: HeaderMap,
     Path(operation_id): Path<String>,
     Query(query): Query<ExpiredQuery>,
-) -> Result<(HeaderMap, Json<Vec<Approval>>), ApiError> {
+) -> Result<(HeaderMap, Json<Vec<Listed<Approval>>>), ApiError> {
     if query.since.is_some_and(|since| !since.is_finite()) {
         return Err(ApiError::bad_request());
     }
@@ -419,7 +497,8 @@ pub(crate) async fn expired(
     });
     let operation = operation.to_string();
     let requests = tokio::task::spawn_blocking(move || {
-        registry.expired_approvals_reading(&operation, since, now)
+        let reading = registry.expired_approvals_reading(&operation, since, now)?;
+        Ok(decided_with_referrals(registry.as_ref(), reading))
     })
     .await
     .map_err(|_| ApiError::internal())?
@@ -1421,6 +1500,105 @@ mod tests {
             serde_json::json!([]),
             "reopened, it leaves the list"
         );
+    }
+
+    #[tokio::test]
+    async fn a_referred_question_shows_the_recommendation_and_why_it_is_parked() {
+        use ai6::directorates::registry::assessments::{Assessment, Context, Verdict, assess};
+        use ai6::directorates::registry::logbook::Severity;
+        use ai6::directorates::registry::reports::{Report, ReportFiler, ReportScope};
+        use ai6::{OnExpiry, Recommended, Referring};
+
+        let served = served_with(ROLES).await;
+        let now = crate::unix_timestamp().unwrap_or_default();
+        let settings = Default::default();
+        let refer = |id: &str, ttl: u64, by: &str, referred: bool| {
+            let scope = ReportScope::Operation("G".to_owned());
+            let filer = ReportFiler::BuiltIn;
+            let report = Report::new(id, scope, "finding", Severity::Info, id, "seen", filer, 1.0);
+            served.registry.file_report(&report).unwrap();
+            let question = "May we drop the old API?".to_owned();
+            let mut decision = Assessment::new(
+                id,
+                Verdict::Decision { question },
+                "a person's",
+                by,
+                now - 100.0,
+            );
+            if referred {
+                let enact = Some(OnExpiry::EnactRecommendation);
+                let approve = Some(Recommended::Approve);
+                let why = Some("nobody calls it");
+                decision = decision
+                    .referring(Referring::new(approve, why, enact, OnExpiry::ReAsk).unwrap());
+            }
+            let reads = |_: &ReportScope| true;
+            let mut context = Context::within(&settings, &reads);
+            context.request_ttl = std::time::Duration::from_secs(ttl);
+            let report = assess(&served.registry, &decision, &context).unwrap();
+            report.links[0].id.clone()
+        };
+        let waits = refer("r-waits", 3_600, "charge:operation:G", true);
+        refer("r-person", 3_600, "person-1", false);
+        let lapsed = refer("r-lapsed", 60, "charge:operation:G", true);
+        assert!(
+            served
+                .registry
+                .park_referral("G", &lapsed, now - 40.0, now, "the switch is re_ask")
+                .unwrap()
+        );
+
+        let read = async |path: &str| -> serde_json::Value {
+            let get = reqwest::Method::GET;
+            let answer = call(&served, &served.operator, get, path, None).await;
+            answer.json().await.unwrap()
+        };
+        let pending = read("G/green-ink").await;
+        let rows = pending.as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{pending}");
+        let row = rows.iter().find(|row| row["id"] == waits.as_str()).unwrap();
+        // The request's own words say it to a client that reads no `referred`.
+        assert_eq!(row["recommended"], "approve");
+        let referred = &row["referred"];
+        assert_eq!(referred["by"], "charge:operation:G");
+        assert_eq!(referred["reason"], "nobody calls it");
+        assert_eq!(referred["on_expiry"], "park");
+        assert!(
+            referred["parks_because"]
+                .as_str()
+                .unwrap()
+                .contains("default_on_expiry")
+        );
+        let person = rows.iter().find(|row| row["id"] != waits.as_str()).unwrap();
+        assert!(person.get("referred").is_none(), "{person}");
+
+        let expired = read("G/green-ink/expired").await;
+        assert_eq!(expired[0]["request"]["id"], lapsed.as_str(), "{expired}");
+        assert_eq!(
+            expired[0]["referred"]["parked_because"],
+            "the switch is re_ask"
+        );
+
+        // The Report says it as well, and the request's document, with the charge's words in its body.
+        for (id, key, says) in [
+            ("r-waits", "reason", "nobody calls it"),
+            ("r-lapsed", "parked_because", "the switch is re_ask"),
+        ] {
+            let shown = reqwest::Client::new()
+                .get(format!("{}/v1/reports/{id}", served.base))
+                .bearer_auth(&served.operator)
+                .send()
+                .await
+                .unwrap();
+            let shown: serde_json::Value = shown.json().await.unwrap();
+            assert_eq!(shown["referred"][key], says, "{shown}");
+        }
+        let document = read(&format!("G/green-ink/{lapsed}/document"))
+            .await
+            .to_string();
+        for says in ["Recommended by charge:operation:G", "the switch is re_ask"] {
+            assert!(document.contains(says), "{document}");
+        }
     }
 
     #[tokio::test]

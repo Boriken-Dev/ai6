@@ -196,6 +196,14 @@ pub(crate) async fn purge_due(
             None => println!("would delete\t{handle}\t{id}"),
         }
     }
+    for mission in &answer.kept {
+        println!(
+            "kept\t{}\t{}\tstanding Sleeper {} runs in it",
+            plain(&mission.handle),
+            plain(&mission.mission_id),
+            plain(&mission.sleeper)
+        );
+    }
     if answer.more {
         println!("more are due than one pass takes; run it again after these are deleted");
     }

@@ -2030,6 +2030,26 @@ pub trait ApprovalStore {
         expires_at: f64,
     ) -> io::Result<Approval>;
 
+    /// Settles a request that expired undecided as `ruling` says, signed by [`EXPIRY_SIGNER`] and
+    /// never as a person's: what a caller whose rules allow it enacts of a recommendation kept
+    /// beside the request ([`ReferralStore`](super::referrals::ReferralStore)). The caller decides
+    /// whether it may; the Registry checks that the request still stands expired, at the revision
+    /// the ruling names.
+    ///
+    /// `Some` for the one call that settled it; `None` when it does not stand expired any more: a
+    /// person asked it again or decided it, or another call settled it first.
+    ///
+    /// # Errors
+    ///
+    /// `NotFound` for an unknown request; `InvalidInput` for a ruling out of bounds or signed by
+    /// another than [`EXPIRY_SIGNER`]; I/O errors otherwise.
+    fn settle_expired_approval(
+        &self,
+        operation: &str,
+        id: &str,
+        ruling: &Ruling,
+    ) -> io::Result<Option<Approval>>;
+
     /// Changes a pending request: a person's notes or message, the Agent's answer or its next
     /// revision, or the mark that the Agent was told. The request stays pending, and its expiry
     /// is its own (a revision sets a new one). Returns the request as it now stands.
@@ -2513,6 +2533,28 @@ impl ApprovalStore for FileRegistry {
             )?;
         }
         Ok(enacted)
+    }
+
+    fn settle_expired_approval(
+        &self,
+        operation: &str,
+        id: &str,
+        ruling: &Ruling,
+    ) -> io::Result<Option<Approval>> {
+        validate_registry_key(operation)?;
+        validate_registry_key(id)?;
+        validate_expiry_ruling(ruling, &self.current_limits().approvals)?;
+        let _lock = self.lock()?;
+        let settled = settled_expired(self.status_locked(operation, id, ruling.at)?, ruling)?;
+        if let Some(approval) = &settled {
+            self.write_json(
+                &self
+                    .approvals_dir("decided", operation)
+                    .join(format!("{id}.json")),
+                approval,
+            )?;
+        }
+        Ok(settled)
     }
 
     fn amend_approval(
@@ -3079,6 +3121,35 @@ pub(super) fn enacted(approval: Approval, at: f64, expires_at: f64) -> io::Resul
             .option(option)
             .note("the request expired undecided; its recommendation was enacted"),
     )
+}
+
+/// What a request that `status` finds becomes when the expiry settles it as `ruling`: `None` when
+/// it does not stand expired at the revision the ruling names.
+pub(super) fn settled_expired(
+    status: Option<ApprovalStatus>,
+    ruling: &Ruling,
+) -> io::Result<Option<Approval>> {
+    match status {
+        None => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "no such green ink request",
+        )),
+        Some(ApprovalStatus::Decided(approval))
+            if approval.decision == Decision::Expired
+                && approval.request.revision == ruling.revision =>
+        {
+            ruled(approval.request, ruling).map(Some)
+        }
+        Some(_) => Ok(None),
+    }
+}
+
+/// Refuses a ruling the expiry does not sign.
+pub(super) fn validate_expiry_ruling(ruling: &Ruling, limits: &ApprovalLimits) -> io::Result<()> {
+    if ruling.signer != EXPIRY_SIGNER {
+        return Err(invalid_input("only the expiry settles an expired request"));
+    }
+    validate_ruling(ruling, limits)
 }
 
 /// The record of a person's ruling on a pending request.

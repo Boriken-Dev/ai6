@@ -32,7 +32,8 @@ use crate::directorates::registry::reports::{
     ReportState,
 };
 use crate::directorates::registry::runs::{
-    Evidence, Judging, OutcomeVerdict, ProbeResult, RunQuery, RunRecord,
+    Evidence, Judging, OutcomeVerdict, ProbeResult, RunQuery, RunRecord, RunStatus,
+    holds_verification,
 };
 use crate::directorates::registry::source_items::{self, ITEM_KIND};
 use crate::directorates::registry::store::AuditRecord;
@@ -221,24 +222,35 @@ impl DecisionDesk {
                 .is_some_and(|hold| hold.id == record.id)
     }
 
-    /// Your Operation's Missions that are not settled: the latest run of each, with its state.
+    /// Your Operation's Missions that are not settled: the run of each that is judged when none is
+    /// named, with its state. That is the latest, unless it was lost while an earlier one is
+    /// verifying.
     pub(in crate::station::server) fn missions(&self) -> Result<String, String> {
         let mut latest: BTreeMap<String, RunRecord> = BTreeMap::new();
-        let mut asked = RunQuery::new().latest();
-        if !self.any {
-            asked = asked.operation(self.operation.as_str());
-        }
-        for record in self
-            .state
-            .intake
-            .find_runs(&asked)
-            .map_err(|error| error.to_string())?
-        {
+        let find = |mut asked: RunQuery| {
+            if !self.any {
+                asked = asked.operation(self.operation.as_str());
+            }
+            self.state
+                .intake
+                .find_runs(&asked)
+                .map_err(|error| error.to_string())
+        };
+        let open = find(RunQuery::new().open())?;
+        for record in find(RunQuery::new().latest())? {
             match latest.get(&record.mission_id) {
                 Some(held) if held.number >= record.number => {}
                 _ => {
                     latest.insert(record.mission_id.clone(), record);
                 }
+            }
+        }
+        for record in open.into_iter().filter(holds_verification) {
+            if let Some(held) = latest.get_mut(&record.mission_id)
+                && (held.status == RunStatus::Lost
+                    || (holds_verification(held) && held.number < record.number))
+            {
+                *held = record;
             }
         }
         let open: Vec<RunRecord> = latest

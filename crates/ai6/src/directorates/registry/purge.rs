@@ -231,7 +231,9 @@ pub trait PurgeStore: BriefStore + RunStore {
     ///
     /// A Mission settled when its last Run closed, or when its brief was created when it never
     /// had a Run. One whose brief names neither is never due. A Mission with a Run still live is
-    /// passed over: a delete would refuse it.
+    /// passed over: a delete would refuse it. One of `standing`, the Missions of the Operation's
+    /// standing Sleepers ([`standing_missions`](super::sleepers::standing_missions)), is never due
+    /// and is answered as kept: the next window is a run of it.
     ///
     /// # Errors
     ///
@@ -241,7 +243,8 @@ pub trait PurgeStore: BriefStore + RunStore {
         operation: &str,
         cutoff: f64,
         most: Limit,
-    ) -> io::Result<(Vec<Due>, bool)> {
+        standing: &BTreeMap<String, String>,
+    ) -> io::Result<DueMissions> {
         let mut settled = Vec::new();
         for state in ["done", "failed"] {
             let search = BriefSearch {
@@ -252,7 +255,7 @@ pub trait PurgeStore: BriefStore + RunStore {
             settled.extend(self.search_briefs(&search, usize::MAX)?);
         }
         if settled.is_empty() {
-            return Ok((Vec::new(), false));
+            return Ok(DueMissions::default());
         }
         let mut closed: BTreeMap<String, Option<f64>> = BTreeMap::new();
         let asked = RunQuery::new().missions(settled.iter().map(|filed| filed.brief.key()));
@@ -285,10 +288,46 @@ pub trait PurgeStore: BriefStore + RunStore {
                 .total_cmp(&right.settled_at)
                 .then_with(|| left.mission_id.cmp(&right.mission_id))
         });
+        let mut kept = Vec::new();
+        due.retain(|mission| match standing.get(&mission.mission_id) {
+            Some(sleeper) => {
+                kept.push(KeptMission {
+                    mission_id: mission.mission_id.clone(),
+                    handle: mission.handle.clone(),
+                    sleeper: sleeper.clone(),
+                });
+                false
+            }
+            None => true,
+        });
         let more = !most.allows(due.len());
         due.truncate(most.or_max());
-        Ok((due, more))
+        Ok(DueMissions { due, more, kept })
     }
+}
+
+/// What an Operation's retention finds in it.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DueMissions {
+    /// The Missions due, oldest first, up to the most asked for.
+    pub due: Vec<Due>,
+    /// Whether others were due too.
+    pub more: bool,
+    /// The Missions as old that are kept because a standing Sleeper runs in them, oldest first.
+    pub kept: Vec<KeptMission>,
+}
+
+/// A settled Mission retention passes over, however long ago it settled.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptMission {
+    /// The Mission's UID.
+    pub mission_id: String,
+    /// The handle it shows.
+    pub handle: String,
+    /// The standing Sleeper whose windows are runs of it.
+    pub sleeper: String,
 }
 
 /// A settled Mission that has been kept as long as its Operation keeps them.

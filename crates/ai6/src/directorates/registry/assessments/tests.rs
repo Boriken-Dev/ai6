@@ -20,6 +20,13 @@ backend_tests!(
     an_assessment_sets_credibility_priority_and_judgement,
     a_sources_reliability_follows_the_rule_in_the_settings,
     the_sweep_reads_every_page_of_assessed_reports,
+    an_expired_question_is_enacted_where_the_operation_allows_it,
+    without_the_switch_an_expired_question_is_parked_and_says_why,
+    an_expired_question_is_asked_again_and_then_parked,
+    an_expired_question_is_parked_as_its_charge_asked,
+    two_sweeps_at_once_settle_a_question_once,
+    a_person_who_acts_in_the_same_moment_is_not_overruled,
+    a_restart_between_settling_and_closing_closes_the_report,
 );
 
 const CHARGE: &str = "charge:operation:G";
@@ -913,4 +920,300 @@ fn the_sweep_reads_every_page_of_assessed_reports(store: &dyn Store) {
     let mut reopened: Vec<&str> = swept.reopened.iter().map(|r| r.id.as_str()).collect();
     reopened.sort_unstable();
     assert_eq!(reopened, ["p-4", "p-5"], "the Reports past the first page");
+}
+
+const ENACTS: OnExpiry = OnExpiry::EnactRecommendation;
+const REFUSAL: &str = "default_on_expiry of the Operation's charge is re_ask";
+
+/// Rules that enact, or with `refusal` do not, and ask a question again once.
+fn rules(refusal: Option<&str>) -> ExpiryRules {
+    ExpiryRules {
+        enact_refusal: refusal.map(str::to_owned),
+        re_asks: Limit::at(1),
+        request_ttl: Duration::from_secs(60),
+        approval_ttl: Duration::from_secs(600),
+    }
+}
+
+/// A Report whose question the charge refers at 1000, to expire at 1060, with `recommended` and
+/// what its expiry was asked to do under a switch that enacts; the ID of its request.
+fn referred(
+    store: &dyn RegistryBackend,
+    id: &str,
+    recommended: Option<Recommended>,
+    asked: Option<OnExpiry>,
+) -> String {
+    filed(store, id);
+    let settings = ReportSettings::default();
+    let mut context = Context::within(&settings, &reads_g);
+    context.request_ttl = Duration::from_secs(60);
+    let question = "May we drop the old API?".to_owned();
+    let decision = Assessment::new(
+        id,
+        Verdict::Decision { question },
+        "it needs a person",
+        CHARGE,
+        1_000.0,
+    );
+    let why = recommended.map(|_| "nobody calls it");
+    let referring = Referring::new(recommended, why, asked, ENACTS).unwrap();
+    let report = assess(store, &decision.referring(referring), &context).unwrap();
+    assert_eq!(report.state, ReportState::Assessed);
+    report
+        .links
+        .iter()
+        .find(|link| link.kind == ReportLinkKind::Decision)
+        .unwrap()
+        .id
+        .clone()
+}
+
+fn pass(store: &dyn RegistryBackend, now: f64, rules: RulesOf<'_>) -> Swept {
+    sweep_under(store, now, &ReportSettings::default(), rules).unwrap()
+}
+
+fn state_of(store: &dyn RegistryBackend, id: &str) -> ReportState {
+    store.report(id).unwrap().unwrap().state
+}
+
+fn decided(store: &dyn RegistryBackend, request: &str, now: f64) -> Approval {
+    match store.approval("G", request, now).unwrap() {
+        Some(ApprovalStatus::Decided(approval)) => approval,
+        other => panic!("{request} is not decided: {other:?}"),
+    }
+}
+
+fn an_expired_question_is_enacted_where_the_operation_allows_it(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let approve = referred(store, "r-yes", Some(Recommended::Approve), None);
+    let reject = referred(store, "r-no", Some(Recommended::Reject), Some(ENACTS));
+    let kept = store.referral("G", &approve).unwrap().unwrap();
+    assert_eq!(
+        (kept.by.as_str(), kept.reason.as_deref(), kept.on_expiry),
+        (CHARGE, Some("nobody calls it"), ENACTS)
+    );
+    let allow = |_: &str| Some(rules(None));
+    assert_eq!(pass(store, 1_059.0, &allow), Swept::default());
+
+    let swept = pass(store, 1_061.0, &allow);
+    assert_eq!((swept.closed.len(), swept.reopened.len()), (2, 0));
+    for (id, request, decision, outcome) in [
+        ("r-yes", &approve, Decision::Approved, "decision_approved"),
+        ("r-no", &reject, Decision::Rejected, "decision_rejected"),
+    ] {
+        let settled = decided(store, request, 1_062.0);
+        assert_eq!(settled.decision, decision);
+        assert_eq!(settled.signer, EXPIRY_SIGNER, "never a person's signature");
+        assert!(settled.note.unwrap().contains(CHARGE));
+        let resolution = store.report(id).unwrap().unwrap().resolution.unwrap();
+        assert_eq!(resolution.outcome.as_deref(), Some(outcome));
+        let note = resolution.note.unwrap();
+        assert!(note.contains(CHARGE) && note.contains("no person decided it"));
+    }
+    assert_eq!(audits(store, ENACTED_ACTION), 2);
+}
+
+fn without_the_switch_an_expired_question_is_parked_and_says_why(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let request = referred(store, "r-1", Some(Recommended::Approve), Some(ENACTS));
+    // The switch allowed it when the question was filed, and does not when it expires.
+    let refuse = |_: &str| Some(rules(Some(REFUSAL)));
+    for now in [1_061.0, 1_062.0] {
+        assert_eq!(pass(store, now, &refuse), Swept::default());
+    }
+    assert_eq!(state_of(store, "r-1"), ReportState::Assessed);
+    let expired = decided(store, &request, 1_063.0);
+    assert_eq!(expired.decision, Decision::Expired);
+    let referral = store.referral("G", &request).unwrap().unwrap();
+    assert_eq!(referral.parked_since(&expired), Some(REFUSAL));
+    assert_eq!(audits(store, PARKED_ACTION), 1, "parked once, said once");
+    // A switch changed later does not enact what is parked.
+    assert_eq!(
+        pass(store, 1_064.0, &|_| Some(rules(None))),
+        Swept::default()
+    );
+    assert_eq!(audits(store, ENACTED_ACTION), 0);
+
+    // A person asks it again and decides it.
+    let again = Rearming::new("person-1", 1_100.0, None);
+    store
+        .rearm_approval("G", &request, &again, 1_200.0)
+        .unwrap();
+    let approve = Ruling::approve("person-1", 1, 1_110.0, 9_000.0);
+    store.decide_approval("G", &request, &approve).unwrap();
+    assert_eq!(pass(store, 1_120.0, &refuse).closed.len(), 1);
+    let resolution = store.report("r-1").unwrap().unwrap().resolution.unwrap();
+    assert_eq!(resolution.note.as_deref(), Some("approved by person-1"));
+}
+
+fn an_expired_question_is_asked_again_and_then_parked(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let request = referred(store, "r-1", None, Some(OnExpiry::ReAsk));
+    let allow = |_: &str| Some(rules(None));
+    assert_eq!(pass(store, 1_061.0, &allow), Swept::default());
+    let Some(ApprovalStatus::Pending(asked)) = store.approval("G", &request, 1_062.0).unwrap()
+    else {
+        panic!("it is asked again");
+    };
+    assert_eq!((asked.re_asks, asked.expires_at), (1, 1_121.0));
+    assert_eq!(state_of(store, "r-1"), ReportState::Assessed);
+    assert_eq!(audits(store, RE_ASKED_ACTION), 1);
+
+    assert_eq!(pass(store, 1_122.0, &allow), Swept::default());
+    let expired = decided(store, &request, 1_123.0);
+    let referral = store.referral("G", &request).unwrap().unwrap();
+    let why = referral.parked_since(&expired).unwrap();
+    assert!(why.contains("re_asks allows (1)"), "{why}");
+    assert_eq!(audits(store, RE_ASKED_ACTION), 1);
+}
+
+fn an_expired_question_is_parked_as_its_charge_asked(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let asked = referred(store, "r-1", None, Some(OnExpiry::Park));
+    // The switch enacts, and there is nothing to enact.
+    let nothing = referred(store, "r-2", None, None);
+    // A sweep with no rules, and one of a Station that does not know the Operation, wait.
+    let settings = ReportSettings::default();
+    assert_eq!(sweep(store, 1_061.0, &settings).unwrap(), Swept::default());
+    assert_eq!(pass(store, 1_061.0, &|_| None), Swept::default());
+    assert_eq!(audits(store, PARKED_ACTION), 0);
+
+    let allow = |_: &str| Some(rules(None));
+    assert_eq!(pass(store, 1_061.0, &allow), Swept::default());
+    for (request, says) in [(asked, CHARGE), (nothing, "no recommendation")] {
+        let referral = store.referral("G", &request).unwrap().unwrap();
+        let expired = decided(store, &request, 1_062.0);
+        let why = referral.parked_since(&expired).unwrap();
+        assert!(why.contains(says), "{why}");
+    }
+    for id in ["r-1", "r-2"] {
+        assert_eq!(state_of(store, id), ReportState::Assessed);
+    }
+}
+
+fn two_sweeps_at_once_settle_a_question_once(store: &dyn Store) {
+    let first = store.handle();
+    referred(first.as_ref(), "r-1", Some(Recommended::Approve), None);
+    // The second pass runs whole after the first read the question as expired.
+    let second = store.handle();
+    let allow = |_: &str| Some(rules(None));
+    let meanwhile = |_: &str| {
+        assert_eq!(pass(second.as_ref(), 1_061.0, &allow).closed.len(), 1);
+        Some(rules(None))
+    };
+    assert_eq!(pass(first.as_ref(), 1_061.0, &meanwhile), Swept::default());
+    assert_eq!(audits(first.as_ref(), ENACTED_ACTION), 1);
+    assert_eq!(audits(first.as_ref(), CLOSE_ACTION), 1);
+
+    // And from two threads, over several questions of each kind.
+    let referring = [
+        (Some(Recommended::Approve), None),
+        (Some(Recommended::Reject), None),
+        (None, Some(OnExpiry::ReAsk)),
+        (None, Some(OnExpiry::Park)),
+    ];
+    for (n, (recommended, asked)) in referring.into_iter().enumerate() {
+        referred(first.as_ref(), &format!("r-t{n}"), recommended, asked);
+    }
+    let start = std::sync::Barrier::new(2);
+    let closed: usize = std::thread::scope(|scope| {
+        let threads = [&first, &second].map(|handle| {
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                let allow = |_: &str| Some(rules(None));
+                pass(handle.as_ref(), 1_061.0, &allow).closed.len()
+            })
+        });
+        threads.map(|each| each.join().unwrap()).iter().sum()
+    });
+    let store = first.as_ref();
+    // One pass may read a question the other has settled and not closed yet: the next closes it.
+    let closed = closed + pass(store, 1_061.0, &allow).closed.len();
+    assert_eq!(closed, 2, "each Report closes once");
+    assert_eq!(audits(store, ENACTED_ACTION), 3);
+    assert_eq!(audits(store, RE_ASKED_ACTION), 1);
+    assert_eq!(audits(store, PARKED_ACTION), 1);
+    let source = store.report_source("agent:007").unwrap();
+    assert_eq!(source.counted, 3, "each is counted once");
+}
+
+fn a_person_who_acts_in_the_same_moment_is_not_overruled(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let request = referred(store, "r-1", Some(Recommended::Approve), None);
+    let again = Rearming::new("person-1", 1_061.0, None);
+    // The person asks it again after the pass read it as expired.
+    let asks = |_: &str| {
+        store
+            .rearm_approval("G", &request, &again, 1_200.0)
+            .unwrap();
+        Some(rules(None))
+    };
+    assert_eq!(pass(store, 1_061.0, &asks), Swept::default());
+    assert!(matches!(
+        store.approval("G", &request, 1_062.0).unwrap(),
+        Some(ApprovalStatus::Pending(_))
+    ));
+    // It expires again, and this time the person has also rejected it.
+    let again = Rearming::new("person-1", 1_201.0, None);
+    let rejects = |_: &str| {
+        store
+            .rearm_approval("G", &request, &again, 1_300.0)
+            .unwrap();
+        let reject = Ruling::reject("person-1", 1, 1_201.0, None);
+        store.decide_approval("G", &request, &reject).unwrap();
+        Some(rules(None))
+    };
+    assert_eq!(pass(store, 1_201.0, &rejects), Swept::default());
+    assert_eq!(decided(store, &request, 1_202.0).signer, "person-1");
+    assert_eq!(audits(store, ENACTED_ACTION), 0);
+    assert_eq!(pass(store, 1_203.0, &|_| None).closed.len(), 1);
+    let resolution = store.report("r-1").unwrap().unwrap().resolution.unwrap();
+    assert_eq!(resolution.note.as_deref(), Some("rejected by person-1"));
+}
+
+fn a_restart_between_settling_and_closing_closes_the_report(store: &dyn Store) {
+    let before = store.handle();
+    let request = referred(before.as_ref(), "r-1", Some(Recommended::Approve), None);
+    let ruling = Ruling::approve(EXPIRY_SIGNER, 1, 1_061.0, 2_000.0);
+    let settle = |ruling: &Ruling| before.settle_expired_approval("G", &request, ruling);
+    let person = Ruling::approve("person-1", 1, 1_061.0, 2_000.0);
+    assert_eq!(
+        settle(&person).unwrap_err().kind(),
+        io::ErrorKind::InvalidInput,
+        "a person decides a request that waits"
+    );
+    let stale = Ruling::approve(EXPIRY_SIGNER, 2, 1_061.0, 2_000.0);
+    assert_eq!(settle(&stale).unwrap(), None);
+    assert!(settle(&ruling).unwrap().is_some());
+    assert_eq!(settle(&ruling).unwrap(), None, "settled once");
+    assert_eq!(state_of(before.as_ref(), "r-1"), ReportState::Assessed);
+    drop(before);
+
+    let after = store.handle();
+    let swept = pass(after.as_ref(), 1_070.0, &|_| None);
+    assert_eq!(swept.closed.len(), 1);
+    let note = swept.closed[0].resolution.as_ref().unwrap().note.clone();
+    assert!(note.unwrap().contains(CHARGE));
+}
+
+#[test]
+fn a_recommendation_goes_only_with_a_decision() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = crate::FileRegistry::open(directory.path());
+    filed(&store, "r-1");
+    let settings = ReportSettings::default();
+    let referring = Referring::new(None, None, None, OnExpiry::Park).unwrap();
+    let error = assess(
+        &store,
+        &Assessment::new("r-1", Verdict::NoAction, "why", CHARGE, 1.0).referring(referring),
+        &Context::within(&settings, &reads_g),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
 }

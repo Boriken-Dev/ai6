@@ -7,13 +7,18 @@
 //! the pass and how many Missions each Operation loses, and then deletes them one by one through
 //! [`PurgeStore::delete_mission`]: spend is kept and a tombstone is left, as for any delete. Only
 //! the elected Headquarters Station purges, so two Stations never run a pass at once.
+//!
+//! The Mission of a standing Sleeper stays, however long ago it settled: the Sleeper's next window
+//! is a run of it, and a deleted one is never started again. A pass that deletes others names it on
+//! the timeline, and a purge listed by hand names it always.
 
 use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
 
 use super::DaemonState;
 use crate::bounds::one_line_cut;
-use crate::directorates::registry::purge::{Due, PurgeError};
+use crate::directorates::registry::purge::{Due, DueMissions, PurgeError};
+use crate::directorates::registry::sleepers::standing_missions;
 use crate::directorates::registry::store::AuditRecord;
 use crate::directorates::registry::timeline::TimelineEvent;
 
@@ -34,16 +39,17 @@ pub(super) fn tend(state: &DaemonState, is_headquarters: bool) {
         return;
     }
     let now = state.clock.now() as f64;
-    let mut plan: Vec<(String, Vec<Due>)> = Vec::new();
+    let mut plan: Vec<(String, DueMissions)> = Vec::new();
     for operation in state.roster.operations() {
         let Some(cutoff) = operation.retention.cutoff(now) else {
             continue;
         };
-        match state
-            .intake
-            .settled_before(&operation.id, cutoff, operation.retention.max_per_pass)
+        let registry = state.intake.as_ref();
+        let most = operation.retention.max_per_pass;
+        match standing_missions(registry, &operation.id, &operation.sleepers)
+            .and_then(|standing| registry.settled_before(&operation.id, cutoff, most, &standing))
         {
-            Ok((due, _)) if !due.is_empty() => plan.push((operation.id.clone(), due)),
+            Ok(found) if !found.due.is_empty() => plan.push((operation.id.clone(), found)),
             Ok(_) => {}
             Err(error) => tracing::warn!(
                 "retention of {:?} could not read its Missions: {error}",
@@ -58,7 +64,7 @@ pub(super) fn tend(state: &DaemonState, is_headquarters: bool) {
     let station = state.station_id.as_str();
     let named: Vec<String> = plan
         .iter()
-        .map(|(operation, due)| format!("{operation}={}", due.len()))
+        .map(|(operation, found)| format!("{operation}={}", found.due.len()))
         .collect();
     let record = AuditRecord {
         id: format!("{ACTION}-{}", uuid::Uuid::new_v4().simple()),
@@ -74,8 +80,8 @@ pub(super) fn tend(state: &DaemonState, is_headquarters: bool) {
         tracing::warn!(%error, "retention pass was not run, its audit record was not written");
         return;
     }
-    for (operation, due) in plan {
-        let removal = purge(state, &due);
+    for (operation, found) in plan {
+        let removal = purge(state, &found.due);
         let mut event = TimelineEvent::new("control", "retention.done", &operation, now)
             .station(station)
             .actor(format!("station:{station}"))
@@ -89,6 +95,13 @@ pub(super) fn tend(state: &DaemonState, is_headquarters: bool) {
                 .map(|(kind, count)| format!("{kind}={count}"))
                 .collect();
             event = event.detail(TimelineDetailKey::Removed, counts.join(","));
+        }
+        if !found.kept.is_empty() {
+            let kept: Vec<&str> = found.kept.iter().map(|kept| kept.handle.as_str()).collect();
+            event = event.detail(
+                TimelineDetailKey::Kept,
+                one_line_cut(&kept.join(","), state.station.limits().audit.target_bytes),
+            );
         }
         if let Err(error) = state.intake.record_event(&event) {
             tracing::warn!(%error, "retention result of {operation:?} was not recorded");

@@ -2,11 +2,24 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ApprovalAnswers, Awaiting, Decision, StaleRevision};
+use crate::{ApprovalAnswers, Awaiting, Decision, Referral, StaleRevision};
 
 /// The response header of a green ink list that could not decode every stored record: `N
 /// records unreadable: ids`, never a record's text.
 pub const UNREADABLE_HEADER: &str = "x-ai6-unreadable";
+
+/// A request, or the decision on one, as a list shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Listed<T> {
+    /// The record. The `recommended` and `on_expiry` of a referred question's are what its charge
+    /// said, for a client that does not read [`referred`](Self::referred).
+    #[serde(flatten)]
+    pub record: T,
+    /// What the charge that referred the question said of it, for the person who decides: text it
+    /// wrote, and never an instruction. A gateway of an earlier build sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub referred: Option<Referral>,
+}
 
 /// The body of `POST .../green-ink/{id}/approve`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

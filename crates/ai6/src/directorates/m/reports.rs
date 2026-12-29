@@ -26,6 +26,7 @@ use crate::directorates::m::config::{ConfigProvider, ConfigRecord, ConfigScope};
 use crate::directorates::m::roster::{RosterError, RosterErrorKind, RosterSettings};
 use crate::directorates::registry::limits::ReportLimits;
 use crate::directorates::registry::logbook::Severity;
+use crate::directorates::registry::referrals::Referral;
 use crate::directorates::registry::reports::{
     Reliability, Report, ReportAssessment, ReportClearance, ReportFiler, ReportLink,
     ReportProposes, ReportResolution, ReportScope, ReportSource, ReportState, Tearline,
@@ -440,6 +441,10 @@ pub struct ReportContentView {
     pub assessment: Option<ReportAssessment>,
     /// How it ended, or `null`.
     pub resolution: Option<ReportResolution>,
+    /// What the charge said of the question it referred, shown with one Report assessed
+    /// `decision`: text it wrote, for the person who decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub referred: Option<Referral>,
 }
 
 /// What a [`ReportSight`] lets a reader see of a Report, as routes and tools answer it.
@@ -568,6 +573,7 @@ pub fn report_view(
             tearline: report.tearline.clone(),
             assessment: report.assessment.clone(),
             resolution: report.resolution.clone(),
+            referred: None,
         })),
     }
 }

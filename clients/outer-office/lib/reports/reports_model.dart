@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show immutable;
 
+import '../green_ink/referral.dart';
 import '../wire/vocabularies.dart';
 
 /// What a Report is tied to, as the gateway says it.
@@ -159,6 +160,7 @@ class ReportSummary {
     this.tearline,
     this.assessment,
     this.resolution,
+    this.referral,
   });
 
   factory ReportSummary.fromJson(Map<String, dynamic> json) => ReportSummary(
@@ -211,6 +213,7 @@ class ReportSummary {
         : ReportResolutionSummary.fromJson(
             json['resolution'] as Map<String, dynamic>,
           ),
+    referral: QuestionReferral.of(json),
   );
 
   final String id;
@@ -279,6 +282,9 @@ class ReportSummary {
   final String? tearline;
   final ReportAssessmentSummary? assessment;
   final ReportResolutionSummary? resolution;
+
+  /// What its charge says of the question it referred, with one Report assessed `decision`.
+  final QuestionReferral? referral;
 
   /// The Operation ID of an Operation scope; null for a Station's or M's.
   String? get operationId => scope.startsWith('operation:')

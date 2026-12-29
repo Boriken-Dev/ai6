@@ -720,6 +720,80 @@ fn asked(registry: &FileRegistry, target: &str, key: &str) -> ai6::ApprovalReque
 }
 
 #[tokio::test]
+async fn green_ink_shows_what_a_charge_recommends_and_why_a_question_is_parked() {
+    use ai6::directorates::registry::backend::*;
+    use ai6::{OnExpiry, Recommended, Referral, Referring};
+
+    let (server, shutdown, token, directory) = start_gateway().await;
+    let registry = FileRegistry::open(directory.path());
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64();
+    let refer = |key: &str, asked_at: f64| {
+        let request = ai6::ApprovalRequest::try_new(
+            "operation-01",
+            ai6::MissionId::try_new(format!("report-{key}")).unwrap(),
+            ai6::RunId::try_new("report").unwrap(),
+            "007",
+            ai6::ActionScope::try_new("decision", format!("report:{key}")).unwrap(),
+            "May we drop it?",
+            key,
+            &Default::default(),
+        )
+        .unwrap()
+        .expiring(asked_at, Duration::from_secs(60));
+        let reject = Some(Recommended::Reject);
+        let enact = Some(OnExpiry::EnactRecommendation);
+        let why = Some("clients still\ncall it");
+        let referring = Referring::new(reject, why, enact, OnExpiry::Park).unwrap();
+        let by = "charge:operation:operation-01";
+        let referral = Referral::new(request.id.clone(), "operation-01", key, by, &referring);
+        registry.keep_referral(&referral).unwrap();
+        registry.request_approval(&request).unwrap();
+        request.id
+    };
+    let waits = refer("waits", now);
+    let lapsed = refer("lapsed", now - 120.0);
+    assert!(
+        registry
+            .park_referral(
+                "operation-01",
+                &lapsed,
+                now - 60.0,
+                now,
+                "the switch is off"
+            )
+            .unwrap()
+    );
+    let run = |list: &'static str| {
+        let (server, token) = (server.clone(), token.clone());
+        async move {
+            let args = ["green-ink", list, "--operation", "operation-01"];
+            lines(&ai6ctl(server, Some(token), &args).await)
+        }
+    };
+    let waiting = run("list").await;
+    let row: Vec<&str> = waiting[1].split('\t').collect();
+    assert_eq!(
+        row.len(),
+        12,
+        "a text of its own makes no column: {waiting:?}"
+    );
+    assert_eq!((row[0], row[6], row[7]), (waits.as_str(), "park", "reject"));
+    assert_eq!(row[9], "charge:operation:operation-01");
+    assert!(row[10].contains("clients still"), "{waiting:?}");
+    assert!(row[11].contains("default_on_expiry"), "{waiting:?}");
+
+    let expired = run("expired").await;
+    let row: Vec<&str> = expired[1].split('\t').collect();
+    assert_eq!((row[0], row[7]), (lapsed.as_str(), "reject"));
+    assert_eq!(row[8], "charge:operation:operation-01");
+    assert_eq!(row[9], "the switch is off");
+    let _ = shutdown.send(());
+}
+
+#[tokio::test]
 async fn pools_lists_an_operations_accounts_and_their_quota() {
     use ai6::directorates::registry::backend::*;
 
@@ -1385,7 +1459,8 @@ async fn green_ink_is_listed_signed_refused_and_revoked_and_class_authorisations
     let waiting = lines(&run(words("green-ink list --operation operation-01")).await);
     assert_eq!(
         waiting[0],
-        "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON"
+        "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON\t\
+         RECOMMENDED_BY\tRECOMMENDED_WHY\tPARKS_BECAUSE"
     );
     assert_eq!(waiting.len(), 3, "{waiting:?}");
     let main_row = waiting
@@ -1396,7 +1471,7 @@ async fn green_ink_is_listed_signed_refused_and_revoked_and_class_authorisations
         main_row.starts_with(&format!(
             "{}\tmission-007\t007\tpush\torigin:refs/heads/main\t",
             main.id
-        )) && main_row.ends_with("\tpark\t-\tthe release branch is green"),
+        )) && main_row.ends_with("\tpark\t-\tthe release branch is green\t-\t-\t-"),
         "a request that names no mode is parked, with nothing recommended: {main_row}"
     );
 

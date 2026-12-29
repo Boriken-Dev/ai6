@@ -321,6 +321,9 @@ pub use directorates::registry::pins::{AccountPins, PinChange, PinMatch, PinStor
 pub use directorates::registry::principals::{PrincipalRecord, PrincipalStore};
 pub use directorates::registry::quarantine::Quarantine;
 pub use directorates::registry::ready::{NotReady, NotReadyKind, Readiness, SchemaMove};
+pub use directorates::registry::referrals::{
+    Recommended, Referral, ReferralStore, Referring, referral_of,
+};
 pub use directorates::registry::runs::{
     Collected, Evidence, EvidenceFlag, FinalReport, Freshness, Judging, MissionVerdict, NewRun,
     NewRunBuilder, OutcomeVerdict, ProbeResult, PromptRecord, RanLoadout, RanOn, ResultState,
@@ -330,7 +333,7 @@ pub use directorates::registry::runs::{
 pub use directorates::registry::sleepers::{
     Cron, CronError, EventTrigger, Fire, FireRequest, RenewedMission, RunNow, SLEEPER_BRIEF_SOURCE,
     Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark, deleted_mission_problem,
-    manual_label, run_sleeper_now, window_label, window_of,
+    manual_label, run_sleeper_now, standing_missions, window_label, window_of,
 };
 pub use directorates::registry::sources::{
     FinishedSourceBrief, Ingest, IntakeRoles, SOURCE_BRIEF_PREFIX, Source, SourceBatch,

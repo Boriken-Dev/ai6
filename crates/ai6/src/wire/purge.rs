@@ -1,6 +1,6 @@
 //! Settled Mission and Run deletion requests and replies.
 
-use crate::directorates::registry::purge::Due;
+use crate::directorates::registry::purge::{Due, KeptMission};
 use serde::de::{MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -115,6 +115,10 @@ pub struct Purged {
     pub due: Vec<Due>,
     /// Whether more were due than the maximum lets one pass take.
     pub more: bool,
+    /// The Missions as old that stay because a standing Sleeper runs in them. A gateway of an
+    /// earlier build names none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<KeptMission>,
     /// What each delete answered; empty for a dry run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attempts: Vec<DeleteAttempt>,

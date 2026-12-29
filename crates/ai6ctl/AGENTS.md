@@ -198,7 +198,8 @@ the policy asks for after it comes from `UNEX_CODE` or standard input, as for `l
   `DELETE /v1/user/runs/{run}`.
 - `ai6ctl missions purge --operation O [--dry-run] [--yes]` posts `{"dry_run": ...}` to `.../missions/purge` and prints
   `would delete<TAB>HANDLE<TAB>UID` per Mission the Operation's retention makes due, or with `--yes` `deleted HANDLE: ...`
-  per Mission (a refused one on stderr, exit `1`); `--dry-run` and `--yes` conflict.
+  per Mission (a refused one on stderr, exit `1`), and `kept<TAB>HANDLE<TAB>UID<TAB>standing Sleeper NAME runs in it` per
+  Mission it passes over; `--dry-run` and `--yes` conflict.
 - `ai6ctl missions search [--operation O] [--agent A] [--state new|held|claimed|done|failed]
   [--handle H] [--ticket K] [--text WORDS] [--limit N]` gets `/v1/missions/search` and prints
   `HANDLE<TAB>STATE<TAB>OPERATION<TAB>TITLE` per Mission, and `<TAB>OUTCOME` after a finished one (how the
@@ -473,13 +474,14 @@ signed by the token's person and audited with the step, never the Agent's reason
 
 - `ai6ctl green-ink list --operation <ID> --expired` (`approval.decide`): the requests that
   expired undecided, the newest first, from `GET .../green-ink/expired`. Header
-  `REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRED_UNIX\tREASON`. `ai6ctl green-ink rearm <REQUEST_ID>
+  `REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRED_UNIX\tREASON\tRECOMMENDED\tRECOMMENDED_BY\tPARKED_BECAUSE`, the last
+  two for a question a charge referred, `-` otherwise. `ai6ctl green-ink rearm <REQUEST_ID>
   --operation <ID> [--expires-in <SECONDS>] [--note <TEXT>]` opens one again and prints it as
   `list` does; `ai6ctl green-ink revoke` takes `--reason <TEXT>`, kept on the record.
 - `ai6ctl green-ink list --operation <ID>` (`approval.decide`): the steps waiting for a
   decision, oldest first, from `GET .../green-ink`. Header
-  `REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tREASON`; the reason is the Agent's
-  untrusted text.
+  `REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON\tRECOMMENDED_BY\tRECOMMENDED_WHY\tPARKS_BECAUSE`;
+  the reason is the Agent's untrusted text, and the last three are a charge's of a question it referred (`-` otherwise).
 - Every green ink decision (`approve`, `reject`, `rework`, `say`, `answer`) names the revision read:
   `--revision N`, or, when it is omitted, the request is read, its revision shown on stderr and
   sent; a revision after the first is signed only at a terminal (asked `[y/N]`) or with `--revision`.

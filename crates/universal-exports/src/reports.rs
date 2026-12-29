@@ -39,7 +39,8 @@ use ai6::directorates::registry::assessments::{
 use ai6::directorates::registry::backend::*;
 use ai6::directorates::registry::knowledge::ReportQuery;
 use ai6::directorates::registry::reports::{
-    ReportClearance, ReportFiler, ReportFilter, ReportScope, ReportState, is_known_kind,
+    ReportClearance, ReportFiler, ReportFilter, ReportLinkKind, ReportScope, ReportState,
+    is_known_kind,
 };
 use ai6::wire::assistant_events::RouteView;
 pub(crate) use ai6::wire::reports::FiledReport;
@@ -1118,6 +1119,7 @@ pub(crate) async fn show(
 ) -> Result<Json<ReportView>, Refused> {
     let reader = reader_of(&gateway, &headers).await?;
     let registry = registry_of(&gateway)?;
+    let now = unix_timestamp()?;
     blocking(move || {
         let missing = || refused(StatusCode::NOT_FOUND, "No such report.");
         let report = ai6::directorates::m::guides::find(&id)
@@ -1140,9 +1142,39 @@ pub(crate) async fn show(
                 },
             ));
         }
-        Ok(Json(shown))
+        Ok(Json(with_referral(registry.as_ref(), shown, now)))
     })
     .await
+}
+
+/// `view` with what its charge said of the question it referred, when it is assessed `decision`
+/// and its content is shown.
+fn with_referral(registry: &dyn RegistryBackend, mut view: ReportView, now: f64) -> ReportView {
+    let ReportView::Content(content) = &mut view else {
+        return view;
+    };
+    let asked = content
+        .assessment
+        .as_ref()
+        .is_some_and(|assessment| assessment.verdict == "decision");
+    let request = content
+        .links
+        .iter()
+        .rev()
+        .find(|link| link.kind == ReportLinkKind::Decision);
+    if let (true, Some(request), Some(operation)) = (asked, request, content.scope.operation()) {
+        content.referred = registry
+            .approval(operation, &request.id, now)
+            .and_then(|status| match status {
+                Some(status) => ai6::referral_of(registry, &status),
+                None => Ok(None),
+            })
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, "what a charge said of a referred question was not read");
+                None
+            });
+    }
+    view
 }
 
 /// The order a Report's fields come in as frontmatter: what it is, who said it and how far to

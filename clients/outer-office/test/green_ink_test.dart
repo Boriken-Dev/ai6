@@ -965,6 +965,58 @@ void main() {
     },
   );
 
+  const referred = {
+    'request': 'gi-1',
+    'operation': 'G',
+    'report': 'r-1',
+    'by': 'charge:operation:G',
+    'recommended': 'approve',
+    'reason': 'nobody calls\u200B it',
+    'on_expiry': 'park',
+    'parks_because': 'the switch is re_ask',
+  };
+
+  testWidgets('a referred question shows who recommends what, and what its '
+      'expiry does', (tester) async {
+    final gateway = FakeGreenInk()
+      ..customRequest = {
+        ...pendingRequest(),
+        'recommended': 'approve',
+        'referred': referred,
+      };
+    final board = await signedIn(
+      gateway,
+      actions: const ['mission.read', 'approval.decide'],
+    );
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+
+    expect(find.text('Approve'), findsWidgets);
+    expect(find.textContaining('charge:operation:G'), findsOneWidget);
+    expect(find.textContaining('nobody calls'), findsOneWidget);
+    expect(find.textContaining('\u200B'), findsNothing);
+    expect(find.textContaining('Parked, not refused, '), findsOneWidget);
+    expect(find.text('the switch is re_ask'), findsOneWidget);
+  });
+
+  testWidgets('a parked question says why it is parked', (tester) async {
+    final gateway = FakeGreenInk()
+      ..expiredRow = {
+        'referred': {
+          ...referred,
+          'reason': 'nobody calls it',
+          'on_expiry': 'enact_recommendation',
+          'parked_at': 1_798_086_500.0,
+          'parked_because': 'the switch is off now',
+        },
+      };
+    await expiredTab(tester, gateway);
+    expect(find.text('Parked because'), findsOneWidget);
+    expect(find.text('the switch is off now'), findsOneWidget);
+    expect(find.text('Parked then because'), findsNothing);
+    expect(find.byKey(waits), findsNothing);
+  });
+
   testWidgets('picking an offered option approves only that option', (
     tester,
   ) async {

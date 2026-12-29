@@ -600,6 +600,7 @@ pub(crate) async fn read(
         match Read::of(requests) {
             Read::Done((_, Json(requests))) => {
                 green_read.checked.push(scope.clone());
+                let requests = requests.into_iter().map(|listed| listed.record).collect();
                 push_green_ink(
                     requests, operation, &names, &scope, now, &mut asked, &mut found,
                 );

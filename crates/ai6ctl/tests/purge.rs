@@ -31,7 +31,8 @@ async fn stand_in(
             ]);
             if dry_run {
                 axum::Json(json!({"operation_id": "G", "dry_run": true, "kept_for_secs": 3600,
-                    "due": due, "more": true}))
+                    "due": due, "more": true, "kept": [
+                        {"mission_id": "u-9", "handle": "G-weekly-1", "sleeper": "weekly"}]}))
                 .into_response()
             } else {
                 axum::Json(json!({"operation_id": "G", "dry_run": false, "kept_for_secs": 3600,
@@ -263,6 +264,10 @@ async fn a_purge_lists_what_is_due_and_asks_for_no_delete_without_yes() {
         assert!(ok, "{err}");
         assert!(out.contains("would delete\tG-1"), "{out}");
         assert!(out.contains("would delete\tG-2"), "{out}");
+        assert!(
+            out.contains("kept\tG-weekly-1\tu-9\tstanding Sleeper weekly runs in it"),
+            "{out}"
+        );
         assert!(out.contains("more are due than one pass takes"), "{out}");
         assert!(
             out.contains("nothing was deleted") && out.contains("--yes"),

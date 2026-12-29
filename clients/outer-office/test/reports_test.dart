@@ -363,6 +363,41 @@ void main() {
     expect(find.text('Assess this Report'), findsNothing);
   });
 
+  testWidgets('a Report whose question its charge referred says what was '
+      'recommended and what the expiry does', (tester) async {
+    final gateway = Gateway({
+      'operation:G': [
+        {
+          ...report(
+            'r1',
+            'Drop the old API',
+            state: 'assessed',
+            assessment: {
+              'verdict': 'decision',
+              'by': 'charge:operation:G',
+              'at': 1_700_000_050.0,
+              'waits_for': 'May we drop it?',
+            },
+          ),
+          'referred': {
+            'by': 'charge:operation:G',
+            'recommended': 'reject',
+            'reason': 'clients still call it',
+            'on_expiry': 'enact_recommendation',
+          },
+        },
+      ],
+    });
+    await openAt(tester, await gateway.board(), '/reports?report_id=r1');
+    expect(find.text('Asked: May we drop it?'), findsOneWidget);
+    expect(find.text('Reject'), findsOneWidget);
+    expect(find.text('clients still call it'), findsOneWidget);
+    expect(
+      find.text('settled as recommended (reject), with no person'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets(
     'a Report whose text carries a surface draws it beside the text',
     (tester) async {

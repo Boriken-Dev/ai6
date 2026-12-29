@@ -9,7 +9,7 @@ use ai6::directorates::registry::backend::*;
 use ai6::{Brief, MissionEntry, NewRun, RunStatus, RunUpdate, new_uid};
 use serde_json::{Value, json};
 
-use crate::controls::tests::{STATION_TOKEN, Served, served_with};
+use crate::controls::tests::{STATION_TOKEN, Served, served_with, served_with_roster};
 
 /// Operator 007 may delete in G; clerk 007 may control it but not delete; viewer 007 reads.
 const ROLES: &str = r#"
@@ -62,12 +62,21 @@ struct Settled {
 }
 
 async fn settled(served: &Served, title: &str, operation: &str, ok: bool) -> Settled {
+    let entry = MissionEntry::person(Some(operation));
+    settled_as(served, title, operation, ok, &entry).await
+}
+
+/// [`settled`], entered as `entry`.
+async fn settled_as(
+    served: &Served,
+    title: &str,
+    operation: &str,
+    ok: bool,
+    entry: &MissionEntry,
+) -> Settled {
     let entered = served
         .registry
-        .enter_brief(
-            &brief(title, operation),
-            &MissionEntry::person(Some(operation)),
-        )
+        .enter_brief(&brief(title, operation), entry)
         .unwrap();
     let (uid, handle) = (entered.key(), entered.handle.clone().unwrap());
     served
@@ -543,9 +552,72 @@ fn keeps(served: &Served, kept: Duration, most: ai6::Limit) {
         .unwrap();
 }
 
+/// A roster whose Operation G has the standing Sleeper `weekly`.
+fn with_weekly() -> std::sync::Arc<dyn ai6::ConfigProvider> {
+    use ai6::directorates::m::roster::{Operation, Roster};
+    let sleeper: ai6::Sleeper = serde_json::from_value(json!({
+        "schedule": "0 3 * * 0", "title": "Tidy", "prompt": "Go.", "standing": true,
+    }))
+    .unwrap();
+    let mut operation = Operation::new("G");
+    operation.sleepers.insert("weekly".to_owned(), sleeper);
+    let roster = Roster::builder().operation(operation).build().unwrap();
+    std::sync::Arc::new(ai6::MemoryProvider::new(roster))
+}
+
+#[tokio::test]
+async fn a_purge_by_hand_names_the_standing_mission_it_keeps() {
+    let served = served_with_roster(ROLES, Some(with_weekly())).await;
+    let path = "/v1/user/operations/G/missions/purge";
+    let entry = MissionEntry::standing("G", "weekly");
+    let standing = settled_as(&served, "weekly", "G", true, &entry).await;
+    let other = settled(&served, "other", "G", true).await;
+    keeps(&served, Duration::from_millis(1), ai6::Limit::at(5));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    for dry_run in [true, false] {
+        let body = Some(json!({ "dry_run": dry_run }));
+        let post = reqwest::Method::POST;
+        let answer = call(&served, &served.operator, post, path, body).await;
+        let answer: Value = answer.json().await.unwrap();
+        assert_eq!(answer["due"].as_array().unwrap().len(), 1, "{answer}");
+        assert_eq!(answer["due"][0]["mission_id"], other.uid.as_str());
+        assert_eq!(
+            answer["kept"],
+            json!([{
+                "mission_id": standing.uid, "handle": standing.handle, "sleeper": "weekly",
+            }])
+        );
+    }
+    let filed = |uid: &str| served.registry.filed_brief(uid).unwrap();
+    assert!(filed(&other.uid).is_none());
+    assert!(filed(&standing.uid).is_some());
+
+    // A person who names it deletes it.
+    let path = format!("/v1/user/operations/G/missions/{}", standing.uid);
+    let delete = reqwest::Method::DELETE;
+    let answer = call(&served, &served.operator, delete, &path, None).await;
+    assert_eq!(answer.status(), 200);
+    assert!(filed(&standing.uid).is_none());
+}
+
+#[tokio::test]
+async fn a_purge_that_cannot_tell_a_standing_mission_deletes_nothing() {
+    let served = served_with(ROLES).await;
+    let old = settled(&served, "old", "G", true).await;
+    keeps(&served, Duration::from_millis(1), ai6::Limit::at(5));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let path = "/v1/user/operations/G/missions/purge";
+    let body = Some(json!({ "dry_run": false }));
+    let post = reqwest::Method::POST;
+    let answer = call(&served, &served.operator, post, path, body).await;
+    assert_eq!(answer.status(), 503);
+    assert!(served.registry.filed_brief(&old.uid).unwrap().is_some());
+}
+
 #[tokio::test]
 async fn a_purge_by_hand_lists_what_is_due_and_deletes_only_when_told() {
-    let served = served_with(ROLES).await;
+    let served = served_with_roster(ROLES, Some(with_weekly())).await;
     let path = "/v1/user/operations/G/missions/purge";
     let old = settled(&served, "old", "G", true).await;
     let older = settled(&served, "older", "G", false).await;

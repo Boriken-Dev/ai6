@@ -23,6 +23,7 @@ import '../theme/oo_tokens.dart';
 import 'green_ink_moved.dart';
 import 'green_ink_reason.dart';
 import 'note_limit.dart';
+import 'referral.dart';
 import '../widgets/oo_fact.dart';
 import '../widgets/oo_inline.dart';
 import '../widgets/oo_one_row.dart';
@@ -147,6 +148,7 @@ class GreenInkRequestSummary {
     this.form,
     this.recommended,
     this.onExpiry = 'park',
+    this.referral,
   });
 
   final String id;
@@ -175,6 +177,9 @@ class GreenInkRequestSummary {
   /// What becomes of the request if no one decides it in time: `park`, `re_ask` or
   /// `enact_recommendation`.
   final String onExpiry;
+
+  /// What the charge that referred the question says of it, when one did.
+  final QuestionReferral? referral;
   final int revision;
   final List<GreenInkRevision> earlier;
   final List<GreenInkThreadEntry> thread;
@@ -225,11 +230,13 @@ class GreenInkRequestSummary {
           : null,
       recommended: json['recommended'] as String?,
       onExpiry: json['on_expiry'] as String? ?? 'park',
+      referral: QuestionReferral.of(json),
     );
   }
 
   /// What the signer is told happens when the deadline passes, in words.
   String get onExpiryText {
+    if (referral case final referral?) return referral.onExpiryText;
     final option = recommended;
     return switch (onExpiry) {
       're_ask' => 'asked again',
@@ -272,6 +279,7 @@ class ExpiredGreenInkSummary {
     required this.expiredAt,
     this.decision = 'expired',
     this.notifiedAt,
+    this.referral,
   });
 
   final GreenInkRequestSummary request;
@@ -283,10 +291,17 @@ class ExpiredGreenInkSummary {
   /// When the Station told the Agent, as Unix seconds; `null` while it has not.
   final double? notifiedAt;
 
+  /// What the charge that referred the question says of it, when one did.
+  final QuestionReferral? referral;
+
   /// Whether the request expired with a mode to carry out and the Station has not yet: it waits
-  /// for its Mission to go on, and is then judged under the policy of that moment.
+  /// for its Mission to go on, and is then judged under the policy of that moment. A question a
+  /// charge referred waits for no Mission.
   bool get waitsForMission =>
-      decision == 'expired' && request.onExpiry != 'park' && notifiedAt == null;
+      decision == 'expired' &&
+      request.onExpiry != 'park' &&
+      notifiedAt == null &&
+      referral == null;
 
   factory ExpiredGreenInkSummary.fromJson(Map<String, dynamic> json) =>
       ExpiredGreenInkSummary(
@@ -296,6 +311,7 @@ class ExpiredGreenInkSummary {
         expiredAt: (json['at'] as num).toDouble(),
         decision: json['decision'] as String? ?? 'expired',
         notifiedAt: (json['notified_at'] as num?)?.toDouble(),
+        referral: QuestionReferral.of(json),
       );
 }
 
@@ -942,6 +958,7 @@ class _ExpiredCard extends StatelessWidget {
                 readAll: () =>
                     board.loadGreenInkDocument(request.operationId, request.id),
               ),
+              if (record.referral case final referral?) ReferralFacts(referral),
               const SizedBox(height: 8),
               OutlinedButton(onPressed: onRearm, child: Text(action)),
             ],
@@ -1663,7 +1680,9 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
           exact: request.expiresAt > 0 ? ooExactTime(request.expiresAt) : null,
         ),
         OoFact('Revision', '${request.revision}'),
-        if (request.recommended case final recommended?)
+        if (request.referral case final referral?)
+          ReferralFacts(referral)
+        else if (request.recommended case final recommended?)
           OoFact('Recommended', revealInvisible(recommended)),
         if (request.options.isNotEmpty) ...[
           const SizedBox(height: 12),

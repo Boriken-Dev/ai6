@@ -91,6 +91,7 @@ detail_keys! {
     Issue = "issue",
     Item = "item",
     Iteration = "iteration",
+    Kept = "kept",
     Kind = "kind",
     LastActivityAt = "last_activity_at",
     Manifest = "manifest",
