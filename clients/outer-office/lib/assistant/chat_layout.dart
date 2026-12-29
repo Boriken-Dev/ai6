@@ -512,6 +512,10 @@ class MoneypennyChat extends ChangeNotifier {
   bool _focusPending = false;
   FocusNode? _returnFocus;
   AppWindow? _window;
+
+  /// Whether [openWindow] is at work. Windows draws a frame before it answers, and that frame
+  /// asks for her window again.
+  bool _opening = false;
   bool _disposed = false;
 
   /// Restores [personId]'s layout and width. [narrow] (below [OoBreakpoints.compact])
@@ -748,8 +752,10 @@ class MoneypennyChat extends ChangeNotifier {
 
   /// Opens or closes her window to match [layout]; the window's own close docks the chat.
   void syncWindow(BuildContext context) {
+    if (_opening) return;
     final opener = openWindow;
     if (_layout == ChatLayout.popped && _window == null && opener != null) {
+      _opening = true;
       try {
         _window = opener(context, this, _windowClosed);
       } on ChatWindowRefused catch (refused) {
@@ -761,8 +767,12 @@ class MoneypennyChat extends ChangeNotifier {
         ].join(' ');
         _tryAgain = refused.mayRetry ? words.tryAgain : null;
         _set(_poppedFrom);
+      } finally {
+        _opening = false;
       }
-    } else if (_layout != ChatLayout.popped && _window != null) {
+    }
+    // Also a window that is no longer wanted once it is open.
+    if ((_disposed || _layout != ChatLayout.popped) && _window != null) {
       final window = _window!;
       _window = null;
       window.close();

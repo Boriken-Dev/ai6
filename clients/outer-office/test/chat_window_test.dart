@@ -68,6 +68,20 @@ class FakeWindows extends AppWindowList {
   }
 }
 
+/// Windows that draw a frame of the app, [frame], before they answer, as Windows does.
+class _WindowsThatDraw extends FakeWindows {
+  _WindowsThatDraw(this.frame);
+
+  final void Function() frame;
+
+  @override
+  AppWindowHandle? open(WindowRequest request) {
+    final handle = super.open(request);
+    if (opened.length < 5) frame();
+    return handle;
+  }
+}
+
 MoneypennyChat _chat({
   ChatPreferences? preferences,
   bool outlives = false,
@@ -141,6 +155,38 @@ void main() {
     chat.togglePopOut();
     expect(windows.opened, hasLength(1), reason: 'opened by the click itself');
     expect(chat.layout, ChatLayout.popped);
+  });
+
+  testWidgets('a frame drawn while the window opens opens no second one', (
+    tester,
+  ) async {
+    late MoneypennyChat chat;
+    late BuildContext context;
+    final windows = _WindowsThatDraw(() => chat.syncWindow(context));
+    context = await _page(tester, windows);
+    chat = _chat()..windowContext = context;
+    chat.open(focus: false);
+    chat.togglePopOut();
+    expect(windows.opened, hasLength(1));
+
+    // Bringing her back closes that one, and no other is left.
+    chat.togglePopOut();
+    chat.syncWindow(context);
+    expect(windows.opened.single.isClosed, isTrue);
+    expect(chat.layout, ChatLayout.docked);
+  });
+
+  testWidgets('a window that is not wanted any more once it is open is closed', (
+    tester,
+  ) async {
+    late MoneypennyChat chat;
+    final windows = _WindowsThatDraw(() => chat.togglePopOut());
+    final context = await _page(tester, windows);
+    chat = _chat()..windowContext = context;
+    chat.open(focus: false);
+    chat.togglePopOut();
+    expect(windows.opened.single.isClosed, isTrue);
+    expect(chat.layout, ChatLayout.docked);
   });
 
   testWidgets('the draft survives opening and closing the window, and closing '
