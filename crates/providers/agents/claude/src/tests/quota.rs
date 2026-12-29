@@ -278,9 +278,12 @@ fn a_turn_that_failed_is_a_limit_when_the_plugin_says_so_and_a_failure_when_it_d
     feed(&shared, &failed_result());
     shared.tell(ClaudeEvent::Exited("exit 1".to_owned()));
     assert_eq!(kinds(&shared), ["failed", "failed"]);
-    // Without the plugin nothing is held.
+    // Without the plugin no word but the line's own makes it a limit.
     let plain = shared_with_plugin(false);
     feed(&plain, &failed_result());
+    let mut hit = LimitHit::new(0);
+    hit.kind = Some(LimitKind::Unclassified);
+    plain.tell(ClaudeEvent::TurnEnd(TurnEnd::Limited(hit)));
     assert_eq!(kinds(&plain), ["failed"]);
 }
 

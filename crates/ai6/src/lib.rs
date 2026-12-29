@@ -51,7 +51,9 @@ pub use coqui_acp_api::{
     Source as UsageSource, Spend, Status as BucketStatus, Unit, UsageReport, UsageSupport,
     infer_limit, limit_kind_of,
 };
-pub use coqui_acp_provider::{AgentEvent, AgentMessage, AgentSession, DENIED_EVENT, LIMIT_EVENT};
+pub use coqui_acp_provider::{
+    AgentEvent, AgentMessage, AgentSession, CANCELLED_EVENT, DENIED_EVENT, LIMIT_EVENT,
+};
 
 /// The [`LimitKind::Other`] name of a [`LIMIT_EVENT`] whose cause is not an allowance used up but a
 /// login the provider refused: the account needs a person to sign it in again, and no wait lifts it.
@@ -366,9 +368,10 @@ pub use directorates::registry::tracker::{
 pub use directorates::registry::vetting::{Clearance, HeldBrief};
 pub use directorates::section_00::agent::{
     AgentHandler, AgentHandlerOffers, AgentHandlerWrapper, AgentResume, AgentStart, Answer,
-    AssistantMode, ChoiceInfo, ConfigInfo, McpServerRef, ModelInfo, OverlaySkill, READ_CLEARANCE,
-    RunHook, RunNetwork, RunOverlays, RunRecordFile, RunRecordQuery, SessionInfo, SessionList,
-    StartLedger, StartOptions, TOOL_FAILED_EVENT, clearance_reads_only, clearance_runs_commands,
+    AssistantMode, ChoiceInfo, ConfigInfo, McpServerRef, ModelInfo, OWN_TURN_EVENT, OverlaySkill,
+    READ_CLEARANCE, RunHook, RunNetwork, RunOverlays, RunRecordFile, RunRecordQuery, SessionInfo,
+    SessionList, StartLedger, StartOptions, TOOL_FAILED_EVENT, clearance_reads_only,
+    clearance_runs_commands,
 };
 pub use directorates::section_00::agent::{TokenCapRefusal, is_token_cap_refusal};
 pub use directorates::section_00::assistant::{

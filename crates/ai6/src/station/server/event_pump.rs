@@ -1217,6 +1217,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_turn_the_harness_began_by_itself_leaves_the_mission_working() {
+        let mission = "own-turn";
+        let (state, run) = mock_run_state(
+            mission,
+            RunGate::default(),
+            None,
+            VecDeque::from([
+                AgentEvent::new(
+                    "text",
+                    Some("the build in the background is over".to_owned()),
+                ),
+                AgentEvent::new(crate::OWN_TURN_EVENT, None),
+            ]),
+        );
+        spawn_event_pump(state.clone(), mission.to_owned(), run);
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while queued_kinds(&state, mission) != ["text", crate::OWN_TURN_EVENT] {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("both are among the Run's events");
+        // The pump has read past them: it takes the message that waits, and its end is the Mission's.
+        assert_eq!(mission_state(&state, mission).state, MissionState::Working);
+        assert!(state.runs.lock().unwrap().contains_key(mission));
+        state.stopping.store(true, Ordering::Release);
+    }
+
+    #[tokio::test]
     async fn a_harness_a_signal_ended_is_a_lost_run_and_one_that_exited_is_a_failed_one() {
         for (mission, said, kind) in [
             (

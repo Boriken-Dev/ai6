@@ -6734,6 +6734,7 @@ pub fn missing_companion(program: &str, companion: &str, environment: &BTreeMap<
 pub fn resolve_program(program: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf>;   // the executable as found, links followed; None when not seen from here
 pub fn missing_files(program: &Path, files: &[String]) -> Vec<MissingCompanion>;   // MissingCompanion { program, expected, beside }: `beside` is false for a file of the installation
 // ai6::TOOL_FAILED_EVENT = "tool-failed": a handler's event for a tool call that failed; its text is the error, which a failed charge turn quotes
+// ai6::OWN_TURN_EVENT = "own_turn": the harness ended a turn nobody asked for (what a resume left unfinished, the end of a background task). It ends neither the Run nor the turn that waits; its words came as events before it, its report is what it spent, and a charge's turn does not count them as its answer
 pub fn program_dirs(programs: &[&str], cwd: &Path, environment: &BTreeMap<String, String>)
     -> Vec<PathBuf>;   // install dirs on the environment's PATH, links followed; leaves out `/`
                        // and any dir that is/holds HOME, cwd, cwd's parent or a credential dir

@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use crate::TOOL_FAILED_EVENT;
+use crate::{OWN_TURN_EVENT, TOOL_FAILED_EVENT};
 use coqui_acp_provider::{
     AgentMessage, AgentSession, BLOCKED_EVENT, CANCELLED_EVENT, COMPLETED_EVENT, FAILED_EVENT,
     LIMIT_EVENT, TEXT_EVENT, TOOL_EVENT,
@@ -945,6 +945,14 @@ fn read_turn(
                 }
             }
             TOOL_EVENT => read.answered = true,
+            // All until here was the harness's own turn: the message still waits, and none of it answers it.
+            OWN_TURN_EVENT => {
+                read.answered = false;
+                read.said.clear();
+                read.said_total = 0;
+                read.tool_failures = 0;
+                read.first_tool_error.clear();
+            }
             TOOL_FAILED_EVENT => {
                 read.tool_failures = read.tool_failures.saturating_add(1);
                 if read.first_tool_error.is_empty() {

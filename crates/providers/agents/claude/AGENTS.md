@@ -571,6 +571,16 @@ beyond that one), and `WebSearch` (offered only at `open`). The proxy is the bou
 `assistant web-gate` hook is not: the hook resolves the name before the fetch and the harness
 resolves it again, and the hook sees no redirect.
 
+## Turns Claude Code begins by itself
+
+Claude Code (2.1.358) takes a turn of its own for a background task that ended, and after a resume for one the last
+process left unfinished; a message sent meanwhile waits, and that turn's `result` comes first. The driver
+(`coqui-acp-claude`) says which turn a `result` ended, by the message's `uuid`, so the handler holds each `result`'s event
+until it has: the turn that was asked for ends as `completed`, `failed` or a limit, and any other `result` becomes
+`ai6::OWN_TURN_EVENT`, with its text and its spend, which ends nothing. A message taken back before Claude Code started it
+gets no `result` and ends as `cancelled`. A Claude Code whose `init` does not name `msg_lifecycle_v1` says none of this,
+and every `result` ends a turn.
+
 ## Compacting and clearing a live Run
 
 `session_commands()` reports `compact` and `clear`. A message in `ai6::SessionCommand`'s form

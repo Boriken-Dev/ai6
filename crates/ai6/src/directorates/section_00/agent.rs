@@ -751,6 +751,12 @@ pub struct RunRecordFile {
 /// turn's own end.
 pub const TOOL_FAILED_EVENT: &str = "tool-failed";
 
+/// The harness ended a turn nobody asked for: one it began by itself, at the end of a background task or for what a
+/// resume left unfinished, before it took the message that waits. It ends neither the Run nor the turn that was asked
+/// for. What it said came as events before this one, its text is the harness's closing words (an error's are only
+/// here), and its report is what it spent.
+pub const OWN_TURN_EVENT: &str = "own_turn";
+
 /// Starts or resumes the configured Agent implementation.
 ///
 /// A handler that answers every call itself also writes `impl AgentHandlerOffers for Mine {}`; one that passes calls

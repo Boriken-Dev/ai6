@@ -20,6 +20,7 @@ mod gate;
 mod launch;
 mod models;
 mod overlays;
+mod own_turns;
 mod quota;
 mod resume;
 mod web;
@@ -224,6 +225,8 @@ fn fake_claude_child() {
         std::process::exit(code.parse().unwrap());
     }
     let run_id = std::env::var("CLAUDE_FIXTURE_RUN_ID").unwrap();
+    let own = std::env::var("CLAUDE_FIXTURE_OWN_TURN").ok();
+    let mut held = Value::Null;
     let mut initialized = false;
     for line in std::io::stdin().lock().lines() {
         let message: Value = serde_json::from_str(&line.unwrap()).unwrap();
@@ -235,7 +238,30 @@ fn fake_claude_child() {
                 writeln!(stdout, "{answer}").unwrap();
                 stdout.flush().unwrap();
             }
+            if own.as_deref() == Some("stopped") {
+                let line = match message.pointer("/request/subtype").and_then(Value::as_str) {
+                    Some("cancel_async_message") => json!({"type":"command_lifecycle",
+                        "command_uuid":held,"state":"cancelled","session_id":run_id}),
+                    Some("interrupt") => json!({"type":"result","subtype":"error_during_execution",
+                        "is_error":true,"terminal_reason":"aborted_streaming","session_id":run_id,
+                        "origin":{"kind":"task-notification"}}),
+                    _ => continue,
+                };
+                writeln!(stdout, "{line}").unwrap();
+                stdout.flush().unwrap();
+            }
             continue;
+        }
+        if let (Some(own), false) = (own.as_deref(), initialized) {
+            initialized = true;
+            held = message["uuid"].clone();
+            for line in own_turn_lines(own, &run_id, &held) {
+                writeln!(stdout, "{line}").unwrap();
+            }
+            stdout.flush().unwrap();
+            if own == "stopped" {
+                continue;
+            }
         }
         if !std::mem::replace(&mut initialized, true) {
             writeln!(
@@ -260,14 +286,56 @@ fn fake_claude_child() {
         writeln!(
             stdout,
             "{}",
-            json!({"type":"result","session_id":run_id,"result":text})
+            json!({"type":"result","session_id":run_id,"result":text,
+                "user_message_uuids":[message["uuid"]]})
         )
         .unwrap();
         stdout.flush().unwrap();
     }
 }
 
+/// What a turn Claude Code begins by itself says before a result ends it.
+const OWN_WORDS: &str = "the build in the background is over";
+
+/// The lines Claude Code 2.1.358 writes when the first message `uuid` finds it in a turn of its own (the end of a
+/// background task): the message is queued, the own turn ends in a `result` that names no message, and only then does
+/// the message start. `kind` is how the own turn ends: with `words`, `empty`, in an `error`, or not until it is
+/// `stopped`.
+fn own_turn_lines(kind: &str, run_id: &str, uuid: &Value) -> Vec<Value> {
+    let origin = json!({"kind": "task-notification"});
+    let mut lines = vec![
+        json!({"type":"command_lifecycle","command_uuid":uuid,"state":"queued","session_id":run_id}),
+        json!({"type":"system","subtype":"init","session_id":run_id,
+            "capabilities":["msg_lifecycle_v1"]}),
+    ];
+    if matches!(kind, "words" | "stopped") {
+        lines.push(json!({"type":"assistant","session_id":run_id,
+            "message":{"content":[{"type":"text","text":OWN_WORDS}]}}));
+    }
+    let mut end = json!({"type":"result","subtype":"success","is_error":false,"session_id":run_id,
+        "origin":origin,"result":if kind == "words" { OWN_WORDS } else { "" },
+        "usage":{"input_tokens":3,"output_tokens":4}});
+    if kind == "error" {
+        end["subtype"] = json!("error_during_execution");
+        end["is_error"] = json!(true);
+        end["result"] = json!("the model did not answer");
+    }
+    if kind != "stopped" {
+        lines.push(end);
+        lines.push(
+            json!({"type":"command_lifecycle","command_uuid":uuid,"state":"started",
+            "session_id":run_id}),
+        );
+    }
+    lines
+}
+
 fn read_to_completion(run: &Object<dyn AgentSession>) -> Vec<AgentEvent> {
+    read_to(run, "completed")
+}
+
+/// The events of `run` up to the first of kind `last`.
+fn read_to(run: &Object<dyn AgentSession>, last: &str) -> Vec<AgentEvent> {
     let deadline = Instant::now() + Duration::from_secs(60);
     let mut events = Vec::new();
     while Instant::now() < deadline {
@@ -276,14 +344,15 @@ fn read_to_completion(run: &Object<dyn AgentSession>) -> Vec<AgentEvent> {
             .next_event(remaining.as_millis().min(i64::MAX as u128) as i64)
             .unwrap()
         {
-            let completed = event.kind == "completed";
+            let ended = event.kind == last;
             events.push(event);
-            if completed {
+            if ended {
                 return events;
             }
         }
     }
-    panic!("fake Claude did not complete the Run")
+    let kinds: Vec<_> = events.iter().map(|event| &event.kind).collect();
+    panic!("fake Claude gave no {last} event: {kinds:?}")
 }
 
 /// A terminal whose Claude Code answers `initialize` as the real one does, with no message
