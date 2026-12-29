@@ -2559,7 +2559,8 @@ names (`Located::registry_location`, below).
 // Files only their owner can open: mode 0600 given at creation on Unix; on Windows an access
 // list of its own, protected from inheritance, allowing the current user alone.
 pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()>;   // new file; AlreadyExists when there is one; the directory must exist
-pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()>;      // a private sibling renamed over path
+pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()>;      // a private sibling, synced, renamed over path; removes siblings a crash left over 10 minutes ago;
+//   run as root on Unix the file is its directory owner's; on Windows tried for 2 s while a reader holds path open
 pub fn open_or_create<K, B: AsRef<[u8]>, E>(path: &Path, read: impl Fn() -> Result<Option<K>, E>,
     generate: impl FnOnce() -> Result<(K, B), E>, io_failed: impl FnOnce(io::Error) -> E) -> Result<K, E>;   // a key in a file; of two racers both end with the first one's
 pub fn open_link_key(path: &Path, method: cabuya::auth::Method) -> Result<cabuya::auth::Identity, cabuya::Error>;   // feature link-key: the link key at path, a new one written owner-only when there is none; another method is refused
@@ -2582,7 +2583,7 @@ pub fn keep_private(state_dir: &Path, identity_dir: &Path) -> Kept;   // `privat
 
 `ai6 serve` calls `keep_private` before it opens its identity, prints `ai6: info: private files = ...: made
 readable by their owner alone` once when it changed any, and keeps running when one cannot be
-restricted. Write every secret through this module; `q::sealing::create_private_file` is the same
+restricted. Write every secret, and every other state file, through this module; `q::sealing::create_private_file` is the same
 file on Windows, and on Unix also matches the directory's owner when run as root.
 
 ## A second install (`ai6::station::second_install`, feature `daemon`)

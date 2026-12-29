@@ -551,6 +551,30 @@ mod tests {
     }
 
     #[test]
+    fn a_file_a_reader_holds_is_replaced_when_the_reader_lets_go() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use std::time::Duration;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("run.json");
+        crate::private_file::replace(&path, b"old").unwrap();
+        // Sharing its reading alone, as a program not written in Rust opens a file.
+        let reader = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(super::FILE_SHARE_READ)
+            .open(&path)
+            .unwrap();
+        let holding = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(reader);
+        });
+        crate::private_file::replace(&path, b"new").unwrap();
+        holding.join().unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
     fn a_directory_is_not_a_key_file() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(

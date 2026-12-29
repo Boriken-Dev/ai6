@@ -112,9 +112,7 @@ pub fn claim_state_dir(
         });
     if before.as_ref() != Some(&now) {
         std::fs::create_dir_all(state_dir)?;
-        let written = state_dir.join(format!("{}.{}", program.note(), std::process::id()));
-        std::fs::write(&written, crate::station::state_encoding::encode(&now)?)?;
-        std::fs::rename(&written, &path)?;
+        crate::private_file::replace(&path, &crate::station::state_encoding::encode(&now)?)?;
     }
     Ok(said)
 }

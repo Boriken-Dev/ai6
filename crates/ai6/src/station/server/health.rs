@@ -437,11 +437,24 @@ pub(super) fn orphaned(state: &DaemonState) -> BTreeSet<String> {
     found
 }
 
-/// Keeps the poll board true to the role: only the Headquarters Station polls, so any other
-/// reports no Source as silent, and one that takes the lease again starts from a fresh board.
-pub(super) fn settle_poll_board(state: &DaemonState, is_headquarters: bool) {
-    if !is_headquarters {
-        state.charges.polls.clear();
+/// Keeps what is said of the Sources true to the role: only the Headquarters Station polls them and
+/// checks that they take writes, so any other reports none as silent or as refusing a write, and one
+/// that takes the lease again starts afresh.
+pub(super) fn settle_source_boards(state: &DaemonState, is_headquarters: bool) {
+    if is_headquarters {
+        return;
+    }
+    state.charges.polls.clear();
+    let forgot = {
+        let mut checks = lock(&CANARIES);
+        let before = checks.len();
+        checks.retain(|(station, _), _| *station != state.station_id);
+        checks.len() != before
+    };
+    // Only with a check forgotten: a Station that never led would ask the Registry who does at each
+    // check-in.
+    if forgot {
+        lock(&ASKED).remove(&state.station_id);
     }
 }
 
@@ -918,7 +931,9 @@ mod tests {
     #[test]
     fn a_read_only_credential_fails_the_write_check_and_degrades_the_station_naming_the_source() {
         let root = tempfile::tempdir().unwrap();
-        let state = station(root.path());
+        let mut state = station(root.path());
+        // The checks are kept by Station, so another test's Station must not end these.
+        state.station_id = "write-check-read-only".to_owned();
         assert!(
             degradations(&state)
                 .iter()
@@ -1197,12 +1212,55 @@ mod tests {
                 .iter()
                 .any(|found| found.kind == "source-poll")
         };
-        settle_poll_board(&state, true);
+        settle_source_boards(&state, true);
         assert!(has_poll(&state), "the Headquarters Station is judged");
 
-        settle_poll_board(&state, false);
+        settle_source_boards(&state, false);
         assert!(!has_poll(&state), "a Station that lost the lease is not");
         assert!(source_polls(&state).is_empty());
+    }
+
+    #[test]
+    fn a_station_that_lost_headquarters_drops_its_failed_write_checks_and_no_other_station_s() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = station(root.path());
+        let failing = |state: &DaemonState| {
+            degradations(state)
+                .iter()
+                .any(|found| found.kind == "source-write")
+        };
+        let check = |state: &DaemonState| {
+            run_canaries_with(
+                state,
+                1_000.0,
+                &|_: &str, _: &crate::station::sources::SourceSettings| {
+                    Ok(Box::new(ReadOnly(false)) as Box<dyn Tracker>)
+                },
+            );
+        };
+        state.station_id = "write-check-new-headquarters".to_owned();
+        check(&state);
+        state.station_id = "write-check-former-headquarters".to_owned();
+        assert!(canary_due(&state, 1_000.0));
+        check(&state);
+        settle_source_boards(&state, true);
+        assert!(failing(&state), "the Headquarters Station is judged");
+        assert!(!canary_due(&state, 1_001.0), "its next check is not due");
+
+        settle_source_boards(&state, false);
+        assert!(!failing(&state), "a Station that lost the lease is not");
+        assert!(failing_writes(&state).is_empty());
+        assert!(
+            canary_due(&state, 1_002.0),
+            "one that takes the lease again checks at once"
+        );
+        settle_source_boards(&state, false);
+        assert!(
+            !canary_due(&state, 1_003.0),
+            "a Station with nothing to forget does not ask at each check-in"
+        );
+        state.station_id = "write-check-new-headquarters".to_owned();
+        assert!(failing(&state), "another Station's checks stay");
     }
 
     #[test]

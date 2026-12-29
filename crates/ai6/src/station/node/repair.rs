@@ -522,9 +522,7 @@ impl History {
         let file = layout.history();
         let text =
             serde_json::to_vec(self).map_err(|error| RepairError::failed(error.to_string()))?;
-        let temporary = file.with_extension("json.new");
-        fs::write(&temporary, text).map_err(|error| RepairError::io(&temporary, &error))?;
-        fs::rename(&temporary, &file).map_err(|error| RepairError::io(&file, &error))
+        crate::private_file::replace(&file, &text).map_err(|error| RepairError::io(&file, &error))
     }
 }
 

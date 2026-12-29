@@ -153,6 +153,73 @@ enum Command {
     },
 }
 
+/// What a command does to the databases of the roster and the Registry as it opens them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opens {
+    /// Nothing is made, moved or rewritten, and a SQL one takes no write.
+    Reading,
+    /// The schema is made, or moved to this build's, which an earlier build cannot open.
+    Writing,
+}
+
+impl Command {
+    /// How this command opens the roster and the Registry. Only a verb named here writes them: one
+    /// that is not reads, so that it leaves the database to the build a Station runs on.
+    fn opens(&self) -> Opens {
+        let writes = match self {
+            Self::Serve(_) => true,
+            Self::Sleeper { command, .. } => matches!(
+                command,
+                SleeperCommand::Authorize { .. }
+                    | SleeperCommand::Revoke { .. }
+                    | SleeperCommand::Fire { .. }
+            ),
+            Self::Quarantine { command, .. } => matches!(
+                command,
+                QuarantineCommand::Add { .. } | QuarantineCommand::Release { .. }
+            ),
+            Self::Pools { command, .. } => matches!(
+                command,
+                PoolsCommand::AddLogin { .. }
+                    | PoolsCommand::SignIn { .. }
+                    | PoolsCommand::AddStation { .. }
+                    | PoolsCommand::RemoveStation { .. }
+                    | PoolsCommand::RemoveLogin { .. }
+            ),
+            // `check` writes too: its audit entry.
+            Self::SecretTrust { command, .. } => matches!(
+                command,
+                SecretTrustCommand::ForgetMarks { .. }
+                    | SecretTrustCommand::CertifyStation { publish: true, .. }
+                    | SecretTrustCommand::RotateStation { .. }
+                    | SecretTrustCommand::Revoke { publish: true, .. }
+                    | SecretTrustCommand::SealKey { .. }
+                    | SecretTrustCommand::Resign
+                    | SecretTrustCommand::Check { .. }
+            ),
+            Self::Registry { command, .. } => matches!(
+                command,
+                RegistryCommand::Move
+                    | RegistryCommand::MoveBack
+                    | RegistryCommand::Brief { settle: true, .. }
+            ),
+            Self::Plugins { command } => {
+                matches!(command, PluginsCommand::Pin { import: true, .. })
+            }
+            // The node keeps its own record in the Registry while it serves.
+            Self::Theater { command } => {
+                matches!(command, TheaterCommand::Serve { command: None, .. })
+            }
+            _ => false,
+        };
+        if writes {
+            Opens::Writing
+        } else {
+            Opens::Reading
+        }
+    }
+}
+
 /// An act on the database the Registry is kept in.
 #[derive(Debug, Clone, Subcommand)]
 enum RegistryCommand {
@@ -1118,7 +1185,9 @@ fn install_logging() {
 #[tokio::main]
 async fn main() -> ExitCode {
     install_logging();
-    match Cli::parse().command {
+    let command = Cli::parse().command;
+    let opens = command.opens();
+    match command {
         Command::Config {
             command: command @ (ConfigCommand::Schema { .. } | ConfigCommand::Public { .. }),
         } => match config_command(command) {
@@ -1188,16 +1257,18 @@ async fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::Peer { bootstrap, command } => match peer_command(&bootstrap, command).await {
-            Ok(output) => {
-                print!("{output}");
-                ExitCode::SUCCESS
+        Command::Peer { bootstrap, command } => {
+            match peer_command(&bootstrap, opens, command).await {
+                Ok(output) => {
+                    print!("{output}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("ai6: peer operation failed: {error}");
+                    ExitCode::FAILURE
+                }
             }
-            Err(error) => {
-                eprintln!("ai6: peer operation failed: {error}");
-                ExitCode::FAILURE
-            }
-        },
+        }
         Command::ApiToken { bootstrap, command } => match api_token_command(&bootstrap, command) {
             Ok(output) => {
                 print!("{output}");
@@ -1208,18 +1279,20 @@ async fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::Sleeper { bootstrap, command } => match sleeper_command(&bootstrap, command) {
-            Ok(output) => {
-                print!("{output}");
-                ExitCode::SUCCESS
+        Command::Sleeper { bootstrap, command } => {
+            match sleeper_command(&bootstrap, opens, command) {
+                Ok(output) => {
+                    print!("{output}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("ai6: sleeper operation failed: {error}");
+                    ExitCode::FAILURE
+                }
             }
-            Err(error) => {
-                eprintln!("ai6: sleeper operation failed: {error}");
-                ExitCode::FAILURE
-            }
-        },
+        }
         Command::SecretTrust { bootstrap, command } => {
-            match secret_trust_command(&bootstrap, command) {
+            match secret_trust_command(&bootstrap, opens, command) {
                 Ok(output) => {
                     print!("{output}");
                     ExitCode::SUCCESS
@@ -1230,7 +1303,7 @@ async fn main() -> ExitCode {
                 }
             }
         }
-        Command::Pools { bootstrap, command } => match pools_command(&bootstrap, command) {
+        Command::Pools { bootstrap, command } => match pools_command(&bootstrap, opens, command) {
             Ok(output) => {
                 print!("{output}");
                 ExitCode::SUCCESS
@@ -1240,27 +1313,30 @@ async fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::Registry { bootstrap, command } => match registry_command(&bootstrap, command) {
-            Ok(said) => {
-                println!("{said}");
-                ExitCode::SUCCESS
+        Command::Registry { bootstrap, command } => {
+            match registry_command(&bootstrap, opens, command) {
+                Ok(said) => {
+                    println!("{said}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("ai6 registry: {error}");
+                    ExitCode::FAILURE
+                }
             }
-            Err(error) => {
-                eprintln!("ai6 registry: {error}");
-                ExitCode::FAILURE
+        }
+        Command::Quarantine { bootstrap, command } => {
+            match quarantine_command(&bootstrap, opens, command) {
+                Ok(output) => {
+                    print!("{output}");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("ai6: quarantine operation failed: {error}");
+                    ExitCode::FAILURE
+                }
             }
-        },
-        Command::Quarantine { bootstrap, command } => match quarantine_command(&bootstrap, command)
-        {
-            Ok(output) => {
-                print!("{output}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("ai6: quarantine operation failed: {error}");
-                ExitCode::FAILURE
-            }
-        },
+        }
         Command::Runner { command } => runner_command(command).await,
         Command::HookForward { channel, kind, id } => {
             let status = coqui_acp_env::intercept::forward(
@@ -1282,7 +1358,7 @@ async fn main() -> ExitCode {
             AssistantCommand::WebGate { hosts, deny } => assistant_web_gate(&hosts, &deny),
         },
         Command::Plugins { command } => {
-            match tokio::task::spawn_blocking(move || plugins_command(command)).await {
+            match tokio::task::spawn_blocking(move || plugins_command(opens, command)).await {
                 Ok(code) => code,
                 Err(error) => {
                     eprintln!("ai6: plugins command failed: {error}");
@@ -1310,9 +1386,9 @@ async fn main() -> ExitCode {
         } => overlay_pin(&dir),
         Command::Theater {
             command: TheaterCommand::Serve { bootstrap, command },
-        } => theater_serve(&bootstrap, command).await,
+        } => theater_serve(&bootstrap, opens, command).await,
         Command::Theater { command } => {
-            match tokio::task::spawn_blocking(move || theater_command(command)).await {
+            match tokio::task::spawn_blocking(move || theater_command(opens, command)).await {
                 Ok(code) => code,
                 Err(error) => {
                     eprintln!("ai6: theater command failed: {error}");
@@ -1515,10 +1591,10 @@ struct Opened {
     lease: Duration,
 }
 
-fn open_station(located: &Located<Bootstrap>) -> Result<Opened, String> {
+fn open_station(located: &Located<Bootstrap>, opens: Opens) -> Result<Opened, String> {
     check_lease(located)?;
-    let provider = open_provider(&station_provider_location(located)?, &located.value)?;
-    let registry = open_registry(located)?;
+    let provider = open_provider(&station_provider_location(located)?, &located.value, opens)?;
+    let registry = open_registry(located, opens)?;
     assemble_station(located, provider, registry)
 }
 
@@ -1534,10 +1610,13 @@ async fn open_station_retrying(
     let provider_location = station_provider_location(located)?;
     let mut stop = std::pin::pin!(stop);
     let provider = retrying("configuration provider", retry, &mut stop, || {
-        open_provider(&provider_location, &located.value)
+        open_provider(&provider_location, &located.value, Opens::Writing)
     })
     .await?;
-    let registry = retrying("Registry", retry, &mut stop, || open_registry(located)).await?;
+    let registry = retrying("Registry", retry, &mut stop, || {
+        open_registry(located, Opens::Writing)
+    })
+    .await?;
     assemble_station(located, provider, registry)
 }
 
@@ -1707,11 +1786,13 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
         println!("{note}");
     }
     let provider_location = station_provider_location(&located)?;
-    let provider = open_provider_reading(&provider_location, &located.value)
+    // A database that is not there yet, or holds nothing, is judged below, not refused here.
+    let provider = open_provider_with(&provider_location, &located.value, Opens::Reading)
         .map_err(|failure| failure.message)?;
     // A Registry that does not open fails the check with the reason: nothing below is judged on a
     // store that could not be read.
-    let registry = open_registry_reading(&located).map_err(|failure| failure.message)?;
+    let registry =
+        open_registry_with(&located, Opens::Reading).map_err(|failure| failure.message)?;
     let schemas = schema_moves(&located, &provider_location)?;
     for note in &schemas.notes {
         println!("{note}");
@@ -1885,21 +1966,36 @@ fn station_in(located: &Located<Bootstrap>, state_dir: &Path) -> String {
 }
 
 /// Opens the configuration provider at `location`, connecting a SQL one with its `[registry]`
-/// timeouts and `[provider]` password.
+/// timeouts and `[provider]` password. One opened to read has its schema neither made nor moved
+/// ([`ai6::SqlOptionsBuilder::migrate`]), and is refused when it holds none.
 fn open_provider(
     location: &str,
     bootstrap: &Bootstrap,
+    opens: Opens,
 ) -> Result<Arc<dyn ai6::ConfigProvider>, OpenFailure> {
-    open_provider_with(location, bootstrap, true)
+    let provider = open_provider_with(location, bootstrap, opens)?;
+    if opens == Opens::Reading {
+        let options = provider_options(bootstrap, opens)?;
+        holds_schema(&options, location).map_err(|error| provider_failure(location, &error))?;
+    }
+    Ok(provider)
 }
 
-/// The provider for a command that changes nothing: a SQL roster is opened without its schema
-/// made or moved ([`ai6::SqlOptionsBuilder::migrate`]).
-fn open_provider_reading(
-    location: &str,
-    bootstrap: &Bootstrap,
-) -> Result<Arc<dyn ai6::ConfigProvider>, OpenFailure> {
-    open_provider_with(location, bootstrap, false)
+/// Refuses a SQL database that holds no schema yet: a command that reads makes none, and its first
+/// statement would fail in the database's own words.
+fn holds_schema(options: &ai6::SqlOptions, location: &str) -> std::io::Result<()> {
+    if is_sql_location(location)
+        && options
+            .schema_move(location)?
+            .is_some_and(|moved| moved.from == 0)
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "it holds no tables of AI6 yet: the start of a Station makes them, and so does `ai6 \
+             registry move`",
+        ));
+    }
+    Ok(())
 }
 
 /// A database `located` names: its location, where its password comes from, and what a message
@@ -2015,25 +2111,34 @@ fn schema_moves(located: &Located<Bootstrap>, provider_location: &str) -> Result
     Ok(found)
 }
 
+/// [`open_provider`] for a check, which reads what is there of a database with no schema too.
 fn open_provider_with(
     location: &str,
     bootstrap: &Bootstrap,
-    migrate: bool,
+    opens: Opens,
 ) -> Result<Arc<dyn ai6::ConfigProvider>, OpenFailure> {
-    let options = sql_options(
+    provider_options(bootstrap, opens)?
+        .open_config(location)
+        .map_err(|error| provider_failure(location, &error))
+}
+
+fn provider_options(bootstrap: &Bootstrap, opens: Opens) -> Result<ai6::SqlOptions, String> {
+    Ok(sql_options(
         &bootstrap.registry,
         bootstrap.provider.password.as_ref(),
         "provider",
     )?
     .into_builder()
-    .migrate(migrate)
-    .build();
+    .migrate(opens == Opens::Writing)
+    .build())
+}
+
+fn provider_failure(location: &str, error: &std::io::Error) -> OpenFailure {
     let shown = coqui_db::location::redact(location);
-    let provider = options.open_config(location).map_err(|error| {
-        let message = format!("the configuration provider at {shown} cannot be opened: {error}");
-        OpenFailure::of(message, &error)
-    })?;
-    Ok(provider)
+    OpenFailure::of(
+        format!("the configuration provider at {shown} cannot be opened: {error}"),
+        error,
+    )
 }
 
 /// Why a provider or Registry did not open, and whether trying again could help.
@@ -2068,25 +2173,36 @@ impl From<OpenFailure> for String {
     }
 }
 
-/// Opens the Registry the bootstrap file names.
+/// Opens the Registry the bootstrap file names. One opened to read is left as it is, the records an
+/// earlier build wrote in it too, and is refused when it is a database that holds no schema.
 fn open_registry(
     located: &Located<Bootstrap>,
+    opens: Opens,
 ) -> Result<Arc<dyn ai6::RegistryBackend>, OpenFailure> {
-    open_registry_with(located, true)
+    let registry = open_registry_with(located, opens)?;
+    if opens == Opens::Reading {
+        let (location, options) = registry_options(located, opens)?;
+        holds_schema(&options, &location).map_err(|error| registry_failure(&location, &error))?;
+    }
+    Ok(registry)
 }
 
-/// The Registry `located` names, for a command that only reads it: records an earlier build
-/// wrote are left as they are, where a Station's open rewrites them.
-fn open_registry_reading(
-    located: &Located<Bootstrap>,
-) -> Result<Arc<dyn ai6::RegistryBackend>, OpenFailure> {
-    open_registry_with(located, false)
-}
-
+/// [`open_registry`] for a check, which reads what is there of a database with no schema too.
 fn open_registry_with(
     located: &Located<Bootstrap>,
-    migrate: bool,
+    opens: Opens,
 ) -> Result<Arc<dyn ai6::RegistryBackend>, OpenFailure> {
+    let (location, options) = registry_options(located, opens)?;
+    options
+        .open_registry(&location)
+        .map_err(|error| registry_failure(&location, &error))
+}
+
+/// Where the Registry is, and what it is opened with.
+fn registry_options(
+    located: &Located<Bootstrap>,
+    opens: Opens,
+) -> Result<(String, ai6::SqlOptions), String> {
     let location = located
         .registry_location()
         .map_err(|error| error.to_string())?;
@@ -2096,28 +2212,29 @@ fn open_registry_with(
         "Registry",
     )?
     .into_builder()
-    .migrate(migrate)
+    .migrate(opens == Opens::Writing)
     .build();
-    let registry = options.open_registry(&location).map_err(|error| {
-        let location = coqui_db::location::redact(&location);
-        OpenFailure::of(
-            format!("the Registry at {location} cannot be opened: {error}"),
-            &error,
-        )
-    })?;
-    Ok(registry)
+    Ok((location, options))
+}
+
+fn registry_failure(location: &str, error: &std::io::Error) -> OpenFailure {
+    let shown = coqui_db::location::redact(location);
+    OpenFailure::of(
+        format!("the Registry at {shown} cannot be opened: {error}"),
+        error,
+    )
 }
 
 /// The provider library policy of this host for `snapshot`: its `plugin` records, under
 /// `[station.plugins] profile` when set.
 fn plugin_policy(
     located: &Located<Bootstrap>,
-    opened: &Opened,
+    state_dir: &Path,
     snapshot: &ai6::ConfigSnapshot,
 ) -> ai6::station::plugins::PluginPolicy {
     let policy = ai6::station::plugins::PluginPolicy::builder(snapshot.settings.pins.clone())
         .pin_origins(snapshot.settings.pin_origins.clone())
-        .work_dir(opened.state_dir.join("plugins"))
+        .work_dir(state_dir.join("plugins"))
         .policy_handle(ai6::station::config_check::handle_for(
             located,
             snapshot.settings.policies.clone(),
@@ -2147,7 +2264,7 @@ fn load_plugin_policy(
 
 /// Runs `ai6 plugins keygen|sign|pin|check`. Neither a private key nor a command-line `KEY` that
 /// turned out not to be one is ever printed.
-fn plugins_command(command: PluginsCommand) -> ExitCode {
+fn plugins_command(opens: Opens, command: PluginsCommand) -> ExitCode {
     use ai6::station::plugins::{self, PublisherSigner};
     let failed = |subject: &Path, error: std::io::Error| {
         eprintln!("ai6: {}: {error}", subject.display());
@@ -2214,6 +2331,7 @@ fn plugins_command(command: PluginsCommand) -> ExitCode {
                     scope.as_deref().unwrap_or_default(),
                     station_pins,
                     &bootstrap,
+                    opens,
                 ) {
                     Ok(changes) => {
                         print!("{changes}");
@@ -2236,7 +2354,8 @@ fn plugins_command(command: PluginsCommand) -> ExitCode {
                 }
             }
         }
-        PluginsCommand::Check { bootstrap, paths } => match plugins_check(&bootstrap, paths) {
+        PluginsCommand::Check { bootstrap, paths } => match plugins_check(&bootstrap, opens, paths)
+        {
             Ok(code) => code,
             Err(error) => {
                 eprintln!("ai6: {error}");
@@ -2273,6 +2392,7 @@ fn import_pins(
     scope: &str,
     station_pins: StationPins,
     bootstrap: &BootstrapArg,
+    opens: Opens,
 ) -> Result<String, String> {
     use ai6::{ConfigRecord, ConfigScope};
     let scope = ConfigScope::parse(scope)
@@ -2290,7 +2410,7 @@ fn import_pins(
     let location = located
         .provider_location()
         .map_err(|error| error.to_string())?;
-    let provider = open_provider(&location, &located.value)?;
+    let provider = open_provider(&location, &located.value, opens)?;
     let held = provider
         .definitions(ConfigRecord::Plugin, &scope)
         .map_err(|error| error.to_string())?;
@@ -2393,7 +2513,8 @@ fn station_pin_report(
         return Ok(report);
     }
     let (replaced, left) = if mode == StationPins::Replace {
-        let registry = open_registry_reading(located).map_err(String::from)?;
+        // Read alone, whatever the roster's database is opened for.
+        let registry = open_registry(located, Opens::Reading).map_err(String::from)?;
         let reports =
             ai6::reported_libraries(registry.as_ref()).map_err(|error| error.to_string())?;
         ai6::replace_station_pins(provider, conflicts, &new, &reports)
@@ -2454,12 +2575,16 @@ fn publisher_of(text: &str) -> Result<ai6::PublisherKey, String> {
 
 /// Prints the verdict on each library named, or on `[station.plugins] paths`, against the `plugin` records
 /// of this host's Station. Opens the configuration provider and nothing else.
-fn plugins_check(bootstrap: &BootstrapArg, paths: Vec<PathBuf>) -> Result<ExitCode, String> {
+fn plugins_check(
+    bootstrap: &BootstrapArg,
+    opens: Opens,
+    paths: Vec<PathBuf>,
+) -> Result<ExitCode, String> {
     let located = load_bootstrap(bootstrap)?;
     let location = located
         .provider_location()
         .map_err(|error| error.to_string())?;
-    let provider = open_provider_reading(&location, &located.value)?;
+    let provider = open_provider(&location, &located.value, opens)?;
     let state_dir = located.state_dir().map_err(|error| error.to_string())?;
     let snapshot = provider
         .load(&station_in(&located, &state_dir))
@@ -2747,7 +2872,7 @@ async fn runner_command(command: RunnerCommand) -> ExitCode {
 }
 
 /// Runs `ai6 theater …`. Blocks on the Theater's transport.
-fn theater_command(command: TheaterCommand) -> ExitCode {
+fn theater_command(opens: Opens, command: TheaterCommand) -> ExitCode {
     match command {
         TheaterCommand::Provision {
             theater,
@@ -2755,7 +2880,13 @@ fn theater_command(command: TheaterCommand) -> ExitCode {
             bootstrap,
             plugin_paths,
             plugin_profile,
-        } => provision_command(&theater, check, &bootstrap, plugin_paths, plugin_profile),
+        } => provision_command(
+            &theater,
+            check,
+            (&bootstrap, opens),
+            plugin_paths,
+            plugin_profile,
+        ),
         TheaterCommand::Dial(args) => dial::run(&args),
         // Served from `main`, which owns the stop signal.
         TheaterCommand::Serve { .. } => ExitCode::FAILURE,
@@ -2777,8 +2908,8 @@ fn theater_command(command: TheaterCommand) -> ExitCode {
             (forward_connect, forward_listen),
             expires,
         ),
-        TheaterCommand::Grants { bootstrap } => theater_grants(&bootstrap),
-        TheaterCommand::Repair { verb, bootstrap } => theater_repair(&bootstrap, verb),
+        TheaterCommand::Grants { bootstrap } => theater_grants(&bootstrap, opens),
+        TheaterCommand::Repair { verb, bootstrap } => theater_repair(&bootstrap, opens, verb),
     }
 }
 
@@ -2787,9 +2918,10 @@ fn theater_command(command: TheaterCommand) -> ExitCode {
 fn node_record(
     located: &Located<Bootstrap>,
     state_dir: &Path,
+    opens: Opens,
 ) -> Option<ai6::station::limits::StationLimits> {
     let location = station_provider_location(located).ok()?;
-    let provider = open_provider(&location, &located.value).ok()?;
+    let provider = open_provider(&location, &located.value, opens).ok()?;
     let station = station_in(located, state_dir);
     let snapshot = provider.load_degraded(&station).ok()?;
     Some(snapshot.settings.station.limits())
@@ -2914,7 +3046,7 @@ fn theater_grant(
 }
 
 /// Runs `ai6 theater grants`.
-fn theater_grants(bootstrap: &BootstrapArg) -> ExitCode {
+fn theater_grants(bootstrap: &BootstrapArg, opens: Opens) -> ExitCode {
     use ai6::directorates::registry::node_grants::NodeGrantStore as _;
     use ai6::station::node::local::LocalGrants;
     let located = match load_bootstrap(bootstrap) {
@@ -2952,7 +3084,7 @@ fn theater_grants(bootstrap: &BootstrapArg) -> ExitCode {
         );
     }
     let station = station_in(&located, &state_dir);
-    match open_registry_reading(&located) {
+    match open_registry(&located, opens) {
         Ok(registry) => match registry.node_grants() {
             Ok(grants) => {
                 for held in grants
@@ -2989,12 +3121,64 @@ fn listed(label: &str, entries: &[String]) -> String {
     }
 }
 
+/// The check-ins of the Station this host runs. The Registry is opened again at each question until it
+/// opens: the Station an install starts makes or moves the schema that this command only reads.
+struct StationCheckIns {
+    located: Located<Bootstrap>,
+    station: String,
+    opens: Opens,
+    registry: std::sync::Mutex<Option<ai6::station::node::repair::RegistryCheckIns>>,
+}
+
+impl StationCheckIns {
+    /// Opens the Registry at once where it can: a handle opened now goes on reading after a later
+    /// build moved the schema, and one opened then is refused.
+    fn new(located: Located<Bootstrap>, station: String, opens: Opens) -> Self {
+        let this = Self {
+            located,
+            station,
+            opens,
+            registry: std::sync::Mutex::new(None),
+        };
+        let first = this.open().ok();
+        Self {
+            registry: std::sync::Mutex::new(first),
+            ..this
+        }
+    }
+
+    fn open(&self) -> Result<ai6::station::node::repair::RegistryCheckIns, String> {
+        let registry = open_registry(&self.located, self.opens)?;
+        Ok(ai6::station::node::repair::RegistryCheckIns::new(
+            registry,
+            self.station.clone(),
+        ))
+    }
+}
+
+impl ai6::station::node::repair::CheckIns for StationCheckIns {
+    fn last_seen(&self, within: Duration) -> Result<Option<f64>, String> {
+        use ai6::station::node::repair::CheckIns as _;
+
+        let mut registry = self
+            .registry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if registry.is_none() {
+            *registry = Some(self.open()?);
+        }
+        registry
+            .as_ref()
+            .map_or(Ok(None), |registry| registry.last_seen(within))
+    }
+}
+
 /// Runs `ai6 theater repair`: prints one JSON object, and the exit code says whether the verb did
 /// what it was asked.
-fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
+fn theater_repair(bootstrap: &BootstrapArg, opens: Opens, verb: RepairVerb) -> ExitCode {
     use ai6::station::node::repair::{
-        CheckIns, HEALTH_POLL, RegistryCheckIns, Repair, RepairError, ServiceControl as _,
-        SystemClock, SystemService, Unreadable, failure_json,
+        HEALTH_POLL, Repair, RepairError, ServiceControl as _, SystemClock, SystemService,
+        failure_json,
     };
     /// What a verb printed, whether it did what it was asked, and the unit to restart after the answer.
     type Done = (String, bool, Option<(String, SystemService)>);
@@ -3003,15 +3187,12 @@ fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
         let state_dir = located
             .state_dir()
             .map_err(|error| RepairError::failed(error.to_string()))?;
-        let record = node_record(&located, &state_dir).map(|limits| limits.node);
+        let record = node_record(&located, &state_dir, opens).map(|limits| limits.node);
         let limits = ai6::station::node::settings::resolve(&state_dir, record)
             .map_err(|error| RepairError::failed(error.to_string()))?
             .limits;
         let station = station_in(&located, &state_dir);
-        let check_ins: Arc<dyn CheckIns> = match open_registry(&located) {
-            Ok(registry) => Arc::new(RegistryCheckIns::new(registry, station)),
-            Err(failure) => Arc::new(Unreadable::new(failure.message)),
-        };
+        let check_ins = Arc::new(StationCheckIns::new(located, station, opens));
         let node_unit = limits.node_unit_name().to_owned();
         let control = SystemService::new(limits.answer_grace.0).by(&limits);
         let repair = Repair::new(
@@ -3067,7 +3248,11 @@ fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
 }
 
 /// Runs `ai6 theater serve`.
-async fn theater_serve(bootstrap: &BootstrapArg, command: Option<NodeCommand>) -> ExitCode {
+async fn theater_serve(
+    bootstrap: &BootstrapArg,
+    opens: Opens,
+    command: Option<NodeCommand>,
+) -> ExitCode {
     let located = match load_bootstrap(bootstrap) {
         Ok(located) => located,
         Err(error) => {
@@ -3114,7 +3299,7 @@ async fn theater_serve(bootstrap: &BootstrapArg, command: Option<NodeCommand>) -
         }
         None => {}
     }
-    let (record, publishing) = node_record(&located, &state_dir)
+    let (record, publishing) = node_record(&located, &state_dir, opens)
         .map(|limits| (limits.node, limits.publisher))
         .unzip();
     let gateway = node_gateway(&located, publishing);
@@ -3153,7 +3338,8 @@ async fn theater_serve(bootstrap: &BootstrapArg, command: Option<NodeCommand>) -
         {
             let located = Arc::new(located);
             Arc::new(move || {
-                open_registry(&located).map_err(|failure| std::io::Error::other(failure.message))
+                open_registry(&located, opens)
+                    .map_err(|failure| std::io::Error::other(failure.message))
             })
         },
     )
@@ -3256,7 +3442,7 @@ fn host_node_in_process(
 fn provision_command(
     theater: &str,
     check: bool,
-    bootstrap: &BootstrapArg,
+    (bootstrap, opens): (&BootstrapArg, Opens),
     plugin_paths: Vec<PathBuf>,
     plugin_profile: Option<ai6::PluginProfile>,
 ) -> ExitCode {
@@ -3270,16 +3456,17 @@ fn provision_command(
     let plugins = &mut located.value.station.plugins;
     plugins.paths.extend(plugin_paths);
     plugins.profile = plugin_profile.or(plugins.profile);
-    let opened = match open_station(&located) {
-        Ok(opened) => opened,
-        Err(error) => {
-            eprintln!("ai6: {error}");
-            return ExitCode::FAILURE;
-        }
+    // The roster alone declares a Theater: nothing here asks the Registry.
+    let read = || -> Result<(PathBuf, ai6::ConfigSnapshot), String> {
+        let state_dir = located.state_dir().map_err(|error| error.to_string())?;
+        let provider = open_provider(&station_provider_location(&located)?, &located.value, opens)?;
+        let snapshot = provider
+            .load(&station_in(&located, &state_dir))
+            .map_err(|error| error.to_string())?;
+        Ok((state_dir, snapshot))
     };
-    let station = station_of(&located, &opened);
-    let snapshot = match opened.provider.load(&station) {
-        Ok(snapshot) => snapshot,
+    let (state_dir, snapshot) = match read() {
+        Ok(read) => read,
         Err(error) => {
             eprintln!("ai6: {error}");
             return ExitCode::FAILURE;
@@ -3289,7 +3476,7 @@ fn provision_command(
         eprintln!("ai6: the configuration declares no Theater {theater:?}");
         return ExitCode::FAILURE;
     };
-    let policy = plugin_policy(&located, &opened, &snapshot);
+    let policy = plugin_policy(&located, &state_dir, &snapshot);
     let plugins = policy.scan(&located.value.station.plugins.scan_paths());
     ai6::station::plugins::log_scan(plugins.scan_summary());
     let client = match plugins.theater_transport_among(&declared, &snapshot.settings.theaters) {
@@ -3418,12 +3605,16 @@ fn api_token_command(bootstrap: &BootstrapArg, command: ApiTokenCommand) -> Resu
     }
 }
 
-fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<String, String> {
+fn sleeper_command(
+    bootstrap: &BootstrapArg,
+    opens: Opens,
+    command: SleeperCommand,
+) -> Result<String, String> {
     let located = load_bootstrap(bootstrap)?;
     let location = located
         .provider_location()
         .map_err(|error| error.to_string())?;
-    let provider = open_provider(&location, &located.value)?;
+    let provider = open_provider(&location, &located.value, opens)?;
     let snapshot = provider.load("").map_err(|e| e.to_string())?;
     let roster = snapshot.roster;
     let catalog = snapshot.settings.loadouts;
@@ -3440,7 +3631,7 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
             })
             .map(|problem| format!("pins Agent {}, which {}", problem.agent, problem.reason))
     };
-    let registry = open_registry(&located)?;
+    let registry = open_registry(&located, opens)?;
     // Why the loadouts a sleeper asks for are refused, as a person's assignment of them to a
     // Mission is. The catalog is the one of the Station its briefs are limited to, the global
     // one when they are not, and none (left to the Station that claims them) for several; the
@@ -3591,6 +3782,7 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
 /// Runs `ai6 secret-trust`. A private key is written to its file and never printed.
 fn secret_trust_command(
     bootstrap: &BootstrapArg,
+    opens: Opens,
     command: SecretTrustCommand,
 ) -> Result<String, String> {
     use ai6::directorates::q::sealing::{
@@ -3684,7 +3876,7 @@ fn secret_trust_command(
         SecretTrustCommand::ForgetMarks { yes } => {
             use std::io::IsTerminal as _;
             let located = load_bootstrap(bootstrap)?;
-            let opened = open_station(&located)?;
+            let opened = open_station(&located, opens)?;
             let station = station_of(&located, &opened);
             let mut ask = |costs: &str| -> Result<bool, String> {
                 if !std::io::stdin().is_terminal() {
@@ -3772,7 +3964,12 @@ fn secret_trust_command(
             // certificate that names one.
             if prompt_key.is_none() && !drop_prompt_key && (publish || bootstrap.config.is_some()) {
                 let located = load_bootstrap(bootstrap)?;
-                let opened = open_station(&located)?;
+                let opened = open_station(&located, opens).map_err(|error| {
+                    format!(
+                        "{error}; --drop-prompt-key certifies without looking for a certificate \
+                         that names a prompt key"
+                    )
+                })?;
                 let current = ai6::directorates::q::sealing::station_certificate(
                     opened.registry.as_ref(),
                     &station,
@@ -3829,7 +4026,7 @@ fn secret_trust_command(
             }
             if publish {
                 let located = load_bootstrap(bootstrap)?;
-                let opened = open_station(&located)?;
+                let opened = open_station(&located, opens)?;
                 let writer = station_of(&located, &opened);
                 ai6::directorates::q::sealing::publish_station_certificate(
                     opened.registry.as_ref(),
@@ -3846,7 +4043,7 @@ fn secret_trust_command(
             Ok(said)
         }
         SecretTrustCommand::RotateStation { certificate, force } => {
-            station_rotation::activate(bootstrap, &certificate, force, now)
+            station_rotation::activate(bootstrap, opens, &certificate, force, now)
         }
         SecretTrustCommand::Pin {
             out,
@@ -3914,7 +4111,7 @@ fn secret_trust_command(
                 ai6::directorates::q::sealing::Revocation::issue(&root, &subject, serial, now);
             let target = if publish {
                 let located = load_bootstrap(bootstrap)?;
-                let opened = open_station(&located)?;
+                let opened = open_station(&located, opens)?;
                 let writer = station_of(&located, &opened);
                 station_rotation::check_revoke_target(
                     opened.registry.as_ref(),
@@ -3960,7 +4157,7 @@ fn secret_trust_command(
             stations,
         } => {
             let located = load_bootstrap(bootstrap)?;
-            let opened = open_station(&located)?;
+            let opened = open_station(&located, opens)?;
             let station = station_of(&located, &opened);
             let key = read_key(&key)?;
             let certificate = std::fs::read_to_string(&certificate)
@@ -3985,7 +4182,7 @@ fn secret_trust_command(
         }
         SecretTrustCommand::Resign => {
             let located = load_bootstrap(bootstrap)?;
-            let opened = open_station(&located)?;
+            let opened = open_station(&located, opens)?;
             let station = station_of(&located, &opened);
             let policy = ai6::station::config_check::command_policy(
                 &located,
@@ -4004,7 +4201,7 @@ fn secret_trust_command(
         }
         SecretTrustCommand::Check { name, scope } => {
             let located = load_bootstrap(bootstrap)?;
-            let opened = open_station(&located)?;
+            let opened = open_station(&located, opens)?;
             let station = station_of(&located, &opened);
             if station.is_empty() {
                 return Err(
@@ -4065,7 +4262,11 @@ fn secret_trust_command(
 
 /// Runs `ai6 pools`: the account's declaration comes from this Station's records, and a login is
 /// sealed and opened with this host's sealing key.
-fn registry_command(bootstrap: &BootstrapArg, command: RegistryCommand) -> Result<String, String> {
+fn registry_command(
+    bootstrap: &BootstrapArg,
+    opens: Opens,
+    command: RegistryCommand,
+) -> Result<String, String> {
     let located = load_bootstrap(bootstrap)?;
     let provider = located
         .provider_location()
@@ -4097,7 +4298,7 @@ fn registry_command(bootstrap: &BootstrapArg, command: RegistryCommand) -> Resul
             keep,
             reason,
             by,
-        } => mend_brief(&located, key, settle, keep, reason, by),
+        } => mend_brief((&located, opens), key, settle, keep, reason, by),
         RegistryCommand::MoveBack => {
             let mut said = Vec::new();
             for NamedDatabase {
@@ -4133,7 +4334,7 @@ fn registry_command(bootstrap: &BootstrapArg, command: RegistryCommand) -> Resul
 /// Runs `ai6 registry brief`: lists the stored briefs that do not read, shows one by the parts of
 /// it that read, or settles it after writing its stored values to a file the person names.
 fn mend_brief(
-    located: &Located<Bootstrap>,
+    (located, opens): (&Located<Bootstrap>, Opens),
     key: Option<String>,
     settle: bool,
     keep: Option<PathBuf>,
@@ -4142,7 +4343,7 @@ fn mend_brief(
 ) -> Result<String, String> {
     use std::io::Write as _;
 
-    let registry = open_registry(located).map_err(|failure| failure.message)?;
+    let registry = open_registry(located, opens).map_err(|failure| failure.message)?;
     let Some(key) = key else {
         let keys = registry
             .unreadable_briefs(200)
@@ -4230,13 +4431,17 @@ fn mend_brief(
     Ok(said.join("\n"))
 }
 
-fn pools_command(bootstrap: &BootstrapArg, command: PoolsCommand) -> Result<String, String> {
+fn pools_command(
+    bootstrap: &BootstrapArg,
+    opens: Opens,
+    command: PoolsCommand,
+) -> Result<String, String> {
     use ai6::directorates::q::login_admin as admin;
     use ai6::directorates::q::sealing::Recipient;
     use ai6::station::renewer::ProviderRenewer;
 
     let located = load_bootstrap(bootstrap)?;
-    let opened = open_station(&located)?;
+    let opened = open_station(&located, opens)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64());
@@ -4474,9 +4679,10 @@ fn pools_command(bootstrap: &BootstrapArg, command: PoolsCommand) -> Result<Stri
 
 fn quarantine_command(
     bootstrap: &BootstrapArg,
+    opens: Opens,
     command: QuarantineCommand,
 ) -> Result<String, String> {
-    let registry = open_registry(&load_bootstrap(bootstrap)?)?;
+    let registry = open_registry(&load_bootstrap(bootstrap)?, opens)?;
     let scope = |operation: Option<String>, all: bool| -> Result<Option<String>, String> {
         match (operation, all) {
             (Some(operation), false) => Ok(Some(operation)),
@@ -4606,12 +4812,12 @@ fn parse_valid_for(text: &str) -> Result<Duration, String> {
 }
 
 /// The address the running Station's `/internal` API is at, and its token.
-fn station_api(located: &Located<Bootstrap>, opened: &Opened) -> Result<(String, String), String> {
+fn station_api(located: &Located<Bootstrap>, state_dir: &Path) -> Result<(String, String), String> {
     let mut address = located.listen();
     if address.ip().is_unspecified() {
         address.set_ip(std::net::Ipv4Addr::LOCALHOST.into());
     }
-    let file = opened.state_dir.join(ai6::station::server::API_TOKEN_FILE);
+    let file = state_dir.join(ai6::station::server::API_TOKEN_FILE);
     let token = std::fs::read_to_string(&file)
         .map_err(|error| format!("the Station's API token ({}): {error}", file.display()))?;
     Ok((format!("http://{address}"), token.trim().to_owned()))
@@ -4701,20 +4907,25 @@ fn device_text(device: &DeskDevice) -> String {
     )
 }
 
-async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<String, String> {
+async fn peer_command(
+    bootstrap: &BootstrapArg,
+    opens: Opens,
+    command: PeerCommand,
+) -> Result<String, String> {
     let located = load_bootstrap(bootstrap)?;
     let dir = located.identity_dir().map_err(|error| error.to_string())?;
-    let opened = open_station(&located)?;
-    let station_record = opened
-        .provider
-        .load(&station_of(&located, &opened))
+    let state_dir = located.state_dir().map_err(|error| error.to_string())?;
+    // The pairing files are this host's own: nothing here asks the Registry.
+    let provider = open_provider(&station_provider_location(&located)?, &located.value, opens)?;
+    let station_record = provider
+        .load(&station_in(&located, &state_dir))
         .map_err(|error| error.to_string())?;
     let policy = station_record.settings.tls_policy()?;
     let peers_limits = station_record.settings.station.limits().peers;
     let peers = identity::open_peers(&dir, &policy).map_err(|error| error.to_string())?;
     // What a pin is judged by before it is dialed: the policy of this host's own configuration.
     let effective =
-        ai6::station::config_check::command_policy(&located, Some(opened.provider.as_ref())).get();
+        ai6::station::config_check::command_policy(&located, Some(provider.as_ref())).get();
     match command {
         PeerCommand::Accept { id } => {
             let id = id
@@ -4864,7 +5075,7 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
             Ok(format!("{said}\n"))
         }
         PeerCommand::Pin { clear } => {
-            let api = station_api(&located, &opened)?;
+            let api = station_api(&located, &state_dir)?;
             if clear {
                 station_pairing_send(&api, "DELETE", "/internal/pairing/pin")?;
                 return Ok("The shown PIN is withdrawn.\n".to_owned());
@@ -4874,7 +5085,7 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
             Ok(pin_text(&shown, &listed))
         }
         PeerCommand::Pending { code } => {
-            let api = station_api(&located, &opened)?;
+            let api = station_api(&located, &state_dir)?;
             match code {
                 Some(code) => {
                     let device: DeskDevice = station_pairing_call(
@@ -4895,7 +5106,7 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
             }
         }
         PeerCommand::Approve { code } => {
-            let api = station_api(&located, &opened)?;
+            let api = station_api(&located, &state_dir)?;
             let device: DeskDevice = station_pairing_call(
                 &api,
                 "POST",
@@ -4904,7 +5115,7 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
             Ok(format!("Approved:\n{}", device_text(&device)))
         }
         PeerCommand::Deny { code } => {
-            let api = station_api(&located, &opened)?;
+            let api = station_api(&located, &state_dir)?;
             let device: DeskDevice = station_pairing_call(
                 &api,
                 "POST",
@@ -5105,6 +5316,132 @@ mod tests {
     #[test]
     fn cli_definition_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    /// The command lines that open the databases to write them.
+    const WRITING: &[&str] = &[
+        "serve",
+        "sleeper authorize op name",
+        "sleeper revoke op name",
+        "sleeper fire op name",
+        "quarantine add bond why",
+        "quarantine release bond --all --reason why",
+        "pools add-login pool account --handler claude",
+        "pools sign-in pool account",
+        "pools add-station pool account q",
+        "pools remove-station pool account q",
+        "pools remove-login pool account",
+        "secret-trust certify-station --issuer m --station q --sealing-key k --signing-key k \
+         --serial 1 --days 1 --publish",
+        "secret-trust forget-marks",
+        "secret-trust rotate-station --certificate c",
+        "secret-trust revoke --root r --subject q --serial 1 --publish",
+        "secret-trust seal-key --key k --certificate c --station q",
+        "secret-trust resign",
+        "secret-trust check name",
+        "registry move",
+        "registry move-back",
+        "registry brief key --settle --keep file",
+        "plugins pin --import lib",
+        "theater serve",
+    ];
+
+    /// The command lines that leave the databases as they are.
+    const READING: &[&str] = &[
+        "identity",
+        "identity rewrite",
+        "peer accept id",
+        "peer waiting",
+        "peer invite",
+        "peer join",
+        "peer ping id address",
+        "peer pin",
+        "peer pending",
+        "peer approve code",
+        "peer deny code",
+        "api-token rotate",
+        "sleeper list",
+        "quarantine list",
+        "pools list",
+        "secret-trust keygen --out o",
+        "secret-trust certify --root r --subject m --key k --purpose p --serial 1 --days 1",
+        "secret-trust station-keys",
+        "secret-trust certify-station --issuer m --station q --sealing-key k --signing-key k \
+         --serial 1 --days 1",
+        "secret-trust revoke --root r --subject q --serial 1",
+        "secret-trust pin --out o",
+        "config schema",
+        "config check",
+        "config path",
+        "config public",
+        "runner serve",
+        "runner connect",
+        "theater provision t",
+        "theater serve id",
+        "theater serve revoke peer",
+        "theater grant peer --allow exec",
+        "theater grants",
+        "theater repair status",
+        "theater repair logs",
+        "theater repair config-check",
+        "theater repair restart",
+        "theater repair rollback",
+        "theater repair manifest --manifest m",
+        "theater repair install r --manifest m",
+        "hook-forward --channel c env-tool",
+        "green-ink gate",
+        "overlay-hook --harness claude-code --hooks []",
+        "assistant web-gate",
+        "plugins keygen --out o",
+        "plugins sign --key k lib",
+        "plugins pin lib",
+        "plugins check",
+        "harness pin dir",
+        "overlay pin dir",
+        "registry brief",
+        "registry brief key",
+    ];
+
+    /// The verbs under `command`, each as the words that name it.
+    fn verbs(command: &clap::Command, above: &str, found: &mut Vec<String>) {
+        for verb in command.get_subcommands() {
+            let words = format!("{above} {}", verb.get_name()).trim().to_owned();
+            if !verb.has_subcommands() || !verb.is_subcommand_required_set() {
+                found.push(words.clone());
+            }
+            verbs(verb, &words, found);
+        }
+    }
+
+    #[test]
+    fn a_verb_opens_the_databases_to_write_only_when_it_is_named_here() {
+        for (lines, opens) in [
+            (WRITING, super::Opens::Writing),
+            (READING, super::Opens::Reading),
+        ] {
+            for line in lines {
+                let words = std::iter::once("ai6").chain(line.split_whitespace());
+                let cli = <Cli as clap::Parser>::try_parse_from(words)
+                    .unwrap_or_else(|error| panic!("{line}: {error}"));
+                assert_eq!(cli.command.opens(), opens, "ai6 {line}");
+            }
+        }
+        let mut found = Vec::new();
+        verbs(&Cli::command(), "", &mut found);
+        assert!(found.len() > 50, "{found:?}");
+        for verb in found {
+            // A Theater is dialled with a device's key: no database is opened.
+            if verb == "theater dial" {
+                continue;
+            }
+            assert!(
+                WRITING
+                    .iter()
+                    .chain(READING)
+                    .any(|line| *line == verb || line.starts_with(&format!("{verb} "))),
+                "`ai6 {verb}` is in neither list: say whether it writes the databases"
+            );
+        }
     }
 
     /// Serves `body` as `content_type` to the one request a listener on an ephemeral port gets,
@@ -5437,6 +5774,7 @@ mod tests {
         let certify = |issuer_certificate: std::path::PathBuf| {
             super::secret_trust_command(
                 &super::BootstrapArg { config: None },
+                super::Opens::Reading,
                 super::SecretTrustCommand::CertifyStation {
                     issuer: m_path.clone(),
                     issuer_certificate: Some(issuer_certificate),
@@ -5483,6 +5821,7 @@ mod tests {
         let certify = |prompt_key: Option<String>| {
             super::secret_trust_command(
                 &super::BootstrapArg { config: None },
+                super::Opens::Reading,
                 super::SecretTrustCommand::CertifyStation {
                     issuer: root_path.clone(),
                     issuer_certificate: None,
@@ -5521,6 +5860,7 @@ mod tests {
         let certify_gateway = |purpose: &str| {
             super::secret_trust_command(
                 &super::BootstrapArg { config: None },
+                super::Opens::Reading,
                 super::SecretTrustCommand::Certify {
                     root: root_path.clone(),
                     subject: "gateway".to_owned(),
@@ -5542,6 +5882,7 @@ mod tests {
         let certify_with = |subject: &str, purposes: &[&str]| {
             super::secret_trust_command(
                 &super::BootstrapArg { config: None },
+                super::Opens::Reading,
                 super::SecretTrustCommand::Certify {
                     root: root_path.clone(),
                     subject: subject.to_owned(),
@@ -5581,6 +5922,7 @@ mod tests {
         let revoke = |subject: String, serial: u64| {
             super::secret_trust_command(
                 &super::BootstrapArg { config: None },
+                super::Opens::Reading,
                 super::SecretTrustCommand::Revoke {
                     root: root_path.clone(),
                     subject,
