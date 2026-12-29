@@ -25,6 +25,8 @@ pub mod overlays;
 pub mod provision;
 pub mod safehouse;
 #[cfg(feature = "daemon")]
+pub(crate) mod guacara;
+#[cfg(feature = "daemon")]
 pub mod sealing;
 pub mod secret_kind;
 pub mod secret_use;

@@ -295,6 +295,9 @@ dependencies = [
  "futures",
  "futures-util",
  "globset",
+ "guacara",
+ "guacara-api",
+ "guacara-secrets-memory",
  "guatiao",
  "guatiao-builder",
  "guatiao-intake",
@@ -3819,6 +3822,37 @@ dependencies = [
  "ff",
  "rand_core 0.10.1",
  "subtle",
+]
+
+[[package]]
+name = "guacara"
+version = "0.0.0"
+source = "git+https://github.com/Boriken-Dev/guacara?rev=d246c6f7e63ef7ff111e4c1f3fc6bc901503ec01#d246c6f7e63ef7ff111e4c1f3fc6bc901503ec01"
+dependencies = [
+ "coqui-syshttp",
+ "coqui-transport",
+ "guacara-api",
+ "guatiao",
+ "rustls",
+ "tracing",
+ "ureq",
+]
+
+[[package]]
+name = "guacara-api"
+version = "0.0.0"
+source = "git+https://github.com/Boriken-Dev/guacara?rev=d246c6f7e63ef7ff111e4c1f3fc6bc901503ec01#d246c6f7e63ef7ff111e4c1f3fc6bc901503ec01"
+dependencies = [
+ "guatiao",
+ "percent-encoding",
+]
+
+[[package]]
+name = "guacara-secrets-memory"
+version = "0.0.0"
+source = "git+https://github.com/Boriken-Dev/guacara?rev=d246c6f7e63ef7ff111e4c1f3fc6bc901503ec01#d246c6f7e63ef7ff111e4c1f3fc6bc901503ec01"
+dependencies = [
+ "guacara-api",
 ]
 
 [[package]]

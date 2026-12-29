@@ -42,7 +42,8 @@ use crate::directorates::registry::bona_fides::{
 };
 use crate::provider_settings::ChosenSettings;
 use crate::providers::{
-    ACCOUNT_PROVIDER_KIND, AI6_ACCOUNT_PROVIDER_KIND, FoundLibrary, ProviderEntry,
+    ACCOUNT_PROVIDER_KIND, AI6_ACCOUNT_PROVIDER_KIND, FoundLibrary, GUACARA_KIND, ProviderEntry,
+    lacks_an_address,
 };
 use crate::station::settings_status::{NoticeKind, SettingsNotice};
 
@@ -50,6 +51,7 @@ use crate::directorates::m::access::{
     Accounts, Authenticator, Authorizer, Directory, KIND_PREFIX, Negotiator, SignInPolicy,
 };
 use crate::directorates::q::ephemeral::TheaterProvider;
+use crate::directorates::q::guacara::GuacaraSecrets;
 #[cfg(feature = "host-node")]
 use crate::directorates::q::host::bohio::BohioReach;
 #[cfg(feature = "host-providers")]
@@ -961,16 +963,38 @@ impl Plugins {
     /// Returns the secret providers, the built-in `file`, `env` and `inline` among them, and
     /// their reported availability.
     pub fn secret_providers(&self) -> Vec<ProviderInfo> {
-        providers(&self.registry, <dyn SecretProvider>::NAME)
+        let mut found = providers(&self.registry, <dyn SecretProvider>::NAME);
+        for provider in providers(&self.registry, GUACARA_KIND) {
+            if !found.iter().any(|held| held.id == provider.id) {
+                found.push(provider);
+            }
+        }
+        found
     }
 
-    /// Constructs a secret provider from its ID and optional Guatiao config.
+    /// Constructs a secret provider from its ID and optional Guatiao config: one of `ai6_secret` as it is, or one of
+    /// Guácara's `guacara_secrets` read through AI6's kind. One that asks another machine is refused without its address.
     pub fn secret_provider(
         &self,
         provider: &str,
         config: Option<&Value>,
     ) -> Result<Box<dyn SecretProvider>, PluginBuildError> {
-        self.build::<dyn SecretProvider>(provider, config)
+        match self.build::<dyn SecretProvider>(provider, config) {
+            Err(PluginBuildError::WrongKind { .. }) => {
+                let settings = config
+                    .or_else(|| self.defaults.get(provider))
+                    .and_then(|config| guatiao::TryAsRef::<guatiao::Map>::try_as_ref(config));
+                if let Some(reason) = lacks_an_address(self.config_schema(provider), settings) {
+                    return Err(PluginBuildError::InvalidConfiguration {
+                        provider: provider.to_owned(),
+                        reason,
+                    });
+                }
+                self.build::<dyn guacara_api::SecretProvider>(provider, config)
+                    .map(|built| Box::new(GuacaraSecrets::new(built)) as Box<dyn SecretProvider>)
+            }
+            built => built,
+        }
     }
 
     /// Whether the provider `id` is served by a script library: its library came through a source, where a native one is
@@ -1996,6 +2020,7 @@ fn is_ai6_kind(kind: &str) -> bool {
                 | "ai6_source"
                 | "ai6_tracker"
                 | "ai6_secret"
+                | "guacara_secrets"
                 | "account_provider"
                 | "ai6_account_provider"
         )
@@ -2004,9 +2029,9 @@ fn is_ai6_kind(kind: &str) -> bool {
 /// Whether a library written in a script may serve `kind`: one of AI6's kinds but `account_provider`, which is handed
 /// an account's credential in its grant and is lent no host, so only a native library serves it. A script serves
 /// `ai6_account_provider`, whose grant holds no credential and whose every call is lent a host that decides what the
-/// call may reach.
+/// call may reach. Nor does it serve `guacara_secrets`: AI6 describes only its own kinds to a script's author.
 fn is_script_kind(kind: &str) -> bool {
-    kind != "account_provider" && is_ai6_kind(kind)
+    kind != "account_provider" && kind != GUACARA_KIND && is_ai6_kind(kind)
 }
 
 /// Whether the library at `path` is a source file (it declares `source=`), which the scan adds

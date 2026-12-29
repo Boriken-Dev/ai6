@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Secret providers of Guácara.** A Station and the gateway load a library of its kind `guacara_secrets` as a secret provider: `[secret_provider.<name>]` names it, a secret's `key` is the item's ID or exact title, and `field` its field. One that asks another machine is refused without its address.
+
 ### Changed
 
 - **Moneypenny's tools after a proxy sign-in are tested end to end.** A person a reverse proxy signed in has them listed; nothing needed to change.
