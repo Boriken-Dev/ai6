@@ -15,7 +15,7 @@ default = []
 # The Station and the field runner (`ai6::station::runner`), which a Station reaches over HTTP.
 daemon = ["gate", "acp", "host-providers", "host-node", "dep:coqui-acp-anthropic", "dep:coqui-acp-openai", "dep:coqui-acp-gateway", "dep:coqui-acp-litellm", "dep:coqui-acp-openwebui", "dep:coqui-acp-env", "dep:coqui-transport", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:base64", "dep:crypto_box", "guatiao/load"]
 # The providers a Theater's way in is made from: this machine, ssh, adb, a container, a QEMU guest and WSL (Windows).
-host-providers = ["dep:agentic-host-bohio", "dep:bohio-provider-ssh", "dep:agentic-host-adb", "dep:agentic-host-container", "dep:agentic-host-qemu", "dep:agentic-host-wsl"]
+host-providers = ["dep:agentic-host-bohio", "dep:bohio-ssh", "dep:agentic-host-adb", "dep:agentic-host-container", "dep:agentic-host-qemu", "dep:agentic-host-wsl"]
 # The Bohío node a Station serves with its own key and grants (`ai6 theater serve`).
 host-node = ["daemon", "host-providers", "link-key", "station-tls", "dep:bohio", "dep:bohio-client", "dep:bohio-proto"]
 # The Agent Client Protocol wire (`ai6::directorates::section_00::acp`): the client a Station
@@ -133,7 +133,7 @@ agentic-host-child.workspace = true
 agentic-host-bohio = { workspace = true, optional = true }
 bohio-client = { workspace = true, optional = true }
 bohio-proto = { workspace = true, optional = true }
-bohio-provider-ssh = { workspace = true, optional = true }
+bohio-ssh = { workspace = true, optional = true }
 bohio = { workspace = true, optional = true }
 agentic-host-adb = { workspace = true, optional = true }
 agentic-host-container = { workspace = true, optional = true }
@@ -253,12 +253,12 @@ coqui-db = { workspace = true, features = ["testing"] }
 rustls.workspace = true
 # The access plugins are libraries to load, never to link: depending on them has Cargo build
 # each one beside the test binaries, where the plugin tests scan for them.
-coqui-access-key-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
-coqui-access-ldap-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
-coqui-access-password-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
-coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
-coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
-coqui-roles-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
+coqui-access-key-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
+coqui-access-ldap-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
+coqui-access-password-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
+coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
+coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
+coqui-roles-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
 # Built beside the test binaries for the same reason: the assistant desk's tests load it to
 # clone and commit real repositories.
 ai6-safehouse-git = { path = "../providers/safehouses/git" }
@@ -267,4 +267,4 @@ ai6-safehouse-git = { path = "../providers/safehouses/git" }
 ai6-agent-claude = { path = "../providers/agents/claude" }
 # The host's own accounts, which the `package` example lays out and the first run signs in by. On Unix
 # it links the system's libpam, as universal-exports's tests do.
-coqui-access-system-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
+coqui-access-system-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }

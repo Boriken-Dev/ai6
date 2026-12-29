@@ -2174,7 +2174,7 @@ the shared `environment` kind (`describe`, `spawner`, `start`, `open_dir`,
 `open_terminal`, all through agentic-host's `Composed`); `TheaterEnvironment::scoped(cwd, env)` is the host as a Mission sees it. The host's system is
 `uname -sm` run there (`parse_uname`), or, for ssh, the connection's own. `host::run_command(Command, stdin,
 timeout_ms, max_output)` runs a program of the Station's own machine to its end in a tree of its own, which a
-timeout ends whole. The reverse `forward` is the ssh connection's (`bohio_provider_ssh::Connection`, a login of
+timeout ends whole. The reverse `forward` is the ssh connection's (`bohio_ssh::Connection`, a login of
 its own beside the sources'; not with `client = "openssh"`). An ssh Theater's `SshAccess` keys become the
 provider's own (`SshAccess::provider_settings`: `trust_on_first_use` is `host_key_check = "tofu"`).
 
@@ -2600,7 +2600,7 @@ outside the folder. `ai6 serve` and `universal-exports` call it at start and pri
 
 The Bohío library linked into `ai6`, served by `ai6 theater serve` (or by `ai6 serve` on its own threads when no
 process holds the node lock) with AI6's settings, key and grants; no Bohío file is read. Needs `bohio` at the
-revision `agentic-host-bohio` and `bohio-provider-ssh` build with (`cargo tree -p ai6 -i bohio` shows one).
+revision `agentic-host-bohio` and `bohio-ssh` build with (`cargo tree -p ai6 -i bohio` shows one).
 
 ```rust
 // station::node

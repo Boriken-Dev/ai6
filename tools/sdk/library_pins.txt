@@ -3,9 +3,3 @@
 # two revisions agree, so each line is a fact about the tree and not a standing exemption.
 #
 #   <repository> <revision of the Dart package> <revision of the Rust crates>
-# guatiao: the Dart packages name ef106208, whose Dart files are later than the crates' ff2fb24a. No Rust source differs.
-Boriken-Dev/guatiao ef106208b03bda887a2ef614f80861e252fb2209 ff2fb24a349155f6fb4f9ca7a9012fe189083470
-# cabuya: caney names dd94f6e4 for the Dart package, the crates 0596853f. No Dart source differs.
-Boriken-Dev/cabuya dd94f6e4d1a5c5c1a02339997c6adbf17053d391 0596853f416c178d3c600ae243554953e91d9f27
-# coqui-acp: the Dart packages name d0269e0f, the crates 97c8c98d. No Dart source differs.
-Boriken-Dev/coqui-acp d0269e0f3ee27e9846a6dcf3741c02519b01bef0 97c8c98d1cfec0bf88e1e6b2528aa30ef2d50da4

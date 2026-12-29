@@ -117,6 +117,8 @@ coqui-db = { workspace = true, features = ["testing"] }
 coqui-access-signin = { workspace = true, features = ["test-support"] }
 # The loopback HTTP endpoint unmodified A2A clients use, driven against Liaison in its tests.
 coqui-a2a = { workspace = true, features = ["loopback"] }
+# The channel an older side of a link is played over.
+coqui-transport = { workspace = true }
 rcgen = { workspace = true }
 reqwest = { workspace = true }
 tempfile = { workspace = true }
@@ -133,7 +135,7 @@ public-suffix = "0.2"
 async-trait = "0.1"
 # Libraries to load, never to link: depending on them has Cargo build each beside the test
 # binaries, where the page tests load the real page authenticators.
-coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
-coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
-coqui-access-signin-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
-coqui-access-system-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "308a9e61c4449bfee774f7122e4a5f8ae940fd15" }
+coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
+coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
+coqui-access-signin-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
+coqui-access-system-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }

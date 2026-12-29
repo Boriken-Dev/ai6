@@ -99,10 +99,9 @@ without being asked for, and show that no configuration or hook of a checkout is
   carry their own Guatiao entry point; do not add forwarding-only crates.
 - How a Station runs commands, reads files and opens terminals on a Theater is `agentic-host` (its `native`, `ssh`, `adb`, `container`, `qemu` and `wsl` providers, linked into `ai6`), and the tools, Codex's native environment and the take-over of Claude Code's shell are `coqui-acp-env`: AI6 keeps Theater records, placement, `ai6 theater provision`, the green ink policy and the `ephemeral-container` Theater provider. Do not copy exec, file or tool code back; a gap goes to those crates.
 - Access kinds, the role authorizer, the access providers and Station mutual TLS are the shared
-  `coqui-access`, `coqui-roles`, `coqui-peer` and `coqui-peer-tls` crates: `coqui-peer` and
-  `coqui-peer-tls` at an exact crates.io version (`coqui-peer` patched to the git revision agentic-peer uses, so one copy builds), `coqui-access` and `coqui-roles` (unpublished)
-  pinned by git revision beside Guatiao. AI6 keeps only its scope kinds, actions and where it
-  stores things.
+  `coqui-access`, `coqui-roles`, `coqui-peer` and `coqui-peer-tls` crates, pinned by git revision
+  beside Guatiao at the revisions the other libraries name, so one copy of each builds with no
+  `[patch]`. AI6 keeps only its scope kinds, actions and where it stores things.
   The host's tests build the access plugins as dev-dependencies and load them from beside the
   test binary: clean `target/` after a plugin is renamed, since the host loads every library.
 - Clearance is how far an Agent may act in its own work; a Compartment is what one may know of, and
