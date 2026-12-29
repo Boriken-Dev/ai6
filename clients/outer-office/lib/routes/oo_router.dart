@@ -2,9 +2,9 @@ import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:material_ui/material_ui.dart';
 
 import '../shell/oo_shell.dart' show OoPage;
-import '../roster/roster_page.dart' show stationScopedKinds;
 import 'oo_record_home.dart';
 import 'oo_route.dart';
+import '../wire/vocabularies.dart';
 
 /// What the app says when a web URL is not a route.
 const unknownLinkNotice = 'Outer Office does not know this link';
@@ -17,7 +17,8 @@ OoRoute redirectRosterRoute(OoRoute route) {
   final station = route['station_id'];
   final kind = route['kind'] ?? (key == null ? null : 'agent');
   if (kind == null) return const OoRoute(OoPage.systemSettings);
-  final home = OoRecordHome.legacy[kind]!;
+  final home = OoRecordHome.legacy[kind];
+  if (home == null) return const OoRoute(OoPage.systemSettings);
   return switch (home) {
     OoRecordHome.operation when key != null => const OoRoute(
       OoPage.operations,
@@ -27,7 +28,9 @@ OoRoute redirectRosterRoute(OoRoute route) {
     ).withField('tab', 'configuration').withField('agent', key),
     _ => home.route(
       key: key,
-      stationId: stationScopedKinds.contains(home.kind) ? station : null,
+      stationId: Vocabularies.current.stationRecordKinds.contains(home.kind)
+          ? station
+          : null,
     ),
   };
 }

@@ -316,12 +316,14 @@ extension MissionBoardBoardAccess on MissionBoard {
 
   /// Whether the person may list the records of the roster route kind [kind]: a configuration
   /// family (`charges`) by `config.read` on it, any other kind by `roster.read`.
-  bool canReadRecords(String kind) => rosterConfigKinds.contains(kind)
+  bool canReadRecords(String kind) =>
+      Vocabularies.current.configRecordKinds.contains(kind)
       ? demo || (userSession?.config[kind]?.contains('config.read') ?? false)
       : canReadRoster;
 
   /// Whether the person may edit the records of [kind].
-  bool canManageRecords(String kind) => rosterConfigKinds.contains(kind)
+  bool canManageRecords(String kind) =>
+      Vocabularies.current.configRecordKinds.contains(kind)
       ? demo || (userSession?.config[kind]?.contains('config.manage') ?? false)
       : canManageRoster;
 
@@ -331,7 +333,8 @@ extension MissionBoardBoardAccess on MissionBoard {
 
   /// Whether the person may list any record the Roster page shows.
   bool get canReadAnyRecords =>
-      canReadRoster || rosterConfigKinds.any((kind) => canReadRecords(kind));
+      canReadRoster ||
+      Vocabularies.current.configRecordKinds.words.any(canReadRecords);
 
   /// The person's actions on the global access policy and the accounts (`access.read`,
   /// `access.manage`, `account.manage`).

@@ -6,6 +6,7 @@ library;
 
 import '../forms/form_host.dart';
 import 'reported_providers.dart';
+import '../wire/vocabularies.dart';
 
 const providerFormat = 'provider:';
 
@@ -15,14 +16,6 @@ const accountKindFormat = 'account-kind:';
 
 /// The Guatiao kind of the providers an account's `provider` field chooses.
 const accountProviderKind = 'account_provider';
-
-/// The kinds of account the harness keeps itself: they take no provider and no settings.
-const nativeAccountKinds = [
-  'claude-oauth-token',
-  'codex-access-token',
-  'config-dir',
-  'harness-login',
-];
 
 Map<Object?, Object?>? _properties(Map<Object?, Object?> node) {
   final direct = node['properties'];
@@ -99,11 +92,10 @@ FieldChoices? providerChoices(ProvidersReport providers, String format) {
 /// hosts have not reported can still be typed.
 FieldChoices? accountKindChoices(ProvidersReport providers, String format) {
   if (!format.startsWith(accountKindFormat)) return null;
-  return FieldChoices([
-    ...nativeAccountKinds,
-    for (final id in providers.accountKindIds)
-      if (!nativeAccountKinds.contains(id)) id,
-  ], open: true);
+  return FieldChoices(
+    Vocabularies.current.accountKinds.including(providers.accountKindIds),
+    open: true,
+  );
 }
 
 /// The settings schema and form of an account kind with each credential (a property marked

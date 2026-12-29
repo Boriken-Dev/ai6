@@ -14,6 +14,7 @@ import 'found_libraries.dart';
 import 'secret_values.dart';
 import 'record_editor.dart';
 import '../widgets/oo_inline.dart';
+import '../wire/vocabularies.dart';
 
 /// The roster revision a Station runs, what it refused and which changed files wait for a
 /// restart, as it reported them at check-in.
@@ -152,45 +153,6 @@ class RosterChange {
   );
 }
 
-/// The kinds a Station may have records of its own for, on top of the global ones every Station
-/// reads: a Station's own record wins for that Station.
-const stationScopedKinds = {
-  'theaters',
-  'loadouts',
-  'sandboxes',
-  'mcps',
-  'overlays',
-  'secrets',
-  'secret_providers',
-  'pools',
-  'plugins',
-  'tls',
-  'cables',
-  'station',
-  'cache',
-};
-
-/// The kinds the gateway gates by `config.read` and `config.manage` on `config:<family>`
-/// rather than by the roster's actions.
-const rosterConfigKinds = {
-  'charges',
-  'registry',
-  'cache',
-  'theaters',
-  'loadouts',
-  'sandboxes',
-  'mcps',
-  'overlays',
-  'secrets',
-  'secret_providers',
-  'pools',
-  'plugins',
-  'tls',
-  'cables',
-  'station',
-  'unex',
-};
-
 /// A single configuration family's records and the shared editor.
 class ConfigurationRecords extends StatefulWidget {
   const ConfigurationRecords({
@@ -280,7 +242,8 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
   }
 
   /// Whether this kind may be set for one Station.
-  bool get _scoped => stationScopedKinds.contains(widget.kind);
+  bool get _scoped =>
+      Vocabularies.current.stationRecordKinds.contains(widget.kind);
 
   /// The Stations the scope can name: those that have checked in.
   List<String> get _stationIds => [
@@ -289,7 +252,7 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
 
   /// Reads how many records of the kind each Station has of its own.
   Future<void> _loadOverrides(String kind) async {
-    if (!stationScopedKinds.contains(kind)) return;
+    if (!Vocabularies.current.stationRecordKinds.contains(kind)) return;
     final counts = <String, int>{};
     await Future.wait([
       for (final id in _stationIds)

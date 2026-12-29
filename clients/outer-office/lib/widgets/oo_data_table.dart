@@ -273,13 +273,13 @@ List<T> narrowRows<T>({
         if (facet.values(row).any(wanted.contains)) row,
     ];
   }
-  final sort = route['sort'] ?? defaultSort?.$1;
+  final sort = route.sort ?? defaultSort?.$1;
   final column = columns.where((column) => column.id == sort).firstOrNull;
   final key = column?.sortKey;
   if (key == null) return shown;
   final ascending = route['order'] != null
       ? route['order'] == 'asc'
-      : (route['sort'] != null || (defaultSort?.$2 ?? true));
+      : (route.sort != null || (defaultSort?.$2 ?? true));
   // Each row's key is read once, not at every comparison of the sort.
   final keyed = [
     for (var i = 0; i < shown.length; i++)
@@ -535,15 +535,15 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
 
   void _sort(OoColumn<T> column) {
     final route = widget.route;
-    final current = route['sort'] ?? widget.defaultSort?.$1;
+    final current = route.sort ?? widget.defaultSort?.$1;
     final ascending = route['order'] != null
         ? route['order'] == 'asc'
-        : (route['sort'] != null || (widget.defaultSort?.$2 ?? true));
+        : (route.sort != null || (widget.defaultSort?.$2 ?? true));
     if (current != column.id) {
       _route(route.withField('sort', column.id).withField('order', 'asc'));
     } else if (ascending) {
       _route(route.withField('sort', column.id).withField('order', 'desc'));
-    } else if (route['sort'] == null) {
+    } else if (route.sort == null) {
       // The default already descends: the next click is the opposite, not nothing.
       _route(route.withField('sort', column.id).withField('order', 'asc'));
     } else {
@@ -765,10 +765,10 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
   /// It writes the route's `sort` and `order` as the header does.
   Widget _sortMenu() {
     final route = widget.route;
-    final sort = route['sort'] ?? widget.defaultSort?.$1;
+    final sort = route.sort ?? widget.defaultSort?.$1;
     final ascending = route['order'] != null
         ? route['order'] == 'asc'
-        : (route['sort'] != null || (widget.defaultSort?.$2 ?? true));
+        : (route.sort != null || (widget.defaultSort?.$2 ?? true));
     return PopupMenuButton<(String?, String?)>(
       key: const ValueKey('sort-menu'),
       tooltip: 'Sort',
@@ -894,10 +894,10 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
   /// keyboard's place by the row's id and builds what is in view. What a cell shows is ours.
   Widget _table(BuildContext context, List<T> shown, bool cards) {
     final route = widget.route;
-    final sort = route['sort'] ?? widget.defaultSort?.$1;
+    final sort = route.sort ?? widget.defaultSort?.$1;
     final ascending = route['order'] != null
         ? route['order'] == 'asc'
-        : (route['sort'] != null || (widget.defaultSort?.$2 ?? true));
+        : (route.sort != null || (widget.defaultSort?.$2 ?? true));
     final compact = OoTablePreferences.density.value == OoDensity.compact;
     final bulk = widget.bulkActions.isNotEmpty;
     final address = widget.address;

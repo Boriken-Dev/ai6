@@ -3,7 +3,8 @@ import '../main.dart';
 import '../shell/operation_names.dart';
 import 'attachment.dart';
 import 'charges_model.dart';
-import 'mission_attach.dart' show attachNames, liveMissionStates;
+import 'mission_attach.dart' show attachNames;
+import '../wire/vocabularies.dart';
 
 /// The chat's Runs to talk to, read from [board]: each charge the person may converse with
 /// (`charge.converse`), then each Mission with a live Run under `mission.control`. Charges
@@ -66,7 +67,7 @@ class BoardTalk implements TalkSource {
       // Charges unreadable: Missions and Moneypenny remain.
     }
     for (final group in board.missionGroups()) {
-      if (liveMissionStates.contains(group.state) &&
+      if (Vocabularies.current.liveStates.contains(group.state) &&
           board.hasOperationAction(group.operationId, 'mission.control')) {
         options.add(
           BoardTalk.mission(

@@ -4,6 +4,7 @@ import 'package:outer_office/shell/oo_notices.dart';
 import 'package:outer_office/reports/report_detail.dart';
 import 'package:outer_office/reports/reports_model.dart';
 import 'package:outer_office/shell/operation_names.dart';
+import 'package:outer_office/wire/vocabularies.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'looks.dart';
@@ -197,6 +198,37 @@ void main() {
       {'assessment': 'accepted', 'reason': 'Accepted in Outer Office.'},
     ]);
   });
+
+  testWidgets(
+    'a guide of a kind the gateway\'s list does not name is overridden '
+    'as that kind',
+    (tester) async {
+      addTearDown(() => Vocabularies.current = Vocabularies.bundled);
+      final gateway = knowing();
+      await openAt(
+        tester,
+        await gateway.board(),
+        '/reports?report_id=built-in.kb.how_to_search.md',
+      );
+      Vocabularies.current = Vocabularies.parse({
+        'properties': {
+          'report_kinds': {
+            'enum': ['memory', 'dossier'],
+          },
+        },
+      }, fallback: Vocabularies.bundled);
+      await tester.tap(find.text('Override for this deployment'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      final post = gateway.seen.lastWhere(
+        (request) =>
+            request.method == 'POST' && request.url.path == '/v1/reports',
+      );
+      expect(post.body, contains('"kind":"tradecraft"'));
+    },
+  );
 
   testWidgets('standing knowledge is edited from the revision opened and '
       'forgotten once confirmed', (tester) async {

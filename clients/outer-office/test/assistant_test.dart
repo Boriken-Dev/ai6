@@ -11,7 +11,7 @@ import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart' show WorkingRow;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/shell/oo_notices.dart';
-import 'package:outer_office/assistant/ai6_catalog.dart';
+import 'package:outer_office/assistant/views_catalog.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
 import 'package:outer_office/assistant/assistant_panel.dart';
 import 'package:outer_office/assistant/assistant_view.dart';
@@ -20,6 +20,7 @@ import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/settings/oo_config.dart' show ChatSettings;
 import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/terminal/run_connection.dart' show runSocketUri;
+import 'package:outer_office/wire/view_catalog.g.dart';
 
 /// One view of every kind and the views Universal Exports refuses, shared with its tests.
 final Map<String, Object?> fixture = (jsonDecode(
@@ -136,7 +137,7 @@ void main() {
           'version': '1.0',
           'createSurface': {
             'surfaceId': 'marked_test',
-            'catalogId': ai6CatalogId,
+            'catalogId': ViewsCatalog.bundled.id,
             'components': [
               {
                 'id': 'root',
@@ -250,7 +251,7 @@ void main() {
           'version': '1.0',
           'createSurface': {
             'surfaceId': 'layout_surface',
-            'catalogId': ai6CatalogId,
+            'catalogId': ViewsCatalog.bundled.id,
             'components': [
               {
                 'id': 'root',
@@ -283,7 +284,7 @@ void main() {
           'version': '1.0',
           'createSurface': {
             'surfaceId': 'rpc_surface',
-            'catalogId': ai6CatalogId,
+            'catalogId': ViewsCatalog.bundled.id,
             'components': [
               {
                 'id': 'root',
@@ -301,7 +302,7 @@ void main() {
             'functionCallId': 'c_1',
             'callFunction': {
               '@call': 'formatString',
-              'catalogId': ai6CatalogId,
+              'catalogId': ViewsCatalog.bundled.id,
               'args': {'value': 'x'},
             },
           },
@@ -317,10 +318,10 @@ void main() {
         '../../crates/universal-exports/src/moneypenny/a2ui/ai6_views_catalog.json',
       ).readAsStringSync(),
     ) as Map<String, Object?>;
-    expect(ai6CatalogDocument, rustCatalog);
-    expect(ai6CatalogApi.id, ai6CatalogId);
-    expect(ai6CatalogApi.protocolVersion, A2uiProtocolVersion.v1_0);
-    final functions = ai6PureFunctions();
+    expect(jsonDecode(bundledViewCatalogJson), rustCatalog);
+    expect(ViewsCatalog.bundled.id, 'dev.coqui.ai6/views/1.0');
+    expect(ViewsCatalog.bundled.api.protocolVersion, A2uiProtocolVersion.v1_0);
+    final functions = ViewsCatalog.bundled.functions;
     expect(functions.map((f) => f.name), isNot(contains('openUrl')));
     for (final fn in functions) {
       expect(fn.allowedCallers, AllowedCallers.rendererOnly, reason: fn.name);

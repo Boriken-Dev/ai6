@@ -541,6 +541,8 @@ void main() {
       expect(board.canCreateMission('operation-alpha'), isTrue);
       expect(requests.map((request) => request.url.path), [
         '/v1/auth/login',
+        '/v1/user/schemas',
+        '/v1/user/view-catalog',
         '/v1/board',
         '/v1/missions',
         '/v1/stations',
@@ -1564,6 +1566,8 @@ void main() {
     expect(requests.map((request) => request.url.path), [
       '/v1/auth/methods',
       '/v1/auth/login',
+      '/v1/user/schemas',
+      '/v1/user/view-catalog',
       '/v1/board',
       '/v1/missions',
       '/v1/stations',

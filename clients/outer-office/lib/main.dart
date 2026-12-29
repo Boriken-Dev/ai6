@@ -38,6 +38,7 @@ import 'assistant/chat_region.dart';
 import 'assistant/chat_frame.dart';
 import 'assistant/chat_window.dart';
 import 'assistant/demo_conversation.dart';
+import 'assistant/views_catalog.dart';
 import 'assistant/mission_draft.dart';
 import 'assistant/navigation_card.dart';
 import 'assistant/own_agent_chat.dart' show OwnAgentLinks;
@@ -129,6 +130,7 @@ import 'shell/attention_counts.dart' show attentionCount;
 import 'widgets/oo_copy.dart' show copyToClipboard;
 import 'widgets/oo_inline.dart';
 import 'widgets/oo_principals.dart';
+import 'wire/vocabularies.dart';
 
 part 'board/access.dart';
 part 'board/agents.dart';
@@ -1917,7 +1919,7 @@ class MissionBoard extends ChangeNotifier
     // What is known in the Operations read through a compartment, and the guides shipped with
     // the build, are found by a search of every scope; a Report the scopes gave is kept as it is.
     final found = await _sweep<ReportsRead>(
-      knowledgeKinds,
+      Vocabularies.current.reportKinds.words,
       (kind) async => [
         ReportsRead.fromJson(
           await _reportsCall(
@@ -2131,7 +2133,11 @@ class MissionBoard extends ChangeNotifier
 
   List<AgentLink> _demoAgentLinks = const [];
 
-  /// The person's own-agent links (`GET /v1/user/assistant/agent-links`), oldest first.
+  @override
+  List<AgentAdapter> agentAdapters = const [];
+
+  /// The person's own-agent links (`GET /v1/user/assistant/agent-links`), oldest first; with
+  /// them come the [agentAdapters].
   @override
   Future<List<AgentLink>> loadAgentLinks() async {
     if (demo) return List<AgentLink>.unmodifiable(_demoAgentLinks);
@@ -2167,6 +2173,9 @@ class MissionBoard extends ChangeNotifier
       notifyListeners();
     }
     final body = jsonDecode(response.body) as Map<String, dynamic>;
+    if (epoch == _searchEpoch) {
+      agentAdapters = AgentAdapter.listFromJson(body['adapters']);
+    }
     return [
       for (final raw in (body['links'] as List<dynamic>? ?? const []))
         AgentLink.fromJson(raw as Map<String, dynamic>),
@@ -2879,6 +2888,8 @@ class MissionBoard extends ChangeNotifier
       unawaited(forgetAgentsOf(person));
     }
     browserLinks.reset();
+    Vocabularies.current = Vocabularies.bundled;
+    ViewsCatalog.use(ViewsCatalog.bundled);
     pendingSignIn = null;
     pendingMethods = const [];
     pendingEnds = null;

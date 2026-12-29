@@ -3,9 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../assistant/chat_talk.dart';
 import '../main.dart';
 import 'board_talk.dart';
-
-/// The Mission states in which a Run may be live to attach to.
-const liveMissionStates = {'working', 'blocked', 'stalled'};
+import '../wire/vocabularies.dart';
 
 /// The names the Run's frames know [session]'s person by.
 Set<String> attachNames(UserSessionSummary? session) => {
@@ -41,7 +39,7 @@ class MissionAttachSection extends StatelessWidget {
   bool get shown =>
       !board.demo &&
       board.accessToken != null &&
-      liveMissionStates.contains(state) &&
+      Vocabularies.current.liveStates.contains(state) &&
       board.hasOperationAction(operationId, 'mission.control');
 
   @override

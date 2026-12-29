@@ -16,9 +16,7 @@ import '../theme/oo_icon.dart';
 import 'agent_hub.dart' show agentHubRoute;
 import 'agent_changes.dart';
 import 'scorecard.dart';
-
-/// The clearances, lowest first.
-const clearances = ['desk', 'field', '00'];
+import '../wire/vocabularies.dart';
 
 /// Counts of an Agent's outcomes in one Operation or at one clearance.
 @immutable
@@ -394,6 +392,7 @@ class AgentSummary {
 
   /// The clearances it may be lowered to: those below the one it works at.
   List<String> get lowerClearances {
+    final clearances = Vocabularies.current.clearances.words;
     final index = clearances.indexOf(clearance ?? '');
     return index <= 0 ? const [] : clearances.sublist(0, index);
   }

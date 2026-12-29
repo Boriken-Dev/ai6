@@ -3,10 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../main.dart';
 import 'oo_notices.dart';
 import 'operation_names.dart';
-
-/// The Mission states a Delete is offered in: the work is over, and nothing runs. The gateway
-/// refuses any other, and a Mission whose Run is live, in its own words.
-const settledMissionStates = {'done', 'failed', 'blown', 'abandoned'};
+import '../wire/vocabularies.dart';
 
 /// Deletes a settled Mission with everything kept by it, after a confirmation that says what
 /// goes. Without `mission.delete` the action shows disabled with what it needs; a Mission that
@@ -40,7 +37,8 @@ class DeleteMissionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final permitted = board.canDeleteMission(operationId) && !board.demo;
-    final settled = settledMissionStates.contains(state);
+    // The gateway refuses any other state, and a Mission whose Run is live, in its own words.
+    final settled = Vocabularies.current.endedStates.contains(state);
     final allowed = permitted && settled;
     final button = TextButton.icon(
       onPressed: allowed

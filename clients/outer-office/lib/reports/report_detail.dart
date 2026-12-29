@@ -17,6 +17,7 @@ import '../widgets/oo_principals.dart';
 import 'assess_report.dart';
 import 'knowledge_editor.dart';
 import 'reports_model.dart';
+import '../wire/vocabularies.dart';
 
 /// The place a scope is, as a person reads it: the Operation's name, `Station ID`, `M`, or
 /// whose knowledge it is.
@@ -366,7 +367,7 @@ class _Facts extends StatelessWidget {
             Text('ASSESSMENT', style: ooSectionLabel(context)),
             const SizedBox(height: 6),
             Text(
-              reportVerdicts[assessment.verdict] ?? assessment.verdict,
+              Vocabularies.current.reportVerdicts.label(assessment.verdict),
               style: text.titleSmall,
             ),
             Wrap(
@@ -400,12 +401,12 @@ class _Facts extends StatelessWidget {
             const SizedBox(height: 16),
             Text('RESOLUTION', style: ooSectionLabel(context)),
             const SizedBox(height: 6),
-            Text(
-              reportOutcomes[resolution.outcome] ??
-                  resolution.outcome ??
-                  'Closed',
-              style: text.titleSmall,
-            ),
+            Text(switch (resolution.outcome) {
+              final String outcome => Vocabularies.current.reportOutcomes.label(
+                outcome,
+              ),
+              null => 'Closed',
+            }, style: text.titleSmall),
             Wrap(
               spacing: 6,
               children: [

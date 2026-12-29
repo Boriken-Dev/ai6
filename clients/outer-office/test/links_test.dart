@@ -12,6 +12,7 @@ import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/shell/overview_page.dart';
 import 'package:outer_office/widgets/oo_data_table.dart'
     show OoTablePreferences;
+import 'package:outer_office/wire/vocabularies.dart';
 
 import 'moneypenny_off_test.dart' show gateway;
 import 'routes_test.dart' show locations;
@@ -202,7 +203,10 @@ void main() {
     for (final (label, to) in [
       ('Operations', '/operations'),
       ('Stations', '/stations'),
-      ('Missions', '/missions?state=${activeMissionStates.join('%2C')}'),
+      (
+        'Missions',
+        '/missions?state=${Vocabularies.bundled.activeStates.join('%2C')}',
+      ),
       ('Runs waiting', '/runs?state=blocked'),
     ]) {
       testWidgets(label, (tester) async {

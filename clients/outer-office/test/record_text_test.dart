@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/forms/form_host.dart';
 import 'package:outer_office/roster/record_text.dart';
 import 'package:outer_office/settings/oo_config.dart';
+import 'package:outer_office/wire/vocabularies.dart';
 
 final _forms = jsonDecode(
   File('assets/record_forms.json').readAsStringSync(),
@@ -34,7 +35,11 @@ void main() {
     () {
       expect(_kinds, isNotEmpty);
       for (final kind in _kinds) {
-        expect(recordTables, contains(kind), reason: kind);
+        expect(
+          Vocabularies.bundled.recordTables.contains(kind),
+          isTrue,
+          reason: kind,
+        );
       }
     },
   );
@@ -49,7 +54,7 @@ void main() {
         schema: FieldSchema(spec.schema),
         singleton: spec.fixedKey != null,
       );
-      final table = recordTables[kind]!;
+      final table = Vocabularies.bundled.recordTables.label(kind);
       if (kind == 'plugins') {
         expect(document, {
           'library': [

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../routes/oo_route.dart';
+import '../wire/vocabularies.dart';
 import 'oo_shell.dart' show OoPage;
 
 /// Search the Registry, including Missions outside the board's window.
@@ -86,13 +87,15 @@ class _MissionsSearchState extends State<MissionsSearch> {
                 initialValue: _state,
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'State'),
-                items: const [
-                  DropdownMenuItem(value: '', child: Text('Any state')),
-                  DropdownMenuItem(value: 'new', child: Text('Queued')),
-                  DropdownMenuItem(value: 'held', child: Text('Held')),
-                  DropdownMenuItem(value: 'claimed', child: Text('Claimed')),
-                  DropdownMenuItem(value: 'done', child: Text('Done')),
-                  DropdownMenuItem(value: 'failed', child: Text('Failed')),
+                items: [
+                  const DropdownMenuItem(value: '', child: Text('Any state')),
+                  for (final state in Vocabularies.current.briefStates.words)
+                    DropdownMenuItem(
+                      value: state,
+                      child: Text(
+                        Vocabularies.current.briefStates.label(state),
+                      ),
+                    ),
                 ],
                 onChanged: (value) => setState(() => _state = value ?? ''),
               ),

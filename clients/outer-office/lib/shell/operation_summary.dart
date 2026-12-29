@@ -11,6 +11,7 @@ import '../timeline/timeline_page.dart';
 import 'oo_freshness.dart';
 import 'oo_shell.dart';
 import 'overview_page.dart' show timelineKindIcon;
+import '../wire/vocabularies.dart';
 
 /// One Operation at a glance: what the person may do there, its Missions counted by state
 /// (each count a link to the Missions with that state), the held briefs and Mission proposals
@@ -149,7 +150,9 @@ class _OperationSummaryState extends State<OperationSummary> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final state in boardStates)
+              for (final state in Vocabularies.current.boardStates.including(
+                counts.keys,
+              ))
                 if (counts[state] case final count?)
                   ActionChip(
                     key: ValueKey('count-$state'),

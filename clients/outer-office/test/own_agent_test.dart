@@ -74,6 +74,11 @@ class _FakeGateway {
 
   final List<String> globalActions;
   int listStatus;
+
+  /// `null` for a gateway that sends none.
+  List<Map<String, Object?>>? adapters = const [
+    {'name': 'Ours', 'command': 'ours --acp', 'note': 'Sign in to it first.'},
+  ];
   int createStatus;
   String? createError;
   final List<Map<String, Object?>> links;
@@ -115,7 +120,10 @@ class _FakeGateway {
       if (listStatus != 200) {
         return http.Response('refused', listStatus);
       }
-      return http.Response(jsonEncode({'links': links}), 200);
+      return http.Response(
+        jsonEncode({'links': links, 'adapters': ?adapters}),
+        200,
+      );
     }
     if (path == '/v1/user/assistant/agent-links' && request.method == 'POST') {
       if (createStatus != 200) {
@@ -234,6 +242,17 @@ List<String> _captureClipboard(WidgetTester tester) {
 void main() {
   ownAgentChatTests();
 
+  testWidgets('a gateway that names no adapters has no examples shown', (
+    tester,
+  ) async {
+    final gateway = _FakeGateway()..adapters = null;
+    final board = await _signedInBoard(gateway);
+    addTearDown(board.dispose);
+    await _pumpApp(tester, board, location: '/own-agent');
+    expect(find.byKey(const ValueKey('own-agent-connect')), findsOneWidget);
+    expect(find.text('ACP adapter examples'), findsNothing);
+  });
+
   testWidgets('without assistant.own_agent there is no menu entry', (
     tester,
   ) async {
@@ -317,7 +336,10 @@ void main() {
       expect(explainTop, lessThan(connectTop));
       expect(connectTop, lessThan(listTop));
       expect(find.textContaining('one-time secret'), findsOneWidget);
-      expect(find.textContaining('claude-agent-acp'), findsOneWidget);
+      expect(find.text('ACP adapter examples'), findsOneWidget);
+      expect(find.text('ours --acp'), findsOneWidget);
+      expect(find.text('Sign in to it first.'), findsOneWidget);
+      expect(find.textContaining('claude-agent-acp'), findsNothing);
 
       await tester.tap(find.byKey(const ValueKey('own-agent-connect')));
       await tester.pumpAndSettle();
@@ -735,6 +757,9 @@ class _Links implements OwnAgentApi {
 
   @override
   Future<List<AgentLink>> loadAgentLinks() async => links;
+
+  @override
+  List<AgentAdapter> get agentAdapters => const [];
 
   @override
   Future<AgentLinkCode> createAgentLinkCode() => throw UnimplementedError();

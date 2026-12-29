@@ -8,6 +8,7 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/reports/reports_model.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/shell/operation_names.dart';
+import 'package:outer_office/wire/vocabularies.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'surface_support.dart';
@@ -491,6 +492,39 @@ void main() {
     expect(find.text('The notes are wrong'), findsOneWidget);
     expect(find.text('Reopen this Report'), findsOneWidget);
   });
+
+  testWidgets(
+    'a Report is assessed with the verdicts of the gateway, one the app '
+    'does not know among them',
+    (tester) async {
+      addTearDown(() => Vocabularies.current = Vocabularies.bundled);
+      final gateway = twoOperations();
+      await openAt(tester, await gateway.board(), '/reports?report_id=r1');
+      Vocabularies.current = Vocabularies.parse({
+        'properties': {
+          'report_verdicts': {
+            'enum': ['accepted', 'set_aside'],
+            'x-enum-labels': {'set_aside': 'Set aside for the next review'},
+          },
+        },
+      }, fallback: Vocabularies.bundled);
+      await tester.tap(find.text('Assess this Report'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Set aside for the next review'), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const ValueKey('reason')),
+        'Next month',
+      );
+      await tester.tap(find.text('Save the assessment'));
+      await tester.pumpAndSettle();
+      final put = gateway.seen.lastWhere((request) => request.method == 'PUT');
+      expect(jsonDecode(put.body), {
+        'assessment': 'set_aside',
+        'reason': 'Next month',
+      });
+    },
+  );
 
   testWidgets('a Source item is queued with no Mission named', (tester) async {
     final gateway = twoOperations();

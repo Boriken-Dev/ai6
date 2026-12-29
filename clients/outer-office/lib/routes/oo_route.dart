@@ -6,21 +6,17 @@ import 'package:flutter/foundation.dart' show immutable, listEquals;
 
 import '../held/held_briefs_page.dart' show isInvisible;
 import '../shell/oo_shell.dart' show OoPage;
+import '../wire/app_routes.g.dart';
 
-/// The states of a Mission or Run on the board, in the board's order.
-const boardStates = [
-  'queued',
-  'working',
-  'blocked',
-  'stalled',
-  'parked',
-  'quarantined',
-  'held',
-  'verifying',
-  'done',
-  'failed',
-  'abandoned',
-];
+export '../wire/app_routes.g.dart'
+    show
+        agentHubTabWords,
+        boardStates,
+        missionHubTabWords,
+        operationHubTabWords,
+        profileTabWords,
+        stationHubTabWords,
+        systemSettingsSections;
 
 /// The bounds every route is checked against.
 @immutable
@@ -48,313 +44,6 @@ const hubEntityFields = <OoPage, String>{
   OoPage.missions: 'mission_id',
 };
 
-/// The tabs of a Station's hub, in order; the gateway's route table (`STATION_TABS`) has the
-/// same list, and `test/fixtures/assistant_routes.json` (`hub_tabs`) holds both to it.
-const stationHubTabWords = [
-  'overview',
-  'theaters',
-  'charge',
-  'settings',
-  'overrides',
-  'placement',
-  'pairing',
-  'host',
-  'audit',
-];
-
-/// The tabs an Agents route takes: the Agents page's two lists, then an Agent's hub; the
-/// gateway's `AGENT_TABS` is the same list.
-const agentHubTabWords = [
-  'agents',
-  'roles',
-  'standing',
-  'routes',
-  'scorecard',
-  'loadout',
-  'missions',
-  'configuration',
-];
-
-/// The tabs of a Mission's page, in order; the gateway's `MISSION_TABS` is the same list.
-const missionHubTabWords = [
-  'brief',
-  'live',
-  'runs',
-  'verification',
-  'review',
-  'issues',
-  'timeline',
-];
-
-/// The tabs of a person's page, in order; the gateway's `PROFILE_TABS` is the same list.
-const profileTabWords = [
-  'overview',
-  'permissions',
-  'keys',
-  'compartments',
-  'memory',
-  'preferences',
-  'audit',
-];
-
-/// The tabs of an Operation's hub, in order; the gateway's `OPERATION_TABS` is the same list.
-const operationHubTabWords = [
-  'overview',
-  'missions',
-  'reports',
-  'agents',
-  'charge',
-  'access',
-  'memory',
-  'timeline',
-  'configuration',
-];
-
-const _missionSorts = ['updated', 'created', 'state', 'operation', 'mission'];
-const _runSorts = [..._missionSorts, 'run'];
-const _orders = ['asc', 'desc'];
-
-/// Which door a Mission was queued through, as `GET /v1/missions?via=` takes it.
-const _missionVia = ['moneypenny', 'assistant'];
-
-/// The columns each table page sorts by; a table's column ids are these.
-const _agentSorts = ['agent', 'handler', 'model', 'done'];
-const _poolSorts = ['pool', 'handler', 'kind'];
-const _timelineSorts = ['when', 'operation', 'event', 'action'];
-const _auditSorts = ['when', 'actor', 'action', 'scope'];
-const _reportSorts = [
-  'priority',
-  'operation',
-  'state',
-  'title',
-  'source',
-  'updated',
-];
-const _accessSorts = [
-  'priority',
-  'subject',
-  'scope',
-  'role',
-  'name',
-  'groups',
-  'status',
-];
-
-enum _Kind { identifier, text, states, list, oneOf }
-
-class _Field {
-  const _Field(this.name, this.kind, [this.words = const []]);
-
-  final String name;
-  final _Kind kind;
-
-  /// The words a [_Kind.oneOf] field takes.
-  final List<String> words;
-}
-
-const _recordSection = _Field('section', _Kind.oneOf, ['configuration']);
-const _recordKey = _Field('key', _Kind.identifier);
-const _recordStation = _Field('station_id', _Kind.identifier);
-const _recordFields = [_recordSection, _recordKey];
-const _scopedRecordFields = [..._recordFields, _recordStation];
-
-const systemSettingsSections = [
-  'unex',
-  'registry',
-  'cache',
-  'tls',
-  'cables',
-  'plugins',
-  'assistant',
-  'reviews',
-  'covers',
-  'charges',
-  'roster',
-];
-
-/// Each page's fields, in link order. Universal Exports' `routes.rs` has the same table.
-const _fields = <OoPage, List<_Field>>{
-  OoPage.overview: [],
-  OoPage.operations: [
-    _Field('operation_id', _Kind.identifier),
-    _Field('tab', _Kind.oneOf, operationHubTabWords),
-    ..._recordFields,
-  ],
-  OoPage.missions: [
-    _Field('operation_id', _Kind.identifier),
-    _Field('state', _Kind.states),
-    _Field('station_id', _Kind.identifier),
-    _Field('agent', _Kind.identifier),
-    _Field('text', _Kind.text),
-    _Field('sort', _Kind.oneOf, _missionSorts),
-    _Field('order', _Kind.oneOf, _orders),
-    _Field('mission_id', _Kind.identifier),
-    _Field('subtree', _Kind.oneOf, ['true']),
-    _Field('compartment', _Kind.identifier),
-    _Field('reviews', _Kind.oneOf, ['show']),
-    _Field('tab', _Kind.oneOf, missionHubTabWords),
-    _Field('mine', _Kind.oneOf, ['true']),
-    _Field('via', _Kind.oneOf, _missionVia),
-  ],
-  OoPage.runs: [
-    _Field('operation_id', _Kind.identifier),
-    _Field('state', _Kind.oneOf, boardStates),
-    _Field('station_id', _Kind.identifier),
-    _Field('agent', _Kind.identifier),
-    _Field('sort', _Kind.oneOf, _runSorts),
-    _Field('order', _Kind.oneOf, _orders),
-    _Field('run_id', _Kind.identifier),
-    _Field('text', _Kind.text),
-  ],
-  OoPage.stations: [
-    _Field('station_id', _Kind.identifier),
-    _Field('tab', _Kind.oneOf, stationHubTabWords),
-    _Field('theater_id', _Kind.identifier),
-    _recordSection,
-    _recordKey,
-  ],
-  OoPage.agents: [
-    _Field('tab', _Kind.oneOf, agentHubTabWords),
-    _Field('operation_id', _Kind.identifier),
-    _Field('agent', _Kind.identifier),
-    _Field('role', _Kind.identifier),
-    _Field('mission_id', _Kind.identifier),
-    _Field('handler', _Kind.list),
-    _Field('text', _Kind.text),
-    _Field('sort', _Kind.oneOf, _agentSorts),
-    _Field('order', _Kind.oneOf, _orders),
-    _Field('section', _Kind.oneOf, ['configuration', 'role_configuration']),
-    _recordKey,
-  ],
-  OoPage.greenInk: [
-    _Field('tab', _Kind.oneOf, ['inbox', 'expired', 'classes']),
-    _Field('operation_id', _Kind.identifier),
-    _Field('request_id', _Kind.identifier),
-    _Field('agent', _Kind.identifier),
-    _Field('mission_id', _Kind.identifier),
-  ],
-  OoPage.briefings: [
-    _Field('tab', _Kind.oneOf, ['proposals', 'held']),
-    _Field('operation_id', _Kind.identifier),
-    _Field('item_id', _Kind.identifier),
-  ],
-  OoPage.reports: [
-    _Field('report_id', _Kind.identifier),
-    _Field('operation', _Kind.list),
-    _Field('state', _Kind.list),
-    _Field('origin', _Kind.list),
-    _Field('classification', _Kind.list),
-    _Field('report_kind', _Kind.list),
-    _Field('topic', _Kind.list),
-    _Field('priority', _Kind.list),
-    _Field('text', _Kind.text),
-    _Field('sort', _Kind.oneOf, _reportSorts),
-    _Field('order', _Kind.oneOf, _orders),
-  ],
-  OoPage.roster: [
-    _Field('kind', _Kind.oneOf, [
-      'operation',
-      'agent',
-      'role',
-      'cover',
-      'review',
-      'assistant',
-      'roster',
-      'charge',
-      'theater',
-      'loadout',
-      'sandbox',
-      'mcp',
-      'overlay',
-      'secret',
-      'secret_provider',
-      'pool',
-      'plugin',
-      'tls',
-      'cables',
-      'station',
-      'unex',
-      'registry',
-      'cache',
-    ]),
-    _Field('key', _Kind.identifier),
-    _Field('station_id', _Kind.identifier),
-  ],
-  OoPage.pools: [
-    _Field('operation_id', _Kind.identifier),
-    _Field('pool', _Kind.identifier),
-    _Field('mission_id', _Kind.identifier),
-    _Field('handler', _Kind.list),
-    _Field('text', _Kind.text),
-    _Field('sort', _Kind.oneOf, _poolSorts),
-    _Field('order', _Kind.oneOf, _orders),
-    ..._scopedRecordFields,
-  ],
-  OoPage.timeline: [
-    _Field('operation_id', _Kind.identifier),
-    _Field('mission_id', _Kind.identifier),
-    _Field('event', _Kind.list),
-    _Field('text', _Kind.text),
-    _Field('sort', _Kind.oneOf, _timelineSorts),
-    _Field('order', _Kind.oneOf, _orders),
-  ],
-  OoPage.audit: [
-    _Field('operation_id', _Kind.identifier),
-    _Field('station_id', _Kind.identifier),
-    _Field('actor', _Kind.list),
-    _Field('action', _Kind.list),
-    _Field('text', _Kind.text),
-    _Field('sort', _Kind.oneOf, _auditSorts),
-    _Field('order', _Kind.oneOf, _orders),
-  ],
-  OoPage.access: [
-    _Field('tab', _Kind.oneOf, ['roles', 'rules', 'accounts', 'check']),
-    _Field('operation_id', _Kind.identifier),
-    _Field('subject', _Kind.list),
-    _Field('text', _Kind.text),
-    _Field('sort', _Kind.oneOf, _accessSorts),
-    _Field('order', _Kind.oneOf, _orders),
-  ],
-  OoPage.newMission: [_Field('operation_id', _Kind.identifier)],
-  OoPage.pages: [_Field('page_id', _Kind.identifier)],
-  OoPage.profile: [
-    _Field('tab', _Kind.oneOf, profileTabWords),
-    _Field('person_id', _Kind.identifier),
-  ],
-  OoPage.compartments: [_Field('compartment_id', _Kind.identifier)],
-  OoPage.loadouts: _scopedRecordFields,
-  OoPage.overlays: _scopedRecordFields,
-  OoPage.mcpServers: _scopedRecordFields,
-  OoPage.theaters: _scopedRecordFields,
-  OoPage.sandboxes: [_recordKey, _recordStation],
-  OoPage.secrets: [
-    _Field('section', _Kind.oneOf, ['secrets', 'secret_providers']),
-    _recordKey,
-    _recordStation,
-  ],
-  OoPage.systemSettings: [
-    _Field('section', _Kind.oneOf, systemSettingsSections),
-    _recordKey,
-    _recordStation,
-  ],
-  OoPage.sleepers: [
-    _Field('operation_id', _Kind.identifier),
-    _Field('sleeper', _Kind.identifier),
-  ],
-  OoPage.charges: [
-    _Field('charge', _Kind.oneOf, ['m']),
-    _Field('operation_id', _Kind.identifier),
-    _Field('station_id', _Kind.identifier),
-    _Field('tab', _Kind.oneOf, ['live', 'decisions', 'logbook']),
-  ],
-  OoPage.ownAgent: [],
-  OoPage.tasks: [
-    _Field('text', _Kind.text),
-    _Field('sort', _Kind.oneOf, _missionSorts),
-    _Field('order', _Kind.oneOf, _orders),
-  ],
-};
-
 /// Whether [rune] is a control character (Unicode category Cc), as Rust's `char::is_control`.
 bool _isControl(int rune) => rune <= 0x1F || (rune >= 0x7F && rune <= 0x9F);
 
@@ -370,7 +59,9 @@ bool isIdentifier(String text) =>
 /// Its JSON form is tagged by `page`; its link form is `app:/<page>?k=v&...`, the query in
 /// the page's field order, `state` comma-joined and every value percent-encoded. A web URL
 /// carries the link form after the `#`. Universal Exports parses both forms the same way and
-/// refuses with the same reasons, both tested on `test/fixtures/assistant_routes.json`.
+/// refuses with the same reasons, both tested on `test/fixtures/assistant_routes.json`, but for
+/// a word of a set (a state, a tab, a column to sort by) that the app does not know: the gateway
+/// may be newer, so the app keeps it as it came and the page shows what it shows without it.
 @immutable
 class OoRoute {
   /// [page] without fields.
@@ -393,6 +84,12 @@ class OoRoute {
     final List<String> states => states.join(','),
     _ => null,
   };
+
+  /// The column this route sorts by; `null` when it names none the page has.
+  String? get sort {
+    final column = this['sort'];
+    return routeWords(page, 'sort').contains(column) ? column : null;
+  }
 
   /// The board states this route filters by: a Missions list, a Runs state, or none.
   List<String> get states => switch (_values['state']) {
@@ -427,10 +124,10 @@ class OoRoute {
     for (final key in keys) {
       final field = _field(page, key);
       final value = json[key];
-      if (field.kind == _Kind.states || field.kind == _Kind.list) {
+      if (field.kind == RouteKind.states || field.kind == RouteKind.list) {
         if (value is! List || value.any((item) => item is! String)) {
           throw FormatException(
-            field.kind == _Kind.states
+            field.kind == RouteKind.states
                 ? 'state is a list of board states'
                 : '${field.name} is a list of identifiers',
           );
@@ -464,7 +161,7 @@ class OoRoute {
         final value = pair.substring(equals + 1);
         values.add((
           field.name,
-          field.kind == _Kind.states || field.kind == _Kind.list
+          field.kind == RouteKind.states || field.kind == RouteKind.list
               ? [
                   for (final state in value.split(','))
                     _decode(field.name, state),
@@ -571,9 +268,12 @@ class OoRoute {
 
 /// The words [page]'s field [key] takes, in their order; empty when it is not one of a set.
 List<String> routeWords(OoPage page, String key) => [
-  for (final field in _fields[page]!)
+  for (final field in _fields(page))
     if (field.name == key) ...field.words,
 ];
+
+/// Each page's fields, in link order: the gateway's own table.
+List<RouteField> _fields(OoPage page) => routeTable[page.id]!;
 
 OoPage _named(String name) {
   for (final page in OoPage.values) {
@@ -582,8 +282,8 @@ OoPage _named(String name) {
   throw FormatException('unknown page $name');
 }
 
-_Field _field(OoPage page, String key) {
-  for (final field in _fields[page]!) {
+RouteField _field(OoPage page, String key) {
+  for (final field in _fields(page)) {
     if (field.name == key) return field;
   }
   throw FormatException('${page.id} has no $key');
@@ -597,16 +297,16 @@ OoRoute _checked(OoPage page, List<(String, Object)> values) {
       throw FormatException('$name appears twice');
     }
   }
-  final order = [for (final field in _fields[page]!) field.name];
+  final order = [for (final field in _fields(page)) field.name];
   values.sort((a, b) => order.indexOf(a.$1).compareTo(order.indexOf(b.$1)));
   for (final (name, value) in values) {
     final field = _field(page, name);
     switch ((field.kind, value)) {
-      case (_Kind.identifier, final String text):
+      case (RouteKind.identifier, final String text):
         if (!isIdentifier(text)) {
           throw FormatException('$name is not an identifier');
         }
-      case (_Kind.text, final String text):
+      case (RouteKind.text, final String text):
         if (text.isEmpty ||
             utf8.encode(text).length > OoRouteLimits.current.textBytes ||
             text.runes.any((rune) => _isControl(rune) || isInvisible(rune))) {
@@ -615,26 +315,26 @@ OoRoute _checked(OoPage page, List<(String, Object)> values) {
             'invisible characters',
           );
         }
-      case (_Kind.oneOf, final String text):
-        if (!field.words.contains(text)) {
+      case (RouteKind.oneOf, final String text):
+        // A field of one word is a switch, and has no other setting to be newer than the app.
+        if (!field.words.contains(text) &&
+            (field.words.length == 1 || !isIdentifier(text))) {
           throw FormatException('$name is one of ${field.words.join(', ')}');
         }
-      case (_Kind.states, final List<String> states):
+      case (RouteKind.states, final List<String> states):
         for (final state in states) {
-          if (!boardStates.contains(state)) {
+          if (!isIdentifier(state)) {
             throw FormatException('$state is not a board state');
           }
         }
-        if (states.isEmpty ||
-            states.length > boardStates.length ||
-            states.toSet().length != states.length) {
+        if (states.isEmpty || states.toSet().length != states.length) {
           throw FormatException(
             'state lists 1 to ${boardStates.length} distinct board states',
           );
         }
-      case (_Kind.states, _):
+      case (RouteKind.states, _):
         throw const FormatException('state is a list of board states');
-      case (_Kind.list, final List<String> items):
+      case (RouteKind.list, final List<String> items):
         for (final item in items) {
           if (!isIdentifier(item)) {
             throw FormatException(
@@ -645,7 +345,7 @@ OoRoute _checked(OoPage page, List<(String, Object)> values) {
         if (items.isEmpty || items.toSet().length != items.length) {
           throw FormatException('$name lists distinct identifiers');
         }
-      case (_Kind.list, _):
+      case (RouteKind.list, _):
         throw FormatException('$name is a list of identifiers');
       case (_, _):
         throw FormatException('$name is a string');

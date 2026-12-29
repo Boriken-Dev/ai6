@@ -5,6 +5,7 @@ import '../roster/roster_page.dart';
 import '../routes/oo_filters.dart';
 import '../routes/oo_record_home.dart';
 import '../routes/oo_route.dart';
+import '../wire/vocabularies.dart';
 
 /// Binds one record family to the existing editor and keeps its scope in the URL.
 class RecordHomeView extends StatelessWidget {
@@ -28,11 +29,11 @@ class RecordHomeView extends StatelessWidget {
     kind: home.kind,
     label: home.label,
     recordKey: route['key'],
-    station: stationScopedKinds.contains(home.kind)
+    station: Vocabularies.current.stationRecordKinds.contains(home.kind)
         ? route['station_id']
         : null,
     onClearKey: () => onRoute(route.without('key')),
-    onStation: stationScopedKinds.contains(home.kind)
+    onStation: Vocabularies.current.stationRecordKinds.contains(home.kind)
         ? (station) => onRoute(home.route(stationId: station))
         : null,
   );
@@ -57,6 +58,11 @@ class RecordSections extends StatelessWidget {
   Widget build(BuildContext context) {
     final readable = homes.where((home) => board.canReadRecords(home.kind));
     final requested = route['section'];
+    if (requested != null && !homes.any((home) => home.section == requested)) {
+      return const Center(
+        child: Text('This version of the app does not have that section.'),
+      );
+    }
     if (requested != null &&
         !readable.any((home) => home.section == requested)) {
       return const Center(

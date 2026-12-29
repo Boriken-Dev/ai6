@@ -9,25 +9,7 @@ import '../main.dart';
 import '../shell/oo_link.dart';
 import 'agents_page.dart';
 import '../widgets/oo_inline.dart';
-
-/// What the scorecard calls a run's outcome, in the order a row lists them, with the words
-/// a person reads. The first five are the Agent's own and are judged; the rest are shown and
-/// not held against it.
-const scorecardJudgments = <(String, String)>[
-  ('done', 'done'),
-  ('failed', 'failed'),
-  ('blown', 'blown'),
-  ('stalled', 'stalled'),
-  ('disputed', 'disputed'),
-  ('waiting_on_person', 'waiting on a person'),
-  ('budget_stop', 'budget stops'),
-  ('parked', 'parked by a limit'),
-  ('lost', 'lost with a Station'),
-  ('handed_off', 'handed to another'),
-  ('withdrawn', 'withdrawn by a person'),
-  ('running', 'running'),
-  ('unrecorded', 'no outcome recorded'),
-];
+import '../wire/vocabularies.dart';
 
 /// One run behind a number.
 @immutable
@@ -558,6 +540,7 @@ class _RowTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final standing = row.standing;
+    final judgments = Vocabularies.current.scorecardJudgments;
     return Padding(
       padding: EdgeInsets.only(left: depth * 16.0, top: 6),
       child: Column(
@@ -568,7 +551,10 @@ class _RowTile extends StatelessWidget {
           Wrap(
             spacing: 4,
             children: [
-              for (final (name, words) in scorecardJudgments)
+              for (final (name, words) in [
+                for (final name in judgments.including(standing.runs.keys))
+                  (name, judgments.label(name)),
+              ])
                 if (standing.count(name) > 0)
                   ActionChip(
                     label: Text('${standing.count(name)} $words'),

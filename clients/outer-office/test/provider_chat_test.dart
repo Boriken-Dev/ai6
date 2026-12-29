@@ -50,6 +50,9 @@ class _NoRelays implements OwnAgentApi {
   Future<List<AgentLink>> loadAgentLinks() async => const [];
 
   @override
+  List<AgentAdapter> get agentAdapters => const [];
+
+  @override
   Future<AgentLinkCode> createAgentLinkCode() => throw UnimplementedError();
 
   @override

@@ -11,6 +11,7 @@ import '../forms/form_host.dart';
 import '../main.dart';
 import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoPage;
+import '../wire/vocabularies.dart';
 
 /// A change the gateway refused, in its words.
 class CompartmentRefused implements Exception {
@@ -683,17 +684,8 @@ class _ReadInDialog extends StatefulWidget {
 }
 
 class _ReadInDialogState extends State<_ReadInDialog> {
-  static const _kinds = {
-    'operation': 'An Operation',
-    'mission': 'A Mission',
-    'agent': 'An Agent',
-    'group': 'A group of people',
-    'person': 'A person',
-    'account': 'An account',
-  };
-
   final _name = TextEditingController();
-  String _kind = 'operation';
+  String _kind = Vocabularies.current.readInSubjects.words.first;
   bool _propagate = true;
 
   @override
@@ -723,8 +715,11 @@ class _ReadInDialogState extends State<_ReadInDialog> {
             value: _kind,
             isExpanded: true,
             items: [
-              for (final kind in _kinds.entries)
-                DropdownMenuItem(value: kind.key, child: Text(kind.value)),
+              for (final kind in Vocabularies.current.readInSubjects.words)
+                DropdownMenuItem(
+                  value: kind,
+                  child: Text(Vocabularies.current.readInSubjects.label(kind)),
+                ),
             ],
             onChanged: (kind) => setState(() => _kind = kind ?? _kind),
           ),

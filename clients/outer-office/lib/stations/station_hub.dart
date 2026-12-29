@@ -21,6 +21,7 @@ import 'station_health.dart';
 import 'station_host.dart';
 import 'station_pairing.dart';
 import '../widgets/oo_inline.dart';
+import '../wire/vocabularies.dart';
 
 /// The route of Station [stationId]'s hub, on [tab] when given.
 OoRoute stationHubRoute(String stationId, {String? tab}) =>
@@ -210,7 +211,7 @@ List<String> stationHubTabs(MissionBoard board, StationSummary station) => [
 /// The kinds a Station may have records of its own for that this person may read.
 List<String> _scopedKinds(MissionBoard board) => [
   if (!board.demo)
-    for (final kind in stationScopedKinds)
+    for (final kind in Vocabularies.current.stationRecordKinds.words)
       if (board.canReadRecords(kind)) kind,
 ];
 
