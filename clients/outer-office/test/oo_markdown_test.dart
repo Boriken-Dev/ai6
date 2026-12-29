@@ -404,6 +404,33 @@ let x = 1;
     });
   });
 
+  testWidgets('a growing text with references keeps the blocks it has drawn', (
+    tester,
+  ) async {
+    Future<List<RichText>> draw(String text) async {
+      await tester.pumpWidget(
+        _app(
+          OoMarkdown(
+            text,
+            // A new list each time, as a document read again has.
+            references: [
+              const DocReference(text: 'M-12', route: 'app:/missions'),
+            ],
+          ),
+        ),
+      );
+      return tester.widgetList<RichText>(find.byType(RichText)).toList();
+    }
+
+    final before = await draw('See M-12.\n\nThen more.\n\nThe work');
+    final after = await draw(
+      'See M-12.\n\nThen more.\n\nThe work goes on in M-12.',
+    );
+    expect(before.first.text.toPlainText(), 'See M-12.');
+    expect(identical(after.first, before.first), isTrue);
+    expect(after.last.text.toPlainText(), 'The work goes on in M-12.');
+  });
+
   testWidgets('invisible characters are shown', (tester) async {
     await tester.pumpWidget(_app(const OoMarkdown('safe\u{E0041}text')));
     expect(

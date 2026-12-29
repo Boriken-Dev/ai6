@@ -191,6 +191,15 @@ class _ReferenceSyntax extends md.InlineSyntax {
 
   final List<DocReference> _sorted;
 
+  /// Two that find the same words are equal: the Markdown body reads a growing text on from its
+  /// last block only while its syntaxes are the ones it had.
+  @override
+  bool operator ==(Object other) =>
+      other is _ReferenceSyntax && other.pattern.pattern == pattern.pattern;
+
+  @override
+  int get hashCode => pattern.pattern.hashCode;
+
   @override
   bool onMatch(md.InlineParser parser, Match match) {
     final words = match[1]!.replaceAll(_escape, '');
