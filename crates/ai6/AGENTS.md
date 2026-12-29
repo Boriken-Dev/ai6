@@ -2465,6 +2465,7 @@ pub trait AgentRoleStore;    // the per-Operation Agent-role overlay (store.rs)
 pub trait AgentRecordStore;  // Agent track records (agent_records.rs)
 pub trait ClearanceStore;    // clearance grants per Agent and Operation (clearance.rs)
 pub trait ApprovalStore;     // green ink and class authorisations (approvals.rs)
+pub trait ReferralStore;     // what a charge recommends of a question it referred, and what its expiry does (referrals.rs)
 pub trait AssistantLogStore; // Moneypenny's conversation log (assistant_log.rs)
 pub trait LogbookStore;      // each Station's charge's reports (logbook.rs)
 pub trait QuarantineStore;   // quarantines and incidents (quarantine.rs)
@@ -3665,9 +3666,9 @@ pub trait PurgeStore: BriefStore + RunStore {   // in RegistryBackend; one trans
     /// due and is answered in `kept`.
     fn settled_before(&self, operation: &str, cutoff: f64, most: Limit, standing: &BTreeMap<String, String>) -> io::Result<DueMissions>
 }
-// A revision is 53 bits of a hash, so it travels in JSON exactly.
 #[non_exhaustive] pub struct DueMissions { pub due: Vec<Due>, pub more: bool, pub kept: Vec<KeptMission> }
 #[non_exhaustive] pub struct KeptMission { pub mission_id: String, pub handle: String, pub sleeper: String }
+// A revision is 53 bits of a hash, so it travels in JSON exactly.
 #[non_exhaustive] pub struct Removed { pub operation: Option<String>, pub handle: Option<String>,
                                        pub counts: BTreeMap<String, u64> /* by purge::kinds::*, nonzero only */ }
 impl Removed { pub fn count(&self, kind: &str) -> u64; pub fn total(&self) -> u64 }
@@ -4542,6 +4543,9 @@ pub trait ApprovalStore {
         // `recommended` option signed "expiry" until expires_at (the Agent is still to be told); again returns it;
         // AlreadyExists while waiting or decided otherwise, InvalidInput when it did not ask for it.
         // The caller decides whether it may: the Registry only checks the request asked
+    fn settle_expired_approval(&self, operation, id, ruling: &Ruling) -> io::Result<Option<Approval>>;
+        // a request that stands expired at the ruling's revision is settled as it says; the signer must be EXPIRY_SIGNER
+        // (InvalidInput). None when it does not stand expired any more (re-armed, decided, or settled by another call)
     fn rejected_approvals(&self, operation, since: f64) -> io::Result<Vec<Approval>>;   // rejected at since or later, newest first, at most expired_listed
     fn step_requests(&self, operation, kind: &str) -> io::Result<Vec<ApprovalStatus>>;
         // every request of the kind, pending or decided, in no order (the dedupe reads this)
@@ -5049,12 +5053,12 @@ pub enum Fire { Queued, AlreadyFired, InFlight /* a standing Sleeper's earlier r
 pub struct RenewedMission { pub deleted: MissionHandle, pub successor: MissionHandle }
 /// The sentence the list, authorize, run now and the schedule refuse with while the standing Mission is a deleted one.
 pub fn deleted_mission_problem<R: SleeperStore + ?Sized>(registry: &R, operation: &str, name: &str, sleeper: &Sleeper) -> io::Result<Option<String>>;
+/// Mission UID -> Sleeper of each standing order in `sleepers` that is not disabled: what retention keeps.
+pub fn standing_missions<R: BriefStore + SleeperStore + ?Sized>(registry: &R, operation: &str, sleepers: &BTreeMap<String, Sleeper>) -> io::Result<BTreeMap<String, String>>;
 pub fn window_of(brief: &Brief) -> Option<&str>;   // the window a Sleeper's brief was queued for
 pub const SLEEPER_BRIEF_SOURCE: &str = "sleeper";
 
 // Sweeps (`ai6::directorates::registry::sweeps`): a Sleeper with `sweep = NAME` lists the item Reports
-/// Mission UID -> Sleeper of each standing order in `sleepers` that is not disabled: what retention keeps.
-pub fn standing_missions<R: BriefStore + SleeperStore + ?Sized>(registry: &R, operation: &str, sleepers: &BTreeMap<String, Sleeper>) -> io::Result<BTreeMap<String, String>>;
 // of Source NAME (kind `source-item`, Operation scope) after its settled cursor, oldest change first
 // (provider time as an instant when it reads as ISO 8601, else as written, then item ID), at most
 // `[registry.limits.sleepers] sweep_items` (50; `Limit`, profile-compared). A scheduled or hand-run
@@ -7374,7 +7378,8 @@ quarantine lifts is the Operation's setting accepted by the profile in use (`gre
 
 ```rust
 pub const ASSESS_ACTION: &str = "report.assess"; CLOSE_ACTION = "report.close"; REOPEN_ACTION = "report.reopen";
-    CROSS_ACTION = "report.cross"; DECISION_KIND = "decision";
+    CROSS_ACTION = "report.cross"; DECISION_KIND = "decision"; ENACTED_ACTION = "approval.expired.enacted";
+    RE_ASKED_ACTION = "approval.expired.re_ask"; PARKED_ACTION = "approval.expired.park";
 pub const OUTCOMES: [&str; 7]; // mission_done, mission_failed, decision_approved, decision_rejected, duplicate, related, no_action
 #[non_exhaustive] pub enum Likelihood { RemoteChance, HighlyUnlikely, Unlikely, RealisticPossibility, Likely,
     HighlyLikely, AlmostCertain }  // words(), band() ("55-75%"), FromStr (spaces, hyphens or underscores)
@@ -7386,7 +7391,7 @@ pub const OUTCOMES: [&str; 7]; // mission_done, mission_failed, decision_approve
 impl Verdict { pub fn parse(word: &str, &VerdictParts, now: f64) -> Result<Self, String>; pub fn word(&self) -> &'static str; }
 pub struct VerdictParts<'a> { of, mission, question, via, ask, condition: Option<&str>, wait_seconds: Option<u64> } // Default
 #[non_exhaustive] pub struct Assessment<'a> { report, verdict, reason, by, at, credibility: Option<u8>,
-    priority: Option<&str>, judgement: Option<Judgement> } // new(report, verdict, reason, by, at), believed, prioritised, judged
+    priority: Option<&str>, judgement: Option<Judgement>, referring: Option<Referring> /* only with Decision */ } // new(report, verdict, reason, by, at), believed, prioritised, judged, referring
 pub struct Context<'a> { pub settings: &ReportSettings, pub reads: &dyn Fn(&ReportScope) -> bool,
     pub request_ttl: Duration, pub agent: &str } // within(settings, reads): the default request TTL, agent "report"
 pub fn assess(store: &dyn RegistryBackend, &Assessment, &Context) -> io::Result<Report>;
@@ -7400,6 +7405,11 @@ pub fn reopen(store, id, by, why, at) -> io::Result<Report>;      // Assessed or
 pub fn reopen_due(store, ReportFilter, now) -> io::Result<Vec<Report>>;  // awaiting deadlines and later times that came
 pub fn sweep(store, now, &ReportSettings) -> io::Result<Swept { closed, reopened }>; // every scope
 pub fn sweep_matching(store, ReportFilter, now, &ReportSettings) -> io::Result<Swept>;
+pub fn sweep_under(store, now, &ReportSettings, RulesOf<'_>) -> io::Result<Swept>;
+    // `sweep`, and what the charge asked of a referred question that expired unsigned: settled as recommended (signer "expiry"),
+    // asked again, or parked with the reason on its Referral; each audited. `sweep` alone leaves such a Report as it is
+pub struct ExpiryRules { pub enact_refusal: Option<String>, pub re_asks: Limit, pub request_ttl: Duration, pub approval_ttl: Duration }
+pub type RulesOf<'a> = &'a dyn Fn(&str) -> Option<ExpiryRules>;   // by Operation; None leaves its questions to another pass
 pub fn mission_settled(store, mission_uid, now, &ReportSettings) -> io::Result<Vec<Report>>;
     // closes Reports assessed `mission` whose Missions have all settled (brief done: mission_done; failed and
     // not lost: mission_failed) and `decision` Reports whose request was signed (approved/rejected; an
@@ -7410,7 +7420,27 @@ pub struct SourceStanding { pub source: ReportSource, pub behind: Vec<Report> } 
 pub fn standing(store, key) -> io::Result<SourceStanding>;
 ```
 
-The Station runs `sweep` on every scheduler beat and `mission_settled` whenever a Mission's brief is
+### Referred questions (`ai6::directorates::registry::referrals`)
+
+One `Referral` per green ink request a charge's `decision` filed, kept under the request's ID before the request itself
+(`referrals/ID.json`; table `ai6_rec_referrals`). A request with none (a person's, an earlier build's) opens its Report again at expiry.
+
+```rust
+#[non_exhaustive] pub enum Recommended { Approve, Reject }   // as_str(), FromStr
+impl Referring<'_> { pub fn new(recommended: Option<Recommended>, reason: Option<&str>, asked: Option<OnExpiry>, switch: OnExpiry) -> Result<Self, String>;
+    pub fn on_expiry(&self) -> OnExpiry; pub fn parks_because(&self) -> Option<&str>; }
+    // `switch` = the charge's `default_on_expiry`: the mode when `asked` is None, and the only thing that lets EnactRecommendation stand
+pub fn not_enacted_under(switch: OnExpiry) -> Option<String>;   // why a recommendation is not enacted under it
+#[non_exhaustive] pub struct Referral { pub request, operation, report, by: String, pub recommended: Option<Recommended>, pub reason: Option<String>,
+    pub on_expiry: OnExpiry, pub parks_because: Option<String>, pub parked_at: Option<f64>, pub parked_because: Option<String> }
+pub trait ReferralStore { fn keep_referral(&self, &Referral) -> io::Result<()>;   // reason within [registry.limits.approvals] note_bytes
+    fn referral(&self, operation, request) -> io::Result<Option<Referral>>;
+    fn park_referral(&self, operation, request, expired_at: f64, at: f64, why: &str) -> io::Result<bool>; }   // true for the one call that parked it since that expiry
+pub fn referral_of<R: ReferralStore + ?Sized>(registry: &R, status: &ApprovalStatus) -> io::Result<Option<Referral>>;
+    // for showing: the parking only while the question still stands expired since then
+```
+
+The Station runs `sweep_under` on every scheduler beat and `mission_settled` whenever a Mission's brief is
 finished (`station::server::assessing`), telling the charge of a Report that is open again by Cable from
 `report:clock` (ID, kind and former assessment only). The Operation's charge assesses with
 `assess_report` and `reopen_report` (and reads with `reports` and `read_report`, opened for it); both go

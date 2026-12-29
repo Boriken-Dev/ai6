@@ -6,6 +6,8 @@
 //! audited before it is recorded. A Report assessed into something that has not ended is
 //! `assessed`; it closes when that ends (its Mission settles, its green ink request is signed),
 //! keeping its resolution, and `awaiting` and `later` open it again at their time or on request.
+//! A question a charge referred ([`Referral`]) that expires unsigned is settled as the charge's
+//! recommendation where its Operation lets the expiry do that, asked again, or parked saying why.
 //! Closing counts toward the Report's source: the deployment's rule in
 //! [`ReportSettings`] says which outcomes count and how a tally becomes a reliability.
 //!
@@ -19,14 +21,18 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use super::approvals::{ApprovalRequest, ApprovalStatus, Decision};
+use super::approvals::{
+    Approval, ApprovalRequest, ApprovalStatus, Decision, EXPIRY_SIGNER, OnExpiry, Rearming, Ruling,
+};
 use super::backend::RegistryBackend;
+use super::referrals::{Recommended, Referral, Referring, check_reason};
 use super::reports::{
     RETIRED, Reliability, Report, ReportAssessment, ReportFilter, ReportLink, ReportLinkKind,
     ReportProposes, ReportResolution, ReportScope, ReportSource, ReportState,
 };
 use super::store::AuditRecord;
 use super::timeline::TimelineEvent;
+use crate::bounds::Limit;
 use crate::directorates::m::approvals::ActionScope;
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::m::reports::ReportSettings;
@@ -39,6 +45,13 @@ pub const CLOSE_ACTION: &str = "report.close";
 pub const REOPEN_ACTION: &str = "report.reopen";
 /// The audit action of a Report that crosses to a place its handling mark must allow.
 pub const CROSS_ACTION: &str = "report.cross";
+
+/// The audit action of a referred question the expiry settled as its charge recommended.
+pub const ENACTED_ACTION: &str = "approval.expired.enacted";
+/// The audit action of a referred question asked again at its expiry.
+pub const RE_ASKED_ACTION: &str = "approval.expired.re_ask";
+/// The audit action of a referred question parked at its expiry.
+pub const PARKED_ACTION: &str = "approval.expired.park";
 
 /// The kind of green ink request an assessment `decision` files.
 pub const DECISION_KIND: &str = "decision";
@@ -429,6 +442,9 @@ pub struct Assessment<'a> {
     pub agent: Option<&'a str>,
     /// The catalog loadouts a `mission` assessment chooses, in the order they combine.
     pub loadouts: Option<&'a [String]>,
+    /// What the charge recommends with a `decision`, and what its expiry does. A `decision` with
+    /// none, as a person's, opens its Report again when it expires.
+    pub referring: Option<Referring<'a>>,
 }
 
 impl<'a> Assessment<'a> {
@@ -446,7 +462,15 @@ impl<'a> Assessment<'a> {
             role: None,
             agent: None,
             loadouts: None,
+            referring: None,
         }
+    }
+
+    /// Says what a `decision` recommends and what becomes of it if no one decides it in time.
+    #[must_use]
+    pub fn referring(mut self, referring: Referring<'a>) -> Self {
+        self.referring = Some(referring);
+        self
     }
 
     /// Chooses the Agent and the loadouts of the Mission a `mission` assessment of a Source item
@@ -688,6 +712,14 @@ pub fn assess(
         .is_some_and(|names| names.iter().any(|name| name.trim().is_empty()))
     {
         return Err(invalid("a loadout names a catalog entry"));
+    }
+    if a.referring.is_some() && !matches!(a.verdict, Verdict::Decision { .. }) {
+        return Err(invalid(
+            "a recommendation and an expiry go only with a decision assessment",
+        ));
+    }
+    if let Some(referring) = &a.referring {
+        check_reason(referring.reason, &store.limits().approvals)?;
     }
     let operation = stored.scope.operation().map(str::to_owned);
     // What the verdict ties the Report to counts toward `1`, so it is read before the change.
@@ -1019,6 +1051,16 @@ fn decision_request(
         &limits,
     )?
     .expiring(a.at, cx.request_ttl);
+    // Kept before the request: whoever finds the question finds what its charge says of it.
+    if let Some(referring) = &a.referring {
+        store.keep_referral(&Referral::new(
+            request.id.clone(),
+            operation,
+            report.id.clone(),
+            a.by,
+            referring,
+        ))?;
+    }
     match store.request_approval(&request)? {
         ApprovalStatus::Pending(stored) => Ok(stored),
         ApprovalStatus::Decided(approval) => Ok(approval.request),
@@ -1184,10 +1226,28 @@ pub struct Swept {
     pub reopened: Vec<Report>,
 }
 
+/// What an Operation lets the expiry do now with a question its charge referred.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExpiryRules {
+    /// Why a recommendation may not be enacted; `None` where it may.
+    pub enact_refusal: Option<String>,
+    /// How many times the expiry asks one question again.
+    pub re_asks: Limit,
+    /// How long a question asked again waits.
+    pub request_ttl: Duration,
+    /// How long what the expiry approves covers its step.
+    pub approval_ttl: Duration,
+}
+
+/// The [`ExpiryRules`] of an Operation, asked at each expiry; `None` leaves its questions to
+/// another pass.
+pub type RulesOf<'a> = &'a dyn Fn(&str) -> Option<ExpiryRules>;
+
 /// Brings every assessed Report up to date: closes those whose Mission has settled or whose
 /// green ink request is signed, and opens again those whose `awaiting` deadline or `later` time
 /// has come, or whose request expired unsigned. Each is audited. Safe to run from every Station
-/// as often as it likes: a Report that is not assessed any more is left alone.
+/// as often as it likes: a Report that is not assessed any more is left alone, and so is one whose
+/// expired question a charge referred, which takes an Operation's rules ([`sweep_under`]).
 ///
 /// # Errors
 ///
@@ -1198,6 +1258,23 @@ pub fn sweep(
     settings: &ReportSettings,
 ) -> io::Result<Swept> {
     sweep_matching(store, ReportFilter::all(), now, settings)
+}
+
+/// [`sweep`], which also carries out what the charge of each Operation asked of a question it
+/// referred that expired unsigned, as far as `rules` lets it: the question is settled as
+/// recommended, signed by the expiry and closing its Report, or asked again, or stays expired and
+/// parked with the reason kept on its [`Referral`]. Each is audited and on the timeline.
+///
+/// # Errors
+///
+/// An error from the Registry.
+pub fn sweep_under(
+    store: &dyn RegistryBackend,
+    now: f64,
+    settings: &ReportSettings,
+    rules: RulesOf<'_>,
+) -> io::Result<Swept> {
+    sweep_pages(store, ReportFilter::all(), now, settings, Some(rules))
 }
 
 /// [`sweep`], over the assessed Reports `filter` matches.
@@ -1211,6 +1288,16 @@ pub fn sweep_matching(
     now: f64,
     settings: &ReportSettings,
 ) -> io::Result<Swept> {
+    sweep_pages(store, filter, now, settings, None)
+}
+
+fn sweep_pages(
+    store: &dyn RegistryBackend,
+    filter: ReportFilter,
+    now: f64,
+    settings: &ReportSettings,
+    rules: Option<RulesOf<'_>>,
+) -> io::Result<Swept> {
     let mut swept = Swept::default();
     let filter = filter.in_state(ReportState::Assessed);
     // The Registry answers a page at a time: each page is read after the Reports of the earlier
@@ -1223,7 +1310,7 @@ pub fn sweep_matching(
         }
         for report in &page {
             let before = (swept.closed.len(), swept.reopened.len());
-            sweep_one(store, report, now, settings, &mut swept)?;
+            sweep_one(store, report, now, settings, rules, &mut swept)?;
             if before == (swept.closed.len(), swept.reopened.len()) {
                 staying += 1;
             }
@@ -1238,6 +1325,7 @@ fn sweep_one(
     report: &Report,
     now: f64,
     settings: &ReportSettings,
+    rules: Option<RulesOf<'_>>,
     swept: &mut Swept,
 ) -> io::Result<()> {
     let Some(assessment) = &report.assessment else {
@@ -1256,7 +1344,7 @@ fn sweep_one(
                 )?);
             }
         }
-        "decision" => match decision_state(store, report, now)? {
+        "decision" => match decision_state(store, report, now, rules)? {
             Some(Signed::Closed(outcome, note)) => {
                 swept.closed.extend(close(
                     store,
@@ -1350,11 +1438,13 @@ enum Signed {
     Unsigned,
 }
 
-/// Where the green ink request of a Report assessed `decision` stands.
+/// Where the green ink request of a Report assessed `decision` stands, once `rules` carried out
+/// what its charge asked of an expiry that has come.
 fn decision_state(
     store: &dyn RegistryBackend,
     report: &Report,
     now: f64,
+    rules: Option<RulesOf<'_>>,
 ) -> io::Result<Option<Signed>> {
     let (Some(operation), Some(link)) = (
         report.scope.operation(),
@@ -1366,20 +1456,152 @@ fn decision_state(
     ) else {
         return Ok(None);
     };
-    Ok(match store.approval(operation, &link.id, now)? {
-        Some(ApprovalStatus::Decided(approval)) => Some(match approval.decision {
-            Decision::Approved => Signed::Closed(
-                "decision_approved",
-                format!("approved by {}", approval.signer),
-            ),
-            Decision::Rejected => Signed::Closed(
-                "decision_rejected",
-                format!("rejected by {}", approval.signer),
-            ),
-            _ => Signed::Unsigned,
-        }),
-        _ => None,
-    })
+    let Some(ApprovalStatus::Decided(approval)) = store.approval(operation, &link.id, now)? else {
+        return Ok(None);
+    };
+    if approval.decision != Decision::Expired {
+        return signed(store, &approval);
+    }
+    let referral = match store.referral(operation, &link.id) {
+        Ok(Some(referral)) => referral,
+        Ok(None) => return Ok(Some(Signed::Unsigned)),
+        // One this build cannot read keeps its question where it is, and holds up no other.
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            tracing::warn!("green ink request {:?} expired: {error}", link.id);
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    if referral.parked_since(&approval).is_some() {
+        return Ok(None);
+    }
+    let Some(rules) = rules.and_then(|rules| rules(operation)) else {
+        return Ok(None);
+    };
+    match expire(store, report, &approval, &referral, &rules, now)? {
+        Some(settled) => signed(store, &settled),
+        None => Ok(None),
+    }
+}
+
+/// How a decided `approval` closes the Report it was asked for. One the expiry signed names the
+/// charge whose recommendation it was, and no person.
+fn signed(store: &dyn RegistryBackend, approval: &Approval) -> io::Result<Option<Signed>> {
+    let (outcome, done) = match approval.decision {
+        Decision::Approved => ("decision_approved", "approved"),
+        Decision::Rejected => ("decision_rejected", "rejected"),
+        _ => return Ok(None),
+    };
+    let request = &approval.request;
+    let by = if approval.signer == EXPIRY_SIGNER {
+        store
+            .referral(&request.operation, &request.id)
+            .ok()
+            .flatten()
+            .map(|referral| referral.by)
+    } else {
+        None
+    };
+    let note = by.map_or_else(
+        || format!("{done} by {}", approval.signer),
+        |by| format!("{done} at its expiry, as {by} recommended: no person decided it"),
+    );
+    Ok(Some(Signed::Closed(outcome, note)))
+}
+
+/// Carries out what the charge asked of a question that expired unsigned, or parks it and says
+/// why. The settled request, when this call settled it: a person who asked it again meanwhile, or
+/// another Station that met it first, leaves nothing to do.
+fn expire(
+    store: &dyn RegistryBackend,
+    report: &Report,
+    approval: &Approval,
+    referral: &Referral,
+    rules: &ExpiryRules,
+    now: f64,
+) -> io::Result<Option<Approval>> {
+    let request = &approval.request;
+    let (operation, id) = (request.operation.as_str(), request.id.as_str());
+    let said = |action: &str, word: &str| -> io::Result<()> {
+        audit(
+            store,
+            action,
+            &report.scope,
+            EXPIRY_SIGNER,
+            format!("{id} report:{}", report.id),
+            now,
+        )?;
+        timeline(store, &report.scope, word, EXPIRY_SIGNER, now);
+        Ok(())
+    };
+    let parks = match (referral.on_expiry, referral.recommended) {
+        (OnExpiry::EnactRecommendation, Some(recommended)) => match &rules.enact_refusal {
+            Some(refusal) => refusal.clone(),
+            None => {
+                let note = format!(
+                    "the question expired undecided; what {} recommended was enacted",
+                    referral.by
+                );
+                let ruling = match recommended {
+                    Recommended::Approve => Ruling::approve(
+                        EXPIRY_SIGNER,
+                        request.revision,
+                        now,
+                        now + rules.approval_ttl.as_secs_f64(),
+                    )
+                    .note(note),
+                    Recommended::Reject => {
+                        Ruling::reject(EXPIRY_SIGNER, request.revision, now, Some(note))
+                    }
+                };
+                match store.settle_expired_approval(operation, id, &ruling) {
+                    Ok(Some(settled)) => {
+                        said(ENACTED_ACTION, "enacted")?;
+                        return Ok(Some(settled));
+                    }
+                    Ok(None) => return Ok(None),
+                    Err(error) if refused(&error) => {
+                        format!("its recommendation was not enacted: {error}")
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        },
+        (OnExpiry::ReAsk, _) if rules.re_asks.allows(u64::from(request.re_asks) + 1) => {
+            let why = "it expired undecided, so it is asked again".to_owned();
+            let rearming = Rearming::new(EXPIRY_SIGNER, now, Some(why));
+            let until = now + rules.request_ttl.as_secs_f64();
+            match store.rearm_approval(operation, id, &rearming, until) {
+                Ok(_) => {
+                    said(RE_ASKED_ACTION, "re_asked")?;
+                    return Ok(None);
+                }
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
+                Err(error) if refused(&error) => format!("it was not asked again: {error}"),
+                Err(error) => return Err(error),
+            }
+        }
+        (OnExpiry::ReAsk, _) => format!(
+            "it was asked again as often as [approvals] re_asks allows ({}) and nobody decided it",
+            rules.re_asks
+        ),
+        _ => referral
+            .parks_because
+            .clone()
+            .unwrap_or_else(|| format!("{} asked that it wait for a person", referral.by)),
+    };
+    if store.park_referral(operation, id, approval.at, now, &parks)? {
+        said(PARKED_ACTION, "parked")?;
+    }
+    Ok(None)
+}
+
+/// Whether the Registry took a change as one it does not allow, and not failed to make it.
+fn refused(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::InvalidInput | io::ErrorKind::InvalidData
+    )
 }
 
 /// Closes `report` if it is still assessed `verdict`, audited, and counts it toward its source.
@@ -1401,6 +1623,7 @@ fn close(
         at,
     )?;
     let applied = std::cell::Cell::new(false);
+    let assessed = report.assessment.as_ref().map(|assessment| assessment.at);
     // The tally and the closing are stored together, so a crash cannot drop one from the other.
     let closed = store.change_report_rated(
         &report.id,
@@ -1409,7 +1632,8 @@ fn close(
                 && report
                     .assessment
                     .as_ref()
-                    .is_some_and(|assessment| assessment.verdict == verdict);
+                    .is_some_and(|assessment| assessment.verdict == verdict)
+                && report.assessment.as_ref().map(|assessment| assessment.at) == assessed;
             if still {
                 applied.set(true);
                 report.state = ReportState::Closed;

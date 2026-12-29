@@ -15,10 +15,12 @@ use std::time::Duration;
 use serde::Serialize;
 
 use super::DaemonState;
+use super::green_ink::default_on_expiry;
 use crate::directorates::m::charges::ChargeScope;
 use crate::directorates::m::placement::Degradation;
-use crate::directorates::registry::assessments::{self, Swept};
+use crate::directorates::registry::assessments::{self, ExpiryRules, Swept};
 use crate::directorates::registry::cables::{CableNoticeError, CablePrincipal};
+use crate::directorates::registry::referrals::not_enacted_under;
 use crate::directorates::registry::reports::{Report, ReportFiler, ReportFilter, ReportState};
 use crate::directorates::registry::source_items::ITEM_KIND;
 use crate::station::sources::note_untold;
@@ -53,19 +55,34 @@ impl NoticeBoard {
 }
 
 /// One pass over every assessed Report: those whose Mission settled or whose green ink request
-/// was signed are closed, and those whose deadline or time came are opened again. The settings
-/// are read at every pass; when they cannot be read nothing is judged from memory.
+/// was signed are closed, and those whose deadline or time came are opened again. A question a
+/// charge referred that expired unsigned is enacted, asked again or parked. The settings are read
+/// at every pass; when they cannot be read nothing is judged from memory.
 pub(super) fn settle(state: &DaemonState) {
     let Ok(settings) = state.config.report_settings() else {
         return;
     };
     let now = state.clock.now() as f64;
-    match assessments::sweep(state.intake.as_ref(), now, &settings) {
+    let rules = |operation: &str| expiry_rules(state, operation);
+    match assessments::sweep_under(state.intake.as_ref(), now, &settings, &rules) {
         Ok(swept) => told(state, &swept),
         Err(error) => tracing::warn!(%error, "assessed reports not brought up to date"),
     }
     // A notice about a condition AI6 tracks closes itself once the condition clears.
     super::charges::conditions::sweep(state);
+}
+
+/// What `operation` lets the expiry do now with a question its charge referred: `None` for one the
+/// roster does not hold. The question is no step, so only the charge's own `default_on_expiry`
+/// says whether its recommendation is enacted.
+fn expiry_rules(state: &DaemonState, operation: &str) -> Option<ExpiryRules> {
+    let green_ink = &state.roster.operation(operation).ok()?.green_ink;
+    Some(ExpiryRules {
+        enact_refusal: not_enacted_under(default_on_expiry(state, operation)),
+        re_asks: state.station.limits().approvals.re_asks,
+        request_ttl: green_ink.request_ttl(),
+        approval_ttl: green_ink.approval_ttl(),
+    })
 }
 
 /// Closes the Reports assessed `mission` that name the Mission `mission_id`, which has just

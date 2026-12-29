@@ -105,7 +105,7 @@ allow `00` as well, or the Agent cannot serve it.
 | `stuck_blocked_after` | 600 | **Blocked or held stuck after.** Seconds a Mission may stand `blocked` or `held`, counted from when the Station first saw it (a held Mission, from when its Run ended), before the charge is told it is stuck; `none` never flags one. |
 | `stuck_charge_after` | 600 | **Charge stuck after.** For M's charge: seconds another charge may stand with its lease lapsed, or its last turn failed, before M is told it is stuck; `none` never flags one. |
 | `approval_unconsumed_wakes` | 2 | **Approval unconsumed after wakes.** For an Operation's charge: wakes a decided, unused approval of its Missions may stand through, after the wake that offered it, before the charge is told it is unconsumed (condition `approval-unconsumed`); `none` never flags one. |
-| `default_on_expiry` | `re_ask` | **Default on expiry of a request.** For an Operation's charge: what becomes of a request its Agents file for a person when it names no `on_expiry` and expires undecided. `park` leaves it expired for a person to re-arm, `re_ask` files it again with a new deadline, and `enact_recommendation` takes its recommended option, which for a step that needs green ink the effective policy must accept (`approvals.enact_on_expiry_for_green_ink`). |
+| `default_on_expiry` | `re_ask` | **Default on expiry of a request.** For an Operation's charge: what becomes of a request its Agents file for a person when it names no `on_expiry` and expires undecided. `park` leaves it expired for a person to re-arm, `re_ask` files it again with a new deadline, and `enact_recommendation` takes its recommended option, which for a step that needs green ink the effective policy must accept (`approvals.enact_on_expiry_for_green_ink`). It is also what becomes of a Report's question this charge refers to a person: only `enact_recommendation` here lets the charge's own recommendation settle one that nobody decided. |
 | `max_reports_per_turn` | 10 | **Reports assessed a turn.** Open Reports a charge is given to assess in one turn, oldest first; it decides each with `assess_report`, and `no_action` closes a routine one. `none` gives it every open Report. |
 | `max_named_per_report` | 10 | **Named per Report.** Stations, and Missions, of those a Report names, that an event tells the present state of for each Report it lists (a timer's notices to settle, the Reports to assess); the rest are left out. `none` lifts the bound. |
 | `failing_after` | 3 | **Failed turns before degraded.** Turns in a row that end failed, or take no harness, before the Station reports itself degraded naming the charge; an operator's acknowledgement or a turn that ends well starts the count again. `0` flags the first, `none` never flags one. |
@@ -768,7 +768,9 @@ does not forget it, and the gateway's charge view lists the approvals nobody has
 A request an Agent files with `request_approval` may carry a recommended option and an `on_expiry` mode
 (`park`, `re_ask` or `enact_recommendation`); with none, the charge's `default_on_expiry` applies, `park` by
 default. [When a request expires](missions.md#when-a-request-expires) describes what each does and when a
-step that needs green ink may be enacted.
+step that needs green ink may be enacted. A question the charge itself refers to a person, with an
+`assess_report` of `decision`, carries both too
+([A question a charge refers](reports.md#a-question-a-charge-refers)).
 
 An approval still unused after `approval_unconsumed_wakes` of the charge's turns is offered with a
 `health` event, flag `approval-unconsumed`, naming the request, the Mission and the turns it stood through,
@@ -826,7 +828,7 @@ The charge has these tools for them, beside its Mission tools; `reports` and `re
 | --- | --- |
 | `source_items` | The Operation's open items, the longest waiting first, as data |
 | `source_item` | One item: its title, text, labels, link and any earlier decision, as data |
-| `assess_report` | Assesses a Report: `mission`, `duplicate`, `related`, `no_action`, `awaiting`, `later` or `decision`, with a reason, optionally its credibility, priority and judgement ([Assessing](reports.md#assessing)) |
+| `assess_report` | Assesses a Report: `mission`, `duplicate`, `related`, `no_action`, `awaiting`, `later` or `decision`, with a reason, optionally its credibility, priority and judgement ([Assessing](reports.md#assessing)); with `decision`, what the charge recommends, why, and what the question's expiry does ([A question a charge refers](reports.md#a-question-a-charge-refers)) |
 | `reopen_report` | Opens an assessed or closed Report again, with the reason (an answer arrived, a condition is met) |
 
 A decision is audited, kept on the Report apart from the item's words, and put on the Operation's

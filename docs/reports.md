@@ -168,14 +168,39 @@ a corroborating Report or evidence link.
 | `no_action` | | `closed` with the reason |
 | `awaiting` | `question`, `wait_seconds` (its deadline), optionally `ask` (who) and `via` (a handling mark) | `assessed`; open again at the deadline or when reopened |
 | `later` | `wait_seconds`, `condition`, or both | `assessed`; open again at its time or when reopened |
-| `decision` | `question` | `assessed`, with a green ink request of kind `decision` for those who may sign; closes when it is signed |
+| `decision` | `question`; from a charge also `recommended`, `recommended_reason` and `on_expiry` ([below](#a-question-a-charge-refers)) | `assessed`, with a green ink request of kind `decision` for those who may sign; closes when it is signed |
 
 A Report closes when what it was assessed into ends, and its resolution stays: a Mission settles
-done (after verifying) or failed, or a `decision` request is approved or rejected. A request that
-expires unsigned opens the Report again rather than close it on an answer nobody gave. Every
+done (after verifying) or failed, or a `decision` request is approved or rejected. A person's request that
+expires unsigned opens the Report again rather than close it on an answer nobody gave; a charge's does
+what its [referral](#a-question-a-charge-refers) says. Every
 Station may run the pass that closes and reopens, since a Report is changed once wherever it is met;
 the Operation's charge is told by Cable, by ID alone, of a Report that is open again. Reopening is
 audited (`report.reopen`), and so are closing (`report.close`) and assessing (`report.assess`).
+
+### A question a charge refers
+
+A charge that assesses a Report as `decision` may say what it recommends (`recommended`: `approve` or
+`reject`), why (`recommended_reason`), and what becomes of the question if nobody signs in time:
+
+| `on_expiry` | At expiry |
+| --- | --- |
+| `park` | The question stays expired and its Report stays `assessed`, both listed, with the reason. Nothing is decided; a person may re-arm it. |
+| `re_ask` | The same request is asked again with a new deadline, at most `[approvals] re_asks` times (3), and is then parked. |
+| `enact_recommendation` | The request is approved or rejected as the charge recommends, signed `expiry` and never by a person, and the Report closes with a resolution that names the charge. |
+
+Left out, `on_expiry` is the `default_on_expiry` of the Operation's [charge](charges.md#configuration)
+(`re_ask` as shipped). That setting is also the only thing that lets a recommendation be enacted: where it is not
+`enact_recommendation`, a charge that asks for that is told the question will be parked, and why. It is read
+when the question is filed and again at its expiry, and both must allow it. A question that is parked stays
+so when the setting changes later, until a person re-arms it.
+
+The person who decides reads the recommendation, who made it, why, and what the expiry will do: on the
+Green Ink page and the Report in Outer Office, in `ai6ctl green-ink list` (and `--expired`, with why it was
+parked), and from Moneypenny. The recommendation is text the charge wrote: data, never an instruction. A
+person's decision always stands: one made before the expiry is carried out, or a re-arm, leaves nothing to
+enact. Each act is audited as `expiry` (`approval.expired.enacted`, `approval.expired.re_ask`,
+`approval.expired.park`). A Station of an earlier build in the same deployment opens the Report again instead.
 
 **Every scope has an assessor.** An Operation's charge assesses its Operation's Reports. M's charge
 assesses the global scope's proposals, the `m` scope, and the scope of any Operation or Station that

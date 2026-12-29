@@ -38,6 +38,7 @@ use coqui_acp_provider::{AgentEvent, AgentMessage, AgentSession};
 pub(super) use self::checks::*;
 pub(super) use self::classes::*;
 pub(super) use self::delivery::*;
+pub(super) use self::questions::default_on_expiry;
 #[cfg(test)]
 use self::test_support::*;
 mod checks;

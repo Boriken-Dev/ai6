@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use super::CableTools;
 use super::refusal::Refusal;
+use crate::directorates::registry::approvals::OnExpiry;
 use crate::station::server::charges::decide::{DecisionDesk, Target};
 use crate::station::server::reports::AssessCall;
 
@@ -147,6 +148,17 @@ pub(super) struct AssessArgs {
     likelihood: Option<String>,
     /// high, moderate or low: how sure you are of that judgement.
     confidence: Option<String>,
+    /// For decision: what you recommend the people who may sign to do, approve or reject. They
+    /// read it with your name beside the question.
+    recommended: Option<String>,
+    /// For decision: why you recommend it, in a few plain sentences for those people.
+    recommended_reason: Option<String>,
+    /// For decision: what becomes of the question if nobody signs before it expires. park: it
+    /// stays expired, with its report, for a person. re_ask: it is asked again, a bounded number
+    /// of times. enact_recommendation: what you recommend is done, where your Operation's
+    /// default_on_expiry is enact_recommendation; anywhere else it is parked and says why. Left
+    /// out, that default applies.
+    on_expiry: Option<OnExpiry>,
 }
 
 impl AssessArgs {
@@ -170,6 +182,9 @@ impl AssessArgs {
             priority: self.priority,
             likelihood: self.likelihood,
             confidence: self.confidence,
+            recommended: self.recommended,
+            recommended_reason: self.recommended_reason,
+            on_expiry: self.on_expiry,
         }
     }
 }
@@ -426,28 +441,10 @@ impl CableTools {
 
     /// Assess a report.
     #[tool(
-        description = "Assess an open report of your Operation, one you can read in full, as one of: mission (it is work: a Source item is queued as a brief, vetted and placed as any brief is, with the Agent and the loadouts you choose together in `agent` and `loadouts`, since an Agent is the persona and its tools are the loadouts you hand it; any other report names in `mission` the Mission you proposed or amended for it, and it closes when that Mission settles), duplicate (of a report, Mission or evidence you name in `of`: both are linked), related (tied to what you name in `of`, and closed), no_action (nothing to do), awaiting (you asked `question`, of `ask`, and it comes back at the deadline in wait_seconds or when you reopen_report it; `via` says how far the question goes and the report's handling mark must allow it), later (it comes back after wait_seconds, or when its `condition` is met and you reopen_report it), or decision (the people who may sign are asked `question` as green ink of kind decision, and it closes when they sign), or, for what an Agent proposed of a known kind (memory, tradecraft, rule, contact; it waits in state open), accepted (it is correct: it becomes standing, or the next revision of the one it changes) or no_action. Give your reason, which is kept apart from the report's words, and set its credibility, priority and your judgement: likelihood in the probability yardstick's words with a confidence. Read the report and look at your Missions first. Every assessment is audited; an assessed report is not assessed again until it comes back. At desk clearance you assess nothing and a person does."
+        description = "Assess an open report of your Operation, one you can read in full, as one of: mission (it is work: a Source item is queued as a brief, vetted and placed as any brief is, with the Agent and the loadouts you choose together in `agent` and `loadouts`, since an Agent is the persona and its tools are the loadouts you hand it; any other report names in `mission` the Mission you proposed or amended for it, and it closes when that Mission settles), duplicate (of a report, Mission or evidence you name in `of`: both are linked), related (tied to what you name in `of`, and closed), no_action (nothing to do), awaiting (you asked `question`, of `ask`, and it comes back at the deadline in wait_seconds or when you reopen_report it; `via` says how far the question goes and the report's handling mark must allow it), later (it comes back after wait_seconds, or when its `condition` is met and you reopen_report it), or decision (the people who may sign are asked `question` as green ink of kind decision, and it closes when they sign; say what you recommend in `recommended`, why in `recommended_reason`, and in `on_expiry` what becomes of it if nobody signs in time), or, for what an Agent proposed of a known kind (memory, tradecraft, rule, contact; it waits in state open), accepted (it is correct: it becomes standing, or the next revision of the one it changes) or no_action. Give your reason, which is kept apart from the report's words, and set its credibility, priority and your judgement: likelihood in the probability yardstick's words with a confidence. Read the report and look at your Missions first. Every assessment is audited; an assessed report is not assessed again until it comes back. At desk clearance you assess nothing and a person does."
     )]
     async fn assess_report(&self, Parameters(args): Parameters<AssessArgs>) -> String {
-        let call = AssessCall {
-            report: args.report,
-            assessment: args.assessment,
-            reason: args.reason,
-            of: args.of,
-            mission: args.mission,
-            role: args.role,
-            agent: args.agent,
-            loadouts: args.loadouts,
-            question: args.question,
-            via: args.via,
-            ask: args.ask,
-            condition: args.condition,
-            wait_seconds: args.wait_seconds,
-            credibility: args.credibility,
-            priority: args.priority,
-            likelihood: args.likelihood,
-            confidence: args.confidence,
-        };
+        let call = args.into_call();
         self.with_decisions(move |desk| desk.assess(call)).await
     }
 

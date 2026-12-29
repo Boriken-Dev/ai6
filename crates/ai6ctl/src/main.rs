@@ -1962,6 +1962,26 @@ struct WaitingStep {
     /// `park`, `re_ask` or `enact_recommendation`; absent is `park`.
     #[serde(default)]
     on_expiry: Option<String>,
+    /// What the charge that referred the question says of it.
+    #[serde(default)]
+    referred: Option<Referred>,
+}
+
+/// What a charge says of a question it referred. Its words are data, printed plain.
+#[derive(Debug, Default, Deserialize)]
+struct Referred {
+    by: String,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    parks_because: Option<String>,
+    #[serde(default)]
+    parked_because: Option<String>,
+}
+
+/// The value, printed plain, or `-`.
+fn or_dash(value: Option<&str>) -> String {
+    value.map_or_else(|| "-".to_owned(), plain)
 }
 
 #[derive(Debug, Deserialize)]
@@ -1977,6 +1997,9 @@ struct Decided {
     at: f64,
     expires_at: Option<f64>,
     revoked: Option<Revocation>,
+    /// What the charge that referred the question says of it.
+    #[serde(default)]
+    referred: Option<Referred>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -6393,8 +6416,11 @@ fn unix_now() -> f64 {
 }
 
 fn print_waiting(steps: &[WaitingStep]) {
-    println!("REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON");
+    println!(
+        "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON\tRECOMMENDED_BY\tRECOMMENDED_WHY\tPARKS_BECAUSE"
+    );
     for step in steps {
+        let referred = step.referred.as_ref();
         let kind = if step.revision > 1 {
             format!("{}#r{}", plain(&step.scope.kind), step.revision)
         } else {
@@ -6411,25 +6437,29 @@ fn print_waiting(steps: &[WaitingStep]) {
             plain(&step.reason)
         };
         println!(
-            "{}\t{}\t{}\t{kind}\t{target}\t{:.0}\t{}\t{}\t{reason}",
+            "{}\t{}\t{}\t{kind}\t{target}\t{:.0}\t{}\t{}\t{reason}\t{}\t{}\t{}",
             plain(&step.id),
             plain(&step.mission),
             plain(&step.agent),
             step.expires_at,
             plain(step.on_expiry.as_deref().unwrap_or("park")),
-            step.recommended
-                .as_deref()
-                .map_or_else(|| "-".to_owned(), plain),
+            or_dash(step.recommended.as_deref()),
+            or_dash(referred.map(|referred| referred.by.as_str())),
+            or_dash(referred.and_then(|referred| referred.reason.as_deref())),
+            or_dash(referred.and_then(|referred| referred.parks_because.as_deref())),
         );
     }
 }
 
 fn print_expired(lapsed: &[Decided]) {
-    println!("REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRED_UNIX\tREASON");
+    println!(
+        "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRED_UNIX\tREASON\tRECOMMENDED\tRECOMMENDED_BY\tPARKED_BECAUSE"
+    );
     for decided in lapsed {
+        let referred = decided.referred.as_ref();
         let step = &decided.request;
         println!(
-            "{}\t{}\t{}\t{}\t{}\t{:.0}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{:.0}\t{}\t{}\t{}\t{}",
             plain(&step.id),
             plain(&step.mission),
             plain(&step.agent),
@@ -6437,6 +6467,9 @@ fn print_expired(lapsed: &[Decided]) {
             plain(&step.scope.target),
             decided.at,
             plain(&step.reason),
+            or_dash(step.recommended.as_deref()),
+            or_dash(referred.map(|referred| referred.by.as_str())),
+            or_dash(referred.and_then(|referred| referred.parked_because.as_deref())),
         );
     }
 }

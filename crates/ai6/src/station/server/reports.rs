@@ -22,6 +22,7 @@ use serde::Serialize;
 use uuid::Uuid;
 
 use super::compartments::Reader;
+use super::green_ink::default_on_expiry;
 use super::{DaemonState, agents};
 use crate::bounds::{Limit, one_line_cut};
 use crate::directorates::m::compartments::{
@@ -37,10 +38,12 @@ use crate::directorates::m::reports::{
 };
 use crate::directorates::m::roster::clearance_rank;
 use crate::directorates::medical::exposure::{product_source, report_source};
+use crate::directorates::registry::approvals::OnExpiry;
 use crate::directorates::registry::assessments::{
     self, Assessment, Context, Judgement, Verdict, VerdictParts,
 };
 use crate::directorates::registry::knowledge::ReportQuery;
+use crate::directorates::registry::referrals::Referring;
 use crate::directorates::registry::reports::{
     Report, ReportClearance, ReportFiler, ReportFilter, ReportLink, ReportLinkKind, ReportScope,
     ReportState,
@@ -358,7 +361,33 @@ struct Assessed {
     report: String,
     state: ReportState,
     judgement: Option<String>,
+    /// What expiry does with a question referred to a person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on_expiry: Option<OnExpiry>,
+    /// Why it parks the question, when something else was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parks_because: Option<String>,
     note: &'static str,
+}
+
+impl Assessed {
+    /// What the charge is answered about `report`, whose question it referred as `referring`.
+    fn of(report: &Report, referring: Option<&Referring<'_>>) -> Self {
+        let assessment = report.assessment.as_ref();
+        Self {
+            assessed: assessment.map(|each| each.verdict.as_str().to_owned()),
+            report: report.id.clone(),
+            state: report.state,
+            judgement: assessment
+                .and_then(|each| each.judgement)
+                .map(|each| each.statement()),
+            on_expiry: referring.map(Referring::on_expiry),
+            parks_because: referring
+                .and_then(Referring::parks_because)
+                .map(str::to_owned),
+            note: assessed_note(report),
+        }
+    }
 }
 
 /// A Report opened again.
@@ -417,6 +446,38 @@ pub(super) struct AssessCall {
     pub priority: Option<String>,
     pub likelihood: Option<String>,
     pub confidence: Option<String>,
+    /// What the charge recommends the people who may sign a `decision` to do.
+    pub recommended: Option<String>,
+    pub recommended_reason: Option<String>,
+    pub on_expiry: Option<OnExpiry>,
+}
+
+/// How `call` refers the question of a `decision` in `scope`, under the switch of its Operation's
+/// charge as it is now.
+fn referring<'a>(
+    state: &DaemonState,
+    call: &'a AssessCall,
+    verdict: &Verdict,
+    scope: &ReportScope,
+) -> Result<Option<Referring<'a>>, String> {
+    let (Verdict::Decision { .. }, Some(operation)) = (verdict, scope.operation()) else {
+        let named = call.recommended.is_some()
+            || call.recommended_reason.is_some()
+            || call.on_expiry.is_some();
+        return if named {
+            Err("recommended, recommended_reason and on_expiry go only with decision".to_owned())
+        } else {
+            Ok(None)
+        };
+    };
+    let recommended = call.recommended.as_deref().map(str::parse).transpose()?;
+    Referring::new(
+        recommended,
+        call.recommended_reason.as_deref(),
+        call.on_expiry,
+        default_on_expiry(state, operation),
+    )
+    .map(Some)
 }
 
 /// What the assessor is told comes next.
@@ -435,7 +496,10 @@ fn assessed_note(report: &Report) -> &'static str {
              placement apply as to any brief"
         }
         Some("mission") => "it closes when its Mission settles",
-        Some("decision") => "it closes when the green ink request is signed",
+        Some("decision") => {
+            "it closes when the green ink request is signed; on_expiry is what becomes of it if \
+             nobody signs in time"
+        }
         Some("awaiting" | "later") => "it comes back to you at its time, or when you reopen it",
         _ => "recorded on the report and audited",
     }
@@ -816,12 +880,17 @@ impl ReportDesk {
                     return refused(reason);
                 }
             }
-            let assessment = Assessment::new(&report.id, verdict, &call.reason, by, now)
+            let referring = match referring(state, call, &verdict, &report.scope) {
+                Ok(referring) => referring,
+                Err(reason) => return refused(reason),
+            };
+            let mut assessment = Assessment::new(&report.id, verdict, &call.reason, by, now)
                 .believed(call.credibility)
                 .prioritised(call.priority.as_deref())
                 .judged(judgement)
                 .role(call.role.as_deref())
                 .assigned(call.agent.as_deref(), call.loadouts.as_deref());
+            assessment.referring = referring;
             let reads = |scope: &ReportScope| caller.reads_scope(scope);
             let context = Context {
                 settings: &caller.settings,
@@ -830,20 +899,7 @@ impl ReportDesk {
                 agent: &reader.agent,
             };
             match assessments::assess(state.intake.as_ref(), &assessment, &context) {
-                Ok(assessed) => Reply::Done(Assessed {
-                    assessed: assessed
-                        .assessment
-                        .as_ref()
-                        .map(|each| each.verdict.as_str().to_owned()),
-                    report: assessed.id.clone(),
-                    state: assessed.state,
-                    judgement: assessed
-                        .assessment
-                        .as_ref()
-                        .and_then(|each| each.judgement)
-                        .map(|each| each.statement()),
-                    note: assessed_note(&assessed),
-                }),
+                Ok(assessed) => Reply::Done(Assessed::of(&assessed, assessment.referring.as_ref())),
                 Err(error) => refused(store_refusal(&error)),
             }
         })?;
@@ -890,10 +946,15 @@ impl ReportDesk {
                 Ok(judgement) => judgement,
                 Err(reason) => return Ok(refused::<Assessed>(reason).to_string()),
             };
-        let assessment = Assessment::new(&report.id, verdict, &call.reason, by, now)
+        let referring = match referring(&state, call, &verdict, &report.scope) {
+            Ok(referring) => referring,
+            Err(reason) => return Ok(refused::<Assessed>(reason).to_string()),
+        };
+        let mut assessment = Assessment::new(&report.id, verdict, &call.reason, by, now)
             .believed(call.credibility)
             .prioritised(call.priority.as_deref())
             .judged(judgement);
+        assessment.referring = referring;
         let context = Context {
             settings: &settings,
             reads: covers,
@@ -902,20 +963,7 @@ impl ReportDesk {
         };
         Ok(
             match assessments::assess(state.intake.as_ref(), &assessment, &context) {
-                Ok(assessed) => Reply::Done(Assessed {
-                    assessed: assessed
-                        .assessment
-                        .as_ref()
-                        .map(|each| each.verdict.as_str().to_owned()),
-                    report: assessed.id.clone(),
-                    state: assessed.state,
-                    judgement: assessed
-                        .assessment
-                        .as_ref()
-                        .and_then(|each| each.judgement)
-                        .map(|each| each.statement()),
-                    note: assessed_note(&assessed),
-                }),
+                Ok(assessed) => Reply::Done(Assessed::of(&assessed, assessment.referring.as_ref())),
                 Err(error) => refused(store_refusal(&error)),
             }
             .to_string(),
