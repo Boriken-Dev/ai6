@@ -168,8 +168,8 @@ pub use directorates::m::stewardship::{
 };
 pub use directorates::m::theaters::{
     AgentMode, CableReach, DEFAULT_KEEP_FAILED, DEFAULT_KEEP_FAILED_HOURS, Egress, EgressKind,
-    EphemeralAccess, LOCAL_THEATER, RunnerBuildMatch, RunnerSettings, SshAccess, Theater,
-    TheaterAccess, TheaterError, TheaterKind, TheaterSummary, Theaters, TransportAccess,
+    EphemeralAccess, LOCAL_THEATER, NodeAccess, RunnerBuildMatch, RunnerSettings, SshAccess,
+    Theater, TheaterAccess, TheaterError, TheaterKind, TheaterSummary, Theaters, TransportAccess,
     is_sha256_pin,
 };
 pub use directorates::m::unex_limits::{

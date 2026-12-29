@@ -68,6 +68,11 @@ path = "tests/station_node.rs"
 required-features = ["daemon"]
 
 [[test]]
+name = "theater_node"
+path = "tests/theater_node.rs"
+required-features = ["daemon"]
+
+[[test]]
 name = "acp_wire"
 path = "tests/acp_wire.rs"
 required-features = ["acp"]

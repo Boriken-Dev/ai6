@@ -3292,7 +3292,7 @@ fn provision_command(
     let policy = plugin_policy(&located, &opened, &snapshot);
     let plugins = policy.scan(&located.value.station.plugins.scan_paths());
     ai6::station::plugins::log_scan(plugins.scan_summary());
-    let client = match plugins.theater_transport(theater, &declared.access) {
+    let client = match plugins.theater_transport_among(&declared, &snapshot.settings.theaters) {
         Ok(client) => client,
         Err(error) => {
             eprintln!("ai6: Theater {theater:?}: {error}");

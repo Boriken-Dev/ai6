@@ -14,6 +14,7 @@ use std::ops::Deref;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use bohio_client::Open;
 use bohio_client::connect::Connection;
 use bohio_client::control::Control;
 use bohio_client::link::Settings as LinkSettings;
@@ -102,10 +103,7 @@ pub fn connect(
     node: PeerId,
     timeout: Duration,
 ) -> Result<Arc<Connection>, Unlinked> {
-    let proof = Proof::builder(identity)
-        .responders(Trust::pinned([node]))
-        .build()
-        .map_err(|error| Unlinked::NoWay(format!("the proof cannot be built: {error}")))?;
+    let proof = proof_of(identity, node)?;
     let stream = gateway.open(station, timeout).map_err(Unlinked::NoWay)?;
     let mut settings = LinkSettings::default();
     settings.proof_timeout = timeout;
@@ -123,19 +121,32 @@ pub fn connect(
                 "the node of Station {station:?} did not answer through Universal Exports: {error}"
             ))
         })?;
-    // A node that does not know this key lets the proof finish and then ends the link: one call,
-    // which needs no permission, tells that from a link that is up.
-    let hello = Control::open(&connection).and_then(|control| control.hello(CLIENT, Some(timeout)));
+    if accepts(&connection, timeout) {
+        return Ok(Arc::new(connection));
+    }
+    Err(match ended(String::new()) {
+        Unlinked::NoWay(why) if !why.is_empty() => Unlinked::NoWay(why),
+        _ => Unlinked::NotAccepted,
+    })
+}
+
+/// The proof of a link as `identity` to the node `node` and to no other.
+pub(super) fn proof_of(identity: Identity, node: PeerId) -> Result<Proof, Unlinked> {
+    Proof::builder(identity)
+        .responders(Trust::pinned([node]))
+        .build()
+        .map_err(|error| Unlinked::NoWay(format!("the proof cannot be built: {error}")))
+}
+
+/// Whether the node at the far end of `link` keeps it. A node that does not know this side's key
+/// lets the proof finish and then ends the link: one call tells that from a link that is up. A
+/// refusal for want of a permission is the answer of a node that knows the key.
+pub(super) fn accepts(link: &dyn Open, timeout: Duration) -> bool {
+    let hello = Control::open(link).and_then(|control| control.hello(CLIENT, Some(timeout)));
     match hello {
-        Err(
-            bohio_client::Error::Closed
-            | bohio_client::Error::Transport(_)
-            | bohio_client::Error::Link(_),
-        ) => Err(match ended(String::new()) {
-            Unlinked::NoWay(why) if !why.is_empty() => Unlinked::NoWay(why),
-            _ => Unlinked::NotAccepted,
-        }),
-        _ => Ok(Arc::new(connection)),
+        Err(bohio_client::Error::Transport(failure)) => failure == Failure::Permission,
+        Err(bohio_client::Error::Closed | bohio_client::Error::Link(_)) => false,
+        _ => true,
     }
 }
 

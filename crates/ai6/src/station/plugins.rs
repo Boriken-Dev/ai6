@@ -48,6 +48,8 @@ use crate::directorates::m::access::{
     Accounts, Authenticator, Authorizer, Directory, KIND_PREFIX, Negotiator, SignInPolicy,
 };
 use crate::directorates::q::ephemeral::TheaterProvider;
+#[cfg(feature = "host-node")]
+use crate::directorates::q::host::bohio::BohioReach;
 #[cfg(feature = "host-providers")]
 use crate::directorates::q::host::ssh::SshReach;
 use crate::directorates::q::host::{HostTransport, Reach, Sources, TheaterEnvironment};
@@ -60,6 +62,8 @@ use crate::directorates::q::transport::TransportClient;
 use crate::directorates::registry::sources::Source;
 use crate::directorates::registry::tracker::Tracker;
 use crate::directorates::section_00::agent::AgentHandler;
+#[cfg(feature = "host-node")]
+use crate::station::node::theater::StationHost;
 use agentic_host::{ExecSource, FilesSource, TerminalSource};
 
 /// A loaded provider visible to the daemon.
@@ -1236,7 +1240,16 @@ impl Plugins {
         id: &str,
         station: &str,
     ) -> Result<crate::directorates::q::transport::TransportClient, String> {
-        self.station_transport(id, station, true)
+        let host = StationHost::new(station, Arc::clone(self.nodes()?), self.nodes()?.life());
+        Ok(self.node_transport(id, host.repairing()))
+    }
+
+    #[cfg(feature = "host-node")]
+    fn nodes(&self) -> Result<&Arc<dyn crate::station::node::theater::StationNodes>, String> {
+        self.station_nodes.get().ok_or_else(|| {
+            "this command reaches no Bohio node: only a running Station does, with the Registry its acts are audited in"
+                .to_owned()
+        })
     }
 
     /// Answers every Theater that names provider `id` with the transport `make` builds from its settings.
@@ -1249,8 +1262,33 @@ impl Plugins {
         self
     }
 
+    /// As [`Plugins::theater_transport`], for one of `theaters`: a node's link may go through the
+    /// node of another of them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Plugins::theater_transport`], or why the link cannot go through the Theater it names.
+    pub fn theater_transport_among(
+        &self,
+        theater: &crate::directorates::m::theaters::Theater,
+        theaters: &crate::directorates::m::theaters::Theaters,
+    ) -> Result<crate::directorates::q::transport::TransportClient, String> {
+        #[cfg(feature = "host-node")]
+        if theater.access.is_node() {
+            let carriers = theaters
+                .carriers(theater)
+                .map_err(|error| error.to_string())?;
+            let host = self.node_host(theater, &carriers)?;
+            return Ok(self.node_transport(&theater.id, host));
+        }
+        #[cfg(not(feature = "host-node"))]
+        let _ = theaters;
+        self.theater_transport(&theater.id, &theater.access)
+    }
+
     /// Builds the transport a Theater's access settings name: its programs, files and terminals from the provider, and
-    /// the reverse forward of an ssh login. Building never contacts the host.
+    /// the reverse forward of an ssh login. Building never contacts the host. A node reached through another Theater
+    /// needs the others: [`Plugins::theater_transport_among`].
     pub fn theater_transport(
         &self,
         id: &str,
@@ -1258,8 +1296,16 @@ impl Plugins {
     ) -> Result<crate::directorates::q::transport::TransportClient, String> {
         use crate::directorates::m::theaters::TheaterAccess;
         #[cfg(feature = "host-node")]
-        if let TheaterAccess::Station(station) = access {
-            return self.station_transport(id, station, false);
+        if access.is_node() {
+            if let TheaterAccess::Node(node) = access
+                && let Some(through) = &node.through
+            {
+                return Err(format!(
+                    "Theater {id:?} is reached through Theater {through:?}, by the Station whose configuration declares both"
+                ));
+            }
+            let theater = crate::directorates::m::theaters::Theater::new(id, access.clone());
+            return Ok(self.node_transport(id, self.node_host(&theater, &[])?));
         }
         let (provider, settings) = access.transport().map_err(|error| error.to_string())?;
         #[cfg(test)]
@@ -1301,24 +1347,43 @@ impl Plugins {
         ))))
     }
 
-    /// The transport of Theater `id`, the host of Station `station`: its node's environment, audited,
-    /// with the forward its grant holds.
+    /// The machine of `theater`'s node, its link carried by the nodes of `carriers`, the nearest to
+    /// it first.
     #[cfg(feature = "host-node")]
-    fn station_transport(
+    fn node_host(
+        &self,
+        theater: &crate::directorates::m::theaters::Theater,
+        carriers: &[crate::directorates::m::theaters::Theater],
+    ) -> Result<StationHost, String> {
+        use crate::directorates::m::theaters::TheaterAccess;
+        let nodes = self.nodes()?;
+        let access = match &theater.access {
+            TheaterAccess::Station(station) => {
+                return Ok(StationHost::new(station, Arc::clone(nodes), nodes.life()));
+            }
+            TheaterAccess::Node(access) => access.clone(),
+            _ => return Err(format!("Theater {:?} has no node", theater.id)),
+        };
+        let host = StationHost::of_theater(&theater.id, access, Arc::clone(nodes), nodes.life());
+        let Some((carrier, further)) = carriers.split_first() else {
+            return Ok(host);
+        };
+        let carrying = self.node_host(carrier, further)?;
+        Ok(host.carried_by(
+            &carrier.id,
+            BohioReach::new(Box::new(move || carrying.way())),
+        ))
+    }
+
+    /// The transport of Theater `id`, the machine `host`: its node's environment, audited, with the
+    /// forward its grant holds.
+    #[cfg(feature = "host-node")]
+    fn node_transport(
         &self,
         id: &str,
-        station: &str,
-        repair: bool,
-    ) -> Result<crate::directorates::q::transport::TransportClient, String> {
-        use crate::directorates::q::host::bohio::{BohioReach, platform_of};
-        use crate::station::node::theater::StationHost;
-        let nodes = self.station_nodes.get().ok_or_else(|| {
-            "this Station has no Registry to find another Station's node in".to_owned()
-        })?;
-        let mut host = StationHost::new(station, Arc::clone(nodes), nodes.life());
-        if repair {
-            host = host.repairing();
-        }
+        host: StationHost,
+    ) -> crate::directorates::q::transport::TransportClient {
+        use crate::directorates::q::host::bohio::platform_of;
         let host = Arc::new(host);
         let sources = Sources::from_environment("bohio", host.clone());
         let describing = Arc::clone(&host);
@@ -1332,10 +1397,10 @@ impl Plugins {
             BohioReach::new(Box::new(move || finding.way()))
                 .offers_wait(self.limits.node_offers_wait),
         );
-        Ok(TransportClient::new(Box::new(HostTransport::new(
+        TransportClient::new(Box::new(HostTransport::new(
             Arc::new(environment),
             Some(reach),
-        ))))
+        )))
     }
 
     /// `settings` as the configuration of `provider`, once the provider's schema has accepted every

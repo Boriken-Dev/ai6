@@ -583,6 +583,11 @@ fn family_example(record: ConfigRecord) -> Value {
                 },
                 "transport": {"provider": "qemu", "config": {}},
                 "station": "worker",
+                "node": {
+                    "endpoint": "tcp://build.example:7000",
+                    "server": "sha256:00",
+                    "through": "edge"
+                },
                 "ephemeral": {
                     "provider": "ephemeral-container",
                     "config": {},

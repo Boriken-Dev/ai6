@@ -21,6 +21,8 @@
 //! Mission bound to it gets a fresh Theater from a Theater provider (see
 //! [`EphemeralAccess`]). `{ station = "<id>" }` is another Station's host, reached through the
 //! Bohío node that Station serves, with the grants that node holds for this Station.
+//! `{ node = { endpoint = "…", server = "sha256:…", through = "…" } }` is a machine whose Bohío
+//! node is no Station's (see [`NodeAccess`]).
 //! The transport reports what it can do (see
 //! [`Capabilities`]). The other keys state
 //! facts a transport cannot probe: `agents` says where the harness may run, `egress` how the
@@ -59,9 +61,116 @@ pub enum TheaterAccess {
     Ephemeral(EphemeralAccess),
     /// Another Station's host, reached through the Bohio node that Station serves: its ID.
     Station(String),
+    /// A machine reached through a Bohio node that is no Station's.
+    Node(NodeAccess),
+}
+
+/// A machine whose Bohío node is no Station's:
+/// `access = { node = { endpoint = "tcp://build.example:7000", server = "sha256:…" } }`.
+///
+/// The node proves the id `server` on every link, whatever carries it, and is shown this Station's
+/// own node key: what is granted to that key there is what the Theater can do.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NodeAccess {
+    /// Where the node listens; with `through`, an address as the carrying node dials it.
+    pub endpoint: String,
+    /// The id the node must prove: `sha256:` and 64 hex digits.
+    pub server: String,
+    /// The Theater whose node carries the link; none to dial the endpoint from this Station.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<String>,
+}
+
+/// The endpoints a Theater's node may listen at. `stdio://` is not one: the Station would run a
+/// program that a Theater's record names.
+const NODE_SCHEMES: [&str; 6] = ["tcp", "ws", "wss", "webtransport", "pipe", "serial"];
+/// The endpoints another node carries a link to.
+const CARRIED_SCHEMES: [&str; 2] = ["tcp", "pipe"];
+
+impl NodeAccess {
+    /// The node at `endpoint` that proves the id `server`.
+    pub fn new(endpoint: impl Into<String>, server: impl Into<String>) -> Self {
+        Self {
+            endpoint: endpoint.into(),
+            server: server.into(),
+            through: None,
+        }
+    }
+
+    /// The link is carried by the node of `theater`.
+    #[must_use]
+    pub fn through(mut self, theater: impl Into<String>) -> Self {
+        self.through = Some(theater.into());
+        self
+    }
+
+    /// Refuses what is not a node's address and id. The words never hold the address, which may
+    /// have been written with a password in it.
+    fn check(&self) -> Result<(), String> {
+        let named = |schemes: &[&str]| {
+            let words: Vec<String> = schemes.iter().map(|word| format!("{word}://")).collect();
+            words.join(", ")
+        };
+        let scheme = self
+            .endpoint
+            .split_once("://")
+            .map_or("", |(scheme, _)| scheme);
+        if !NODE_SCHEMES.contains(&scheme) {
+            return Err(format!(
+                "node endpoint must begin with one of {}",
+                named(&NODE_SCHEMES)
+            ));
+        }
+        if self.through.is_some() && !CARRIED_SCHEMES.contains(&scheme) {
+            return Err(format!(
+                "node endpoint must begin with one of {} when `through` names a Theater: a node carries a link to no other",
+                named(&CARRIED_SCHEMES)
+            ));
+        }
+        if self.endpoint.contains('@')
+            || self
+                .endpoint
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+        {
+            return Err(
+                "node endpoint must hold no space, user or password: the two nodes' keys prove the link"
+                    .to_owned(),
+            );
+        }
+        if !is_sha256_pin(&self.server) {
+            return Err("node server must be \"sha256:\" and 64 hex digits".to_owned());
+        }
+        Ok(())
+    }
+}
+
+/// The host an endpoint of a node names: `tcp://HOST:PORT`, `ws://`, `wss://` and the like. A pipe
+/// or a serial line names none.
+pub(crate) fn endpoint_host(endpoint: &str) -> Option<&str> {
+    let (scheme, rest) = endpoint.split_once("://")?;
+    if matches!(scheme, "pipe" | "serial" | "stdio") {
+        return None;
+    }
+    let authority = rest.split(['/', '?']).next()?;
+    let host = match authority.strip_prefix('[') {
+        Some(inner) => inner.split(']').next()?,
+        None => authority
+            .rsplit_once(':')
+            .map_or(authority, |(host, _)| host),
+    };
+    (!host.is_empty()).then_some(host)
 }
 
 impl TheaterAccess {
+    /// Whether the way in is a Bohio node: another Station's, or one that is no Station's.
+    #[must_use]
+    pub fn is_node(&self) -> bool {
+        matches!(self, Self::Station(_) | Self::Node(_))
+    }
+
     /// The transport provider that reaches the Theater and its settings. An
     /// ephemeral template has none: the Theaters made from it do.
     pub fn transport(&self) -> Result<(String, ChosenSettings), TheaterError> {
@@ -75,6 +184,10 @@ impl TheaterAccess {
             )),
             Self::Station(_) => Err(TheaterError(
                 "a Station's host is reached through its node, which the Station finds in the Registry"
+                    .to_owned(),
+            )),
+            Self::Node(_) => Err(TheaterError(
+                "a node's machine is reached over a link to that node, not by a transport provider"
                     .to_owned(),
             )),
         }
@@ -659,6 +772,13 @@ impl Theater {
                 Some(station.clone()),
                 Some("bohio".to_owned()),
             ),
+            // Published as a transport: a kind of its own would hide this Station's whole
+            // check-in from an earlier version, which leaves out a record it cannot read.
+            TheaterAccess::Node(node) => (
+                TheaterKind::Transport,
+                endpoint_host(&node.endpoint).map(str::to_owned),
+                Some("bohio".to_owned()),
+            ),
         };
         TheaterSummary {
             id: self.id.clone(),
@@ -753,6 +873,15 @@ impl Theater {
                         .map_err(|error| {
                             TheaterError(format!("Theater {id:?}: ssh transport settings: {error}"))
                         })?;
+                }
+            }
+            TheaterAccess::Node(node) => {
+                node.check()
+                    .map_err(|why| TheaterError(format!("Theater {id:?}: {why}")))?;
+                if node.through.as_ref() == Some(id) {
+                    return Err(TheaterError(format!(
+                        "Theater {id:?}: a Theater is not reached through itself"
+                    )));
                 }
             }
             TheaterAccess::Station(station) => {
@@ -1089,6 +1218,44 @@ impl Theaters {
         self.reachable()
             .into_iter()
             .find(|theater| theater.id == id)
+    }
+
+    /// The Theaters whose nodes carry the link to `theater`, the nearest to it first; none when
+    /// the Station dials it itself.
+    ///
+    /// # Errors
+    ///
+    /// One of them is not declared, is not reached through a node, or is `theater` or one named
+    /// before it.
+    pub fn carriers(&self, theater: &Theater) -> Result<Vec<Theater>, TheaterError> {
+        let mut carriers: Vec<Theater> = Vec::new();
+        let mut at = theater.clone();
+        while let TheaterAccess::Node(NodeAccess {
+            through: Some(next),
+            ..
+        }) = &at.access
+        {
+            let refused = |why: &str| {
+                TheaterError(format!(
+                    "Theater {:?} is reached through Theater {next:?}, which {why}",
+                    at.id
+                ))
+            };
+            if *next == theater.id || carriers.iter().any(|carrier| carrier.id == *next) {
+                return Err(refused("is reached through it"));
+            }
+            let carrier = self
+                .find(next)
+                .ok_or_else(|| refused("this Station's configuration does not declare"))?;
+            if !carrier.access.is_node() {
+                return Err(refused(
+                    "has no node to carry a link: its access must be `station` or `node`",
+                ));
+            }
+            carriers.push(carrier.clone());
+            at = carrier;
+        }
+        Ok(carriers)
     }
 
     /// The reachable Theaters as published at check-in, without transport capabilities.
@@ -1573,6 +1740,148 @@ access = { ssh = { host = "t.example", trust_on_first_use = true } }
             refused.contains("x") && refused.contains("Station ID"),
             "{refused}"
         );
+    }
+}
+
+#[cfg(test)]
+mod node_tests {
+    use super::*;
+
+    fn id() -> String {
+        format!("sha256:{}", "ab".repeat(32))
+    }
+
+    fn table(theater: &str, endpoint: &str, server: &str, through: Option<&str>) -> String {
+        let through = through.map_or_else(String::new, |id| format!(", through = {id:?}"));
+        format!(
+            "[theater.{theater}]\naccess = {{ node = {{ endpoint = {endpoint:?}, server = {server:?}{through} }} }}\n"
+        )
+    }
+
+    fn refused(text: &str) -> String {
+        Theaters::parse(text).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn a_node_that_is_no_stations_is_named_by_its_address_and_id() {
+        let text = table("far", "tcp://build.example:7000", &id(), Some("edge"));
+        let far = Theaters::parse(&text).unwrap().find("far").unwrap();
+        assert_eq!(
+            far.access,
+            TheaterAccess::Node(NodeAccess::new("tcp://build.example:7000", id()).through("edge"))
+        );
+        assert!(far.access.is_node());
+        assert!(far.access.transport().is_err());
+        // The words a Station of an earlier version reads: its check-in is read whole there.
+        let summary = far.summary();
+        assert_eq!(summary.access, TheaterKind::Transport);
+        assert_eq!(summary.provider.as_deref(), Some("bohio"));
+        assert_eq!(summary.host.as_deref(), Some("build.example"));
+        // No Station's host: the gateway makes no grant for it.
+        let record: toml::Value = toml::from_str(&text).unwrap();
+        let value: guatiao::Value =
+            guatiao_serde::from_serde(record["theater"]["far"].clone()).unwrap();
+        assert!(Theaters::from_record_value("far", &value).is_ok());
+        assert_eq!(Theaters::host_station_of("far", &value), None);
+    }
+
+    #[test]
+    fn a_nodes_id_is_always_named_and_its_address_is_one_a_link_is_made_to() {
+        let good = "tcp://build.example:7000";
+        let missing = format!("[theater.x]\naccess = {{ node = {{ endpoint = {good:?} }} }}\n");
+        assert!(
+            refused(&missing).contains("server"),
+            "{}",
+            refused(&missing)
+        );
+        for (endpoint, server, through, word) in [
+            (good, "sha256:ab", None, "64 hex digits"),
+            (good, "", None, "64 hex digits"),
+            ("", &*id(), None, "must begin with"),
+            ("build.example:7000", &id(), None, "must begin with"),
+            ("stdio://bohio serve", &id(), None, "must begin with"),
+            (
+                "tcp://user:hidden@build.example:7000",
+                &id(),
+                None,
+                "user or password",
+            ),
+            (
+                "wss://build.example/node",
+                &id(),
+                Some("edge"),
+                "carries a link to no other",
+            ),
+            (good, &id(), Some("x"), "through itself"),
+        ] {
+            let why = refused(&table("x", endpoint, server, through));
+            assert!(
+                why.contains("\"x\"") && why.contains(word),
+                "{endpoint}: {why}"
+            );
+            assert!(
+                !why.contains("hidden"),
+                "a refusal held the password: {why}"
+            );
+        }
+        for endpoint in ["wss://build.example/node", "ws://[::1]:0", "pipe://node"] {
+            Theaters::parse(&table("x", endpoint, &id(), None)).unwrap();
+        }
+    }
+
+    /// Its id is always named, and a runner there is not this Station's own: a policy that judges
+    /// first contact or the Station's own runner has nothing to judge.
+    #[test]
+    fn a_node_theater_has_no_key_a_policy_judges_but_its_cables() {
+        use crate::directorates::m::policies::views::TheaterKeys;
+        let theater = Theater::new(
+            "far",
+            TheaterAccess::Node(NodeAccess::new("tcp://build.example:7000", id())),
+        )
+        .runner(RunnerSettings::default().command("/opt/ai6"));
+        assert_eq!(TheaterKeys::of(&theater), TheaterKeys::default());
+        let optional = TheaterKeys::of(&theater.cables(CableReach::Optional));
+        assert_eq!(optional.cables, CableReach::Optional);
+    }
+
+    #[test]
+    fn the_nodes_that_carry_a_link_are_nodes_and_never_a_ring() {
+        let at = "tcp://build.example:7000";
+        let text = [
+            table("far", at, &id(), Some("mid")),
+            table("mid", at, &id(), Some("edge")),
+            "[theater.edge]\naccess = { station = \"b\" }\n".to_owned(),
+            table("lost", at, &id(), Some("nowhere")),
+            table("here", at, &id(), Some("local")),
+            table("one", at, &id(), Some("two")),
+            table("two", at, &id(), Some("one")),
+            table("aside", at, &id(), Some("one")),
+        ]
+        .concat();
+        let theaters = Theaters::parse(&text).unwrap();
+        let carriers = |id: &str| {
+            theaters
+                .carriers(&theaters.find(id).unwrap())
+                .map(|found| {
+                    found
+                        .into_iter()
+                        .map(|theater| theater.id)
+                        .collect::<Vec<_>>()
+                })
+                .map_err(|error| error.to_string())
+        };
+        assert_eq!(carriers("far").unwrap(), ["mid", "edge"]);
+        assert_eq!(carriers("edge").unwrap(), [""; 0]);
+        assert!(
+            carriers("lost")
+                .unwrap_err()
+                .contains("\"nowhere\", which this Station")
+        );
+        assert!(carriers("here").unwrap_err().contains("no node to carry"));
+        for ring in ["one", "two", "aside"] {
+            let why = carriers(ring).unwrap_err();
+            assert!(why.contains("reached through it"), "{ring}: {why}");
+        }
     }
 }
 

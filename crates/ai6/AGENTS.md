@@ -1861,11 +1861,22 @@ adds labels, facts or a runner.
 ```rust
 pub const LOCAL_THEATER: &str; // "local"
 #[non_exhaustive]
-pub enum TheaterAccess { Local, Ssh(SshAccess), Transport(TransportAccess), Ephemeral(EphemeralAccess), Station(String /* another Station's host, through its node */) }
+pub enum TheaterAccess { Local, Ssh(SshAccess), Transport(TransportAccess), Ephemeral(EphemeralAccess), Station(String /* another Station's host, through its node */), Node(NodeAccess) }
 impl TheaterAccess {
+    pub fn is_node(&self) -> bool;           // Station or Node: a Bohio node is the way in
     /// The transport provider ID and its settings, which the provider's own configuration type
     /// reads; an error for an ephemeral template, which has none of its own.
     pub fn transport(&self) -> Result<(String, ChosenSettings), TheaterError>;
+}
+#[non_exhaustive]                            // TOML: access = { node = { … } }; a machine whose Bohio node is no Station's
+pub struct NodeAccess {
+    pub endpoint: String,                    // tcp, ws, wss, webtransport, pipe or serial; with `through`, tcp or pipe. No user or password
+    pub server: String,                      // the id the node must prove, whatever carries the link: "sha256:" and 64 hex digits
+    pub through: Option<String>,             // the Theater (`station` or `node`) whose node carries the link
+}
+impl NodeAccess {
+    pub fn new(endpoint: impl Into<String>, server: impl Into<String>) -> Self;
+    pub fn through(self, theater: impl Into<String>) -> Self;
 }
 pub const DEFAULT_KEEP_FAILED: usize = 3;
 pub const DEFAULT_KEEP_FAILED_HOURS: u64 = 24;
@@ -1958,7 +1969,7 @@ impl Theater {
     pub fn summary(&self) -> TheaterSummary;     // no capabilities: the Station adds them
 }
 #[non_exhaustive]
-pub enum TheaterKind { Local, Ssh, Transport, Ephemeral, Station }   // "local" | "ssh" | "transport" | "ephemeral" | "station"
+pub enum TheaterKind { Local, Ssh, Transport, Ephemeral, Station }   // "local" | "ssh" | "transport" | "ephemeral" | "station"; a `node` Theater is published as `transport`, provider "bohio"
 #[non_exhaustive]
 pub struct TheaterSummary {                  // what a Station publishes; no user, port, key path or proxy URL
     pub id: String, pub access: TheaterKind, pub host: Option<String>, pub provider: Option<String>,
@@ -1981,6 +1992,7 @@ pub fn is_sha256_pin(pin: &str) -> bool;    // "sha256:" and 64 hex digits
 pub struct Theaters { /* declared Theaters */ }   // Default: none declared
 impl Theaters {
     pub fn insert(&mut self, theater: Theater) -> Result<(), TheaterError>;
+    pub fn carriers(&self, theater: &Theater) -> Result<Vec<Theater>, TheaterError>;   // the Theaters whose nodes carry its link, the nearest first; Err: not declared, no node, a ring
     pub fn merge(&mut self, other: Theaters);                           // other wins on a shared ID
     pub fn reachable(&self) -> Vec<Theater>;                            // declared + implicit `local`
     pub fn find(&self, id: &str) -> Option<Theater>;
@@ -2099,7 +2111,9 @@ transport's default directory); without `provision.runner` the Station's own exe
 used only when the Theater reports the Station's `os` and `arch`. The `ai6 theater
 provision THEATER [--check] [--config PATH] [--plugin-path P]...` command prints one line
 per step and exits 1 when a step failed, or with `--check` when one would change.
-`Plugins::theater_transport(id, &TheaterAccess)` builds the `TransportClient` it uses.
+`Plugins::theater_transport_among(&Theater, &Theaters)` builds the `TransportClient` it uses;
+`Plugins::theater_transport(id, &TheaterAccess)` does without the other Theaters, and refuses a node
+reached `through` one of them.
 
 ## Transports (`ai6::directorates::q::transport`, `::host`)
 
@@ -2661,7 +2675,7 @@ pub mod act {                               // every act AI6 starts over a node 
     pub enum ActError<E> { NotAudited(io::Error), Failed(E) }
     pub fn audited<T, E>(sink: &dyn AuditSink, act: &Act, call: impl FnOnce() -> Result<T, E>) -> Result<T, ActError<E>>;   // record first; the call does not run when it cannot be written
 }
-pub mod theater {                          // another Station's host as a Theater: `access = { station = "<id>" }`
+pub mod theater {                          // a machine behind a Bohio node as a Theater: `access = { station = "<id>" }`, `access = { node = { … } }`
     pub const NEEDS: [&str; 5];             // info, fs.read, fs.write, exec, shell: what a Theater needs of the node
     pub struct NodeAddress { pub endpoint: Option<String> /* none: the node only dials */, pub node_id: String }
     pub trait StationNodes: Send + Sync {   // how a Theater finds another Station's node; Plugins::station_nodes(Arc<dyn StationNodes>)
@@ -2674,6 +2688,7 @@ pub mod theater {                          // another Station's host as a Theate
     pub struct NodeLinks;                   // Default, Clone: the ways in to a node that only dials: the node this process serves, ::set(Arc<bohio::node::Node>), and Universal Exports, ::set_gateway(Arc<dyn ThroughGateway>) (`ai6 serve` sets its publisher's link); StationConfig::node_links(..)
     pub struct StationHost;                 // Environment over the node: ::new(station, nodes, life); describe() is `Waiting` with the grant to make when the node grants nothing;
                                             // start() and open_terminal() are audited first (`station.host.act`, actor station:<own>) and refused when the record cannot be written; way() -> Result<Way, String>
+                                            // ::of_theater(id, NodeAccess, nodes, life): the same for a node that is no Station's; audited on `station:<own>` with `theater=<id>`
 }
 pub mod host {                              // another Station's host, asked by M's tools and by people through Headquarters; `HostService` is the one place that judges it
                                             // Ask, HostReply, Outcome, HostRequest, HostAnswer and the two actions are `ai6::wire::station_host`'s, re-exported here; that module builds without any feature (ai6ctl reads it)

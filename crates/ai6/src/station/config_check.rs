@@ -298,24 +298,6 @@ pub fn handle_for(
     })
 }
 
-#[cfg(feature = "station-tls")]
-/// The host an endpoint of a node names: `tcp://HOST:PORT`, `ws://`, `wss://` and the like. A pipe
-/// or a serial line names none.
-fn endpoint_host(endpoint: &str) -> Option<&str> {
-    let (scheme, rest) = endpoint.split_once("://")?;
-    if matches!(scheme, "pipe" | "serial" | "stdio") {
-        return None;
-    }
-    let authority = rest.split(['/', '?']).next()?;
-    let host = match authority.strip_prefix('[') {
-        Some(inner) => inner.split(']').next()?,
-        None => authority
-            .rsplit_once(':')
-            .map_or(authority, |(host, _)| host),
-    };
-    (!host.is_empty()).then_some(host)
-}
-
 /// A note for each Theater that reaches over ssh a host where a Station serves its node: that
 /// Station's node record, which the caller has verified, names the host in one of its endpoints. The Theater
 /// `access = { station = "<id>" }` reaches the same host through the node, with the grants AI6
@@ -326,7 +308,7 @@ pub fn ssh_theaters_on_station_hosts(
     theaters: &crate::directorates::m::theaters::Theaters,
     nodes: &[crate::directorates::registry::node_grants::StationNode],
 ) -> Vec<SettingsNotice> {
-    use crate::directorates::m::theaters::TheaterAccess;
+    use crate::directorates::m::theaters::{TheaterAccess, endpoint_host};
     let mut notes = Vec::new();
     for theater in theaters.reachable() {
         let TheaterAccess::Ssh(ssh) = &theater.access else {
@@ -358,7 +340,9 @@ pub fn ssh_theaters_on_station_hosts(
 #[cfg(all(test, feature = "station-tls"))]
 mod tests {
     use super::*;
-    use crate::directorates::m::theaters::{SshAccess, Theater, TheaterAccess, Theaters};
+    use crate::directorates::m::theaters::{
+        SshAccess, Theater, TheaterAccess, Theaters, endpoint_host,
+    };
     use crate::directorates::registry::node_grants::StationNode;
 
     fn node(station: &str, endpoint: &str) -> StationNode {

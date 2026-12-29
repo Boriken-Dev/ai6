@@ -1696,7 +1696,8 @@ the node route already carries per-act grants (Headquarters's grant on each node
 `fs.write`, `exec` and `shell` by default) and audits every act at Headquarters, where M runs. So a
 Theater whose access is `station = "<host>"` is reached through that host's node, a Theater whose
 access is `local` is the managing Station's own machine and so goes through that Station's node, and
-any other access (ssh, a container, a guest) is built from the record as the managing Station builds it,
+any other access (ssh, a container, a guest, a [node of its own](theaters.md#a-machine-with-a-bohio-node-of-its-own),
+dialed with this Station's node key) is built from the record as the managing Station builds it,
 from Headquarters's machine: where the way in is only the managing Station's (a key file on its disk, a
 container on its host), the transport's own error says what is missing, and the managing Station's charge
 reaches it instead.
