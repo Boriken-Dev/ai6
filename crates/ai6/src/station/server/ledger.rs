@@ -12,7 +12,7 @@
 //! its input. A handler's own record (the Run context) keeps the rest.
 
 use crate::TimelineDetailKey;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
@@ -96,7 +96,7 @@ pub(super) struct MissionLedger {
     redactions: Option<u64>,
     /// What the harness said of the turn that is open, for the line that ends it.
     facts: Option<TurnFacts>,
-    /// Its Run ended: the next one writing into it brings secrets of its own.
+    /// Its Run ended and none has written into it since: it is let go of once its lines are written.
     ended: bool,
 }
 
@@ -210,12 +210,12 @@ impl MissionLedger {
         }
     }
 
-    /// Also replaces `values`: what a Run the ledger continues was issued since it opened.
-    pub(super) fn add_secrets(&mut self, values: impl IntoIterator<Item = String>) {
+    /// Also replaces `values`: what a Run writing into the ledger was issued.
+    pub(super) fn add_secrets<'v>(&mut self, values: impl IntoIterator<Item = &'v str>) {
         let before = self.secrets.len();
         for value in values {
-            if !self.secrets.contains(&value) {
-                self.secrets.push(value);
+            if !self.secrets.iter().any(|held| held == value) {
+                self.secrets.push(value.to_owned());
             }
         }
         if self.secrets.len() != before {
@@ -742,11 +742,11 @@ impl Standing {
     }
 }
 
-/// Whose a ledger is, when it is opened.
+/// Whose a ledger is, and with it what the Run a line is of was issued.
 #[derive(Clone, Copy)]
 enum Owner<'a> {
-    /// A Mission of this Station.
-    Mission,
+    /// A Mission of this Station, and its Run's environment; `None` is the Run the Station holds now.
+    Mission(Option<&'a BTreeMap<String, String>>),
     /// A charge's standing Run.
     Standing(&'a Standing),
 }
@@ -822,25 +822,30 @@ impl LedgerBook {
             return;
         }
         let min = state.station.limits().secrets.min_matched_bytes;
-        let enough = |value: &String| !value.is_empty() && value.len() as u64 >= min;
-        let secrets = || -> Vec<String> {
-            let mut values = match owner {
-                Owner::Standing(standing) => {
-                    super::credentials::masked_values(state, &standing.credentials)
-                }
-                Owner::Mission => state
-                    .runs
-                    .lock()
-                    .ok()
-                    .and_then(|runs| {
-                        runs.get(key)
-                            .map(|run| run.environment.values().cloned().collect::<Vec<_>>())
-                    })
-                    .unwrap_or_default(),
-            };
-            values.retain(enough);
-            values
+        let remembered: Vec<String> = match owner {
+            Owner::Standing(standing) => {
+                super::credentials::masked_values(state, &standing.credentials)
+            }
+            Owner::Mission(Some(_)) => Vec::new(),
+            Owner::Mission(None) => state
+                .runs
+                .lock()
+                .ok()
+                .and_then(|runs| {
+                    runs.get(key)
+                        .map(|run| run.environment.values().cloned().collect())
+                })
+                .unwrap_or_default(),
         };
+        let issued: Vec<&str> = match owner {
+            Owner::Mission(Some(environment)) => {
+                environment.values().map(String::as_str).collect::<Vec<_>>()
+            }
+            _ => remembered.iter().map(String::as_str).collect(),
+        }
+        .into_iter()
+        .filter(|value: &&str| !value.is_empty() && value.len() as u64 >= min)
+        .collect();
         loop {
             let Some(slot) = self
                 .missions
@@ -859,7 +864,7 @@ impl LedgerBook {
             if matches!(*held, Held::Unopened) {
                 let operation = match owner {
                     Owner::Standing(standing) => Some(standing.operation.clone()),
-                    Owner::Mission => state.missions.lock().ok().and_then(|missions| {
+                    Owner::Mission(_) => state.missions.lock().ok().and_then(|missions| {
                         missions.get(key).and_then(|m| m.operation_id.clone())
                     }),
                 };
@@ -869,7 +874,7 @@ impl LedgerBook {
                     store,
                     key,
                     &operation,
-                    secrets(),
+                    issued.iter().map(|value| (*value).to_owned()).collect(),
                     &settings,
                     bound,
                 )));
@@ -877,11 +882,10 @@ impl LedgerBook {
             let Held::Open(ledger) = &mut *held else {
                 return;
             };
-            // Each Run of a charge is issued secrets of its own, and so is a Mission's next one.
-            if ledger.ended || matches!(owner, Owner::Standing(_)) {
-                ledger.add_secrets(secrets());
-                ledger.ended = false;
-            }
+            // Each Run is issued secrets of its own, and a Mission's next one may write before the one before it
+            // has closed: every line brings its Run's, and those of the Runs before stay until the ledger is let go of.
+            ledger.add_secrets(issued.iter().copied());
+            ledger.ended = false;
             work(ledger);
             let due = ledger.due();
             drop(held);
@@ -892,24 +896,25 @@ impl LedgerBook {
         }
     }
 
-    /// A prompt sent to a Run of `mission`.
+    /// A prompt sent to the Run of `mission` the Station holds.
     pub(super) fn prompt(&self, state: &DaemonState, mission: &str, run: Option<&str>, text: &str) {
         let store = state.intake.as_ref();
-        self.record(state, store, mission, Owner::Mission, |ledger| {
+        self.record(state, store, mission, Owner::Mission(None), |ledger| {
             ledger.prompt(run, text, unix_now());
         });
     }
 
-    /// An event of a Run of `mission`; writes the batch when it is due.
+    /// An event of a Run of `mission` that was issued `environment`; writes the batch when it is due.
     pub(super) fn event(
         &self,
         state: &DaemonState,
         mission: &str,
-        run: Option<&str>,
+        (run, environment): (Option<&str>, Option<&BTreeMap<String, String>>),
         event: &AgentEvent,
     ) {
         let store = state.intake.as_ref();
-        self.record(state, store, mission, Owner::Mission, |ledger| {
+        let owner = Owner::Mission(environment);
+        self.record(state, store, mission, owner, |ledger| {
             ledger.event(run, event, unix_now());
         });
     }
@@ -1722,13 +1727,93 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(directory.path());
         let mut ledger = opened(&registry, &[], &settings(32));
-        ledger.add_secrets([secret.to_owned()]);
+        ledger.add_secrets([secret]);
         ledger.prompt(None, "use it", 1.0);
         ledger.event(None, &text(&format!("the token is {secret}")), 2.0);
         ledger.event(None, &done(), 2.0);
         ledger.write(&registry, 3.0);
         let held = registry.run_ledger(MISSION).unwrap().unwrap();
         assert!(!held.text().contains(secret), "{}", held.text());
+    }
+
+    /// Puts a Run issued `secret` in the place of the Mission's Run, and returns its environment.
+    fn hold_run(state: &DaemonState, secret: &str) -> BTreeMap<String, String> {
+        use super::super::test_support::quiet_run_state;
+        let (other, _) = quiet_run_state(MISSION, super::super::missions::RunGate::default());
+        let mut operation = other.runs.lock().unwrap().remove(MISSION).unwrap();
+        operation.environment = BTreeMap::from([("WORK_TOKEN".to_owned(), secret.to_owned())]);
+        let environment = operation.environment.clone();
+        let mut runs = state.runs.lock().unwrap();
+        runs.insert(MISSION.to_owned(), operation);
+        environment
+    }
+
+    /// A Station with the Mission `MISSION` of Operation `G`.
+    fn state_of_a_mission(root: &std::path::Path) -> DaemonState {
+        let state = state_with(root, |_| {});
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .create(
+                crate::MissionId::try_new(MISSION).unwrap(),
+                Some("G".to_owned()),
+                "work".to_owned(),
+                Some("007".to_owned()),
+                None,
+            )
+            .unwrap();
+        state
+    }
+
+    const OLD: &str = "tok-old-0123456789abcdef";
+    const NEW: &str = "tok-new-0123456789abcdef";
+
+    #[test]
+    fn a_next_run_that_starts_before_the_one_before_closes_has_its_own_secrets_replaced() {
+        let root = tempfile::tempdir().unwrap();
+        let state = state_of_a_mission(root.path());
+        let (one, two) = ((Some("run-1"), OLD), (Some("run-2"), NEW));
+        let old = hold_run(&state, one.1);
+        state.ledgers.prompt(&state, MISSION, one.0, "first");
+        // The Mission is given its next Run while the pump of the last one still reads.
+        let new = hold_run(&state, two.1);
+        let prompt = format!("use {NEW}");
+        state.ledgers.prompt(&state, MISSION, two.0, &prompt);
+        let both = text(&format!("{NEW} is not {OLD}"));
+        let ledgers = &state.ledgers;
+        ledgers.event(&state, MISSION, (two.0, Some(&new)), &both);
+        ledgers.event(&state, MISSION, (one.0, Some(&old)), &both);
+        ledgers.flush(&state, MISSION, true);
+        let held = state.intake.run_ledger(MISSION).unwrap().unwrap();
+        assert_eq!(
+            held.lines.len(),
+            5,
+            "a turn cut, and none lost: {}",
+            held.text()
+        );
+        for secret in [OLD, NEW] {
+            assert!(!held.text().contains(secret), "{}", held.text());
+        }
+    }
+
+    #[test]
+    fn a_late_line_of_a_run_is_masked_in_the_ledger_the_next_one_opened() {
+        let root = tempfile::tempdir().unwrap();
+        let state = state_of_a_mission(root.path());
+        // The first Run had said nothing yet when the next took its place.
+        let old = hold_run(&state, OLD);
+        hold_run(&state, NEW);
+        state
+            .ledgers
+            .prompt(&state, MISSION, Some("run-2"), "go on");
+        let late = text(&format!("the token was {OLD}"));
+        let of = (Some("run-1"), Some(&old));
+        state.ledgers.event(&state, MISSION, of, &late);
+        state.ledgers.flush(&state, MISSION, true);
+        let held = state.intake.run_ledger(MISSION).unwrap().unwrap();
+        assert!(held.text().contains("the token was"), "{}", held.text());
+        assert!(!held.text().contains(OLD), "{}", held.text());
     }
 
     /// A Registry that takes a second over every ledger write of one Mission, and refuses the

@@ -123,7 +123,10 @@ pub(super) fn spawn_event_pump_with_monitor(
                     state.ledgers.event(
                         &state,
                         &mission_id,
-                        run_id.as_ref().or(last_run.as_ref()).map(RunId::as_str),
+                        (
+                            run_id.as_ref().or(last_run.as_ref()).map(RunId::as_str),
+                            launched.as_ref().map(|launched| &launched.environment),
+                        ),
                         &event,
                     );
                     if run_id.is_some() {
