@@ -384,7 +384,8 @@ once a person has signed in and again whenever their sign-in is renewed:
 | `GET /v1/user/view-catalog` | The [A2UI catalog](assistant.md#views-she-shows) Moneypenny's views are checked against |
 | `GET /v1/user/roster/{kind}/schema` | The schema and form of a kind of record |
 
-All of them need a sign-in and no action. The adapters shown on **Your agents** come with
+The first three need a sign-in and no action; the last one needs the right to read that kind of
+record. The adapters shown on **Your agents** come with
 `GET /v1/user/assistant/agent-links`, from `[assistant.own_agent] adapters`.
 
 The app and the gateway may be of different versions. An app older than its gateway shows a word it
