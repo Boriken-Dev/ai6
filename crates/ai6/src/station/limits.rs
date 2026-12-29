@@ -614,7 +614,8 @@ pub struct SourceLimits {
     #[schema(title = "Retry a failed send after")]
     #[map(default = SourceLimits::default().retry_backoff)]
     pub retry_backoff: Seconds,
-    /// Stored replies `issue_read` shows of a linked issue, newest first.
+    /// Stored replies of linked issues shown at once: by `issue_read` the newest, and to a
+    /// standing Sleeper's window the oldest it was not told yet; the rest wait for the next window.
     #[schema(title = "Replies shown of a linked issue")]
     #[map(default = SourceLimits::default().replies_read)]
     pub replies_read: Limit,

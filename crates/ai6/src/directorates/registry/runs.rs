@@ -653,8 +653,8 @@ pub struct RunRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe_requested: Option<f64>,
     /// How far into its source issue's comments the brief of a standing window reached, as
-    /// `created`, a tab and the comment's ID. The next window briefs what is past the latest
-    /// such mark of a run that ended done.
+    /// `created`, a tab and the comment's ID. The next window briefs what was stored after the
+    /// comment the latest such mark of a run that ended done names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comments_through: Option<String>,
     /// The tokens the conversation held when the Run took its first message, after its session
@@ -3292,6 +3292,7 @@ mod tests {
         a_probe_and_a_recommendation_name_the_run_they_judge,
         a_word_on_a_run_whose_brief_moved_is_refused,
         an_outcome_is_filed_only_for_a_run_of_the_window_the_brief_is_queued_for,
+        the_outcome_of_a_sleepers_run_is_filed_though_only_a_standing_ones_names_its_window,
         a_final_report_is_kept_by_its_run_and_cut_when_long,
         a_station_whose_run_was_taken_over_does_not_replace_its_report,
         every_start_is_recorded_with_its_prompt_and_kept_within_bounds,
@@ -3900,6 +3901,48 @@ mod tests {
         assert!(finish("w-now"));
         let filed = registry.filed_brief(&key).unwrap().unwrap();
         assert_eq!(filed.state, "done", "{filed:?}");
+    }
+
+    fn the_outcome_of_a_sleepers_run_is_filed_though_only_a_standing_ones_names_its_window(
+        store: &dyn Store,
+    ) {
+        let registry = store.handle();
+        for (id, standing, window) in [
+            ("ordinary", false, None),
+            ("standing", true, Some("20261202T0300Z")),
+        ] {
+            let mut queued = brief(id);
+            queued.data.sleeper = Some(crate::directorates::registry::brief_data::SleeperOrigin {
+                operation: "G".to_owned(),
+                name: id.to_owned(),
+                window: "20261202T0300Z".to_owned(),
+                manual: None,
+                event: None,
+                standing,
+                resume: false,
+                definition: None,
+                sweep: None,
+            });
+            registry.submit_brief(&queued).unwrap();
+            let lease = registry
+                .claim_with_lease(None, "station-a", TTL, LeaseMeta::default())
+                .unwrap()
+                .unwrap();
+            let claimed = registry.read_claimed(lease.key()).unwrap().unwrap();
+            let run = format!("s-{id}");
+            let mut new = NewRun::builder(&run, lease.key(), "station-a").operation("G");
+            if let Some(window) = window {
+                new = new.window(window);
+            }
+            registry.open_run_at(new.build(), TTL, NOW).unwrap();
+            let outcome = crate::MissionOutcome::bare(true);
+            assert!(
+                registry
+                    .finish_run(&claimed, &outcome, true, None, Some("station-a"), &run)
+                    .unwrap(),
+                "{id}"
+            );
+        }
     }
 
     fn every_start_is_recorded_with_its_prompt_and_kept_within_bounds(store: &dyn Store) {

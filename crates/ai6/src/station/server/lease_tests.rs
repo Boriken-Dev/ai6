@@ -641,6 +641,111 @@ async fn a_reentered_window_is_not_settled_with_the_previous_windows_outcome() {
         .store(true, std::sync::atomic::Ordering::Release);
 }
 
+/// A Sleeper's brief for the window `20261202T0300Z` that another Station (`away`) claimed before
+/// its claim ran out, the latest Run of its Mission ended done and recorded for `answered`.
+fn sleepers_claim_left_behind(
+    state: &DaemonState,
+    name: &str,
+    standing: bool,
+    answered: Option<&str>,
+) -> String {
+    let mut brief = pinned_brief(&format!("window-{name}-{}", std::process::id()), &[]);
+    brief.data.sleeper = Some(crate::directorates::registry::brief_data::SleeperOrigin {
+        operation: "G".to_owned(),
+        name: name.to_owned(),
+        window: "20261202T0300Z".to_owned(),
+        manual: None,
+        event: None,
+        standing,
+        resume: false,
+        definition: None,
+        sweep: None,
+    });
+    let key = brief.key();
+    state.intake.submit_brief(&brief).unwrap();
+    state
+        .intake
+        .claim_with_lease(
+            Some(key.as_str()),
+            "away",
+            Duration::from_nanos(1),
+            LeaseMeta::mission(&key),
+        )
+        .unwrap()
+        .expect("the brief is claimed");
+    let mut new = NewRun::builder(format!("run-{key}"), &key, "away")
+        .operation("G")
+        .number(1, None);
+    if let Some(answered) = answered {
+        new = new.window(answered);
+    }
+    let opened = state
+        .intake
+        .open_run(new.build(), Duration::from_secs(600))
+        .unwrap();
+    let update = RunUpdate::default()
+        .result(RunResult::new(MissionState::Done))
+        .status(RunStatus::Ended);
+    state
+        .intake
+        .update_run(&opened.id, "away", opened.fence, update)
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    key
+}
+
+fn an_expired_claim_takes_the_outcome_of_its_own_window_only(state: &DaemonState) {
+    let next = sleepers_claim_left_behind(state, "next", true, Some("20261201T0300Z"));
+    let same = sleepers_claim_left_behind(state, "same", true, Some("20261202T0300Z"));
+    // The Runs of a Sleeper that is not standing record no window.
+    let ordinary = sleepers_claim_left_behind(state, "ordinary", false, None);
+
+    assert!(schedule_intake_once(state));
+
+    let filed = |key: &str| state.intake.filed_brief(key).unwrap().unwrap();
+    for key in [&same, &ordinary] {
+        let filed = filed(key);
+        assert_eq!(filed.state, "done", "its Run ended it: {filed:?}");
+        assert_eq!(
+            filed.outcome.as_ref().map(crate::MissionOutcome::state),
+            Some("done")
+        );
+    }
+    // Queued again, and taken here or waiting for a place.
+    let filed = filed(&next);
+    assert!(
+        matches!(filed.state.as_str(), "new" | "claimed"),
+        "filed with the last window's outcome: {filed:?}"
+    );
+    assert!(filed.outcome.is_none(), "{filed:?}");
+    let holder = state.intake.lease(&next).unwrap();
+    assert!(
+        holder.is_none_or(|lease| lease.station() != "away"),
+        "the lapsed claim is given up"
+    );
+    state
+        .stopping
+        .store(true, std::sync::atomic::Ordering::Release);
+}
+
+#[tokio::test]
+async fn an_expired_claim_takes_the_outcome_of_its_own_window_only_on_the_file_registry() {
+    let root = tempfile::tempdir().unwrap();
+    let state = empty_book(root.path(), AGENTS);
+    an_expired_claim_takes_the_outcome_of_its_own_window_only(&state);
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn an_expired_claim_takes_the_outcome_of_its_own_window_only_on_sqlite() {
+    let root = tempfile::tempdir().unwrap();
+    let store = crate::directorates::registry::suite::SqliteStore::new();
+    let mut state = empty_book(root.path(), AGENTS);
+    state.intake = Arc::new(crate::SqlRegistry::open(&store.location()).unwrap());
+    super::publish_station_check_in(&state);
+    an_expired_claim_takes_the_outcome_of_its_own_window_only(&state);
+}
+
 #[tokio::test]
 async fn a_live_stations_claim_whose_run_ended_is_settled_at_renewal() {
     let root = tempfile::tempdir().unwrap();

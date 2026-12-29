@@ -3031,15 +3031,20 @@ impl FileRegistry {
 }
 
 /// Whether `run` is a Run of the Mission `key` that answered the window `brief` is queued for
-/// now (none, for a brief no Sleeper queued).
+/// now. Only a standing Sleeper's Runs record a window: any other brief is queued for one window
+/// in its life, and its Runs name none.
 pub(crate) fn run_answers_window(
     run: Option<&super::runs::RunRecord>,
     key: &str,
     brief: &Brief,
 ) -> bool {
-    run.is_some_and(|run| {
-        run.mission_id == key && run.window.as_deref() == super::sleepers::window_of(brief)
-    })
+    let standing = brief
+        .data
+        .sleeper
+        .as_ref()
+        .is_some_and(|origin| origin.standing);
+    let window = super::sleepers::window_of(brief).filter(|_| standing);
+    run.is_some_and(|run| run.mission_id == key && run.window.as_deref() == window)
 }
 
 /// Where a claimed brief's cancel request is kept.

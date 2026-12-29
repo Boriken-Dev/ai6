@@ -12903,7 +12903,7 @@
                 }
               ],
               "title": "Replies shown of a linked issue",
-              "description": "Stored replies `issue_read` shows of a linked issue, newest first.",
+              "description": "Stored replies of linked issues shown at once: by `issue_read` the newest, and to a standing Sleeper's window the oldest it was not told yet; the rest wait for the next window.",
               "default": 10,
               "x-null-reads-as": "none"
             },

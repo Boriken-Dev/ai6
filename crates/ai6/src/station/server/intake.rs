@@ -373,7 +373,7 @@ fn answers_window(
 /// As [`finish_intake_claim`], for an outcome of the Run `run`: the Registry files it only when
 /// that Run answered the window the brief is queued for now, and files nothing when no Run is
 /// named for it.
-fn finish_intake_claim_for(
+pub(super) fn finish_intake_claim_for(
     state: &DaemonState,
     lease: &Lease,
     outcome: &MissionOutcome,
