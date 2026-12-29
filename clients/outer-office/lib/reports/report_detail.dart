@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../assistant/export.dart' as exporting;
 import '../assistant/surface_text.dart';
+import '../green_ink/referral.dart';
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../main.dart';
 import '../routes/oo_route.dart';
@@ -396,6 +397,8 @@ class _Facts extends StatelessWidget {
               ),
             if (assessment.until != null)
               OoTime(assessment.until, prefix: 'Comes back '),
+            if (report.referral case final referral?)
+              ReferralFacts(referral, expiry: true),
           ],
           if (report.resolution case final resolution?) ...[
             const SizedBox(height: 16),
