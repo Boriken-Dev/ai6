@@ -1,6 +1,5 @@
 //! The providers a host reports: what each serves and the schema and form of its configuration.
 
-use guatiao::library::Kind as _;
 use guatiao::schema::validate::validate_value;
 use guatiao::schema::{FieldRef, KindRef, SchemaDoc, SchemaRef};
 use guatiao::{Alloc, FromValue, List, Map, TryAsMut, TryAsRef, Value};
@@ -8,7 +7,6 @@ use guatiao_serde::SerdeValue;
 use serde::{Deserialize, Serialize};
 
 use crate::directorates::m::provider_secrets::{SecretBearing, in_place, is_secret};
-use crate::directorates::q::SecretProvider;
 use crate::provider_settings::ChosenSettings;
 
 /// One loaded provider as a Station reports it: what it serves, and the schema and form of its
@@ -245,12 +243,18 @@ pub fn check_provider_settings<D: Serialize + ?Sized>(
     walk(field.kind(), &held, reports, "", false)
 }
 
+/// The Guatiao kinds of the providers a Station reads the secrets for that a record's settings name in the place of a
+/// credential: a secret provider, an Operation's Source, a Theater's transport and an Agent's handler.
+pub const READS_SECRETS: [&str; 4] = ["ai6_secret", "ai6_source", "host_exec", "ai6_agent_handler"];
+
 /// The settings of one provider a record chose; [`each_settings`] gives them.
 #[non_exhaustive]
 #[derive(Debug)]
 pub struct HeldSettings<'a> {
     /// The keys that lead to them; `None` inside a list, whose entries have no names.
     pub place: Option<String>,
+    /// The keys and list positions that lead to them from the top of the record.
+    pub steps: Vec<String>,
     /// The Guatiao kind of the provider.
     pub kind: &'a str,
     /// The IDs of the providers that may take them: the one named beside them, or, where none is, those the entries
@@ -268,22 +272,25 @@ pub struct HeldSettings<'a> {
 /// ([`account_kind_schema`]) and are left out.
 pub fn each_settings(schema: &Value, record: &mut Value, visit: &mut dyn FnMut(HeldSettings<'_>)) {
     if let Some(field) = FieldRef::new("", schema) {
-        settings_below(field.kind(), record, Some(""), visit);
+        settings_below(field.kind(), record, (Some(""), &mut Vec::new()), visit);
     }
 }
 
 fn settings_below(
     kind: KindRef<'_>,
     value: &mut Value,
-    place: Option<&str>,
+    (place, steps): (Option<&str>, &mut Vec<String>),
     visit: &mut dyn FnMut(HeldSettings<'_>),
 ) {
     if TryAsRef::<List>::try_as_ref(value).is_some() {
-        for item in TryAsMut::<List>::try_as_mut(value)
+        for (at, item) in TryAsMut::<List>::try_as_mut(value)
             .into_iter()
             .flat_map(|items| items.iter_mut())
+            .enumerate()
         {
-            settings_below(kind.items(), item, None, visit);
+            steps.push(at.to_string());
+            settings_below(kind.items(), item, (None, steps), visit);
+            steps.pop();
         }
         return;
     }
@@ -307,6 +314,7 @@ fn settings_below(
             if flat.is_some() {
                 visit(HeldSettings {
                     place: place.map(str::to_owned),
+                    steps: steps.clone(),
                     kind: &kind,
                     providers: providers.iter().map(String::as_str).collect(),
                     own: fields.iter().map(FieldRef::key).collect(),
@@ -321,10 +329,12 @@ fn settings_below(
     for (key, value) in map.iter_mut() {
         let key: &str = key;
         let place = place.map(|place| joined(place, key));
+        steps.push(key.to_owned());
         if let Some((kind, providers)) = chosen.get(key) {
             if let Some(settings) = TryAsMut::<Map>::try_as_mut(value) {
                 visit(HeldSettings {
                     place,
+                    steps: steps.clone(),
                     kind,
                     providers: providers.iter().map(String::as_str).collect(),
                     own: Vec::new(),
@@ -332,10 +342,11 @@ fn settings_below(
                 });
             }
         } else if let Some(field) = fields.iter().find(|field| field.key() == key) {
-            settings_below(field.kind(), value, place.as_deref(), visit);
+            settings_below(field.kind(), value, (place.as_deref(), steps), visit);
         } else if let Some(values) = open {
-            settings_below(values, value, place.as_deref(), visit);
+            settings_below(values, value, (place.as_deref(), steps), visit);
         }
+        steps.pop();
     }
 }
 
@@ -915,10 +926,11 @@ fn check_settings(
             })
         })
         .collect();
-    // The Station reads the references of a secret provider's credentials before it builds the provider, and those of no
-    // other kind here.
+    // The Station reads the references in a credential's place before it builds a provider of these kinds, and of no
+    // other.
+    let reads = READS_SECRETS.contains(&kind);
     let given = match TryAsRef::<Map>::try_as_ref(settings.value()) {
-        Some(written) if kind == <dyn SecretProvider>::NAME => SecretBearing {
+        Some(written) if reads => SecretBearing {
             schema: entry.schema.as_deref(),
             listed: &[],
         }
@@ -927,7 +939,7 @@ fn check_settings(
         None => Map::new(),
     };
     let credentials = match entry.schema.as_deref() {
-        Some(schema) if kind == <dyn SecretProvider>::NAME => credential_keys(schema),
+        Some(schema) if reads => credential_keys(schema),
         _ => Vec::new(),
     };
     for entry in given.iter() {

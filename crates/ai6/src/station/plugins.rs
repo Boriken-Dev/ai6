@@ -30,9 +30,11 @@ use rustls_pki_types::pem::PemObject as _;
 use serde::Serialize;
 use sha2::Digest as _;
 
-use crate::directorates::m::config::PinOrigin;
+use crate::bootstrap::SecretRef;
+use crate::directorates::m::config::{ConfigRecord, PinOrigin};
 use crate::directorates::m::policies::views::PluginScanKeys;
 use crate::directorates::m::policies::{PolicyHandle, SettingFinding};
+use crate::directorates::m::provider_secrets::{SecretBearing, Zeroizing, resolve_named};
 #[cfg(test)]
 use crate::directorates::registry::bona_fides::library_pin;
 use crate::directorates::registry::bona_fides::{
@@ -441,6 +443,55 @@ pub(crate) type StandIn = Arc<
         + Sync,
 >;
 
+/// Reads the secrets a configuration record names in the settings of the provider it chose.
+pub(crate) trait RecordSecrets: Send + Sync {
+    /// What `reference` reads for the record `record` (its family and key), which names it.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be read or is not that record's, never a value nor a provider's own words.
+    fn read(
+        &self,
+        reference: &SecretRef,
+        record: (ConfigRecord, &str),
+    ) -> Result<Zeroizing<String>, String>;
+
+    /// Whether the secret `name` is a credential that was typed into `record` and moved out of it.
+    fn moved_out_of(&self, name: &str, record: (ConfigRecord, &str)) -> bool;
+}
+
+/// A record's settings as its provider is given them.
+struct Given {
+    config: Value,
+    /// Whether a secret was read into them.
+    secret: bool,
+}
+
+impl Given {
+    /// `error` of the provider these settings went to, without its own words where they could quote a secret.
+    fn told(&self, error: PluginBuildError) -> PluginBuildError {
+        let withheld = || {
+            "its settings name a secret; the reason is withheld, since it may quote the credential"
+                .to_owned()
+        };
+        match error {
+            PluginBuildError::InvalidConfiguration { provider, .. } if self.secret => {
+                PluginBuildError::InvalidConfiguration {
+                    provider,
+                    reason: withheld(),
+                }
+            }
+            PluginBuildError::Refused { provider, .. } if self.secret => {
+                PluginBuildError::Refused {
+                    provider,
+                    reason: withheld(),
+                }
+            }
+            error => error,
+        }
+    }
+}
+
 /// The process-lifetime host for loaded AgentHandler, Terminal, Transport, SafeHouseProvider,
 /// Source and secret provider libraries, and the built-in secret providers.
 pub struct Plugins {
@@ -460,6 +511,8 @@ pub struct Plugins {
     /// How another Station's host is asked to run a command; its Theater when none is set.
     #[cfg(feature = "host-node")]
     host_run: std::sync::OnceLock<Arc<dyn crate::station::node::host::HostRun>>,
+    /// What reads the secrets the configuration's records name; none until a Station serves.
+    record_secrets: std::sync::RwLock<Option<Arc<dyn RecordSecrets>>>,
     /// Transports a test stands in for a provider with, by the provider ID a Theater names.
     #[cfg(test)]
     stand_ins: std::sync::Mutex<BTreeMap<String, StandIn>>,
@@ -619,6 +672,7 @@ impl Plugins {
             station_nodes: std::sync::OnceLock::new(),
             #[cfg(feature = "host-node")]
             host_run: std::sync::OnceLock::new(),
+            record_secrets: std::sync::RwLock::default(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -639,6 +693,7 @@ impl Plugins {
             station_nodes: std::sync::OnceLock::new(),
             #[cfg(feature = "host-node")]
             host_run: std::sync::OnceLock::new(),
+            record_secrets: std::sync::RwLock::default(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -655,6 +710,70 @@ impl Plugins {
             .map(|(id, config)| (id, config.value().clone()))
             .collect();
         self
+    }
+
+    /// Reads the secrets the configuration's records name with `secrets` from now on.
+    pub(crate) fn read_record_secrets(&self, secrets: Arc<dyn RecordSecrets>) {
+        *self
+            .record_secrets
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(secrets);
+    }
+
+    /// `settings` as `provider` is given them: each secret their record names in a field `provider`'s schema marks a
+    /// secret is read, and one that was moved out of that record is read wherever it stands. Blocks on the secret's
+    /// provider when they name one. Settings that are no record's are given as they are written.
+    fn given(&self, provider: &str, settings: &ChosenSettings) -> Result<Given, String> {
+        let written = settings.value();
+        let (Some(record), Ok(table)) = (settings.holder(), <&guatiao::Map>::try_from(written))
+        else {
+            return Ok(Given {
+                config: written.clone(),
+                secret: false,
+            });
+        };
+        let secrets = self
+            .record_secrets
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .ok_or("its settings name a secret, which only a running Station reads")?;
+        let mut table = table
+            .clone_in(guatiao::Alloc::wiping())
+            .map_err(|_| "its settings cannot be held".to_owned())?;
+        let read = |reference: &SecretRef| secrets.read(reference, record);
+        SecretBearing {
+            schema: self.config_schema(provider),
+            listed: &[],
+        }
+        .resolve(&mut table, &read)
+        .and_then(|()| {
+            resolve_named(
+                &mut table,
+                &|name| secrets.moved_out_of(name, record),
+                &read,
+            )
+        })
+        .map_err(|why| format!("its setting {why}"))?;
+        Ok(Given {
+            config: table.into(),
+            secret: true,
+        })
+    }
+
+    /// `handler_settings` with the secrets their Agent's record names read, for a field runner, which has no
+    /// configuration to read one from.
+    pub(crate) fn settings_for_runner(
+        &self,
+        provider: &str,
+        settings: &ChosenSettings,
+    ) -> Result<ChosenSettings, String> {
+        let invalid = |why| format!("provider {provider:?}: handler_settings: {why}");
+        if settings.holder().is_none() {
+            return Ok(settings.clone());
+        }
+        let given = self.given(provider, settings).map_err(invalid)?;
+        ChosenSettings::from_value(&given.config).map_err(|error| invalid(error.to_string()))
     }
 
     fn build<K>(&self, provider: &str, config: Option<&Value>) -> Result<Box<K>, PluginBuildError>
@@ -692,6 +811,7 @@ impl Plugins {
             station_nodes: std::sync::OnceLock::new(),
             #[cfg(feature = "host-node")]
             host_run: std::sync::OnceLock::new(),
+            record_secrets: std::sync::RwLock::default(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -1052,8 +1172,23 @@ impl Plugins {
             )
             .map_err(|reason| invalid(format!("handler_settings: {reason}")))?;
         }
-        let config = self
-            .checked(provider, Ok(settings.value().clone()))
+        let given = self
+            .given(provider, settings)
+            .map_err(|reason| invalid(format!("handler_settings: {reason}")))?;
+        self.handler_given(provider, &given.config)
+            .map_err(|error| given.told(error))
+    }
+
+    fn handler_given(
+        &self,
+        provider: &str,
+        config: &Value,
+    ) -> Result<Box<dyn AgentHandler>, PluginBuildError> {
+        let invalid = |reason: String| PluginBuildError::InvalidConfiguration {
+            provider: provider.to_owned(),
+            reason,
+        };
+        self.check_settings(provider, config)
             .map_err(|reason| invalid(format!("handler_settings: {reason}")))?;
         let read = |value: &Value| {
             BTreeMap::<String, Value>::from_value(value).map_err(|error| invalid(error.to_string()))
@@ -1062,7 +1197,7 @@ impl Plugins {
             Some(defaults) => read(defaults)?,
             None => BTreeMap::new(),
         };
-        table.extend(read(&config)?);
+        table.extend(read(config)?);
         let config = table
             .to_value()
             .map_err(|error| invalid(error.to_string()))?;
@@ -1319,20 +1454,45 @@ impl Plugins {
             let config = settings.value().clone();
             return make(&config).map(TransportClient::new);
         }
-        let config = match access {
-            TheaterAccess::Local => None,
-            _ => Some(self.checked(&provider, Ok(settings.value().clone()))?),
-        };
-        let local = matches!(access, TheaterAccess::Local) || provider == "native";
+        let local = matches!(access, TheaterAccess::Local);
+        let given = self
+            .given(&provider, &settings)
+            .map_err(|why| format!("provider {provider:?}: {why}"))?;
+        self.transport_over(id, &provider, (!local).then_some(&given.config))
+            .map_err(|reason| {
+                let refused = PluginBuildError::InvalidConfiguration {
+                    provider: provider.clone(),
+                    reason,
+                };
+                match given.told(refused) {
+                    PluginBuildError::InvalidConfiguration { reason, .. } if !given.secret => {
+                        reason
+                    }
+                    withheld => withheld.to_string(),
+                }
+            })
+    }
+
+    /// The transport of `provider` with `config`, for the Theater `id`; without one, this machine's own.
+    fn transport_over(
+        &self,
+        id: &str,
+        provider: &str,
+        config: Option<&Value>,
+    ) -> Result<TransportClient, String> {
+        if let Some(config) = config {
+            self.check_settings(provider, config)?;
+        }
+        let local = config.is_none() || provider == "native";
         let sources = self
-            .transport_sources(&provider, config.as_ref())
+            .transport_sources(provider, config)
             .map_err(|error| error.to_string())?;
         let mut environment =
             TheaterEnvironment::new(id, sources, local).uname_wait(self.limits.host_probe_wait);
         let mut reach: Option<Arc<dyn Reach>> = None;
         #[cfg(feature = "host-providers")]
         if provider == "ssh"
-            && let Some(config) = &config
+            && let Some(config) = config
         {
             let settings = bohio_ssh::SshSettings::from_value(config)
                 .map_err(|error| format!("provider {provider:?}: {error}"))?;
@@ -1440,8 +1600,9 @@ impl Plugins {
         provider: &str,
         settings: &crate::station::sources::SourceSettings,
     ) -> Result<Box<dyn Source>, PluginBuildError> {
-        let config = self.source_config(provider, settings)?;
-        self.source(provider, Some(&config))
+        let given = self.source_config(provider, settings)?;
+        self.source(provider, Some(&given.config))
+            .map_err(|error| given.told(error))
     }
 
     /// Constructs a Tracker from its provider ID and the same settings table the Source takes.
@@ -1454,33 +1615,32 @@ impl Plugins {
         provider: &str,
         settings: &crate::station::sources::SourceSettings,
     ) -> Result<Box<dyn Tracker>, PluginBuildError> {
-        let config = self.source_config(provider, settings)?;
-        self.tracker(provider, Some(&config))
+        let given = self.source_config(provider, settings)?;
+        self.tracker(provider, Some(&given.config))
+            .map_err(|error| given.told(error))
     }
 
     fn source_config(
         &self,
         provider: &str,
         settings: &crate::station::sources::SourceSettings,
-    ) -> Result<Value, PluginBuildError> {
-        let value = self
-            .checked(provider, Ok(settings.value().clone()))
-            .map_err(|reason| PluginBuildError::InvalidConfiguration {
-                provider: provider.to_owned(),
-                reason,
-            })?;
+    ) -> Result<Given, PluginBuildError> {
+        let invalid = |reason| PluginBuildError::InvalidConfiguration {
+            provider: provider.to_owned(),
+            reason,
+        };
+        let given = self.given(provider, settings).map_err(invalid)?;
+        self.check_settings(provider, &given.config)
+            .map_err(|reason| given.told(invalid(reason)))?;
         for key in ["api_url", "site"] {
             if let Some(url) = settings.get_str(key) {
                 self.policy
                     .get()
                     .judge_address_login(url)
-                    .map_err(|reason| PluginBuildError::InvalidConfiguration {
-                        provider: provider.to_owned(),
-                        reason,
-                    })?;
+                    .map_err(invalid)?;
             }
         }
-        Ok(value)
+        Ok(given)
     }
 
     /// Constructs a Theater provider from its ID and a template's settings.
@@ -2741,6 +2901,32 @@ mod tests {
     use super::*;
 
     mod stored_files;
+
+    /// What a provider says of settings a secret was read into may quote it, so it is not passed on.
+    #[test]
+    fn a_refusal_of_settings_that_hold_a_read_secret_is_withheld() {
+        let refusals = || {
+            let (provider, reason) = ("p".to_owned(), "pl4nted is no address".to_owned());
+            [
+                PluginBuildError::InvalidConfiguration {
+                    provider: provider.clone(),
+                    reason: reason.clone(),
+                },
+                PluginBuildError::Refused { provider, reason },
+            ]
+        };
+        for secret in [true, false] {
+            let given = Given {
+                config: Value::from(guatiao::Map::new()),
+                secret,
+            };
+            for refusal in refusals() {
+                let told = given.told(refusal).to_string();
+                assert!(told.contains("\"p\""), "{told}");
+                assert_eq!(told.contains("pl4nted"), !secret, "{told}");
+            }
+        }
+    }
 
     #[test]
     fn a_scan_names_the_directories_it_looked_in() {

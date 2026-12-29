@@ -20,7 +20,7 @@ use crate::directorates::m::assistant::{AssistantSettings, NetworkPolicy};
 use crate::directorates::m::charges::{
     Charge, ChargeScope, EVERY_STATION_SCOPE, charges_from_records,
 };
-use crate::directorates::m::config::StoredRecord;
+use crate::directorates::m::config::{ConfigRecord, StoredRecord};
 use crate::directorates::m::cover::{Cover, CoverError, Covers};
 use crate::directorates::m::harness::HarnessPolicy;
 use crate::directorates::m::inherit;
@@ -3485,12 +3485,27 @@ pub(crate) fn roster_from_definitions(
         }
         None => RosterSettings::default(),
     };
-    let parsed = resolve_operations(operations, &settings, source)?;
+    let mut parsed = resolve_operations(operations, &settings, source)?;
+    for operation in &mut parsed {
+        for instance in operation.sources.values_mut() {
+            instance
+                .settings
+                .held_by(ConfigRecord::Operation, &operation.id);
+        }
+    }
     let mut definitions = BTreeMap::new();
     for (id, definition) in agents {
-        let definition: AgentDefinition = definition
+        let mut definition: AgentDefinition = definition
             .read()
             .map_err(|reason| invalid("Agent", &id, &reason))?;
+        for settings in definition
+            .route
+            .iter_mut()
+            .map(|route| &mut route.handler_settings)
+            .chain([&mut definition.handler_settings])
+        {
+            settings.held_by(ConfigRecord::Agent, &id);
+        }
         definition
             .budget
             .resolve()
@@ -3567,6 +3582,22 @@ fn valid_role_text(value: &str, limit: usize) -> bool {
         && value
             .chars()
             .all(|character| !character.is_control() || matches!(character, '\n' | '\t'))
+}
+
+/// The `handler_settings` `definition` takes from the Agent it extends. A secret they name is read for the handlers
+/// that Agent runs alone: one that names another handler gets no credential of theirs.
+fn inherited_settings(base: &Agent, definition: &AgentDefinition) -> ChosenSettings {
+    let known = base.route_list();
+    let another = definition
+        .handler
+        .iter()
+        .chain(definition.route.iter().map(|route| &route.handler))
+        .any(|handler| !known.iter().any(|route| route.handler == *handler));
+    if another {
+        base.handler_settings.clone().held_by_none()
+    } else {
+        base.handler_settings.clone()
+    }
 }
 
 fn resolve_agent(
@@ -3674,7 +3705,7 @@ fn resolve_agent(
         },
         handler_settings: if definition.handler_settings.is_empty() {
             base.as_ref()
-                .map(|agent| agent.handler_settings.clone())
+                .map(|agent| inherited_settings(agent, definition))
                 .unwrap_or_default()
         } else {
             definition.handler_settings.clone()

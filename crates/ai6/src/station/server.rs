@@ -727,6 +727,7 @@ where
             .provider_configs(provider_configs)
             .station_nodes(Arc::new(nodes)),
     );
+    config.station.credentials.serve_records(&plugins);
     plugins::log_scan_details(plugins.scan_summary());
     // A fresh install is given an Agent for each harness found and the charges M and every
     // Station need, once, so one logged-in harness is all it takes.
@@ -789,7 +790,11 @@ where
             .vault()
             .map_or_else(Default::default, |vault| vault.sealing_facts(unix_now()));
         let inline_pool_credentials = provided::inline_credential_facts(&plugins, catalog);
-        let written_credentials = provided::written_credential_facts(&plugins, catalog);
+        let written_credentials = provided::written_credential_facts(
+            &plugins,
+            catalog,
+            (&started.roster, &config.station.theaters),
+        );
         let elevated = crate::station::elevation::is_elevated().unwrap_or(true);
         let input = settings_report::StationEvalInput {
             station_id: &station_id,

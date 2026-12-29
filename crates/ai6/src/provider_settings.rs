@@ -1,12 +1,16 @@
 //! What crosses to a provider as its configuration: the record's settings as a Guatiao value,
 //! and the check of those settings against the provider's own schema.
 
+use std::sync::Arc;
+
 use guatiao::schema::read::SchemaRef;
 use guatiao::schema::validate::validate_value;
 use guatiao::{
     Alloc, FromValue, Map, MapError, Schema, ToValue, TryAsMut, TryAsRef, Value, ValueError,
 };
 use guatiao_serde::SerdeValue;
+
+use crate::directorates::m::config::ConfigRecord;
 
 /// A TOML table (an Operation's source settings) as a value.
 ///
@@ -118,7 +122,13 @@ pub fn check_agent_settings<'a>(
 /// It serializes as the plain object, so a record's file or API form does not change.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(transparent)]
-pub struct ChosenSettings(guatiao_serde::SerdeValue);
+pub struct ChosenSettings(
+    guatiao_serde::SerdeValue,
+    /// The configuration record they were read from, kept only when they name a secret: a Station gives a secret to
+    /// the record that names it, and settings that came any other way (a project's own file, the wire) have none.
+    #[serde(skip)]
+    Option<Arc<(ConfigRecord, String)>>,
+);
 
 /// `value` with the keys of every object sorted.
 pub(crate) fn in_key_order(value: &Value) -> Value {
@@ -156,7 +166,7 @@ impl ChosenSettings {
         if TryAsRef::<Map>::try_as_ref(value).is_none() {
             return Err(MapError::bad_value("a table of settings"));
         }
-        Ok(Self(value.clone().into()))
+        Ok(Self(value.clone().into(), None))
     }
 
     /// Any serde object (a JSON one, say) as settings: the way in for a provider that still hands
@@ -169,6 +179,29 @@ impl ChosenSettings {
         let value = guatiao_serde::adapt::to_value_in(object, Alloc::rust())
             .map_err(|error| error.to_string())?;
         Self::from_value(&value).map_err(|error| error.to_string())
+    }
+
+    /// These settings as the ones the record `key` of `family` holds.
+    pub(crate) fn held_by(&mut self, family: ConfigRecord, key: &str) {
+        self.1 = crate::directorates::m::provider_secrets::names_a_secret(&self.0)
+            .then(|| Arc::new((family, key.to_owned())));
+    }
+
+    /// These settings with no record to read a secret for.
+    pub(crate) fn held_by_none(mut self) -> Self {
+        self.1 = None;
+        self
+    }
+
+    /// The record they were read from, when they name a secret.
+    #[cfg_attr(
+        not(feature = "daemon"),
+        allow(dead_code, reason = "used only by the daemon")
+    )]
+    pub(crate) fn holder(&self) -> Option<(ConfigRecord, &str)> {
+        self.1
+            .as_deref()
+            .map(|(family, key)| (*family, key.as_str()))
     }
 
     fn map(&self) -> Option<&Map> {
@@ -224,7 +257,7 @@ impl ChosenSettings {
     /// order are the same settings.
     #[must_use]
     pub fn in_key_order(self) -> Self {
-        Self(in_key_order(&self.0).into())
+        Self(in_key_order(&self.0).into(), self.1)
     }
 
     /// [`insert`](Self::insert) on a value being built.
@@ -289,7 +322,7 @@ impl Schema for ChosenSettings {
 
 impl Default for ChosenSettings {
     fn default() -> Self {
-        Self(SerdeValue::new(Map::new().into()))
+        Self(SerdeValue::new(Map::new().into()), None)
     }
 }
 

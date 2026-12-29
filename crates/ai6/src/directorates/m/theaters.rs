@@ -1177,9 +1177,15 @@ impl Theaters {
             guatiao_serde::adapt::from_value(document).map_err(|e| TheaterError(e.to_string()))?;
         let mut theaters = Self::default();
         for (id, definition) in document.theater {
+            let mut access = definition.access;
+            if let TheaterAccess::Transport(transport) = &mut access {
+                transport
+                    .config
+                    .held_by(crate::directorates::m::config::ConfigRecord::Theater, &id);
+            }
             theaters.insert(Theater {
                 id,
-                access: definition.access,
+                access,
                 labels: definition.labels,
                 agents: definition.agents,
                 egress: definition.egress,

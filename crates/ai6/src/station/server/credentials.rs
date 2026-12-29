@@ -32,7 +32,7 @@ use crate::directorates::registry::approvals::{Approval, ApprovalStatus};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::station::limits::SourceLimits;
-use crate::station::plugins::{PluginBuildError, Plugins};
+use crate::station::plugins::{PluginBuildError, Plugins, RecordSecrets};
 use crate::station::sources::{SourceSettings, build_source, source_facts, source_setups};
 
 use super::DaemonState;
@@ -243,6 +243,46 @@ impl CredentialDeskBuilder {
     pub(crate) fn default_account_homes(mut self, dir: std::path::PathBuf) -> Self {
         self.0.accounts = self.0.accounts.into_builder().default_homes(dir).build();
         self
+    }
+}
+
+/// The desk's reads of the secrets that records name in their provider's settings: an Operation's Source, a
+/// Theater's transport, an Agent's harness. No Run sees one, and the Registry gives its `global` values only.
+struct DeskSecrets {
+    plugins: std::sync::Weak<Plugins>,
+    desk: CredentialDesk,
+}
+
+impl RecordSecrets for DeskSecrets {
+    fn read(
+        &self,
+        reference: &crate::bootstrap::SecretRef,
+        (family, key): (ConfigRecord, &str),
+    ) -> Result<zeroize::Zeroizing<String>, String> {
+        let plugins = self.plugins.upgrade().ok_or("the Station is stopping")?;
+        let catalog = self.desk.catalog.clone().unwrap_or_default();
+        self.desk.finder(plugins, catalog).read(
+            reference,
+            SecretUser::Record(family, key),
+            &mut Vec::new(),
+        )
+    }
+
+    fn moved_out_of(&self, name: &str, (family, key): (ConfigRecord, &str)) -> bool {
+        self.desk
+            .catalog
+            .as_ref()
+            .is_some_and(|catalog| catalog.secret(name).moved_out_of(family, key))
+    }
+}
+
+impl CredentialDesk {
+    /// Has `plugins` read the secrets the configuration's records name from this desk's catalog, from now on.
+    pub(super) fn serve_records(&self, plugins: &Arc<Plugins>) {
+        plugins.read_record_secrets(Arc::new(DeskSecrets {
+            plugins: Arc::downgrade(plugins),
+            desk: self.clone(),
+        }));
     }
 }
 
