@@ -1,5 +1,6 @@
 import 'package:caney/shell.dart' show ShellWords;
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 // ignore: deprecated_member_use
 import 'package:flutter_test/flutter_test.dart';
@@ -605,6 +606,45 @@ void main() {
     await tester.drag(_handle, const Offset(2000, 0));
     await tester.pumpAndSettle();
     expect(chat.width, const ChatSettings().minWidth);
+  });
+
+  testWidgets('a window she had is opened after a frame, never inside one', (
+    tester,
+  ) async {
+    await atSize(tester, const Size(1400, 900));
+    final channel = FakeChannel();
+    final board = signedIn(channel);
+    addTearDown(board.dispose);
+    final phases = <SchedulerPhase>[];
+    final chat = MoneypennyChat(
+      controller: AssistantController(
+        token: 'user-token',
+        connect: () => channel,
+      ),
+      openWindow: (context, chat, onClosed) {
+        phases.add(SchedulerBinding.instance.schedulerPhase);
+        return FakeWindow();
+      },
+    );
+    addTearDown(chat.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MissionBoardPage(
+          board: board,
+          desktopWindows: true,
+          chat: chat,
+          route: const OoRoute(OoPage.overview),
+          onRoute: (_) {},
+        ),
+      ),
+    );
+    // As when the person's record says so: no press opens it.
+    final page = chat.windowContext;
+    chat.windowContext = null;
+    chat.togglePopOut();
+    chat.windowContext = page;
+    await tester.pumpAndSettle();
+    expect(phases, [SchedulerPhase.idle]);
   });
 
   testWidgets('with desktop windows Pop out opens her window once, and closing '
