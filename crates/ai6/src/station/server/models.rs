@@ -382,6 +382,8 @@ pub(super) fn with_route<T>(
     let mut environment = base(state);
     environment.extend(routed.env.clone());
     let before = environment.clone();
+    let unreviewed = super::moved_requests::unreviewed(state, &routed, &[], &environment);
+    super::moved_requests::check_unpooled(state, None, &routed, Some(route), &unreviewed)?;
     credentials::issue_for_listing(state, holder, &routed, route, &mut environment)?;
     let leased: Vec<String> = environment
         .iter()

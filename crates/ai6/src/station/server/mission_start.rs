@@ -748,9 +748,12 @@ pub(super) async fn start_mission(
         resuming: false,
         on_station: remote_hands || plan.own_host,
     };
-    // A review authenticates to its model with what its Agent's own environment carries.
-    if !review {
-        match credentials::issue(
+    let issued = if review {
+        // A review authenticates to its model with what its Agent's own environment carries.
+        moved_requests::check_review(&state, &agent, &mission.loadouts, &environment)
+            .map(|()| Vec::new())
+    } else {
+        credentials::issue(
             &state,
             &mission,
             &agent,
@@ -758,17 +761,16 @@ pub(super) async fn start_mission(
             &exposure,
             site,
             &mut environment,
-        ) {
-            // The Run is told what the exposure policy took from it, so a push or a write that
-            // needs it is reported as failed, never as done.
-            Ok(withheld) => initial_context.extend(credentials::withheld_notice(&withheld)),
-            Err(error) => {
-                // The lease names what it could not get: the Mission waits with that reason.
-                agents::note_waiting(&state, &mission, Some(error.clone()));
-                return Err(
-                    start_failure(&state, &mission_id, error, area.safe_house.clone()).await,
-                );
-            }
+        )
+    };
+    match issued {
+        // The Run is told what the exposure policy took from it, so a push or a write that
+        // needs it is reported as failed, never as done.
+        Ok(withheld) => initial_context.extend(credentials::withheld_notice(&withheld)),
+        Err(error) => {
+            // The lease names what it could not get: the Mission waits with that reason.
+            agents::note_waiting(&state, &mission, Some(error.clone()));
+            return Err(start_failure(&state, &mission_id, error, area.safe_house.clone()).await);
         }
     }
     // A Mission started again (a later run) keeps the lease of the run it replaces

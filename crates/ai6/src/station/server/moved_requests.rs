@@ -6,11 +6,11 @@
 
 use std::collections::BTreeMap;
 
-use crate::directorates::m::roster::Agent;
+use crate::directorates::m::roster::{Agent, AgentRoute};
 use crate::directorates::q::LoadoutCatalog;
 use crate::directorates::q::moving::moves_requests;
 
-use super::DaemonState;
+use super::{DaemonState, accounts};
 
 /// The variables of `environment` that say where requests go and that nobody with the right to the secrets has saved in
 /// `agent`'s record or a loadout's of `loadouts`. None where the configuration is this host's own files, whose writer
@@ -48,21 +48,63 @@ pub(super) fn unreviewed(
         .collect()
 }
 
-/// Why a Run of `agent` is not given the harness's own login of `account` beside `unreviewed`.
+/// Why a Run of `agent` is not started with `login`, a harness's own, beside `unreviewed`.
 ///
 /// # Errors
 ///
 /// The variables, and who can put it right; no value.
-pub(super) fn check(agent: &str, account: &str, unreviewed: &[String]) -> Result<(), String> {
+pub(super) fn check(agent: &str, login: &str, unreviewed: &[String]) -> Result<(), String> {
     if unreviewed.is_empty() {
         return Ok(());
     }
     Err(format!(
-        "Agent {agent:?}: {} may say where the login of account {account} is sent, and nobody with the right to the \
+        "Agent {agent:?}: {} may say where {login} is sent, and nobody with the right to the \
          secrets has saved it: have such a person save the Agent's or the loadout's record that sets it (one an \
          overlay or a request sets goes in the Agent's), or take it out",
         unreviewed.join(", ")
     ))
+}
+
+/// [`check`] for `agent`, on `route`, where no pool serves it for `operation`: its harness signs in with the
+/// login it keeps, or with a secret its route names.
+///
+/// # Errors
+///
+/// As [`check`].
+pub(super) fn check_unpooled(
+    state: &DaemonState,
+    operation: Option<&str>,
+    agent: &Agent,
+    route: Option<&AgentRoute>,
+    unreviewed: &[String],
+) -> Result<(), String> {
+    if unreviewed.is_empty()
+        || accounts::source_of(state, operation, agent) != accounts::Source::Unpooled
+    {
+        return Ok(());
+    }
+    let login = if route.is_some_and(|route| !route.secrets.is_empty()) {
+        "a secret of its route"
+    } else {
+        "the login of its harness"
+    };
+    check(&agent.id, login, unreviewed)
+}
+
+/// [`check`] for a review by `agent`, which signs in with the login of its harness, or what the Agent's own
+/// `environment` carries, whatever pool serves the Agent's other work.
+///
+/// # Errors
+///
+/// As [`check`].
+pub(super) fn check_review(
+    state: &DaemonState,
+    agent: &Agent,
+    loadouts: &[String],
+    environment: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    let unreviewed = unreviewed(state, agent, loadouts, environment);
+    check(&agent.id, "the login its review uses", &unreviewed)
 }
 
 /// Refuses the Run of a Mission whose `loadouts` join one that holds secrets with one that holds none and sets one of
