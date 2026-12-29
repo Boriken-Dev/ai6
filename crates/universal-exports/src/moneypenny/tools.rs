@@ -891,7 +891,9 @@ static READ_TOOLS: &[ReadTool] = &[
         "A page of the AI6 guide. Call it when asked how AI6 works or what a \
                       setting means. Topics: overview, architecture, organization, access, \
                       operations, stations, theaters, missions, agents, compartments, reports, \
-                      terminals, watchdog, medical, hooks.",
+                      liaison, terminals, watchdog, medical, hooks, run-tools, cables, \
+                      credentials, loadouts, chief-of-station, identity, bohio-node, \
+                      provider-libraries.",
         FieldGuideArgs,
         |input, _| {
             let topic = input.topic.0.as_str();
