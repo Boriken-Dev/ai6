@@ -455,6 +455,22 @@ fn rollback_names_the_release_it_returned_to() {
 }
 
 #[test]
+fn a_torn_history_is_named_and_a_whole_one_is_written_with_nothing_beside_it() {
+    let install = install_with(0);
+    let layout = install.layout();
+    let file = layout.history();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let beside = || fs::read_dir(file.parent().unwrap()).unwrap().count();
+    let before = beside();
+    History::default().push(&layout, "r1").unwrap();
+    assert_eq!(beside(), before + 1);
+    let text = fs::read(&file).unwrap();
+    fs::write(&file, &text[..text.len() / 2]).unwrap();
+    let said = History::read(&layout).unwrap_err().to_string();
+    assert!(said.contains(&file.display().to_string()), "{said}");
+}
+
+#[test]
 fn pruning_keeps_current_and_node() {
     let install = install_with(0);
     let layout = install.layout();

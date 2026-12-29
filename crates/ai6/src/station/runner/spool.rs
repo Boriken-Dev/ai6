@@ -59,11 +59,7 @@ impl Spool {
             OpenOptions::new().write(true).open(&path)?.set_len(kept)?;
         }
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
-        let cursor = fs::read_to_string(dir.join(CURSOR_FILE))
-            .ok()
-            .and_then(|text| text.trim().parse::<u64>().ok())
-            .unwrap_or(0)
-            .min(events.len() as u64);
+        let cursor = read_cursor(&dir.join(CURSOR_FILE)).min(events.len() as u64);
         Ok(Self {
             dir: dir.to_path_buf(),
             file,
@@ -112,12 +108,27 @@ impl Spool {
             return Ok(());
         }
         let path = self.dir.join(CURSOR_FILE);
-        let partial = self.dir.join(format!("{CURSOR_FILE}.tmp"));
-        fs::write(&partial, format!("{seq}\n"))?;
-        fs::rename(&partial, &path)?;
+        crate::private_file::replace(&path, format!("{seq}\n").as_bytes())?;
         self.cursor = seq;
         Ok(())
     }
+}
+
+/// The sequence number kept at `path`; `0`, from which every event is read again, when there is none
+/// or it does not read.
+fn read_cursor(path: &Path) -> u64 {
+    let read = match fs::read_to_string(path) {
+        Ok(text) => text.trim().parse::<u64>().map_err(io::Error::other),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return 0,
+        Err(error) => Err(error),
+    };
+    read.unwrap_or_else(|error| {
+        tracing::warn!(
+            "{} does not read, so the Run's events are sent again from the first: {error}",
+            path.display()
+        );
+        0
+    })
 }
 
 #[cfg(test)]

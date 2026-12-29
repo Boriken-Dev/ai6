@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -357,11 +357,22 @@ impl MissionStore {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref().to_path_buf();
         let (missions, operations) = if path.exists() {
-            let bytes = fs::read(&path)?;
+            let bytes = fs::read(&path).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!(
+                        "the Mission store {} cannot be read: {error}",
+                        path.display()
+                    ),
+                )
+            })?;
             let snapshot: MissionSnapshot = serde_json::from_slice(&bytes).map_err(|error| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("Mission store: {error}"),
+                    format!(
+                        "the Mission store {} does not read: {error}",
+                        path.display()
+                    ),
                 )
             })?;
             if snapshot.version != 1
@@ -379,7 +390,10 @@ impl MissionStore {
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
-                    "Mission store has an unsupported version or invalid record",
+                    format!(
+                        "the Mission store {} has an unsupported version or an invalid record",
+                        path.display()
+                    ),
                 ));
             }
             (snapshot.missions, snapshot.operations)
@@ -1289,11 +1303,7 @@ impl MissionStore {
             operations: operations.clone(),
         })
         .map_err(io::Error::other)?;
-        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-        temporary.write_all(&bytes)?;
-        temporary.as_file().sync_all()?;
-        temporary.persist(path).map_err(|error| error.error)?;
-        Ok(())
+        crate::private_file::replace(path, &bytes)
     }
 }
 
@@ -1362,6 +1372,36 @@ mod tests {
 
     fn book() -> MissionStore {
         MissionStore::default()
+    }
+
+    #[test]
+    fn a_mission_store_that_does_not_read_is_named() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("missions.json");
+        drop(MissionStore::open(&path).unwrap());
+        let whole = fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            fs::read_dir(directory.path()).unwrap().count(),
+            1,
+            "a write leaves nothing beside the store"
+        );
+        let newer = whole.replace("\"version\":1", "\"version\":2");
+        for (text, why) in [
+            (&whole[..whole.len() / 2], "does not read"),
+            ("", "does not read"),
+            (newer.as_str(), "unsupported version"),
+        ] {
+            fs::write(&path, text).unwrap();
+            let Err(error) = MissionStore::open(&path) else {
+                panic!("{text:?} was read");
+            };
+            let said = error.to_string();
+            assert!(
+                said.contains(&path.display().to_string()) && said.contains(why),
+                "{said}"
+            );
+            assert_eq!(fs::read_to_string(&path).unwrap(), text, "left as it was");
+        }
     }
 
     #[test]

@@ -113,9 +113,9 @@ pub struct RunnerInfo {
 impl RunnerInfo {
     /// Reads `runner.json` from a runner's state directory; absent while no runner serves it.
     pub fn read(state_dir: &Path) -> io::Result<Self> {
-        let text = fs::read(state_dir.join(INFO_FILE))?;
-        serde_json::from_slice(&text)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+        let path = state_dir.join(INFO_FILE);
+        serde_json::from_slice(&fs::read(&path)?)
+            .map_err(|error| naming(&path, &io::Error::new(io::ErrorKind::InvalidData, error)))
     }
 }
 
@@ -231,11 +231,12 @@ impl RunnerHandoff {
     ///
     /// # Errors
     ///
-    /// The file exists but cannot be read or parsed.
+    /// The file exists but cannot be read or parsed; the error names it.
     pub fn in_state_dir(state_dir: &Path) -> io::Result<Self> {
-        match Self::read(&state_dir.join(SETTINGS_FILE)) {
+        let path = state_dir.join(SETTINGS_FILE);
+        match Self::read(&path) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            read => read,
+            read => read.map_err(|error| naming(&path, &error)),
         }
     }
 }
@@ -360,7 +361,7 @@ where
         )
     })?;
     let token = ensure_token(&config.state_dir)?;
-    write_atomically(
+    crate::private_file::replace(
         &config.state_dir.join(SETTINGS_FILE),
         &config.settings.to_json_bytes()?,
     )?;
@@ -384,7 +385,7 @@ where
         pid: std::process::id(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
     };
-    write_atomically(
+    crate::private_file::replace(
         &config.state_dir.join(INFO_FILE),
         &serde_json::to_vec_pretty(&info).map_err(io::Error::other)?,
     )?;
@@ -613,12 +614,6 @@ fn unix_seconds() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let partial = path.with_extension("tmp");
-    fs::write(&partial, bytes)?;
-    fs::rename(&partial, path)
-}
-
 /// The API token, created on first start and readable only by the runner's user; one an earlier
 /// release left open to others is closed, or reported when it cannot be.
 fn ensure_token(state_dir: &Path) -> io::Result<String> {
@@ -680,6 +675,17 @@ fn valid_key(key: &str) -> bool {
         && !key.starts_with('.')
 }
 
+/// The record of a Run at `path`; an error that is not [`io::ErrorKind::NotFound`] names it.
+fn read_run(path: &Path) -> io::Result<RunFile> {
+    serde_json::from_slice(&fs::read(path).map_err(|error| naming(path, &error))?)
+        .map_err(|error| naming(path, &io::Error::new(io::ErrorKind::InvalidData, error)))
+}
+
+/// `error` with the file it is about.
+fn naming(path: &Path, error: &io::Error) -> io::Error {
+    io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+}
+
 /// The Runs in the state directory. One that was live when its runner stopped ends now,
 /// with an event saying why; ended ones older than `limits.keep_ended` are removed.
 fn load_runs(state_dir: &Path, limits: &RunnerLimits) -> io::Result<BTreeMap<String, Arc<Hosted>>> {
@@ -692,11 +698,14 @@ fn load_runs(state_dir: &Path, limits: &RunnerLimits) -> io::Result<BTreeMap<Str
         if !valid_key(&key) || !dir.is_dir() {
             continue;
         }
-        let Ok(file) = fs::read(dir.join(RUN_FILE))
-            .map_err(io::Error::other)
-            .and_then(|bytes| serde_json::from_slice::<RunFile>(&bytes).map_err(io::Error::other))
-        else {
-            continue;
+        let file = match read_run(&dir.join(RUN_FILE)) {
+            Ok(file) => file,
+            // The runner stopped before the Run's record was first written.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => {
+                tracing::warn!("Run {key:?} is left out: {error}; its files stay in place");
+                continue;
+            }
         };
         if file.ended
             && now.saturating_sub(file.created_at) as f64 > limits.keep_ended.0.as_secs_f64()
@@ -780,7 +789,7 @@ impl Hosted {
             created_at: self.created_at,
         };
         if let Ok(bytes) = serde_json::to_vec_pretty(&file)
-            && let Err(error) = write_atomically(&self.dir.join(RUN_FILE), &bytes)
+            && let Err(error) = crate::private_file::replace(&self.dir.join(RUN_FILE), &bytes)
         {
             tracing::error!("Run {:?} record not written: {error}", self.key);
         }
@@ -1316,6 +1325,62 @@ mod tests {
             .to_string();
         assert!(refusal.contains("runner.pump_poll"), "{refusal}");
         assert!(!refusal.contains("hunter2"), "{refusal}");
+    }
+
+    /// What `work` logs, and its answer.
+    #[cfg(feature = "cli")]
+    fn logged<T>(work: impl FnOnce() -> T) -> (T, String) {
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(Arc::new(log.reopen().unwrap()))
+            .with_ansi(false)
+            .finish();
+        let answer = tracing::subscriber::with_default(subscriber, work);
+        (answer, fs::read_to_string(log.path()).unwrap())
+    }
+
+    #[cfg(feature = "cli")]
+    #[test]
+    fn a_torn_file_of_the_runner_is_named_and_the_other_runs_still_load() {
+        let state_dir = tempfile::tempdir().unwrap();
+        let root = state_dir.path();
+        run_on_disk(root, "whole", true, unix_seconds());
+        let torn = run_on_disk(root, "torn", true, unix_seconds()).join(RUN_FILE);
+        let text = fs::read(&torn).unwrap();
+        fs::write(&torn, &text[..text.len() / 2]).unwrap();
+        let cursor = run_on_disk(root, "unread", true, unix_seconds()).join("cursor");
+        fs::write(&cursor, "").unwrap();
+        // A Run whose runner stopped before its record was written is no torn one.
+        fs::create_dir_all(root.join(RUNS_DIR).join("begun")).unwrap();
+
+        let (runs, said) = logged(|| load_runs(root, &RunnerLimits::default()).unwrap());
+        assert_eq!(
+            runs.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["unread", "whole"]
+        );
+        for file in [&torn, &cursor] {
+            assert!(said.contains(&file.display().to_string()), "{said}");
+        }
+        assert!(!said.contains("begun"), "{said}");
+        assert_eq!(
+            fs::read(&torn).unwrap(),
+            text[..text.len() / 2],
+            "left there"
+        );
+
+        for name in [SETTINGS_FILE, INFO_FILE] {
+            let file = root.join(name);
+            fs::write(&file, "{\"runner\": {").unwrap();
+            let error = if name == SETTINGS_FILE {
+                RunnerHandoff::in_state_dir(root).map(drop)
+            } else {
+                RunnerInfo::read(root).map(drop)
+            }
+            .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            let said = error.to_string();
+            assert!(said.contains(&file.display().to_string()), "{said}");
+        }
     }
 
     #[test]

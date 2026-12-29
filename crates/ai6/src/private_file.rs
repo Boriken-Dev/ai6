@@ -10,10 +10,12 @@
 //! access list of its own that is protected from inheritance and allows the current user alone.
 //!
 //! Write every secret through this module, and tighten a secret that an older release or another
-//! program wrote with [`tighten`].
+//! program wrote with [`tighten`]. [`replace`] is also how a Station's other state files are written,
+//! so that a power loss leaves the old one or the new one, whole.
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::station::settings_status::{NoticeKind, SettingsClass, SettingsNotice};
 
@@ -36,12 +38,8 @@ fn create_new_in_place(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
 
-    let dir = match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
     // The mode is given to `open`, so the file is never readable by others, not even briefly.
-    let mut staged = tempfile::Builder::new().make_in(dir, |name| {
+    let mut staged = tempfile::Builder::new().make_in(dir_of(path), |name| {
         std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -163,19 +161,136 @@ fn sibling(path: &Path) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// The directory `path` is in.
+fn dir_of(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
+}
+
+/// How old a file of [`sibling`]'s must be to be a leftover: no write takes so long.
+const LEFTOVER: Duration = Duration::from_secs(600);
+
+/// Removes the files of [`sibling`]'s for `path` that a crash or a power loss left there. One that
+/// cannot be removed is left for the next call: nothing reads it.
+fn sweep(path: &Path) {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return;
+    };
+    for entry in std::fs::read_dir(dir_of(path))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let ours = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|found| is_sibling(found, name));
+        if ours
+            && entry
+                .metadata()
+                .and_then(|found| found.modified())
+                .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > LEFTOVER))
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Whether `found` is a name [`sibling`] gives a file beside `name`.
+fn is_sibling(found: &str, name: &str) -> bool {
+    let Some(numbers) = found
+        .strip_prefix(name)
+        .and_then(|rest| rest.strip_prefix('.'))
+        .and_then(|rest| rest.strip_suffix(".tmp"))
+    else {
+        return false;
+    };
+    let mut parts = 0;
+    numbers.split('.').all(|part| {
+        parts += 1;
+        !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
+    }) && parts == 3
+}
+
 /// Writes `bytes` to `path` with no access but its owner's, replacing any file there: a file of
-/// its own beside it is made private first and then renamed over `path`, so a reader sees the old
-/// contents or the new, and neither is ever open to others.
+/// its own beside it is made private first, written to the disk and then renamed over `path`, so a
+/// reader, or a start after a power loss, sees the old contents or the new, whole, and neither is
+/// ever open to others.
+///
+/// Written by `root` on Unix, the file belongs to its directory's owner, who reads it afterwards.
+/// On Windows a program that has `path` open without sharing its removal holds the rename off, which
+/// is tried again for two seconds.
 ///
 /// # Errors
 ///
 /// The system's; the file of its own is removed then.
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    sweep(path);
     let staged = sibling(path);
-    create_new(&staged, bytes)?;
-    std::fs::rename(&staged, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&staged);
-    })
+    stage(&staged, bytes)
+        .and_then(|()| rename_over(&staged, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&staged);
+        })
+}
+
+/// Makes `staged` private and writes `bytes` to the disk in it.
+#[cfg(unix)]
+fn stage(staged: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .mode(0o600)
+        .open(staged)?;
+    if rustix::process::geteuid().is_root() {
+        let owner = std::fs::metadata(dir_of(staged))?;
+        // The root of a container may not have the right to; the file is then its own.
+        let _ = std::os::unix::fs::fchown(&file, Some(owner.uid()), Some(owner.gid()));
+    }
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+#[cfg(windows)]
+fn stage(staged: &Path, bytes: &[u8]) -> io::Result<()> {
+    windows::create_new(staged, bytes)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn stage(staged: &Path, bytes: &[u8]) -> io::Result<()> {
+    create_new_in_place(staged, bytes)
+}
+
+#[cfg(not(windows))]
+fn rename_over(staged: &Path, path: &Path) -> io::Result<()> {
+    std::fs::rename(staged, path)
+}
+
+#[cfg(windows)]
+fn rename_over(staged: &Path, path: &Path) -> io::Result<()> {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    let mut pause = Duration::from_millis(5);
+    loop {
+        match std::fs::rename(staged, path) {
+            Err(error)
+                if error.raw_os_error().is_some_and(|code| {
+                    [ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION].contains(&code.cast_unsigned())
+                }) && std::time::Instant::now() < until =>
+            {
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_millis(100));
+            }
+            done => return done,
+        }
+    }
 }
 
 /// Takes every access but the owner's off the file at `path`: on Unix the group and other bits of
@@ -415,6 +530,9 @@ mod link_key_tests {
     }
 }
 
+#[cfg(test)]
+mod writer_tests;
+
 #[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
@@ -481,6 +599,21 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         assert_eq!(mode(&path), 0o600);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_file_root_replaces_is_its_directory_owner_s() {
+        use std::os::unix::fs::MetadataExt as _;
+        if !rustix::process::geteuid().is_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::chown(dir.path(), Some(65_534), Some(65_534)).unwrap();
+        let path = dir.path().join("state");
+        replace(&path, b"new").unwrap();
+        let found = std::fs::metadata(&path).unwrap();
+        assert_eq!((found.uid(), found.gid()), (65_534, 65_534));
+        assert_eq!(mode(&path), 0o600);
     }
 
     #[test]

@@ -371,9 +371,7 @@ impl PeerAddresses {
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let staged = self.path.with_extension("new");
-        std::fs::write(&staged, text)?;
-        std::fs::rename(staged, &self.path)
+        crate::private_file::replace(&self.path, &text)
     }
 }
 
@@ -583,9 +581,9 @@ pub fn record_succession(state_dir: &Path, old: &Identity, new: &Identity) -> Re
     let excess = links.len().saturating_sub(MAX_SUCCESSION);
     links.drain(..excess);
     let bytes = state_encoding::encode(&links).map_err(|error| error.to_string())?;
-    let staged = state_dir.join("identity.succession.new");
-    std::fs::write(&staged, bytes).map_err(|error| error.to_string())?;
-    std::fs::rename(&staged, state_dir.join(SUCCESSION_FILE)).map_err(|error| error.to_string())
+    let path = state_dir.join(SUCCESSION_FILE);
+    crate::private_file::replace(&path, &bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 /// Publishes this Station's sealing key (the one in `state_dir`) signed by `identity`, with the
@@ -1068,6 +1066,39 @@ mod tests {
         assert!(error.contains("ai6 identity rewrite"), "{error}");
         assert!(record_succession(directory.path(), &first, &second).is_err());
         assert_eq!(std::fs::read(&new).unwrap(), b"[]");
+    }
+
+    #[test]
+    fn a_torn_file_of_peers_or_of_the_succession_is_named() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = Identity::generate().unwrap();
+        let second = Identity::generate().unwrap();
+        let book = PeerAddresses::at(directory.path());
+        book.remember(&first.fingerprint(), "192.0.2.1:7").unwrap();
+        record_succession(directory.path(), &first, &second).unwrap();
+
+        let addresses = directory.path().join(ADDRESSES_FILE);
+        let succession = directory.path().join(SUCCESSION_FILE);
+        for file in [&addresses, &succession] {
+            let beside: Vec<_> = std::fs::read_dir(file.parent().unwrap())
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .filter(|name| name.ends_with(".new") || name.ends_with(".tmp"))
+                .collect();
+            assert_eq!(beside, Vec::<String>::new());
+            let bytes = std::fs::read(file).unwrap();
+            std::fs::write(file, &bytes[..bytes.len() / 2]).unwrap();
+        }
+        for (file, said) in [
+            (&addresses, book.get(&first.fingerprint()).unwrap_err()),
+            (
+                &succession,
+                sealing_succession(directory.path()).unwrap_err(),
+            ),
+        ] {
+            let said = said.to_string();
+            assert!(said.contains(&file.display().to_string()), "{said}");
+        }
     }
 
     #[test]
