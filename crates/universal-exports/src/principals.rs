@@ -5,24 +5,25 @@
 //! an access rule or a page can name a person who is not asking now. The name is for display
 //! only and decides nothing: a person never seen has no name here, and the caller shows their
 //! ID. `POST /v1/user/principals` resolves IDs and `GET /v1/user/principals?q=` finds people
-//! and groups by name, for the pickers.
+//! and groups by name, for the pickers. `GET /v1/user/principals/{subject}` says who one person
+//! is as the directory has them now; an email address is given there alone and is not kept.
 
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use ai6::{Authorizer as _, CONFIG_ACCESS, Person, PrincipalRecord};
+use ai6::{Authorizer as _, CONFIG_ACCESS, CONFIG_ACCOUNTS, Person, PrincipalRecord};
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use guatiao_serde::Serializable;
 use serde::{Deserialize, Serialize};
 
 use crate::tree::operation_request;
 use crate::{
-    ApiError, Gateway, audit_page, bearer, known_operations, operation_tree, resolve_user,
-    resource_action_allowed, unix_timestamp,
+    ApiError, Gateway, audit_page, bearer, known_operations, operation_tree, person_by_id,
+    resolve_user, resource_action_allowed, unix_timestamp,
 };
 
 /// What was last written for each person, so a request that changes nothing costs no Registry
@@ -218,10 +219,20 @@ pub(crate) struct PrincipalView {
     name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     display_name: Option<String>,
+    /// The directory's first and last name and email address, where one person is asked for and
+    /// the directory gives them; an address only to a reader who may have it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
     /// The name to show: the display name, else the account name.
     label: String,
     groups: Vec<String>,
-    last_seen: f64,
+    /// Absent for an account that has not signed in.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_seen: Option<f64>,
 }
 
 impl From<PrincipalRecord> for PrincipalView {
@@ -231,8 +242,33 @@ impl From<PrincipalRecord> for PrincipalView {
             id: person.id,
             name: person.name,
             display_name: person.display_name,
+            first_name: None,
+            last_name: None,
+            email: None,
             groups: person.groups,
-            last_seen: person.last_seen,
+            last_seen: Some(person.last_seen),
+        }
+    }
+}
+
+impl From<Person> for PrincipalView {
+    fn from(person: Person) -> Self {
+        let display_name = shown_name(&person);
+        Self {
+            label: display_name.clone().unwrap_or_else(|| person.name.clone()),
+            first_name: attribute(&person, "givenName"),
+            last_name: attribute(&person, "sn"),
+            email: person
+                .email
+                .as_deref()
+                .map(str::trim)
+                .filter(|email| !email.is_empty())
+                .map(str::to_owned),
+            id: person.id,
+            name: person.name,
+            display_name,
+            groups: person.groups,
+            last_seen: None,
         }
     }
 }
@@ -273,6 +309,88 @@ pub(crate) async fn lookup(
         people,
         groups: Vec::new(),
     }))
+}
+
+/// `GET /v1/user/principals/{subject}`: who one person is, as the directory has them now, else as
+/// they were last seen. `person:ID` is a person the gateway has seen, `account:NAME` an account it
+/// keeps. Everyone reads themself. `access.read` and `account.manage` read a person whole;
+/// `audit.read` on an Operation reads one without the email address. An account needs
+/// `account.manage`.
+pub(crate) async fn person(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(subject): Path<String>,
+) -> Result<Json<PrincipalView>, ApiError> {
+    let reader = resolve_user(&gateway, bearer(&headers)?).await?;
+    let (kind, named_as) = subject.split_once(':').ok_or_else(ApiError::bad_request)?;
+    let manages = resource_action_allowed(
+        &gateway,
+        reader.clone(),
+        CONFIG_ACCOUNTS.to_owned(),
+        "account.manage",
+    )
+    .await?;
+    let (id, account) = match kind {
+        "person" => (named_as.to_owned(), None),
+        "account" => {
+            // Without the right, a name that is not the reader's own gets one answer, whether or
+            // not there is such an account.
+            if !manages && named_as != reader.name {
+                return Err(ApiError::forbidden());
+            }
+            let accounts = gateway.accounts.clone().ok_or_else(ApiError::not_found)?;
+            let kept = tokio::task::spawn_blocking(move || accounts.accounts())
+                .await
+                .map_err(|_| ApiError::internal())?
+                .map_err(|_| ApiError::unavailable())?;
+            let account = kept.into_iter().find(|account| account.name == named_as);
+            match account {
+                Some(account) if manages || account.id == reader.id => {
+                    (account.id.clone(), Some(account))
+                }
+                Some(_) => return Err(ApiError::forbidden()),
+                None => return Err(ApiError::not_found()),
+            }
+        }
+        _ => return Err(ApiError::bad_request()),
+    };
+    let own = id == reader.id;
+    let whole = own
+        || manages
+        || resource_action_allowed(
+            &gateway,
+            reader.clone(),
+            CONFIG_ACCESS.to_owned(),
+            "access.read",
+        )
+        .await?;
+    if !whole && !may_name_others(&gateway, &reader).await? {
+        return Err(ApiError::forbidden());
+    }
+    let seen = named(&gateway, vec![id.clone()]).await?.remove(&id);
+    // The directory is not searched by whoever may name people: only those seen are read from it.
+    if !own && account.is_none() && seen.is_none() {
+        return Err(ApiError::not_found());
+    }
+    let last_seen = seen.as_ref().map(|seen| seen.last_seen);
+    let mut view = match (person_by_id(&gateway, id).await, seen, account) {
+        (Ok(person), _, _) => PrincipalView::from(person),
+        // Gone from the directory, or it does not answer.
+        (Err(_), Some(seen), _) => seen.into(),
+        (Err(_), None, Some(account)) => Person {
+            id: account.id,
+            name: account.name,
+            groups: account.groups,
+            ..Person::default()
+        }
+        .into(),
+        (Err(_), None, None) => reader.into(),
+    };
+    view.last_seen = last_seen;
+    if !whole {
+        view.email = None;
+    }
+    Ok(Json(view))
 }
 
 #[derive(Deserialize)]

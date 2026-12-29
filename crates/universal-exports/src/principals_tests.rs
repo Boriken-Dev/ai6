@@ -187,3 +187,111 @@ async fn the_picker_finds_a_person_and_a_group_by_name() {
     let (_, found) = get(&served, &served.operator, "/v1/user/principals?q=lovelace").await;
     assert_eq!(found["people"][0]["id"], "operator-007");
 }
+
+/// The operator reads the access policy, the viewer audits Operation G, and Ana holds nothing.
+const READERS: &str = r#"
+    [role.admin]
+    actions = ["access.read"]
+
+    [role.auditor]
+    actions = ["audit.read"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "*"
+    role = "admin"
+
+    [[rule]]
+    subject = "person:viewer-007"
+    scope = "operation:G"
+    role = "auditor"
+"#;
+
+#[tokio::test]
+async fn a_person_is_told_whole_to_who_reads_access_and_without_the_address_to_who_audits() {
+    let served = served_with(READERS).await;
+    let ana = crate::profile_tests::signed_in_as(&served, "ortiz-007").await;
+    seen(&served, &ana, "ortiz-007").await;
+    let path = "/v1/user/principals/person:ortiz-007";
+
+    let (status, whole) = get(&served, &served.operator, path).await;
+    assert_eq!(status, 200, "{whole}");
+    assert_eq!(whole["label"], "Ana M. Ortiz Vega");
+    assert_eq!(whole["name"], "ortiz-007");
+    assert_eq!(whole["first_name"], "Ana");
+    assert_eq!(whole["last_name"], "Ortiz Vega");
+    assert_eq!(whole["email"], "ana@example.org");
+    assert!(whole["last_seen"].is_number(), "{whole}");
+
+    let (status, audited) = get(&served, &served.viewer, path).await;
+    assert_eq!(status, 200, "{audited}");
+    assert_eq!(audited["label"], "Ana M. Ortiz Vega");
+    assert_eq!(audited["first_name"], "Ana");
+    assert!(audited.get("email").is_none(), "no field at all: {audited}");
+
+    let (status, own) = get(&served, &ana, path).await;
+    assert_eq!(status, 200, "{own}");
+    assert_eq!(own["email"], "ana@example.org", "one's own, with no right");
+
+    // The lists name people and give no address, to whoever asks.
+    let (_, listed) = get(&served, &served.operator, "/v1/user/principals?q=ortiz").await;
+    assert_eq!(listed["people"][0]["id"], "ortiz-007");
+    assert!(!listed.to_string().contains("example.org"), "{listed}");
+}
+
+#[tokio::test]
+async fn a_person_with_no_right_learns_nothing_of_another_nor_who_was_never_seen() {
+    let served = served_with(READERS).await;
+    let ana = crate::profile_tests::signed_in_as(&served, "ortiz-007").await;
+    seen(&served, &served.operator, "operator-007").await;
+    // The directory knows Ana, who has not been seen: the route is no way to search it.
+    let (status, _) = get(
+        &served,
+        &served.operator,
+        "/v1/user/principals/person:ortiz-007",
+    )
+    .await;
+    assert_eq!(status, 404);
+    let (status, _) = get(&served, &served.operator, "/v1/user/principals/ortiz-007").await;
+    assert_eq!(status, 400, "a subject says its kind");
+    for subject in [
+        "person:operator-007",
+        "person:nobody",
+        "account:operator-007",
+    ] {
+        let path = format!("/v1/user/principals/{subject}");
+        assert_eq!(get(&served, &ana, &path).await.0, 403, "{subject}");
+    }
+}
+
+#[tokio::test]
+async fn a_person_whose_directory_gives_no_name_is_told_by_what_there_is() {
+    let served = served_with(READERS).await;
+    seen(&served, &served.viewer, "viewer-007").await;
+    let (status, bare) = get(
+        &served,
+        &served.operator,
+        "/v1/user/principals/person:viewer-007",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(bare["label"], "viewer-007");
+    for absent in ["display_name", "first_name", "last_name", "email"] {
+        assert!(bare.get(absent).is_none(), "{absent}: {bare}");
+    }
+
+    // Someone the directory no longer has is told as they were last seen.
+    served
+        .registry
+        .note_principal(&ai6::PrincipalRecord::new("gone-1", "grace", 5.0).displayed_as("Grace"))
+        .unwrap();
+    let (status, gone) = get(
+        &served,
+        &served.operator,
+        "/v1/user/principals/person:gone-1",
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(gone["label"], "Grace");
+    assert_eq!(gone["last_seen"], 5.0);
+}

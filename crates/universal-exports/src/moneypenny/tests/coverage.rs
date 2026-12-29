@@ -1067,6 +1067,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     ("GET", "/v1/user/principals", Cover::Tool("principals")),
     ("POST", "/v1/user/principals", Cover::Tool("principals")),
+    (
+        "GET",
+        "/v1/user/principals/{subject}",
+        Cover::Exempt(
+            "it gives a person's email address, which her model has no use for; principals names people",
+        ),
+    ),
     ("GET", "/v1/user/profile", Cover::Tool("profile")),
     (
         "GET",

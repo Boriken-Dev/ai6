@@ -772,6 +772,7 @@ impl Gateway {
                 "/v1/user/principals",
                 get(principals::search).post(principals::lookup),
             )
+            .route("/v1/user/principals/{subject}", get(principals::person))
             .route(
                 "/v1/user/operations/{operation_id}/runs/{run_id}/context",
                 get(transcripts::mission_context),
