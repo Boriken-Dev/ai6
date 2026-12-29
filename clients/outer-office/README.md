@@ -532,7 +532,8 @@ pages and may load what they need.
 A top bar, a rail of pages and the page, Overview after sign-in. The rail groups its pages by
 what a person is asking. **Work** holds Overview, Missions, Runs, Charges, Green Ink, Briefings, Tasks,
 Reports and Sleepers. **Operations and people** holds Operations and Agents, including Agent roles.
-**Quartermaster** holds Loadouts, Overlays, MCP Servers, Account Pools, Sandboxes and Secrets.
+**Quartermaster** holds Loadouts, Overlays, MCP Servers, Account Pools, Sandboxes and the Vault (page `secrets`:
+the secrets, and under Connections the stores they come from).
 **Machines** holds Stations and Theaters. **Administration** holds Access, Compartments, System
 settings, Timeline and Audit. A page shows only with its permission, and a group with no page
 left does not show. From 1200 px wide the rail has labels beside its icons; from 900 px it is

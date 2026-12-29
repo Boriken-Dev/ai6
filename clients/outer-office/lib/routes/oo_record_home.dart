@@ -35,7 +35,7 @@ enum OoRecordHome {
   secret('secrets', 'Secrets', OoPage.secrets, 'secrets'),
   secretProvider(
     'secret_providers',
-    'Secret providers',
+    'Connections',
     OoPage.secrets,
     'secret_providers',
   ),

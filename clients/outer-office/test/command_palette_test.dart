@@ -57,6 +57,27 @@ void main() {
     });
   }
 
+  for (final (words, title) in [
+    ('vault', 'Vault'),
+    ('secrets', 'Vault'),
+    ('passwords', 'Vault'),
+    ('secret providers', 'Connections'),
+  ]) {
+    testWidgets('finds the Vault by "$words"', (tester) async {
+      await demoAt(tester, const Size(1400, 900));
+      await openPalette(tester);
+      await query(tester, words);
+      await tester.tap(result(title));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ConfigurationRecords>(find.byType(ConfigurationRecords))
+            .kind,
+        title == 'Vault' ? 'secrets' : 'secret_providers',
+      );
+    });
+  }
+
   testWidgets('finds a setting and opens its section', (tester) async {
     await demoAt(tester, const Size(1400, 900));
     await openPalette(tester);

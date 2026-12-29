@@ -48,7 +48,7 @@ Iterable<OoSearchEntry> boardSearch({
       page.label,
       '',
       OoRoute(page),
-      keywords: page.id,
+      keywords: '${page.id} ${page.also}',
     );
   }
   for (final home in OoRecordHome.values) {

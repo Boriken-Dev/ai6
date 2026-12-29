@@ -101,7 +101,7 @@ void main() {
           'MCP Servers',
           'Account Pools',
           'Sandboxes',
-          'Secrets',
+          'Vault',
         ],
         'Machines': ['Stations', 'Theaters'],
         'Administration': [
@@ -113,6 +113,23 @@ void main() {
         ],
       },
     );
+  });
+
+  testWidgets('the Vault has the secrets and the stores they come from', (
+    tester,
+  ) async {
+    await demoOpenAt(tester, const Size(1400, 1550), '/secrets');
+    expect(find.byKey(SectionRail.entryKey('secrets')), findsOneWidget);
+    expect(find.text('Vault'), findsWidgets);
+    expect(
+      find.text(
+        'Passwords, keys and other secrets, and the stores they come from.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Secrets'), findsWidgets);
+    expect(find.text('Connections'), findsWidgets);
+    expect(find.text('Secret providers'), findsNothing);
   });
 
   testWidgets('a legacy cover bookmark opens its System settings section', (

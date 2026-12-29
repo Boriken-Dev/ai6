@@ -552,7 +552,8 @@ pub(crate) fn describe() -> String {
         "An app page link is app:/<page>?key=value&..., each value percent-encoded, every key \
          optional: {}. mission_id and subtree (true: the Operation and every Operation under it) need \
          operation_id, theater_id needs station_id, and audit takes operation_id or station_id. \
-         Board states: {}. Example: \
+         Board states: {}. The app calls the secrets page Vault, and its secret_providers \
+         section Connections. Example: \
          [failed Missions of G](app:/missions?operation_id=G&state=failed).",
         pages.join("; "),
         STATES.join(", ")
@@ -919,6 +920,13 @@ mod tests {
         fn to_json(&self) -> Value {
             serde_json::to_value(self.view()).unwrap()
         }
+    }
+
+    #[test]
+    fn she_is_told_what_the_app_calls_the_secrets_page() {
+        let told = describe();
+        assert!(told.contains("secrets (section: secrets|secret_providers"));
+        assert!(told.contains("The app calls the secrets page Vault"));
     }
 
     /// A Mission as the board lists it.
