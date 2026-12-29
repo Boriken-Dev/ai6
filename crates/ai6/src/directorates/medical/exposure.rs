@@ -234,13 +234,13 @@ impl ExposurePolicy {
 )]
 #[map(deny_unknown_fields)]
 pub struct ExposureDefinition {
-    /// A starting point the values below replace.
+    /// A starting point the values below replace. Default: `strict`.
     #[schema(title = "Starting point")]
     preset: Option<ExposurePreset>,
-    /// What applies to a Run once it has read outside text.
+    /// What applies to a Run once it has read outside text. Default: the preset's.
     #[schema(title = "Restrictions")]
     restrict: Option<Vec<Restriction>>,
-    /// The tools whose results count as outside text.
+    /// The tools whose results count as outside text. Default: `WebFetch`, `WebSearch`.
     #[schema(title = "Tools that read outside text")]
     tools: Option<Vec<String>>,
 }

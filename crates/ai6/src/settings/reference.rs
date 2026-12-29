@@ -13,16 +13,23 @@ use guatiao::{Number, Tag, TryAsRef, Value};
 use super::{fields, schema, wire_dart};
 
 /// The docs holding generated tables, from the repository's root.
-pub const DOCS: [&str; 9] = [
+pub const DOCS: [&str; 16] = [
     "docs/configuration.md",
     "docs/policies.md",
     "docs/records.md",
     "docs/clients.md",
     "docs/operations.md",
+    "docs/missions.md",
+    "docs/medical.md",
+    "docs/agents.md",
+    "docs/credentials.md",
+    "docs/reports.md",
     "docs/assistant.md",
+    "docs/access.md",
     "docs/compartments.md",
     "docs/review.md",
     "docs/charges.md",
+    "docs/liaison.md",
 ];
 
 /// What Outer Office reads of `[oo]`, from the repository's root: the schema, the form and each
@@ -116,10 +123,11 @@ fn shown(value: &Value, format: Option<&str>) -> String {
         return format!("`{flag}`");
     }
     if let Ok(word) = <&str>::try_from(value) {
-        return if word == "none" {
-            "none".to_owned()
-        } else {
-            format!("`{word}`")
+        return match word {
+            // Backticks around nothing would be printed as they are.
+            "" => "empty".to_owned(),
+            "none" => "none".to_owned(),
+            _ => format!("`{word}`"),
         };
     }
     if let Ok(list) = <&[Value]>::try_from(value) {
@@ -535,70 +543,20 @@ mod tests {
         );
     }
 
-    /// The sections that have settings of their own and no generated table in any doc yet: their
-    /// keys are narrated in the prose of `docs/` or reached by the record forms, and a table for each
-    /// is still owed. A new settings struct is not on it: the test below fails until
-    /// it has a table in a doc (a `<!-- schema:SECTION:begin -->` pair, written by this program) or is
-    /// named here.
-    const UNTABLED: &[&str] = &[
-        "record.station.denials",
-        "record.station.placement",
-        "record.station.ops",
-        "record.unex.passkey",
-        "record.assistant",
-        "record.assistant.org",
-        "record.assistant.external",
-        "record.operation",
-        "record.operation.workspace",
-        "record.operation.cover_identity",
-        "record.operation.budget",
-        "record.operation.subtree",
-        "record.operation.exposure",
-        "record.operation.quarantine",
-        "record.operation.green_ink",
-        "record.operation.review",
-        "record.operation.harness",
-        "record.operation.promotion.field",
-        "record.operation.promotion.00",
-        "record.operation.scorecard",
-        "record.operation.retention",
-        "record.agent",
-        "record.agent.limits",
-        "record.agent.budget",
-        "record.role",
-        "record.role.review",
-        "record.cover",
-        "record.roster",
-        "record.roster.reports",
-        "record.roster.usage",
-        "record.roster.model_check",
-        "record.compartment",
-        "record.review.arbiter",
-        "record.registry.limits.agent_links",
-        "record.registry.limits.api_keys",
-        "record.registry.limits.holds",
-        "record.registry.limits.mail",
-        "record.registry.limits.principals",
-        "record.cache",
-        "record.source.status_labels",
-        "record.source.status_transitions",
-        "record.source.decisions",
-        "record.source.preflight",
-        "unex",
-        "unex.plugins",
-        "unex.access",
-        "unex.pages",
-        "unex.tls",
-        "unex.link",
-        "unex.liaison",
-        "station",
-        "station.plugins",
-        "station.identity",
-        "station.secrets",
-        "station.peers",
-        "station.node",
-        "oo.agents",
-        "oo.secret_prompts",
+    /// Tables with no generated copy of their own, each with the section whose table it is too:
+    /// one struct read at two places, so a second copy would say the same words.
+    const UNTABLED: &[(&str, &str)] = &[
+        (
+            "record.operation.promotion.00",
+            "record.operation.promotion.field",
+        ),
+        ("record.role.review", "record.operation.review"),
+        ("record.agent.budget", "record.operation.budget"),
+        (
+            "record.source.status_transitions",
+            "record.source.status_labels",
+        ),
+        ("unex.plugins", "station.plugins"),
     ];
 
     /// What a doc says of the sections that have a generated table.
@@ -624,7 +582,8 @@ mod tests {
         let mut missing = Vec::new();
         for (section, _) in super::super::sections() {
             let has_settings = table(&section).is_ok_and(|text| text.lines().count() > 2);
-            if has_settings && !tabled.contains(&section) && !UNTABLED.contains(&section.as_str()) {
+            let twin = UNTABLED.iter().any(|(name, _)| *name == section);
+            if has_settings && !tabled.contains(&section) && !twin {
                 missing.push(section);
             }
         }
@@ -635,11 +594,54 @@ mod tests {
              the section in UNTABLED with a reason:\n{}",
             missing.join("\n")
         );
-        for named in UNTABLED {
+        for (section, twin) in UNTABLED {
             assert!(
-                !tabled.contains(*named),
-                "{named} has a table now: take it off UNTABLED"
+                !tabled.contains(*section),
+                "{section} has a table now: take it off UNTABLED"
             );
+            assert!(tabled.contains(*twin), "{twin} has no table");
+            assert_eq!(table(section), table(twin), "{section} is not {twin}");
+        }
+    }
+
+    #[test]
+    fn an_empty_default_is_said_in_a_word() {
+        let table = table("record.charge").unwrap();
+        assert!(table.contains("| `orders` | empty |"), "{table}");
+    }
+
+    #[test]
+    fn a_help_text_says_what_a_person_can_act_on() {
+        for (section, words) in [
+            (
+                "record.assistant",
+                "**Script programs.** The programs her scripts may run. |",
+            ),
+            (
+                "unex",
+                "Unset, a Station publishes nothing and `ai6ctl` tries its loopback default. |",
+            ),
+            (
+                "record.registry.limits.holds",
+                "| `holds` | 10,000 | **Holds kept.** ",
+            ),
+            ("record.unex.passkey", "Empty offers all three. |"),
+            (
+                "record.unex.passkey",
+                "Empty takes `[unex] public_origin`. |",
+            ),
+            (
+                "record.operation.green_ink",
+                "| `requesters` | `field`, `00` |",
+            ),
+            ("record.operation.budget", "| `warn_at` | 0.8 |"),
+            (
+                "record.operation.exposure",
+                "| `tools` | `WebFetch`, `WebSearch` |",
+            ),
+        ] {
+            let table = table(section).unwrap();
+            assert!(table.contains(words), "{words}\n{table}");
         }
     }
     #[test]

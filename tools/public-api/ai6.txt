@@ -15745,7 +15745,7 @@ pub fn ai6::providers::uri_keys(&guatiao::value::value::Value) -> alloc::vec::Ve
 pub type ai6::providers::Reports = [(alloc::string::String, alloc::vec::Vec<ai6::providers::ProviderEntry>)]
 pub mod ai6::settings
 pub mod ai6::settings::reference
-pub const ai6::settings::reference::DOCS: [&str; 9]
+pub const ai6::settings::reference::DOCS: [&str; 16]
 pub const ai6::settings::reference::OO_DART: &str
 pub fn ai6::settings::reference::models() -> core::result::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>, alloc::string::String>
 pub fn ai6::settings::reference::rewritten(&str) -> core::result::Result<alloc::string::String, alloc::string::String>

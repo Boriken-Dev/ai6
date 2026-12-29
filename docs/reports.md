@@ -618,6 +618,20 @@ rating_confirms = ["mission_done", "mission_failed", "decision_approved"]
 rating_bands = [90, 75, 50, 25]                                    # percent confirmed for A, B, C, D; below, E
 ```
 
+The `[roster.reports]` table takes these keys:
+
+<!-- schema:record.roster.reports:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `classifications` | `unclassified`, `restricted`, `confidential` | **Classifications, lowest first.** A Report carries one of these or none, which is the lowest; reading it needs a clearance at or above it. |
+| `handlings` | `operation`, `compartments`, `peers` | **Handling marks, narrowest first.** How far a Report may go. |
+| `priorities` | `critical`, `high`, `normal`, `low` | **Priorities, most urgent first.** A Report's proposed or assessed urgency; one without comes last. |
+| `rating_min_reports` | 5 | **Counted Reports before a source is rated.** How many of a source's closed Reports the rule counts before it is rated; until then it stays `F`. |
+| `rating_counts` | `mission_done`, `mission_failed`, `decision_approved`, `decision_rejected`, `no_action` | **Outcomes that count toward a rating.** The outcomes of a closed Report that count toward its source's rating: `mission_done`, `mission_failed`, `decision_approved`, `decision_rejected`, `duplicate`, `related`, `no_action`. |
+| `rating_confirms` | `mission_done`, `mission_failed`, `decision_approved` | **Counted outcomes that confirm a source.** The counted outcomes that show the Report was right. |
+| `rating_bands` | 90, 75, 50, 25 | **Percent confirmed for A, B, C and D.** Percent of counted Reports confirmed at which a source is rated `A`, `B`, `C` and `D`, highest first; below the last it is `E`. |
+<!-- schema:record.roster.reports:end -->
+
 A Report filed or remarked with a value outside these lists is refused. One already stored with a
 classification since removed from the list is shown to nobody but by its ID and markings.
 

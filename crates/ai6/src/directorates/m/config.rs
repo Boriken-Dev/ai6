@@ -1383,7 +1383,7 @@ pub struct UnexPasskey {
     #[schema(title = "Relying party name")]
     pub rp_name: Option<String>,
     /// The origins a passkey may be used from, each a scheme, a host and optionally a port, the
-    /// host being the relying party ID or under it. Default: `[unex] public_origin`.
+    /// host being the relying party ID or under it. Empty takes `[unex] public_origin`.
     #[schema(title = "Origins")]
     #[map(default)]
     pub origins: Vec<String>,
@@ -1400,7 +1400,7 @@ pub struct UnexPasskey {
     #[schema(title = "Attestation")]
     pub attestation: Option<String>,
     /// The signature algorithms a registration offers, in order: `es256`, `es384`, `rs256`.
-    /// Default: those three.
+    /// Empty offers all three.
     #[schema(title = "Algorithms")]
     #[map(default)]
     pub algorithms: Vec<String>,

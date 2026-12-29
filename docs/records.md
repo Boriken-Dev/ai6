@@ -413,6 +413,59 @@ it.
 | `controls` | 32 | **Controls waiting per charge.** Controls waiting for a charge's Station; past it a control is refused. |
 <!-- schema:record.registry.limits.charges:end -->
 
+`[registry.limits.principals]`: the people seen signing in.
+
+<!-- schema:record.registry.limits.principals:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `record_bytes` | 16 KiB | **Largest person record.** Bytes of one person's record. |
+| `principals` | 1,000,000 | People kept. |
+| `groups` | 1,024 | **Groups on a person.** Groups kept on one person. |
+| `text_bytes` | 512 | **Longest ID, name or group.** Bytes of a person's ID, names and each group. |
+| `refresh` | 300 | **Sighting refresh.** How old a person's last sighting may be before another sign-in writes it again; a changed name or group is written at once. |
+<!-- schema:record.registry.limits.principals:end -->
+
+`[registry.limits.api_keys]`: personal [API keys](access.md#api-keys).
+
+<!-- schema:record.registry.limits.api_keys:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `record_bytes` | 16 KiB | **Largest key record.** Bytes of one key's record. |
+| `keys` | 100,000 | **Keys kept.** Personal API keys kept. |
+| `scopes` | 256 | **Scopes on a key.** Scopes on one key. |
+| `text_bytes` | 512 | **Longest key name or scope.** Bytes of a key's name, owner and each scope. |
+<!-- schema:record.registry.limits.api_keys:end -->
+
+`[registry.limits.agent_links]`: links to people's [own agents](assistant.md#your-own-agent).
+
+<!-- schema:record.registry.limits.agent_links:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `record_bytes` | 4 KiB | **Largest link record.** Bytes of one link's record. |
+| `links` | 100,000 | **Links kept.** Links to a person's own agents that stand; a revoked one is no longer counted. |
+| `revoked_keep` | 7,776,000 (90 days) | **Keep a revoked link for.** Seconds a revoked link is kept for the person to see; past it the next bind removes it. |
+| `pending_ttl` | 86,400 (a day) | **A link waits to be confirmed for.** Seconds a link may wait for its person to confirm it; past it the link no longer counts and the next bind removes it. |
+| `text_bytes` | 512 | **Longest link label.** Bytes of a link's label, person and peer ID. |
+<!-- schema:record.registry.limits.agent_links:end -->
+
+`[registry.limits.holds]`: Agents and routes held out of use.
+
+<!-- schema:record.registry.limits.holds:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `record_bytes` | 16 KiB | **Largest hold.** Bytes of one hold. |
+| `holds` | 10,000 | **Holds kept.** Holds on Agents and routes the Registry keeps; past it a new one is refused. |
+| `text_bytes` | 2 KiB | **Longest reason, holder or route name.** Bytes of a hold's reason, holder and route names. |
+<!-- schema:record.registry.limits.holds:end -->
+
+`[registry.limits.mail]`: what the gateways that share a Registry mail each other.
+
+<!-- schema:record.registry.limits.mail:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `body_bytes` | 2 MiB | **Largest piece of mail.** Bytes of one piece of mail as the Registry holds it (sealed, so about a third more than what it says). The default carries the largest answer a Station gives a gateway (`[assistant.gateway] source_answer_bytes` at its default); a smaller bound refuses the answers past it. |
+<!-- schema:record.registry.limits.mail:end -->
+
 ### Importing what an `ai6.cfg` set
 
 A deployment that set these limits in `ai6.cfg` moves them once. Copy each `[registry.limits.*]` table
@@ -431,15 +484,17 @@ values; a Run already running keeps the lifetime it started with. It is edited l
 families (Outer Office's System settings page, `ai6ctl edit cache settings`, the gateway's
 `/v1/user/roster/cache` routes under `config.read` and `config.manage` on `config:cache`).
 
-| Key | Kind of Run | Default |
+<!-- schema:record.cache:begin -->
+| Key | Default | Meaning |
 | --- | --- | --- |
-| `mission` | a Mission's Run | `short` |
-| `sleeper` | a Run of a Sleeper's window | `short` |
-| `review` | a Run reviewing a Mission's plan or output | `short` |
-| `charge` | a charge's turn, and its triage Agent's | unset: follows how often the charge wakes |
-| `assistant` | Moneypenny's conversation | `long` |
-| `charge_long_from` | seconds: a charge waking at least this often asks for `long` | 300 |
-| `charge_long_to` | seconds: a charge waking less often than this asks for `short` | 3300 |
+| `mission` | see meaning | **A Mission's Run.** A Mission's Run. Default: short (about five minutes). `default` leaves the harness's own choice, which on a subscription is one hour. |
+| `sleeper` | short | **A Sleeper's window.** A Run of a Sleeper's window. |
+| `review` | short | **A review.** A review of a Mission's plan or output. |
+| `charge` | none | **A charge's turn.** A charge's turn and its triage turn. Unset: the lifetime follows how often the charge wakes (`charge_long_from` and `charge_long_to`). |
+| `assistant` | see meaning | **Moneypenny.** Moneypenny's conversation. Default: long (about an hour), since a person is waiting on it and writes again within the hour. |
+| `charge_long_from` | 300 | **Long cache for a charge waking at least every.** A charge that wakes at least this often, in seconds, but not more often than `charge_long_to` allows, asks for the long cache: a second read inside the hour pays back its 2 times write. A charge that wakes more often reads the short cache on every turn. |
+| `charge_long_to` | 3,300 | **Short cache again for a charge waking less often than.** A charge that wakes less often than this, in seconds, writes a cache nothing reads inside the hour, so it asks for the short one. |
+<!-- schema:record.cache:end -->
 
 A value is `default` (the harness's own choice, which on a Claude Code subscription is the 1-hour
 cache), `off`, `short` (about five minutes) or `long` (about an hour). The short cache is written at
@@ -521,6 +576,19 @@ and keeps each provider's digest.
   key, when its settings are not the chosen provider's, and when the provider is not one any host
   reports of that kind while other hosts report providers of that kind. A provider no Station reports
   is not judged: the Stations may be down.
+
+## The `roster` record
+
+The `[roster]` table of the global `operations` file bounds the tree of Operations and the
+size of a compartment. Its other tables are with [Reports](reports.md#settings),
+[usage](credentials.md#reading-usage-again) and [routes](credentials.md#routes).
+
+<!-- schema:record.roster:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `max_operation_depth` | 64 | **Deepest Operation tree.** How many levels the tree of Operations may have, a root being the first. A missing parent or a cycle is refused whatever this says. |
+| `max_compartment_rules` | 10,000 | **Largest compartment.** How many read-in and cover pairs one compartment may have. |
+<!-- schema:record.roster:end -->
 
 ## The `station` record
 
@@ -1563,6 +1631,34 @@ dark; a change applies at its restart.
 | `first_byte_wait` | 10 | **First byte time.** Seconds a connection to a port the Station shares with its node (the API port, and the peers port) has to send its first byte, which tells a Bohío link from HTTP and from TLS; a silent connection is closed. |
 | `first_byte_waiting` | 256 | **Silent connections.** Connections to the API port that may be waiting to send their first byte at one time; past it the one that has waited longest is closed. The peers port has `[station.peers] max_connections`. |
 <!-- schema:record.station.node:end -->
+
+`[denials]`: the calls of a Run that were refused.
+
+<!-- schema:record.station.denials:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `kept` | 20 | **Refused calls kept.** Refused calls a Mission keeps of its last turn; past it the rest are counted and left out. |
+| `target_bytes` | 200 | **Longest target of a refused call.** Bytes of what a refused call reached (a path, a command, an address) that are kept; the rest is cut, and a credential in it is replaced first. |
+| `core_tools` | `Bash`, `PowerShell`, `Read`, `Edit`, `Write` | **Core tools whose refusal fails a re-attached Mission.** Tools a Mission needs to do any work. A Mission whose Run was taken up again after a Station restart and finishes with a call of one of them refused is failed, not done: the gate that holds its calls may have lost its Station. Empty never fails one. |
+<!-- schema:record.station.denials:end -->
+
+`[placement]`: how Missions are shared among Agents that rank the same.
+
+<!-- schema:record.station.placement:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `spread` | `true` | **Spread Missions over equal Agents.** Whether Agents of equal priority share Missions: the one whose accounts have the most quota left goes first, and Agents with the same quota take turns, the one used longest ago first. Off, equal Agents keep the order of their codenames, as priority alone leaves them. |
+<!-- schema:record.station.placement:end -->
+
+`[ops]`: where this Station keeps [Operations' checkouts](operations.md#operations), when they
+are not where the Operation's `path` says.
+
+<!-- schema:record.station.ops:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `base` | see meaning | **Operations directory.** The directory this Station reads an Operation's relative `path`, `config` and `workspace.source` from, so one Operation record serves Stations whose file systems differ (a Windows outstation, a Linux server). An absolute path is kept as written. Default: none, and a relative path is the Station's working directory's. |
+| `paths` | none | **Checkout paths.** Where this Station keeps the checkout of an Operation, by Operation: replaces the Operation's own `path` on this Station, so one Operation serves hosts whose path conventions differ and no one absolute path names the checkout on all of them. A relative path is rooted at `base`. Default: none, the Operation's `path` is used. |
+<!-- schema:record.station.ops:end -->
 
 The `cables` record takes `grants`, `inbound` and `channels`, and the relay's limits:
 `max_fanout` (Agent Runs one broadcast may reach, default 100), `sender_rate` and

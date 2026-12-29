@@ -257,6 +257,15 @@ settled_missions = "30d"   # 45s, 90m, 12h or 30d; unset keeps every Mission
 max_per_pass = 100         # most Missions one pass removes from the Operation, oldest first; "none" lifts it
 ```
 
+The `retention` table takes these keys:
+
+<!-- schema:record.operation.retention:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `settled_missions` | none | **Keep settled Missions for.** How long a done or failed Mission is kept after it settled, such as `30d`, `12h`, `90m` or `45s`. Leave it empty to keep every Mission: nothing is purged unless this is set. |
+| `max_per_pass` | 100 | **Most Missions one pass removes.** Missions one pass removes from this Operation, oldest first; `none` removes every one that is due. |
+<!-- schema:record.operation.retention:end -->
+
 A Mission is old once its last Run ended that long ago, or once its brief was made when it never had a
 Run; a brief with neither time is never purged, and neither is a Mission that is queued, working or has
 a live Run. The Headquarters Station (the elected one, so two Stations never purge at once) runs a pass at

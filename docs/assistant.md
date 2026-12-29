@@ -438,6 +438,15 @@ write = false
 repo = "https://git.example/org/handbook.git"
 ```
 
+`[assistant.org]`, and each `[assistant.shared.<group>]`, takes these keys:
+
+<!-- schema:record.assistant.org:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `repo` | none | **Repository.** The repository's address: a URL, user@host:path or a local path. |
+| `write` | `false` | **Change without confirming.** Let a member's change through without a proposal to confirm: it is applied as asked. |
+<!-- schema:record.assistant.org:end -->
+
 `{person_digest}` (16 hex digits of the SHA-256 of the person's identifier) works for every
 identifier and is the one to use. `{person}` is the identifier itself, and only when it is 1
 to 64 lowercase letters, digits, `.`, `_`, `@` and `-` not starting with `.`: any other
@@ -1928,14 +1937,18 @@ records the person may read are found, the records run out or `[unex.timeline] a
 `x-audit-next` then holds the `AT~ID` of the last record read, which `before` (a parameter of the route and of the tool) takes to
 read on. To find an earlier action, pass its name or prefix as `action` to the `audit` tool, for example `mission.create`.
 
-| Setting | Default |
-| --- | --- |
-| `assistant.external` on `config:assistant` | Held by every seeded role |
-| `[assistant.external] session_token_ttl` | 900 seconds |
-| `[assistant.external] session_tokens` | 4 per person |
-| `[unex.gateway] mcp_requests_per_minute` | 120 per person via the assistant record when omitted |
-| `[assistant.external] proposals` | 16 waiting per person |
-| `[assistant.external] proposal_ttl` | 86,400 seconds |
+Every seeded role holds `assistant.external` on `config:assistant`. The
+`[assistant.external]` table takes these keys:
+
+<!-- schema:record.assistant.external:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `session_token_ttl` | 900 | **A session token lasts.** Seconds a session token, which a signed-in person makes for an assistant they run interactively, is accepted. It is not renewed: the person makes another. |
+| `session_tokens` | 4 | **Session tokens per person.** Session tokens one person holds at once; the oldest is withdrawn to make room. |
+| `tool_calls_per_minute` | 120 | **Outside assistant requests a minute per person.** Requests one person may make at `/v1/mcp` in a minute when the gateway record omits `[gateway] mcp_requests_per_minute`. |
+| `proposals` | 16 | **Proposals waiting per person.** Proposals from assistants outside AI6 that wait for one person's confirmation at once; past it a proposal tool answers the limit. |
+| `proposal_ttl` | 86,400 (a day) | **An outside proposal waits.** Seconds a proposal from an assistant outside AI6 waits for the person's confirmation. |
+<!-- schema:record.assistant.external:end -->
 
 ### What changed, and what was queued
 
@@ -2264,3 +2277,25 @@ person's or everyone's for someone who holds both actions.
 | Skills | none | `[assistant] skills`, each `overlay/skill` |
 | Narrower scripts, network and skills for a group or a person | none | `[assistant.group.<group>]`, `[assistant.person.<id>]` |
 | Load a skill that grants tools, registers hooks or runs commands | no | `[assistant] skills_allow_tools` |
+
+The `assistant` record's own keys. Its `limits`, `desk`, `gateway` and `pages` tables are
+[Moneypenny's limits](records.md#moneypennys-limits).
+
+<!-- schema:record.assistant:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `personal_repo` | none | **Personal repository.** Where each person's work is kept: a repository address with {person} or {person_digest} in it. Leave it empty to keep none. |
+| `shared` | none | **Repositories teams share.** A repository a directory group shares with her, by group name. |
+| `conversations_private` | `true` | **Keep conversations private.** Keep every conversation with her private work: a route whose source trains on what it is sent is never chosen for one. Default: on. |
+| `allow_elevated` | `false` | **Run on an elevated Station.** Let her run on a Station that runs as an administrator (root, or an elevated Windows token): her scripts and harness then hold that account's reach. |
+| `interpreters` | `python3` | **Script programs.** The programs her scripts may run. |
+| `loadouts` | none | **Loadouts.** The catalog loadouts (`[loadout.<id>]`) her conversations are handed the environment of, combined in the order listed: she is a persona and the operator picks her tools. Only what reaches her model is passed on. Default: none. |
+| `network` | `denied` | **Network.** What her web tools and scripts may reach besides her own tools. |
+| `allowed_hosts` | none | **Hosts she may reach.** The hosts she may reach when the network is limited. |
+| `denied_networks` | none | **Networks she may not reach.** Networks she may not reach when the network is open, such as 10.0.0.0/8. |
+| `unsandboxed_scripts` | `false` | **Run scripts without the sandbox.** Run her scripts outside the harness's sandbox, so they reach whatever the Station's account reaches. |
+| `skills` | none | **Skill catalog.** The skills she may use, each `overlay/skill`: the skill `skill` of the overlay record `overlay`. Nothing else of the overlay (`bin/`, `lib/`) is given to her. |
+| `skills_allow_tools` | `false` | **Let skills ask for tools.** Let a skill ask for tools of its own: a skill whose front matter grants tools or runs commands then loads. |
+| `group` | none | **For a group.** What she may do for the members of a directory group, by group name. It can only narrow the settings above. |
+| `person` | none | **For a person.** What she may do for one person, by person ID. It can only narrow the settings above. |
+<!-- schema:record.assistant:end -->

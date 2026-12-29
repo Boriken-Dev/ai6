@@ -639,14 +639,33 @@ step, and keep their own. The provider is coqui-access's passkey provider, built
 tables, so every gateway sharing the Registry finishes a ceremony another began; what it keeps of a
 passkey (the credential's key, a registration's or a challenge's state) is sealed with
 `[unex] factor_key` as a one-time code secret is, so without a usable key the gateway does not start
-with passkeys enabled. The table's settings (`rp_id`, `rp_name`, `origins`, `user_verification`,
-`resident_key`, `attestation`, `algorithms`, `reject_synced`, `enrol_seconds`, `ceremony_seconds`,
-`max_credentials`, `ceremonies_per_source`, `ceremonies_total` and `counter_regression`) are listed in
-[the settings reference](records.md); every one has the provider's own default, and `rp_id` and
-`origins` come from `public_origin` when left out. A synced passkey (one the platform copies between
+with passkeys enabled.
+A synced passkey (one the platform copies between
 devices) is accepted unless `reject_synced` says otherwise. A passkey names its own person, so it is
 a first step; a policy lists it as `passkey`, by the ID `coqui_access_passkey` in a `providers`
 condition:
+
+The `[unex.passkey]` table of the `unex` record takes these keys:
+
+<!-- schema:record.unex.passkey:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `enabled` | `false` | **Sign in with passkeys.** Whether people sign in with a passkey and register one. Default: false. |
+| `rp_id` | see meaning | **Relying party ID.** The relying party ID: the registrable domain a passkey is bound to. Default: the host of `[unex] public_origin`. |
+| `rp_name` | the relying party ID | **Relying party name.** What the browser shows of the relying party. |
+| `origins` | none | **Origins.** The origins a passkey may be used from, each a scheme, a host and optionally a port, the host being the relying party ID or under it. Empty takes `[unex] public_origin`. |
+| `user_verification` | `required` | **User verification.** Whether the person must be verified (a PIN, a fingerprint, a face): `required`, `preferred` or `discouraged`. |
+| `resident_key` | `required` | **Discoverable credentials.** Whether a registration asks for a discoverable credential, so a person signs in with no name typed: `required` or `discouraged`. |
+| `attestation` | `none` | **Attestation.** What a registration asks the authenticator to say about itself: `none`, `indirect` or `direct`. |
+| `algorithms` | none | **Algorithms.** The signature algorithms a registration offers, in order: `es256`, `es384`, `rs256`. Empty offers all three. |
+| `reject_synced` | `false` | **Refuse synced passkeys.** Whether a passkey the platform syncs between devices is refused, at registration and at sign-in. Default: false; synced passkeys are accepted. |
+| `enrol_seconds` | 600 | **A registration waits.** Seconds a registration waits for the browser's answer. |
+| `ceremony_seconds` | 300 | **A sign-in challenge lives.** Seconds a sign-in challenge lives, and the timeout the browser is told. |
+| `max_credentials` | 16 | **Passkeys per person.** The most passkeys one person may hold. |
+| `ceremonies_per_source` | 8 | **Waiting challenges per source.** Challenges one source (an IPv4 address, or an IPv6 /64) may have waiting for an answer. |
+| `ceremonies_total` | 1,024 | **Waiting challenges in all.** Challenges waiting for an answer in all. |
+| `counter_regression` | `disable` | **A counter that does not rise.** What an answer whose signature counter did not rise does: `disable` the passkey, or only `refuse` the answer. |
+<!-- schema:record.unex.passkey:end -->
 
 ```toml
 # unex.toml. A password or a passkey from the office network; from anywhere else a passkey alone,

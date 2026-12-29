@@ -84,6 +84,68 @@ purpose = "Own a bounded Mission and coordinate its delivery within the Operatio
 policy = "Follow the Mission brief and Operation rules; request authorization for restricted actions."
 ```
 
+An `[agent.<codename>]` record takes these keys. Its `budget` table is on the
+[Medical](medical.md#budgets) page.
+
+<!-- schema:record.agent:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `description` | empty | **Description.** What this Agent is for. |
+| `aliases` | none | **Other names.** Other names that find this Agent. |
+| `extends` | none | **Based on.** Another Agent whose settings this one starts from; what is set here wins. |
+| `handler` | none | **Handler.** The harness that runs its Runs, from those the Stations report. |
+| `model` | none | **Model.** The model it asks for; the harness's default when empty. |
+| `models` | none | **Models.** Several models it may run on, by the one handler: each Run takes the model whose account has the most quota left (see `balance`). One model is the same as `model`. Give it or `route`, not both; it needs a `handler`. |
+| `effort` | none | **Reasoning effort.** How hard the model thinks, in the harness's own words, such as high. |
+| `handler_settings` | none | **Handler settings.** Settings for the handler, as its documentation describes them. Most handlers take none. |
+| `route` | none | **Routes.** Several ways to reach the model, each a handler, what that source calls the model and an account source, in place of the handler above. What a route leaves out it takes from here. Routes of one Agent are meant to be one model; AI6 does not check it. |
+| `balance` | `headroom` | **Balance between routes.** How it chooses among its routes: one way, or several in order, each settling the ties the ones before it left. |
+| `roles` | none | **Roles.** The Mission roles it can take. |
+| `clearance` | `field` | **Clearance.** The most it may do on its own. |
+| `priority` | 0 | **Priority.** Among Agents that suit a Mission, the highest goes first. |
+| `tags` | none | **Tags.** Labels a Mission can ask for. |
+| `context` | none | **Standing instructions.** What it is told before every Mission's prompt. |
+| `env` | none | **Environment.** Environment variables its Runs get. Keep secrets out of here: a loadout hands them out. |
+| `reviewed_env` | none | **Reviewed variables.** The variables of its environment and its routes' that say where requests go and that a person with the right to the secrets has saved: the gateway sets it. |
+| `max_concurrent` | none | **Runs at once.** How many Runs it may run at once. Leave it empty for no limit of its own. |
+| `pool` | none | **Account pool.** The one account pool its Runs draw from, when it is tied to one. |
+| `loadout` | none | **Loadout (ignored).** Ignored. An Agent is the persona and names no loadout: the charge that assigns a Mission chooses its loadouts. The key is read so a record written before still loads. |
+| `wake_on_cable` | `true` | **Wake on a Cable.** Whether a Cable to a Run of it that is between turns starts a turn with the Cable as its input. When not, the Cable waits for the Agent's own read. |
+| `wakes_per_hour` | 60 | **Wakes per hour.** How many Cables may wake its Runs in an hour; 0 wakes none. |
+| `posted_only_to` | none | **Posted only to.** The Operation this Agent is posted to alone, such as the keeper of an Operation's charge: it resolves there and on the Operations under it, whatever clearance it holds, and on no other Operation. An Agent that extends it is posted there too. |
+| `retire_on` | none | **Retire on.** The day its model reaches end of life, as YYYY-MM-DD (UTC). |
+| `on_retire` | `desk` | **On that day.** What happens to it on that day. |
+| `retire_warning_days` | 14 | **Warn this many days before.** How many days before then the Station warns; 0 does not warn. |
+<!-- schema:record.agent:end -->
+
+`[agent.<codename>.limits]` sets the [watchdog](watchdog.md) limits of one Agent. A key left
+out takes the Station's value.
+
+<!-- schema:record.agent.limits:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `stall_timeout` | none | **Stalled after.** How long a Run may stay quiet before it counts as stalled. |
+| `loop_timeout` | none | **Looping after.** How long a Run repeating itself may go on before it counts as looping. |
+| `loop_min_lines` | none | **Repeated lines.** How many lines must repeat before it can count as looping. |
+| `blocked_after` | none | **Blocked after.** How long a Run showing a prompt may wait before it counts as blocked. |
+| `max_runtime` | none | **Longest run.** The longest a Run may run. Leave it empty for no limit of its own. |
+| `history` | none | **Lines remembered.** How many different lines of output are remembered to spot repeats. |
+| `normalize_digits` | none | **Ignore numbers when comparing.** Treat lines that differ only in their numbers as the same line. |
+<!-- schema:record.agent.limits:end -->
+
+A `[role.<id>]` record takes these keys. Its `review` table is on the
+[Review](review.md#who-chooses-the-policy) page.
+
+<!-- schema:record.role:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `purpose` | empty | **Purpose.** The work this role suits, in a sentence. |
+| `policy` | empty | **Instructions.** Instructions for doing this job. They do not grant permissions. |
+| `require_approval_before_done` | `false` | **Require a decision before done.** Whether a Run of this role that ends done with no green ink request decided in that run is held for a person's verdict instead of being done. |
+| `deliverables` | none | **Deliverables.** What every Mission of this role is to deliver, each a kind or `kind:target`: `branch`, `commit_on:BRANCH`, `comment:TEXT`, `artifact:URL`, `approval` or `file:PATH`. A Run that ends done leaves its Mission to be verified against them. |
+| `loadouts` | none | **Loadouts.** The loadouts its Missions may run with, each a `[loadout.<id>]` of the catalog. Leave it unset for any. |
+<!-- schema:record.role:end -->
+
 ### Sharing text between roles
 
 Text that several roles' policies repeat lives once, as a `[fragment.<name>]` in the same file as the
@@ -262,7 +324,7 @@ renders about 36% less input for it. A thread at `desk` has none of the built-in
 | --- | --- |
 | `desk` | Read, plan and propose; nothing leaves the worktree |
 | `field` | Change its worktree and run tests; irreversible actions require [green ink](missions.md#green-ink) |
-| `00` | Act unattended within the configured Operation policy (by default it still asks for green ink; `preset = "licensed"` lets it push and merge) |
+| `00` | Act unattended within the configured Operation policy (by default it still asks for green ink; `preset = "licensed"` lets it push, merge and close linked issues) |
 
 An Agent names its clearance in the roster, and `field` is what it gets when it names none. It
 works at `desk` when configured so, when an Operation's ceiling or a person's hold says so, on desk
@@ -349,6 +411,18 @@ quiet_days = 60
 quiet_on = ["blown", "stalled", "quarantined", "budget_stop", "green_ink_rejected"]
 ```
 
+`[operation.<id>.promotion.field]` (from `desk` to `field`) and `.promotion."00"` (from
+`field` to `00`) take the same keys, and a step with no `missions` is off.
+
+<!-- schema:record.operation.promotion.field:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `missions` | none | **Missions done.** Missions an Agent must finish before it is put forward. |
+| `max_failure_rate` | none | **Highest failure rate.** The most of its Missions that may have failed or blown their cover, from 0 to 1. |
+| `quiet_days` | none | **Quiet days.** Days it must have gone without any of the outcomes below. |
+| `quiet_on` | none | **Outcomes that count against it.** The outcomes that break its quiet days: done, failed, blown, stalled, quarantined, budget_stop or green_ink_rejected. |
+<!-- schema:record.operation.promotion.field:end -->
+
 Lowering trust needs no green ink. A person with `agent.configure` may hold an Agent at a
 lower clearance in an Operation (Outer Office, `ai6ctl agents lower`), which only ever lowers
 it, and may remove the grant to return it to its configured clearance (`ai6ctl agents
@@ -421,6 +495,20 @@ Scorecard section on Outer Office's Agents page, where each count opens a list o
 window_days = 30                   # runs of the last 30 days; 0 covers every run on record
 small_sample = 5                   # judged runs below which a row ranks nothing
 ```
+
+The `scorecard` table takes these keys:
+
+<!-- schema:record.operation.scorecard:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `window_days` | 30 | **Window.** Days of runs a scorecard covers; 0 covers every run on record. |
+| `small_sample` | 5 | **Small sample below.** Judged runs below which a row says its sample is too small to rank on. |
+| `propose` | `true` | **M proposes.** Whether M files proposals from the scorecard. Each rule below is off until its threshold is set. |
+| `hold_above` | none | **Propose a hold above.** A failure rate, from 0 to 1, above which M proposes holding an Agent or one of its routes. Leave it empty to never propose a hold. |
+| `reorder_gap` | none | **Propose ahead by a gap of.** A gap in failure rate, from 0 to 1, by which M proposes putting an Agent ahead of another that shares a role. Leave it empty to never propose it. |
+| `auto_hold` | `false` | **M holds by itself.** Whether M puts the holds it would propose on by itself, audited and lifted by a person. A hold that would leave a role with no Agent is proposed instead. |
+| `never_prefer` | none | **Never put ahead.** Models M never proposes putting an Agent on or ahead. |
+<!-- schema:record.operation.scorecard:end -->
 
 #### What M does with it
 

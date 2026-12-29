@@ -395,7 +395,7 @@ pub struct BudgetDefinition {
     #[schema(title = "Dollars per day")]
     #[form(unit = "USD")]
     operation_cost_usd_per_day: Option<f64>,
-    /// The share of a limit at which a warning goes out, above 0 and at most 1.
+    /// The share of a limit at which a warning goes out, above 0 and at most 1. Default: 0.8.
     #[schema(title = "Warn at")]
     warn_at: Option<f64>,
 }

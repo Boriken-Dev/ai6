@@ -29,6 +29,20 @@ offered.
 
 ## Who may say what
 
+Liaison is set in `[unex.liaison]` of the gateway's `ai6.cfg`. It is off until `listen` is
+set or a peer signs in over HTTP.
+
+<!-- schema:unex.liaison:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `listen` | none, and Liaison is off | **Link listener.** The address its link listener binds: `wss://` with `[unex.tls]`, else `ws://`. |
+| `identity` | see meaning | **The gateway's link key.** The key the gateway proves itself with to peers (Noise, the PEM text of a PKCS#8 key), a reference to the secret that holds it. Default: the `file` provider's `liaison/identity` in the gateway's state directory. Beyond loopback, a key neither named here nor present there stops the start, and so does a named one its provider does not hold, until `universal-exports config make-keys` makes it; a gateway on loopback with no `[unex] station_token` makes it, for its owner alone. |
+| `poll` | 1 | **Look for replies every.** Seconds between looks at the Registry: while an operation waits for a reply, and for Cables to a peer. |
+| `max_links` | 64 | **Links at once.** Links served at once, proven or still proving; one more is closed at once. |
+| `plain_beyond_loopback` | `false` | **Plain listener beyond loopback.** Lets a `ws://` listener bind, and a peer's `ws://` url be dialed, beyond loopback, with no TLS. Nothing then hides the link from the network, though its own proof still seals it. |
+| `peer` | none | **Peers.** `[unex.liaison.peer.<name>]`: each peer paired with this gateway, by a name of letters, digits, `-` and `_`. Default: none, and nobody is admitted. |
+<!-- schema:unex.liaison:end -->
+
 A peer is configured, never discovered, in `[unex.liaison.peer.<name>]` of the gateway's
 `ai6.cfg` ([Configuration](configuration.md)). It acts as its `principal` (`person:<id>`,
 `account:<name>` or `group:<name>`), never as itself, and that principal is checked as a person

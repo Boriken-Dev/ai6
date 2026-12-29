@@ -248,6 +248,123 @@ shows another host. Quotas and options are the roster's `[assistant.pages]`
 | `checkout_timeout` | 0 | **Longest wait for a connection.** Seconds a call waits for a free connection; 0 waits as long as it takes. |
 <!-- schema:registry:end -->
 
+`[unex]` says where Universal Exports is and how the gateway runs. A client reads the
+first few keys; the rest are the gateway's.
+
+<!-- schema:unex:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `url` | none | **Universal Exports' origin.** Universal Exports' origin, where a Station publishes and `ai6ctl` and Outer Office connect. Unset, a Station publishes nothing and `ai6ctl` tries its loopback default. |
+| `ca_file` | the public roots alone | **More certificate authorities to trust.** A PEM file of certificate authorities its clients trust for Universal Exports besides the public roots. |
+| `client_cert` | see meaning | **Operator CLI client certificate.** The operator CLI's client certificate selection: auto, none, a thumbprint or subject query. The private key stays in the operating system's keystore. Default: auto, a sole certificate whose issuer the server asks for. |
+| `negotiate` | `auto` | **Sign in with the computer's ticket.** When Outer Office signs in by itself with the Kerberos ticket the person's computer holds, where the gateway takes one: `auto` tries once when the sign-in page opens, `after_success` only where the page's button has worked before, `off` never, and shows no button. |
+| `spn` | see meaning | **Universal Exports' Kerberos service.** The Kerberos service `ai6ctl --negotiate` and Outer Office on Windows ask a ticket for, `HTTP/NAME`. A browser chooses its own. Default: `HTTP/` and the host of `url` as it is written, no DNS alias followed. |
+| `station_token` | see meaning | **Station channel credential.** The credential of the Station channel: a Station publishes with it, and Universal Exports accepts it. `ai6ctl` never reads it. Default: none. A gateway that listens on loopback then makes one in its state directory, for its owner alone, and a Station of the same user on the host reads it from there; a Station elsewhere publishes nothing, and a gateway beyond loopback refuses to start. |
+| `listen` | 127.0.0.1:7082 | **Gateway listener.** The loopback address it listens on, behind the HTTPS reverse proxy. |
+| `public_origin` | see meaning | **Public origin.** The public HTTPS origin browsers reach it at. Default: `http://` and the listener's address on loopback; `universal-exports` beyond loopback refuses to start without it. |
+| `proxy_secret` | see meaning | **Reverse-proxy secret.** What a trusted reverse proxy sends in `X-AI6-Proxy-Secret`, when it asserts who is signed in. Default: none, and no reverse-proxy identity is accepted. |
+| `proxy_secret_min_bytes` | 32 | **Shortest reverse-proxy secret.** The fewest bytes the reverse-proxy secret may hold; a smaller value accepts a shorter secret. |
+| `factor_key` | see meaning | **One-time code sealing key.** The key every gateway sharing a Registry seals one-time code secrets with, so the database holds none in the clear. Default: none, and no one-time code factor can be set up or checked. Changing it invalidates every enrolled factor. |
+| `factor_key_min_bytes` | 32 | **Shortest one-time code sealing key.** The fewest bytes `factor_key` may hold; a shorter key seals nothing, so no factor can be set up, and a lower floor accepts a shorter key. |
+| `state_dir` | see meaning | **Gateway state directory.** Where it keeps its state: verified copies of provider libraries, and the Registry when nothing else names one. Default: the platform's state directory. |
+| `agent_link_identity` | see meaning | **The gateway's key for agent links.** The key the gateway proves itself with to the relays of people's own agents (Noise, the PEM text of a PKCS#8 key), a reference to the secret that holds it. Gateways that serve the agent link behind one address must share it, or each relay must pin the gateway it dials. Default: the `file` provider's `moneypenny/agent-link-identity` in the gateway's state directory. Beyond loopback, a key neither named here nor present there stops the start, and so does a named one its provider does not hold, until `universal-exports config make-keys` makes it; a gateway on loopback with no `station_token` makes it, for its owner alone. |
+| `relay_key` | see meaning | **The gateway's key for mail between gateways.** The key file every gateway sharing a Registry seals what it mails with, so the database holds no bearer or secret of a person in the clear. Made the first time, readable by its owner alone; gateways behind one address must share it, or a gateway cannot open what another sealed. Default: `relay-key` in the gateway's state directory. |
+| `browser_link_identity` | see meaning | **The gateway's key for browser links.** The Noise key used on browser links (the PEM text of a PKCS#8 key), a reference to the secret that holds it. Replicas behind one origin share this key. Default: the `file` provider's `browser-link-identity` in the gateway's state directory. Beyond loopback, a key neither named here nor present there stops the start, and so does a named one its provider does not hold, until `universal-exports config make-keys` makes it; a gateway on loopback with no `station_token` makes it, for its owner alone. |
+| `pages_key` | see meaning | **The key for page cookies and view tokens.** The key that signs page cookies and view tokens (32 random bytes, written as base64), a reference to the secret that holds it. Gateways serving one set of pages share it. Default: the 32 bytes of the file `.key` in the pages directory. Beyond loopback, a key neither named here nor present there stops the start, and so does a named one its provider does not hold, until `universal-exports config make-keys` makes it; a gateway on loopback with no `station_token` makes it, for its owner alone. |
+| `webtransport` | `false` | **Offer WebTransport to browsers.** Offer WebTransport for browser links. Default: false, with links on WebSocket. Requires the gateway's TLS certificate and UDP forwarding from the public HTTPS origin. |
+| `webtransport_listen` | see meaning | **WebTransport listener.** UDP address for WebTransport. Default: the gateway listener's address and port. |
+<!-- schema:unex:end -->
+
+`[station.plugins]`, and `[unex.plugins]` for the gateway, say which provider libraries are
+loaded.
+
+<!-- schema:station.plugins:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `paths` | none | **Where to look for providers.** Directories or library files to scan for providers. Default, when none is set: the directory of the running program and `../lib/ai6` beside it, each only where it exists. A set list replaces that default. |
+| `profile` | see meaning | **How libraries are checked.** How a library is checked. Default: `strict` with a pin set, `report` without. |
+<!-- schema:station.plugins:end -->
+
+`[unex.access]` names who is always chief:
+
+<!-- schema:unex.access:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `chief` | none | **Always chief.** Subjects (`account:<name>`, `person:<id>`, `group:<name>`) that are always chief, whatever the access policy says: host access is already the trust root. None of them can be removed through the API. |
+<!-- schema:unex.access:end -->
+
+`[unex.pages]` says where Moneypenny's pages are kept and served:
+
+<!-- schema:unex.pages:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `dir` | see meaning | **Pages directory.** Where pages are kept. Default: `pages` in the gateway's state directory. |
+| `origin` | see meaning | **The pages' own origin.** The pages' own origin, such as `https://pages.example.net`, served by a second listener that holds only page routes. Default: none, so pages share the API's origin by design, and nothing is logged about it. |
+| `listen` | 127.0.0.1:7083 | **The pages' own listener.** The loopback address of that second listener. |
+<!-- schema:unex.pages:end -->
+
+`[unex.tls]` makes the gateway serve TLS itself:
+
+<!-- schema:unex.tls:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `certificate` | none | **The gateway's certificate.** A PEM file of the gateway's certificate and its chain. The gateway serves plain HTTP for a reverse proxy, and with `key` both are needed. |
+| `key` | none | **The certificate's key.** A PEM file of the certificate's private key. |
+<!-- schema:unex.tls:end -->
+
+`[unex.link]` adds a second way in for Stations' links:
+
+<!-- schema:unex.link:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `webtransport` | see meaning | **Station links over WebTransport.** The UDP address the gateway also listens on for Station links over WebTransport. Needs `[unex.tls]`, and UDP forwarding from the public origin's host to this address's port. Default: none, no UDP port is opened, and Stations dial the WebSocket. |
+<!-- schema:unex.link:end -->
+
+`[station]` is what a Station and the `ai6` command need first:
+
+<!-- schema:station:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `id` | see meaning | **Station ID.** The Station's ID in the shared Registry. Default: the one kept in the state directory, made up on first start. |
+| `state_dir` | see meaning | **State directory.** Where the Station keeps its state. Default: the platform's state directory. |
+| `listen` | 127.0.0.1:7081 | **Listener.** The Station's private listener. |
+<!-- schema:station:end -->
+
+`[station.identity]` says where the Station's identity is kept:
+
+<!-- schema:station.identity:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `dir` | the state directory | **Identity directory.** The directory holding `identity.pem` and `peers/`. |
+<!-- schema:station.identity:end -->
+
+`[station.secrets]` says where secret files are read:
+
+<!-- schema:station.secrets:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `dir` | see meaning | **Secrets directory.** The directory a relative secret file is read from. Default: `secrets` beside the bootstrap file, else in the user's configuration directory. |
+<!-- schema:station.secrets:end -->
+
+`[station.peers]` is where other Stations reach this one:
+
+<!-- schema:station.peers:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `listen` | none | **Listener for other Stations.** Where this Station listens for other Stations, over TLS on one port: `ai6-station/1` for those it has accepted, and the pairing exchange for those that are joining. |
+<!-- schema:station.peers:end -->
+
+`[station.node]` is what this host's Bohío node takes from its own file and never from the
+Registry:
+
+<!-- schema:station.node:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `headquarters` | none | **Headquarters Stations.** The Stations this node accepts as Headquarters: when any is named, a Station is Headquarters here only when it is named, its certificate marks it Headquarters-eligible and it holds the lease. The owner chooses it for each host. Default: none named, so `headquarters_any` decides. |
+| `headquarters_any` | `true` | **Any eligible Station is Headquarters.** With no Station named in `headquarters`: whether every Station whose certificate a pinned root marked Headquarters-eligible (`ai6 secret-trust certify-station --headquarters`) and that holds the lease is Headquarters here. A writer of the Registry cannot make a Station eligible, so it cannot make itself Headquarters. Off, no Station is Headquarters here unless named. Default: yes. |
+| `in_process` | `true` | **Serve the node in the Station.** Whether `ai6 serve` serves this host's node on its own threads when no `ai6 theater serve` holds the node lock. Default: yes, so a Station has a node: it makes a node key, keeps a link to Universal Exports and publishes its node record (no listening port unless `[node] listen` names one). Off, a Station serves no node until `ai6 theater serve` runs on the host. |
+<!-- schema:station.node:end -->
+
 ### Opening at start
 
 `ai6 serve` opens the configuration provider and then the Registry. When a SQL one cannot be

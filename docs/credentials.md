@@ -1177,6 +1177,15 @@ a model at all; an Agent that needs another model's behaviour is another Agent.
 
 [Moneypenny](assistant.md#routes-and-quota) takes routes too.
 
+How long the answer to a route's `model_check` stands is set in the `[roster.model_check]`
+table of the `roster` record:
+
+<!-- schema:record.roster.model_check:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `every` | 60 | **Keep a model check's answer for.** Seconds an answer to a route's model check stands, whether the model was there or not. 0 asks at every weighing of the route, and there is no least value; with a larger one a model that left is trusted for that long. |
+<!-- schema:record.roster.model_check:end -->
+
 ## Reading usage again
 
 A handler says what its harness reports of an account's usage (`AgentHandler::usage_support`) and, when the
@@ -1228,6 +1237,14 @@ need, none for a routed Agent), so a restarted Station, or one that finds the li
 Station's read, resumes them. A handler that learns its usage only during a turn, for an account its harness's provider cannot read, is never read: its account
 waits for the time the limit stated. The board shows each window with the models it covers and when it was
 read (`ai6ctl pools`, column `READ_UNIX`, and the Account Pools page).
+
+The `[roster.usage]` table:
+
+<!-- schema:record.roster.usage:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `keep` | 60 | **Keep a reading of an account's usage for.** Seconds a reading of an account's usage stands: a request for the same account within it is answered from the reading, so a burst of asks reaches the provider once. 0 reads at every ask. |
+<!-- schema:record.roster.usage:end -->
 
 ## What a Run can start with
 

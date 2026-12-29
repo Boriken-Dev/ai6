@@ -269,6 +269,24 @@ build; the values above are their defaults, which a test holds them to.
 | `note_bytes` | 1,024 | **A green ink note, in bytes.** A green ink note, in bytes: the gateway's `[unex.text] green_ink_note_bytes`, so a note is checked before it is sent. |
 <!-- schema:oo.limits:end -->
 
+`[oo.agents]` says what the app may do to reach a person's own agents.
+
+<!-- schema:oo.agents:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `origins` | none | **Origins a web page may reach agents at.** Origins the web page may dial an agent at, each `wss://host` or `ws://host` with an optional port; the reverse proxy's `connect-src` must name the same. A bare `wss:` allows any host, and the Your agents page says so. The desktop app reads nothing here. Default: none. |
+| `unverified` | `false` | **Connect agents that cannot prove who they are.** Whether an agent whose `initialize` says `identity.verified` is false may be connected. Off, it is refused; on, it is connected, and the Your agents page says that such agents may be. Default: off. |
+| `ai6ctl_from_path` | `false` | **Find ai6ctl on PATH.** Whether the desktop app may look for `ai6ctl` on `PATH` when `AI6CTL` names none and it is not beside the app. Off, it uses only those two places; on, any program of that name earlier on `PATH` runs with the app's agent keys, and the Your agents page says so. The web page reads nothing here. Default: off. |
+<!-- schema:oo.agents:end -->
+
+`[oo.secret_prompts]` says whom the app trusts for secret prompts.
+
+<!-- schema:oo.secret_prompts:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `roots` | none | **Secret prompt trust roots.** Ed25519 public keys this deployment trusts to certify secret-prompt identities. |
+<!-- schema:oo.secret_prompts:end -->
+
 `[oo.assets]`: read by the web page's bootstrap, before the app runs.
 
 <!-- schema:oo.assets:begin -->

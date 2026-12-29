@@ -823,8 +823,8 @@ pub struct HoldLimits {
     #[map(default = HoldLimits::default().record_bytes)]
     #[builder(rank = "descending")]
     pub record_bytes: Limit,
-    /// Holds.
-    #[schema(title = "Holds")]
+    /// Holds on Agents and routes the Registry keeps; past it a new one is refused.
+    #[schema(title = "Holds kept")]
     #[map(default = HoldLimits::default().holds)]
     #[builder(rank = "descending")]
     pub holds: Limit,
