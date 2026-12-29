@@ -997,6 +997,7 @@ async fn a_station_charge_is_given_no_operation_reason_in_events_or_tools() {
         .intake
         .settle_results(
             "n6-lost",
+            None,
             &RunResult::new(MissionState::Stalled).reason(Some("SECRET-CHARGE-REASON".to_owned())),
             &RunResult::new(MissionState::Abandoned),
         )
@@ -1148,6 +1149,66 @@ async fn m_is_told_of_a_charge_whose_last_turn_did_not_run_from_a_field_not_pros
         "{:?}",
         survey.stuck
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settling_a_window_with_no_run_does_not_write_its_reason_on_the_last_ones() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "n9";
+    let state = station(root.path(), tag, "test", "", "");
+    charges::tend(&state, false, true).await;
+    let operation = names_of(tag);
+    let own = desk(
+        &state,
+        ChargeScope::Operation(operation.clone()),
+        &format!("k{tag}"),
+    );
+    let brief: crate::directorates::registry::store::Brief = serde_json::from_value(json!({
+        "title": "work", "id": "n9-window", "source": "test", "operation": operation,
+        "data": {"sleeper": {
+            "operation": operation, "name": "daily", "window": "20261202T0300Z",
+            "standing": true,
+        }},
+    }))
+    .unwrap();
+    assert!(brief.data.sleeper.is_some(), "{brief:?}");
+    state.intake.submit_brief(&brief).unwrap();
+    let key = brief.key();
+    let meta = crate::LeaseMeta {
+        mission_id: Some(key.clone()),
+        operation: Some(operation.clone()),
+        ..crate::LeaseMeta::default()
+    };
+    state
+        .intake
+        .claim_with_lease(Some(&key), "elsewhere", Duration::from_millis(1), meta)
+        .unwrap()
+        .expect("the brief is claimed");
+    // The last window's Run, whose loss left it reporting a Mission queued again.
+    let new = NewRun::builder("n9-last", key.as_str(), "elsewhere")
+        .operation(operation.as_str())
+        .window("20261201T0300Z")
+        .build();
+    state
+        .intake
+        .open_run(new, Duration::from_millis(1))
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    state.intake.lose_run("n9-last", "gone dark").unwrap();
+
+    let (settling, mission) = (own.clone(), key.clone());
+    let answer =
+        off_the_workers(move || settling.settle(&mission, "failed", "THIS-WINDOW is stuck"))
+            .await
+            .unwrap();
+    assert!(answer.contains("\"settled\":\"failed\""), "{answer}");
+    let filed = state.intake.filed_brief(&key).unwrap().unwrap();
+    assert_eq!(filed.state, "failed", "{filed:?}");
+    let last = state.intake.run("n9-last").unwrap().unwrap();
+    let result = last.result.unwrap();
+    assert_eq!(result.state, MissionState::Abandoned, "{result:?}");
+    assert_eq!(result.reason.as_deref(), Some("superseded"));
+    charges::close_all(&state).await;
 }
 
 /// Opens a closed Run `number` of `mission` that reports `result`.

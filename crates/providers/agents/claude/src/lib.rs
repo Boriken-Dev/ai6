@@ -44,11 +44,11 @@ use ai6::micro_usd;
 use ai6::station::settings_status::lines;
 use ai6::station::settings_status::{SettingsNotice, allowed_tool};
 use ai6::{
-    AgentEvent, AgentMessage, AgentSession, Bucket, BucketStatus, CacheLifetime, DENIED_EVENT,
-    LIMIT_EVENT, LimitHit, LimitKind, Refill, RunNetwork, SessionChange, SessionCommand, Spend,
-    UsageReport, UsageSource, UsageSupport, infer_limit,
+    AgentEvent, AgentMessage, AgentSession, Bucket, BucketStatus, CANCELLED_EVENT, CacheLifetime,
+    DENIED_EVENT, LIMIT_EVENT, LimitHit, LimitKind, OWN_TURN_EVENT, Refill, RunNetwork,
+    SessionChange, SessionCommand, Spend, UsageReport, UsageSource, UsageSupport, infer_limit,
 };
-use coqui_acp_claude::harness::event::{Content, Event as ClaudeEvent, TurnEnd};
+use coqui_acp_claude::harness::event::{Content, Event as ClaudeEvent, Stop, TurnEnd};
 use coqui_acp_claude::harness::mode::Mode as NeutralMode;
 use coqui_acp_claude::{
     ClaudeLaunch, ClaudeSession as Session, ClaudeSettings as DriverSettings, Error as ClaudeError,

@@ -2410,7 +2410,8 @@ pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcom
                              // ticket /* item key, number or code */, text /* words, without case, in title, name, body, outcome */, scan: Limit }
                              // has Default (everything, unbounded) and `matches(&FiledBrief, named_uid)`
                              // finish_run(brief, outcome, ok, transcript, station, run) -> bool: as finish, and false unless `run` is a Run of the brief's Mission that answered the window the brief is queued for now (checked in the filing transaction)
-                             // refile_lost(key, outcome, ok) -> bool: replaces the outcome of a brief filed as lost (its Station was dark) with the one the Station settled; false when not filed as lost
+                             // refile_lost(key, outcome, ok, run: Option<&str>) -> bool: replaces the outcome of a brief filed as lost (its Station was dark) with the one the Station settled; false when not filed as lost, or when `run` is named and did not answer the window the brief is of now (checked in the filing transaction)
+                             // A standing Sleeper's Mission has one Run per window, and its latest Run is the last window's until the new one opens its own: store::recorded_window(&brief) -> Option<&str> is the window a brief is of, store::window_run(registry, key, mission_id) -> io::Result<Option<RunRecord>> the Run that answered it (the latest Run when there is no brief). Ask it, not latest_run, for whose outcome a brief gets
                              // request_cancel(key, at) -> io::Result<bool>: keeps the first time a cancel of the
                              //   claimed brief was asked (false: not claimed); finishing forgets it, a lapse back to
                              //   the queue keeps it. cancel_requests() -> io::Result<BTreeMap<key, at>>: claimed ones.
@@ -3528,9 +3529,10 @@ pub trait RunStore {
     fn update_run(&self, id: &str, station: &str, fence: u64, update: RunUpdate) -> Result<RunRecord, RunError>
     fn lose_run(&self, id: &str, reason: &str) -> Result<RunRecord, RunError>
     fn latest_run(&self, mission_id: &str) -> io::Result<Option<RunRecord>>  // highest run
-    fn settle_results(&self, mission_id: &str, latest: &RunResult, earlier: &RunResult) -> io::Result<usize>
+    fn settle_results(&self, mission_id: &str, window: Option<&str>, latest: &RunResult, earlier: &RunResult) -> io::Result<usize>
         // gives each CLOSED Run of the Mission whose result is not an end (done, failed, abandoned, blown) a result:
-        // `latest` to the highest run, `earlier` to the rest; answers how many changed; for a Mission being ended or queued again
+        // `latest` to the highest run of `window` (None: a Mission with no windows), `earlier` to those before it, and none to a
+        // later window's; all are earlier ones when no Run answered `window`. Answers how many changed; for a Mission being ended or queued again
     fn record_verdict(&self, operation, mission_id, &MissionVerdict) -> Result<RunRecord, RunError>
         // `record_verdict_on` with no Run named
     fn record_verdict_on(&self, operation, mission_id, run: Option<&str>, &MissionVerdict) -> Result<RunRecord, RunError>
@@ -4847,7 +4849,8 @@ pub struct OutboxEntry { pub id: String, operation, mission_id, tracker, item: S
 pub enum QuestionState { Open, Answered, Expired, Withdrawn }
 pub struct IssueQuestion { pub id: String /* q-… when empty */, mission_id, tracker, item, entry: String, asked_at: f64, expires_at: f64, state: QuestionState }
 pub enum ReplyState { Pending, Reopening, Delivered, Ignored }
-pub struct IssueReply { pub id /* the tracker's comment ID */, mission_id, tracker, item, author_id, author, body /* untrusted */, created: String, state: ReplyState }
+pub struct IssueReply { pub id /* the tracker's comment ID */, mission_id, tracker, item, author_id, author, body /* untrusted */, created: String, state: ReplyState, operator: bool, dropped: Option<DroppedReplies { count: u64, last: String }> /* on the oldest one kept: the comments with text that made room for newer ones, and the newest one's mark */ }
+    // IssueReply::mark() is what RunRecord.comments_through names; has_text() is false for one kept without its text
 pub struct OutboxResult { pub comment_id: Option<String>, url: Option<String>, created_item: Option<String>,
     created_code: Option<(String, Option<String>)> /* the created issue's code and tag */, dropped: Vec<String>,
     attached_to: Option<String> }
@@ -4903,7 +4906,8 @@ work, the policy in force judges each value against its default (the `station` s
 label)` says whether a label would start work.
 
 `IssueLink` also carries `branch: Option<String>` (`MissionIssueStore::set_issue_branch(mission, Option<&str>)`, `None` once the Mission ends), and `snapshot: Option<IssueSnapshot { title, body, state, labels, priority }>`, what the issue said when last read (untrusted; `set_issue_snapshot`). `[registry.limits.issues]` adds
-`replies_per_mission` 200 and `reply_bytes` 64 KiB; `[sources]` adds `reply_every` 60 s.
+`replies_per_mission` 200 (past it the oldest settled reply makes room, one without text first while those hold more
+than half the places) and `reply_bytes` 64 KiB; `[sources]` adds `reply_every` 60 s.
 `OnTimeout` is `resume`, `fail` or `wait`. New green ink kinds `issue-close`, `issue-assign` and
 `issue-comment` (`ISSUE_CLOSE`, `ISSUE_ASSIGN`, `ISSUE_COMMENT`; `licensed` adds `issue-close` to
 `00`'s unattended kinds); new exposure source `issue:TRACKER` (`issue_source`) and restriction
@@ -6731,6 +6735,7 @@ pub fn missing_companion(program: &str, companion: &str, environment: &BTreeMap<
 pub fn resolve_program(program: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf>;   // the executable as found, links followed; None when not seen from here
 pub fn missing_files(program: &Path, files: &[String]) -> Vec<MissingCompanion>;   // MissingCompanion { program, expected, beside }: `beside` is false for a file of the installation
 // ai6::TOOL_FAILED_EVENT = "tool-failed": a handler's event for a tool call that failed; its text is the error, which a failed charge turn quotes
+// ai6::OWN_TURN_EVENT = "own_turn": the harness ended a turn nobody asked for (what a resume left unfinished, the end of a background task). It ends neither the Run nor the turn that waits; its words came as events before it, its report is what it spent, and a charge's turn does not count them as its answer
 pub fn program_dirs(programs: &[&str], cwd: &Path, environment: &BTreeMap<String, String>)
     -> Vec<PathBuf>;   // install dirs on the environment's PATH, links followed; leaves out `/`
                        // and any dir that is/holds HOME, cwd, cwd's parent or a credential dir
@@ -8601,7 +8606,8 @@ end does not reset the stall clock (`Watchdog::record_event`).
 
 A standing window's brief carries the source-issue comments stored after the one the latest
 `RunRecord.comments_through` of a run that ended done names, oldest first and at most `[sources] replies_read`;
-the mark stops at the last one shown, and the text counts the rest (`station/server/window_delta.rs`). `[operation.X.issues] writes` is `final` (one
+the mark stops at the last one shown, and the text counts the rest (`station/server/window_delta.rs`). A comment kept
+without its text takes no place among them, and the text says so when the Registry dropped some before a window read them. `[operation.X.issues] writes` is `final` (one
 Agent comment per Mission, the default), `any` or `none`; a post that is only a file path is refused
 (`Refusal::BarePath`). A brief held only for the rate returns to the queue once `[vetting] rate_window`
 has rolled.

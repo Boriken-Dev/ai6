@@ -952,8 +952,17 @@ impl BriefStore for SqlRegistry {
             .transpose()
     }
 
-    fn refile_lost(&self, key: &str, outcome: &MissionOutcome, ok: bool) -> io::Result<bool> {
+    fn refile_lost(
+        &self,
+        key: &str,
+        outcome: &MissionOutcome,
+        ok: bool,
+        run: Option<&str>,
+    ) -> io::Result<bool> {
         validate_registry_key(key)?;
+        if let Some(run) = run {
+            crate::directorates::registry::runs::validate_run_id(run, &self.current_limits().runs)?;
+        }
         self.write(|tx, changed| {
             hold_briefs(tx)?;
             let Some(mut row) = brief_in(tx, key)? else {
@@ -962,6 +971,15 @@ impl BriefStore for SqlRegistry {
             let filed = row.filed(row.brief())?;
             if row.state != BriefState::Failed
                 || !filed.outcome.as_ref().is_some_and(MissionOutcome::is_lost)
+            {
+                return Ok(false);
+            }
+            if let Some(run) = run
+                && !crate::directorates::registry::store::run_answers_window(
+                    super::runs::run_in(tx, run)?.as_ref(),
+                    key,
+                    &filed.brief,
+                )
             {
                 return Ok(false);
             }

@@ -32,7 +32,10 @@ pub(super) fn decode_report(line: &StreamLine) -> Option<UsageReport> {
     Some(report)
 }
 
-/// The `failed` event of a turn that ended in an error, and the HTTP status its result line gave.
+/// What a cancelled turn says when the message was taken back before Claude Code started it.
+const TAKEN_BACK: &str = "the message was taken back before Claude Code started it";
+
+/// The event of a `result` line, until the driver says which turn it ended, and the HTTP status the line gave.
 struct Held {
     event: AgentEvent,
     status: Option<u64>,
@@ -77,10 +80,10 @@ pub(super) struct Shared {
     tripped: AtomicBool,
     /// Set once the end of Claude Code was reported as a `failed` event, or needs none.
     ended_reported: AtomicBool,
-    /// Set when the hook plugin is on: a turn that failed is not reported until the plugin has said why, since the
-    /// reason may be a limit.
+    /// Set when the hook plugin is on: the plugin says why a turn failed, and the reason may be a limit.
     pub(super) holds_failures: AtomicBool,
-    /// The `failed` event of the turn that ended in an error, until the driver reports how the turn ended.
+    /// The event of the last `result` line, until the driver says whether it ended the turn that was asked for or one
+    /// Claude Code began by itself.
     held: Mutex<Option<Held>>,
     /// The servers the Run's loadout grants, checked against what Claude Code's `init` reports.
     pub(super) granted: Mutex<RunLoadout>,
@@ -192,6 +195,8 @@ impl Shared {
         limit: impl FnOnce() -> Option<LimitHit>,
         refusal: impl FnOnce() -> Option<String>,
     ) -> bool {
+        // The driver tells how a line ended a turn before it reads the next: a `result` it said nothing of ended none.
+        self.own_turn_over();
         if self.tripped.load(Ordering::Acquire) {
             return false;
         }
@@ -257,12 +262,9 @@ impl Shared {
             if let Some(denied) = decode_denials(line) {
                 self.push(denied);
             }
-            if event.kind == "failed"
-                && line.kind_text() == Some("result")
-                && self.holds_failures.load(Ordering::Acquire)
+            if line.kind_text() == Some("result")
                 && let Ok(mut held) = self.held.lock()
             {
-                // The turn's reason arrives with the plugin's `StopFailure`, and may make it a limit.
                 *held = Some(Held {
                     event,
                     status: line.api_error_status.copied(),
@@ -274,21 +276,54 @@ impl Shared {
         true
     }
 
-    /// Reports the turn that failed as the driver now says it ended: a limit when the plugin's `StopFailure` states
-    /// one (a billing or authentication failure, a context window), the failure the line said otherwise.
+    fn take_held(&self) -> Option<Held> {
+        self.held.lock().ok().and_then(|mut held| held.take())
+    }
+
+    /// Reports a `result` that ended a turn Claude Code began by itself, when one is held.
+    fn own_turn_over(&self) {
+        if let Some(held) = self.take_held() {
+            self.own_turn(held);
+        }
+    }
+
+    /// Reports `held` as an event that ends nothing.
+    fn own_turn(&self, held: Held) {
+        self.push(AgentEvent {
+            kind: OWN_TURN_EVENT.to_owned(),
+            limit: None,
+            ..held.event
+        });
+    }
+
+    /// Reports the turn that was asked for as the driver now says it ended: as its line said, but for a failure the
+    /// plugin's `StopFailure` states as a limit (a billing or authentication failure, a context window).
     fn settle(&self, end: &TurnEnd) {
         let Some(Held {
             event: failed,
             status,
-        }) = self.held.lock().ok().and_then(|mut held| held.take())
+        }) = self.take_held()
         else {
+            // A message taken back before it started gets no `result`.
+            if matches!(
+                end,
+                TurnEnd::Stopped {
+                    stop: Stop::Cancelled,
+                    ..
+                }
+            ) {
+                self.push(event(CANCELLED_EVENT, Some(TAKEN_BACK.to_owned())));
+            }
             return;
         };
         let TurnEnd::Limited(hit) = end else {
             self.push(failed);
             return;
         };
-        if !corroborated(hit, status) {
+        if failed.kind != "failed"
+            || !self.holds_failures.load(Ordering::Acquire)
+            || !corroborated(hit, status)
+        {
             self.push(failed);
             return;
         }
@@ -349,10 +384,13 @@ impl Shared {
                 }
             }
             ClaudeEvent::TurnEnd(end) => self.settle(&end),
+            ClaudeEvent::OwnTurnEnd(_) => self.own_turn_over(),
             ClaudeEvent::Exited(reason) => {
                 // A turn held for its reason ends with what its line said, before the Run does.
-                if let Some(held) = self.held.lock().ok().and_then(|mut held| held.take()) {
-                    self.push(held.event);
+                match self.take_held() {
+                    Some(held) if held.event.kind == "failed" => self.push(held.event),
+                    Some(held) => self.own_turn(held),
+                    None => {}
                 }
                 self.ended(&reason);
             }

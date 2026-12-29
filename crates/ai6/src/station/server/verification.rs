@@ -13,7 +13,7 @@ use std::time::Duration;
 use coqui_acp_provider::AgentEvent;
 use serde::Serialize;
 
-use super::{DaemonState, agents, observations, publish_lifecycle, run_hold, vetting};
+use super::{DaemonState, agents, observations, publish_lifecycle, run_hold, standing, vetting};
 use crate::bounds::one_line_cut;
 use crate::directorates::m::charges::M_SCOPE;
 use crate::directorates::m::claims::Claims;
@@ -960,7 +960,8 @@ pub(super) fn redispatch(state: &DaemonState, mission: &Mission, verdict: &Missi
         told.push_str("\n\n");
         told.push_str(amendment);
     }
-    if let Some(hold) = run_hold(state, mission_id) {
+    let hold = run_hold(state, mission_id);
+    if let Some(hold) = &hold {
         let _ = state.intake.update_run(
             &hold.id,
             &state.station_id,
@@ -974,11 +975,15 @@ pub(super) fn redispatch(state: &DaemonState, mission: &Mission, verdict: &Missi
         );
     }
     // Runs before it that were redispatched when this Station was not the one to close them.
-    if let Err(error) = state.intake.settle_results(
-        mission_id,
-        &RunResult::new(MissionState::Abandoned).reason(Some(RunResult::REDISPATCHED.to_owned())),
-        &RunResult::new(MissionState::Abandoned).reason(Some(RunResult::REDISPATCHED.to_owned())),
-    ) {
+    let run = hold.as_ref().map(|hold| hold.id.as_str());
+    let over =
+        RunResult::new(MissionState::Abandoned).reason(Some(RunResult::REDISPATCHED.to_owned()));
+    let settled = standing::window_answered(state, mission_id, run).and_then(|window| {
+        state
+            .intake
+            .settle_results(mission_id, window.as_deref(), &over, &over)
+    });
+    if let Err(error) = settled {
         tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
     }
     let queued = state

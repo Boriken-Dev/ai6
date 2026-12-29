@@ -72,7 +72,7 @@ fn refuse_blank_override(reason: Option<&str>) -> Result<(), Refused> {
 
 /// Files the brief of a Mission whose closed Run just took a verdict when its claim is still
 /// held by a Station that does not answer, so a dark Station does not strand it. A Station that
-/// answers settles its own claim.
+/// answers settles its own claim, and a claim for a later window than the Run's is left as it is.
 fn settle_dark_claim(
     registry: &dyn RegistryBackend,
     operation: &str,
@@ -105,7 +105,7 @@ fn settle_dark_claim(
     } else {
         ai6::MissionOutcome::Failed(ended)
     };
-    crate::orders::finish_claimed(registry, &lease, done, &outcome)?;
+    crate::orders::finish_claimed(registry, &lease, done, &outcome, Some(&record.id))?;
     Ok(())
 }
 
@@ -779,6 +779,76 @@ mod tests {
         assert_eq!(given.status(), 200, "{:?}", given.text().await);
         let filed = served.registry.filed_brief(&key).unwrap().unwrap();
         assert_eq!(filed.state, "done", "the dark Station's claim is settled");
+    }
+
+    /// A standing Mission of `G` whose claim for the window `20261202T0300Z` is `gone-station`'s,
+    /// with one Run there that ended done for the window `ran`.
+    fn window_of_a_dark_station(served: &Served, id: &str, ran: &str) -> String {
+        let brief: ai6::Brief = serde_json::from_value(serde_json::json!({
+            "title": "Daily", "id": id, "source": "sleeper", "operation": "G",
+            "data": {"sleeper": {
+                "operation": "G", "name": id, "window": "20261202T0300Z", "standing": true,
+            }},
+        }))
+        .unwrap();
+        assert!(brief.data.sleeper.is_some());
+        served.registry.submit_brief(&brief).unwrap();
+        let key = brief.key();
+        let ttl = Duration::from_secs(60);
+        served
+            .registry
+            .claim_with_lease(Some(&key), "gone-station", ttl, Default::default())
+            .unwrap()
+            .unwrap();
+        let new = NewRun::builder(format!("{key}-1"), key.as_str(), "gone-station")
+            .operation("G")
+            .window(ran)
+            .provider_id(format!("provider-{id}"))
+            .build();
+        let opened = served.registry.open_run(new, ttl).unwrap();
+        let update = RunUpdate::default()
+            .result(RunResult::new(MissionState::Done))
+            .status(ai6::RunStatus::Ended);
+        served
+            .registry
+            .update_run(&opened.id, "gone-station", opened.fence, update)
+            .unwrap();
+        key
+    }
+
+    #[tokio::test]
+    async fn a_late_verdict_on_the_last_window_does_not_file_the_one_a_dark_station_claimed() {
+        let served = served_with(ROLES).await;
+        for (id, ran, state) in [
+            ("last-window", "20261201T0300Z", "claimed"),
+            ("this-window", "20261202T0300Z", "done"),
+        ] {
+            let key = window_of_a_dark_station(&served, id, ran);
+            let word = serde_json::json!({"verdict": "confirmed"});
+            let given = act(&served, &served.operator, &key, "verdict", Some(word)).await;
+            assert_eq!(given.status(), 200, "{:?}", given.text().await);
+            let run = served.registry.run(&format!("{key}-1")).unwrap().unwrap();
+            assert!(run.verdict.is_some(), "{id}: the Run keeps its verdict");
+            let filed = served.registry.filed_brief(&key).unwrap().unwrap();
+            assert_eq!(filed.state, state, "{id}: {filed:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_window_settled_without_its_station_names_only_a_run_of_its_own() {
+        let served = served_with(ROLES).await;
+        for (id, ran, named) in [
+            ("no-run", "20261201T0300Z", None),
+            ("own-run", "20261202T0300Z", Some("provider-own-run")),
+        ] {
+            let key = window_of_a_dark_station(&served, id, ran);
+            let why = serde_json::json!({"reason": "stuck"});
+            let settled = act(&served, &served.viewer, &key, "settle", Some(why)).await;
+            assert_eq!(settled.status(), 200, "{:?}", settled.text().await);
+            let outcome = served.registry.filed_brief(&key).unwrap().unwrap().outcome;
+            let ended = outcome.unwrap().as_ended().unwrap().clone();
+            assert_eq!(ended.run_id.flatten().as_deref(), named, "{id}");
+        }
     }
 
     #[tokio::test]

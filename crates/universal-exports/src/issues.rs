@@ -657,6 +657,7 @@ pub(crate) async fn comment(
                 created: String::new(),
                 state: ReplyState::Pending,
                 operator: true,
+                dropped: None,
             };
             store.store_issue_reply(&reply)?;
         }
