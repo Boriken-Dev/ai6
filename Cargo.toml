@@ -173,6 +173,12 @@ coqui-a2a = { git = "https://github.com/Boriken-Dev/coqui-a2a", rev = "3f0a25377
 # The proof, the pairing, the streams, the peers and the service loop of a link: what `agentic-peer` held until it moved them
 # here. The revision coqui-a2a and coqui-acp-bridge build with, so one copy builds.
 cabuya = { git = "https://github.com/Boriken-Dev/cabuya", rev = "f4ed5d981644f96dcca03a896f8ebab29f660b82", features = ["sealed"] }
+# Secret providers of Guácara's kind: the kind and its models, and the host its providers are lent. On the guatiao, cabuya,
+# coqui-peer, coqui-transport and coqui-syshttp revisions above, so one copy of each builds.
+guacara-api = { git = "https://github.com/Boriken-Dev/guacara", rev = "d246c6f7e63ef7ff111e4c1f3fc6bc901503ec01" }
+guacara = { git = "https://github.com/Boriken-Dev/guacara", rev = "d246c6f7e63ef7ff111e4c1f3fc6bc901503ec01", features = ["http"] }
+# The provider that keeps items in memory, for tests.
+guacara-secrets-memory = { git = "https://github.com/Boriken-Dev/guacara", rev = "d246c6f7e63ef7ff111e4c1f3fc6bc901503ec01" }
 agentic-peer = { git = "https://github.com/Boriken-Dev/agentic-peer", rev = "905795818ddb322ea151abe30e81bec00de7bed4" }
 coqui-transport-web = { git = "https://github.com/Boriken-Dev/coqui-transport-web", rev = "796ef0bba925861dd892b2920183240efb863c48", features = ["websocket"] }
 # The proof key types and the link transport the loopback command names; the revisions agentic-peer and

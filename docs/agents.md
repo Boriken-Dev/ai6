@@ -1450,6 +1450,13 @@ Others load from `[station.plugins]` like any provider, under the same checks. A
 (a vault whose leases expire): the Station then asks for a lease of the lease's time and revokes it
 when the lease ends; a provider that does not lease is read.
 
+A provider library of [Guácara](https://github.com/Boriken-Dev/guacara) (kind `guacara_secrets`) loads the same way and is
+an instance like any other. A secret's `key` is the item, by its ID or its exact title, and `field` its field; without `field`
+the item's main one is read, a login's password. An item or a field that is not there, a title two items have, a locked vault
+and an item that holds a browser's session are refused. Nobody is asked at the Station: a vault that needs opening says in its
+settings what opens it. Each read ends after 60 seconds. One that asks another machine needs that machine's address in its
+record. Its programs get the Station's `PATH` and folders and no other variable of the Station's.
+
 `[secret_provider.<name>]` is an **instance**: a loaded provider (`provider`) and its settings,
 flat, written once and named by many secrets. It is global, or one Station's own when that
 Station's path or address differs. An instance may not take the name of a built-in or a loaded

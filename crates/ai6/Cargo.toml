@@ -13,7 +13,7 @@ exclude = [".*", "*.local.*"]
 [features]
 default = []
 # The Station and the field runner (`ai6::station::runner`), which a Station reaches over HTTP.
-daemon = ["gate", "acp", "host-providers", "host-node", "dep:coqui-acp-anthropic", "dep:coqui-acp-openai", "dep:coqui-acp-gateway", "dep:coqui-acp-litellm", "dep:coqui-acp-openwebui", "dep:coqui-acp-env", "dep:coqui-transport", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:base64", "dep:crypto_box", "guatiao/load"]
+daemon = ["dep:guacara", "gate", "acp", "host-providers", "host-node", "dep:coqui-acp-anthropic", "dep:coqui-acp-openai", "dep:coqui-acp-gateway", "dep:coqui-acp-litellm", "dep:coqui-acp-openwebui", "dep:coqui-acp-env", "dep:coqui-transport", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:base64", "dep:crypto_box", "guatiao/load"]
 # The providers a Theater's way in is made from: this machine, ssh, adb, a container, a QEMU guest and WSL (Windows).
 host-providers = ["dep:agentic-host-bohio", "dep:bohio-ssh", "dep:agentic-host-adb", "dep:agentic-host-container", "dep:agentic-host-qemu", "dep:agentic-host-wsl"]
 # The Bohío node a Station serves with its own key and grants (`ai6 theater serve`).
@@ -161,6 +161,8 @@ coqui-access-kit = { workspace = true, optional = true }
 ai6-api = { path = "../ai6-api" }
 guatiao = { workspace = true, features = ["provider"] }
 guatiao-intake.workspace = true
+guacara-api.workspace = true
+guacara = { workspace = true, optional = true }
 guatiao-builder.workspace = true
 guatiao-serde = { workspace = true, features = ["json", "toml", "yaml"] }
 anycfg.workspace = true
@@ -230,6 +232,7 @@ libc = "0.2.170"
 rustix = { version = "1.1.5", features = ["process", "termios"] }
 
 [dev-dependencies]
+guacara-secrets-memory.workspace = true
 agentic-host = { workspace = true, features = ["contract", "testing"] }
 coqui-acp-env = { workspace = true, features = ["testing"] }
 # Ages a seat in the database, so a test sees a claim lapse without waiting for it.

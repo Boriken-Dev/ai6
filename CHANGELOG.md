@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Secret providers of Guácara.** A Station and the gateway load a library of its kind `guacara_secrets` as a secret provider: `[secret_provider.<name>]` names it, a secret's `key` is the item's ID or exact title, and `field` its field. One that asks another machine is refused without its address.
+
 ### Changed
 
 - **Flutter 3.52.0-1.0.pre-447.** Outer Office builds with it (Dart `3.15.0-293.0.dev`), from the Boriken-Dev mirror's branch that patches the web engine: a password manager can fill a field; a text field goes on hearing the keyboard when its panel moves to another window, or when a button in it is pressed with semantics on; with semantics on, lists keep their place. An app no longer hangs on Wayland as a window opens or is resized. The web SDK is a release on GitHub, which the bootstrap fetches once. Run the bootstrap again: `sdk.lock` moved Flutter and `deps`, and has a new row, `flutter-web-engine`.

@@ -162,11 +162,14 @@ impl ProviderEntry {
     }
 
     /// Whether it serves the Guatiao kind `kind`. A provider of `ai6_account_provider` (a script's) serves
-    /// [`ACCOUNT_PROVIDER_KIND`] as well: both are an account provider to whoever chooses one.
+    /// [`ACCOUNT_PROVIDER_KIND`] as well: both are an account provider to whoever chooses one. So does one of
+    /// [`GUACARA_KIND`] serve AI6's own kind of secret provider.
     #[must_use]
     pub fn serves(&self, kind: &str) -> bool {
         self.kinds.iter().any(|served| {
-            served == kind || (kind == ACCOUNT_PROVIDER_KIND && served == AI6_ACCOUNT_PROVIDER_KIND)
+            served == kind
+                || (kind == ACCOUNT_PROVIDER_KIND && served == AI6_ACCOUNT_PROVIDER_KIND)
+                || (kind == <dyn SecretProvider>::NAME && served == GUACARA_KIND)
         })
     }
 
@@ -203,6 +206,21 @@ pub const ACCOUNT_PROVIDER_KIND: &str = "account_provider";
 /// The Guatiao kind of an account provider a script serves: coqui-acp's with a host lent to each call. A provider
 /// of either kind is one an account's `provider` field may choose.
 pub const AI6_ACCOUNT_PROVIDER_KIND: &str = "ai6_account_provider";
+
+/// Guácara's kind of secret provider, which AI6 uses as one of its own (`ai6_secret`).
+pub const GUACARA_KIND: &str = "guacara_secrets";
+
+/// Why `settings` cannot be used by a Station or a gateway: their provider asks another machine and they do not say where.
+/// Left out, a variable of the program's environment would choose it.
+pub(crate) fn lacks_an_address(schema: Option<&Value>, settings: Option<&Map>) -> Option<String> {
+    let name = guacara_api::SettingUse::MachineAddress.find(schema?)?;
+    let given: Option<&str> = settings
+        .and_then(|settings| settings.get(&name))
+        .and_then(|held| held.try_as_ref());
+    given
+        .is_none_or(|address| address.trim().is_empty())
+        .then(|| format!("the setting {name:?} is needed: it says which machine is asked"))
+}
 
 /// The sibling field and the section a `settings-of:` format names.
 #[must_use]
@@ -893,6 +911,17 @@ fn check_settings(
     reports: &Reports,
 ) -> Result<(), String> {
     check_installed(path, kind, chosen, reports)?;
+    if let Some(why) = serving(kind, reports)
+        .find(|entry| entry.id == chosen && entry.serves(GUACARA_KIND))
+        .and_then(|entry| {
+            lacks_an_address(
+                entry.schema.as_deref(),
+                TryAsRef::<Map>::try_as_ref(settings.value()),
+            )
+        })
+    {
+        return Err(format!("{path}: provider {chosen:?}: {why}"));
+    }
     if settings.is_empty() {
         return Ok(());
     }
@@ -1068,6 +1097,40 @@ mod tests {
                 ),
             ],
         )]
+    }
+
+    #[test]
+    fn a_secret_provider_that_asks_another_machine_needs_its_address() {
+        let schema = guatiao_value(json!({"type": "object", "properties": {
+            "provider": {"type": "string", "format": "provider:ai6_secret"},
+            "settings": {"type": "object", "format": "flat-settings-of:provider"},
+        }}));
+        let machine = json!({"type": "object", "properties": {
+            "where": {"type": "string", "x-guacara-use": "machine_address"},
+            "id": {"type": "string"},
+        }});
+        let reports = vec![(
+            "worker".to_owned(),
+            vec![
+                entry("other-machine", GUACARA_KIND, Some(machine)),
+                entry("here", GUACARA_KIND, Some(json!({"type": "object", "properties": {}}))),
+            ],
+        )];
+        let check =
+            |definition: serde_json::Value| check_provider_settings(&schema, &definition, &reports);
+        assert_eq!(
+            check(json!({"provider": "other-machine", "where": "tcp://10.0.0.1:7"})),
+            Ok(())
+        );
+        assert_eq!(check(json!({"provider": "here"})), Ok(()));
+        for wrong in [
+            json!({"provider": "other-machine"}),
+            json!({"provider": "other-machine", "id": "sha256:00"}),
+            json!({"provider": "other-machine", "where": " "}),
+        ] {
+            let refused = check(wrong.clone()).expect_err("no address");
+            assert!(refused.contains("\"where\""), "{wrong}: {refused}");
+        }
     }
 
     #[test]
