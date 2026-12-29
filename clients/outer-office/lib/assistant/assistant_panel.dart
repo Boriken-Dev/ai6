@@ -583,7 +583,8 @@ class _AssistantPanelState extends State<AssistantPanel> {
         spacing: 8,
         children: [
           const MoneypennyAvatar(),
-          Expanded(
+          // As wide as what she says: with the whole width a short answer would sit at its far end.
+          Flexible(
             child: MessageBox(
               color: look.agent,
               copy: entry.text,

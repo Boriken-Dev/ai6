@@ -7,7 +7,8 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_svg/flutter_svg.dart';
 // ignore: deprecated_member_use
-import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart' show WorkingRow;
+import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart'
+    show MessageBox, WorkingRow;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/shell/oo_notices.dart';
@@ -725,6 +726,65 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('outside AI6'), findsNothing);
     expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
+  });
+
+  testWidgets('a short answer of hers stands beside her portrait, a long one '
+      'takes the width', (tester) async {
+    final channel = FakeChannel();
+    final controller = AssistantController(
+      token: 'user-token',
+      connect: () => channel,
+    );
+    addTearDown(controller.dispose);
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AssistantPanel(
+            controller: controller,
+            route: const OoRoute(OoPage.stations),
+          ),
+        ),
+      ),
+    );
+    channel.answer({
+      'type': 'ready',
+      'conversation': 'c-1',
+      'busy': false,
+      'entries': [
+        {'role': 'person', 'text': 'Is it done?', 'at': 1.0},
+        {'role': 'moneypenny', 'text': 'Yes.', 'at': 2.0},
+        {'role': 'moneypenny', 'text': 'And more. ' * 60, 'at': 3.0},
+      ],
+    });
+    await tester.pumpAndSettle();
+    final portraits = find.descendant(
+      of: find.byType(ListView),
+      matching: find.byType(MoneypennyAvatar),
+    );
+    final boxes = find.descendant(
+      of: find.byType(ListView),
+      matching: find.byType(MessageBox),
+    );
+    final [short, long] = [
+      for (final n in [0, 1])
+        tester.getRect(
+          find.descendant(
+            of: find.ancestor(
+              of: portraits.at(n),
+              matching: find.byType(Row),
+            ).first,
+            matching: boxes,
+          ),
+        ),
+    ];
+    expect(short.left, tester.getRect(portraits.first).right + 8);
+    expect(short.width, lessThan(120));
+    expect(long.left, short.left);
+    expect(long.width, greaterThan(600));
   });
 
   testWidgets('the panel streams the conversation and confirms a proposal', (
