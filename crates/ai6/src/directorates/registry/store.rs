@@ -3515,6 +3515,10 @@ pub trait AccessTokenStore {
         expires_at: f64,
     ) -> io::Result<Option<crate::AccessTokenRecord>>;
 
+    /// The lifetime the token `token_id` was asked for, which its renewals keep; `None` for one
+    /// that named none, one stored before lifetimes were kept and one that is unknown.
+    fn asked_ttl(&self, token_id: &str) -> io::Result<Option<Duration>>;
+
     /// Revokes every record of `person_id` that stands, except the ones named in `keep` (token
     /// or session cookie IDs) and the tokens of a sign-in named there; answers how many it
     /// revoked. A person's other sign-ins end, and the one that asked for it goes on.
@@ -3738,6 +3742,13 @@ impl AccessTokenStore for FileRegistry {
             self.write_atomic(&token_path, &bytes)?;
         }
         Ok(Some(extended))
+    }
+
+    fn asked_ttl(&self, token_id: &str) -> io::Result<Option<Duration>> {
+        validate_token_id(token_id)?;
+        let _registry_lock = self.lock()?;
+        let record = self.stored_access_token(&self.access_token_path(token_id), token_id)?;
+        Ok(record.and_then(|record| record.asked_ttl()))
     }
 }
 
@@ -5554,6 +5565,7 @@ mod tests {
         cable_quotas_are_atomic_and_shared,
         access_tokens_are_shared_by_registries_and_revocation_is_immediate,
         an_access_token_is_extended_never_shortened,
+        a_token_keeps_the_lifetime_it_was_asked_for,
         a_session_cookie_is_no_bearer_and_revoking_ends_its_whole_sign_in,
         a_sign_ins_steps_stay_with_its_token_and_cookie_through_an_extension,
         a_sign_in_past_its_key_limit_drops_its_oldest_key,
@@ -7042,6 +7054,40 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    fn a_token_keeps_the_lifetime_it_was_asked_for(store: &dyn Store) {
+        let registry = store.handle();
+        let now = unix_time().unwrap();
+        let minute = Duration::from_secs(60);
+        let asked = access_token(now).into_builder().asked_ttl(minute).build();
+        let id = asked.token_id();
+        assert_eq!(registry.asked_ttl(id).unwrap(), None, "not stored yet");
+        registry.store_access_token(&asked).unwrap();
+        let of = |id: &str| store.handle().asked_ttl(id).unwrap();
+        assert_eq!(of(id), Some(minute));
+        // Every write of the token leaves it: an extension, a paired key, a revocation.
+        let later = asked.expires_at() + 60.0;
+        assert!(registry.extend_access_token(id, later).unwrap().is_some());
+        let peer = format!("sha256:{}", "a".repeat(64));
+        assert!(registry.pair_browser_key(id, &peer, 2).unwrap().is_some());
+        assert_eq!(of(id), Some(minute));
+        assert!(registry.revoke_access_token(id).unwrap());
+        assert_eq!(of(id), Some(minute));
+
+        // One that named no lifetime has none, and is extended all the same.
+        let plain = crate::AccessTokenRecord::try_new(
+            "d2d9a2be-52b3-4a58-b3b5-5a9a1f7e8c10",
+            data_encoding::HEXLOWER.encode(&Sha256::digest(b"no lifetime asked")),
+            "person-007",
+            now,
+            now + 600.0,
+            None,
+        )
+        .unwrap();
+        registry.store_access_token(&plain).unwrap();
+        assert_eq!(of(plain.token_id()), None);
+        assert!(registry.asked_ttl("not-a-uuid").is_err());
     }
 
     fn a_sign_ins_steps_stay_with_its_token_and_cookie_through_an_extension(store: &dyn Store) {

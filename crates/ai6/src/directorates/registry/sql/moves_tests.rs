@@ -249,6 +249,7 @@ pub(super) fn make_earlier(location: &str) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
             tx.batch("DROP TABLE ai6_rec_station_stops")?;
+            tx.batch("DROP TABLE ai6_rec_token_lifetimes")?;
             make_old(
                 tx,
                 &[
@@ -275,8 +276,10 @@ pub(super) fn make_version_3(location: &str) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
             tx.batch("DROP TABLE ai6_rec_station_stops")?;
+            tx.batch("DROP TABLE ai6_rec_token_lifetimes")?;
             let made = [
                 "ai6_records_stops",
+                "ai6_records_lifetimes",
                 "ai6_records_2",
                 "ai6_records_3",
                 "ai6_records_4",
@@ -386,7 +389,7 @@ fn make_old(tx: &mut coqui_db::Transaction<'_>, versions: &[&[&str]]) -> coqui_d
 }
 
 /// Takes what coqui-db keeps of the schema `name` away.
-fn forget(tx: &mut coqui_db::Transaction<'_>, name: &str) -> coqui_db::Result<()> {
+pub(super) fn forget(tx: &mut coqui_db::Transaction<'_>, name: &str) -> coqui_db::Result<()> {
     tx.batch(&format!(
         "DELETE FROM coqui_db_schema WHERE name = '{name}'"
     ))?;

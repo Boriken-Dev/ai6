@@ -145,7 +145,7 @@ impl StationStopStore for SqlRegistry {
 
     fn station_stop(&self, station: &str) -> io::Result<Option<StationStop>> {
         validate_station_id(station)?;
-        if !self.db.has_stops() {
+        if !self.db.has(TABLE_NAME) {
             return Ok(None);
         }
         self.read(|tx| -> io::Result<_> {
@@ -158,7 +158,7 @@ impl StationStopStore for SqlRegistry {
     }
 
     fn station_stops(&self) -> io::Result<Vec<StationStop>> {
-        if !self.db.has_stops() {
+        if !self.db.has(TABLE_NAME) {
             return Ok(Vec::new());
         }
         self.read(|tx| -> io::Result<_> {

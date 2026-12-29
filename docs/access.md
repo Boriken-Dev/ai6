@@ -735,16 +735,23 @@ the file to that one unit.
 **The certificate.** A client binds its ticket to the TLS certificate it sees (RFC 5929,
 `tls-server-end-point`), so a ticket sent to another server cannot be passed on to this one. The
 gateway behind a proxy does not see that connection, so `binding_certificate` names the PEM file the
-proxy presents: the same file as nginx's `ssl_certificate`, the server's own certificate first. It is
-read when the gateway starts. **Restart the gateway when the certificate is renewed**: until then every
-ticket is refused as bound to another one. Without a certificate, or with one that cannot be read, the
-gateway starts and leaves this way in out, and says so among its degradations; only
+proxy presents: the same file as nginx's `ssl_certificate`, the server's own certificate first. The
+gateway reads the file again when it changes, so a renewed certificate needs no restart of the gateway;
+naming another file does. **Reload the proxy as soon as the new file is written**: only the certificate the
+file holds now counts, so between the two a ticket bound to the other certificate is refused, and people
+sign in another way or try again. A file that cannot be read for a moment, or is half written, leaves the last
+good certificate in force, which the log says once. Without a certificate when the gateway starts, or with one
+that cannot be read then, the gateway leaves this way in out, and says so among its degradations; only
 `channel_binding = "off"` in the provider's `config` does without. A client that sends no binding is refused unless the
 provider's `channel_binding` is `when-sent` or `off`. Either value, and `ntlm = true`, is outside the
 `default` policy, and the findings say so.
 
 **The person** is the one the directory finds for the ticket's principal, by the provider's `lookup`; one the
-directory does not have is refused as a wrong password is.
+directory does not have is refused as a wrong password is. So the domain's names decide who a ticket signs in:
+in Active Directory an account's `sAMAccountName` and `userPrincipalName`. Leave the right to write those
+attributes, and to create or rename accounts, with the administrators you trust with every account AI6 gives
+access to, and look at what has been delegated before you turn this way in on. A ticket is judged by itself:
+[an account disabled in the domain](#staying-signed-in) is not asked about.
 
 What a client sends and is answered:
 
@@ -754,6 +761,7 @@ What a client sends and is answered:
 | the same with `Authorization: Negotiate BASE64` | `201` with the token, as a login answers, and the gateway's own proof in `WWW-Authenticate`; `202` where the policy asks for [a second step](#a-second-step) |
 | a ticket whose mechanism takes another round | `401` with `WWW-Authenticate: Negotiate BASE64` and the cookie `__Secure-ai6_negotiate`: answer with the next token and that cookie within `context_seconds` |
 | a ticket that is refused, or is nobody's | `401` **without** `WWW-Authenticate`: do not try again by itself, offer another way in |
+| a ticket with a `pending` that names no sign-in under way | `401` with reason `ended`, the same for one that ended and one that never was; the ticket is not looked at |
 | anything where the policy does not offer `negotiate` | `403` with reason `not_offered` |
 | anything over plain HTTP, or from another origin | `403` |
 | a header longer than `header_bytes`; one that is not base64 | `431`; `400` |
@@ -764,7 +772,8 @@ The body takes `ttl_seconds` and `session_cookie` as a login does, and `pending`
 sign-in under way. Where a password is asked after the ticket, that step names the person as a login does. A browser's request names its origin and gets the session cookie. The first token lasts no longer than the ticket, nor than
 `[negotiate] max_ttl`; renewing it afterwards follows [the ordinary rules](#staying-signed-in), and asks for no new
 ticket. `GET /v1/auth/methods` lists `negotiate` where it may be used. A refused ticket is
-counted against its address, as a wrong password is, and a right one is not.
+counted against its address, and a right one is not. The count is the tickets' own, `login_tries_per_address` of them:
+when it is full, tickets from that address wait, and a password, a code or a passkey from there goes on as before.
 
 An exchange of several rounds is kept in memory by the gateway that began it, so several gateways behind
 one origin need the proxy to send a client's requests to the same one. Kerberos itself takes one round.
@@ -811,8 +820,8 @@ name people use needs its own service name in the domain, or `[unex] spn = "HTTP
 to ask for. `[unex] url` must be `https`. The app on Linux and macOS sends no ticket and has no button.
 
 **`ai6ctl --negotiate`** (or `UNEX_AUTH=negotiate`) signs in for the one command and revokes the token
-when it ends, fails or is interrupted. The token lasts a minute and is renewed while the command runs,
-so that of a command that was killed ends by itself. A token in `UNEX_ACCESS_TOKEN` is used instead when
+when it ends, fails or is interrupted. The token lasts a minute and is renewed for a minute at a time while the
+command runs, so that of a command that was killed ends by itself within the minute. A token in `UNEX_ACCESS_TOKEN` is used instead when
 there is one. Where the policy asks for a code after the ticket, `ai6ctl` asks for it as `login` does. On
 Windows it uses the logon session, elsewhere the credentials `kinit` got, in a build with the Cargo
 feature `negotiate`. It never sends NTLM. **It cannot bind the ticket to the certificate yet**, so a
@@ -845,7 +854,9 @@ A sign-in lasts while it is used. A token lasts `[gateway] access_token_ttl` (an
 `[gateway] session_idle` (thirty minutes), whichever is shorter, and an open app renews it while
 its person works: `POST /v1/auth/renew` with the token moves its expiry and the sign-in's idle
 deadline on, its value stays the same, and so the chat, her tools and a proposal waiting for
-**Confirm** carry on. The answer's `idle_ends_at` says when the sign-in goes idle without another
+**Confirm** carry on. A token asked for with `ttl_seconds` gets that lifetime again at each renewal, within
+`access_token_max_ttl` and `session_idle` as they are then; one that a sign-in's cookie got, or that was issued
+before the gateway kept what was asked for, is renewed for `access_token_ttl`. The answer's `idle_ends_at` says when the sign-in goes idle without another
 renewal. The app renews `[refresh] renew_before` (ten minutes) ahead of that, on its own timer,
 but only when the person has used the page since the last renewal (keys, pointer, scroll). With
 no input it does not renew, and `renew_before` ahead of the idle deadline it asks **Stay signed
@@ -860,7 +871,10 @@ in the answer saying when, and `renew_before` ahead of that the app says so once
 and `session_max` are choices to weigh. A token copied out of memory stays usable until the idle
 limit passes, renewing does not ask for the password again, and a directory that does not report a
 disabled account leaves a sign-in working while it is used; a person removed from the directory
-cannot renew. Lower `session_idle`, set `session_max`, or set it to `0` to turn renewal off; an
+cannot renew. **A person disabled in the domain keeps what they have in AI6 until AI6's own access is taken from
+them**: their sign-ins go on while they are used, and a Kerberos ticket they still hold signs them in until it
+ends. When somebody leaves, take away the access rules that give them a role, by their name or through a group,
+and their API keys, or remove them from the directory AI6 reads, as well as disabling the account. Lower `session_idle`, set `session_max`, or set it to `0` to turn renewal off; an
 idle limit longer than the default, or `"none"`, is reported at start.
 
 A sign-in from a browser also gets a cookie, so a reload does not ask for the password:
@@ -1330,7 +1344,9 @@ anywhere make each try at it slower (`slow_after`, `slow`, `slow_most`). A try t
 is taken back, and so is one nobody could judge (the directory, a provider or the Registry did not
 answer, or the waiting sign-in it was counted at is gone): an outage uses up nobody's tries. A request
 that names a waiting sign-in, or presents a passkey, is counted against its address the same way and taken
-back when it was right, so people behind one address do not hold each other off by signing in. What is no
+back when it was right, so people behind one address do not hold each other off by signing in. A
+[Kerberos ticket](#single-sign-on-kerberos) is counted against its address in a count apart, so computers whose
+tickets are refused hold nobody off from another way in. What is no
 guess but makes the gateway store something (a passkey challenge, a factor or a passkey a signed-in person
 begins to set up) is counted by the minute, `login_tries_per_address` for an address and `per_account` for a
 person, and is never taken back; attaching to a Run is counted by the minute as well
@@ -1402,11 +1418,11 @@ memory, and is not bounded; with a key provider's `key_hash` set to Argon2id eac
 once for every key kept, outside this bound: leave it at SHA-256, which suits a key nobody can guess.
 
 The limits are the site's, not each gateway's. Several gateways that share a Registry and the same
-`[unex] relay_key` count in the Registry (families `throttle-login`, `throttle-resume` and
-`throttle-asked`, one sealed document for each record the kit keeps, named by an HMAC under a key made from
+`[unex] relay_key` count in the Registry (families `throttle-login`, `throttle-resume`, `throttle-ticket`,
+`throttle-asked` and `throttle-ticket-asked`, one sealed document for each record the kit keeps, named by an HMAC under a key made from
 the relay key, so the Registry holds no address or account name in a form a reader can guess), so tries that alternate
 between gateways are refused after exactly the count above, not after it at each gateway. Sign-in,
-cookie resumes and what is only asked for are counted apart; attaches are counted by each gateway for itself. A try the Registry cannot count (it cannot be written, or the
+cookie resumes, tickets and what is only asked for are counted apart; attaches are counted by each gateway for itself. A try the Registry cannot count (it cannot be written, or the
 gateway's relay key is not the one the others hold) is counted by this gateway alone and writes nothing; one
 that does not answer within `[unex.relay] registry_wait` (5 seconds) is refused with `429` (and its count, should
 the Registry write it later, is taken back), as a

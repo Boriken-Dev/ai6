@@ -30,7 +30,7 @@ fn idle_seconds(table: &ai6::UnexGatewayLimits) -> Option<f64> {
 
 /// How long a token granted now lasts: `ttl`, or the idle limit when that is shorter, since a
 /// token not renewed in time is a sign-in that went idle.
-pub(super) fn sign_in_ttl(table: &ai6::UnexGatewayLimits, ttl: Duration) -> Duration {
+fn sign_in_ttl(table: &ai6::UnexGatewayLimits, ttl: Duration) -> Duration {
     table.session_idle.get().map_or(ttl, |idle| ttl.min(idle))
 }
 
@@ -44,10 +44,7 @@ fn session_end(issued_at: f64, expires_at: f64, session_max: TimeLimit) -> Optio
 
 /// How long a token is issued for: `asked`, seconds within `access_token_max_ttl`, else the
 /// gateway's `access_token_ttl`.
-pub(super) fn access_token_ttl(
-    gateway: &Gateway,
-    asked: Option<u64>,
-) -> Result<Duration, ApiError> {
+fn access_token_ttl(gateway: &Gateway, asked: Option<u64>) -> Result<Duration, ApiError> {
     let table = &gateway.config.unex().gateway;
     let Some(asked) = asked else {
         return Ok(table.access_token_ttl.0);
@@ -57,6 +54,53 @@ pub(super) fn access_token_ttl(
         return Err(ApiError::bad_request());
     }
     Ok(asked)
+}
+
+/// How long the token of a sign-in lasts.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Lifetime {
+    /// From now to its first end.
+    pub(super) ttl: Duration,
+    /// What the request asked for, which each renewal gives again; `None` when it named none.
+    pub(super) asked: Option<Duration>,
+}
+
+impl Lifetime {
+    /// Of a sign-in that asks for `asked` seconds, or for none.
+    ///
+    /// # Errors
+    ///
+    /// `400` for more than `access_token_max_ttl`.
+    pub(super) fn of(gateway: &Gateway, asked: Option<u64>) -> Result<Self, ApiError> {
+        let ttl = access_token_ttl(gateway, asked)?;
+        Ok(Self {
+            ttl: sign_in_ttl(&gateway.config.unex().gateway, ttl),
+            asked: asked.map(Duration::from_secs),
+        })
+    }
+
+    /// This one with its first token ending at `until_unix` at the latest.
+    ///
+    /// # Errors
+    ///
+    /// `401` when that time has passed.
+    pub(super) fn until(self, until_unix: Option<i64>) -> Result<Self, ApiError> {
+        Ok(Self {
+            ttl: negotiate::capped(self.ttl, until_unix)?,
+            ..self
+        })
+    }
+}
+
+/// How long a renewal gives a token that was asked to last `asked`: that again, or
+/// `access_token_max_ttl` where it has been lowered below it since; without one, the gateway's
+/// `access_token_ttl`.
+fn renewed_ttl(table: &ai6::UnexGatewayLimits, asked: Option<Duration>) -> Duration {
+    let ttl = asked.map_or(table.access_token_ttl.0, |asked| {
+        let most = table.access_token_max_ttl.get();
+        most.map_or(asked, |most| asked.min(most))
+    });
+    sign_in_ttl(table, ttl)
 }
 
 #[derive(Serialize)]
@@ -84,7 +128,11 @@ pub(super) async fn issue_access_token(
     let ttl = access_token_ttl(&gateway, request.ttl_seconds)?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::internal)?;
     let session_max = gateway.config.unex().gateway.session_max;
-    let issued = issue_station_bearer(registry, request.person_id, ttl, session_max).await?;
+    let lifetime = Lifetime {
+        ttl,
+        asked: request.ttl_seconds.map(Duration::from_secs),
+    };
+    let issued = issue_station_bearer(registry, request.person_id, lifetime, session_max).await?;
     Ok((StatusCode::CREATED, Json(issued)))
 }
 
@@ -141,6 +189,7 @@ pub(super) async fn issue_first_start_access_token(
             expires_at: issued_at + ttl.as_secs_f64(),
             now: issued_at,
             idle: None,
+            asked: None,
         },
         session_max,
         None,
@@ -269,10 +318,7 @@ async fn login_step(
     if from_browser {
         require_login_origin(&gateway, &headers)?;
     }
-    let ttl = sign_in_ttl(
-        &gateway.config.unex().gateway,
-        access_token_ttl(&gateway, request.ttl_seconds)?,
-    );
+    let lifetime = Lifetime::of(&gateway, request.ttl_seconds)?;
     let wants_cookie = from_browser && request.session_cookie != Some(false);
     let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
     // The method presented is decided before any provider is asked or any try is counted: a
@@ -345,8 +391,15 @@ async fn login_step(
         .await;
     match decision {
         Some(decision) if decision.complete => {
-            let done =
-                complete_login(&gateway, from_browser, wants_cookie, ttl, person, factors).await;
+            let done = complete_login(
+                &gateway,
+                from_browser,
+                wants_cookie,
+                lifetime,
+                person,
+                factors,
+            )
+            .await;
             // A try that signed somebody in is no failure; one the gateway could not finish is
             // given back, not counted against the person.
             if let Some(counted) = counted {
@@ -383,7 +436,7 @@ pub(super) async fn complete_login(
     gateway: &Gateway,
     from_browser: bool,
     wants_cookie: bool,
-    ttl: Duration,
+    lifetime: Lifetime,
     person: Person,
     factors: Vec<SignInFactor>,
 ) -> Result<Response, ApiError> {
@@ -413,9 +466,10 @@ pub(super) async fn complete_login(
         person.id,
         Times {
             issued_at,
-            expires_at: issued_at + ttl.as_secs_f64(),
+            expires_at: issued_at + lifetime.ttl.as_secs_f64(),
             now: issued_at,
             idle: idle_seconds(table),
+            asked: lifetime.asked,
         },
         session_max,
         sign_in.clone(),
@@ -622,6 +676,7 @@ async fn resumed_token(
             expires_at: (now + ttl).min(ends.max(kept)),
             now,
             idle: idle_seconds(table),
+            asked: None,
         },
         table.session_max,
         Some(cookie.token_id().to_owned()),
@@ -632,8 +687,8 @@ async fn resumed_token(
     Ok(Some((issued, cookie.token_id().to_owned())))
 }
 
-/// `POST /v1/auth/renew`: moves the presented token's expiry on by `access_token_ttl`, up to
-/// `session_max` after it was issued. The value does not change, so what is bound to it keeps
+/// `POST /v1/auth/renew`: moves the presented token's expiry on by the lifetime it was asked for,
+/// else by `access_token_ttl`, up to `session_max` after it was issued. The value does not change, so what is bound to it keeps
 /// working; the person must still be in the directory, and it is no try at a password.
 pub(super) async fn renew(
     State(gateway): State<Gateway>,
@@ -647,7 +702,14 @@ pub(super) async fn renew(
     let person = resolve_user(&gateway, token).await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let digest = access_token_digest(token);
-    let record = tokio::task::spawn_blocking(move || registry.find_access_token(&digest))
+    let found = tokio::task::spawn_blocking(move || {
+        let Some(record) = registry.find_access_token(&digest)? else {
+            return Ok(None);
+        };
+        let asked = registry.asked_ttl(record.token_id())?;
+        std::io::Result::Ok(Some((record, asked)))
+    });
+    let (record, asked) = found
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?
@@ -673,8 +735,7 @@ pub(super) async fn renew(
     let session_max = table.session_max;
     let now = unix_timestamp()?;
     let session_end_at = record.issued_at() + session_max.as_secs_f64();
-    let expires_at =
-        (now + sign_in_ttl(table, table.access_token_ttl.0).as_secs_f64()).min(session_end_at);
+    let expires_at = (now + renewed_ttl(table, asked).as_secs_f64()).min(session_end_at);
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let token_id = record.token_id().to_owned();
     let extended =
@@ -864,13 +925,14 @@ pub(super) async fn issue_access_token_record(
     ttl: Duration,
     session_max: TimeLimit,
 ) -> Result<IssuedAccessToken, ApiError> {
-    issue_station_bearer(registry, person_id, ttl, session_max).await
+    let lifetime = Lifetime { ttl, asked: None };
+    issue_station_bearer(registry, person_id, lifetime, session_max).await
 }
 
 async fn issue_station_bearer(
     registry: Arc<dyn RegistryBackend>,
     person_id: String,
-    ttl: Duration,
+    lifetime: Lifetime,
     session_max: TimeLimit,
 ) -> Result<IssuedAccessToken, ApiError> {
     let issued_at = unix_timestamp()?;
@@ -882,9 +944,10 @@ async fn issue_station_bearer(
         person_id,
         Times {
             issued_at,
-            expires_at: issued_at + ttl.as_secs_f64(),
+            expires_at: issued_at + lifetime.ttl.as_secs_f64(),
             now: issued_at,
             idle: None,
+            asked: lifetime.asked,
         },
         session_max,
         None,
@@ -902,6 +965,8 @@ pub(super) struct Times {
     pub(super) now: f64,
     /// Seconds the sign-in may go idle from `now`; `None` with no limit.
     pub(super) idle: Option<f64>,
+    /// The lifetime the request named, which the token's renewals keep.
+    pub(super) asked: Option<Duration>,
 }
 
 /// A new secret: 256 random bits as URL-safe base64.
@@ -929,6 +994,7 @@ pub(super) async fn store_bearer(
         expires_at,
         now,
         idle,
+        asked,
     } = times;
     let token_id = Uuid::new_v4().to_string();
     let token = new_secret();
@@ -943,6 +1009,9 @@ pub(super) async fn store_bearer(
     )
     .map_err(|_| ApiError::bad_request())?
     .factors(factors);
+    if let Some(asked) = asked {
+        record = record.asked_ttl(asked);
+    }
     if let Some(run) = station_run {
         record = record.station_run(run).map_err(|_| ApiError::internal())?;
     }
@@ -1091,6 +1160,7 @@ mod tests {
     use super::super::*;
 
     use super::super::test_support::*;
+    use super::renewed_ttl;
 
     /// What the gateway keeps of a stored credential is looked up by these digests, so a token,
     /// cookie or ticket issued before secrets were 43 base64url characters (64 hexadecimal ones)
@@ -1197,6 +1267,65 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(own.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_renewal_gives_the_lifetime_that_was_asked_for_and_else_the_gateways() {
+        let signing = Signing::new(|gateway| {
+            gateway.access_token_ttl = ai6::Seconds::new(3_600);
+        })
+        .await;
+        // Shorter or longer than the gateway's own, and as often as it is renewed.
+        for (asked, lasts) in [(Some(60), 60.0), (Some(5_400), 5_400.0), (None, 3_600.0)] {
+            let signed_in: serde_json::Value = signing.login(asked).await.json().await.unwrap();
+            for _ in 0..2 {
+                let renewed = signing.renew(signed_in["token"].as_str().unwrap()).await;
+                let left = time_in(&body_of(renewed).await, "expires_in");
+                assert!(left <= lasts && left > lasts - 20.0, "{asked:?}: {left}");
+            }
+        }
+        // A Station's token too, for whoever it asked it for.
+        for (body, lasts) in [
+            (
+                serde_json::json!({"person_id": "alice-id", "ttl_seconds": 60}),
+                60.0,
+            ),
+            (serde_json::json!({"person_id": "alice-id"}), 3_600.0),
+        ] {
+            let issued = reqwest::Client::new()
+                .post(format!("{}/v1/station/access-tokens", signing.base))
+                .bearer_auth("m-token-that-is-long-enough-for-testing")
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(issued.status(), StatusCode::CREATED);
+            let issued: serde_json::Value = issued.json().await.unwrap();
+            let renewed = signing.renew(issued["token"].as_str().unwrap()).await;
+            let left = time_in(&body_of(renewed).await, "expires_in");
+            assert!(left <= lasts && left > lasts - 20.0, "{body}: {left}");
+        }
+        // One kept from before lifetimes were says none, and goes on by the gateway's.
+        let now = unix_timestamp().ok().unwrap();
+        let kept = signing.token(now, now + 60.0);
+        let left = time_in(&body_of(signing.renew(&kept).await).await, "expires_in");
+        assert!(left > 3_580.0, "{left}");
+    }
+
+    #[test]
+    fn a_renewed_lifetime_is_bound_by_the_settings_in_force_now() {
+        let mut table = ai6::UnexGatewayLimits::default();
+        table.access_token_ttl = ai6::Seconds::new(3_600);
+        table.access_token_max_ttl = TimeLimit::secs(7_200);
+        table.session_idle = TimeLimit::UNBOUNDED;
+        let secs = Duration::from_secs;
+        assert_eq!(renewed_ttl(&table, Some(secs(60))), secs(60));
+        assert_eq!(renewed_ttl(&table, Some(secs(9_000))), secs(7_200));
+        assert_eq!(renewed_ttl(&table, None), secs(3_600));
+        table.session_idle = TimeLimit::secs(900);
+        assert_eq!(renewed_ttl(&table, Some(secs(60))), secs(60));
+        assert_eq!(renewed_ttl(&table, Some(secs(9_000))), secs(900));
+        assert_eq!(renewed_ttl(&table, None), secs(900));
     }
 
     #[tokio::test]

@@ -9,6 +9,9 @@
 //! A `401` with `WWW-Authenticate: Negotiate` asks for a ticket, or for the next one; a `401`
 //! without it refuses the one that came.
 
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+
 use super::*;
 
 use ai6::directorates::m::access::{
@@ -42,7 +45,99 @@ pub(super) struct Negotiating {
     pub(super) id: String,
     pub(super) negotiator: Arc<dyn Negotiator>,
     /// The channel binding of the certificate clients see; none when no certificate is named.
-    pub(super) binding: Option<Vec<u8>>,
+    pub(super) binding: Option<Arc<ChannelBinding>>,
+}
+
+/// The channel binding a Negotiate provider is told with each ticket: bytes that stay, or that of
+/// the certificate a file holds.
+///
+/// Of a file, the certificate it holds now is the only one a ticket may be bound to. One bound to
+/// the certificate before it cannot be told from one passed on by whoever still answers with that
+/// certificate, so it is refused as any other binding is.
+#[derive(Debug)]
+pub struct ChannelBinding(Bound);
+
+#[derive(Debug)]
+enum Bound {
+    To(Vec<u8>),
+    ToFile(PathBuf, Mutex<Certificate>),
+}
+
+/// The certificate file as it was last read whole.
+#[derive(Debug)]
+struct Certificate {
+    pem: Vec<u8>,
+    binding: Vec<u8>,
+    /// Whether the file last read did not say what to bind to, which is logged once.
+    unread: bool,
+}
+
+impl From<Vec<u8>> for ChannelBinding {
+    fn from(binding: Vec<u8>) -> Self {
+        Self(Bound::To(binding))
+    }
+}
+
+impl ChannelBinding {
+    /// The binding of the first certificate of the PEM file `path`, taken up again when the file
+    /// holds another: a renewal needs no restart.
+    ///
+    /// # Errors
+    ///
+    /// Why the file cannot be read, or what [`tls_server_end_point`] says of it.
+    pub fn of_certificate(path: impl Into<PathBuf>) -> Result<Self, String> {
+        let path = path.into();
+        let pem = std::fs::read(&path).map_err(|error| error.to_string())?;
+        let held = Certificate {
+            binding: tls_server_end_point(&pem)?,
+            pem,
+            unread: false,
+        };
+        Ok(Self(Bound::ToFile(path, Mutex::new(held))))
+    }
+
+    /// The binding now. It reads the file, so it is called where blocking is allowed. A file that
+    /// cannot be read, or that is half written, leaves the last good one in force.
+    pub fn current(&self) -> Vec<u8> {
+        let (path, held) = match &self.0 {
+            Bound::To(binding) => return binding.clone(),
+            Bound::ToFile(path, held) => (path, held),
+        };
+        let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+        // Compared whole: a time or a length can be the same for another certificate.
+        let read = std::fs::read(path)
+            .map_err(|error| error.to_string())
+            .and_then(|pem| {
+                if pem == held.pem {
+                    return Ok(None);
+                }
+                tls_server_end_point(&pem).map(|binding| Some((pem, binding)))
+            });
+        match read {
+            Ok(renewed) => {
+                if let Some((pem, binding)) = renewed {
+                    held.pem = pem;
+                    held.binding = binding;
+                    tracing::info!(
+                        "[unex.negotiate] binding_certificate {}: tickets are bound to the \
+                         certificate it holds now",
+                        path.display()
+                    );
+                }
+                held.unread = false;
+            }
+            Err(error) => {
+                if !std::mem::replace(&mut held.unread, true) {
+                    tracing::warn!(
+                        "[unex.negotiate] binding_certificate {}: {error}; tickets stay bound to \
+                         the last certificate read from it",
+                        path.display()
+                    );
+                }
+            }
+        }
+        held.binding.clone()
+    }
 }
 
 /// The step a ticket proved, for a sign-in to begin with or to go on with.
@@ -104,10 +199,7 @@ async fn round(
         .negotiating
         .clone()
         .ok_or_else(ApiError::not_found)?;
-    let ttl = sign_in_ttl(
-        &gateway.config.unex().gateway,
-        access_token_ttl(gateway, request.ttl_seconds)?,
-    );
+    let lifetime = Lifetime::of(gateway, request.ttl_seconds)?;
     let context = gateway.sign_in_context(purposes::SIGN_IN, headers, address, sign_in::SERVICE);
     // Decided before the provider is asked or a try is counted: a refusal costs the address
     // nothing. The next step of a sign-in under way is decided with its person, further on.
@@ -117,29 +209,37 @@ async fn round(
     let Some(ticket) = presented(headers, settings.header_bytes)? else {
         return challenge(None);
     };
-    let source = gateway.login_guard().source(headers, address);
-    let counted = gateway
-        .login_guard()
+    let guard = gateway.ticket_guard();
+    let source = guard.source(headers, address);
+    let counted = guard
         .probe(source)
         .await
         .map_err(ApiError::too_many_attempts)?;
+    // Only a sign-in under way brings a ticket to the provider. One that ended and one that never
+    // was are answered alike.
+    if let Some(pending) = &request.pending {
+        let under_way = waiting::find(gateway, from_browser, pending)
+            .await
+            .and_then(|found| found.map(drop).ok_or_else(ApiError::ended));
+        if let Err(error) = under_way {
+            let refused = Err(error);
+            counted.settle(&refused).await;
+            return refused;
+        }
+    }
     let negotiation = Negotiation {
         token: ticket.into(),
         context: context_of(headers),
         peer: Some(source.to_string()),
         secure: Some(secure),
-        // A request that did not come over TLS was bound to no certificate.
-        channel_binding: negotiating
-            .binding
-            .clone()
-            .filter(|_| secure)
-            .map(Into::into),
+        channel_binding: None,
     };
     let ended = match ask(&negotiating, negotiation).await {
         Ok(NegotiationStep::Continue(next)) => {
             // No guess and no failure, but the provider now keeps something for this address:
-            // counted as a passkey challenge is. One too many stays a failure as well.
-            if let Some(wait) = gateway.login_guard().asked(source, None).await {
+            // counted as a passkey challenge is, apart from those. One too many stays a failure
+            // as well.
+            if let Some(wait) = guard.asked(source, None).await {
                 return Err(ApiError::too_many_attempts(wait));
             }
             counted.not_judged().await;
@@ -185,7 +285,7 @@ async fn round(
                 gateway,
                 &providers,
                 from_browser,
-                ttl,
+                lifetime,
                 context,
                 proven,
                 asked,
@@ -207,7 +307,7 @@ async fn first_step(
     gateway: &Gateway,
     providers: &AccessProviders,
     from_browser: bool,
-    ttl: Duration,
+    lifetime: Lifetime,
     context: SignInContext,
     proven: Proven,
     asked: waiting::Asked,
@@ -227,8 +327,16 @@ async fn first_step(
     match decision {
         Some(decision) if decision.complete => {
             let wants_cookie = from_browser && asked.session_cookie != Some(false);
-            let ttl = capped(ttl, asked.until_unix)?;
-            complete_login(gateway, from_browser, wants_cookie, ttl, person, factors).await
+            let lifetime = lifetime.until(asked.until_unix)?;
+            complete_login(
+                gateway,
+                from_browser,
+                wants_cookie,
+                lifetime,
+                person,
+                factors,
+            )
+            .await
         }
         Some(decision) if !decision.methods.is_empty() => {
             gateway
@@ -289,26 +397,34 @@ pub(super) fn lists(providers: &[String], id: &str) -> bool {
 /// Asks the provider, whose own failure is no verdict on the client: `503`, and why in the log.
 async fn ask(
     negotiating: &Negotiating,
-    negotiation: Negotiation,
+    mut negotiation: Negotiation,
 ) -> Result<NegotiationStep, ApiError> {
     let negotiator = Arc::clone(&negotiating.negotiator);
-    tokio::task::spawn_blocking(move || negotiator.negotiate(negotiation))
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(|error: ProviderError| {
-            tracing::warn!(
-                provider = negotiating.id,
-                "single sign-on could not judge a ticket: {error}"
-            );
-            let mut refusal = ApiError::refused(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "single sign-on is not available now; try again or sign in another way".to_owned(),
-            );
-            if coqui_access::error::is_busy(&error) {
-                refusal.retry_after_seconds = Some(1);
-            }
-            refusal
-        })
+    // A request that did not come over TLS was bound to no certificate.
+    let binding = negotiating
+        .binding
+        .clone()
+        .filter(|_| negotiation.secure == Some(true));
+    tokio::task::spawn_blocking(move || {
+        negotiation.channel_binding = binding.map(|binding| binding.current().into());
+        negotiator.negotiate(negotiation)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|error: ProviderError| {
+        tracing::warn!(
+            provider = negotiating.id,
+            "single sign-on could not judge a ticket: {error}"
+        );
+        let mut refusal = ApiError::refused(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "single sign-on is not available now; try again or sign in another way".to_owned(),
+        );
+        if coqui_access::error::is_busy(&error) {
+            refusal.retry_after_seconds = Some(1);
+        }
+        refusal
+    })
 }
 
 /// The person an exchange proved, as the directory has them, and how long their first token may
@@ -507,6 +623,59 @@ mod tests {
             Err(StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE)
         );
         assert!(of("Negotiate dGlja2V0", Limit::at(18)).is_ok());
+    }
+
+    /// Counts the warnings of the thread it is the default of.
+    struct Warnings(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl tracing::Subscriber for Warnings {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            if *event.metadata().level() == tracing::Level::WARN {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    #[test]
+    fn a_certificate_file_that_cannot_be_read_is_said_once_until_it_can() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("front.pem");
+        let made = rcgen::generate_simple_self_signed(vec!["ai6.example.test".to_owned()]).unwrap();
+        std::fs::write(&path, made.cert.pem()).unwrap();
+        let binding = ChannelBinding::of_certificate(&path).unwrap();
+        let good = binding.current();
+        assert_eq!(
+            good,
+            tls_server_end_point(made.cert.pem().as_bytes()).unwrap()
+        );
+        let said = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        tracing::subscriber::with_default(Warnings(Arc::clone(&said)), || {
+            let warned = |times: usize| {
+                assert_eq!(binding.current(), good);
+                assert_eq!(said.load(std::sync::atomic::Ordering::SeqCst), times);
+            };
+            warned(0);
+            std::fs::write(&path, "").unwrap();
+            warned(1);
+            std::fs::remove_file(&path).unwrap();
+            warned(1);
+            std::fs::write(&path, made.cert.pem()).unwrap();
+            warned(1);
+            std::fs::write(&path, "half").unwrap();
+            warned(2);
+        });
+        assert!(ChannelBinding::of_certificate(&path).is_err());
+        assert_eq!(ChannelBinding::from(vec![1, 2]).current(), [1, 2]);
     }
 
     #[test]

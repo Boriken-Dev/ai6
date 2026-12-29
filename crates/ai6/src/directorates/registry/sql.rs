@@ -71,6 +71,7 @@ mod holds;
 mod knowledge;
 mod leases;
 mod ledgers;
+mod lifetimes;
 mod logbook;
 #[cfg(test)]
 mod logbook_tests;
@@ -417,6 +418,15 @@ fn records_2() -> io::Result<RecordSchema> {
 fn records_stops() -> io::Result<RecordSchema> {
     Ok(RecordSchema::builder("ai6_records_stops", 1)
         .table(&stops::TABLE)
+        .require_hold()
+        .build()?)
+}
+
+/// The lifetimes access tokens were asked for: as [`records_stops`], a table a later build added
+/// without moving a row, which an earlier build leaves alone.
+fn records_lifetimes() -> io::Result<RecordSchema> {
+    Ok(RecordSchema::builder("ai6_records_lifetimes", 1)
+        .table(&lifetimes::TABLE)
         .require_hold()
         .build()?)
 }

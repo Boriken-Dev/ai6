@@ -122,13 +122,14 @@ pub struct UnexGatewayLimits {
     #[map(default = UnexGatewayLimits::default().origin_bytes)]
     #[builder(rank = "descending")]
     pub origin_bytes: Limit,
-    /// Seconds a sign-in that names no lifetime gets, and each renewal gives from then, more than 0
-    /// and within `access_token_max_ttl`. Longer: a stolen token works that long.
+    /// Seconds a sign-in that names no lifetime gets, and each of its renewals gives from then, more
+    /// than 0 and within `access_token_max_ttl`. Longer: a stolen token works that long.
     #[schema(title = "A sign-in lasts")]
     #[map(default = UnexGatewayLimits::default().access_token_ttl)]
     #[builder(rank = "descending")]
     pub access_token_ttl: Seconds,
-    /// The longest lifetime a request for a token may name, in seconds.
+    /// The longest lifetime a request for a token may name, in seconds; a renewal gives that
+    /// lifetime again, within this.
     #[schema(title = "Longest token a request may ask for")]
     #[map(default = UnexGatewayLimits::default().access_token_max_ttl)]
     #[builder(rank = "descending")]
@@ -1272,8 +1273,9 @@ impl Default for UnexMovedCredentialLimits {
 #[map(deny_unknown_fields)]
 pub struct UnexNegotiate {
     /// The PEM file of the certificate clients see, its own certificate first: the proxy's where a proxy ends TLS. A
-    /// client binds its ticket to that certificate, so a ticket relayed from another server is refused. Read when the
-    /// gateway starts. Default: none, and then the provider's `channel_binding` must be `off`, or this way in is left out.
+    /// client binds its ticket to that certificate, so a ticket relayed from another server is refused. The file is read
+    /// again when it changes, so a renewed certificate needs no restart; naming another file does. Default: none, and then
+    /// the provider's `channel_binding` must be `off`, or this way in is left out.
     #[schema(title = "Certificate clients see", format = "path")]
     pub binding_certificate: Option<String>,
     /// Longest time the first token of such a sign-in lasts, however long the ticket or the gateway would let it;

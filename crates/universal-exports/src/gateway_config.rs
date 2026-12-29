@@ -188,20 +188,21 @@ impl AccessProviders {
 
     /// Adds the provider that signs in with a Kerberos ticket, listed in a sign-in policy by `id`:
     /// it answers `POST /v1/auth/negotiate` and nothing else, and makes `negotiate` one of the
-    /// methods. `binding` is the channel binding of the certificate clients see
-    /// ([`tls_server_end_point`]), handed to the provider with each ticket; without it only a
-    /// provider that asks for none signs anybody in.
+    /// methods. `binding` is the channel binding of the certificate clients see, handed to the
+    /// provider with each ticket: that of a file, taken up again when the certificate is renewed
+    /// ([`ChannelBinding::of_certificate`]), or bytes that stay ([`tls_server_end_point`]). Without
+    /// it only a provider that asks for none signs anybody in.
     #[must_use]
     pub fn negotiator(
         mut self,
         id: impl Into<String>,
         negotiator: Arc<dyn ai6::directorates::m::access::Negotiator>,
-        binding: Option<Vec<u8>>,
+        binding: Option<ChannelBinding>,
     ) -> Self {
         self.negotiating = Some(negotiate::Negotiating {
             id: id.into(),
             negotiator,
-            binding,
+            binding: binding.map(Arc::new),
         });
         self
     }

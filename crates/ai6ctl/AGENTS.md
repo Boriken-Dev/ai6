@@ -39,7 +39,7 @@ an `https://` proxy that asks for a certificate is answered by the same selectio
 WebSocket attachments connect directly. API requests continue to use the person's bearer.
 
 `--negotiate` gets the command's token with the Kerberos ticket the computer holds (`POST /v1/auth/negotiate`, asked for
-60 seconds, renewed while the command runs) and revokes it (`POST /v1/auth/logout`) when the command ends, fails or is
+60 seconds, renewed for 60 at a time while the command runs) and revokes it (`POST /v1/auth/logout`) when the command ends, fails or is
 ended by Ctrl-C (exit code 130). `UNEX_ACCESS_TOKEN` wins when set; `health` and `login` take no notice of it. The ticket
 is for `HTTP/` and the origin's host, or `[unex] spn` (`HTTP/NAME`). NTLM is never sent. The ticket is not bound to the
 server's certificate and the server's proof is not checked, so a gateway that requires the binding answers `401`. A code

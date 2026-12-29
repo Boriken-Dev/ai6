@@ -36,9 +36,9 @@ use crate::factor_seal::FactorSealer;
 use crate::negotiate::{self, Proven};
 use crate::throttle::Counted;
 use crate::{
-    AccessProviders, ApiError, Gateway, LoginRequest, Signer, access_token_digest, bearer,
-    complete_login, require_login_origin, require_origin, resolve_user, sign_in, unix_timestamp,
-    waiting,
+    AccessProviders, ApiError, Gateway, Lifetime, LoginRequest, Signer, access_token_digest,
+    bearer, complete_login, require_login_origin, require_origin, resolve_user, sign_in,
+    unix_timestamp, waiting,
 };
 
 pub(crate) mod passkey;
@@ -217,10 +217,15 @@ pub(crate) async fn continue_login(
     };
     // Counted against the address before the Registry is read, whether or not the sign-in is
     // there, so a client naming sign-ins at random is held off before it reads the store. A right
-    // step takes it back, so an office behind one address is not held off by signing in.
-    let source = gateway.login_guard().source(headers, connection);
-    let counted = gateway
-        .login_guard()
+    // step takes it back, so an office behind one address is not held off by signing in. A ticket
+    // is counted with the tickets, whatever it is refused for.
+    let guard = if proven.is_some() {
+        gateway.ticket_guard()
+    } else {
+        gateway.login_guard()
+    };
+    let source = guard.source(headers, connection);
+    let counted = guard
         .probe(source)
         .await
         .map_err(ApiError::too_many_attempts)?;
@@ -466,14 +471,17 @@ async fn next_step(
             Next::Complete { who, note } => {
                 let asked = waiting::Asked::from_value(&note).unwrap_or_default();
                 let wants_cookie = from_browser && asked.session_cookie != Some(false);
-                let ttl = crate::sign_in_ttl(
-                    &gateway.config.unex().gateway,
-                    crate::access_token_ttl(gateway, asked.ttl_seconds)?,
-                );
-                let ttl = negotiate::capped(ttl, asked.until_unix)?;
+                let lifetime = Lifetime::of(gateway, asked.ttl_seconds)?.until(asked.until_unix)?;
                 let factors = waiting::kept_steps(&who.steps)?;
-                return complete_login(gateway, from_browser, wants_cookie, ttl, person, factors)
-                    .await;
+                return complete_login(
+                    gateway,
+                    from_browser,
+                    wants_cookie,
+                    lifetime,
+                    person,
+                    factors,
+                )
+                .await;
             }
             Next::More {
                 token,

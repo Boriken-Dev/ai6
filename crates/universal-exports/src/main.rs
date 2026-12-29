@@ -12,9 +12,9 @@ use ai6::{Authenticator, Authorizer, ConfigProvider, Directory, UnexRecord};
 use clap::{Parser, Subcommand};
 use coqui_access_kit::CacheOptions;
 use universal_exports::{
-    AccessProviders, AssistantConfig, EitherAuthorizer, Gateway, GatewayConfig, GatewayLimits,
-    KeyProvider, LiveAccess, LiveSignIn, LoginLimits, SignInLoader, ViewLimits, nothing_offered,
-    tls_server_end_point,
+    AccessProviders, AssistantConfig, ChannelBinding, EitherAuthorizer, Gateway, GatewayConfig,
+    GatewayLimits, KeyProvider, LiveAccess, LiveSignIn, LoginLimits, SignInLoader, ViewLimits,
+    nothing_offered,
 };
 
 #[derive(Debug, Parser)]
@@ -1998,7 +1998,7 @@ struct TicketProvider {
     id: String,
     negotiator: Arc<dyn Negotiator>,
     /// The channel binding of the certificate clients see, which it is told with each ticket.
-    binding: Option<Vec<u8>>,
+    binding: Option<ChannelBinding>,
 }
 
 /// The channel binding of the certificate `path` names, for a provider configured by `config`.
@@ -2010,7 +2010,7 @@ struct TicketProvider {
 fn negotiate_binding(
     path: Option<&str>,
     config: Option<&Value>,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Option<ChannelBinding>, String> {
     let Some(path) = path else {
         let asks_none = config
             .and_then(ai6::guatiao::TryAsRef::<ai6::guatiao::Map>::try_as_ref)
@@ -2027,9 +2027,7 @@ fn negotiate_binding(
             )
         };
     };
-    std::fs::read(path)
-        .map_err(|error| error.to_string())
-        .and_then(|pem| tls_server_end_point(&pem))
+    ChannelBinding::of_certificate(path)
         .map(Some)
         .map_err(|error| format!("[unex.negotiate] binding_certificate {path}: {error}"))
 }
@@ -3230,7 +3228,7 @@ assistant_agent = \"second\"
             assert!(refused.contains("binding_certificate"), "{refused}");
         }
         let off = config("channel_binding", "off");
-        assert_eq!(negotiate_binding(None, Some(&off)), Ok(None));
+        assert!(negotiate_binding(None, Some(&off)).unwrap().is_none());
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("front.pem");
@@ -3242,7 +3240,10 @@ assistant_agent = \"second\"
         assert!(refused.contains("holds no certificate"), "{refused}");
         let made = rcgen::generate_simple_self_signed(vec!["ai6.example.test".to_owned()]).unwrap();
         std::fs::write(&path, made.cert.pem()).unwrap();
-        let binding = negotiate_binding(Some(named), None).unwrap().unwrap();
+        let binding = negotiate_binding(Some(named), None)
+            .unwrap()
+            .unwrap()
+            .current();
         assert!(binding.starts_with(b"tls-server-end-point:"));
         assert_eq!(binding.len(), 21 + 32);
     }

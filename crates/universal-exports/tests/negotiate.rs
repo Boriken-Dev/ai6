@@ -22,8 +22,9 @@ use reqwest::header::{HeaderMap, SET_COOKIE, WWW_AUTHENTICATE};
 use serde_json::{Value, json};
 use sha2::Digest as _;
 use universal_exports::{
-    AccessProviders, Gateway, GatewayConfig, GatewayLimits, LiveAccess, LoginLimits,
-    NEGOTIATE_PROVIDER, tls_server_end_point,
+    AccessProviders, ChannelBinding, FactorSealer, Gateway, GatewayConfig, GatewayLimits,
+    LiveAccess, LoginLimits, NEGOTIATE_PROVIDER, PASSKEY_PROVIDER, passkey_provider,
+    relay::RelayKey, tls_server_end_point,
 };
 
 const STATION_TOKEN: &str = "exports-test-credential-with-more-than-32-bytes";
@@ -159,6 +160,12 @@ struct Rig {
     limits: UnexLimits,
     per_address: u32,
     negotiates: bool,
+    /// What tickets are bound to; none is [`BINDING`].
+    binding: Option<ChannelBinding>,
+    /// Whether a passkey is a way in as well.
+    passkeys: bool,
+    /// Whether the counts are kept in the Registry, for every gateway that shares it.
+    shared: bool,
 }
 
 impl Default for Rig {
@@ -169,6 +176,9 @@ impl Default for Rig {
             limits: UnexLimits::default(),
             per_address: 50,
             negotiates: true,
+            binding: None,
+            passkeys: false,
+            shared: false,
         }
     }
 }
@@ -194,7 +204,15 @@ impl Rig {
             .named("local")
             .second_factor("totp", Typed::new(takes::OTP), None);
         if self.negotiates {
-            access = access.negotiator(NEGOTIATE_PROVIDER, tickets.clone(), Some(BINDING.to_vec()));
+            let binding = self.binding.unwrap_or_else(|| BINDING.to_vec().into());
+            access = access.negotiator(NEGOTIATE_PROVIDER, tickets.clone(), Some(binding));
+        }
+        let registry: Arc<dyn ai6::RegistryBackend> = Arc::new(registry);
+        if self.passkeys {
+            let sealer = FactorSealer::new(Some("a sealing key of enough bytes....."), 32).unwrap();
+            let settings = ai6::UnexPasskey::default();
+            let passkeys = passkey_provider(&registry, &settings, ORIGIN, &Arc::new(sealer));
+            access = access.passkeys(PASSKEY_PROVIDER, passkeys.unwrap());
         }
         if let Some(chains) = self.allow {
             let chains: Vec<Vec<String>> = chains
@@ -224,7 +242,11 @@ impl Rig {
         .unwrap()
         .unex_limits(self.limits)
         .login_limits(login);
-        let gateway = Gateway::with_registry(config, Arc::new(registry)).access_providers(access);
+        let mut gateway = Gateway::with_registry(config, registry).access_providers(access);
+        if self.shared {
+            gateway = gateway
+                .relay_key(RelayKey::parse("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc").unwrap());
+        }
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -456,6 +478,115 @@ async fn a_refused_ticket_asks_for_no_other_and_is_counted_against_its_address()
 }
 
 #[tokio::test]
+async fn refused_tickets_cost_nobody_behind_their_address_another_way_in() {
+    for shared in [false, true] {
+        let rig = || Rig {
+            per_address: 2,
+            passkeys: true,
+            shared,
+            ..Rig::allowing(&[&["password", "totp"], &["passkey"], &["negotiate"]])
+        };
+        // Exchanges begun and tickets refused, until the address may send no more.
+        let h = rig().serve().await;
+        for expected in [401, 401, 429] {
+            assert_eq!(h.sign_in("first").await.status, expected);
+        }
+        assert_eq!(h.sign_in("forged").await.status, StatusCode::UNAUTHORIZED);
+        let held = h.sign_in("alice").await;
+        assert_eq!(held.status, StatusCode::TOO_MANY_REQUESTS);
+
+        // A passkey is asked for and answered, and a password goes on to its code.
+        let challenge = answer(h.page("/v1/auth/passkey/challenge").json(&json!({}))).await;
+        assert_eq!(challenge.status, StatusCode::OK, "{}", challenge.body);
+        let wrong = json!({
+            "method": "passkey", "challenge": challenge.body["challenge"], "secret": "{}"
+        });
+        assert_eq!(h.login(wrong).await.status, StatusCode::UNAUTHORIZED);
+        let waits = h.login(json!({"name": "alice", "secret": "pw"})).await;
+        assert_eq!(waits.status, StatusCode::ACCEPTED, "{}", waits.body);
+        let code = json!({
+            "pending": waits.body["pending"], "method": "totp", "secret": "123456"
+        });
+        let signed = h.login(code).await;
+        assert_eq!(signed.status, StatusCode::CREATED, "{}", signed.body);
+
+        // And the other way about.
+        let h = rig().serve().await;
+        let unknown = json!({"pending": "nobody's", "method": "totp", "secret": "123456"});
+        for expected in [401, 401, 429] {
+            assert_eq!(h.login(unknown.clone()).await.status, expected);
+        }
+        assert_eq!(h.sign_in("alice").await.status, StatusCode::CREATED);
+    }
+}
+
+#[tokio::test]
+async fn another_persons_ticket_at_a_later_step_is_counted_with_the_tickets() {
+    let rig = Rig {
+        per_address: 1,
+        ..Rig::allowing(&[&["password", "negotiate"], &["password", "totp"]])
+    };
+    let h = rig.serve().await;
+    let waits = h.login(json!({"name": "alice", "secret": "pw"})).await;
+    assert_eq!(waits.status, StatusCode::ACCEPTED);
+    let pending = &waits.body["pending"];
+    let others = h.sign_in_with("bob", json!({"pending": pending})).await;
+    assert_eq!(others.status, StatusCode::UNAUTHORIZED);
+    let held = h.sign_in_with("alice", json!({"pending": pending})).await;
+    assert_eq!(held.status, StatusCode::TOO_MANY_REQUESTS);
+    let code = json!({"pending": pending, "method": "totp", "secret": "123456"});
+    let signed = h.login(code).await;
+    assert_eq!(signed.status, StatusCode::CREATED, "{}", signed.body);
+}
+
+#[tokio::test]
+async fn a_ticket_for_no_sign_in_under_way_reaches_no_provider() {
+    let rig = Rig {
+        per_address: 4,
+        ..Rig::allowing(&[&["password", "negotiate"]])
+    };
+    let h = rig.serve().await;
+    let password = json!({"name": "alice", "secret": "pw"});
+    let waits = h.login(password.clone()).await;
+    assert_eq!(waits.status, StatusCode::ACCEPTED);
+    let ended = json!({"pending": waits.body["pending"]});
+    let signed = h.sign_in_with("alice", ended.clone()).await;
+    assert_eq!(signed.status, StatusCode::CREATED, "{}", signed.body);
+    let judged = h.judged();
+
+    // One that ended, one that never was, and a program's, which no page continues.
+    let programs = answer(h.program("/v1/auth/login").json(&password)).await;
+    assert_eq!(programs.status, StatusCode::ACCEPTED);
+    let programs = json!({"pending": programs.body["pending"]});
+    let never = json!({"pending": "one that never was"});
+    let refused = h.sign_in_with("alice", ended.clone()).await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(refused.body["reason"], "ended");
+    assert_eq!(refused.asks(), None);
+    let said = |answer: &Answer| {
+        let mut names: Vec<_> = answer.headers.keys().map(|name| name.to_string()).collect();
+        names.sort();
+        (answer.status, names, answer.body.clone())
+    };
+    for pending in [&never, &programs] {
+        let other = h.sign_in_with("alice", pending.clone()).await;
+        assert_eq!(said(&other), said(&refused), "{pending}");
+    }
+    // Without a ticket each is asked for one, which says nothing of it either.
+    for pending in [&ended, &never] {
+        let bare = answer(h.page("/v1/auth/negotiate").json(pending)).await;
+        assert_eq!(
+            (bare.status, bare.asks()),
+            (StatusCode::UNAUTHORIZED, Some("Negotiate"))
+        );
+    }
+    // A name tried is a try, as a ticket refused is.
+    assert_eq!(h.sign_in_with("alice", never.clone()).await.status, 401);
+    assert_eq!(h.sign_in_with("alice", never).await.status, 429);
+    assert_eq!(h.judged(), judged, "no provider was asked");
+}
+
+#[tokio::test]
 async fn right_tickets_use_up_no_tries() {
     let rig = Rig {
         per_address: 1,
@@ -683,6 +814,71 @@ async fn a_sign_in_by_ticket_is_renewed_and_resumed_as_any_other() {
         assert_eq!(resumed.status, StatusCode::CREATED, "{}", resumed.body);
         assert_eq!(h.judged(), 1, "no ticket is asked again");
     }
+}
+
+#[tokio::test]
+async fn a_renewal_gives_the_lifetime_that_was_asked_for_again() {
+    let minute = |renewed: &Answer| {
+        assert_eq!(renewed.status, StatusCode::OK, "{}", renewed.body);
+        let lasts = renewed.body["expires_in"].as_f64().unwrap();
+        assert!(lasts <= 60.0 && lasts > 40.0, "{lasts}");
+    };
+    // A program that asks for a minute, as `ai6ctl --negotiate` does.
+    let h = Rig::default().serve().await;
+    let signed = answer(
+        h.program("/v1/auth/negotiate")
+            .header("authorization", line("alice"))
+            .json(&json!({"ttl_seconds": 60})),
+    )
+    .await;
+    for _ in 0..2 {
+        minute(&answer(h.program("/v1/auth/renew").bearer_auth(signed.token())).await);
+    }
+
+    // What the first step asked for holds through the next, whichever comes first.
+    let h = Rig::allowing(&[&["negotiate", "totp"], &["password", "totp"]])
+        .serve()
+        .await;
+    let by_ticket = h.sign_in_with("alice", json!({"ttl_seconds": 60})).await;
+    let by_password = h
+        .login(json!({"name": "alice", "secret": "pw", "ttl_seconds": 60}))
+        .await;
+    for waits in [by_ticket, by_password] {
+        assert_eq!(waits.status, StatusCode::ACCEPTED, "{}", waits.body);
+        let code = json!({
+            "pending": waits.body["pending"], "method": "totp", "secret": "123456"
+        });
+        let signed = h.login(code).await;
+        minute(&answer(h.page("/v1/auth/renew").bearer_auth(signed.token())).await);
+    }
+}
+
+#[tokio::test]
+async fn a_ticket_is_bound_to_the_certificate_the_file_holds_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("front.pem");
+    let before = pem(&made(&rcgen::PKCS_ECDSA_P256_SHA256));
+    let after = pem(&made(&rcgen::PKCS_ECDSA_P256_SHA256));
+    std::fs::write(&path, &before).unwrap();
+    let rig = Rig {
+        binding: Some(ChannelBinding::of_certificate(&path).unwrap()),
+        ..Rig::default()
+    };
+    let h = rig.serve().await;
+    let told = async || {
+        assert_eq!(h.sign_in("alice").await.status, StatusCode::CREATED);
+        let judged = h.tickets.0.lock().unwrap();
+        judged.last().unwrap().channel_binding.clone().unwrap().0
+    };
+    let of = |pem: &str| tls_server_end_point(pem.as_bytes()).unwrap();
+    assert_eq!(told().await, of(&before));
+    // Half written at a renewal: the last good one stays, until the file is whole.
+    std::fs::write(&path, &after[..after.len() / 2]).unwrap();
+    assert_eq!(told().await, of(&before));
+    std::fs::write(&path, &after).unwrap();
+    assert_eq!(told().await, of(&after), "with no restart");
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(told().await, of(&after));
 }
 
 #[tokio::test]

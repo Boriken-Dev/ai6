@@ -42,8 +42,8 @@ use crate::access_admin::{AdminError, audit};
 use crate::factor_seal::FactorSealer;
 use crate::throttle::Counted;
 use crate::{
-    AccessProviders, ApiError, Gateway, access_token_ttl, complete_login, require_login_origin,
-    sign_in, sign_in_ttl, unix_timestamp, waiting,
+    AccessProviders, ApiError, Gateway, Lifetime, complete_login, require_login_origin, sign_in,
+    unix_timestamp, waiting,
 };
 
 /// The ID the passkey provider is listed under in a sign-in policy.
@@ -408,10 +408,7 @@ pub(crate) async fn first_step(
     if from_browser {
         require_login_origin(gateway, headers)?;
     }
-    let ttl = sign_in_ttl(
-        &gateway.config.unex().gateway,
-        access_token_ttl(gateway, request.ttl_seconds)?,
-    );
+    let lifetime = Lifetime::of(gateway, request.ttl_seconds)?;
     let wants_cookie = from_browser && request.session_cookie != Some(false);
     let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
     let (id, passkeys) = passkeys_of(&providers)?;
@@ -449,7 +446,15 @@ pub(crate) async fn first_step(
         .await;
     match decision {
         Some(decision) if decision.complete => {
-            complete_login(gateway, from_browser, wants_cookie, ttl, person, factors).await
+            complete_login(
+                gateway,
+                from_browser,
+                wants_cookie,
+                lifetime,
+                person,
+                factors,
+            )
+            .await
         }
         Some(decision) if !decision.methods.is_empty() => {
             gateway

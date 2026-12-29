@@ -49,14 +49,23 @@ impl Gateway {
             .clone()
     }
 
-    /// Makes the login and resume routes count tries by `limits` from now on. The counts this
-    /// process holds start over; the counts the Registry keeps for the site stand, so nobody
+    /// What the tickets of single sign-on are counted by.
+    pub(crate) fn ticket_guard(&self) -> std::sync::Arc<SignInThrottle> {
+        self.ticket_guard
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Makes the login, resume and ticket routes count tries by `limits` from now on. The counts
+    /// this process holds start over; the counts the Registry keeps for the site stand, so nobody
     /// held off is let through by the change.
     pub fn set_login_limits(&self, limits: &LoginLimits) {
         self.hashing.set(limits);
         for (guard, scope) in [
             (&self.login_guard, Scope::Login),
             (&self.resume_guard, Scope::Resume),
+            (&self.ticket_guard, Scope::Ticket),
         ] {
             *guard
                 .write()
@@ -78,6 +87,9 @@ impl Gateway {
         )));
         let resume_guard = std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
             SignInThrottle::new(&config.login, Scope::Resume, None),
+        )));
+        let ticket_guard = std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
+            SignInThrottle::new(&config.login, Scope::Ticket, None),
         )));
         let controls = ControlBook::new(config.unex().controls.clone());
         let attach_guard = Arc::new(std::sync::Mutex::new(AttachGuard::new(
@@ -102,6 +114,7 @@ impl Gateway {
             login_guard,
             hashing,
             resume_guard,
+            ticket_guard,
             attach_guard,
             controls: Arc::new(std::sync::Mutex::new(controls)),
             control_ready: Arc::default(),
@@ -662,9 +675,12 @@ mod tests {
         gateway.set_login_limits(&strict);
         assert!(gateway.resume_guard().tried_address(source).is_none());
         assert!(gateway.resume_guard().tried_address(source).is_some());
+        assert!(gateway.ticket_guard().tried_address(source).is_none());
+        assert!(gateway.ticket_guard().tried_address(source).is_some());
         assert!(gateway.login_guard().tried_address(source).is_none());
         assert!(gateway.login_guard().tried_address(source).is_some());
         gateway.set_login_limits(&LoginLimits::default());
+        assert!(gateway.ticket_guard().tried_address(source).is_none());
         assert!(
             gateway.resume_guard().tried_address(source).is_none(),
             "a changed record starts the counts over"
