@@ -2317,7 +2317,9 @@ mod tests {
         let remote = temp.0.join("remote.git");
         temp.git(&temp.0, &["init", "--quiet", "--bare", "remote.git"]);
         let marker = temp.0.join("ran");
-        let program = format!("sh -c 'touch {}' #", marker.to_string_lossy());
+        // With forward slashes, or `sh` on Windows leaves a file of another name.
+        let at = marker.to_string_lossy().replace('\\', "/");
+        let program = format!("sh -c 'touch \"{at}\"' #");
         let mut spec = temp.spec(&repo, "mission-planted", "{id}");
         spec.repository = Some(remote.to_string_lossy().into_owned());
         let house = open(&spec).unwrap();
