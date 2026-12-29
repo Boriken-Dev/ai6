@@ -1,5 +1,6 @@
 //! The providers a host reports: what each serves and the schema and form of its configuration.
 
+use guatiao::library::Kind as _;
 use guatiao::schema::validate::validate_value;
 use guatiao::schema::{FieldRef, KindRef, SchemaDoc, SchemaRef};
 use guatiao::{Alloc, FromValue, List, Map, TryAsMut, TryAsRef, Value};
@@ -7,6 +8,7 @@ use guatiao_serde::SerdeValue;
 use serde::{Deserialize, Serialize};
 
 use crate::directorates::m::provider_secrets::{SecretBearing, in_place, is_secret};
+use crate::directorates::q::SecretProvider;
 use crate::provider_settings::ChosenSettings;
 
 /// One loaded provider as a Station reports it: what it serves, and the schema and form of its
