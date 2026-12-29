@@ -855,7 +855,12 @@ fn nobody_on_the_authors_model_may_review_even_when_it_is_a_route() {
         &[candidate("twin", &["r"], &["m0-bedrock", "other"])],
     )
     .unwrap_err();
-    assert!(refusal.to_string().contains("author's model"), "{refusal}");
+    assert!(
+        refusal
+            .to_string()
+            .contains("twin shares an author's model: m0-bedrock"),
+        "{refusal}"
+    );
 }
 
 #[test]

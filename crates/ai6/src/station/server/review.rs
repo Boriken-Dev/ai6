@@ -281,6 +281,7 @@ fn open_review(
     let now = state.clock.now() as f64;
     let operation = mission.operation_id.clone().unwrap_or_default();
     let author = mission.agent_id.clone().unwrap_or_default();
+    let model = ran_on(state, mission_id);
     let tries = state.station.limits().review.write_tries.or_max();
     for _ in 0..tries.max(1) {
         let existing = match state.intake.mission_review(mission_id, gate) {
@@ -290,7 +291,7 @@ fn open_review(
                 return;
             }
         };
-        let review = match existing {
+        let mut review = match existing {
             Some(mut review) => {
                 // The work is up under the Mission's Agent of now, which may not be the one that
                 // opened the record; every Agent that authored an iteration stays on it.
@@ -315,6 +316,9 @@ fn open_review(
                 now,
             ),
         };
+        if let Some(model) = &model {
+            review.note_author_model(&author, model);
+        }
         match state.intake.put_mission_review(&review) {
             Ok(Some(written)) => {
                 record(
@@ -336,6 +340,16 @@ fn open_review(
         }
     }
     tracing::info!("Mission {mission_id:?}: its {gate} review kept changing as it was opened");
+}
+
+/// The model the Mission's Run was launched on, as [`models_of`] names one.
+fn ran_on(state: &DaemonState, mission_id: &str) -> Option<String> {
+    let manifest = state.missions.lock().ok()?.operation(mission_id)?;
+    Some(
+        manifest
+            .model
+            .unwrap_or_else(|| format!("handler:{}", manifest.handler_provider)),
+    )
 }
 
 /// Records on the timeline and in Audit that a brief's naming did not take, or lowered a review.
@@ -946,6 +960,10 @@ fn candidates(
     {
         author.models.insert(model);
     }
+    // What each iteration ran on is on the record, whatever became of its Agent since.
+    author
+        .models
+        .extend(review.author_models.iter().map(|ran| ran.model.clone()));
     Ok((candidates, author))
 }
 

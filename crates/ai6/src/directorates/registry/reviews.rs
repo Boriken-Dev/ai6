@@ -143,6 +143,16 @@ impl Overrule {
     }
 }
 
+/// A model an iteration of the work ran on, and the Agent it ran under.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthorModel {
+    /// The Agent.
+    pub agent: String,
+    /// The model, named as [`models_of`](crate::directorates::m::review::models_of) names it.
+    pub model: String,
+}
+
 /// One gate's review of one Mission.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -168,6 +178,10 @@ pub struct MissionReview {
     /// it recorded, which is the Agent of its first iteration.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authors: Vec<String>,
+    /// Every model an iteration was put up from, each once with its Agent. A record written before
+    /// this list existed has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub author_models: Vec<AuthorModel>,
     /// Where it stands.
     pub status: ReviewStatus,
     /// Why it waits, for a person to read.
@@ -228,6 +242,7 @@ impl MissionReview {
             } else {
                 vec![author.to_owned()]
             },
+            author_models: Vec::new(),
             status: ReviewStatus::Reviewing,
             why: None,
             iteration: 1,
@@ -269,6 +284,20 @@ impl MissionReview {
             self.authors.push(agent.to_owned());
         }
         agent.clone_into(&mut self.author);
+        true
+    }
+
+    /// Keeps that the iteration now up ran on `model` under `agent`. `true` when the record did not
+    /// say so already; an empty name changes nothing.
+    pub fn note_author_model(&mut self, agent: &str, model: &str) -> bool {
+        let known = |held: &AuthorModel| held.agent == agent && held.model == model;
+        if agent.is_empty() || model.is_empty() || self.author_models.iter().any(known) {
+            return false;
+        }
+        self.author_models.push(AuthorModel {
+            agent: agent.to_owned(),
+            model: model.to_owned(),
+        });
         true
     }
 
@@ -612,7 +641,41 @@ mod tests {
         an_update_lands_over_whatever_was_written_meanwhile,
         a_verdict_read_before_the_author_was_replaced_is_not_written,
         two_reviewers_deciding_while_the_author_is_replaced_end_in_one_verdict,
+        the_model_of_each_author_is_kept_and_an_older_record_has_none,
     );
+
+    fn the_model_of_each_author_is_kept_and_an_older_record_has_none(store: &dyn Store) {
+        let registry = store.handle();
+        let mut up = review("m", ReviewGate::Output);
+        assert!(up.note_author_model("007", "m1"));
+        assert!(!up.note_author_model("007", "m1"), "each once");
+        assert!(!up.note_author_model("007", ""), "no name changes nothing");
+        assert!(up.bind_author("008"));
+        assert!(up.note_author_model("008", "m2"));
+        registry.put_mission_review(&up).unwrap().unwrap();
+        let kept = registry
+            .mission_review("m", ReviewGate::Output)
+            .unwrap()
+            .unwrap();
+        let models: Vec<_> = kept
+            .author_models
+            .iter()
+            .map(|held| (held.agent.as_str(), held.model.as_str()))
+            .collect();
+        assert_eq!(models, [("007", "m1"), ("008", "m2")]);
+
+        // A record of before has no such field, and one with no model is written as it was.
+        let old = review("old", ReviewGate::Output);
+        let text = serde_json::to_string(&old).unwrap();
+        assert!(!text.contains("author_models"), "{text}");
+        registry.put_mission_review(&old).unwrap().unwrap();
+        let read = registry
+            .mission_review("old", ReviewGate::Output)
+            .unwrap()
+            .unwrap();
+        assert!(read.author_models.is_empty());
+        assert_eq!(read.authors(), vec!["007"]);
+    }
 
     #[test]
     fn every_author_of_an_iteration_stays_on_the_record_and_an_older_record_reads_its_one_author() {

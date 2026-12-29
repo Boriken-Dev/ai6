@@ -12169,10 +12169,14 @@ pub ai6::directorates::registry::reviews::AskedReviewer::iteration: u32
 pub ai6::directorates::registry::reviews::AskedReviewer::review_id: alloc::string::String
 pub ai6::directorates::registry::reviews::AskedReviewer::round: u32
 pub ai6::directorates::registry::reviews::AskedReviewer::seat: usize
+#[non_exhaustive] pub struct ai6::directorates::registry::reviews::AuthorModel
+pub ai6::directorates::registry::reviews::AuthorModel::agent: alloc::string::String
+pub ai6::directorates::registry::reviews::AuthorModel::model: alloc::string::String
 #[non_exhaustive] pub struct ai6::directorates::registry::reviews::MissionReview
 pub ai6::directorates::registry::reviews::MissionReview::arbiter: core::option::Option<ai6::directorates::m::review::Reviewer>
 pub ai6::directorates::registry::reviews::MissionReview::asked: alloc::vec::Vec<ai6::directorates::registry::reviews::AskedReviewer>
 pub ai6::directorates::registry::reviews::MissionReview::author: alloc::string::String
+pub ai6::directorates::registry::reviews::MissionReview::author_models: alloc::vec::Vec<ai6::directorates::registry::reviews::AuthorModel>
 pub ai6::directorates::registry::reviews::MissionReview::authors: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::reviews::MissionReview::gate: ai6::directorates::m::review::ReviewGate
 pub ai6::directorates::registry::reviews::MissionReview::iteration: u32
@@ -12197,6 +12201,7 @@ pub fn ai6::directorates::registry::reviews::MissionReview::authors(&self) -> al
 pub fn ai6::directorates::registry::reviews::MissionReview::ballots(&self) -> alloc::vec::Vec<ai6::directorates::m::review::Ballot>
 pub fn ai6::directorates::registry::reviews::MissionReview::ballots_of(&self, u32) -> alloc::vec::Vec<ai6::directorates::m::review::Ballot>
 pub fn ai6::directorates::registry::reviews::MissionReview::bind_author(&mut self, &str) -> bool
+pub fn ai6::directorates::registry::reviews::MissionReview::note_author_model(&mut self, &str, &str) -> bool
 pub fn ai6::directorates::registry::reviews::MissionReview::open((&str, &str, ai6::directorates::m::review::ReviewGate), (&str, &ai6::directorates::m::review::ReviewPolicy), &str, ai6::directorates::registry::reviews::ReviewMaterial, f64) -> Self
 pub fn ai6::directorates::registry::reviews::MissionReview::others_reasons(&self, usize) -> alloc::vec::Vec<(alloc::string::String, ai6::directorates::m::review::Vote, alloc::string::String)>
 pub fn ai6::directorates::registry::reviews::MissionReview::record_vote(&mut self, (u32, u32), ai6::directorates::registry::reviews::RecordedVote) -> bool

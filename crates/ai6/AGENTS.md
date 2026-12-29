@@ -334,8 +334,8 @@ A reviewer's turn is a brief AI6 writes (`PANEL_SOURCE` `"ai6-review"`, data key
 any `=` run inside), `redo_message(gate, reasons, sent_back, limit) -> String`, `one_line`.
 
 `ai6::directorates::registry::reviews`: `MissionReview { mission_id, operation, gate, revision, policy_name,
-policy, author, authors (every Agent that authored an iteration; none in an older record, which reads as its `author`), status: ReviewStatus, why, iteration, sent_back, round, panel, asked, votes, material:
-ReviewMaterial, tokens, overrule }` (`open`, `authors()`, `bind_author(agent)`, `vote_of`, `asked_of`, `record_vote` (one a seat a round),
+policy, author, authors (every Agent that authored an iteration; none in an older record, which reads as its `author`), author_models: Vec<AuthorModel { agent, model }> (what each iteration was put up from; none in an older record), status: ReviewStatus, why, iteration, sent_back, round, panel, asked, votes, material:
+ReviewMaterial, tokens, overrule }` (`open`, `authors()`, `bind_author(agent)`, `note_author_model(agent, model)`, `vote_of`, `asked_of`, `record_vote` (one a seat a round),
 `ballots`, `turns`, `others_reasons`, `redo_reasons`); `ReviewStatus { Reviewing, Waiting, Person,
 SendingBack, Redoing, Passed, Refused }`; `MissionReviewStore` on `RegistryBackend`: `mission_review`,
 `mission_reviews`, `put_mission_review` (written only over the revision read; `None` when another
