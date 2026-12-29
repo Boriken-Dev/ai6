@@ -1157,6 +1157,37 @@ void main() {
       },
     );
 
+    testWidgets('a save that also approves what stood there says so first', (
+      tester,
+    ) async {
+      const line = 'agent 007: saving also approves HTTPS_PROXY';
+      final roster = FakeRoster()
+        ..holdChanges = [line]
+        ..hold = [];
+      final board = _signedIn(
+        roster,
+        providers: const {'providers': <Object?>[], 'hosts': <String>[]},
+      );
+      await _open(tester, board, OoRecordHome.agent);
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('record-form-key')), '007');
+      await _type(tester, 'handler', 'claude');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(find.text('• $line'), findsOneWidget);
+      expect(find.textContaining('Nothing was saved yet.'), findsOneWidget);
+      expect(find.textContaining('outside the policy'), findsNothing);
+      expect(roster.records.containsKey('agents/007'), isFalse);
+      final approve = find.widgetWithText(FilledButton, 'Save and approve');
+      await tester.ensureVisible(approve);
+      await tester.pumpAndSettle();
+      await tester.tap(approve);
+      await tester.pumpAndSettle();
+      expect(roster.records['agents/007'], {'handler': 'claude'});
+      expect(roster.lastWrite.url.queryParameters['confirm'], 'true');
+    });
+
     testWidgets('lets the ID be typed when no host reports a catalog', (
       tester,
     ) async {
