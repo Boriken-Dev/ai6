@@ -1842,6 +1842,7 @@ pub(crate) fn git_path(path: PathBuf) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::place_tests::side_by_side;
 
     fn open(spec: &SafeHouseSpec) -> Result<Worktree, Failure> {
         Worktree::open(spec, Runner::default())
@@ -2411,28 +2412,26 @@ mod tests {
 
     #[test]
     fn nothing_a_copy_holds_runs_when_the_station_reads_it() {
-        for key in [
+        let keys = [
             "core.fsmonitor",
             "core.sshCommand",
             "core.hooksPath",
             "diff.external",
             "credential.helper",
             "gpg.program",
-        ] {
-            nothing_runs(key, false);
-        }
+        ];
+        side_by_side(&keys, |key| nothing_runs(key, false));
     }
 
     #[test]
     fn what_the_checkouts_own_configuration_names_is_not_run_either() {
-        for key in [
+        let keys = [
             "core.fsmonitor",
             "core.sshCommand",
             "core.hooksPath",
             "diff.external",
-        ] {
-            nothing_runs(key, true);
-        }
+        ];
+        side_by_side(&keys, |key| nothing_runs(key, true));
     }
 
     /// A filter the checkout's own configuration names neither writes a new copy's files nor
