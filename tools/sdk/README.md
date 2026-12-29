@@ -139,15 +139,11 @@ bootstrap again (`sh tools/sdk/bootstrap.sh --groups offline` redoes just this s
 `--check` reports it), or set `AI6_OFFLINE=off` to build online. `crates.py offline` never
 replaces a `config.toml` it did not write.
 
-The mirror is all of `Cargo.lock` or nothing, and a smaller one does not build a subset. Cargo resolves every
-member of the workspace before it looks at `-p`, so with a source replacement missing a crate that only
-some other member needs, `cargo check --locked -p ai6-diptel` stops with
-`no matching package named 'agent-client-protocol' found`, naming the member that requires it (and a
-`[patch]` entry whose crate is missing stops it earlier). `crates.py` therefore checks the whole lock, and
-`AI6_OFFLINE=auto` goes online and `on` stops on a mirror that lacks any of it. To build one provider or a
-slim deploy, keep the full mirror and select the packages: `cargo build --locked -p <package>`
-compiles that package and its dependencies only. A mirror of fewer crates needs a workspace of fewer
-members, which is a different manifest and lock.
+`crates.py` checks a mirror against the whole of `Cargo.lock`: `AI6_OFFLINE=auto` goes online and `on` stops on
+a mirror that lacks any of it. Cargo resolves every member of the workspace before it looks at `-p`, so in this
+checkout a crate only another member needs stops `cargo check --locked -p ai6-diptel` too. With the full mirror,
+`-p <package>` compiles that package and its dependencies only. With less than that, build from
+[a subset](#a-subset-some-packages-and-only-their-crates).
 
 `crates.py use` is the by-hand route, for a `CARGO_HOME` of your own or a worktree:
 
@@ -192,6 +188,47 @@ A package taken from a git commit keeps its files with its inherited workspace s
 into its manifest, since a directory source reads each package alone; its `.cargo-checksum.json` has
 `"package": null`, as `cargo vendor` writes it. A registry package's `package` is the lock's
 checksum, and its `files` list every file kept with its SHA-256, which cargo checks as it builds.
+
+### A subset: some packages and only their crates
+
+`tools/build.py deps subset` writes, into a directory outside the repository, a side workspace for the packages
+named, with `Cargo.lock` trimmed to what they reach and those crates under `.subset/crates`. It takes them from a
+deps checkout that holds them (the full one, or a smaller one), needs Python 3.11 or later and no network, leaves
+the repository's `Cargo.toml` alone, and prints the line to run in that directory. For a build, from the
+repository root:
+
+```sh
+python3 tools/build.py deps subset ai6-source-github --deps "$AI6_SDK_DEPS" --out ../ai6-github
+cd ../ai6-github
+cargo --config .subset/config.toml build --locked --offline -p ai6-source-github
+```
+
+For tests, `--dev` takes the dev-dependencies too, and the line is the same with `test` for `build`:
+
+```sh
+python3 tools/build.py deps subset ai6-diptel --dev --deps "$AI6_SDK_DEPS" --out ../ai6-diptel-tests
+cd ../ai6-diptel-tests
+cargo --config .subset/config.toml test --locked --offline -p ai6-diptel
+```
+
+`--features`, `--no-default-features` and `--target` mean what they do to cargo, and the printed line carries them.
+`ai6-diptel` needs about a dozen crates; a provider that links the `ai6` library needs several hundred. Cargo
+warns about each `[profile]` entry for a crate the subset does not reach.
+
+What it does not do:
+
+- Without `--dev` the directory is not a copy: its members are paths into this checkout, so it is built on the
+  machine that wrote it. With `--dev` it holds the tracked files and its own crates, so it can be carried to
+  another machine; write it again after a source change.
+- It does not fetch a crate: the checkout named by `--deps` has to hold every crate of the trimmed lock, and with
+  `--dev` that includes the dev-dependencies and every feature of the workspace members it copies.
+- It brings crates only, not Rust or a C compiler, and nothing of the app.
+- It does not change what the bootstrap, `crates.py` and `check_lock.py` accept: they still want the whole lock.
+
+`tools/build.py` is a copy of the build tool of
+[`Boriken-Dev/agent-overlays`](https://github.com/Boriken-Dev/agent-overlays), and `tools/build.cfg` holds the
+setting it needs here. It is not edited here: `python3 tools/build.py self check` (which uses the network) fails
+when it differs from the commit its third line names, and `self update REV` writes a newer one.
 
 ## Changing a pin
 
