@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - **A window of a standing Sleeper gets only its own outcome.** A window that had no Run yet could be filed, failed or counted as lost with what the window before it ended with, when its Station was away, a claim was given up or a verdict came late; and the reason it failed was written on the last window's Run. Each now asks which Run answered the window.
+- **No comment a window has not read goes without a word.** Comments kept without their text (their author may not write to the Mission, or they were a decision) no longer take a place among the ten a window is given, nor push out one with text; a window whose Mission lost comments past `[registry.limits.issues] replies_per_mission` is told so.
 - **Moneypenny's tools after a proxy sign-in are tested end to end.** A person a reverse proxy signed in has them listed; nothing needed to change.
 - **Certificate trust has one page, in order.** [Certificate trust across a fleet](https://boriken-dev.github.io/ai6/certificate-trust/) goes from making the root key to the renewals, Moneypenny and Agents read it as a guide, and a Station's or gateway's refusal about certificates names it and the step to do.
 - **Outer Office for Windows keeps its preferences under its publisher, Boriken-Dev.** The first start copies what `%APPDATA%\com.example\Outer Office` holds to `%APPDATA%\Boriken-Dev\Outer Office`, unless that folder already has something, and leaves the old one as it is.

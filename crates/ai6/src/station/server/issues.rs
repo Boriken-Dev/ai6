@@ -466,7 +466,9 @@ impl IssueDesk {
             .issue_replies(&caller.mission)
             .map_err(|error| error.to_string())?
             .into_iter()
-            .filter(|reply| reply.tracker == link.tracker && reply.item == link.item)
+            .filter(|reply| {
+                reply.tracker == link.tracker && reply.item == link.item && reply.has_text()
+            })
             .rev()
             .take(self.state.station.limits().sources.replies_read.or_max())
             .collect::<Vec<_>>()
@@ -3268,6 +3270,7 @@ mod tests {
             created: "2026-10-05T10:00:00Z".to_owned(),
             state: ReplyState::Pending,
             operator: false,
+            dropped: None,
         }
     }
 

@@ -4849,7 +4849,8 @@ pub struct OutboxEntry { pub id: String, operation, mission_id, tracker, item: S
 pub enum QuestionState { Open, Answered, Expired, Withdrawn }
 pub struct IssueQuestion { pub id: String /* q-… when empty */, mission_id, tracker, item, entry: String, asked_at: f64, expires_at: f64, state: QuestionState }
 pub enum ReplyState { Pending, Reopening, Delivered, Ignored }
-pub struct IssueReply { pub id /* the tracker's comment ID */, mission_id, tracker, item, author_id, author, body /* untrusted */, created: String, state: ReplyState }
+pub struct IssueReply { pub id /* the tracker's comment ID */, mission_id, tracker, item, author_id, author, body /* untrusted */, created: String, state: ReplyState, operator: bool, dropped: Option<DroppedReplies { count: u64, last: String }> /* on the oldest one kept: the comments with text that made room for newer ones, and the newest one's mark */ }
+    // IssueReply::mark() is what RunRecord.comments_through names; has_text() is false for one kept without its text
 pub struct OutboxResult { pub comment_id: Option<String>, url: Option<String>, created_item: Option<String>,
     created_code: Option<(String, Option<String>)> /* the created issue's code and tag */, dropped: Vec<String>,
     attached_to: Option<String> }
@@ -4905,7 +4906,8 @@ work, the policy in force judges each value against its default (the `station` s
 label)` says whether a label would start work.
 
 `IssueLink` also carries `branch: Option<String>` (`MissionIssueStore::set_issue_branch(mission, Option<&str>)`, `None` once the Mission ends), and `snapshot: Option<IssueSnapshot { title, body, state, labels, priority }>`, what the issue said when last read (untrusted; `set_issue_snapshot`). `[registry.limits.issues]` adds
-`replies_per_mission` 200 and `reply_bytes` 64 KiB; `[sources]` adds `reply_every` 60 s.
+`replies_per_mission` 200 (past it the oldest settled reply makes room, one without text first while those hold more
+than half the places) and `reply_bytes` 64 KiB; `[sources]` adds `reply_every` 60 s.
 `OnTimeout` is `resume`, `fail` or `wait`. New green ink kinds `issue-close`, `issue-assign` and
 `issue-comment` (`ISSUE_CLOSE`, `ISSUE_ASSIGN`, `ISSUE_COMMENT`; `licensed` adds `issue-close` to
 `00`'s unattended kinds); new exposure source `issue:TRACKER` (`issue_source`) and restriction
@@ -8601,7 +8603,8 @@ end does not reset the stall clock (`Watchdog::record_event`).
 
 A standing window's brief carries the source-issue comments stored after the one the latest
 `RunRecord.comments_through` of a run that ended done names, oldest first and at most `[sources] replies_read`;
-the mark stops at the last one shown, and the text counts the rest (`station/server/window_delta.rs`). `[operation.X.issues] writes` is `final` (one
+the mark stops at the last one shown, and the text counts the rest (`station/server/window_delta.rs`). A comment kept
+without its text takes no place among them, and the text says so when the Registry dropped some before a window read them. `[operation.X.issues] writes` is `final` (one
 Agent comment per Mission, the default), `any` or `none`; a post that is only a file path is refused
 (`Refusal::BarePath`). A brief held only for the rate returns to the queue once `[vetting] rate_window`
 has rolled.
