@@ -3158,8 +3158,6 @@ impl StationCheckIns {
 
 impl ai6::station::node::repair::CheckIns for StationCheckIns {
     fn last_seen(&self, within: Duration) -> Result<Option<f64>, String> {
-        use ai6::station::node::repair::CheckIns as _;
-
         let mut registry = self
             .registry
             .lock()
