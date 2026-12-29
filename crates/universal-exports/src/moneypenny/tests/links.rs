@@ -11,6 +11,7 @@ use coqui_transport_web::websocket::{Dialer, Frames};
 use coqui_transport_web::{Channel as _, Dialer as _, Kind};
 
 use super::*;
+use crate::older_links;
 
 /// A gateway's settings with `[assistant.own_agent]` as `table` says, over the defaults.
 pub(super) fn own_agent_config(table: Value) -> AssistantConfig {
@@ -29,6 +30,8 @@ struct Seen {
     stream_ended: Mutex<Option<String>>,
     /// Told to leave.
     leave: AtomicBool,
+    /// Holds its link with the mux of a relay that was not replaced yet.
+    older: AtomicBool,
 }
 
 /// A relay: a key, and the thread that holds its link to the gateway.
@@ -262,7 +265,7 @@ fn hold(
     agent_env: Option<&[(String, String)]>,
     seen: &Seen,
 ) {
-    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::io::{BufRead as _, BufReader};
     use std::process::{Command, Stdio};
 
     let agent_bin = agent_env.map(|envs| (fake_agent_bin(), envs));
@@ -309,52 +312,32 @@ fn hold(
         });
         rx
     });
-    Mux::run(&sealed, Side::Dialed, limits, None, |mux| {
-        seen.up.store(true, Ordering::SeqCst);
-        // A gateway that refuses the link may have closed it already: then there is no stream.
-        let stream = metadata.and_then(|metadata| mux.open_with("acp/1", metadata).ok());
-        while !seen.leave.load(Ordering::SeqCst) && matches!(mux.link_state(), LinkState::Up) {
-            if let Some(end) = stream.as_ref().and_then(|stream| stream.end()) {
-                *seen.stream_ended.lock().unwrap() = Some(format!("{end:?}"));
-                // The link may go on with no stream; a test that wants it ended leaves.
-                std::thread::sleep(Duration::from_millis(20));
-            } else if let Some(stream) = stream.as_ref()
-                && (echo || child_stdin.is_some())
-            {
-                if let Some(rx) = &stdout_rx {
-                    while let Ok(line) = rx.try_recv() {
-                        let _ = stream.send(line.as_bytes());
-                    }
-                }
-                if let Ok(Some(msg)) = stream.receive(Some(Duration::from_millis(10))) {
-                    if let Some(stdin) = child_stdin.as_mut() {
-                        let _ = stdin.write_all(&msg);
-                        if !msg.ends_with(b"\n") {
-                            let _ = stdin.write_all(b"\n");
-                        }
-                        let _ = stdin.flush();
-                    } else if echo {
-                        let req: Value = serde_json::from_slice(&msg).unwrap_or(Value::Null);
-                        let result = if req["method"] == "initialize" {
-                            json!({"protocolVersion": 1, "agentCapabilities": {"mcpCapabilities": {"http": true}}})
-                        } else {
-                            json!({"echo": req["method"]})
-                        };
-                        let reply = json!({"jsonrpc": "2.0", "id": req["id"], "result": result});
-                        let _ = stream.send(reply.to_string().as_bytes());
-                    }
-                }
-            } else {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-        }
-        if let Some(end) = stream.as_ref().and_then(|stream| stream.end()) {
-            seen.stream_ended
-                .lock()
-                .unwrap()
-                .get_or_insert(format!("{end:?}"));
-        }
-    });
+    if seen.older.load(Ordering::SeqCst) {
+        let ((), streams) = older_links::older(&sealed, Side::Dialed, |near| {
+            Mux::run(near, Side::Dialed, limits, None, |mux| {
+                relay_stream(
+                    mux,
+                    metadata,
+                    echo,
+                    &mut child_stdin,
+                    stdout_rx.as_ref(),
+                    seen,
+                );
+            });
+        });
+        assert_eq!(streams, usize::from(metadata.is_some()));
+    } else {
+        Mux::run(&sealed, Side::Dialed, limits, None, |mux| {
+            relay_stream(
+                mux,
+                metadata,
+                echo,
+                &mut child_stdin,
+                stdout_rx.as_ref(),
+                seen,
+            );
+        });
+    }
     drop(child_stdin);
     if let Some(mut c) = child {
         let _ = c.kill();
@@ -362,6 +345,64 @@ fn hold(
     }
     sealed.close();
     channel.close();
+}
+
+/// Opens the relay's stream on `mux`, when it has `metadata` for one, and carries it until told to
+/// leave or the link ends.
+fn relay_stream<C: coqui_transport_web::Channel>(
+    mux: &Mux<'_, C>,
+    metadata: Option<&[u8]>,
+    echo: bool,
+    child_stdin: &mut Option<std::process::ChildStdin>,
+    stdout_rx: Option<&std::sync::mpsc::Receiver<String>>,
+    seen: &Seen,
+) {
+    use std::io::Write as _;
+
+    seen.up.store(true, Ordering::SeqCst);
+    // A gateway that refuses the link may have closed it already: then there is no stream.
+    let stream = metadata.and_then(|metadata| mux.open_with("acp/1", metadata).ok());
+    while !seen.leave.load(Ordering::SeqCst) && matches!(mux.link_state(), LinkState::Up) {
+        if let Some(end) = stream.as_ref().and_then(|stream| stream.end()) {
+            *seen.stream_ended.lock().unwrap() = Some(format!("{end:?}"));
+            // The link may go on with no stream; a test that wants it ended leaves.
+            std::thread::sleep(Duration::from_millis(20));
+        } else if let Some(stream) = stream.as_ref()
+            && (echo || child_stdin.is_some())
+        {
+            if let Some(rx) = stdout_rx {
+                while let Ok(line) = rx.try_recv() {
+                    let _ = stream.send(line.as_bytes());
+                }
+            }
+            if let Ok(Some(msg)) = stream.receive(Some(Duration::from_millis(10))) {
+                if let Some(stdin) = child_stdin.as_mut() {
+                    let _ = stdin.write_all(&msg);
+                    if !msg.ends_with(b"\n") {
+                        let _ = stdin.write_all(b"\n");
+                    }
+                    let _ = stdin.flush();
+                } else if echo {
+                    let req: Value = serde_json::from_slice(&msg).unwrap_or(Value::Null);
+                    let result = if req["method"] == "initialize" {
+                        json!({"protocolVersion": 1, "agentCapabilities": {"mcpCapabilities": {"http": true}}})
+                    } else {
+                        json!({"echo": req["method"]})
+                    };
+                    let reply = json!({"jsonrpc": "2.0", "id": req["id"], "result": result});
+                    let _ = stream.send(reply.to_string().as_bytes());
+                }
+            }
+        } else {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    if let Some(end) = stream.as_ref().and_then(|stream| stream.end()) {
+        seen.stream_ended
+            .lock()
+            .unwrap()
+            .get_or_insert(format!("{end:?}"));
+    }
 }
 
 /// Waits for `condition`, which is to come: a minute, which a busy machine does not reach.
@@ -410,6 +451,15 @@ pub(super) fn links_of(served: &Served, person: &str) -> Vec<ai6::AgentLinkRecor
 
 #[tokio::test]
 async fn a_good_code_binds_a_peer_once() {
+    binds_a_peer_once(false).await;
+}
+
+#[tokio::test]
+async fn a_good_code_binds_an_older_relay_once() {
+    binds_a_peer_once(true).await;
+}
+
+async fn binds_a_peer_once(older: bool) {
     let served = served(AssistantConfig::default()).await;
     let (code, gateway) = new_code(&served, &served.operator).await;
     // The Registry holds the code's digest, in a file named by it, and not the code.
@@ -427,6 +477,7 @@ async fn a_good_code_binds_a_peer_once() {
     );
 
     let mut relay = Relay::new();
+    relay.seen.older.store(older, Ordering::SeqCst);
     relay.dial(&served, &gateway, hello(&code, "laptop"));
     until("the link to bind", || {
         !links_of(&served, "operator-007").is_empty()
@@ -450,6 +501,7 @@ async fn a_good_code_binds_a_peer_once() {
 
     // The same code does not bind a second key: the first use spent it.
     let mut other = Relay::new();
+    other.seen.older.store(older, Ordering::SeqCst);
     other.dial(&served, &gateway, hello(&code, "second"));
     until("the second relay to be refused", || {
         other.stream_end().is_some()

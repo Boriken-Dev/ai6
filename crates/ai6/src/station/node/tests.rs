@@ -12,6 +12,9 @@ use super::serve::{Hosting, NodeParts, Running, host_unless_held, start};
 use super::{key, settings};
 use crate::station::limits::NodeLimits;
 
+#[cfg(feature = "publisher")]
+mod older;
+
 const WAIT: Duration = Duration::from_secs(30);
 
 /// Limits that listen on a loopback port of the system's choosing.
@@ -65,6 +68,16 @@ fn a_node_serves_info_to_a_locally_granted_peer() {
     let refused = connect(&node, stranger)
         .and_then(|link| Control::open(&link)?.info(Some(Duration::from_secs(5))));
     assert!(refused.is_err(), "a peer with no grant read info");
+}
+
+/// Bohío is built without its provider programs, and reports each one a node names as failed.
+#[test]
+fn a_node_names_no_provider_that_this_build_cannot_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let node = start(parts(dir.path())).unwrap();
+    let report = node.node().sources().libraries();
+    assert!(report.programs.is_empty(), "{:?}", report.programs);
+    assert!(report.libraries.is_empty(), "{:?}", report.libraries);
 }
 
 #[test]

@@ -15,6 +15,7 @@ use coqui_transport_web::Limits;
 use coqui_transport_web::websocket::{Frames, Listener, ServerTls};
 use serde_json::{Value, json};
 
+mod older_links;
 #[path = "../src/test_binaries.rs"]
 mod test_binaries;
 
@@ -79,13 +80,47 @@ fn ask(
     }
 }
 
+/// What the listener asks the agent on the link of this `index`.
+fn script<C: coqui_transport::Channel>(mux: &Mux<'_, C>, index: usize, seen: &Sender<Seen>) {
+    let Ok(Some(incoming)) = mux.accept(Some(WAIT)) else {
+        return;
+    };
+    seen.send(Seen::Opened(
+        incoming.protocol.clone(),
+        incoming.metadata.clone(),
+    ))
+    .unwrap();
+    let stream = &incoming.stream;
+    if index == 0 {
+        let (initialized, _) = ask(stream, 1, "initialize", json!({"protocolVersion": 1}));
+        assert_eq!(initialized["result"]["protocolVersion"], 1, "{initialized}");
+        let (session, _) = ask(
+            stream,
+            2,
+            "session/new",
+            json!({"cwd": "/work", "mcpServers": []}),
+        );
+        assert_eq!(session["result"]["sessionId"], "fake-1", "{session}");
+    }
+    let (answer, text) = ask(
+        stream,
+        10 + index as u64,
+        "session/prompt",
+        json!({"sessionId": "fake-1", "prompt": [{"type": "text", "text": format!("hello {index}")}]}),
+    );
+    assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
+    seen.send(Seen::Answered(index, text)).unwrap();
+}
+
 /// Serves the agent link for the one dialer `client` names. The first link runs the whole
-/// exchange and is then cut; the second runs one more prompt, and `done` ends the listener.
+/// exchange and is then cut; the second runs one more prompt, and `done` ends the listener. An
+/// `older` listener is a gateway that was not replaced yet.
 fn serve(
     identity: Identity,
     client: &str,
     seen: Sender<Seen>,
     done: Arc<AtomicBool>,
+    older: bool,
 ) -> (std::net::SocketAddr, thread::JoinHandle<()>) {
     let mut limits = Limits::default();
     limits.max_message = auth::MAX_PROOF_MESSAGE;
@@ -116,37 +151,18 @@ fn serve(
                 proof.method().record_length(limits.max_message),
             ) {
                 let sealed = Sealed::new(&channel, established.session);
-                Mux::run(&sealed, Side::Answered, limits, None, |mux| {
-                    let Ok(Some(incoming)) = mux.accept(Some(WAIT)) else {
-                        return;
-                    };
-                    seen.send(Seen::Opened(
-                        incoming.protocol.clone(),
-                        incoming.metadata.clone(),
-                    ))
-                    .unwrap();
-                    let stream = &incoming.stream;
-                    if index == 0 {
-                        let (initialized, _) =
-                            ask(stream, 1, "initialize", json!({"protocolVersion": 1}));
-                        assert_eq!(initialized["result"]["protocolVersion"], 1, "{initialized}");
-                        let (session, _) = ask(
-                            stream,
-                            2,
-                            "session/new",
-                            json!({"cwd": "/work", "mcpServers": []}),
-                        );
-                        assert_eq!(session["result"]["sessionId"], "fake-1", "{session}");
-                    }
-                    let (answer, text) = ask(
-                        stream,
-                        10 + index as u64,
-                        "session/prompt",
-                        json!({"sessionId": "fake-1", "prompt": [{"type": "text", "text": format!("hello {index}")}]}),
-                    );
-                    assert_eq!(answer["result"]["stopReason"], "end_turn", "{answer}");
-                    seen.send(Seen::Answered(index, text)).unwrap();
-                });
+                if older {
+                    let ((), streams) = older_links::older(&sealed, Side::Answered, |near| {
+                        Mux::run(near, Side::Answered, limits, None, |mux| {
+                            script(mux, index, &seen);
+                        });
+                    });
+                    assert_eq!(streams, 1);
+                } else {
+                    Mux::run(&sealed, Side::Answered, limits, None, |mux| {
+                        script(mux, index, &seen);
+                    });
+                }
                 // The first link is cut here, from the listener's side.
                 sealed.close();
                 index += 1;
@@ -199,6 +215,15 @@ fn assert_private(_path: &std::path::Path) {}
 
 #[test]
 fn the_relay_carries_an_agent_and_dials_again_after_the_link_is_cut() {
+    carries_an_agent_and_dials_again(false);
+}
+
+#[test]
+fn the_relay_carries_an_agent_to_an_older_gateway_and_dials_again() {
+    carries_an_agent_and_dials_again(true);
+}
+
+fn carries_an_agent_and_dials_again(older: bool) {
     let keys = tempfile::tempdir().unwrap();
     let gateway = Identity::open_or_create(&keys.path().join("gateway"), Method::DEFAULT).unwrap();
     let own_path = keys.path().join("own");
@@ -212,6 +237,7 @@ fn the_relay_carries_an_agent_and_dials_again_after_the_link_is_cut() {
         &own.peer_id().to_string(),
         sender,
         done.clone(),
+        older,
     );
     let url = format!("ws://{address}/v1/assistant/agent-link");
     let code_path = keys.path().join("code");
@@ -280,7 +306,13 @@ fn a_remote_that_proves_another_key_ends_the_command_with_status_2() {
     let own = Identity::open_or_create(&own_path, Method::DEFAULT).unwrap();
     let (sender, _seen) = mpsc::channel();
     let done = Arc::new(AtomicBool::new(false));
-    let (address, listener) = serve(gateway, &own.peer_id().to_string(), sender, done.clone());
+    let (address, listener) = serve(
+        gateway,
+        &own.peer_id().to_string(),
+        sender,
+        done.clone(),
+        false,
+    );
     let mut running = start(
         &format!("ws://{address}/v1/assistant/agent-link"),
         &[
@@ -320,6 +352,7 @@ fn the_relay_reads_its_code_from_standard_input_and_prints_its_peer_id() {
         &own.peer_id().to_string(),
         sender,
         done.clone(),
+        false,
     );
     let mut child = Command::new(env!("CARGO_BIN_EXE_ai6"))
         .args(["theater", "dial", "--url"])

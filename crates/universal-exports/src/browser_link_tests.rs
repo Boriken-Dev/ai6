@@ -1,4 +1,5 @@
 use super::*;
+use crate::older_links;
 use crate::tests::{Leaving, test_limits};
 use ai6::FileRegistry;
 use ai6_diptel::{FrameReceiver, IncomingFrame};
@@ -16,7 +17,18 @@ const WAIT: Duration = Duration::from_secs(5);
 #[tokio::test(flavor = "multi_thread")]
 async fn browser_link_pair_authorize_resume_and_revoke_on_file() {
     let root = crate::controls::tests::CaseDir::new();
-    exercise(Arc::new(FileRegistry::open(root.path())), root.path()).await;
+    exercise(
+        Arc::new(FileRegistry::open(root.path())),
+        root.path(),
+        false,
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_tab_pairs_authorizes_resumes_and_is_revoked() {
+    let root = crate::controls::tests::CaseDir::new();
+    exercise(Arc::new(FileRegistry::open(root.path())), root.path(), true).await;
 }
 
 #[cfg(feature = "cli")]
@@ -27,6 +39,7 @@ async fn browser_link_pair_authorize_resume_and_revoke_on_sqlite() {
     exercise(
         Arc::new(ai6::SqlRegistry::open(&path).unwrap()),
         root.path(),
+        false,
     )
     .await;
 }
@@ -268,7 +281,44 @@ fn terminal<'c, C: Channel>(
         .unwrap()
 }
 
-async fn exercise(registry: Arc<dyn RegistryBackend>, root: &Path) {
+/// What a page does on its link: it reads a Run, is refused three others and holds a conversation.
+fn reads_and_chats<C: Channel>(mux: &Mux<'_, C>, bearer: &str) {
+    let run = terminal(mux, "allowed", 1, false);
+    assert_terminal_output(&run);
+
+    for denied in [
+        terminal(mux, "forbidden", 0, false),
+        terminal(mux, "allowed", 0, true),
+        terminal(mux, "input-only", 0, true),
+    ] {
+        assert!(denied.receive(Some(WAIT)).is_err());
+        assert!(
+            matches!(denied.end(), Some(StreamEnd::Refused(_))),
+            "an unauthorized Run stream must be refused"
+        );
+    }
+    let hello = |conversation: Value| {
+        serde_json::to_vec(&json!({
+            "type": "hello", "token": bearer, "conversation": conversation,
+        }))
+        .unwrap()
+    };
+    let chat = mux.open(MONEYPENNY).unwrap();
+    chat.send(&hello(Value::Null)).unwrap();
+    let opened: Value =
+        serde_json::from_slice(&chat.receive(Some(WAIT)).unwrap().unwrap()).unwrap();
+    let conversation = opened["conversation"].clone();
+    assert!(conversation.is_string(), "{opened}");
+    chat.close();
+    let again = mux.open(MONEYPENNY).unwrap();
+    again.send(&hello(conversation.clone())).unwrap();
+    let reopened: Value =
+        serde_json::from_slice(&again.receive(Some(WAIT)).unwrap().unwrap()).unwrap();
+    assert_eq!(reopened["conversation"], conversation);
+}
+
+/// Signs a page in, pairs its key and uses its link; `older` for a tab opened before the update.
+async fn exercise(registry: Arc<dyn RegistryBackend>, root: &Path, older: bool) {
     let gateway = application(registry.clone(), root, false);
     publish(&gateway, "G", "allowed").await;
     publish(&gateway, "Closed", "forbidden").await;
@@ -358,46 +408,19 @@ async fn exercise(registry: Arc<dyn RegistryBackend>, root: &Path) {
         let channel = ws(address);
         let sealed = sealed(&channel, key, &peer, &who);
         assert_eq!(sealed.receive(Some(WAIT)).unwrap().unwrap(), b"ok");
-        Mux::run(
-            &sealed,
-            Side::Dialed,
-            cabuya::mux::Limits::default(),
-            None,
-            |mux| {
-                let run = terminal(mux, "allowed", 1, false);
-                assert_terminal_output(&run);
-
-                for denied in [
-                    terminal(mux, "forbidden", 0, false),
-                    terminal(mux, "allowed", 0, true),
-                    terminal(mux, "input-only", 0, true),
-                ] {
-                    assert!(denied.receive(Some(WAIT)).is_err());
-                    assert!(
-                        matches!(denied.end(), Some(StreamEnd::Refused(_))),
-                        "an unauthorized Run stream must be refused"
-                    );
-                }
-                let hello = |conversation: Value| {
-                    serde_json::to_vec(&json!({
-                        "type": "hello", "token": bearer, "conversation": conversation,
-                    }))
-                    .unwrap()
-                };
-                let chat = mux.open(MONEYPENNY).unwrap();
-                chat.send(&hello(Value::Null)).unwrap();
-                let opened: Value =
-                    serde_json::from_slice(&chat.receive(Some(WAIT)).unwrap().unwrap()).unwrap();
-                let conversation = opened["conversation"].clone();
-                assert!(conversation.is_string(), "{opened}");
-                chat.close();
-                let again = mux.open(MONEYPENNY).unwrap();
-                again.send(&hello(conversation.clone())).unwrap();
-                let reopened: Value =
-                    serde_json::from_slice(&again.receive(Some(WAIT)).unwrap().unwrap()).unwrap();
-                assert_eq!(reopened["conversation"], conversation);
-            },
-        );
+        let limits = cabuya::mux::Limits::default();
+        if older {
+            let ((), streams) = older_links::older(&sealed, Side::Dialed, |near| {
+                Mux::run(near, Side::Dialed, limits, None, |mux| {
+                    reads_and_chats(mux, &bearer);
+                });
+            });
+            assert_eq!(streams, 6);
+        } else {
+            Mux::run(&sealed, Side::Dialed, limits, None, |mux| {
+                reads_and_chats(mux, &bearer);
+            });
+        }
         channel.close();
     })
     .await

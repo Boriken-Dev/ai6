@@ -25,8 +25,8 @@ use coqui_transport_web::{
 use reqwest::StatusCode;
 
 use super::{Patience, RELAYED_ACTION, Standing};
-use crate::Gateway;
 use crate::controls::tests::{CaseDir, People, STATION_TOKEN, Served, served_configured};
+use crate::{Gateway, older_links};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -301,6 +301,11 @@ impl Rig {
 
     /// Holds `station`'s node linked, answering each stream with what it was sent, until dropped.
     async fn echoing(&self, station: &'static str, key: &Identity) -> Echo {
+        self.echoing_as(station, key, false).await
+    }
+
+    /// As [`echoing`](Self::echoing), as a node that was not replaced yet when `older`.
+    async fn echoing_as(&self, station: &'static str, key: &Identity, older: bool) -> Echo {
         let (offer, key) = (self.offer().await, key.clone());
         let stop = Arc::new(AtomicBool::new(false));
         let opened: Arc<Mutex<Vec<Relayed>>> = Arc::default();
@@ -311,29 +316,19 @@ impl Rig {
         );
         let thread = std::thread::spawn(move || {
             let sealed = dial_node(&base, &offer, &key, station).expect("the node is taken");
-            let mux = Mux::start(sealed, Side::Dialed, mux::Limits::default(), None);
-            std::thread::scope(|scope| {
-                while !stopping.load(Ordering::SeqCst) {
-                    match mux.accept(Some(Duration::from_millis(50))) {
-                        Ok(Some(incoming)) => {
-                            assert_eq!(incoming.protocol, BOHIO_NODE);
-                            seen.lock()
-                                .unwrap()
-                                .push(decode(&incoming.metadata).expect("a Relayed"));
-                            scope.spawn(move || {
-                                while let Ok(Some(message)) = incoming.stream.receive(Some(WAIT)) {
-                                    if incoming.stream.send(&message).is_err() {
-                                        break;
-                                    }
-                                }
-                            });
-                        }
-                        Err(Failure::Timeout) => {}
-                        _ => break,
-                    }
-                }
-                drop(mux);
-            });
+            let limits = mux::Limits::default();
+            if older {
+                older_links::older(&sealed, Side::Dialed, |near| {
+                    Mux::run(near, Side::Dialed, limits, None, |mux| {
+                        echo_streams(mux, &stopping, &seen);
+                    });
+                });
+            } else {
+                Mux::run(&sealed, Side::Dialed, limits, None, |mux| {
+                    echo_streams(mux, &stopping, &seen);
+                });
+            }
+            sealed.close();
         });
         let began = Instant::now();
         while !self.gateway.node_links.linked(station) {
@@ -346,6 +341,35 @@ impl Rig {
             thread: Some(thread),
         }
     }
+}
+
+/// Answers each stream the gateway opens on `mux` with what it is sent, until `stopping`.
+fn echo_streams<C: coqui_transport_web::Channel>(
+    mux: &Mux<'_, C>,
+    stopping: &AtomicBool,
+    seen: &Mutex<Vec<Relayed>>,
+) {
+    std::thread::scope(|scope| {
+        while !stopping.load(Ordering::SeqCst) {
+            match mux.accept(Some(Duration::from_millis(50))) {
+                Ok(Some(incoming)) => {
+                    assert_eq!(incoming.protocol, BOHIO_NODE);
+                    seen.lock()
+                        .unwrap()
+                        .push(decode(&incoming.metadata).expect("a Relayed"));
+                    scope.spawn(move || {
+                        while let Ok(Some(message)) = incoming.stream.receive(Some(WAIT)) {
+                            if incoming.stream.send(&message).is_err() {
+                                break;
+                            }
+                        }
+                    });
+                }
+                Err(Failure::Timeout) => {}
+                _ => break,
+            }
+        }
+    });
 }
 
 struct Echo {
@@ -640,10 +664,19 @@ async fn node_link_a_person_without_station_host_is_refused_at_the_gateway() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn node_link_a_person_s_stream_is_joined_recorded_and_ended_with_the_permission() {
+    joined_recorded_and_ended(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn node_link_an_older_node_is_joined_recorded_and_ended_with_the_permission() {
+    joined_recorded_and_ended(true).await;
+}
+
+async fn joined_recorded_and_ended(older: bool) {
     let rig = rig().await;
     let key = identity();
     rig.publish("worker", &key, &rig.authority);
-    let node = rig.echoing("worker", &key).await;
+    let node = rig.echoing_as("worker", &key, older).await;
     let (person, sign_in) = rig.signed_in("operator-007");
     let peer = rig.offer().await.peer;
     let away = Arc::clone(&rig.away);

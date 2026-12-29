@@ -35,7 +35,7 @@ use coqui_transport_web::{Channel as _, Dialer as _, Kind, Limits as TransportLi
 use serde_json::{Value, json};
 
 use super::{Addressee, Liaison, LiaisonConfig, LiaisonPeer, LinkListener};
-use crate::{AccessProviders, Gateway, GatewayConfig, GatewayLimits};
+use crate::{AccessProviders, Gateway, GatewayConfig, GatewayLimits, older_links};
 use ai6::ConfigProvider as _;
 
 const WAIT: Duration = Duration::from_secs(60);
@@ -336,6 +336,18 @@ fn over_link<R>(
     client: &Identity,
     body: impl FnOnce(&Mux<'_, Sealed<'_, WsChannel>>) -> R,
 ) -> Result<R, String> {
+    over_channel(url, server, client, |sealed| {
+        Mux::run(sealed, Side::Dialed, Limits::default(), None, body)
+    })
+}
+
+/// Dials `url`, proves `client` to `server` and runs `body` on the proven channel.
+fn over_channel<R>(
+    url: &url::Url,
+    server: impl Into<String>,
+    client: &Identity,
+    body: impl FnOnce(&Sealed<'_, WsChannel>) -> R,
+) -> Result<R, String> {
     let server: String = server.into();
     let proof = Proof::builder(client.clone())
         .responders(Trust::pinned([server.parse().unwrap()]))
@@ -355,7 +367,7 @@ fn over_link<R>(
     )
     .map_err(|error| error.to_string())?;
     let sealed = Sealed::new(&channel, established.session);
-    let result = Mux::run(&sealed, Side::Dialed, Limits::default(), None, body);
+    let result = body(&sealed);
     sealed.close();
     channel.close();
     Ok(result)
@@ -592,6 +604,34 @@ fn a_peer_s_message_reaches_the_agent_as_a_cable_and_its_reply_comes_back_with_n
             "audit holds no body: {record:?}"
         );
     }
+}
+
+#[test]
+fn an_older_peer_s_message_reaches_the_agent_and_its_reply_comes_back() {
+    let world = World::new();
+    let standin = StandIn::start(world.registry.clone(), "run-7", true);
+    // Near what a Cable may hold (16 KiB), so it spends the stream's credit both ways.
+    let text = ["status of the build?"; 700].join(" ");
+    let ((name, reply), streams) = over_channel(
+        &world.url(),
+        world.listener.peer_id(),
+        &world.acme,
+        |sealed| {
+            older_links::older(sealed, Side::Dialed, |near| {
+                Mux::run(near, Side::Dialed, Limits::default(), None, |mux| {
+                    let client = client(mux);
+                    let name = client.agent_card().unwrap().name;
+                    let asked = to(Some("agent:G/007"), "m-1", &text);
+                    (name, reply_of(client.send_message(&asked).unwrap()))
+                })
+            })
+        },
+    )
+    .unwrap();
+    assert_eq!(name, "AI6 Liaison");
+    assert_eq!(reply.joined_text(), format!("re: {text}"));
+    assert_eq!(standin.bodies(), [text]);
+    assert_ne!(streams, 0);
 }
 
 #[test]
@@ -1129,14 +1169,17 @@ impl Agent for Echo {
     }
 }
 
-/// Serves `agent` on a loopback link to the one peer `client` names.
+/// Serves `agent` on a loopback link to the one peer `client` names, as a peer that was not replaced
+/// yet when `older`.
 fn serve_peer(
     identity: Identity,
     client: &str,
     agent: Echo,
     stop: Arc<AtomicBool>,
+    older: bool,
 ) -> (SocketAddr, JoinHandle<()>) {
-    serve_peer_for(identity, &[client.to_owned()], agent, stop, Arc::default())
+    let clients = [client.to_owned()];
+    serve_peer_for(identity, &clients, agent, stop, Arc::default(), older)
 }
 
 /// As [`serve_peer`] for each of `clients`, counting the links it takes in `accepted`.
@@ -1146,6 +1189,7 @@ fn serve_peer_for(
     agent: Echo,
     stop: Arc<AtomicBool>,
     accepted: Arc<AtomicUsize>,
+    older: bool,
 ) -> (SocketAddr, JoinHandle<()>) {
     let mut limits = TransportLimits::default();
     limits.max_message = auth::MAX_PROOF_MESSAGE;
@@ -1191,7 +1235,13 @@ fn serve_peer_for(
                     services: &services,
                     events: &NoEvents,
                 };
-                link::serve(&sealed, Side::Answered, options, None, &peer, &host);
+                if older {
+                    older_links::older(&sealed, Side::Answered, |near| {
+                        link::serve(near, Side::Answered, options, None, &peer, &host);
+                    });
+                } else {
+                    link::serve(&sealed, Side::Answered, options, None, &peer, &host);
+                }
                 sealed.close();
             }
             channel.close();
@@ -1202,6 +1252,15 @@ fn serve_peer_for(
 
 #[test]
 fn a_cable_to_a_peer_leaves_as_a2a_and_its_answer_comes_back_as_a_reply_cable() {
+    leaves_as_a2a_and_comes_back(false);
+}
+
+#[test]
+fn a_cable_to_an_older_peer_leaves_as_a2a_and_its_answer_comes_back_as_a_reply_cable() {
+    leaves_as_a2a_and_comes_back(true);
+}
+
+fn leaves_as_a2a_and_comes_back(older: bool) {
     let keys = crate::controls::tests::CaseDir::new();
     let echo_key = identity(keys.path(), "echo");
     // The gateway's link key is made where World puts it; the peer pins it once it exists.
@@ -1214,6 +1273,7 @@ fn a_cable_to_a_peer_leaves_as_a2a_and_its_answer_comes_back_as_a_reply_cable() 
         &gateway_key.peer_id().to_string(),
         echo.clone(),
         stop.clone(),
+        older,
     );
     let world = World::with_peers(vec![LiaisonPeer {
         name: "echo".to_owned(),
@@ -1545,6 +1605,7 @@ impl Site {
             echo.clone(),
             stop.clone(),
             accepted.clone(),
+            false,
         );
         pair.registry
             .check_in(

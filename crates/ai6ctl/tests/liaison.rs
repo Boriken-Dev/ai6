@@ -20,6 +20,9 @@ use coqui_transport_web::websocket::{Frames, Listener, ServerTls};
 use coqui_transport_web::{Channel as _, Limits};
 use serde_json::{Value, json};
 
+#[path = "../../ai6/tests/older_links/mod.rs"]
+mod older_links;
+
 const WAIT: Duration = Duration::from_secs(60);
 const STDERR_BYTES: usize = 64 * 1024;
 
@@ -54,12 +57,14 @@ impl Agent for Echo {
     }
 }
 
-/// Serves `Echo` on a loopback link to the one dialer `client` names, until `stop`.
+/// Serves `Echo` on a loopback link to the one dialer `client` names, until `stop`; as a peer that was
+/// not replaced yet when `older`.
 fn serve_peer(
     identity: Identity,
     client: &str,
     stop: Arc<AtomicBool>,
     step: Arc<Mutex<Step>>,
+    older: bool,
 ) -> (std::net::SocketAddr, thread::JoinHandle<()>) {
     let mut limits = Limits::default();
     limits.max_message = auth::MAX_PROOF_MESSAGE;
@@ -102,7 +107,13 @@ fn serve_peer(
                     services: &services,
                     events: &NoEvents,
                 };
-                link::serve(&sealed, Side::Answered, options, None, &peer, &host);
+                if older {
+                    older_links::older(&sealed, Side::Answered, |near| {
+                        link::serve(near, Side::Answered, options, None, &peer, &host);
+                    });
+                } else {
+                    link::serve(&sealed, Side::Answered, options, None, &peer, &host);
+                }
                 sealed.close();
             }
             channel.close();
@@ -234,6 +245,15 @@ async fn until_answered(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_a2a_client_reaches_the_agent_through_the_loopback_command() {
+    reaches_the_agent(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_a2a_client_reaches_the_agent_of_an_older_peer() {
+    reaches_the_agent(true).await;
+}
+
+async fn reaches_the_agent(older: bool) {
     let keys = tempfile::tempdir().unwrap();
     let peer_key = Identity::open_or_create(&keys.path().join("peer"), Method::DEFAULT).unwrap();
     let own_path = keys.path().join("own");
@@ -245,6 +265,7 @@ async fn an_a2a_client_reaches_the_agent_through_the_loopback_command() {
         &own_key.peer_id().to_string(),
         stop.clone(),
         step.clone(),
+        older,
     );
     let token_file = keys.path().join("token");
     std::fs::write(&token_file, "loopback-token-for-the-test\n").unwrap();
@@ -313,6 +334,7 @@ async fn a_remote_that_is_not_the_peer_named_stops_the_command() {
         &own_key.peer_id().to_string(),
         stop.clone(),
         Arc::new(Mutex::new(Step::Dial)),
+        false,
     );
     let (mut running, _) = start(
         &[
