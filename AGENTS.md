@@ -20,6 +20,7 @@ One Cargo workspace (`Cargo.toml`, one `Cargo.lock`).
 | `docs/`, `mkdocs.yml` | Narrative guides; the Rust API reference is published under `/rust/` |
 | `tools/public-api.ps1`, `tools/public-api/` | Checked public API snapshots of the library crates |
 | `tools/sdk/` | `sdk.lock`, every SDK a build needs at exact versions; `bootstrap.sh` and `bootstrap.ps1` install them under one directory; `check_lock.py` holds the lock to the repository; `crates.py` keeps the `deps` branch's `crates/` equal to `Cargo.lock` and builds offline from it |
+| `tools/build.py`, `tools/build.cfg` | The shared build tool, copied unchanged from `Boriken-Dev/agent-overlays` (`self check` compares it); AI6 uses its `deps subset`, which writes what builds some packages offline from only their crates (`tools/sdk/README.md`) |
 
 ## Commands
 

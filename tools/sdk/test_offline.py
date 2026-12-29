@@ -1,5 +1,5 @@
-"""Tests of `crates.py offline`, which makes a CARGO_HOME build from the deps mirror with no network:
-python3 -m unittest discover tools/sdk."""
+"""Tests of building from the deps mirror with no network: `crates.py offline`, and `build.py deps subset`
+for a mirror of one package's crates. python3 -m unittest discover tools/sdk."""
 
 import contextlib
 import hashlib
@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 import crates  # noqa: E402
 
@@ -206,6 +207,67 @@ class OfflineBuild(unittest.TestCase):
             built = self.build(project, home, root / "t1", False)
             self.assertEqual(built.returncode, 0, built.stderr)
             self.assertEqual(built.stdout.strip(), "42")
+
+
+@unittest.skipUnless(shutil.which("cargo"), "no cargo")
+class SubsetBuild(unittest.TestCase):
+    """`build.py deps subset` builds one package from a mirror that holds only the crates it reaches."""
+
+    def setUp(self):
+        environ = dict(os.environ)
+        crates.load_dotenv(environ=environ)
+        deps = environ.get("AI6_SDK_DEPS")
+        if not deps or not (Path(deps) / "crates").is_dir():
+            self.skipTest("no deps checkout: set AI6_SDK_DEPS, in the environment or in .env")
+        self.deps = Path(deps).resolve()
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name).resolve()
+        self.addCleanup(self._tmp.cleanup)
+        # An empty cargo home: what builds here comes from the mirror a config names.
+        self.home = self.tmp / "cargo-home"
+        self.home.mkdir()
+        self.env = {k: v for k, v in environ.items() if k != "CARGO_NET_OFFLINE"}
+        self.env.update({"CARGO_HOME": str(self.home), "CARGO_TARGET_DIR": str(self.tmp / "target")})
+        self.env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
+
+    def run_in(self, cwd: Path, *command: str) -> subprocess.CompletedProcess:
+        return subprocess.run(command, cwd=cwd, env=self.env, capture_output=True, text=True, check=False)
+
+    def subset(self, deps: Path, out: Path) -> str:
+        done = self.run_in(
+            ROOT, sys.executable, str(ROOT / "tools" / "build.py"), "--root", str(ROOT),
+            "deps", "subset", "ai6-diptel", "--deps", str(deps), "--out", str(out),
+        )  # fmt: skip
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout
+
+    def test_subset_workspace_builds_from_a_subset_mirror(self):
+        # The limited mirror is what a subset of the whole checkout holds.
+        self.subset(self.deps, self.tmp / "whole")
+        limited = self.tmp / "limited"
+        shutil.copytree(self.tmp / "whole" / ".subset" / "crates", limited / "crates")
+        self.assertEqual(list((limited / "crates").glob("agent-client-protocol*")), [])
+
+        # The control: the repository's own workspace does not resolve from it, whatever -p would say.
+        config = self.tmp / "limited.toml"
+        lock = crates.read_lock(ROOT / "Cargo.lock")
+        config.write_text(crates.config_text(lock, limited / "crates"), encoding="utf-8")
+        whole = self.run_in(
+            ROOT, "cargo", "--config", str(config), "metadata", "--locked", "--offline", "--format-version", "1"
+        )
+        self.assertNotEqual(whole.returncode, 0, "the limited mirror covers the whole workspace")
+        self.assertIn("no matching package named", whole.stderr)
+
+        line = ["cargo", "--config", ".subset/config.toml", "build", "--locked", "--offline", "-p", "ai6-diptel"]
+        self.assertIn(" ".join(line), self.subset(limited, self.tmp / "one"))
+        built = self.run_in(self.tmp / "one", *line)
+        self.assertEqual(built.returncode, 0, built.stderr)
+
+    def test_subset_runs_where_the_cargo_home_already_replaces_the_sources(self):
+        # A shell that sourced env.sh: its cargo home holds what `crates.py offline` wrote for the whole mirror.
+        lock = crates.read_lock(ROOT / "Cargo.lock")
+        (self.home / "config.toml").write_text(crates.config_text(lock, self.deps / "crates"), encoding="utf-8")
+        self.subset(self.deps, self.tmp / "one")
 
 
 if __name__ == "__main__":
