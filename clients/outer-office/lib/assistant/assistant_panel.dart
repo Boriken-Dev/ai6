@@ -228,6 +228,29 @@ class AssistantPanel extends StatefulWidget {
   State<AssistantPanel> createState() => _AssistantPanelState();
 }
 
+/// What the panel around the transcript draws of its controller: it is drawn again when one of
+/// these is another value, and not at each streamed piece. What the widgets it hands the
+/// controller to read of it is here too: `RunnerChoice`, `OwnAgentControls`, `LostLinkBar` and
+/// `WaitingPanel`.
+typedef _Chrome = ({
+  bool connected,
+  bool connecting,
+  bool reconnecting,
+  bool busy,
+  bool stopping,
+  bool empty,
+  bool requestWaits,
+  String? problem,
+  String costLabel,
+  String? conversationId,
+  AssistantRunner runner,
+  bool linkLost,
+  PermissionMode permissionMode,
+  AgentOptions agentOptions,
+  OoVersion waiting,
+  bool ownAgents,
+});
+
 class _AssistantPanelState extends State<AssistantPanel> {
   TextEditingController? _ownMessage;
 
@@ -449,7 +472,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     }
     _message.clear();
     _pictures.clear();
-    _notice = null;
+    if (_notice != null) setState(() => _notice = null);
     _transcript.currentState?.jumpToLatest();
   }
 
@@ -644,30 +667,27 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   /// What the person wrote while a request waited, and when it goes.
-  Widget _waiting(AssistantController controller) => WaitingPanel(
+  Widget _waiting(AssistantController controller, _Chrome now) => WaitingPanel(
     messages: controller.waiting,
-    why: controller.requestWaits
+    why: now.requestWaits
         ? 'Your answer to the request is waited for. What you wrote goes when '
               'the turn has ended.'
         : null,
-    onSendNext:
-        controller.waiting.held != null &&
-            controller.connected &&
-            !controller.busy
+    onSendNext: controller.waiting.held != null && now.connected && !now.busy
         ? controller.sendNextWaiting
         : null,
   );
 
   /// What the conversation is doing, in the words under her name.
-  String _status(AssistantController controller) => controller.reconnecting
+  String _status(_Chrome now) => now.reconnecting
       ? 'Reconnecting…'
-      : controller.connecting
+      : now.connecting
       ? 'Connecting…'
-      : !controller.connected
+      : !now.connected
       ? 'Not connected'
-      : controller.stopping
+      : now.stopping
       ? 'Stopping…'
-      : controller.busy
+      : now.busy
       ? 'Answering…'
       : 'Ask about AI6, or ask her to propose a change.';
 
@@ -705,6 +725,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
   Widget _header(
     BuildContext context,
     AssistantController controller,
+    _Chrome now,
     ThemeData theme,
   ) {
     final talking = widget.talkingTo;
@@ -724,7 +745,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                       style: theme.textTheme.titleSmall,
                     )
                   : Text(
-                      _status(controller),
+                      _status(now),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall,
@@ -776,7 +797,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                     ),
                     if (talking == null)
                       Text(
-                        _status(controller),
+                        _status(now),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall,
@@ -788,7 +809,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                 ToolButton(
                   icon: Icons.add_comment_outlined,
                   tooltip: 'New conversation',
-                  onPressed: controller.connected ? controller.startOver : null,
+                  onPressed: now.connected ? controller.startOver : null,
                 ),
               if (talking == null || widget.menuEntries.isNotEmpty)
                 ToolMenu(
@@ -805,329 +826,346 @@ class _AssistantPanelState extends State<AssistantPanel> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-    animation: Listenable.merge([
-      widget.controller,
-      ?widget.ownAgents,
-      _pictures,
-    ]),
+  _Chrome _readChrome() {
+    final controller = widget.controller;
+    return (
+      connected: controller.connected,
+      connecting: controller.connecting,
+      reconnecting: controller.reconnecting,
+      busy: controller.busy,
+      stopping: controller.stopping,
+      empty: controller.entries.isEmpty,
+      requestWaits: controller.requestWaits,
+      problem: controller.problem,
+      costLabel: controller.costLabel,
+      conversationId: controller.conversationId,
+      runner: controller.runner,
+      linkLost: controller.linkLost,
+      permissionMode: controller.permissionMode,
+      agentOptions: controller.agentOptions,
+      waiting: OoVersion(controller.waiting.drawn),
+      ownAgents: widget.ownAgents?.available ?? false,
+    );
+  }
+
+  /// The conversation, which alone is built at each notification of the controller.
+  Widget _conversation() => ListenableBuilder(
+    listenable: widget.controller,
     builder: (context, _) {
       final controller = widget.controller;
-      final theme = Theme.of(context);
-      final agents = widget.ownAgents;
-      final onAgent = controller.runner.isOwnAgent;
-      final lost = agents != null && controller.linkLost;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _watchLost(lost);
-      });
-      final panel = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _header(context, controller, theme),
-          const Divider(height: 1),
-          if (widget.label case final label?)
-            Material(
-              color: OoTokens.of(context).selectedFill,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    Icon(
-                      Icons.science_outlined,
-                      size: 16,
-                      color: OoTokens.of(context).accent,
-                    ),
-                    Expanded(
-                      child: Text(label, style: theme.textTheme.labelMedium),
-                    ),
-                  ],
-                ),
+      return ChatTranscript(
+        key: _transcript,
+        entries: ooChatEntries(
+          controller.entries,
+          busy: controller.busy,
+          earlier: controller.earlier,
+        ),
+        working: controller.busy,
+        agentName: 'Moneypenny',
+        narrow: true,
+        renderers: _renderersNow(),
+      );
+    },
+  );
+
+  // The links and the pictures tell of nothing but their own changes, so each draws the panel.
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([?widget.ownAgents, _pictures]),
+    builder: (context, _) => DrawnFrom(
+      source: widget.controller,
+      read: _readChrome,
+      builder: _panel,
+    ),
+  );
+
+  Widget _panel(BuildContext context, _Chrome now) {
+    final controller = widget.controller;
+    final theme = Theme.of(context);
+    final agents = widget.ownAgents;
+    final onAgent = now.runner.isOwnAgent;
+    final lost = agents != null && now.linkLost;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _watchLost(lost);
+    });
+    final panel = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _header(context, controller, now, theme),
+        const Divider(height: 1),
+        if (widget.label case final label?)
+          Material(
+            color: OoTokens.of(context).selectedFill,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(
+                spacing: 8,
+                children: [
+                  Icon(
+                    Icons.science_outlined,
+                    size: 16,
+                    color: OoTokens.of(context).accent,
+                  ),
+                  Expanded(
+                    child: Text(label, style: theme.textTheme.labelMedium),
+                  ),
+                ],
               ),
             ),
-          ?widget.talkPicker,
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Offstage(
-                  offstage: widget.attached != null,
-                  child: ExcludeFocus(
-                    excluding: widget.attached != null,
-                    child: TickerMode(
-                      enabled: widget.attached == null,
-                      child: OoChatTheme(
-                        look: ooChatLook(
-                          OoTokens.of(context),
-                          width: widget.textWidth,
-                          centred: widget.textWidth != null,
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Expanded(
-                              child: ChatTranscript(
-                                key: _transcript,
-                                entries: ooChatEntries(
-                                  controller.entries,
-                                  busy: controller.busy,
-                                  earlier: controller.earlier,
-                                ),
-                                working: controller.busy,
-                                agentName: 'Moneypenny',
-                                narrow: true,
-                                renderers: _renderersNow(),
-                              ),
-                            ),
-                            if (controller.connected &&
-                                !controller.busy &&
-                                controller.entries.isEmpty)
-                              _column(
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    12,
-                                    4,
-                                    12,
-                                    0,
-                                  ),
-                                  child: Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    children: [
-                                      for (final prompt in moneypennyPrompts)
-                                        ActionChip(
-                                          label: Text(prompt),
-                                          onPressed: () => widget.controller
-                                              .say(prompt, route: widget.route),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            if (controller.costLabel.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                ),
-                                child: Text(
-                                  controller.costLabel,
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ),
-                            if (controller.problem case final problem?)
-                              ChatProblemLine(
-                                text: problem,
-                                actions: [
-                                  if (!controller.connected &&
-                                      !controller.connecting)
-                                    TextButton(
-                                      onPressed: controller.retry,
-                                      child: const Text('Try again'),
-                                    ),
-                                  if (controller.reconnecting)
-                                    TextButton(
-                                      onPressed: controller.stopRetrying,
-                                      child: const Text('Stop trying'),
-                                    ),
-                                ],
-                              ),
-                            if (_notice case final notice?)
-                              _column(
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    12,
-                                    8,
-                                    4,
-                                    0,
-                                  ),
-                                  child: Semantics(
-                                    liveRegion: true,
-                                    child: Row(
-                                      key: const ValueKey('images-notice'),
-                                      children: [
-                                        Expanded(
-                                          child: Text(
-                                            notice,
-                                            style: theme.textTheme.bodySmall,
-                                          ),
-                                        ),
-                                        IconButton(
-                                          tooltip: 'Dismiss',
-                                          visualDensity: VisualDensity.compact,
-                                          onPressed: () =>
-                                              setState(() => _notice = null),
-                                          icon: const Icon(Icons.close),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            if (_pictures.images.isNotEmpty)
-                              _column(
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    12,
-                                    8,
-                                    12,
-                                    0,
-                                  ),
-                                  child: Wrap(
-                                    spacing: 8,
-                                    runSpacing: 8,
-                                    children: [
-                                      for (final (index, image)
-                                          in _pictures.images.indexed)
-                                        ImageThumbnail(
-                                          key: ValueKey(
-                                            'composer-image-$index',
-                                          ),
-                                          image: MemoryImage(image.bytes),
-                                          label: 'Image ${index + 1}',
-                                          size: 64,
-                                          onRemove: () =>
-                                              _pictures.removeAt(index),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            if (agents != null &&
-                                agents.available &&
-                                controller.connected &&
-                                controller.entries.isEmpty &&
-                                (onAgent ||
-                                    agents.choices.isNotEmpty ||
-                                    agents.providerChoices.isNotEmpty))
-                              _column(
-                                RunnerChoice(
-                                  links: agents,
-                                  controller: controller,
-                                ),
-                              ),
-                            if (onAgent)
-                              _column(OwnAgentControls(controller: controller)),
-                            if (lost)
-                              _column(
-                                LostLinkBar(
-                                  controller: controller,
-                                  links: agents,
-                                  onDownload: () => unawaited(_export()),
-                                  onYourAgents: widget.onOwnAgent,
-                                ),
-                              ),
-                            if (widget.scopeBar case final bar?) _column(bar),
-                            if (onAgent)
-                              _column(
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 6),
-                                  child: OwnAgentStrip(
-                                    provider: controller.runner.isProvider,
-                                    label: controller.runner.isProvider
-                                        ? agents?.providerLabel(
-                                                controller.runner.agentId,
-                                              ) ??
-                                              'your agent'
-                                        : agents
-                                                  ?.byId(
-                                                    controller.runner.linkId,
-                                                  )
-                                                  ?.label ??
-                                              'a linked agent',
-                                  ),
-                                ),
-                              ),
-                            _column(_waiting(controller)),
+          ),
+        ?widget.talkPicker,
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Offstage(
+                offstage: widget.attached != null,
+                child: ExcludeFocus(
+                  excluding: widget.attached != null,
+                  child: TickerMode(
+                    enabled: widget.attached == null,
+                    child: OoChatTheme(
+                      look: ooChatLook(
+                        OoTokens.of(context),
+                        width: widget.textWidth,
+                        centred: widget.textWidth != null,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: _conversation()),
+                          if (now.connected && !now.busy && now.empty)
                             _column(
-                              _DropPictures(
-                                enabled: widget.takesImages && !lost,
-                                onFiles: (files) => unawaited(_add(files)),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Composer(
-                                    controller: _message,
-                                    focusNode: _composer,
-                                    enabled: controller.connected && !lost,
-                                    working: controller.busy,
-                                    // She answers one message at a time: one waits its turn only
-                                    // where the turn itself waits for the person.
-                                    canQueue: controller.requestWaits,
-                                    queueTooltip: queueWhileRequestWaits,
-                                    onStop: controller.stopping
-                                        ? null
-                                        : controller.interrupt,
-                                    onSend: _send,
-                                    hint: controller.requestWaits
-                                        ? 'Message for after this turn'
-                                        : 'Ask Moneypenny…',
-                                    suggestionLimit: 50,
-                                    onSuggestions: _menuShown,
-                                    commands: [
-                                      for (final command
-                                          in widget.commands == null
-                                              ? const <ChatCommand>[]
-                                              : _commands ??
-                                                    const <ChatCommand>[])
-                                        AgentCommandInfo(
-                                          command.name,
-                                          command.description,
-                                          hint: command.argumentHint,
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  4,
+                                  12,
+                                  0,
+                                ),
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    for (final prompt in moneypennyPrompts)
+                                      ActionChip(
+                                        label: Text(prompt),
+                                        onPressed: () => widget.controller.say(
+                                          prompt,
+                                          route: widget.route,
                                         ),
-                                    ],
-                                    plusItems: [
-                                      if (widget.takesImages)
-                                        MenuItemButton(
-                                          leadingIcon: const Icon(
-                                            Icons.add_photo_alternate_outlined,
-                                            size: 18,
-                                          ),
-                                          onPressed: controller.connected
-                                              ? _pick
-                                              : null,
-                                          child: const Text('Add an image'),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          if (now.costLabel.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                              ),
+                              child: Text(
+                                now.costLabel,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                          if (now.problem case final problem?)
+                            ChatProblemLine(
+                              text: problem,
+                              actions: [
+                                if (!now.connected && !now.connecting)
+                                  TextButton(
+                                    onPressed: controller.retry,
+                                    child: const Text('Try again'),
+                                  ),
+                                if (now.reconnecting)
+                                  TextButton(
+                                    onPressed: controller.stopRetrying,
+                                    child: const Text('Stop trying'),
+                                  ),
+                              ],
+                            ),
+                          if (_notice case final notice?)
+                            _column(
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
+                                child: Semantics(
+                                  liveRegion: true,
+                                  child: Row(
+                                    key: const ValueKey('images-notice'),
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          notice,
+                                          style: theme.textTheme.bodySmall,
                                         ),
-                                      if (widget.takesImages)
-                                        MenuItemButton(
-                                          leadingIcon: const Icon(
-                                            Icons.content_paste,
-                                            size: 18,
-                                          ),
-                                          onPressed: controller.connected
-                                              ? _paste
-                                              : null,
-                                          child: const Text('Paste'),
-                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Dismiss',
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () =>
+                                            setState(() => _notice = null),
+                                        icon: const Icon(Icons.close),
+                                      ),
                                     ],
                                   ),
                                 ),
                               ),
                             ),
-                          ],
-                        ),
+                          if (_pictures.images.isNotEmpty)
+                            _column(
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  12,
+                                  8,
+                                  12,
+                                  0,
+                                ),
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    for (final (index, image)
+                                        in _pictures.images.indexed)
+                                      ImageThumbnail(
+                                        key: ValueKey('composer-image-$index'),
+                                        image: MemoryImage(image.bytes),
+                                        label: 'Image ${index + 1}',
+                                        size: 64,
+                                        onRemove: () =>
+                                            _pictures.removeAt(index),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          if (agents != null &&
+                              now.ownAgents &&
+                              now.connected &&
+                              now.empty &&
+                              (onAgent ||
+                                  agents.choices.isNotEmpty ||
+                                  agents.providerChoices.isNotEmpty))
+                            _column(
+                              RunnerChoice(
+                                links: agents,
+                                controller: controller,
+                              ),
+                            ),
+                          if (onAgent)
+                            _column(OwnAgentControls(controller: controller)),
+                          if (lost)
+                            _column(
+                              LostLinkBar(
+                                controller: controller,
+                                links: agents,
+                                onDownload: () => unawaited(_export()),
+                                onYourAgents: widget.onOwnAgent,
+                              ),
+                            ),
+                          if (widget.scopeBar case final bar?) _column(bar),
+                          if (onAgent)
+                            _column(
+                              Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: OwnAgentStrip(
+                                  provider: now.runner.isProvider,
+                                  label: now.runner.isProvider
+                                      ? agents?.providerLabel(
+                                              now.runner.agentId,
+                                            ) ??
+                                            'your agent'
+                                      : agents
+                                                ?.byId(now.runner.linkId)
+                                                ?.label ??
+                                            'a linked agent',
+                                ),
+                              ),
+                            ),
+                          _column(_waiting(controller, now)),
+                          _column(
+                            _DropPictures(
+                              enabled: widget.takesImages && !lost,
+                              onFiles: (files) => unawaited(_add(files)),
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Composer(
+                                  controller: _message,
+                                  focusNode: _composer,
+                                  enabled: now.connected && !lost,
+                                  working: now.busy,
+                                  // She answers one message at a time: one waits its turn only
+                                  // where the turn itself waits for the person.
+                                  canQueue: now.requestWaits,
+                                  queueTooltip: queueWhileRequestWaits,
+                                  onStop: now.stopping
+                                      ? null
+                                      : controller.interrupt,
+                                  onSend: _send,
+                                  hint: now.requestWaits
+                                      ? 'Message for after this turn'
+                                      : 'Ask Moneypenny…',
+                                  suggestionLimit: 50,
+                                  onSuggestions: _menuShown,
+                                  commands: [
+                                    for (final command
+                                        in widget.commands == null
+                                            ? const <ChatCommand>[]
+                                            : _commands ??
+                                                  const <ChatCommand>[])
+                                      AgentCommandInfo(
+                                        command.name,
+                                        command.description,
+                                        hint: command.argumentHint,
+                                      ),
+                                  ],
+                                  plusItems: [
+                                    if (widget.takesImages)
+                                      MenuItemButton(
+                                        leadingIcon: const Icon(
+                                          Icons.add_photo_alternate_outlined,
+                                          size: 18,
+                                        ),
+                                        onPressed: now.connected ? _pick : null,
+                                        child: const Text('Add an image'),
+                                      ),
+                                    if (widget.takesImages)
+                                      MenuItemButton(
+                                        leadingIcon: const Icon(
+                                          Icons.content_paste,
+                                          size: 18,
+                                        ),
+                                        onPressed: now.connected
+                                            ? _paste
+                                            : null,
+                                        child: const Text('Paste'),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
-                ?widget.attached,
-              ],
-            ),
+              ),
+              ?widget.attached,
+            ],
           ),
-        ],
-      );
-      // A picture pasted while the focus is in the chat, in whichever window it is drawn in; the
-      // text of a paste still goes into the field.
-      return FilePasteArea(
-        enabled: widget.takesImages,
-        alsoWithText: true,
-        onFiles: (files) => unawaited(_add(files)),
-        child: Focus(focusNode: _chat, child: panel),
-      );
-    },
-  );
+        ),
+      ],
+    );
+    // A picture pasted while the focus is in the chat, in whichever window it is drawn in; the
+    // text of a paste still goes into the field.
+    return FilePasteArea(
+      enabled: widget.takesImages,
+      alsoWithText: true,
+      onFiles: (files) => unawaited(_add(files)),
+      child: Focus(focusNode: _chat, child: panel),
+    );
+  }
 }
 
 /// What the panel's header has room for at [width] beside her name, which is drawn whole first:

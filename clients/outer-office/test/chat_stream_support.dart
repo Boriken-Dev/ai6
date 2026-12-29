@@ -97,6 +97,40 @@ Future<Cost> measure(
   );
 }
 
+/// The types of the elements built outside the transcript over [pieces] of [piece]. The builder
+/// right above the transcript, which is what listens for it, counts as the transcript.
+Future<List<String>> builtAround(
+  WidgetTester tester, {
+  required void Function(int piece) piece,
+  int pieces = 5,
+}) async {
+  final transcript = tester.element(find.byType(ChatTranscript));
+  Element? listener;
+  transcript.visitAncestorElements((element) {
+    listener = element;
+    return false;
+  });
+  final built = <String>[];
+  debugOnRebuildDirtyWidget = (element, builtOnce) {
+    var within = identical(element, listener);
+    element.visitAncestorElements((above) {
+      within = within || identical(above, listener);
+      return !within;
+    });
+    if (!within) built.add('${element.widget.runtimeType}');
+  };
+  try {
+    for (var i = 0; i < pieces; i++) {
+      piece(i);
+      await tester.pump();
+      await tester.pump();
+    }
+  } finally {
+    debugOnRebuildDirtyWidget = null;
+  }
+  return built;
+}
+
 /// [count] entries of Moneypenny's conversation, ten to a turn.
 List<Map<String, Object?>> history(int count) {
   final table = jsonDecode(

@@ -72,13 +72,30 @@ void main() {
         isTrue,
       );
       expect(controller.entries.last.text, contains('piece 199'));
-      _wentOverOnlyWhatChanged(cost, rebuiltBelow: 450);
+      _wentOverOnlyWhatChanged(cost, rebuiltBelow: 200);
       final idle = await measure(
         tester,
         'moneypenny, a notification that changes nothing',
         piece: (i) => channel.answer({'type': 'busy', 'busy': true}),
       );
       debugPrint('$idle');
+      expect(
+        await builtAround(
+          tester,
+          piece: (i) => channel.answer({'type': 'busy', 'busy': true}),
+        ),
+        isEmpty,
+        reason: 'built around the transcript when nothing changed',
+      );
+      expect(
+        await builtAround(
+          tester,
+          piece: (i) => channel.answer({'type': 'append', 'text': ' more $i'}),
+        ),
+        isEmpty,
+        reason: 'built around the transcript by a piece',
+      );
+      expect(controller.entries.last.text, contains('more 4'));
     },
   );
 
@@ -163,7 +180,34 @@ void main() {
         find.textContaining('piece 199', findRichText: true),
         findsWidgets,
       );
-      _wentOverOnlyWhatChanged(cost, rebuiltBelow: 420);
+      _wentOverOnlyWhatChanged(cost, rebuiltBelow: 260);
+      expect(
+        await builtAround(
+          tester,
+          piece: (i) => socket.receive({'type': 'attached', 'client': 'c1'}),
+        ),
+        contains('Text'),
+        reason: 'the phase went back to the replay',
+      );
+      expect(
+        await builtAround(
+          tester,
+          piece: (i) => socket.receive({'type': 'attached', 'client': 'c1'}),
+        ),
+        isEmpty,
+        reason: 'built around the transcript when nothing changed',
+      );
+      expect(
+        await builtAround(
+          tester,
+          piece: (i) => socket.frame(++seq, 'event', {
+            'kind': 'text',
+            'text': ' more $i',
+          }),
+        ),
+        isEmpty,
+        reason: 'built around the transcript by a piece',
+      );
     },
   );
 }

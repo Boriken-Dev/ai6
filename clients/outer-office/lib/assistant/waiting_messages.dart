@@ -38,6 +38,18 @@ class WaitingMessages {
   String? _held;
 
   List<WaitingMessage> get all => List.unmodifiable(_messages);
+
+  /// Everything [WaitingPanel] draws of these, to compare with what it drew before: a message is
+  /// changed in place, so the list alone does not tell.
+  List<Object?> get drawn => [
+    _held,
+    for (final message in _messages) ...[
+      message,
+      message.text,
+      message.images.length,
+    ],
+  ];
+
   bool get isEmpty => _messages.isEmpty;
   bool get isNotEmpty => _messages.isNotEmpty;
 

@@ -13,6 +13,60 @@ Widget chatColumn(double? width, Widget child) => switch (width) {
   ),
 };
 
+/// Draws what [read] takes of [source], and draws again only when that is another value (`==`),
+/// however often [source] tells its listeners: a streamed piece tells them at each one.
+///
+/// [builder] is given what was read and reads nothing else of [source] that changes: a value left
+/// out of [read] would stay on the screen as it was.
+class DrawnFrom<T> extends StatefulWidget {
+  const DrawnFrom({
+    required this.source,
+    required this.read,
+    required this.builder,
+    super.key,
+  });
+
+  final Listenable source;
+  final T Function() read;
+  final Widget Function(BuildContext context, T now) builder;
+
+  @override
+  State<DrawnFrom<T>> createState() => _DrawnFromState<T>();
+}
+
+class _DrawnFromState<T> extends State<DrawnFrom<T>> {
+  late T _drawn;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.source.addListener(_told);
+  }
+
+  @override
+  void didUpdateWidget(DrawnFrom<T> old) {
+    super.didUpdateWidget(old);
+    if (old.source != widget.source) {
+      old.source.removeListener(_told);
+      widget.source.addListener(_told);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.source.removeListener(_told);
+    super.dispose();
+  }
+
+  void _told() {
+    if (widget.read() != _drawn) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(context, _drawn = widget.read());
+}
+
 /// The avatar of a speaker that has no portrait: its [label] (an Agent's codename) in the
 /// avatar's rounded square.
 class ChatAvatar extends StatelessWidget {

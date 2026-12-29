@@ -66,6 +66,17 @@ class AttachView extends StatefulWidget {
   State<AttachView> createState() => _AttachViewState();
 }
 
+/// What the view around the transcript draws of its attachment: it is drawn again when one of
+/// these is another value, and not at each frame of the Run.
+typedef _Chrome = ({
+  AttachPhase phase,
+  bool attached,
+  bool busy,
+  bool requestWaits,
+  String? refusal,
+  OoVersion waiting,
+});
+
 class _AttachViewState extends State<AttachView> {
   late final Attachment _attachment = Attachment(
     token: widget.token,
@@ -110,16 +121,42 @@ class _AttachViewState extends State<AttachView> {
     return KeyEventResult.handled;
   }
 
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  _Chrome _readChrome() => (
+    phase: _attachment.phase,
+    attached: _attachment.attached,
+    busy: _attachment.busy,
+    requestWaits: _attachment.requestWaits,
+    refusal: _attachment.refusal,
+    waiting: OoVersion(_attachment.waiting.drawn),
+  );
+
+  /// The conversation, which alone is built at each frame of the Run.
+  Widget _conversation(String label) => ListenableBuilder(
     listenable: _attachment,
-    builder: (context, _) {
+    builder: (context, _) => ChatTranscript(
+      entries: ooChatEntries(
+        attachEntries(_attachment, me: widget.me),
+        busy: _attachment.busy,
+        byReads: false,
+      ),
+      working: _attachment.busy,
+      agentName: label,
+      narrow: true,
+      renderers: _renderersFor(label, _attachment),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => DrawnFrom(
+    source: _attachment,
+    read: _readChrome,
+    builder: (context, now) {
       final attachment = _attachment;
       final tokens = OoTokens.of(context);
       final label = widget.agent ?? 'Agent';
-      final dropped = attachment.phase == AttachPhase.dropped;
+      final dropped = now.phase == AttachPhase.dropped;
       final problem =
-          attachment.refusal ??
+          now.refusal ??
           (dropped ? 'The connection to this Run was lost.' : null);
       return OoChatTheme(
         look: ooChatLook(
@@ -133,26 +170,14 @@ class _AttachViewState extends State<AttachView> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               child: Text(
-                _status(attachment),
+                _status(now),
                 key: const ValueKey('attach-status'),
                 style: Theme.of(context).textTheme.bodySmall
                     ?.copyWith(color: tokens.muted),
               ),
             ),
             const Divider(height: 1),
-            Expanded(
-              child: ChatTranscript(
-                entries: ooChatEntries(
-                  attachEntries(attachment, me: widget.me),
-                  busy: attachment.busy,
-                  byReads: false,
-                ),
-                working: attachment.busy,
-                agentName: label,
-                narrow: true,
-                renderers: _renderersFor(label, attachment),
-              ),
-            ),
+            Expanded(child: _conversation(label)),
             if (problem != null)
               ChatProblemLine(
                 text: problem,
@@ -165,7 +190,7 @@ class _AttachViewState extends State<AttachView> {
                     ),
                 ],
               ),
-            chatColumn(widget.textWidth, _waiting(attachment)),
+            chatColumn(widget.textWidth, _waiting(attachment, now)),
             chatColumn(
               widget.textWidth,
               Padding(
@@ -173,15 +198,15 @@ class _AttachViewState extends State<AttachView> {
                 child: Composer(
                   controller: _message,
                   focusNode: _composer,
-                  enabled: attachment.attached,
+                  enabled: now.attached,
                   // Interrupt is the only thing to do while a turn runs, where the person holds
                   // it; without it the box stays a box.
-                  working: attachment.busy && widget.canInterrupt,
-                  canQueue: attachment.requestWaits,
+                  working: now.busy && widget.canInterrupt,
+                  canQueue: now.requestWaits,
                   queueTooltip: queueWhileRequestWaits,
                   onStop: widget.canInterrupt ? attachment.interrupt : null,
                   onSend: _send,
-                  hint: !attachment.requestWaits
+                  hint: !now.requestWaits
                       ? 'Say something to this Run'
                       : attachment.tellsTurns
                       ? 'Message for after this turn'
@@ -196,15 +221,15 @@ class _AttachViewState extends State<AttachView> {
   );
 
   /// What the person wrote while a request waited, and when it goes.
-  Widget _waiting(Attachment attachment) {
-    final asked = attachment.requestWaits;
-    final closed = attachment.phase == AttachPhase.ended;
+  Widget _waiting(Attachment attachment, _Chrome now) {
+    final asked = now.requestWaits;
+    final closed = now.phase == AttachPhase.ended;
     final held = attachment.waiting.held;
     return WaitingPanel(
       messages: attachment.waiting,
       why: closed
           ? 'It was not sent. Edit opens a message, to copy its words.'
-          : attachment.phase == AttachPhase.dropped
+          : now.phase == AttachPhase.dropped
           ? 'It is kept here until you reconnect.'
           : !asked
           ? null
@@ -214,7 +239,10 @@ class _AttachViewState extends State<AttachView> {
           : 'The Run waits for an answer to its request. What you wrote goes '
                 'when its turn has ended.',
       onSendNext:
-          held != null && attachment.attached && !attachment.turnRuns && !asked
+          held != null &&
+              now.attached &&
+              !(now.busy && attachment.tellsTurns) &&
+              !asked
           ? attachment.sendNextWaiting
           : null,
     );
@@ -363,10 +391,10 @@ class _AttachViewState extends State<AttachView> {
     return words.contains('always') ? 'allow_always' : 'allow_once';
   }
 
-  String _status(Attachment attachment) => switch (attachment.phase) {
+  String _status(_Chrome now) => switch (now.phase) {
     AttachPhase.connecting => 'Connecting to ${widget.target.label}',
     AttachPhase.replaying => 'Replaying what ${widget.target.label} showed',
-    AttachPhase.live => attachment.busy ? 'Answering…' : 'Idle',
+    AttachPhase.live => now.busy ? 'Answering…' : 'Idle',
     AttachPhase.ended => 'This Run has closed',
     AttachPhase.dropped => 'Disconnected',
     AttachPhase.refused => 'Not attached',
