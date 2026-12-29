@@ -202,7 +202,7 @@ impl Brief {
 
 /// `text` on one line for a person to read: control characters become spaces, characters that
 /// show nothing or reorder what is shown go, and it is cut to `bytes` at a character.
-pub(super) fn one_line_within(text: &str, bytes: usize) -> String {
+pub(crate) fn one_line_within(text: &str, bytes: usize) -> String {
     let line: String = text
         .chars()
         .filter(|character| !is_invisible(*character))

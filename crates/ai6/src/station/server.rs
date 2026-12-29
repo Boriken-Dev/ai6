@@ -119,6 +119,7 @@ mod theater_links;
 mod theater_mcp;
 mod trials;
 mod turns;
+mod unplaced;
 mod usage_reads;
 mod verdicts;
 mod verification;

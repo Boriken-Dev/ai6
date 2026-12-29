@@ -1933,7 +1933,9 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
 - **See what recurs.** `GET /v1/user/operations/{operation_id}/sleepers` (`mission.read`) lists each
   Sleeper with what starts it (its schedule in UTC, or its `on` event), whether an operator has
   stopped it, whether its current definition is authorized, its next scheduled window, the last window
-  that fired with its Mission and how that ended, why the latest window has not fired when it has
+  that fired with its Mission and how that ended, or why no Station has taken it while it is queued (the
+  places that were ruled out and why, an account with no room, a cap; an Operation above this one is not
+  named), why the latest window has not fired when it has
   not (a Run whose outcome is being verified is named as such, with when), and why the Agent it is pinned to
   cannot take its briefs when that is so, with its `loadouts` and why they are refused when they are
   (`loadout_problem`), and the Source it sweeps (`sweep`, `-` in the `SWEEP` column of `ai6ctl sleeper list` when none). `ai6 sleeper list` and `ai6ctl sleeper list` print them. Outer Office shows it as the Sleepers page, with a Mission's Sleeper origin linking there.
@@ -2042,7 +2044,7 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
   `[registry.limits.sleepers] catch_up`: by default its own period, the time since the window before
   it; `none` keeps no limit. It is never more than one. Every other window that passes unfired is on
   the timeline when a later one comes (`sleeper`, `skipped`, with the window and why: not authorized,
-  the scheduler was not running, the last run was in flight, no Station could take it, or older
+  the scheduler was not running, the last run was in flight, or queued with why no Station took it, or older
   than its catch-up bound), up to `skipped_events` of them, the older ones as one event. A window
   before an order's first approval never fires and is not recorded. An edit withdraws the approval,
   and the approval given again may fire what the order missed once; a revoke ends what was owed.

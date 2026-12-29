@@ -423,7 +423,13 @@ class _SleepersPageState extends State<SleepersPage> {
             ],
           ),
           if (last.reason case final reason?)
-            OoInline(reason, style: muted, maxLines: 2),
+            last.state == 'new'
+                ? OoInline(
+                    'No Station has taken it: $reason',
+                    style: muted,
+                    maxLines: 4,
+                  )
+                : OoInline(reason, style: muted, maxLines: 2),
         ],
         if (sleeper.notFired case final why?)
           OoInline('The latest window has not fired: $why', style: muted),

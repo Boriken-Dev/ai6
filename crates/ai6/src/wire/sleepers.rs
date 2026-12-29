@@ -17,7 +17,8 @@ pub struct LastWindow {
     pub handle: String,
     /// The Mission's state in the Registry: `new`, `held`, `claimed`, `done` or `failed`.
     pub state: String,
-    /// What the Registry filed as the outcome's reason, once it finished.
+    /// What the Registry filed as the outcome's reason, once it finished; while it is `new`, why no
+    /// Station has taken it.
     pub reason: Option<String>,
 }
 

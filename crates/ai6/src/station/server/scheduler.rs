@@ -327,7 +327,7 @@ pub(super) fn schedule_intake_once(state: &DaemonState) -> bool {
             Err(Undecided::Behind(why)) => {
                 accounts::note_unplaced(
                     state,
-                    lease.key(),
+                    (lease.key(), ""),
                     lease.meta().operation.as_deref().unwrap_or_default(),
                     &why,
                 );
@@ -383,7 +383,7 @@ pub(super) fn schedule_intake_once(state: &DaemonState) -> bool {
         if let Some(operation) = brief.operation.as_deref()
             && let Some(why) = decision_pause(state, Some(operation), mission_id.as_str())
         {
-            accounts::note_waiting(state, &brief.key(), operation, Some(&why));
+            unplaced::waits(state, &brief, operation, &why);
             continue;
         }
         if !matches!(
@@ -408,11 +408,12 @@ pub(super) fn schedule_intake_once(state: &DaemonState) -> bool {
         let (operation_id, named_agent, role_id) = match assigned {
             Ok(assignment) => assignment,
             Err(Undecided::Behind(why)) => {
-                accounts::note_unplaced(
+                unplaced::unplaced(
                     state,
-                    &brief.key(),
+                    &brief,
                     brief.operation.as_deref().unwrap_or_default(),
                     &why,
+                    "the configuration cannot be read, so what its brief names is not known yet",
                 );
                 continue;
             }
@@ -455,7 +456,7 @@ pub(super) fn schedule_intake_once(state: &DaemonState) -> bool {
         ) {
             Ok(choice) => choice,
             Err(reason) => {
-                accounts::note_unplaced(state, &brief.key(), &operation_id, &reason);
+                unplaced::unplaced(state, &brief, &operation_id, &reason, &reason);
                 continue;
             }
         };
@@ -467,8 +468,8 @@ pub(super) fn schedule_intake_once(state: &DaemonState) -> bool {
                 brief.data.loadouts_for_mission(),
             )
         });
-        accounts::note_waiting(state, &brief.key(), &operation_id, waits.as_deref());
-        if waits.is_some() {
+        if let Some(why) = waits {
+            unplaced::waits(state, &brief, &operation_id, &why);
             continue;
         }
         let meta = LeaseMeta {
@@ -478,8 +479,8 @@ pub(super) fn schedule_intake_once(state: &DaemonState) -> bool {
             operation: Some(operation_id.clone()),
             role: Some(role_id.clone()),
         };
-        if let Some(why) = subtree_caps::spend_stop(state, &operation_id) {
-            accounts::note_unplaced(state, &brief.key(), &operation_id, &why);
+        if let Some(stop) = subtree_caps::spend_stop(state, &operation_id) {
+            unplaced::unplaced(state, &brief, &operation_id, &stop.why, &stop.shown);
             continue;
         }
         let lease = match state.intake.claim_with_lease_within(
@@ -491,10 +492,12 @@ pub(super) fn schedule_intake_once(state: &DaemonState) -> bool {
         ) {
             Ok(LeaseClaim::Leased(lease)) => {
                 health::claim_succeeded(state, &brief.key());
+                unplaced::placed(state, &brief);
                 lease
             }
             Ok(LeaseClaim::Capped(refusal)) => {
-                accounts::note_unplaced(state, &brief.key(), &operation_id, &refusal.to_string());
+                let stop = subtree_caps::CapStop::of_claim(&operation_id, &refusal);
+                unplaced::unplaced(state, &brief, &operation_id, &stop.why, &stop.shown);
                 continue;
             }
             Ok(_) => continue,

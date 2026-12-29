@@ -341,19 +341,98 @@ fn a_waiting_reason_longer_than_the_timeline_keeps_is_cut_and_still_recorded() {
     assert!(reasons[0].starts_with("no place can take it: Station \"absent-station-0\""));
 }
 
+/// A standing Sleeper pinned to an Agent whose handler no Station has: its queued run says so, each
+/// window anew, and the window behind it says what it waits for.
+#[test]
+fn a_window_nobody_can_take_keeps_why_with_its_brief_until_a_station_takes_it() {
+    let root = tempfile::tempdir().unwrap();
+    let mut state = checked_in(root.path(), "");
+    let write = |handler: &str| {
+        let checkout = root.path().join("checkout");
+        let operations = format!(
+            "[operation.G]\npath = {:?}\n\
+             [operation.G.sleepers.deps]\nschedule = \"0 3 * * *\"\nagent = \"007\"\n\
+             title = \"Update\"\nstanding = true\nprompt = \"Go.\"\n",
+            checkout.to_string_lossy()
+        );
+        let agents = format!("[agent.007]\nhandler = {handler:?}\n");
+        fs::write(root.path().join("operations.toml"), operations).unwrap();
+        fs::write(root.path().join("agents.toml"), agents).unwrap();
+        Arc::new(Roster::read_dir(root.path()).unwrap())
+    };
+    state.roster = write("nobody-has-it");
+    let sleeper = state.roster.operation("G").unwrap().sleepers["deps"].clone();
+    let day = 86_400;
+    let first = STOPPED_CLOCK / day * day + 3 * 3600;
+    let registry = state.intake.clone();
+    registry
+        .authorize_sleeper("G", "deps", &sleeper, "operator", first - day)
+        .unwrap();
+    let fire = |state: &DaemonState, at: i64| {
+        crate::station::sources::fire_due_sleepers(
+            registry.as_ref(),
+            &state.roster,
+            "test",
+            at,
+            &mut BTreeSet::new(),
+        )
+    };
+    assert_eq!(fire(&state, first + 60), 1);
+    let brief = registry.list_new().unwrap().remove(0);
+    let kept = || {
+        registry
+            .mission_wait(&brief.key(), crate::MissionWaitKind::Placement)
+            .unwrap()
+    };
+    schedule_intake_once(&state);
+    schedule_intake_once(&state);
+    let wait = kept().expect("the reason is kept with the brief");
+    assert_eq!(wait.round, brief.created);
+    assert!(wait.reason.contains("nobody-has-it"), "{}", wait.reason);
+    assert_eq!(waits_for(&state, &brief.key()).len(), 1, "told once");
+
+    assert_eq!(fire(&state, first + day + 60), 0);
+    let approval = registry.sleeper_authorization("G", "deps").unwrap();
+    let why = approval.unwrap().mark.unwrap().why.unwrap();
+    assert!(
+        why.contains("no Station has taken it") && why.contains("nobody-has-it"),
+        "{why}"
+    );
+
+    state.roster = write("mock-agent");
+    schedule_intake_once(&state);
+    assert!(registry.lease(&brief.key()).unwrap().is_some());
+    assert_eq!(kept(), None, "a Station has it");
+}
+
 /// The account path still notes each new reason, its figures included.
 #[test]
 fn an_account_hold_is_noted_again_when_its_reason_changes() {
     let root = tempfile::tempdir().unwrap();
     let state = checked_in(root.path(), "");
-    accounts::note_waiting(&state, "k", "G", Some("frees at 100"));
-    accounts::note_waiting(&state, "k", "G", Some("frees at 100"));
-    accounts::note_waiting(&state, "k", "G", Some("frees at 200"));
+    accounts::note_waiting(&state, ("k", ""), "G", "frees at 100");
+    accounts::note_waiting(&state, ("k", ""), "G", "frees at 100");
+    accounts::note_waiting(&state, ("k", ""), "G", "frees at 200");
     assert_eq!(waits_for(&state, "k"), ["frees at 100", "frees at 200"]);
     // A placement reason whose figures alone changed is the same reason.
-    accounts::note_unplaced(&state, "p", "G", "Station \"a\": silent for 10 seconds");
-    accounts::note_unplaced(&state, "p", "G", "Station \"a\": silent for 12 seconds");
-    accounts::note_unplaced(&state, "p", "G", "Station \"b\": silent for 12 seconds");
+    accounts::note_unplaced(
+        &state,
+        ("p", ""),
+        "G",
+        "Station \"a\": silent for 10 seconds",
+    );
+    accounts::note_unplaced(
+        &state,
+        ("p", ""),
+        "G",
+        "Station \"a\": silent for 12 seconds",
+    );
+    accounts::note_unplaced(
+        &state,
+        ("p", ""),
+        "G",
+        "Station \"b\": silent for 12 seconds",
+    );
     assert_eq!(waits_for(&state, "p").len(), 2);
 }
 

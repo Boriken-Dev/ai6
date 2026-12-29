@@ -47,13 +47,17 @@ Map<String, Object?> sleeper(
   'run_now_waiting': false,
 };
 
-Map<String, Object?> window(String state, {String mission = 'mission-1'}) => {
+Map<String, Object?> window(
+  String state, {
+  String mission = 'mission-1',
+  String? reason,
+}) => {
   'window': '20261124T0300Z',
   'fired_at': 1_800_000_000.0,
   'mission_id': mission,
   'handle': 'G-nightly-1',
   'state': state,
-  'reason': null,
+  'reason': reason,
 };
 
 /// A signed-in board over a gateway that serves [sleepers] of Operation G, and Operation L's
@@ -326,37 +330,56 @@ void main() {
     expect(SleeperSummary.fromJson({'name': 'x'}).loadoutProblem, isNull);
   });
 
-  testWidgets(
-    'a Sleeper whose standing Mission was deleted says so and is given a new one after a '
-    'confirmation',
-    (tester) async {
-      final verbs = <(String, Object?)>[];
-      final board = await signedIn(
-        <Uri>[],
-        actions: const ['mission.read', 'mission.control'],
-        verbs: verbs,
-        sleepers: [
-          sleeper('tidy', standing: true, deletedMission: 'G-tidy-1'),
-          sleeper('plain', standing: true),
-        ],
-      );
-      addTearDown(board.dispose);
-      await open(tester, board);
+  testWidgets('a queued window says why no Station has taken it', (
+    tester,
+  ) async {
+    const why = 'no place can take it: Agent 007: handler x is not available';
+    final board = await signedIn(
+      <Uri>[],
+      sleepers: [
+        sleeper('stuck', last: window('new', reason: why)),
+        sleeper('ended', last: window('failed', reason: 'it broke')),
+      ],
+    );
+    addTearDown(board.dispose);
+    await open(tester, board);
 
-      expect(
-        find.textContaining('Its standing Mission G-tidy-1 was deleted'),
-        findsOneWidget,
-      );
-      expect(find.text('Start a new Mission'), findsOneWidget);
-      await tester.tap(find.text('Start a new Mission'));
-      await tester.pumpAndSettle();
-      expect(verbs, isEmpty, reason: 'nothing is sent before it is confirmed');
-      await tester.tap(find.widgetWithText(FilledButton, 'Start a new Mission'));
-      await tester.pumpAndSettle();
-      expect(verbs.single.$1, '/v1/user/operations/G/sleepers/tidy/renew');
-      expect(SleeperSummary.fromJson({'name': 'x'}).deletedMission, isNull);
-    },
-  );
+    expect(
+      find.textContaining('No Station has taken it: $why'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('it broke'), findsOneWidget);
+    expect(find.textContaining('No Station has taken it'), findsOneWidget);
+  });
+
+  testWidgets('a Sleeper whose standing Mission was deleted says so and is given a new one after a '
+      'confirmation', (tester) async {
+    final verbs = <(String, Object?)>[];
+    final board = await signedIn(
+      <Uri>[],
+      actions: const ['mission.read', 'mission.control'],
+      verbs: verbs,
+      sleepers: [
+        sleeper('tidy', standing: true, deletedMission: 'G-tidy-1'),
+        sleeper('plain', standing: true),
+      ],
+    );
+    addTearDown(board.dispose);
+    await open(tester, board);
+
+    expect(
+      find.textContaining('Its standing Mission G-tidy-1 was deleted'),
+      findsOneWidget,
+    );
+    expect(find.text('Start a new Mission'), findsOneWidget);
+    await tester.tap(find.text('Start a new Mission'));
+    await tester.pumpAndSettle();
+    expect(verbs, isEmpty, reason: 'nothing is sent before it is confirmed');
+    await tester.tap(find.widgetWithText(FilledButton, 'Start a new Mission'));
+    await tester.pumpAndSettle();
+    expect(verbs.single.$1, '/v1/user/operations/G/sleepers/tidy/renew');
+    expect(SleeperSummary.fromJson({'name': 'x'}).deletedMission, isNull);
+  });
 
   testWidgets('a Sleeper that sweeps a Source says which', (tester) async {
     final board = await signedIn(

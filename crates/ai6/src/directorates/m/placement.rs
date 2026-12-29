@@ -574,7 +574,8 @@ impl Placement {
 
     /// Why placement found nothing, one clause per thing it ruled out. A request that names
     /// Stations is told only about those, and about each it names that never checked in
-    /// (`stations` are the facts placement judged): a Station ID matches exactly.
+    /// (`stations` are the facts placement judged): a Station ID matches exactly. A Theater made
+    /// for one Mission is left out: it is no place for another, and its name says whose it is.
     pub fn why_none(&self, request: &PlacementRequest, stations: &[StationFacts]) -> String {
         let placed = self;
         let pinned = |station: &str| {
@@ -592,6 +593,16 @@ impl Placement {
                 .as_deref()
                 .is_some_and(|station| !pinned(station))
             {
+                continue;
+            }
+            let made = |facts: &StationFacts| {
+                Some(&facts.station) == rejection.station.as_ref()
+                    && facts.theaters.iter().any(|theater| {
+                        Some(&theater.id) == rejection.theater.as_ref()
+                            && theater.made_for.is_some()
+                    })
+            };
+            if stations.iter().any(made) {
                 continue;
             }
             let named: Vec<String> = [
@@ -2101,11 +2112,14 @@ mod tests {
             ("scratch", ExecutionMode::RemoteHands),
             "a template's requirements are met when a Theater is made from it"
         );
-        let placement = place(&policy(), &PlacementRequest::default(), &[station]);
+        let stations = [station];
+        let placement = place(&policy(), &PlacementRequest::default(), &stations);
         assert!(placement.rejections.iter().any(|r| {
             r.theater.as_deref() == Some("scratch-m1")
                 && r.reason == "it was made for Mission \"m1\" alone"
         }));
+        let why = placement.why_none(&PlacementRequest::default(), &stations);
+        assert!(!why.contains("m1"), "it names another Mission: {why}");
     }
 
     #[test]

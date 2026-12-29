@@ -3,7 +3,7 @@
 
 use super::{DaemonState, waiting_everywhere};
 use crate::directorates::medical::usage::usd_text;
-use crate::directorates::registry::subtree::{SubtreeCap, SubtreeGuard};
+use crate::directorates::registry::subtree::{CapRefusal, SubtreeCap, SubtreeGuard};
 
 /// The operation and its ancestors, nearest first.
 fn chain<'a>(state: &'a DaemonState, operation_id: &'a str) -> Vec<&'a str> {
@@ -41,10 +41,39 @@ pub(super) fn guard(state: &DaemonState, operation_id: &str) -> SubtreeGuard {
     }
 }
 
+/// A cap that holds a brief back.
+pub(super) struct CapStop {
+    /// The cap with its figures and the Operation that sets it, for an operator.
+    pub(super) why: String,
+    /// The same for a reader of the brief's own Operation, who may not know of one above it.
+    pub(super) shown: String,
+}
+
+impl CapStop {
+    fn new(operation_id: &str, ancestor: &str, why: String, above: &str) -> Self {
+        let shown = if ancestor == operation_id {
+            why.clone()
+        } else {
+            above.to_owned()
+        };
+        Self { why, shown }
+    }
+
+    /// `refusal` of a claim for `operation_id`.
+    pub(super) fn of_claim(operation_id: &str, refusal: &CapRefusal) -> Self {
+        Self::new(
+            operation_id,
+            &refusal.ancestor,
+            refusal.to_string(),
+            "an Operation above this one has as many Missions running under it as it allows",
+        )
+    }
+}
+
 /// Why `operation_id` may start no new work today: the nearest Operation, itself included, whose
 /// subtree `cost_usd_per_day` the day's spend of its whole subtree has reached. `None` when no
 /// cap is set or reached, and when the spend cannot be read (measuring never stops work).
-pub(super) fn spend_stop(state: &DaemonState, operation_id: &str) -> Option<String> {
+pub(super) fn spend_stop(state: &DaemonState, operation_id: &str) -> Option<CapStop> {
     for id in chain(state, operation_id) {
         let Some(limit) = state
             .roster
@@ -66,10 +95,16 @@ pub(super) fn spend_stop(state: &DaemonState, operation_id: &str) -> Option<Stri
             }
         };
         if spent >= limit {
-            return Some(format!(
+            let why = format!(
                 "Operation {id:?} reached its subtree cost_usd_per_day: ${} of ${} spent today under it",
                 usd_text(spent),
                 usd_text(limit)
+            );
+            return Some(CapStop::new(
+                operation_id,
+                id,
+                why,
+                "an Operation above this one has spent what it allows for today",
             ));
         }
     }
@@ -122,6 +157,16 @@ mod tests {
         brief.key()
     }
 
+    /// What a reader of the Mission `key` is told of why it waits.
+    fn shown(state: &DaemonState, key: &str) -> String {
+        state
+            .intake
+            .mission_wait(key, crate::MissionWaitKind::Placement)
+            .unwrap()
+            .expect("the reason is kept")
+            .reason
+    }
+
     fn placed(state: &DaemonState, key: &str) -> bool {
         state.intake.lease(key).unwrap().is_some()
     }
@@ -150,14 +195,23 @@ mod tests {
         let third = queue(&state, "three", "A");
         let fourth = queue(&state, "four", "B");
         assert!(schedule_intake_once(&state));
+        let told = [("A", &third), ("B", &fourth)]
+            .map(|(operation, key)| why_waiting(&state, operation, key));
+        assert!(schedule_intake_once(&state));
         for (key, operation) in [(&third, "A"), (&fourth, "B")] {
             assert!(!placed(&state, key), "{key} waits under the parent's cap");
             let why = why_waiting(&state, operation, key);
+            assert!(told.contains(&why), "told once, not each round: {why}");
             assert!(
                 why.contains("Operation \\\"P\\\" is at its subtree max_concurrent"),
                 "{why}"
             );
             assert!(why.contains("2 of 2 Missions"), "{why}");
+            let shown = shown(&state, key);
+            assert!(
+                shown.contains("an Operation above this one") && !shown.contains("\"P\""),
+                "a reader of {operation} may not know of P: {shown}"
+            );
         }
     }
 
@@ -227,6 +281,13 @@ mod tests {
         let why = why_waiting(&state, "A1", &after);
         assert!(why.contains("subtree cost_usd_per_day"), "{why}");
         assert!(why.contains("\\\"P\\\""), "{why}");
+        let shown = shown(&state, &after);
+        assert!(
+            shown.contains("has spent what it allows") && !shown.contains('$'),
+            "{shown}"
+        );
+        let own = super::spend_stop(&state, "P").unwrap();
+        assert_eq!(own.shown, own.why, "its own cap is named to its readers");
         assert!(super::spend_stop(&state, "B").is_some());
     }
 

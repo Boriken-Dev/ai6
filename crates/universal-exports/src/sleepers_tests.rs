@@ -381,6 +381,34 @@ async fn run_now_on_a_standing_sleeper_with_a_run_in_flight_is_refused_unless_it
 }
 
 #[tokio::test]
+async fn a_window_no_station_takes_says_why_and_the_next_one_is_not_told_the_same() {
+    use ai6::{MissionWait, MissionWaitKind};
+    let fixture = fixture(&[("deps", nightly())]).await;
+    let registry = &fixture.served.registry;
+    registry
+        .fire_sleeper("G", "deps", &nightly(), 1_792_897_200, "hq")
+        .unwrap();
+    assert!(fixture.list().await["last"]["reason"].is_null());
+    let brief = registry.list_new().unwrap().remove(0);
+    let why = "no place can take it: Station \"hq\", Agent \"007\": handler \"x\" is not available";
+    let keep = |round: &str| {
+        let kind = MissionWaitKind::Placement;
+        registry
+            .keep_mission_wait(&MissionWait::new(brief.key(), kind, "hq", round, why))
+            .unwrap();
+    };
+    keep("an earlier window");
+    assert!(fixture.list().await["last"]["reason"].is_null());
+    keep(&brief.created);
+    assert_eq!(fixture.list().await["last"]["reason"], json!(why));
+    registry.claim_new(None).unwrap().unwrap();
+    assert!(
+        fixture.list().await["last"]["reason"].is_null(),
+        "a Station has it"
+    );
+}
+
+#[tokio::test]
 async fn a_deleted_standing_mission_is_named_everywhere_and_only_renew_starts_another() {
     let standing = Sleeper {
         standing: true,

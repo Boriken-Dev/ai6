@@ -15,7 +15,7 @@ use std::io;
 use serde::{Deserialize, Serialize};
 
 use super::store::{
-    FileRegistry, invalid_data, unix_time, validate_registry_key, validate_station_id,
+    Brief, FileRegistry, invalid_data, unix_time, validate_registry_key, validate_station_id,
 };
 use crate::bounds::Limit;
 
@@ -161,6 +161,22 @@ pub trait MissionWaitStore {
         kind: MissionWaitKind,
         station: &str,
     ) -> io::Result<bool>;
+}
+
+/// Why no Station has taken `brief`, as Headquarters last said of this round of it: `None` when
+/// nothing is kept, or only what an earlier window waited for.
+///
+/// # Errors
+///
+/// Returns an error when the Registry cannot be read.
+pub fn unplaced_reason<R: MissionWaitStore + ?Sized>(
+    registry: &R,
+    brief: &Brief,
+) -> io::Result<Option<String>> {
+    Ok(registry
+        .mission_wait(&brief.key(), MissionWaitKind::Placement)?
+        .filter(|wait| wait.round == brief.created)
+        .map(|wait| wait.reason))
 }
 
 impl FileRegistry {

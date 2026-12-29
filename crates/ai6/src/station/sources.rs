@@ -26,6 +26,7 @@ use crate::directorates::registry::cables::{CablePrincipal, CableRelay};
 use crate::directorates::registry::mission_issues::{
     IssueLink, IssueSnapshot, LinkRelation, LinkState,
 };
+use crate::directorates::registry::mission_waits::unplaced_reason;
 use crate::directorates::registry::outcome::MissionOutcome;
 use crate::directorates::registry::reports::{Report, ReportFiler, ReportLink, ReportState};
 use crate::directorates::registry::sleepers::{
@@ -37,6 +38,7 @@ use crate::directorates::registry::sources::{
     FinishedSourceBrief, Ingest, IntakeRoles, Source, SourceBatch, SourceFacts, SourcePoll,
     reportable,
 };
+use crate::directorates::registry::store::one_line_within;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::registry::tracker::Tracker;
 use crate::station::issues::{
@@ -1886,6 +1888,7 @@ const NOT_AUTHORIZED: &str = "not authorized";
 const DISABLED: &str = "disabled by an operator";
 const SCHEDULER_DOWN: &str = "the scheduler was not running";
 const IN_FLIGHT: &str = "the last run was in flight";
+const UNTAKEN: &str = "the last run is queued and no Station has taken it";
 const PAST_THE_BOUND: &str = "older than its catch-up bound";
 
 /// One standing order as the Headquarters Station reckons with it.
@@ -2287,12 +2290,24 @@ fn in_flight_note(registry: &dyn RegistryBackend, operation: &str, name: &str) -
 }
 
 /// Why a window passed while the standing Mission's last run was in flight: it names a
-/// verifying run, which waits on its outcome rather than on work.
+/// verifying run, which waits on its outcome rather than on work, and says of one no Station has
+/// taken what Headquarters gave as the reason.
 fn in_flight_why(registry: &dyn RegistryBackend, operation: &str, name: &str) -> String {
-    verifying_run(registry, operation, name).map_or_else(
-        || IN_FLIGHT.to_owned(),
-        |verifying| format!("the last run is {verifying}"),
-    )
+    if let Some(verifying) = verifying_run(registry, operation, name) {
+        return format!("the last run is {verifying}");
+    }
+    let Some(queued) =
+        standing_brief(registry, operation, name).filter(|filed| filed.state == "new")
+    else {
+        return IN_FLIGHT.to_owned();
+    };
+    match unplaced_reason(registry, &queued.brief) {
+        Ok(Some(reason)) => one_line_within(
+            &format!("{UNTAKEN}: {reason}"),
+            registry.limits().timeline.text_bytes.or_max(),
+        ),
+        _ => UNTAKEN.to_owned(),
+    }
 }
 
 /// Why nothing starts a standing Sleeper whose Mission was deleted, naming that Mission.
@@ -4543,6 +4558,11 @@ title = \"Update dependencies\"
             fire_due_sleepers(&registry, &roster, "station-a", now, warned)
         };
         assert_eq!(fire(MARK + 60, &mut warned), 1);
+        assert_eq!(
+            in_flight_why(&registry, "G", "deps"),
+            "the last run is queued and no Station has taken it"
+        );
+        registry.claim_new(None).unwrap().unwrap();
         assert_eq!(fire(MARK + DAY + 60, &mut warned), 0);
         assert!(
             skipped(&registry).is_empty(),

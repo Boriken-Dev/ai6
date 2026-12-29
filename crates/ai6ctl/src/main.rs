@@ -7227,7 +7227,7 @@ enum SleeperAnswer {
 /// Prints the Sleepers of `list` (the gateway's answer), one a line.
 fn print_sleepers(list: &SleeperList) {
     println!(
-        "SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAST_STATE\tWHY\tPIN\tLOADOUTS\tLOADOUT_PROBLEM\tSWEEP\tDELETED_MISSION"
+        "SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAST_STATE\tWHY\tPIN\tLOADOUTS\tLOADOUT_PROBLEM\tSWEEP\tDELETED_MISSION\tLAST_REASON"
     );
     for sleeper in &list.sleepers {
         let trigger = match sleeper.trigger {
@@ -7239,7 +7239,7 @@ fn print_sleepers(list: &SleeperList) {
             .map_or_else(|| "-".to_owned(), ai6::window_label);
         let last = |field: fn(&LastWindow) -> &str| plain(sleeper.last.as_ref().map_or("-", field));
         println!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             plain(&sleeper.name),
             plain(trigger.unwrap_or("-")),
             if sleeper.enabled { "yes" } else { "no" },
@@ -7258,6 +7258,7 @@ fn print_sleepers(list: &SleeperList) {
             plain(sleeper.loadout_problem.as_deref().unwrap_or("-")),
             plain(sleeper.sweep.as_deref().unwrap_or("-")),
             plain(sleeper.deleted_mission.as_deref().unwrap_or("-")),
+            last(|last| last.reason.as_deref().unwrap_or("-")),
         );
     }
 }

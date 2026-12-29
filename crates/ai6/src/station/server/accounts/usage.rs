@@ -272,20 +272,22 @@ pub(in super::super) fn intake_hold(
     Some(placement::no_account_headroom(agent_id, &ids, frees_at(&pools, &states, now)).reason)
 }
 
-/// Records once, on the Operation's timeline, why the brief `key` waits; a brief that may
-/// start again is forgotten.
+/// Records once, on the Operation's timeline, why the brief `key` waits, and answers whether it was
+/// news. `round` is the brief's `created`: a Sleeper's next window under the same key is told anew.
 pub(in super::super) fn note_waiting(
     state: &DaemonState,
-    key: &str,
+    (key, round): (&str, &str),
     operation_id: &str,
-    reason: Option<&str>,
-) {
-    match reason {
-        Some(reason) => note(state, key, operation_id, reason, reason),
-        None => {
-            lock(&state.station.credentials.accounts.waiting).remove(key);
-        }
-    }
+    reason: &str,
+) -> bool {
+    note(state, (key, round), operation_id, reason, reason)
+}
+
+/// Forgets why the brief `key` waited, once it was taken, and answers whether anything was noted.
+pub(in super::super) fn forget_waiting(state: &DaemonState, key: &str) -> bool {
+    lock(&state.station.credentials.accounts.waiting)
+        .remove(key)
+        .is_some()
 }
 
 /// Records, as [`note_waiting`] does, why placement found nothing for the brief `key`. Reasons
@@ -293,10 +295,10 @@ pub(in super::super) fn note_waiting(
 /// brief is noted again only when what rules each place out changes.
 pub(in super::super) fn note_unplaced(
     state: &DaemonState,
-    key: &str,
+    brief: (&str, &str),
     operation_id: &str,
     reason: &str,
-) {
+) -> bool {
     let figures_aside: String = reason
         .chars()
         .map(|character| {
@@ -307,17 +309,24 @@ pub(in super::super) fn note_unplaced(
             }
         })
         .collect();
-    note(state, key, operation_id, reason, &figures_aside);
+    note(state, brief, operation_id, reason, &figures_aside)
 }
 
-/// Logs and records `reason` once for `key`, until `seen` (what tells one reason from another)
-/// changes. The timeline keeps as much of it as `[registry.limits.timeline] text_bytes` allows.
-fn note(state: &DaemonState, key: &str, operation_id: &str, reason: &str, seen: &str) {
+/// Logs and records `reason` once for a round of `key`, until `seen` (what tells one reason from
+/// another) changes, and answers whether it did. The timeline keeps as much of it as `[registry.limits.timeline] text_bytes` allows.
+fn note(
+    state: &DaemonState,
+    (key, round): (&str, &str),
+    operation_id: &str,
+    reason: &str,
+    seen: &str,
+) -> bool {
+    let seen = format!("{round}\n{seen}");
     let mut waiting = lock(&state.station.credentials.accounts.waiting);
-    if waiting.get(key).map(String::as_str) == Some(seen) {
-        return;
+    if waiting.get(key) == Some(&seen) {
+        return false;
     }
-    waiting.insert(key.to_owned(), seen.to_owned());
+    waiting.insert(key.to_owned(), seen);
     drop(waiting);
     tracing::info!("brief {key:?} waits: {reason}");
     let kept = cut(reason, state.intake.limits().timeline.text_bytes.or_max());
@@ -332,6 +341,7 @@ fn note(state: &DaemonState, key: &str, operation_id: &str, reason: &str, seen: 
         .detail(TimelineDetailKey::Brief, key)
         .detail(TimelineDetailKey::Reason, kept),
     );
+    true
 }
 
 /// `text` within `bytes`, cut at a character and marked with an ellipsis when it was longer.

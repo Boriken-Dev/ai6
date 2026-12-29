@@ -24,7 +24,8 @@ class SleeperLast {
   /// The Mission's state in the Registry: `new`, `held`, `claimed`, `done` or `failed`.
   final String state;
 
-  /// What the Registry filed as the outcome's reason; written by an Agent or a person.
+  /// What the Registry filed as the outcome's reason, written by an Agent or a person; while the
+  /// Mission is `new`, why no Station has taken it.
   final String? reason;
 
   factory SleeperLast.fromJson(Map<String, dynamic> json) => SleeperLast(

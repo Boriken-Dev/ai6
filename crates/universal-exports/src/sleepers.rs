@@ -156,7 +156,7 @@ pub(crate) async fn list_sleepers(
                     Some(_) => SleeperAuthorization::Changed,
                     None => SleeperAuthorization::Waiting,
                 };
-                let last = filed
+                let newest = filed
                     .iter()
                     .filter(|filed| {
                         filed.brief.source == ai6::SLEEPER_BRIEF_SOURCE
@@ -169,19 +169,26 @@ pub(crate) async fn list_sleepers(
                     })
                     .max_by_key(|filed| {
                         filed.brief.provenance.as_ref().map_or(0, |p| p.received_at)
-                    })
-                    .map(|filed| LastWindow {
-                        window: ai6::window_of(&filed.brief).unwrap_or_default().to_owned(),
-                        fired_at: filed.brief.provenance.as_ref().map(|p| p.received_at),
-                        mission_id: filed.brief.key(),
-                        handle: filed.brief.shown_handle(),
-                        state: filed.state.clone(),
-                        reason: filed
-                            .outcome
-                            .as_ref()
-                            .and_then(ai6::MissionOutcome::reason)
-                            .map(str::to_owned),
                     });
+                let untaken = match newest {
+                    Some(filed) if filed.state == "new" => {
+                        ai6::unplaced_reason(registry.as_ref(), &filed.brief)?
+                    }
+                    _ => None,
+                };
+                let last = newest.map(|filed| LastWindow {
+                    window: ai6::window_of(&filed.brief).unwrap_or_default().to_owned(),
+                    fired_at: filed.brief.provenance.as_ref().map(|p| p.received_at),
+                    mission_id: filed.brief.key(),
+                    handle: filed.brief.shown_handle(),
+                    state: filed.state.clone(),
+                    reason: filed
+                        .outcome
+                        .as_ref()
+                        .and_then(ai6::MissionOutcome::reason)
+                        .map(str::to_owned)
+                        .or(untaken),
+                });
                 let mark = approval.as_ref().and_then(|a| a.mark.as_ref());
                 let deleted_mission = if sleeper.standing {
                     registry.deleted_standing_mission(&key, name)?
