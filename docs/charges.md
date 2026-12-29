@@ -684,9 +684,14 @@ It verifies them itself: `deliverable_probe` reads every deliverable back, read-
 it found as the Mission's evidence, and `mission_detail` and the rest of its harness let it read the
 work. Then it decides:
 
-- `verify_mission(mission, done|failed, reason)`;
-- `redispatch(mission, brief_amendment?, reason)`: the Mission's next run, told the reason and
+- `verify_mission(mission, run?, done|failed, reason)`;
+- `redispatch(mission, run?, brief_amendment?, reason)`: the Mission's next run, told the reason and
   the amendment.
+
+A probe or a decision is on the Run that is verifying, also when a later Run of the Mission was
+lost, as a person's verdict is. `run`, a Run's UID or handle, names it; one that is not verifying, or
+that is another Mission's, is refused and the refusal names the Run that is. `mission_detail` and
+`deliverables` take a `run` in any state, to read an earlier one.
 
 The decision is a person's decision made by the charge ([Missions](missions.md#verifying)): audited,
 on the timeline and the outcome, applied by the Mission's Station, and counted on the scorecard. A

@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use super::super::compartments::Reader;
 use super::super::reports::{AssessCall, ReportDesk};
-use super::super::{DaemonState, agents, verification};
+use super::super::{DaemonState, agents, leases, verification};
 use super::detail::reply;
 use super::unowned;
 use crate::directorates::m::approvals::DEFAULT_REQUEST_TTL;
@@ -32,7 +32,7 @@ use crate::directorates::registry::reports::{
     ReportState,
 };
 use crate::directorates::registry::runs::{
-    Evidence, OutcomeVerdict, ProbeResult, RunQuery, RunRecord,
+    Evidence, Judging, OutcomeVerdict, ProbeResult, RunQuery, RunRecord,
 };
 use crate::directorates::registry::source_items::{self, ITEM_KIND};
 use crate::directorates::registry::store::AuditRecord;
@@ -41,6 +41,20 @@ use crate::directorates::registry::vetting::HeldBrief;
 
 /// The prefix of the name a charge's decisions are recorded under.
 const BY_PREFIX: &str = "charge:operation:";
+
+/// The Mission a charge's tool names (a UID or a handle), and the Run of it (a UID or a handle) when
+/// it names one.
+#[derive(Clone, Copy)]
+pub(in crate::station::server) struct Target<'a> {
+    pub(in crate::station::server) mission: &'a str,
+    pub(in crate::station::server) run: Option<&'a str>,
+}
+
+impl<'a> From<&'a String> for Target<'a> {
+    fn from(mission: &'a String) -> Self {
+        Self { mission, run: None }
+    }
+}
 
 /// An Operation's charge at work on its Missions.
 #[derive(Clone)]
@@ -154,6 +168,59 @@ impl DecisionDesk {
             .ok_or_else(|| "that is not a Mission of your Operation".to_owned())
     }
 
+    /// The Run a probe or a decision on `target` is on, with its Operation: the one a person's word
+    /// would be on ([`decisions::check_judged`]).
+    fn verifying(&self, target: Target<'_>) -> Result<(RunRecord, String), String> {
+        let latest = self.latest(target.mission)?;
+        let operation = self.operation_of(&latest)?;
+        let record = decisions::check_judged(
+            self.state.intake.as_ref(),
+            &operation,
+            &latest.mission_id,
+            target.run,
+            Judging::Verifying,
+        )
+        .map_err(|error| error.to_string())?;
+        Ok((record, operation))
+    }
+
+    /// The Run `target` is read as: the one it names, in any state; else the one a decision would be
+    /// on, and the latest when none is verifying.
+    fn read(&self, target: Target<'_>) -> Result<RunRecord, String> {
+        let latest = self.latest(target.mission)?;
+        let Some(run) = target.run else {
+            return Ok(self.verifying(target).map_or(latest, |(record, _)| record));
+        };
+        self.state
+            .intake
+            .mission_runs(&latest.mission_id)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .find(|record| {
+                record.operation == latest.operation
+                    && (record.id == run || record.handle.as_deref() == Some(run))
+            })
+            .ok_or_else(|| "that is not a Run of that Mission".to_owned())
+    }
+
+    /// The findings kept for the Run `id`.
+    fn evidence_of(&self, id: &str) -> Vec<Evidence> {
+        let record = self.state.intake.run(id).ok().flatten();
+        record.map(|record| record.evidence).unwrap_or_default()
+    }
+
+    /// Whether this Station is verifying `record`, and so reads its deliverables itself.
+    fn verifies_here(&self, record: &RunRecord) -> bool {
+        let state = self.state.missions.lock().ok().and_then(|missions| {
+            missions
+                .get(&record.mission_id)
+                .map(|mission| mission.state)
+        });
+        state == Some(MissionState::Verifying)
+            && leases::run_hold(&self.state, &record.mission_id)
+                .is_some_and(|hold| hold.id == record.id)
+    }
+
     /// Your Operation's Missions that are not settled: the latest run of each, with its state.
     pub(in crate::station::server) fn missions(&self) -> Result<String, String> {
         let mut latest: BTreeMap<String, RunRecord> = BTreeMap::new();
@@ -196,10 +263,13 @@ impl DecisionDesk {
         Ok(fenced("operation_missions", &rows))
     }
 
-    /// One Mission's latest run: its brief, its final report, what it was to deliver, what
-    /// the probes found and what has been decided.
-    pub(in crate::station::server) fn detail(&self, name: &str) -> Result<String, String> {
-        let record = self.latest(name)?;
+    /// One Run of a Mission: its brief, its final report, what it was to deliver, what the
+    /// probes found and what has been decided.
+    pub(in crate::station::server) fn detail<'a>(
+        &self,
+        target: impl Into<Target<'a>>,
+    ) -> Result<String, String> {
+        let record = self.read(target.into())?;
         Ok(fenced(
             "mission_detail",
             &super::run_detail(&self.state, &record),
@@ -207,8 +277,11 @@ impl DecisionDesk {
     }
 
     /// What the Mission was to deliver.
-    pub(in crate::station::server) fn deliverables(&self, name: &str) -> Result<String, String> {
-        let record = self.latest(name)?;
+    pub(in crate::station::server) fn deliverables<'a>(
+        &self,
+        target: impl Into<Target<'a>>,
+    ) -> Result<String, String> {
+        let record = self.read(target.into())?;
         Ok(fenced(
             "deliverables",
             &Deliverables {
@@ -222,11 +295,11 @@ impl DecisionDesk {
     /// Reads every deliverable of the verifying run back and keeps what was found as its
     /// evidence. A Mission another Station holds is asked of that Station, which answers on its
     /// next pass.
-    pub(in crate::station::server) fn probe(&self, name: &str) -> Result<String, String> {
-        let record = self.latest(name)?;
-        let operation = self.operation_of(&record)?;
-        decisions::check_verifying(&Some(record.clone()), &operation)
-            .map_err(|error| error.to_string())?;
+    pub(in crate::station::server) fn probe<'a>(
+        &self,
+        target: impl Into<Target<'a>>,
+    ) -> Result<String, String> {
+        let (record, operation) = self.verifying(target.into())?;
         let now = unix_seconds();
         self.may_act(&record, now)?;
         let audit = AuditRecord {
@@ -242,12 +315,7 @@ impl DecisionDesk {
             .intake
             .record_audit(&audit)
             .map_err(|error| error.to_string())?;
-        let here = self.state.missions.lock().ok().and_then(|missions| {
-            missions
-                .get(&record.mission_id)
-                .map(|mission| mission.state)
-        }) == Some(MissionState::Verifying);
-        if !here {
+        if !self.verifies_here(&record) {
             self.state
                 .intake
                 .request_probe_on(&operation, &record.mission_id, Some(&record.id), now)
@@ -259,10 +327,7 @@ impl DecisionDesk {
             });
         }
         let found = verification::probe_and_record(&self.state, &record.mission_id)?;
-        let evidence = self
-            .latest(&record.mission_id)
-            .map(|record| record.evidence)
-            .unwrap_or_default();
+        let evidence = self.evidence_of(&record.id);
         let fresh = evidence.len().saturating_sub(found);
         Ok(fenced(
             "deliverable_probe",
@@ -294,11 +359,7 @@ impl DecisionDesk {
         if owed.is_empty() {
             return Ok(());
         }
-        let here = self.state.missions.lock().ok().and_then(|missions| {
-            missions
-                .get(&record.mission_id)
-                .map(|mission| mission.state)
-        }) == Some(MissionState::Verifying);
+        let here = self.verifies_here(record);
         // What the latest finding of a deliverable says, and whether it is fresh coverage of this
         // Run: another Run's, or a carried-over one a deliverable does not accept, is not.
         let latest = |evidence: &[Evidence], wanted: &Deliverable| {
@@ -322,7 +383,7 @@ impl DecisionDesk {
             })
         {
             verification::probe_and_record(&self.state, &record.mission_id)?;
-            evidence = self.latest(&record.mission_id)?.evidence;
+            evidence = self.evidence_of(&record.id);
         }
         let open: Vec<String> = deliverables::open(record, &evidence)
             .iter()
@@ -399,9 +460,9 @@ impl DecisionDesk {
 
     /// Decides the verifying Mission `done` or `failed`, or redispatches it with `amendment`.
     /// Held at `desk` clearance, the charge records a recommendation a person confirms instead.
-    pub(in crate::station::server) fn decide(
+    pub(in crate::station::server) fn decide<'a>(
         &self,
-        name: &str,
+        target: impl Into<Target<'a>>,
         word: &str,
         reason: &str,
         amendment: Option<&str>,
@@ -414,7 +475,7 @@ impl DecisionDesk {
         if amendment.is_some() && verdict != OutcomeVerdict::Redispatch {
             return Err("only a redispatch takes an amendment".to_owned());
         }
-        let record = self.latest(name)?;
+        let (record, operation) = self.verifying(target.into())?;
         if let Some(by) = record
             .verdict
             .as_ref()
@@ -423,7 +484,6 @@ impl DecisionDesk {
         {
             return Err(format!("{by} has already decided this Mission"));
         }
-        let operation = self.operation_of(&record)?;
         self.may_act(&record, unix_seconds())?;
         if verdict == OutcomeVerdict::Redispatch {
             self.within_redispatch_limit(&record)?;

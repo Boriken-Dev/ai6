@@ -7209,7 +7209,6 @@ impl<'a> VerifyingDecision<'a> {
     pub fn verdict_named(word: &str) -> Option<OutcomeVerdict>;   // "done" | "failed" | "redispatch"
     pub fn word(&self) -> &'static str;
 }
-pub fn check_verifying(latest: &Option<RunRecord>, operation: &str) -> Result<(), RunError>;
 pub fn check_judged(store: &dyn RegistryBackend, operation, mission, run: Option<&str>, Judging) -> Result<RunRecord, RunError>;
     // `judged_run` over the Mission's Runs and the brief's lease, as read now; the write that follows checks again
 pub fn check_delivered(store: &dyn RegistryBackend, record: &RunRecord, passing: Option<&str>, (operation, by, at): (&str, &str, f64)) -> Result<(), RunError>;
@@ -7443,8 +7442,10 @@ An Operation's charge is its 00 Agent in charge: `Roster` refuses an `operation:
 configured clearance is not `00`. Its `verifying` event carries the run (brief and final report,
 untrusted; deliverables; evidence; verdict; recommendation). Its Cable endpoint gets `operation_missions`,
 `mission_detail`, `deliverables`, `deliverable_probe` (probes locally and keeps the evidence, or asks the
-holding Station through `request_probe`), `verify_mission(mission, done|failed, reason)` and
-`redispatch(mission, brief_amendment?, reason)`, and the read-only `search_missions`,
+holding Station through `request_probe`), `verify_mission(mission, run?, done|failed, reason)` and
+`redispatch(mission, run?, brief_amendment?, reason)` (`mission_detail`,
+`deliverables` and `deliverable_probe` take a `run?` too; a probe and a decision are on the Run
+`decisions::check_judged` picks), and the read-only `search_missions`,
 `mission_record`, `mission_attempts`, `held_briefs`, `mission_timeline` and `operation_approvals` over its
 own Operation alone (another Operation's Mission is `unknown Mission`; bounded by the station record's
 `[oversight]`: `page`, `max_page`, `scan`, `text_bytes`), which call `registry::decisions` as the charge

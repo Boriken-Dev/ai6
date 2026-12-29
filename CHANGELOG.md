@@ -127,6 +127,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A charge probes and decides the Run that is verifying.** `deliverable_probe`, `verify_mission` and `redispatch` took the Mission's latest Run, so a later one that was lost kept its charge from deciding the work. They now pick the Run as a person's verdict does, and take an optional `run`; a Run that is not verifying, or is another Mission's, is refused.
 - **A Claude Code Run that was resumed no longer ends early.** A turn Claude Code began by itself was taken for the end of the prompt that was sent, and the Run ended with that turn's text as its result.
 - **An attached Run counts tools used, not sources checked.** Its row of tool calls is headed "Tools used (N)", since a call may have failed; Moneypenny's chat still says "Sources checked" for the reads that answered.
 - **A list of green ink says what it left out.** The inbox and the Expired tab show Universal Exports' note above a list that leaves out stored records it cannot read.
