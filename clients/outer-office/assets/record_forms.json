@@ -19827,7 +19827,7 @@
                     }
                   ],
                   "title": "Stored replies per Mission",
-                  "description": "Replies from a linked issue one Mission stores; delivered ones make room first.",
+                  "description": "Replies from a linked issue one Mission stores; the oldest delivered ones make room, and a standing Sleeper's next window is told when one it had not read went.",
                   "default": 200,
                   "x-null-reads-as": "none"
                 },
