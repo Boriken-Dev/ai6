@@ -139,7 +139,7 @@ pub(super) async fn stations(
                     .as_deref()
                     .unwrap_or_default(),
                 reads_station,
-                &reads,
+                reads,
             )?;
             let mut board = board_station(station, &operations, now, headquarters.as_ref(), dark);
             board.source_polls = polls;
