@@ -25,6 +25,16 @@ fn held(key: &str, approves: &str) -> Value {
         "changes": [format!("agent {key}: saving also approves HTTPS_PROXY ({approves})")]})
 }
 
+/// Whether an apply holds the record of the Agent `key`, and not only a record that names it.
+fn holds_agent(body: &str, key: &str) -> bool {
+    let request: Value = serde_json::from_str(body).unwrap();
+    request["records"].as_array().is_some_and(|records| {
+        records
+            .iter()
+            .any(|record| record["kind"] == "agent" && record["key"] == key)
+    })
+}
+
 async fn gateway(
     State(requests): State<Requests>,
     method: Method,
@@ -85,7 +95,7 @@ async fn gateway(
             held("007", "d1")
         }
         ("PUT", "/v1/user/roster/agent/007") => json!({"revision": "r2"}),
-        ("POST", "/v1/user/resources/apply") if body.contains("\"007\"") => {
+        ("POST", "/v1/user/resources/apply") if holds_agent(&body, "007") => {
             let request: Value = serde_json::from_str(&body).unwrap();
             if request["approves"] == "d1" && request["confirm"] == true {
                 json!({"applied": true, "revision": "9",
@@ -95,7 +105,7 @@ async fn gateway(
                 held("007", "d1")
             }
         }
-        ("POST", "/v1/user/resources/apply") if body.contains("\"008\"") => {
+        ("POST", "/v1/user/resources/apply") if holds_agent(&body, "008") => {
             held("008", &format!("d{}", requests.lock().unwrap().len()))
         }
         ("POST", "/v1/user/resources/apply") if body.contains("\"plugin\"") => json!({
