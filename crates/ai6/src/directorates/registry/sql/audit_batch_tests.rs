@@ -58,7 +58,7 @@ fn an_entry_that_cannot_be_written_keeps_none_of_the_others_out() {
     on_each_database(|location| {
         let registry = SqlRegistry::open(location).unwrap();
         let mut entries: Vec<AuditRecord> = (40..=42).map(entry).collect();
-        entries[1].target = "x".repeat(1 << 20);
+        entries[1].actor = "x".repeat(257);
         assert!(registry.record_audits(&entries).is_err());
         assert!(registry.list_audit(500).unwrap().is_empty());
         record_audits_or_each(&registry, &entries);
