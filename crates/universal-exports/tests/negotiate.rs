@@ -22,8 +22,9 @@ use reqwest::header::{HeaderMap, SET_COOKIE, WWW_AUTHENTICATE};
 use serde_json::{Value, json};
 use sha2::Digest as _;
 use universal_exports::{
-    AccessProviders, FactorSealer, Gateway, GatewayConfig, GatewayLimits, LiveAccess, LoginLimits,
-    NEGOTIATE_PROVIDER, PASSKEY_PROVIDER, passkey_provider, relay::RelayKey, tls_server_end_point,
+    AccessProviders, ChannelBinding, FactorSealer, Gateway, GatewayConfig, GatewayLimits,
+    LiveAccess, LoginLimits, NEGOTIATE_PROVIDER, PASSKEY_PROVIDER, passkey_provider,
+    relay::RelayKey, tls_server_end_point,
 };
 
 const STATION_TOKEN: &str = "exports-test-credential-with-more-than-32-bytes";
@@ -159,6 +160,8 @@ struct Rig {
     limits: UnexLimits,
     per_address: u32,
     negotiates: bool,
+    /// What tickets are bound to; none is [`BINDING`].
+    binding: Option<ChannelBinding>,
     /// Whether a passkey is a way in as well.
     passkeys: bool,
     /// Whether the counts are kept in the Registry, for every gateway that shares it.
@@ -173,6 +176,7 @@ impl Default for Rig {
             limits: UnexLimits::default(),
             per_address: 50,
             negotiates: true,
+            binding: None,
             passkeys: false,
             shared: false,
         }
@@ -200,7 +204,8 @@ impl Rig {
             .named("local")
             .second_factor("totp", Typed::new(takes::OTP), None);
         if self.negotiates {
-            access = access.negotiator(NEGOTIATE_PROVIDER, tickets.clone(), Some(BINDING.to_vec()));
+            let binding = self.binding.unwrap_or_else(|| BINDING.to_vec().into());
+            access = access.negotiator(NEGOTIATE_PROVIDER, tickets.clone(), Some(binding));
         }
         let registry: Arc<dyn ai6::RegistryBackend> = Arc::new(registry);
         if self.passkeys {
@@ -846,6 +851,34 @@ async fn a_renewal_gives_the_lifetime_that_was_asked_for_again() {
         let signed = h.login(code).await;
         minute(&answer(h.page("/v1/auth/renew").bearer_auth(signed.token())).await);
     }
+}
+
+#[tokio::test]
+async fn a_ticket_is_bound_to_the_certificate_the_file_holds_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("front.pem");
+    let before = pem(&made(&rcgen::PKCS_ECDSA_P256_SHA256));
+    let after = pem(&made(&rcgen::PKCS_ECDSA_P256_SHA256));
+    std::fs::write(&path, &before).unwrap();
+    let rig = Rig {
+        binding: Some(ChannelBinding::of_certificate(&path).unwrap()),
+        ..Rig::default()
+    };
+    let h = rig.serve().await;
+    let told = async || {
+        assert_eq!(h.sign_in("alice").await.status, StatusCode::CREATED);
+        let judged = h.tickets.0.lock().unwrap();
+        judged.last().unwrap().channel_binding.clone().unwrap().0
+    };
+    let of = |pem: &str| tls_server_end_point(pem.as_bytes()).unwrap();
+    assert_eq!(told().await, of(&before));
+    // Half written at a renewal: the last good one stays, until the file is whole.
+    std::fs::write(&path, &after[..after.len() / 2]).unwrap();
+    assert_eq!(told().await, of(&before));
+    std::fs::write(&path, &after).unwrap();
+    assert_eq!(told().await, of(&after), "with no restart");
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(told().await, of(&after));
 }
 
 #[tokio::test]

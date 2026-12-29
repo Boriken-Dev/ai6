@@ -240,7 +240,7 @@ pub use key_files::KeyFiles;
 pub use keys::KeyProvider;
 pub use link_key::{identity_from_text, identity_text};
 pub use moneypenny::{AssistantConfig, PagesConfig, PagesKey, ViewLimits};
-pub use negotiate::{NEGOTIATE as NEGOTIATE_PROVIDER, tls_server_end_point};
+pub use negotiate::{ChannelBinding, NEGOTIATE as NEGOTIATE_PROVIDER, tls_server_end_point};
 pub use pools::{
     BoardAccount, BoardClaim, BoardLogin, BoardLoginRequest, BoardUsageRead, BoardWindow, PoolBoard,
 };
