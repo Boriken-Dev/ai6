@@ -58,6 +58,7 @@ class WireStationBoardStations {
     this.degraded = const [],
     this.repositoryNotes = const {},
     this.queue = const [],
+    this.sourcePolls = const [],
     this.stopped,
   });
 
@@ -112,6 +113,9 @@ class WireStationBoardStations {
   /// The Missions waiting in the Station's own queue, to start or to be resumed, of the Operations this user may read.
   final List<WireStationBoardStationsQueue> queue;
 
+  /// How the polls of each Source go, of the Operations the person may read. Only the Headquarters Station polls, so any other has none.
+  final List<WireStationBoardStationsSourcePolls> sourcePolls;
+
   /// Set while a person or a deploy has said the Station is stopped on purpose: until when, by whom and why. Nobody is woken for its silence until then; the mark is shown wherever the Station is, since it hides a fault if it is forgotten.
   final WireStationBoardStationsStopped? stopped;
 
@@ -133,6 +137,7 @@ class WireStationBoardStations {
     degraded: json['degraded'] == null ? const [] : [for (final item0 in json['degraded'] as List<dynamic>) WireStationBoardStationsDegraded.fromJson(item0 as Map<String, dynamic>)],
     repositoryNotes: json['repository_notes'] == null ? const {} : {for (final entry in (json['repository_notes'] as Map<String, dynamic>).entries) entry.key: entry.value as String},
     queue: json['queue'] == null ? const [] : [for (final item0 in json['queue'] as List<dynamic>) WireStationBoardStationsQueue.fromJson(item0 as Map<String, dynamic>)],
+    sourcePolls: json['source_polls'] == null ? const [] : [for (final item0 in json['source_polls'] as List<dynamic>) WireStationBoardStationsSourcePolls.fromJson(item0 as Map<String, dynamic>)],
     stopped: json['stopped'] == null ? null : WireStationBoardStationsStopped.fromJson(json['stopped'] as Map<String, dynamic>),
   );
 }
@@ -702,6 +707,84 @@ class WireStationBoardStationsDegraded {
 }
 
 typedef WireStationBoardStationsQueue = WireBoardQueueEntry;
+
+/// The `WireStationBoardStationsSourcePolls` shape.
+class WireStationBoardStationsSourcePolls {
+  const WireStationBoardStationsSourcePolls({
+    required this.operationId,
+    required this.source,
+    required this.state,
+    required this.every,
+    this.lastStarted,
+    this.lastCompleted,
+    this.lastOk,
+    this.deferredUntil,
+    this.cursorUpdated,
+    this.failed,
+  });
+
+  /// The Operation the Source is of.
+  final String operationId;
+
+  /// The Source's name in it.
+  final String source;
+
+  /// `never_ran`, `running`, `ok` or `failed`.
+  final String state;
+
+  /// The interval between polls, in seconds.
+  final double every;
+
+  /// When the last poll began, as Unix seconds; absent when none has.
+  final double? lastStarted;
+
+  /// When a poll last finished, failed or not, as Unix seconds; absent when none has.
+  final double? lastCompleted;
+
+  /// When a poll last succeeded, as Unix seconds; absent when none has.
+  final double? lastOk;
+
+  /// When it is polled next, as Unix seconds, while its tracker's rate limit holds it back.
+  final double? deferredUntil;
+
+  /// When how far it was read last moved, as Unix seconds.
+  final double? cursorUpdated;
+
+  /// How the last finished poll failed, when it did.
+  final WireStationBoardStationsSourcePollsFailed? failed;
+
+  factory WireStationBoardStationsSourcePolls.fromJson(Map<String, dynamic> json) => WireStationBoardStationsSourcePolls(
+    operationId: json['operation_id'] as String,
+    source: json['source'] as String,
+    state: json['state'] as String,
+    every: (json['every'] as num).toDouble(),
+    lastStarted: json['last_started'] == null ? null : (json['last_started'] as num).toDouble(),
+    lastCompleted: json['last_completed'] == null ? null : (json['last_completed'] as num).toDouble(),
+    lastOk: json['last_ok'] == null ? null : (json['last_ok'] as num).toDouble(),
+    deferredUntil: json['deferred_until'] == null ? null : (json['deferred_until'] as num).toDouble(),
+    cursorUpdated: json['cursor_updated'] == null ? null : (json['cursor_updated'] as num).toDouble(),
+    failed: json['failed'] == null ? null : WireStationBoardStationsSourcePollsFailed.fromJson(json['failed'] as Map<String, dynamic>),
+  );
+}
+
+/// How the last finished poll failed, when it did.
+class WireStationBoardStationsSourcePollsFailed {
+  const WireStationBoardStationsSourcePollsFailed({
+    required this.step,
+    this.error,
+  });
+
+  /// The step it failed at: `build`, `cursor`, `fetch`, `deliver` or `cursor-store`.
+  final String step;
+
+  /// What it said, on one bounded line; only for a person who reads the Station, since a tracker may name an address in it.
+  final String? error;
+
+  factory WireStationBoardStationsSourcePollsFailed.fromJson(Map<String, dynamic> json) => WireStationBoardStationsSourcePollsFailed(
+    step: json['step'] as String,
+    error: json['error'] == null ? null : json['error'] as String,
+  );
+}
 
 /// Set while a person or a deploy has said the Station is stopped on purpose: until when, by whom and why. Nobody is woken for its silence until then; the mark is shown wherever the Station is, since it hides a fault if it is forgotten.
 class WireStationBoardStationsStopped {

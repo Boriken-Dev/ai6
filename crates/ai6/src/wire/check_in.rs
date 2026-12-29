@@ -200,10 +200,12 @@ impl PollFailure {
     }
 
     /// This failure with its error on one line of at most `bytes` (`[sources] error_bytes`), so a
-    /// provider that echoes a whole response cannot fill the check-in.
+    /// provider that echoes a whole response cannot fill the check-in, and with no user name or
+    /// password in the addresses it names.
     #[cfg(feature = "daemon")]
     pub(crate) fn within(mut self, bytes: crate::bounds::Limit) -> Self {
-        self.error = crate::bounds::one_line_cut(&self.error, bytes);
+        let error = crate::directorates::m::repository::redact(&self.error);
+        self.error = crate::bounds::one_line_cut(&error, bytes);
         self
     }
 }
@@ -226,6 +228,18 @@ pub enum SourcePollState {
     Running,
     /// The last poll succeeded.
     Ok,
+}
+
+impl SourcePollState {
+    /// The state's word on the wire.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::NeverRan => "never_ran",
+            Self::Failed => "failed",
+            Self::Running => "running",
+            Self::Ok => "ok",
+        }
+    }
 }
 
 /// What a Station reports of its Bohío node when it serves the node itself.
@@ -519,6 +533,14 @@ mod tests {
         let exact = "a".repeat(100);
         let kept = PollFailure::at(PollStep::Fetch, &exact).within(bound);
         assert_eq!(kept.error, exact);
+    }
+
+    #[test]
+    #[cfg(feature = "daemon")]
+    fn a_poll_failure_keeps_no_credential_of_an_address_it_names() {
+        let said = "GET https://ana:hunter2@tracker.example/api: timed out";
+        let kept = PollFailure::at(PollStep::Fetch, said).within(crate::bounds::Limit::at(100));
+        assert_eq!(kept.error, "GET https://tracker.example/api: timed out");
     }
 
     #[test]

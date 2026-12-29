@@ -1,6 +1,7 @@
 //! The board: stations, missions and their detail, as a signed-in person reads them.
 
 use super::*;
+use ai6::wire::{BoardPollFailure, BoardSourcePoll, SourcePollLiveness};
 
 pub(super) async fn board(
     State(gateway): State<Gateway>,
@@ -92,6 +93,19 @@ pub(super) async fn stations(
             .map_err(|_| ApiError::internal())?
             .allowed;
         let mut readable = BTreeSet::new();
+        let reads = |operation: &str| {
+            Ok::<_, ApiError>(
+                authorizer
+                    .authorize(operation_request(
+                        person.clone(),
+                        "mission.read",
+                        operation,
+                        &tree,
+                    ))
+                    .map_err(|_| ApiError::internal())?
+                    .allowed,
+            )
+        };
         for station in station_records {
             let reads_station = authorizer
                 .authorize(AuthorizationRequest {
@@ -107,16 +121,7 @@ pub(super) async fn stations(
                 let Ok(operation_id) = OperationId::new(operation_id.clone()) else {
                     continue;
                 };
-                let allowed = authorizer
-                    .authorize(operation_request(
-                        person.clone(),
-                        "mission.read",
-                        operation_id.as_str(),
-                        &tree,
-                    ))
-                    .map_err(|_| ApiError::internal())?
-                    .allowed;
-                if allowed {
+                if reads(operation_id.as_str())? {
                     operations.push(operation_id.to_string());
                 }
             }
@@ -127,7 +132,17 @@ pub(super) async fn stations(
             operations.sort();
             operations.dedup();
             reads_any_station |= reads_station;
+            let polls = shown_polls(
+                station
+                    .check_in()
+                    .source_polls
+                    .as_deref()
+                    .unwrap_or_default(),
+                reads_station,
+                &reads,
+            )?;
             let mut board = board_station(station, &operations, now, headquarters.as_ref(), dark);
+            board.source_polls = polls;
             // Wherever the Station is shown, so is why nobody is woken for its silence.
             board.stopped = stops
                 .iter()
@@ -153,16 +168,7 @@ pub(super) async fn stations(
             .chain(tree.operations().map(str::to_owned))
             .collect();
         for operation in named {
-            if authorizer
-                .authorize(operation_request(
-                    person.clone(),
-                    "mission.read",
-                    &operation,
-                    &tree,
-                ))
-                .map_err(|_| ApiError::internal())?
-                .allowed
-            {
+            if reads(&operation)? {
                 readable.insert(operation);
             }
         }
@@ -248,8 +254,43 @@ fn board_station(
             .into_iter()
             .filter(|entry| operations.contains(&entry.operation_id))
             .collect(),
+        source_polls: Vec::new(),
         stopped: None,
     }
+}
+
+/// The polls of the Sources of each Operation that `reads` allows. A tracker's own words of a
+/// failure can name an address, so they are for a person who reads the Station (`whole`).
+fn shown_polls(
+    polls: &[SourcePollLiveness],
+    whole: bool,
+    reads: impl Fn(&str) -> Result<bool, ApiError>,
+) -> Result<Vec<BoardSourcePoll>, ApiError> {
+    let mut shown = Vec::new();
+    for poll in polls {
+        let Some((operation, source)) = poll.source.split_once('/') else {
+            continue;
+        };
+        if !reads(operation)? {
+            continue;
+        }
+        shown.push(BoardSourcePoll {
+            operation_id: operation.to_owned(),
+            source: source.to_owned(),
+            state: poll.state.name().to_owned(),
+            every: poll.every,
+            last_started: poll.last_started,
+            last_completed: poll.last_completed,
+            last_ok: poll.last_ok,
+            deferred_until: poll.deferred_until,
+            cursor_updated: poll.cursor_updated,
+            failed: poll.failed.as_ref().map(|failed| BoardPollFailure {
+                step: failed.step.name().to_owned(),
+                error: whole.then(|| failed.error.clone()),
+            }),
+        });
+    }
+    Ok(shown)
 }
 
 /// The Theaters a Station published; one without the key reaches only its own host.

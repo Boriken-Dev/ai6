@@ -605,3 +605,75 @@ async fn a_board_run_row_at_the_route_says_what_it_is_for_the_person() {
     assert_eq!(attention("m-failed"), "worth_a_look");
     assert!(attention("m-done").is_null(), "{missions}");
 }
+
+#[tokio::test]
+async fn a_source_s_polls_are_told_to_who_reads_its_operation_and_its_words_to_who_reads_the_station()
+ {
+    let served = crate::controls::tests::served_with(
+        r#"
+        [role.reader]
+        actions = ["mission.read"]
+
+        [role.keeper]
+        actions = ["mission.read", "station.read"]
+
+        [[rule]]
+        subject = "person:viewer-007"
+        scope = "operation:G"
+        role = "reader"
+
+        [[rule]]
+        subject = "person:operator-007"
+        scope = "*"
+        role = "keeper"
+        "#,
+    )
+    .await;
+    let poll = |source: &str| {
+        serde_json::json!({
+            "source": source, "every": 60.0, "state": "failed",
+            "last_started": 90.0, "last_completed": 95.0, "last_ok": 30.0,
+            "failed": {"step": "fetch", "error": "GET https://tracker.internal/api: timed out"},
+            "cursor_updated": null, "cursor_age_secs": null,
+        })
+    };
+    served
+        .registry
+        .check_in(
+            "worker",
+            serde_json::from_value(serde_json::json!({
+                "operations": ["G", "L"],
+                "source_polls": [poll("G/gh"), poll("L/jira")],
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let polls = async |token: &str| {
+        let board: Value = get(&served.base, token, "/v1/stations")
+            .await
+            .json()
+            .await
+            .unwrap();
+        let stations = board["stations"].as_array().unwrap().clone();
+        let worker = stations
+            .into_iter()
+            .find(|station| station["station_id"] == "worker")
+            .unwrap();
+        worker["source_polls"].clone()
+    };
+    assert_eq!(
+        polls(&served.viewer).await,
+        serde_json::json!([{
+            "operation_id": "G", "source": "gh", "state": "failed", "every": 60.0,
+            "last_started": 90.0, "last_completed": 95.0, "last_ok": 30.0,
+            "failed": {"step": "fetch"},
+        }]),
+        "one Operation's reader: its times, nothing of the other's and no address"
+    );
+    let whole = polls(&served.operator).await;
+    assert_eq!(whole.as_array().unwrap().len(), 2, "{whole}");
+    assert_eq!(
+        whole[1]["failed"]["error"],
+        "GET https://tracker.internal/api: timed out"
+    );
+}
