@@ -21,6 +21,7 @@ import 'oo_shell.dart';
 import 'top_bar.dart';
 import '../widgets/oo_inline.dart';
 import '../widgets/oo_search_field.dart';
+import '../wire/vocabularies.dart';
 
 /// The command overview, all from what the board has loaded. Four columns, each a count that
 /// opens its page with the list behind it under it: every Operation and every Station (each
@@ -205,7 +206,7 @@ class OverviewPage extends StatelessWidget {
           icon: OoIconName.missions,
           label: 'Missions',
           count: active.length,
-          route: OoLinkTo.missions(states: activeMissionStates),
+          route: OoLinkTo.missions(states: Vocabularies.current.activeStates),
           detail: TextSpan(
             children: [
               TextSpan(
@@ -401,18 +402,6 @@ class OverviewPage extends StatelessWidget {
     );
   }
 }
-
-/// The states of a Mission that has not stopped, which the Missions tile counts.
-const activeMissionStates = [
-  'queued',
-  'working',
-  'blocked',
-  'stalled',
-  'parked',
-  'quarantined',
-  'held',
-  'verifying',
-];
 
 /// A count that opens [route], the page filtered to what it counted.
 /// How a stat's number was come by.

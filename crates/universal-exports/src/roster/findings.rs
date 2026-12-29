@@ -299,39 +299,7 @@ pub(super) struct Family {
     pub(super) manage: &'static str,
 }
 
-/// The route kinds gated by `config.read` and `config.manage` on `config:<family>`, and the
-/// family each names.
-pub(crate) const CONFIG_KINDS: [(&str, ConfigRecord); 17] = [
-    ("station", ConfigRecord::Station),
-    ("plugins", ConfigRecord::Plugin),
-    ("tls", ConfigRecord::Tls),
-    ("cables", ConfigRecord::Cables),
-    ("unex", ConfigRecord::Unex),
-    ("charges", ConfigRecord::Charge),
-    ("registry", ConfigRecord::Registry),
-    ("cache", ConfigRecord::Cache),
-    ("theaters", ConfigRecord::Theater),
-    ("loadouts", ConfigRecord::Loadout),
-    ("sandboxes", ConfigRecord::Sandbox),
-    ("mcps", ConfigRecord::Mcp),
-    ("overlays", ConfigRecord::Overlay),
-    ("secrets", ConfigRecord::Secret),
-    ("secret_providers", ConfigRecord::SecretProvider),
-    ("pools", ConfigRecord::Pool),
-    ("policies", ConfigRecord::Policies),
-];
-
-/// The route kinds gated by `roster.read` and `roster.manage` on `config:roster`.
-pub(super) const ROSTER_KINDS: [(&str, ConfigRecord); 8] = [
-    ("operations", ConfigRecord::Operation),
-    ("agents", ConfigRecord::Agent),
-    ("roles", ConfigRecord::Role),
-    ("fragments", ConfigRecord::Fragment),
-    ("covers", ConfigRecord::Cover),
-    ("reviews", ConfigRecord::Review),
-    ("assistant", ConfigRecord::Assistant),
-    ("roster", ConfigRecord::Roster),
-];
+pub(crate) use ai6::wire::vocabularies::{CONFIG_KINDS, ROSTER_KINDS};
 
 /// The family a route kind names, in the family's name or its plural (`charge`, `charges`).
 pub(super) fn family_of(kind: &str) -> Result<Family, ApiError> {

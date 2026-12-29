@@ -22,6 +22,7 @@ import 'oo_empty.dart';
 import 'oo_freshness.dart';
 import 'oo_link.dart';
 import 'oo_shell.dart';
+import '../wire/vocabularies.dart';
 
 /// The Runs a Runs [route] selects from the board, in its order: by Operation,
 /// Mission and Run unless it sorts, ties kept in that order.
@@ -57,9 +58,11 @@ List<RunSummary> routeRuns(MissionBoard board, OoRoute route) {
   }
 
   // The board holds no creation time: a Run's one update time stands in for it.
-  final Comparable<Object>? Function(RunSummary)? key = switch (route['sort']) {
+  final Comparable<Object>? Function(RunSummary)? key = switch (route.sort) {
     'updated' || 'created' => (run) => run.updatedAt ?? 0,
-    'state' => (run) => boardStates.indexOf(run.state ?? 'working'),
+    'state' => (run) => Vocabularies.current.boardStates.order(
+      run.state ?? 'working',
+    ),
     'operation' => (run) => OperationNames.of(run.operationId),
     'mission' => (run) => run.missionId,
     'run' => (run) => run.runId,
@@ -387,7 +390,7 @@ class _RunsPageState extends State<RunsPage> {
         builder: (context, asTable, _) {
           final table = asTable && wide;
           // A sort, or a filter on state, is the person's order: one plain list.
-          final plain = list['sort'] != null || list['state'] != null;
+          final plain = list.sort != null || list['state'] != null;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -569,7 +572,8 @@ class _RunsPageState extends State<RunsPage> {
         id: 'state',
         label: 'State',
         flex: 2,
-        sortKey: (run) => boardStates.indexOf(run.state ?? 'working'),
+        sortKey: (run) =>
+            Vocabularies.current.boardStates.order(run.state ?? 'working'),
         cell: (context, run) => Row(
           children: [
             OoStateMark(run.state ?? 'working', reason: run.reason),

@@ -12,6 +12,7 @@ import 'accounts_page.dart';
 import 'role_editor.dart';
 import 'rules_editor.dart';
 import '../widgets/oo_inline.dart';
+import '../wire/vocabularies.dart';
 
 /// The actions the signed-in person holds where a policy is edited: on [operationId], the
 /// Operation's own; globally, what the profile shows everywhere (the gateway's guard decides
@@ -19,7 +20,11 @@ import '../widgets/oo_inline.dart';
 Set<String> heldActions(MissionBoard board, String? operationId) {
   final run = board.userSession;
   if (board.demo) {
-    return {...operationActions, 'station.configure', 'station.enroll'};
+    return {
+      ...Vocabularies.current.operationActions.words,
+      'station.configure',
+      'station.enroll',
+    };
   }
   if (run == null) return const {};
   if (operationId != null) {
@@ -401,7 +406,7 @@ class _RolesTab extends StatelessWidget {
         role: role,
         universe: operationId == null
             ? view.roles.firstWhere((r) => r.name == 'chief').actions
-            : operationActions,
+            : Vocabularies.current.operationActions.words,
         held: held,
         operationScope: operationId != null,
         cap: view.delegable.toSet(),

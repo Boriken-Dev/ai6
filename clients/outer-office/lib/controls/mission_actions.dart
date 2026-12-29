@@ -5,9 +5,7 @@ import '../shell/mission_verification.dart' show decideMission;
 import '../shell/oo_notices.dart';
 import '../shell/operation_names.dart';
 import '../widgets/oo_inline.dart';
-
-/// Mission states after which a Mission has ended.
-const _ended = {'done', 'failed', 'blown', 'abandoned'};
+import '../wire/vocabularies.dart';
 
 /// One operator control as offered for a Mission in its current state.
 @immutable
@@ -223,6 +221,7 @@ List<MissionControlOption> missionControls({
   const denied = 'Your account lacks mission.control in this Operation.';
   const deniedRetake = 'Your account lacks mission.create in this Operation.';
   final current = state ?? 'working';
+  final ended = Vocabularies.current.endedStates;
   String? when(bool allowed, String reason) =>
       !permitted ? denied : (allowed ? null : reason);
   String? whenRetaking(bool allowed, String reason) =>
@@ -233,7 +232,7 @@ List<MissionControlOption> missionControls({
       label: _labels['cancel']!,
       icon: Icons.cancel_outlined,
       unavailable: when(
-        !_ended.contains(current),
+        !ended.contains(current),
         'The Mission already ended ($current).',
       ),
     ),
@@ -242,7 +241,7 @@ List<MissionControlOption> missionControls({
       label: _labels['retry']!,
       icon: Icons.replay,
       unavailable: when(
-        current == 'stalled' || _ended.contains(current),
+        current == 'stalled' || ended.contains(current),
         switch (current) {
           'queued' => 'The Mission is already queued.',
           'quarantined' =>

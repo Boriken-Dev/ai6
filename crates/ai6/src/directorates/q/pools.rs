@@ -53,6 +53,11 @@ const KINDS: [AccountKind; 4] = [
     AccountKind::HarnessLogin,
 ];
 
+/// The names of the harness's own kinds, in configuration order.
+pub(crate) fn harness_kinds() -> impl Iterator<Item = &'static str> {
+    KINDS.into_iter().map(AccountKind::as_str)
+}
+
 /// Which account provider keeps each kind AI6 maps by default: one provider per kind, named here and never
 /// the first that offers it. An account of a kind in this table may leave `provider` out; any other kind names it.
 /// An API key is its vendor's account (`coqui-acp-anthropic`, `coqui-acp-openai`), and a gateway's address and key is

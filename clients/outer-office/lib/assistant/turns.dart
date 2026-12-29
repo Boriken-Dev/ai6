@@ -69,8 +69,8 @@ class SourceRead {
 /// The tools one turn used, in one row. [live] while the turn is still being answered.
 ///
 /// A chat turn carries [reads]: only those that answered are sources checked, and the rest are
-/// coverage gaps. A row built from [tools] alone counts every call, for a view that has no
-/// gateway to tag them.
+/// coverage gaps. A row built from [tools] alone counts every call as a tool used, for a view
+/// that has no gateway to tag them.
 class SourcesItem extends TurnItem {
   const SourcesItem(this.tools, {required this.live}) : reads = null;
 
@@ -96,6 +96,15 @@ class SourcesItem extends TurnItem {
 
   /// What the row counts.
   int get count => reads == null ? tools.length : checked.length;
+
+  /// Its heading. Only a read is a source: a call known by its tool's name may have failed or
+  /// have looked at nothing.
+  String get title => switch ((reads == null, live)) {
+    (false, true) => 'Checking sources… ($count)',
+    (false, false) => 'Sources checked ($count)',
+    (true, true) => 'Using tools… ($count)',
+    (true, false) => 'Tools used ($count)',
+  };
 }
 
 /// Lays [entries] out for reading, oldest first: a turn runs from one message of the person to
@@ -175,9 +184,9 @@ String checkedTime(double at) {
   return '${two(time.hour)}:${two(time.minute)}:${two(time.second)} UTC';
 }
 
-/// One collapsed row for the tools a turn used. It says how many sources were checked and
-/// opens to them, each with what it covered and when; a chat's row also lists the attempts
-/// that failed as coverage gaps. A row of tool names alone lists each name with its calls.
+/// One collapsed row for the tools a turn used. A chat's row says how many sources were checked
+/// and opens to them, each with what it covered and when, and lists the attempts that failed as
+/// coverage gaps. A row of tool names alone counts the calls and lists each name with its own.
 class SourcesChecked extends StatelessWidget {
   const SourcesChecked({required this.item, super.key});
 
@@ -189,9 +198,6 @@ class SourcesChecked extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final calls = item.count;
     final gaps = item.gaps;
-    final title = item.live
-        ? 'Checking sources… ($calls)'
-        : 'Sources checked ($calls)';
     final muted = text.bodySmall?.copyWith(color: tokens.muted);
     final Widget detail;
     if (item.reads == null) {
@@ -242,11 +248,17 @@ class SourcesChecked extends StatelessWidget {
         childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
         leading: Icon(Icons.fact_check_outlined, size: 18, color: tokens.muted),
         title: Semantics(
-          label: item.live
-              ? 'Checking sources, $calls lookups so far. Expand to list them.'
-              : 'Sources checked, $calls lookups. Expand to list them.',
+          label: switch ((item.reads == null, item.live)) {
+            (false, true) =>
+              'Checking sources, $calls lookups so far. Expand to list them.',
+            (false, false) =>
+              'Sources checked, $calls lookups. Expand to list them.',
+            (true, true) =>
+              'Using tools, $calls calls so far. Expand to list them.',
+            (true, false) => 'Tools used, $calls calls. Expand to list them.',
+          },
           excludeSemantics: true,
-          child: Text(title, style: muted),
+          child: Text(item.title, style: muted),
         ),
         expandedAlignment: Alignment.centerLeft,
         children: [detail],

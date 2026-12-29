@@ -115,7 +115,7 @@ void main() {
         'MCP Servers',
         'Account Pools',
         'Sandboxes',
-        'Secrets',
+        'Vault',
         'MACHINES',
         'Stations',
         'Theaters',

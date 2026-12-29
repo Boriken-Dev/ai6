@@ -27,7 +27,7 @@ const railPages = [
   'Briefings',
   'Reports',
   'Sandboxes',
-  'Secrets',
+  'Vault',
   'Theaters',
   'System settings',
   'Loadouts',

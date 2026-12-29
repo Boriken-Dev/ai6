@@ -985,9 +985,10 @@ pub struct AssistantOwnAgentLimits { pub code_ttl, hello_timeout, permission_tim
     idle_release, proof_timeout, code_timeout, refusal_window, token_ttl, page_token_ttl: Seconds, pub links_per_person, frame_bytes, unlinked, unlinked_per_address,
     sockets_per_address, sockets, connections_per_person, pending_permissions, log_rows_per_minute,
     card_input_bytes, page_tokens, idle_misses, stream_queue, tool_cards_per_turn, commands: Limit,
-    pub recheck, send_wait: Seconds }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s, 600 s, 5 s, 5 s, 60 s, 900 s, 300 s;
+    pub recheck, send_wait: Seconds, pub adapters: Vec<AgentAdapter> /* what Your agents shows as examples; unset, docs/acp.md's four */ }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s, 600 s, 5 s, 5 s, 60 s, 900 s, 300 s;
     // 4, 1 MiB, 64, 2, 32 (256 in all), 4, 2, 120, 2048, 4, 3, 256, 1024, 256; recheck 1 s, send_wait 30 s; validate() refuses a zero (card_input_bytes may be 0);
     // each raised bound is judged by the policy in force (the `assistant` section), as `idle_ping` and `refusal_window`, which pace, are not
+#[non_exhaustive] pub struct AgentAdapter { pub name, command: String, pub note: Option<String> }   // Default; new(name, command), with_note(note)
 impl AssistantSettings { pub fn own_agent(&self) -> &AssistantOwnAgentLimits;
                          pub fn own_agent(self, own_agent: AssistantOwnAgentLimits) -> Self; }
 pub struct AssistantExternalLimits { pub session_token_ttl: Seconds, pub session_tokens: Limit,
@@ -3756,6 +3757,10 @@ impl ControlRecord { pub fn expired(&self, at: f64, station_seen: Option<f64>) -
 //   passed_over: Vec<PassedOver> (omitted when empty) and is_expired(); PassedOver { family, key: Option, position: Option }
 //   (Display, Error: a stored record a cancel was routed past because it could not be read; never its text);
 //   ProbeRequest { run: Option<String> } (the `?run=` of a probe); VerdictRequest and VerifyRequest gain run: Option<String>.
+// ai6::wire::vocabularies (no feature): vocabularies() -> Result<impl Serialize, DocError>, one object schema with an `enum`
+//   property for each list of words the app offers, orders and names, and vocabulary(name) for one of them; CONFIG_KINDS and
+//   ROSTER_KINDS, the record route kinds with their ConfigRecord. ai6::wire::app_routes: the app's pages (Page), the kind of
+//   each field of a page's link (Kind) and the words it takes. Outer Office's Dart copies of both are generated.
 // ai6::wire::login: NegotiateRequest { pending, ttl_seconds, session_cookie } (POST /v1/auth/negotiate; unknown keys refused);
 //   LoginRequest gains challenge: Option<String> (method "passkey"); PasskeyChallengeRequest { pending },
 //   PasskeyChallenge { challenge, options, expires_in }, PasskeyBegun { options }, PasskeyFinish { answer, label },

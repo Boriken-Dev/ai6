@@ -49,7 +49,8 @@ pub(crate) const CATALOG_TOOL: &str = "ui_catalog";
 
 const AGENT_TO_RENDERER_SCHEMA: &str = include_str!("a2ui/agent_to_renderer.json");
 const COMMON_TYPES_SCHEMA: &str = include_str!("a2ui/common_types.json");
-const AI6_CATALOG_JSON: &str = include_str!("a2ui/ai6_views_catalog.json");
+/// The catalog as it is served: its components' and functions' schemas.
+pub(crate) const AI6_CATALOG_JSON: &str = include_str!("a2ui/ai6_views_catalog.json");
 
 #[cfg(test)]
 const CATALOG_DEFINITION_SCHEMA: &str = include_str!("a2ui/catalog_definition.json");

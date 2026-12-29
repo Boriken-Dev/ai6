@@ -8,7 +8,7 @@ import 'package:outer_office/assistant/chat_parts.dart' show DrawnFrom;
 import 'package:outer_office/assistant/images.dart';
 import 'package:outer_office/assistant/own_agent_chat.dart';
 import 'package:outer_office/assistant/own_agent_page.dart'
-    show AgentLink, AgentLinkCode, OwnAgentApi;
+    show AgentAdapter, AgentLink, AgentLinkCode, OwnAgentApi;
 import 'package:outer_office/assistant/waiting_messages.dart';
 import 'package:outer_office/charges/attach_view.dart';
 import 'package:outer_office/charges/attachment.dart';
@@ -47,6 +47,9 @@ class _Links implements OwnAgentApi {
       tools: true,
     ),
   ];
+
+  @override
+  List<AgentAdapter> get agentAdapters => const [];
 
   @override
   Future<AgentLinkCode> createAgentLinkCode() => throw UnimplementedError();

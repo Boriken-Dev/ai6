@@ -48,6 +48,9 @@ AI6 installs no adapter. These exist and are pinned by you:
 | Gemini | `gemini --acp` |
 | Grok | `grok agent stdio`; read [Grok](#grok) before giving it a restricted Run |
 
+Outer Office's **Your agents** page shows the same four to a person linking an agent of their own;
+[`[[assistant.own_agent.adapters]]`](assistant.md#linking-it) names others.
+
 ### Settings
 
 The handler declares these as its own configuration, so an unknown key is refused naming `acp` and the

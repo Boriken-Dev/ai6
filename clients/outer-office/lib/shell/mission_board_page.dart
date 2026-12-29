@@ -290,6 +290,8 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     builder: (context, _) {
       final board = widget.board;
       final onRoute = widget.onRoute;
+      // In place of the page, so what it read for itself goes with its state.
+      if (board.accessRefused) return accessRefusedState(board);
       return switch (route.page) {
         OoPage.overview || OoPage.pages => OverviewPage(
           board: board,

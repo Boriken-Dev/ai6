@@ -31,6 +31,14 @@ Widget? boardProblem(MissionBoard board, BoardSource source) =>
       _ => null,
     };
 
+/// What stands where anything read for the person was while the gateway refuses their profile.
+Widget accessRefusedState(MissionBoard board) => OoEmptyState(
+  icon: OoIconName.settings,
+  title: 'Your account has no access.',
+  body: 'A controller grants access.',
+  action: ('Try again', () => unawaited(board.refresh())),
+);
+
 /// A page with nothing to list: what it is for and what to do first, not only "No X".
 /// [link] opens another page, [action] does something here; [actions] are for several.
 class OoEmptyState extends StatelessWidget {

@@ -82,6 +82,37 @@ class AgentLinkCode {
   );
 }
 
+/// A program that speaks the Agent Client Protocol for an agent, to run behind
+/// `ai6 theater dial`: one of the gateway's `[assistant.own_agent] adapters`.
+@immutable
+class AgentAdapter {
+  const AgentAdapter({required this.name, required this.command, this.note});
+
+  /// The adapters [json] lists; none from a gateway that sends none.
+  static List<AgentAdapter> listFromJson(Object? json) => [
+    if (json is List)
+      for (final item in json)
+        if (item case {
+          'name': final String name,
+          'command': final String command,
+        })
+          AgentAdapter(
+            name: name,
+            command: command,
+            note: switch (item['note']) {
+              final String note => note,
+              _ => null,
+            },
+          ),
+  ];
+
+  final String name;
+  final String command;
+
+  /// What a person must know before running it.
+  final String? note;
+}
+
 /// What the **Your agents** page asks of Universal Exports.
 abstract interface class OwnAgentApi {
   Uri get apiOrigin;
@@ -89,6 +120,9 @@ abstract interface class OwnAgentApi {
   bool get visible;
 
   Future<List<AgentLink>> loadAgentLinks();
+
+  /// What [loadAgentLinks] last read beside the links: the adapters to show as examples.
+  List<AgentAdapter> get agentAdapters;
   Future<AgentLinkCode> createAgentLinkCode();
   Future<AgentLink> confirmAgentLink(String linkId);
   Future<void> revokeAgentLink(String linkId);
@@ -112,22 +146,6 @@ String ownAgentPipedCommand(Uri apiOrigin, String gatewayPeerId, String code) =>
 String ownAgentCodeFileCommand(Uri apiOrigin, String gatewayPeerId) =>
     'ai6 theater dial --url ${ownAgentSocketUrl(apiOrigin)} '
     '--peer $gatewayPeerId --code-file code.txt -- COMMAND';
-
-/// Examples from `docs/acp.md` of ACP adapters a person can run behind `ai6 theater dial`.
-const acpAdapterExamples = [
-  (
-    name: 'Claude (Node 22 or later)',
-    command: 'npx -y @agentclientprotocol/claude-agent-acp@0.99.1',
-    note: 'Set CLAUDE_CODE_EXECUTABLE to the claude binary it drives.',
-  ),
-  (
-    name: 'Codex (Node 22 or later)',
-    command: 'npx -y @agentclientprotocol/codex-acp@2.5.0',
-    note: null,
-  ),
-  (name: 'Gemini', command: 'gemini --acp', note: null),
-  (name: 'Grok', command: 'grok agent stdio', note: null),
-];
 
 /// Connects, lists, confirms and disconnects relays for a person's own agents.
 class OwnAgentPage extends StatefulWidget {
@@ -661,15 +679,17 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
                 ),
               ),
             ],
-            const Divider(height: 8),
-            Semantics(
-              header: true,
-              child: Text(
-                'ACP adapter examples',
-                style: theme.textTheme.labelLarge,
+            if (widget.api.agentAdapters.isNotEmpty) ...[
+              const Divider(height: 8),
+              Semantics(
+                header: true,
+                child: Text(
+                  'ACP adapter examples',
+                  style: theme.textTheme.labelLarge,
+                ),
               ),
-            ),
-            for (final example in acpAdapterExamples)
+            ],
+            for (final example in widget.api.agentAdapters)
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 spacing: 2,

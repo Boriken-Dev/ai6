@@ -120,9 +120,10 @@ enum OoPage {
   ),
   secrets(
     'secrets',
-    'Secrets',
+    'Vault',
     OoIconName.settings,
-    'Secret names, values and providers.',
+    'Passwords, keys and other secrets, and the stores they come from.',
+    also: 'passwords keys credentials',
   ),
   theaters(
     'theaters',
@@ -185,6 +186,7 @@ enum OoPage {
     this.iconName,
     this.purpose, {
     this.keep = false,
+    this.also = '',
   });
 
   /// The page's name in its route, such as `green_ink`.
@@ -200,6 +202,9 @@ enum OoPage {
   /// again. True only for a page that reads nothing that goes stale, never polls and can hold
   /// no secret: the brief being written.
   final bool keep;
+
+  /// Other words a person may look for the page by, beside its name and [id].
+  final String also;
 
   /// The page's line icon, for small sizes.
   Widget get icon => OoIcon(iconName);

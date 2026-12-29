@@ -18,6 +18,7 @@ import '../widgets/oo_entity_hub.dart';
 import 'oo_shell.dart' show OoPage;
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
+import '../wire/vocabularies.dart';
 
 /// The Operations open to the person, each with its Missions on the board counted by state;
 /// the route's `operation_id` shows only that one.
@@ -403,7 +404,10 @@ class _OperationCard extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  for (final state in boardStates)
+                  for (final state
+                      in Vocabularies.current.boardStates.including(
+                        counts.keys,
+                      ))
                     if (counts[state] case final count?)
                       ActionChip(
                         avatar: OoStateMark(state),

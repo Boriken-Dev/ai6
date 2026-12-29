@@ -3,6 +3,7 @@ import 'package:outer_office/forms/form_host.dart';
 import 'package:outer_office/roster/provider_parts.dart';
 import 'package:outer_office/roster/provider_settings.dart';
 import 'package:outer_office/roster/reported_providers.dart';
+import 'package:outer_office/wire/vocabularies.dart';
 
 /// A pool account as the record form declares it: a provider, a kind and the kind's settings.
 Map<String, Object?> _accountSchema() => {
@@ -153,7 +154,7 @@ void main() {
       expect(
         choices.values,
         containsAll([
-          ...nativeAccountKinds,
+          ...Vocabularies.bundled.accountKinds.words,
           'anthropic-api-key',
           'test-gateway',
         ]),

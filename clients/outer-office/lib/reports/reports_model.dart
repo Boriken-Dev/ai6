@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart' show immutable;
 
+import '../wire/vocabularies.dart';
+
 /// What a Report is tied to, as the gateway says it.
 @immutable
 class ReportLinkSummary {
@@ -34,36 +36,11 @@ class ReportJudgement {
 
   /// `likely (55-75%), moderate confidence`: the band is shown beside the words, never in place.
   String get words {
-    final band = reportLikelihoods
-        .where((entry) => entry.$1 == likelihood)
-        .map((entry) => entry.$3)
-        .firstOrNull;
-    return '${likelihoodWords(likelihood)}'
-        '${band == null ? '' : ' ($band)'}, $confidence confidence';
+    final declared = Vocabularies.current;
+    return '${declared.reportLikelihoods.label(likelihood)}, '
+        '${declared.reportConfidences.label(confidence)} confidence';
   }
 }
-
-/// The yardstick: wire word, its words and its percentage band, lowest first.
-const reportLikelihoods = <(String, String, String)>[
-  ('remote_chance', 'remote chance', 'under 5%'),
-  ('highly_unlikely', 'highly unlikely', '10-20%'),
-  ('unlikely', 'unlikely', '25-35%'),
-  ('realistic_possibility', 'realistic possibility', '40-50%'),
-  ('likely', 'likely', '55-75%'),
-  ('highly_likely', 'highly likely', '80-90%'),
-  ('almost_certain', 'almost certain', 'over 95%'),
-];
-
-/// How sure an assessor is.
-const reportConfidences = ['high', 'moderate', 'low'];
-
-/// The yardstick's words for a wire word; the wire word with spaces when it is not one.
-String likelihoodWords(String wire) =>
-    reportLikelihoods
-        .where((entry) => entry.$1 == wire)
-        .map((entry) => entry.$2)
-        .firstOrNull ??
-    wire.replaceAll('_', ' ');
 
 /// What the scope's charge or a person decided to do with a Report.
 @immutable
@@ -137,40 +114,13 @@ class ReportResolutionSummary {
   final String? outcome;
 }
 
-/// What AI6 knows, as Reports: told apart from observations by kind.
-const knowledgeKinds = ['memory', 'tradecraft', 'rule', 'contact'];
-
-/// A kind in a person's words.
-String reportKindWords(String kind) => switch (kind) {
-  'memory' => 'Memory',
-  'tradecraft' => 'Tradecraft',
-  'rule' => 'Rule',
-  'contact' => 'Contact',
-  'finding' => 'Finding',
-  _ => kind.isEmpty ? kind : kind[0].toUpperCase() + kind.substring(1),
-};
-
-/// The words for each assessment.
-const reportVerdicts = {
-  'mission': 'Mission',
-  'duplicate': 'Duplicate',
-  'related': 'Related',
-  'no_action': 'No action',
-  'awaiting': 'Awaiting an answer',
-  'later': 'Later',
-  'decision': 'Decision',
-};
-
-/// The words for each way a Report closes.
-const reportOutcomes = {
-  'mission_done': 'Mission done',
-  'mission_failed': 'Mission failed',
-  'decision_approved': 'Decision approved',
-  'decision_rejected': 'Decision rejected',
-  'duplicate': 'Duplicate',
-  'related': 'Related',
-  'no_action': 'No action',
-};
+/// A kind in a person's words: an Agent names a finding's kind freely, so one the gateway does
+/// not declare is the word with a capital.
+String reportKindWords(String kind) {
+  final declared = Vocabularies.current.reportKinds;
+  if (declared.contains(kind) || kind.isEmpty) return declared.label(kind);
+  return kind[0].toUpperCase() + kind.substring(1);
+}
 
 /// A Report as the gateway shows it to this person: whole, its tearline only, or its markings
 /// alone, per [sight].
@@ -348,7 +298,7 @@ class ReportSummary {
 
   /// Whether it is knowledge (a memory, tradecraft, a rule or a contact) and not an
   /// observation: standing, written by revision, never assessed into a Mission.
-  bool get isKnowledge => knowledgeKinds.contains(kind);
+  bool get isKnowledge => Vocabularies.current.reportKinds.contains(kind);
 
   /// A guide shipped with the build: read only, and listed under the ID prefix `built-in.`.
   bool get builtIn => id.startsWith('built-in.');

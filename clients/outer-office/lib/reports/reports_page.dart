@@ -17,12 +17,10 @@ import '../widgets/oo_principals.dart';
 import 'knowledge_editor.dart';
 import 'report_detail.dart';
 import 'reports_model.dart';
+import '../wire/vocabularies.dart';
 
-/// The order a Report moves through, for sorting by state.
 /// The page width from which the selected Report sits beside the list.
 const _splitFrom = 1000.0;
-
-const _stateOrder = ['open', 'assessed', 'closed', 'standing'];
 
 /// The Reports and knowledge page: one row per Report across the Operations and Stations this
 /// person reads, and what AI6 knows (memories, tradecraft, rules, contacts: their own, everyone's
@@ -211,7 +209,8 @@ class _ReportsPageState extends State<ReportsPage> {
       id: 'state',
       label: 'State',
       width: 100,
-      sortKey: (report) => _stateOrder.indexOf(report.state ?? ''),
+      sortKey: (report) =>
+          Vocabularies.current.reportStates.order(report.state ?? ''),
       cell: (context, report) => Text(report.state ?? ''),
     ),
     OoColumn(
@@ -327,11 +326,15 @@ class _ReportsPageState extends State<ReportsPage> {
       presets: [
         OoPreset(
           label: 'Knowledge',
-          apply: (route) => route.withField('report_kind', knowledgeKinds),
+          apply: (route) => route.withField(
+            'report_kind',
+            Vocabularies.current.reportKinds.words,
+          ),
           active: (route) {
             final kinds = route.listOf('report_kind');
-            return kinds.length == knowledgeKinds.length &&
-                kinds.toSet().containsAll(knowledgeKinds);
+            final known = Vocabularies.current.reportKinds.words;
+            return kinds.length == known.length &&
+                kinds.toSet().containsAll(known);
           },
         ),
         for (final (label, state) in const [

@@ -282,6 +282,15 @@ operator menu draws it as a form. `cargo run -p ai6 --features cli --example set
 writes the file, and a test in the `ai6` crate fails when it is stale. A new key is added on the
 struct, not here; a test in `test/oo_settings_test.dart` fails until `OoConfig` holds it.
 
+The lists of words the app offers (actions, states, verdicts, kinds of record) and the catalog of
+Moneypenny's views come from the gateway after sign-in: `lib/wire/vocabularies.dart` reads
+`GET /v1/user/schemas` and `lib/assistant/views_catalog.dart` reads `GET /v1/user/view-catalog`.
+`lib/wire/vocabularies.g.dart` and `view_catalog.g.dart` are the copies of the version the app was built
+with, for the preview, the tests and a gateway that does not serve them; `app_routes.g.dart` is the
+table of the app's pages and their fields. The same `settings_reference` command writes all three.
+[What Outer Office reads from the gateway](../../docs/configuration.md#what-outer-office-reads-from-the-gateway)
+says what happens when the two are of different versions.
+
 The forms need the `guatiao_intake` surface and `ai6.cfg` the `guatiao_serde` one (`lib/settings/oo_config.dart`
 reads and writes it in TOML, JSON or YAML through that package): `web/ai6_guatiao.wasm` on the web, built below,
 and on desktop the libraries the two build hooks bundle.
@@ -523,7 +532,8 @@ pages and may load what they need.
 A top bar, a rail of pages and the page, Overview after sign-in. The rail groups its pages by
 what a person is asking. **Work** holds Overview, Missions, Runs, Charges, Green Ink, Briefings, Tasks,
 Reports and Sleepers. **Operations and people** holds Operations and Agents, including Agent roles.
-**Quartermaster** holds Loadouts, Overlays, MCP Servers, Account Pools, Sandboxes and Secrets.
+**Quartermaster** holds Loadouts, Overlays, MCP Servers, Account Pools, Sandboxes and the Vault (page `secrets`:
+the secrets, and under Connections the stores they come from).
 **Machines** holds Stations and Theaters. **Administration** holds Access, Compartments, System
 settings, Timeline and Audit. A page shows only with its permission, and a group with no page
 left does not show. From 1200 px wide the rail has labels beside its icons; from 900 px it is

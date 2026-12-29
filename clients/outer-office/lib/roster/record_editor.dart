@@ -18,37 +18,12 @@ import 'record_text.dart';
 import 'reported_providers.dart';
 import 'roster_page.dart';
 import '../widgets/oo_inline.dart';
+import '../wire/vocabularies.dart';
 
 /// A change another person made first: the record no longer has the revision read.
 class RosterChanged implements Exception {
   const RosterChanged();
 }
-
-/// The kinds of record a form may name, and a person's word for one of each.
-const _recordNames = {
-  'operations': 'Operation',
-  'agents': 'Agent',
-  'roles': 'Role',
-  'covers': 'Cover policy',
-  'reviews': 'Review policy',
-  'assistant': "Moneypenny's settings",
-  'charges': 'Charge',
-  'theaters': 'Theater',
-  'loadouts': 'Loadout',
-  'sandboxes': 'Sandbox profile',
-  'mcps': 'MCP server',
-  'overlays': 'Overlay',
-  'secrets': 'Secret',
-  'secret_providers': 'Secret provider',
-  'pools': 'Account pool',
-  'plugins': 'Provider library',
-  'tls': 'TLS policy',
-  'cables': 'Cable relay',
-  'station': 'Station settings',
-  'registry': 'Registry limits',
-  'cache': 'Prompt cache lifetimes',
-  'unex': 'Universal Exports settings',
-};
 
 const _recordFormat = 'record:';
 const _reportedFormat = 'reported:';
@@ -589,7 +564,7 @@ class _RecordEditorState extends State<_RecordEditor> {
   }
 
   String get _title {
-    final name = _recordNames[widget.kind] ?? widget.kind;
+    final name = Vocabularies.current.recordKinds.label(widget.kind);
     final where = widget.station == null ? '' : ' on ${widget.station}';
     if (_spec?.fixedKey != null) return '$name$where';
     return _isNew ? 'Add $name$where' : 'Edit ${widget.recordKey}$where';
@@ -1069,23 +1044,24 @@ Future<List<String>> recordDependents(
     }
   }
 
+  final names = Vocabularies.current.recordKinds;
   await Future.wait(
-    _recordNames.entries.map((entry) async {
+    names.words.map((owner) async {
       final RecordFormSpec spec;
       final RosterRecords records;
       try {
-        spec = await board.loadRecordForm(entry.key);
-        records = await board.loadRoster(entry.key);
+        spec = await board.loadRecordForm(owner);
+        records = await board.loadRoster(owner);
       } on Object {
         return;
       }
       for (final record in records.records) {
-        if (entry.key == kind && record.key == key) continue;
+        if (owner == kind && record.key == key) continue;
         walk(
-          '${entry.value} ${record.key}',
+          '${names.label(owner)} ${record.key}',
           FieldSchema(spec.schema),
           record.definition,
-          entry.value,
+          names.label(owner),
         );
       }
     }),

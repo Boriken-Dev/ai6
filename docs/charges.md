@@ -491,7 +491,7 @@ has a Live tab (an **Open in chat** button that opens the chat panel talking to 
 panel also lists every charge one may converse with under **Talking to**. The attachment above is drawn as
 Moneypenny's chat is, with the same message bubbles, tool folding, notices and box: the history, other
 people's messages named and one's own as "You", the Agent's messages under its codename, a turn's tool calls
-folded into one "Sources checked" row, a permission request as a card answered in place with the first
+folded into one "Tools used" row, a permission request as a card answered in place with the first
 answer deciding, and Interrupt where the chat has Stop, only for a person who holds the action. A message written
 while a permission request waits answers nothing: the app keeps it above the box, where it can be edited or removed,
 and sends it when the turn has ended, one a turn (a Mission's Run tells no turns, so there it goes once the request is

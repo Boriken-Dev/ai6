@@ -119,7 +119,7 @@ pub struct RecordForm {
     pub key: RecordKey,
 }
 
-fn schema_as_json<S: serde::Serializer>(
+pub(crate) fn schema_as_json<S: serde::Serializer>(
     schema: &SchemaDoc,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {

@@ -6,6 +6,8 @@ import '../widgets/in_one_piece.dart';
 
 import 'package:caney/shell.dart' show SegmentOption, SegmentedChoice;
 
+import '../wire/vocabularies.dart';
+
 /// A way to read a record as configuration text. `cfg` is what a `.cfg` file holds, which is TOML
 /// unless its first line names another format, as `ai6ctl get -o cfg` writes it.
 enum RecordTextFormat {
@@ -22,34 +24,6 @@ enum RecordTextFormat {
   /// The syntax the text is written in.
   final ConfigFormat format;
 }
-
-/// The word the roster's files file a kind's table under.
-const recordTables = {
-  'operations': 'operation',
-  'agents': 'agent',
-  'roles': 'role',
-  'assistant': 'assistant',
-  'covers': 'cover',
-  'roster': 'roster',
-  'compartments': 'compartment',
-  'reviews': 'review',
-  'charges': 'charge',
-  'theaters': 'theater',
-  'loadouts': 'loadout',
-  'sandboxes': 'sandbox',
-  'mcps': 'mcp',
-  'overlays': 'overlay',
-  'secrets': 'secret',
-  'secret_providers': 'secret_provider',
-  'pools': 'pool',
-  'plugins': 'plugin',
-  'tls': 'tls',
-  'cables': 'cables',
-  'station': 'station',
-  'registry': 'registry',
-  'cache': 'cache',
-  'unex': 'unex',
-};
 
 /// `value` without the keys that hold nothing (a null is a key a document leaves out) and without
 /// the secrets, at any depth.
@@ -168,7 +142,7 @@ Map<String, Object?> recordDocument({
                 (secret?.call(steps) ?? false),
           )!
           as Map<String, Object?>;
-  final table = recordTables[kind];
+  final tables = Vocabularies.current.recordTables;
   if (kind == 'plugins') {
     return {
       'library': [
@@ -176,7 +150,8 @@ Map<String, Object?> recordDocument({
       ],
     };
   }
-  if (table == null) return {kind: shown};
+  if (!tables.contains(kind)) return {kind: shown};
+  final table = tables.label(kind);
   if (singleton) return {table: shown};
   return {
     table: {recordKey: shown},

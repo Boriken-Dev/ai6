@@ -787,6 +787,71 @@ impl AssistantPageLimits {
     }
 }
 
+/// One entry of `[[assistant.own_agent.adapters]]`: a program that speaks the Agent Client Protocol
+/// for an agent a person runs.
+#[non_exhaustive]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    ToValue,
+    FromValue,
+    Schema,
+    coqui_builder::Describe,
+    Form,
+)]
+#[map(deny_unknown_fields)]
+pub struct AgentAdapter {
+    /// What the agent is called.
+    #[schema(title = "Agent")]
+    pub name: String,
+    /// The command line that starts it.
+    #[schema(title = "Command")]
+    pub command: String,
+    /// What a person must know before running it.
+    #[schema(title = "Note")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl AgentAdapter {
+    /// The adapter `name` that `command` starts.
+    pub fn new(name: impl Into<String>, command: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            command: command.into(),
+            note: None,
+        }
+    }
+
+    /// It with a note.
+    #[must_use]
+    pub fn with_note(mut self, note: impl Into<String>) -> Self {
+        self.note = Some(note.into());
+        self
+    }
+
+    /// The adapters `docs/acp.md` lists, at the versions it pins.
+    fn shipped() -> Vec<Self> {
+        vec![
+            Self::new(
+                "Claude (Node 22 or later)",
+                "npx -y @agentclientprotocol/claude-agent-acp@0.99.1",
+            )
+            .with_note("Set CLAUDE_CODE_EXECUTABLE to the claude binary it drives."),
+            Self::new(
+                "Codex (Node 22 or later)",
+                "npx -y @agentclientprotocol/codex-acp@2.5.0",
+            ),
+            Self::new("Gemini", "gemini --acp"),
+            Self::new("Grok", "grok agent stdio"),
+        ]
+    }
+}
+
 /// `[assistant.own_agent]`: how a person's own agent links to Universal Exports. Every default is
 /// bounded; an operator may raise each, and a raised bound lets the person's own agent do that much more.
 #[non_exhaustive]
@@ -978,6 +1043,11 @@ pub struct AssistantOwnAgentLimits {
     #[schema(title = "Cables in the longest page")]
     #[map(default = AssistantOwnAgentLimits::default().cables_max_page)]
     pub cables_max_page: Limit,
+    /// The adapters the **Your agents** page shows a person as examples, in this order; AI6 runs
+    /// none of them.
+    #[schema(title = "Adapters shown as examples")]
+    #[map(default = AssistantOwnAgentLimits::default().adapters)]
+    pub adapters: Vec<AgentAdapter>,
 }
 
 impl Default for AssistantOwnAgentLimits {
@@ -1015,6 +1085,7 @@ impl Default for AssistantOwnAgentLimits {
             busy_retry: Seconds::new(5),
             cables_page: Limit::at(20),
             cables_max_page: Limit::at(1000),
+            adapters: AgentAdapter::shipped(),
         }
     }
 }
@@ -1045,6 +1116,13 @@ impl AssistantOwnAgentLimits {
             if seconds.0.is_zero() {
                 return Err(format!("assistant.own_agent.{key}: more than 0"));
             }
+        }
+        if self
+            .adapters
+            .iter()
+            .any(|adapter| adapter.name.trim().is_empty() || adapter.command.trim().is_empty())
+        {
+            return Err("assistant.own_agent.adapters: each has a name and a command".to_owned());
         }
         at_least_one(
             "assistant.own_agent",
@@ -1506,6 +1584,29 @@ default_ttl = 3600",
                 "{refused}"
             );
         }
+    }
+
+    #[test]
+    fn the_adapters_shown_are_those_the_docs_list_until_the_record_names_others() {
+        use crate::directorates::m::records::from_toml;
+        let docs = include_str!("../../../../../../docs/acp.md");
+        let shipped = AssistantOwnAgentLimits::default().adapters;
+        assert_eq!(shipped.len(), 4);
+        for adapter in shipped {
+            assert!(docs.contains(&adapter.command), "{}", adapter.command);
+        }
+        let named: AssistantOwnAgentLimits =
+            from_toml("[[adapters]]\nname = \"Ours\"\ncommand = \"ours --acp\"").unwrap();
+        assert_eq!(named.adapters, [AgentAdapter::new("Ours", "ours --acp")]);
+        assert_eq!(named.validate(), Ok(()));
+        let none: AssistantOwnAgentLimits = from_toml("adapters = []").unwrap();
+        assert!(none.adapters.is_empty());
+        let nameless: AssistantOwnAgentLimits =
+            from_toml("[[adapters]]\nname = \" \"\ncommand = \"ours\"").unwrap();
+        assert_eq!(
+            nameless.validate(),
+            Err("assistant.own_agent.adapters: each has a name and a command".to_owned())
+        );
     }
 }
 

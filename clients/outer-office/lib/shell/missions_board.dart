@@ -23,6 +23,7 @@ import 'oo_link.dart';
 import '../secret_prompts/board_service.dart' show promptServiceFor;
 import '../secret_prompts/prompt_panel.dart' show RunPromptsPanel;
 import '../theme/oo_code.dart';
+import '../wire/vocabularies.dart';
 
 /// The Missions a Missions [route] selects from the board, in its order. A state filter looks at
 /// each Mission's state, that of its latest Run, as Overview and an Operation's counts do; a
@@ -97,10 +98,12 @@ List<MissionGroup> routeMissions(MissionBoard board, OoRoute route) {
       : mission.runs
             .map((run) => run.updatedAt ?? 0)
             .reduce((a, b) => a < b ? a : b);
-  final sort = route['sort'] ?? 'updated';
+  final sort = route.sort ?? 'updated';
   final Comparable<Object> Function(MissionGroup) key = switch (sort) {
     'created' => created,
-    'state' => (mission) => boardStates.indexOf(mission.state),
+    'state' => (mission) => Vocabularies.current.boardStates.order(
+      mission.state,
+    ),
     'operation' => (mission) => mission.operationId,
     'mission' => (mission) => missionOrder(mission.missionId),
     _ => updated,
@@ -163,7 +166,10 @@ class BoardHeader extends StatelessWidget {
                       onPressed: () => onSelectStates(const []),
                     ),
                     // A state with no Mission is no choice: it stays only while it is picked.
-                    for (final state in boardStates)
+                    for (final state
+                        in Vocabularies.current.boardStates.including(
+                          counts.keys,
+                        ))
                       if ((counts[state] ?? 0) > 0 ||
                           selectedStates.contains(state))
                         _CountChip(
@@ -240,15 +246,6 @@ class EmptyFilter extends StatelessWidget {
   Widget build(BuildContext context) => Center(child: Text(text));
 }
 
-/// The states of a Mission that has not stopped and needs a person.
-const attentionMissionStates = {
-  'blocked',
-  'stalled',
-  'quarantined',
-  'held',
-  'verifying',
-};
-
 /// What a badge says of one Mission.
 enum MissionBadge {
   /// An end is filed for it.
@@ -314,10 +311,11 @@ class MissionGroup {
           ? MissionBadge.active
           : MissionBadge.unknown;
     }
-    if (attentionMissionStates.contains(reported)) {
+    final words = Vocabularies.current;
+    if (words.attentionStates.contains(reported)) {
       return MissionBadge.attention;
     }
-    return const {'done', 'failed', 'abandoned'}.contains(reported)
+    return words.endedStates.contains(reported)
         ? MissionBadge.ended
         : MissionBadge.active;
   }
@@ -354,8 +352,8 @@ class MissionGroup {
           ) ??
       (runs.isEmpty ? pending?.at : null);
 
-  /// Whether it has stopped for good: done, failed or abandoned.
-  bool get finished => const {'done', 'failed', 'abandoned'}.contains(state);
+  /// Whether it has stopped for good.
+  bool get finished => Vocabularies.current.endedStates.contains(state);
 }
 
 /// A Mission ID as it sorts for a person: `ai6-9` before `ai6-10`. Only an order; nothing is
@@ -915,6 +913,8 @@ class _RunDetailContent extends StatelessWidget {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: board,
     builder: (context, _) {
+      // A Run's own window stays open, so it is emptied here too.
+      if (board.accessRefused) return accessRefusedState(board);
       final current =
           board.runs.where((item) => item.runId == run.runId).firstOrNull ??
           run;

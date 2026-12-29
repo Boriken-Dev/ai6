@@ -207,6 +207,21 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         "/v1/user/assistant/agent-links/{id}/confirm",
         Cover::Propose("propose_agent_link_accept"),
     ),
+    (
+        "GET",
+        "/v1/user/schemas",
+        Cover::Exempt("the words Outer Office offers and names; each tool states its own"),
+    ),
+    (
+        "GET",
+        "/v1/user/schemas/{name}",
+        Cover::Exempt("one list of the words Outer Office offers; each tool states its own"),
+    ),
+    (
+        "GET",
+        "/v1/user/view-catalog",
+        Cover::Exempt("the catalog Outer Office draws views with; ui_catalog answers it to her"),
+    ),
     ("GET", "/v1/user/access", Cover::Tool("access")),
     (
         "GET",

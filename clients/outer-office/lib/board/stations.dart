@@ -415,6 +415,7 @@ extension MissionBoardBoardStations on MissionBoard {
     if (token == null) {
       throw StateError('Sign in before viewing the audit log.');
     }
+    final epoch = _searchEpoch;
     final response = await _client.get(
       apiOrigin
           .resolve('/v1/user/audit')
@@ -432,6 +433,8 @@ extension MissionBoardBoardStations on MissionBoard {
               AuditEntrySummary.fromJson(record as Map<String, dynamic>),
         )
         .toList(growable: false);
+    // Kept only while the access that read them stands.
+    if (!_takes(token) || epoch != _searchEpoch) return records;
     principals.learn([
       for (final record in records)
         if (record.actorName case final name?)

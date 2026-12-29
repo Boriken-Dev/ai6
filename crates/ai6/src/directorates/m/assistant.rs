@@ -61,8 +61,8 @@ use crate::directorates::section_00::denied::DenyList;
 mod limits;
 
 pub use limits::{
-    AssistantDeskLimits, AssistantExternalLimits, AssistantGatewayLimits, AssistantLimits,
-    AssistantOwnAgentLimits, AssistantPageLimits, PageNetwork,
+    AgentAdapter, AssistantDeskLimits, AssistantExternalLimits, AssistantGatewayLimits,
+    AssistantLimits, AssistantOwnAgentLimits, AssistantPageLimits, PageNetwork,
 };
 
 /// The name a person's identifier takes in `personal_repo`.

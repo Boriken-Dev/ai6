@@ -13,6 +13,7 @@ import 'missions_board.dart';
 import 'oo_freshness.dart';
 import 'oo_link.dart';
 import 'oo_notices.dart';
+import '../wire/vocabularies.dart';
 
 /// The Missions a Missions route selects, as a table. The page narrows and sorts them by the
 /// route (its rules decide what a state, a text or a sort means); the table shows them as given
@@ -113,7 +114,8 @@ class MissionsTable extends StatelessWidget {
           id: 'state',
           label: 'State',
           flex: 3,
-          sortKey: (mission) => boardStates.indexOf(mission.state),
+          sortKey: (mission) =>
+              Vocabularies.current.boardStates.order(mission.state),
           cell: (context, mission) => Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,

@@ -6,6 +6,7 @@ import '../held/held_briefs_page.dart' show revealInvisible;
 import '../main.dart';
 import 'report_detail.dart' show reportScopeLabel;
 import 'reports_model.dart';
+import '../wire/vocabularies.dart';
 
 /// One line saying who wrote [writtenBy] and whether it was marked.
 String knowledgeSource(String writtenBy, bool exposed) {
@@ -85,6 +86,12 @@ class _KnowledgeEditorPageState extends State<KnowledgeEditorPage> {
   final _compartments = TextEditingController();
   late String _scope;
   late String _kind;
+
+  static String get _newKind {
+    final kinds = Vocabularies.current.reportKinds;
+    return kinds.contains('memory') ? 'memory' : kinds.words.first;
+  }
+
   String? _problem;
   bool _saving = false;
 
@@ -98,7 +105,7 @@ class _KnowledgeEditorPageState extends State<KnowledgeEditorPage> {
     _summary.text = from?.summary ?? '';
     _content.text = from?.text ?? '';
     _compartments.text = (widget.entry?.compartments ?? const []).join(', ');
-    _kind = widget.entry?.kind ?? widget.template?.kind ?? 'memory';
+    _kind = widget.entry?.kind ?? widget.template?.kind ?? _newKind;
     final scopes = widget.board.knowledgeScopes;
     _scope =
         widget.entry?.scope ??
@@ -226,7 +233,10 @@ class _KnowledgeEditorPageState extends State<KnowledgeEditorPage> {
                         border: OutlineInputBorder(),
                       ),
                       items: [
-                        for (final kind in knowledgeKinds)
+                        for (final kind
+                            in Vocabularies.current.reportKinds.including([
+                              _kind,
+                            ]))
                           DropdownMenuItem(
                             value: kind,
                             child: Text(reportKindWords(kind)),

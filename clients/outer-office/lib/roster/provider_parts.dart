@@ -17,6 +17,7 @@ import '../forms/form_host.dart';
 import '../pools/models_section.dart';
 import 'provider_settings.dart';
 import 'reported_providers.dart';
+import '../wire/vocabularies.dart';
 
 const _settingsFormat = 'settings-of:';
 const flatSettingsFormat = 'flat-settings-of:';
@@ -204,7 +205,7 @@ class ProviderParts {
     String id,
   ) {
     // The harness's own kinds take no provider and no settings.
-    if (nativeAccountKinds.contains(chosen)) {
+    if (Vocabularies.current.accountKinds.contains(chosen)) {
       return FormPartUnknown(id, '$chosen takes no settings.');
     }
     final offered = report.accountKind(via, chosen);

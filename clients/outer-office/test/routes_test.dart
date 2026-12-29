@@ -176,6 +176,11 @@ void main() {
     expect(invalid, isNotEmpty);
     for (final raw in invalid) {
       final reason = (raw as Map)['reason'] as String;
+      // A word of a set that the app does not know: the gateway may be newer.
+      if (raw['gateway_only'] == true) {
+        expect(OoRoute.fromJson(raw['json']).toJson(), raw['json']);
+        continue;
+      }
       final String refused;
       try {
         if (raw.containsKey('json')) {

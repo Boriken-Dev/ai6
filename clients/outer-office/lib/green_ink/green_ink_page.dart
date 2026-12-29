@@ -370,6 +370,24 @@ double _now() => DateTime.now().millisecondsSinceEpoch / 1000;
 /// What one read of a page's Operations gave: rows with their Operation, and what failed.
 typedef _Read<T> = ({List<(String, T)> rows, Map<String, String> failed});
 
+/// A read, and by Operation what the gateway says its list left out.
+typedef _Listed<T> = ({_Read<T> read, Map<String, String> leftOut});
+
+/// Reads each of [operations] with [load], keeping what each list left out.
+Future<_Listed<T>> _readListed<T>(
+  List<String> operations,
+  Future<List<T>> Function(String, {ValueChanged<String>? leftOut}) load,
+) async {
+  final leftOut = <String, String>{};
+  final read = await readEach<T>(
+    operations,
+    (operation) =>
+        load(operation, leftOut: (notice) => leftOut[operation] = notice),
+    const [],
+  );
+  return (read: read, leftOut: leftOut);
+}
+
 /// The Green ink inbox: steps Agents wait to take, each approved for a chosen time or
 /// rejected with a reason. Needs `approval.decide`.
 ///
@@ -402,7 +420,7 @@ class GreenInkPage extends StatefulWidget {
 }
 
 class _GreenInkPageState extends State<GreenInkPage> {
-  Future<_Read<GreenInkRequestSummary>>? _requests;
+  Future<_Listed<GreenInkRequestSummary>>? _requests;
   OoScope get _scope =>
       OoScope(widget.route, widget.board.greenInkInboxOperations);
 
@@ -425,7 +443,7 @@ class _GreenInkPageState extends State<GreenInkPage> {
     setState(() {
       _requests = shown.isEmpty
           ? null
-          : readEach(shown, widget.board.loadGreenInk, const []);
+          : _readListed(shown, widget.board.loadGreenInk);
     });
   }
 
@@ -504,7 +522,7 @@ class _GreenInkPageState extends State<GreenInkPage> {
             const Chip(label: Text('Demo data: decisions are off')),
           const SizedBox(height: 8),
           fill(
-            FutureBuilder<_Read<GreenInkRequestSummary>>(
+            FutureBuilder<_Listed<GreenInkRequestSummary>>(
               future: _requests,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
@@ -513,7 +531,7 @@ class _GreenInkPageState extends State<GreenInkPage> {
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                final read = snapshot.data!;
+                final (:read, :leftOut) = snapshot.data!;
                 final several = scope.shown.length > 1;
                 final agent = widget.route['agent'];
                 final mission = widget.route['mission_id'];
@@ -544,10 +562,15 @@ class _GreenInkPageState extends State<GreenInkPage> {
                 final failures = read.failed.isEmpty
                     ? null
                     : OoReadFailures(failed: read.failed, several: several);
+                final omitted = leftOut.isEmpty
+                    ? null
+                    : OoReadFailures(failed: leftOut, several: several);
                 if (requests.isEmpty) {
                   final empty = OoEmptyState(
                     icon: OoIconName.greenInk,
                     title: switch ((requestId, operationId)) {
+                      (null, _) when leftOut.isNotEmpty =>
+                        'No step that could be read is waiting for green ink.',
                       (null, _) => 'No steps are waiting for green ink.',
                       (_, null) =>
                         'Request $requestId is not waiting in an Operation '
@@ -568,6 +591,7 @@ class _GreenInkPageState extends State<GreenInkPage> {
                     children: [
                       if (heading == null) narrow,
                       ?failures,
+                      ?omitted,
                       fill(empty),
                     ],
                   );
@@ -597,6 +621,7 @@ class _GreenInkPageState extends State<GreenInkPage> {
                   children: [
                     if (heading == null) narrow,
                     ?failures,
+                    ?omitted,
                     fill(list),
                   ],
                 );
@@ -630,7 +655,7 @@ class ExpiredGreenInkPage extends StatefulWidget {
 }
 
 class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
-  Future<List<_Read<ExpiredGreenInkSummary>>>? _records;
+  Future<List<_Listed<ExpiredGreenInkSummary>>>? _records;
   bool _rearming = false;
 
   OoScope get _scope => OoScope(widget.route, widget.board.greenInkOperations);
@@ -655,8 +680,8 @@ class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
       _records = shown.isEmpty
           ? null
           : Future.wait([
-              readEach(shown, widget.board.loadExpiredGreenInk, const []),
-              readEach(shown, widget.board.loadRejectedGreenInk, const []),
+              _readListed(shown, widget.board.loadExpiredGreenInk),
+              _readListed(shown, widget.board.loadRejectedGreenInk),
             ]);
     });
   }
@@ -746,7 +771,7 @@ class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
           ),
           const SizedBox(height: 8),
           Expanded(
-            child: FutureBuilder<List<_Read<ExpiredGreenInkSummary>>>(
+            child: FutureBuilder<List<_Listed<ExpiredGreenInkSummary>>>(
               future: _records,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
@@ -755,15 +780,18 @@ class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
                 if (!snapshot.hasData) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                final read = snapshot.data![0];
-                final rejected = snapshot.data![1];
+                final (:read, :leftOut) = snapshot.data![0];
+                final (read: rejected, leftOut: rejectedLeftOut) =
+                    snapshot.data![1];
                 final several = scope.shown.length > 1;
                 if (read.rows.isEmpty && read.failed.isNotEmpty && !several) {
                   return Center(child: Text(read.failed.values.single));
                 }
                 if (read.rows.isEmpty &&
                     read.failed.isEmpty &&
-                    rejected.rows.isEmpty) {
+                    rejected.rows.isEmpty &&
+                    leftOut.isEmpty &&
+                    rejectedLeftOut.isEmpty) {
                   return const OoEmptyState(
                     icon: OoIconName.greenInk,
                     title: 'No step has expired without a decision.',
@@ -776,6 +804,8 @@ class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
                   children: [
                     if (read.failed.isNotEmpty)
                       OoReadFailures(failed: read.failed, several: several),
+                    if (leftOut.isNotEmpty)
+                      OoReadFailures(failed: leftOut, several: several),
                     for (final (_, record) in read.rows)
                       _ExpiredCard(
                         board: widget.board,
@@ -784,7 +814,7 @@ class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
                             ? null
                             : () => _rearm(record.request),
                       ),
-                    if (rejected.rows.isNotEmpty)
+                    if (rejected.rows.isNotEmpty || rejectedLeftOut.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         child: Text(
@@ -792,6 +822,8 @@ class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
+                    if (rejectedLeftOut.isNotEmpty)
+                      OoReadFailures(failed: rejectedLeftOut, several: several),
                     for (final (_, record) in rejected.rows)
                       _ExpiredCard(
                         board: widget.board,

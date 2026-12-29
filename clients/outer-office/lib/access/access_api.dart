@@ -5,34 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../forms/form_host.dart';
 import '../main.dart';
-
-/// The actions that mean something on an Operation: what a role bound at an Operation, or an
-/// Operation's own role, can hold. Universal Exports' `OPERATION_ACTIONS`.
-const operationActions = [
-  'access.manage',
-  'access.read',
-  'agent.configure',
-  'agent.read',
-  'approval.class',
-  'approval.decide',
-  'audit.read',
-  'cable.read',
-  'cable.send',
-  'charge.converse',
-  'issue.comment',
-  'issue.create',
-  'issue.link',
-  'issue.update',
-  'mission.control',
-  'mission.create',
-  'mission.read',
-  'mission.verify',
-  'pool.manage',
-  'pool.read',
-  'run.context',
-  'run.input',
-  'run.read',
-];
+import '../wire/vocabularies.dart';
 
 /// A change the gateway refused, in its words.
 class AccessRefused implements Exception {
@@ -508,7 +481,7 @@ String? actionBlock(
   required Set<String> cap,
 }) {
   if (operationScope) {
-    if (!operationActions.contains(action)) {
+    if (!Vocabularies.current.operationActions.contains(action)) {
       return 'An Operation role holds only Operation actions.';
     }
     if (!cap.contains(action)) {

@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 
 use ai6::directorates::registry::backend::*;
 use ai6::{
-    AgentLinkRecord, AssistantOwnAgentLimits, AuditRecord, AuthorizationRequest, Authorizer,
-    CodeBind, Directory, Limit, Lookup,
+    AgentAdapter, AgentLinkRecord, AssistantOwnAgentLimits, AuditRecord, AuthorizationRequest,
+    Authorizer, CodeBind, Directory, Limit, Lookup,
 };
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{Path, Query, State};
@@ -1366,6 +1366,8 @@ fn revoked_body<N: Serialize>(link_id: &str, tokens_withdrawn: N, audited: bool)
 #[derive(Serialize)]
 struct LinkList<'a> {
     links: Vec<LinkView<'a>>,
+    /// `[assistant.own_agent] adapters`: what the page shows a person to run behind a relay.
+    adapters: &'a [AgentAdapter],
 }
 
 /// `POST /v1/user/assistant/agent-links`: a one-time code that binds a relay to the person.
@@ -1480,7 +1482,18 @@ pub(crate) async fn list(
             )
         })
         .collect();
-    Ok(([(CACHE_CONTROL, "no-store")], Json(LinkList { links })).into_response())
+    let adapters = gateway
+        .assistant()
+        .map(|assistant| assistant.config().own_agent.adapters.clone())
+        .unwrap_or_default();
+    Ok((
+        [(CACHE_CONTROL, "no-store")],
+        Json(LinkList {
+            links,
+            adapters: &adapters,
+        }),
+    )
+        .into_response())
 }
 
 /// `DELETE /v1/user/assistant/agent-links/{id}`: revokes a link. The record is revoked, the link
@@ -1712,6 +1725,7 @@ mod bodies {
         lines.push(serde_json::to_string(&link_json(&link, true, true)).unwrap());
         let listed = LinkList {
             links: vec![link_json(&link, false, false)],
+            adapters: &[AgentAdapter::new("Ours", "ours --acp")],
         };
         lines.push(serde_json::to_string(&listed).unwrap());
         lines.push(serde_json::to_string(&created_body("c0de", 99.5, "sha256:cd")).unwrap());
@@ -1723,7 +1737,7 @@ mod bodies {
                 r#"{"tools":true,"link_id":"l1","person_id":"p1","label":"my \"relay\"","peer_id":"sha256:ab","created_at":10.5,"pending":true,"confirmed_at":null,"last_seen":null,"revoked_at":null,"connected":false}"#,
                 r#"{"tools":true,"link_id":"l1","person_id":"p1","label":"my \"relay\"","peer_id":"sha256:ab","created_at":10.5,"pending":false,"confirmed_at":11.0,"last_seen":12.25,"revoked_at":null,"connected":true}"#,
                 r#"{"tools":true,"link_id":"l1","person_id":"p1","label":"my \"relay\"","peer_id":"sha256:ab","created_at":10.5,"pending":false,"confirmed_at":11.0,"last_seen":12.25,"revoked_at":13.0,"connected":false}"#,
-                r#"{"links":[{"tools":false,"link_id":"l1","person_id":"p1","label":"my \"relay\"","peer_id":"sha256:ab","created_at":10.5,"pending":false,"confirmed_at":11.0,"last_seen":12.25,"revoked_at":13.0,"connected":false}]}"#,
+                r#"{"links":[{"tools":false,"link_id":"l1","person_id":"p1","label":"my \"relay\"","peer_id":"sha256:ab","created_at":10.5,"pending":false,"confirmed_at":11.0,"last_seen":12.25,"revoked_at":13.0,"connected":false}],"adapters":[{"name":"Ours","command":"ours --acp"}]}"#,
                 r#"{"code":"c0de","expires_at":99.5,"gateway_peer_id":"sha256:cd"}"#,
                 r#"{"revoked":true,"link_id":"l1","tokens_withdrawn":3,"audited":true}"#,
             ]

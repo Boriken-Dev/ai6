@@ -12,9 +12,9 @@ import '../shell/oo_markdown.dart';
 import '../shell/oo_shell.dart' show OoPage;
 import '../shell/operation_names.dart';
 import '../theme/oo_code.dart';
-import 'ai6_catalog.dart';
 import 'charts.dart';
 import 'entry_kind.dart';
+import 'views_catalog.dart';
 
 /// The bounds Universal Exports holds views to. It sends its own with each conversation
 /// (`view_limits` in the `ready` frame); the defaults are its defaults.
@@ -163,7 +163,11 @@ class AssistantView {
     final outer = _limits;
     _limits = limits;
     try {
-      return _compileInternal(json, catalog ?? _noopCatalog, live: live);
+      return _compileInternal(
+        json,
+        catalog ?? ViewsCatalog.current.undrawn,
+        live: live,
+      );
     } finally {
       _limits = outer;
     }
@@ -176,11 +180,6 @@ class AssistantView {
 
   void dispose() => _processor.dispose();
 }
-
-final CatalogImplementation _noopCatalog = ai6Catalog({
-  for (final name in ai6CatalogApi.components.keys)
-    name: (_, _, _, _) => const SizedBox.shrink(),
-});
 
 AssistantView _compileInternal(
   Object? raw,
@@ -261,8 +260,8 @@ AssistantView _compileInternal(
       if (sid is! String || sid.isEmpty) {
         throw FormatException('message $i: surfaceId must not be empty');
       }
-      if (cs['catalogId'] != ai6CatalogId) {
-        throw FormatException('message $i: catalogId must be "$ai6CatalogId"');
+      if (cs['catalogId'] != catalog.id) {
+        throw FormatException('message $i: catalogId must be "${catalog.id}"');
       }
       surfaceId = sid;
     } else if (msg['updateComponents'] case final Map uc) {
@@ -278,7 +277,7 @@ AssistantView _compileInternal(
         );
       }
     }
-    _checkCatalogRefs(msg);
+    _checkCatalogRefs(msg, catalog.id);
   }
   if (!seenCreate || surfaceId == null) {
     throw const FormatException('messages must start with createSurface');
@@ -355,26 +354,22 @@ AssistantView _compileInternal(
   return AssistantView._(title: title, surface: surface, processor: processor);
 }
 
-void _checkCatalogRefs(Object? value) {
+void _checkCatalogRefs(Object? value, String id) {
   if (value is List) {
     for (final item in value) {
-      _checkCatalogRefs(item);
+      _checkCatalogRefs(item, id);
     }
     return;
   }
   if (value is Map) {
-    if (value['catalogId'] case final Object cat when cat != ai6CatalogId) {
-      throw FormatException(
-        'catalogId must be "$ai6CatalogId", not ${jsonEncode(cat)}',
-      );
+    if (value['catalogId'] case final Object cat when cat != id) {
+      throw FormatException('catalogId must be "$id", not ${jsonEncode(cat)}');
     }
-    if (value['@catalogId'] case final Object cat when cat != ai6CatalogId) {
-      throw FormatException(
-        '@catalogId must be "$ai6CatalogId", not ${jsonEncode(cat)}',
-      );
+    if (value['@catalogId'] case final Object cat when cat != id) {
+      throw FormatException('@catalogId must be "$id", not ${jsonEncode(cat)}');
     }
     for (final entry in value.values) {
-      _checkCatalogRefs(entry);
+      _checkCatalogRefs(entry, id);
     }
   }
 }
@@ -383,6 +378,36 @@ class _ValidationState {
   int blocks = 0;
   int layouts = 0;
   int forms = 0;
+}
+
+/// The components the app has a widget for, and for those that are one of several drawings the
+/// property that says which and the ones the app draws.
+const _drawn = <String, (String, Set<String>)?>{
+  'Ai6View': null,
+  'Column': null,
+  'Row': null,
+  'Ai6Text': null,
+  'Ai6Table': null,
+  'Ai6KeyValues': null,
+  'Ai6Chart': ('chart', {'bar', 'line', 'pie'}),
+  'Ai6Schedule': null,
+  'Ai6Graph': ('layout', {'layered', 'tree'}),
+  'Ai6Svg': null,
+  'Ai6Card': ('card', {'mission', 'station', 'theater'}),
+  'Ai6Timeline': null,
+  'Ai6Diff': null,
+  'Ai6Form': null,
+};
+
+/// Whether the app can draw [type] with [props]: a gateway newer than the app has components,
+/// and drawings of one, that it cannot.
+bool _drawnHere(String type, Map<String, Object?> props) {
+  if (!_drawn.containsKey(type)) return false;
+  if (_drawn[type] case (final property, final drawings)) {
+    final drawing = props[property];
+    return drawing is! String || drawings.contains(drawing);
+  }
+  return true;
 }
 
 void _validateNodeTree(
@@ -400,7 +425,10 @@ void _validateNodeTree(
     state.forms++;
   }
   final resolved = _unwrapMap(node.props.peek());
-  switch (type) {
+  switch (_drawnHere(type, resolved) ? type : null) {
+    // The catalog has it, or the check against it would have refused the view.
+    case null:
+      break;
     case 'Ai6View':
       _optionalShort(resolved, 'title');
     case 'Column' || 'Row':
@@ -829,16 +857,6 @@ class ScheduleBlock {
   }
 }
 
-const graphNodeKinds = {
-  'operation',
-  'station',
-  'theater',
-  'mission',
-  'run',
-  'agent',
-  'other',
-};
-
 @immutable
 class GraphNode {
   const GraphNode({
@@ -902,17 +920,11 @@ class GraphBlock {
       if (!ids.add(id)) {
         throw FormatException('the node id ${jsonEncode(id)} is used twice');
       }
-      final kind = n['kind'] ?? 'other';
-      if (!graphNodeKinds.contains(kind)) {
-        throw const FormatException(
-          "a node's kind is operation, station, theater, mission, run, agent or other",
-        );
-      }
       nodes.add(
         GraphNode(
           id: id,
           label: _short(n['label'], 'a node label'),
-          kind: kind as String,
+          kind: _optionalShort(n, 'kind') ?? 'other',
           state: _optionalShort(n, 'state'),
           link: _optionalLink(n, 'link'),
         ),
@@ -1179,8 +1191,11 @@ class _AssistantViewCardState extends State<AssistantViewCard> {
   @override
   void initState() {
     super.initState();
+    ViewsCatalog.inForce.addListener(_catalogChanged);
     _rebuild();
   }
+
+  void _catalogChanged() => setState(_rebuild);
 
   @override
   void didUpdateWidget(AssistantViewCard oldWidget) {
@@ -1194,6 +1209,7 @@ class _AssistantViewCardState extends State<AssistantViewCard> {
 
   @override
   void dispose() {
+    ViewsCatalog.inForce.removeListener(_catalogChanged);
     widget.onCompiled?.call(null);
     _compiled?.dispose();
     super.dispose();
@@ -1218,8 +1234,24 @@ class _AssistantViewCardState extends State<AssistantViewCard> {
     widget.onCompiled?.call(_compiled);
   }
 
-  CatalogImplementation _buildCatalog() =>
-      ai6Catalog(widget.live ? _drawWhatItCan(_builders()) : _builders());
+  CatalogImplementation _buildCatalog() {
+    final builders = _drawKnown(_builders());
+    return ViewsCatalog.current.drawnBy(
+      widget.live ? _drawWhatItCan(builders) : builders,
+      otherwise: _asItCame,
+    );
+  }
+
+  /// [builders], each drawing [_asItCame] what the app has no drawing for.
+  Map<String, ComponentWidgetBuilder> _drawKnown(
+    Map<String, ComponentWidgetBuilder> builders,
+  ) => {
+    for (final MapEntry(key: type, value: builder) in builders.entries)
+      type: (context, node, props, buildChild) =>
+          _drawnHere(type, _rawProps(props))
+          ? builder(context, node, props, buildChild)
+          : _asItCame(context, node, props, buildChild),
+  };
 
   Map<String, ComponentWidgetBuilder> _builders() => {
     'Ai6View': (context, _, props, buildChild) {
@@ -1385,6 +1417,45 @@ class _AssistantViewCardState extends State<AssistantViewCard> {
     }
     return A2uiSurface(surface: surface);
   }
+}
+
+/// A component the app has no drawing for: its name, what it was given, and what is inside it.
+Widget _asItCame(
+  BuildContext context,
+  ComponentNode<ComponentImplementation> node,
+  ComponentProps props,
+  ChildWidgetBuilder buildChild,
+) {
+  final given = _unwrapMap(props as Map<String, Object?>);
+  final inside = node.props.peek()['children'];
+  return Column(
+    key: ValueKey('as-it-came-${node.componentId}'),
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 4,
+    children: [
+      Text(
+        '${revealInvisible(node.type)}: this version of the app shows it as it came.',
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+      _PairsView([
+        for (final MapEntry(:key, :value) in given.entries)
+          if (key != 'component' && key != 'children')
+            (
+              key,
+              value is Map || value is List
+                  ? jsonEncode(value, toEncodable: (held) => '$held')
+                  : value,
+            ),
+      ]),
+      if (inside is List)
+        for (final child in inside)
+          if (child is ComponentNode<ComponentImplementation>)
+            KeyedSubtree(
+              key: NodeKey(child.instanceId),
+              child: buildChild(child),
+            ),
+    ],
+  );
 }
 
 /// [builders] that draw a notice where a component cannot draw the data bound to it, in place

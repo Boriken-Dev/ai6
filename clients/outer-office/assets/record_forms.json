@@ -6300,6 +6300,58 @@
               "description": "Cables the longest `cable_read` returns, at least 1; a call for more is answered with this many.",
               "default": 1000,
               "x-null-reads-as": "none"
+            },
+            "adapters": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "title": "Agent",
+                    "description": "What the agent is called."
+                  },
+                  "command": {
+                    "type": "string",
+                    "title": "Command",
+                    "description": "The command line that starts it."
+                  },
+                  "note": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "title": "Note",
+                    "description": "What a person must know before running it."
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "command"
+                ]
+              },
+              "title": "Adapters shown as examples",
+              "description": "The adapters the **Your agents** page shows a person as examples, in this order; AI6 runs none of them.",
+              "default": [
+                {
+                  "name": "Claude (Node 22 or later)",
+                  "command": "npx -y @agentclientprotocol/claude-agent-acp@0.99.1",
+                  "note": "Set CLAUDE_CODE_EXECUTABLE to the claude binary it drives."
+                },
+                {
+                  "name": "Codex (Node 22 or later)",
+                  "command": "npx -y @agentclientprotocol/codex-acp@2.5.0"
+                },
+                {
+                  "name": "Gemini",
+                  "command": "gemini --acp"
+                },
+                {
+                  "name": "Grok",
+                  "command": "grok agent stdio"
+                }
+              ]
             }
           },
           "additionalProperties": false,
@@ -6339,7 +6391,26 @@
             "touch_every": 60.0,
             "busy_retry": 5.0,
             "cables_page": 20,
-            "cables_max_page": 1000
+            "cables_max_page": 1000,
+            "adapters": [
+              {
+                "name": "Claude (Node 22 or later)",
+                "command": "npx -y @agentclientprotocol/claude-agent-acp@0.99.1",
+                "note": "Set CLAUDE_CODE_EXECUTABLE to the claude binary it drives."
+              },
+              {
+                "name": "Codex (Node 22 or later)",
+                "command": "npx -y @agentclientprotocol/codex-acp@2.5.0"
+              },
+              {
+                "name": "Gemini",
+                "command": "gemini --acp"
+              },
+              {
+                "name": "Grok",
+                "command": "grok agent stdio"
+              }
+            ]
           }
         },
         "external": {

@@ -5,6 +5,7 @@ import '../main.dart';
 import '../shell/oo_freshness.dart';
 import '../theme/oo_theme.dart';
 import 'reports_model.dart';
+import '../wire/vocabularies.dart';
 
 /// The ways a person waits, as the length an `awaiting` or `later` assessment names.
 const _units = <(String, int)>[
@@ -66,7 +67,16 @@ class AssessReportDialog extends StatefulWidget {
 }
 
 class _AssessReportDialogState extends State<AssessReportDialog> {
-  String _verdict = 'mission';
+  String _verdict = _verdicts.contains('mission')
+      ? 'mission'
+      : _verdicts.firstOrNull ?? 'mission';
+
+  /// The verdicts offered: accepting a Report has a button of its own.
+  static List<String> get _verdicts => [
+    for (final verdict in Vocabularies.current.reportVerdicts.words)
+      if (verdict != 'accepted') verdict,
+  ];
+
   final _reason = TextEditingController();
   final _mission = TextEditingController();
   final _question = TextEditingController();
@@ -190,6 +200,7 @@ class _AssessReportDialogState extends State<AssessReportDialog> {
     final tokens = OoTokens.of(context);
     final text = Theme.of(context).textTheme;
     final source = widget.report.isSourceItem;
+    final words = Vocabularies.current;
     return AlertDialog(
       title: Text(
         'Assess ${revealInvisible(widget.report.title ?? widget.report.id)}',
@@ -207,11 +218,11 @@ class _AssessReportDialogState extends State<AssessReportDialog> {
                 isExpanded: true,
                 decoration: const InputDecoration(labelText: 'Assess as'),
                 items: [
-                  for (final MapEntry(:key, :value) in reportVerdicts.entries)
+                  for (final verdict in _verdicts)
                     DropdownMenuItem(
-                      value: key,
+                      value: verdict,
                       child: Text(
-                        _describe(key, value),
+                        _describe(verdict, words.reportVerdicts.label(verdict)),
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -396,8 +407,8 @@ class _AssessReportDialogState extends State<AssessReportDialog> {
                     label: 'Likelihood',
                     value: _likelihood,
                     options: [
-                      for (final (wire, words, band) in reportLikelihoods)
-                        (wire, '$words ($band)'),
+                      for (final word in words.reportLikelihoods.words)
+                        (word, words.reportLikelihoods.label(word)),
                     ],
                     onChanged: _sending
                         ? null
@@ -407,7 +418,8 @@ class _AssessReportDialogState extends State<AssessReportDialog> {
                     label: 'Confidence',
                     value: _confidence,
                     options: [
-                      for (final name in reportConfidences) (name, name),
+                      for (final word in words.reportConfidences.words)
+                        (word, words.reportConfidences.label(word)),
                     ],
                     onChanged: _sending
                         ? null
@@ -676,12 +688,11 @@ class _Standing extends StatelessWidget {
               dense: true,
               contentPadding: EdgeInsets.zero,
               title: Text(revealInvisible(report.title ?? report.id)),
-              subtitle: Text(
-                reportOutcomes[report.resolution?.outcome] ??
-                    report.resolution?.outcome ??
-                    report.state ??
-                    '',
-              ),
+              subtitle: Text(switch (report.resolution?.outcome) {
+                final String outcome =>
+                  Vocabularies.current.reportOutcomes.label(outcome),
+                null => report.state ?? '',
+              }),
               trailing: OoTime(report.resolution?.at ?? report.updated),
               onTap: () => onOpen(report.id),
             ),
@@ -692,7 +703,5 @@ class _Standing extends StatelessWidget {
 
   String _words(List<String> outcomes) => outcomes.isEmpty
       ? 'none'
-      : outcomes
-            .map((outcome) => reportOutcomes[outcome] ?? outcome)
-            .join(', ');
+      : outcomes.map(Vocabularies.current.reportOutcomes.label).join(', ');
 }

@@ -108,8 +108,9 @@ extension MissionBoardBoardGreenInk on MissionBoard {
 
   /// The requests of an Operation a person rejected, the newest first.
   Future<List<ExpiredGreenInkSummary>> loadRejectedGreenInk(
-    String operationId,
-  ) async {
+    String operationId, {
+    ValueChanged<String>? leftOut,
+  }) async {
     if (demo) {
       return const [];
     }
@@ -123,6 +124,7 @@ extension MissionBoardBoardGreenInk on MissionBoard {
         'The gateway refused the rejected green ink.',
       );
     }
+    _noteLeftOut(response, leftOut);
     return [
       for (final record in jsonDecode(response.body) as List<dynamic>)
         ExpiredGreenInkSummary.fromJson(record as Map<String, dynamic>),
@@ -358,4 +360,11 @@ String? _whyRefused(String body) {
   if (decoded is Map) return decoded['error'] as String?;
   final said = body.trim();
   return said.isEmpty ? null : said;
+}
+
+/// Tells [leftOut] the gateway's note of the stored records a list does not hold, those it
+/// could not read (`N records unreadable: ids`).
+void _noteLeftOut(http.Response response, ValueChanged<String>? leftOut) {
+  final notice = response.headers['x-ai6-unreadable'];
+  if (notice != null && notice.isNotEmpty) leftOut?.call('Left out: $notice');
 }

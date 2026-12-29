@@ -1068,7 +1068,8 @@ A secret's value is read by a **secret provider**, a Guatiao provider of kind `a
 `[secret.<name>]` names one with `provider` (default `file`) and the secret there with `key`
 (default the secret's name); whatever further fields that provider declares sit beside them, flat.
 `provider`, `key`, `secret`, `env`, `green_ink`, `kinds` and `targets` are AI6's, and a provider
-that declares one of them as a field of its own is refused when the Station builds it.
+that declares one of them as a field of its own is refused when the Station builds it. Outer Office lists
+the providers on its **Vault** page, under **Connections**.
 
 Three are built in, so they work before anything loads:
 
@@ -1125,7 +1126,7 @@ key; the gateway reports a request done only for such an answer and, for a grant
 record of the scope shows it. Any other answer leaves it `pending` with `unverified` saying why, and a Station
 asked still takes it.
 
-Outer Office does the same on the Roster page, under the Secrets kind: a "Secret values" section lists
+Outer Office does the same on its **Vault** page, under **Secrets**: a "Secret values" section lists
 names, scopes and revisions, and a person with `config.manage` on `config:secrets` writes a value
 (`put`, `rotate`), grants or revokes a Station, or rotates a scope key. The value goes in a masked box that
 is emptied when the request is sent, is never shown back and is kept nowhere; the page then reads the

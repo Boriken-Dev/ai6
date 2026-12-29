@@ -180,6 +180,7 @@ extension MissionBoardBoardSignIn on MissionBoard {
     await runtimeReady;
     final token = accessToken = body['token'] as String;
     _preferencesReady = false;
+    unawaited(_readDescriptions(token));
     if (deploymentConfig != null) {
       _poll?.cancel();
       try {
@@ -206,6 +207,41 @@ extension MissionBoardBoardSignIn on MissionBoard {
       _cacheLook();
     }
     _preferencesReady = true;
+    notifyListeners();
+  }
+
+  /// Reads the gateway's word lists and its catalog of views. What it does not serve, being
+  /// older than the app, or cannot answer stays as the app was built with.
+  Future<void> _readDescriptions(String token) async {
+    Future<Object?> read(String path) async {
+      try {
+        final response = await _client.get(
+          apiOrigin.resolve(path),
+          headers: {'authorization': 'Bearer $token'},
+        );
+        return response.statusCode == 200 ? jsonDecode(response.body) : null;
+      } on Object {
+        return null;
+      }
+    }
+
+    final (words, catalog) = await (
+      read('/v1/user/schemas'),
+      read('/v1/user/view-catalog'),
+    ).wait;
+    if (accessToken != token) return;
+    if (catalog != null) {
+      try {
+        ViewsCatalog.use(ViewsCatalog.parse(catalog));
+      } on Object {
+        // A catalog of a protocol the app does not read: its own draws what both have.
+      }
+    }
+    if (words == null) return;
+    Vocabularies.current = Vocabularies.parse(
+      words,
+      fallback: Vocabularies.bundled,
+    );
     notifyListeners();
   }
 
@@ -274,6 +310,8 @@ extension MissionBoardBoardSignIn on MissionBoard {
     if (response?.statusCode == 200) {
       try {
         _tokenTimes(jsonDecode(response!.body) as Map<String, dynamic>);
+        // The gateway may have been replaced by a newer one since.
+        unawaited(_readDescriptions(token));
         return;
       } on Object {
         // An unreadable answer counts as a failed one.

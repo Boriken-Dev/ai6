@@ -876,6 +876,13 @@ pub ai6::directorates::m::assistant::RepoKind::Remote
 impl ai6::directorates::m::assistant::RepoKind
 pub fn ai6::directorates::m::assistant::RepoKind::local_path(&str) -> core::option::Option<std::path::PathBuf>
 pub fn ai6::directorates::m::assistant::RepoKind::of(&str) -> core::result::Result<Self, alloc::string::String>
+#[non_exhaustive] pub struct ai6::directorates::m::assistant::AgentAdapter
+pub ai6::directorates::m::assistant::AgentAdapter::command: alloc::string::String
+pub ai6::directorates::m::assistant::AgentAdapter::name: alloc::string::String
+pub ai6::directorates::m::assistant::AgentAdapter::note: core::option::Option<alloc::string::String>
+impl ai6::AgentAdapter
+pub fn ai6::AgentAdapter::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::AgentAdapter::with_note(self, impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::assistant::AssistantDeskLimits
 pub ai6::directorates::m::assistant::AssistantDeskLimits::call_margin: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantDeskLimits::clone_bytes: ai6_api::limit::Limit
@@ -998,6 +1005,7 @@ pub fn ai6::directorates::m::assistant::AssistantNarrowingBuilder::network(self,
 pub fn ai6::directorates::m::assistant::AssistantNarrowingBuilder::skills(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::assistant::AssistantNarrowingBuilder::unsandboxed_scripts(self, bool) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::assistant::AssistantOwnAgentLimits
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::adapters: alloc::vec::Vec<ai6::AgentAdapter>
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::card_input_bytes: ai6_api::limit::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::code_timeout: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::code_ttl: ai6::bounds::Seconds
@@ -18083,6 +18091,71 @@ pub struct ai6::wire::agents::LowerClearance
 pub ai6::wire::agents::LowerClearance::clearance: alloc::string::String
 pub ai6::wire::agents::LowerClearance::expires_in_secs: core::option::Option<u64>
 pub ai6::wire::agents::LowerClearance::reason: alloc::string::String
+pub mod ai6::wire::app_routes
+pub enum ai6::wire::app_routes::Kind
+pub ai6::wire::app_routes::Kind::Identifier
+pub ai6::wire::app_routes::Kind::List
+pub ai6::wire::app_routes::Kind::OneOf(&'static [&'static str])
+pub ai6::wire::app_routes::Kind::States
+pub ai6::wire::app_routes::Kind::Text
+pub enum ai6::wire::app_routes::Page
+pub ai6::wire::app_routes::Page::Access
+pub ai6::wire::app_routes::Page::Agents
+pub ai6::wire::app_routes::Page::Audit
+pub ai6::wire::app_routes::Page::Briefings
+pub ai6::wire::app_routes::Page::Charges
+pub ai6::wire::app_routes::Page::Compartments
+pub ai6::wire::app_routes::Page::GreenInk
+pub ai6::wire::app_routes::Page::Loadouts
+pub ai6::wire::app_routes::Page::McpServers
+pub ai6::wire::app_routes::Page::Missions
+pub ai6::wire::app_routes::Page::NewMission
+pub ai6::wire::app_routes::Page::Operations
+pub ai6::wire::app_routes::Page::Overlays
+pub ai6::wire::app_routes::Page::Overview
+pub ai6::wire::app_routes::Page::OwnAgent
+pub ai6::wire::app_routes::Page::Pages
+pub ai6::wire::app_routes::Page::Pools
+pub ai6::wire::app_routes::Page::Profile
+pub ai6::wire::app_routes::Page::Reports
+pub ai6::wire::app_routes::Page::Roster
+pub ai6::wire::app_routes::Page::Runs
+pub ai6::wire::app_routes::Page::Sandboxes
+pub ai6::wire::app_routes::Page::Secrets
+pub ai6::wire::app_routes::Page::Sleepers
+pub ai6::wire::app_routes::Page::Stations
+pub ai6::wire::app_routes::Page::SystemSettings
+pub ai6::wire::app_routes::Page::Tasks
+pub ai6::wire::app_routes::Page::Theaters
+pub ai6::wire::app_routes::Page::Timeline
+impl ai6::wire::app_routes::Page
+pub const ai6::wire::app_routes::Page::ALL: [Self; 29]
+pub fn ai6::wire::app_routes::Page::field(self, &str) -> core::result::Result<(&'static str, ai6::wire::app_routes::Kind), alloc::string::String>
+pub fn ai6::wire::app_routes::Page::fields(self) -> &'static [(&'static str, ai6::wire::app_routes::Kind)]
+pub const fn ai6::wire::app_routes::Page::name(self) -> &'static str
+pub fn ai6::wire::app_routes::Page::named(&str) -> core::result::Result<Self, alloc::string::String>
+pub const ai6::wire::app_routes::ACCESS_SORTS: &[&str]
+pub const ai6::wire::app_routes::ACCESS_TABS: &[&str]
+pub const ai6::wire::app_routes::AGENT_SORTS: &[&str]
+pub const ai6::wire::app_routes::AGENT_TABS: &[&str]
+pub const ai6::wire::app_routes::AUDIT_SORTS: &[&str]
+pub const ai6::wire::app_routes::BRIEFING_TABS: &[&str]
+pub const ai6::wire::app_routes::CHARGE_TABS: &[&str]
+pub const ai6::wire::app_routes::GREEN_INK_TABS: &[&str]
+pub const ai6::wire::app_routes::MISSION_SORTS: &[&str]
+pub const ai6::wire::app_routes::MISSION_TABS: &[&str]
+pub const ai6::wire::app_routes::MISSION_VIA: &[&str]
+pub const ai6::wire::app_routes::OPERATION_TABS: &[&str]
+pub const ai6::wire::app_routes::ORDERS: &[&str]
+pub const ai6::wire::app_routes::POOL_SORTS: &[&str]
+pub const ai6::wire::app_routes::PROFILE_TABS: &[&str]
+pub const ai6::wire::app_routes::REPORT_SORTS: &[&str]
+pub const ai6::wire::app_routes::ROSTER_KINDS: &[&str]
+pub const ai6::wire::app_routes::RUN_SORTS: &[&str]
+pub const ai6::wire::app_routes::STATES: [&str; 11]
+pub const ai6::wire::app_routes::STATION_TABS: &[&str]
+pub const ai6::wire::app_routes::SYSTEM_SECTIONS: &[&str]
+pub const ai6::wire::app_routes::TIMELINE_SORTS: &[&str]
 pub mod ai6::wire::assistant_events
 pub enum ai6::wire::assistant_events::LinkStatus
 pub ai6::wire::assistant_events::LinkStatus::Connected
@@ -19467,6 +19540,13 @@ pub ai6::wire::trials::QueuedTrial::baseline: alloc::string::String
 pub ai6::wire::trials::QueuedTrial::handle: core::option::Option<alloc::string::String>
 pub ai6::wire::trials::QueuedTrial::mission_id: alloc::string::String
 pub ai6::wire::trials::QueuedTrial::trial: ai6::directorates::registry::trials::Trial
+pub mod ai6::wire::vocabularies
+pub struct ai6::wire::vocabularies::VocabularySchema(_)
+pub const ai6::wire::vocabularies::BRIEF_STATES: [&str; 5]
+pub const ai6::wire::vocabularies::CONFIG_KINDS: [(&str, ai6::directorates::m::config::ConfigRecord); 17]
+pub const ai6::wire::vocabularies::ROSTER_KINDS: [(&str, ai6::directorates::m::config::ConfigRecord); 8]
+pub fn ai6::wire::vocabularies::vocabularies() -> core::result::Result<ai6::wire::vocabularies::VocabularySchema, guatiao::schema::doc::DocError>
+pub fn ai6::wire::vocabularies::vocabulary(&str) -> core::result::Result<core::option::Option<ai6::wire::vocabularies::VocabularySchema>, guatiao::schema::doc::DocError>
 pub enum ai6::wire::Attention
 pub ai6::wire::Attention::NeedsPerson
 pub ai6::wire::Attention::WorthALook
@@ -20927,6 +21007,13 @@ pub fn ai6::directorates::m::roster::Agent::has_role(&self, &str) -> bool
 pub fn ai6::directorates::m::roster::Agent::new(impl core::convert::Into<alloc::string::String>) -> Self
 impl core::convert::From<&ai6::directorates::m::roster::Agent> for ai6::directorates::m::placement::AgentFacts
 pub fn ai6::directorates::m::placement::AgentFacts::from(&ai6::directorates::m::roster::Agent) -> Self
+#[non_exhaustive] pub struct ai6::AgentAdapter
+pub ai6::AgentAdapter::command: alloc::string::String
+pub ai6::AgentAdapter::name: alloc::string::String
+pub ai6::AgentAdapter::note: core::option::Option<alloc::string::String>
+impl ai6::AgentAdapter
+pub fn ai6::AgentAdapter::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::AgentAdapter::with_note(self, impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::AgentCard
 pub ai6::AgentCard::agent: alloc::string::String
 pub ai6::AgentCard::routes: alloc::vec::Vec<ai6::directorates::m::scorecard::RouteCard>
@@ -21513,6 +21600,7 @@ pub fn ai6::directorates::m::assistant::AssistantNarrowingBuilder::network(self,
 pub fn ai6::directorates::m::assistant::AssistantNarrowingBuilder::skills(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::assistant::AssistantNarrowingBuilder::unsandboxed_scripts(self, bool) -> Self
 #[non_exhaustive] pub struct ai6::AssistantOwnAgentLimits
+pub ai6::AssistantOwnAgentLimits::adapters: alloc::vec::Vec<ai6::AgentAdapter>
 pub ai6::AssistantOwnAgentLimits::card_input_bytes: ai6_api::limit::Limit
 pub ai6::AssistantOwnAgentLimits::code_timeout: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::code_ttl: ai6::bounds::Seconds

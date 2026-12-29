@@ -45,7 +45,9 @@ pub use pools::{
     RouteStanding, SIGN_IN_FILE, check_strategies, choose_pools, choose_route, default_provider_of,
     is_default_provider, legacy_credential_keys,
 };
-pub(crate) use pools::{GATEWAY_KIND, provider_for, provider_kind, provider_settings};
+pub(crate) use pools::{
+    GATEWAY_KIND, harness_kinds, provider_for, provider_kind, provider_settings,
+};
 pub use sandbox::{SandboxError, SandboxRequest};
 pub use secret_kind::{
     SecretFields, SecretKeeper, SecretProvider, SecretProviderOffers, SecretProviderWrapper,

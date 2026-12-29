@@ -99,7 +99,24 @@ class FakeGreenInk {
 
   Map<String, Object?> _current() => customRequest ?? pendingRequest();
 
+  /// The `x-ai6-unreadable` a list answers with, by the end of its path.
+  final unreadable = <String, String>{};
+
   http.Response answer(http.Request request) {
+    final response = _answer(request);
+    for (final MapEntry(key: end, value: notice) in unreadable.entries) {
+      if (request.url.path.endsWith(end)) {
+        return http.Response.bytes(
+          response.bodyBytes,
+          response.statusCode,
+          headers: {...response.headers, 'x-ai6-unreadable': notice},
+        );
+      }
+    }
+    return response;
+  }
+
+  http.Response _answer(http.Request request) {
     final path = request.url.path;
     if (failing.contains(request.url.pathSegments[3])) {
       return http.Response('{"error":"down"}', 503);
@@ -576,6 +593,86 @@ void main() {
     );
     expect(find.text('Reopen'), findsNothing);
     expect(find.textContaining('A rejection stands'), findsNothing);
+  });
+
+  testWidgets('the inbox says above the list what it left out', (tester) async {
+    const notice = '2 records unreadable: green-ink-7, green-ink-9';
+    final gateway = FakeGreenInk()..unreadable['/green-ink'] = notice;
+    final board = await signedIn(gateway);
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+    await tester.tap(tabOf('Inbox'));
+    await tester.pumpAndSettle();
+
+    final said = find.text('Left out: $notice');
+    expect(said, findsOneWidget);
+    expect(
+      tester.getBottomLeft(said).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.text('Review and sign…')).dy),
+    );
+
+    // Nothing readable waits: the page does not say nothing waits.
+    gateway.decided = true;
+    await tester.tap(find.byTooltip('Refresh green ink'));
+    await tester.pumpAndSettle();
+    expect(said, findsOneWidget);
+    expect(find.text('No steps are waiting for green ink.'), findsNothing);
+    expect(
+      find.text('No step that could be read is waiting for green ink.'),
+      findsOneWidget,
+    );
+
+    gateway.unreadable.clear();
+    await tester.tap(find.byTooltip('Refresh green ink'));
+    await tester.pumpAndSettle();
+    expect(said, findsNothing);
+    expect(find.text('No steps are waiting for green ink.'), findsOneWidget);
+  });
+
+  testWidgets('the Expired tab says what each of its lists left out', (
+    tester,
+  ) async {
+    final gateway = FakeGreenInk()
+      ..unreadable['/green-ink/expired'] = '1 record unreadable: old-1'
+      ..unreadable['/green-ink/rejected'] = '1 record unreadable: old-2';
+    await expiredTab(tester, gateway);
+
+    final expired = find.text('Left out: 1 record unreadable: old-1');
+    final rejected = find.text('Left out: 1 record unreadable: old-2');
+    expect(expired, findsOneWidget);
+    expect(rejected, findsOneWidget);
+    final card = find.text('push · origin:refs/heads/main');
+    expect(
+      tester.getBottomLeft(expired).dy,
+      lessThanOrEqualTo(tester.getTopLeft(card).dy),
+    );
+    // The rejected list is empty and still says what it left out.
+    expect(find.textContaining('A rejection stands'), findsOneWidget);
+
+    // Neither list holds a readable record: the page does not say there is none.
+    gateway.rearmed = true;
+    await tester.tap(find.byTooltip('Refresh expired green ink'));
+    await tester.pumpAndSettle();
+    expect(card, findsNothing);
+    expect(expired, findsOneWidget);
+    expect(rejected, findsOneWidget);
+    expect(find.text('No step has expired without a decision.'), findsNothing);
+  });
+
+  testWidgets('a note of what was left out names its Operation when several '
+      'are shown', (tester) async {
+    final gateway = FakeGreenInk()
+      ..unreadable['/G/green-ink'] = '1 record unreadable: old-1';
+    final board = await signedIn(gateway, operations: const ['G', 'L']);
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+    await tester.tap(tabOf('Inbox'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Operation G: Left out: 1 record unreadable: old-1'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Left out'), findsOneWidget);
   });
 
   testWidgets('All Operations is the inbox, each request signed in its own', (

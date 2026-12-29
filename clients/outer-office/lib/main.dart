@@ -38,6 +38,7 @@ import 'assistant/chat_region.dart';
 import 'assistant/chat_frame.dart';
 import 'assistant/chat_window.dart';
 import 'assistant/demo_conversation.dart';
+import 'assistant/views_catalog.dart';
 import 'assistant/mission_draft.dart';
 import 'assistant/navigation_card.dart';
 import 'assistant/own_agent_chat.dart' show OwnAgentLinks;
@@ -129,6 +130,7 @@ import 'shell/attention_counts.dart' show attentionCount;
 import 'widgets/oo_copy.dart' show copyToClipboard;
 import 'widgets/oo_inline.dart';
 import 'widgets/oo_principals.dart';
+import 'wire/vocabularies.dart';
 
 part 'board/access.dart';
 part 'board/agents.dart';
@@ -958,6 +960,14 @@ class MissionBoard extends ChangeNotifier
   /// When [source] was last read successfully; `null` before it was.
   DateTime? lastUpdated(BoardSource source) => _lastGood[source];
 
+  /// Whether the gateway refused the person's profile (403): the sign-in stands, and nothing
+  /// read before it is held or taken in until the profile is read again with a 200.
+  bool get accessRefused =>
+      freshness(BoardSource.profile) == OoFreshness.noAccess;
+
+  /// Whether what a read begun under [token] brings back may still be taken in.
+  bool _takes(String token) => accessToken == token && !accessRefused;
+
   /// Whether the gateway answered nothing usable to the last read of the board, so what is
   /// shown is the last it said.
   bool get unreachable => switch (freshness(BoardSource.board)) {
@@ -978,9 +988,10 @@ class MissionBoard extends ChangeNotifier
   }
 
   /// A read of [source] failed: its last data stays, marked stale, or it is unavailable when
-  /// there never was any; a 403 means the person may not see it.
+  /// there never was any; a 403 means the person may not see it, and only a 200 takes that back.
   void _failed(BoardSource source, {bool forbidden = false}) {
-    _freshness[source] = forbidden
+    if (forbidden) _lastGood.remove(source);
+    _freshness[source] = forbidden || _freshness[source] == OoFreshness.noAccess
         ? OoFreshness.noAccess
         : _lastGood.containsKey(source)
         ? OoFreshness.stale
@@ -1009,6 +1020,9 @@ class MissionBoard extends ChangeNotifier
   }
 
   UserSessionSummary? _userSession;
+
+  /// Who signed in, kept while a refusal holds no profile: sign-out forgets what was theirs.
+  String? _personId;
   UserSessionSummary? get userSession => _userSession;
   set userSession(UserSessionSummary? session) {
     if (!setEquals(_searchAccess(_userSession), _searchAccess(session))) {
@@ -1020,6 +1034,7 @@ class MissionBoard extends ChangeNotifier
       _agentLinksForbidden = false;
     }
     _userSession = session;
+    if (session != null) _personId = session.personId;
     OperationNames.use({
       for (final operation
           in session?.operations ?? const <UserOperationAccess>[])
@@ -1917,7 +1932,7 @@ class MissionBoard extends ChangeNotifier
     // What is known in the Operations read through a compartment, and the guides shipped with
     // the build, are found by a search of every scope; a Report the scopes gave is kept as it is.
     final found = await _sweep<ReportsRead>(
-      knowledgeKinds,
+      Vocabularies.current.reportKinds.words,
       (kind) async => [
         ReportsRead.fromJson(
           await _reportsCall(
@@ -2131,7 +2146,11 @@ class MissionBoard extends ChangeNotifier
 
   List<AgentLink> _demoAgentLinks = const [];
 
-  /// The person's own-agent links (`GET /v1/user/assistant/agent-links`), oldest first.
+  @override
+  List<AgentAdapter> agentAdapters = const [];
+
+  /// The person's own-agent links (`GET /v1/user/assistant/agent-links`), oldest first; with
+  /// them come the [agentAdapters].
   @override
   Future<List<AgentLink>> loadAgentLinks() async {
     if (demo) return List<AgentLink>.unmodifiable(_demoAgentLinks);
@@ -2167,6 +2186,9 @@ class MissionBoard extends ChangeNotifier
       notifyListeners();
     }
     final body = jsonDecode(response.body) as Map<String, dynamic>;
+    if (epoch == _searchEpoch) {
+      agentAdapters = AgentAdapter.listFromJson(body['adapters']);
+    }
     return [
       for (final raw in (body['links'] as List<dynamic>? ?? const []))
         AgentLink.fromJson(raw as Map<String, dynamic>),
@@ -2517,7 +2539,10 @@ class MissionBoard extends ChangeNotifier
     ),
   ];
 
-  Future<List<GreenInkRequestSummary>> loadGreenInk(String operationId) async {
+  Future<List<GreenInkRequestSummary>> loadGreenInk(
+    String operationId, {
+    ValueChanged<String>? leftOut,
+  }) async {
     if (demo) return _demoGreenInk();
     final path = canDecideGreenInk(operationId)
         ? '/v1/user/operations/${Uri.encodeComponent(operationId)}/green-ink'
@@ -2533,6 +2558,7 @@ class MissionBoard extends ChangeNotifier
         'The gateway refused the green ink inbox.',
       );
     }
+    _noteLeftOut(response, leftOut);
     return [
       for (final request in jsonDecode(response.body) as List<dynamic>)
         GreenInkRequestSummary.fromJson(request as Map<String, dynamic>),
@@ -2543,8 +2569,9 @@ class MissionBoard extends ChangeNotifier
 
   /// The requests of an Operation that expired with no decision, the newest first.
   Future<List<ExpiredGreenInkSummary>> loadExpiredGreenInk(
-    String operationId,
-  ) async {
+    String operationId, {
+    ValueChanged<String>? leftOut,
+  }) async {
     if (demo) {
       return [
         ExpiredGreenInkSummary(
@@ -2563,6 +2590,7 @@ class MissionBoard extends ChangeNotifier
         'The gateway refused the expired green ink.',
       );
     }
+    _noteLeftOut(response, leftOut);
     return [
       for (final record in jsonDecode(response.body) as List<dynamic>)
         ExpiredGreenInkSummary.fromJson(record as Map<String, dynamic>),
@@ -2715,11 +2743,14 @@ class MissionBoard extends ChangeNotifier
         return;
       }
       var failed = false;
-      // Parses a 200 into [source]'s data; anything else leaves the data and marks it.
+      final wasRefused = accessRefused;
+      // Parses a 200 into [source]'s data; a 403 [drop]s it, and any other failure leaves it
+      // and marks it.
       void settle(
         BoardSource source,
         http.Response? response,
         void Function(String body) apply,
+        void Function() drop,
       ) {
         if (response?.statusCode == 200) {
           try {
@@ -2731,18 +2762,31 @@ class MissionBoard extends ChangeNotifier
           }
         }
         // A refusal is the person's access, not a failure to reach the gateway.
-        if (response?.statusCode != 403) failed = true;
-        _failed(source, forbidden: response?.statusCode == 403);
+        final forbidden = response?.statusCode == 403;
+        if (forbidden) {
+          drop();
+        } else {
+          failed = true;
+        }
+        _failed(source, forbidden: forbidden);
       }
 
-      if (reads.contains(BoardRead.board)) {
+      // First: what it says decides whether anything else is taken in.
+      if (reads.contains(BoardRead.profile)) {
+        settle(BoardSource.profile, responses[3], (body) {
+          userSession = UserSessionSummary.fromJson(
+            jsonDecode(body) as Map<String, dynamic>,
+          );
+        }, _refuseAccess);
+      }
+      if (reads.contains(BoardRead.board) && !accessRefused) {
         settle(BoardSource.board, responses[0], (body) {
           runs = (jsonDecode(body) as List<dynamic>)
               .map((item) => RunSummary.fromJson(item as Map<String, dynamic>))
               .toList(growable: false);
-        });
+        }, () => runs = const []);
       }
-      if (reads.contains(BoardRead.missions)) {
+      if (reads.contains(BoardRead.missions) && !accessRefused) {
         settle(BoardSource.missions, responses[1], (body) {
           final missions = (jsonDecode(body) as List<dynamic>)
               .cast<Map<String, dynamic>>()
@@ -2781,23 +2825,16 @@ class MissionBoard extends ChangeNotifier
                 (mission.operationId, mission.missionId):
                     MissionDisposition.fromWire(disposition),
           };
-        });
+        }, _dropMissions);
       }
-      if (reads.contains(BoardRead.stations)) {
+      if (reads.contains(BoardRead.stations) && !accessRefused) {
         settle(BoardSource.stations, responses[2], (body) {
           stationBoard = StationBoardSummary.fromJson(
             jsonDecode(body) as Map<String, dynamic>,
           );
-        });
+        }, _dropStations);
       }
-      if (reads.contains(BoardRead.profile)) {
-        settle(BoardSource.profile, responses[3], (body) {
-          userSession = UserSessionSummary.fromJson(
-            jsonDecode(body) as Map<String, dynamic>,
-          );
-        });
-      }
-      if (reads.contains(BoardRead.attention)) {
+      if (reads.contains(BoardRead.attention) && !accessRefused) {
         // Not a failure of the board when it is missing: the summary says it is not read.
         final response = responses[4];
         if (response?.statusCode == 200) {
@@ -2810,34 +2847,39 @@ class MissionBoard extends ChangeNotifier
             _failed(BoardSource.attention);
           }
         } else {
-          _failed(
-            BoardSource.attention,
-            forbidden: response?.statusCode == 403,
+          final forbidden = response?.statusCode == 403;
+          if (forbidden) attention = null;
+          _failed(BoardSource.attention, forbidden: forbidden);
+        }
+      }
+      // A sweep that ends after a sign-out or a refusal is of the access before it.
+      if (reads.contains(BoardRead.heldBriefs) && !accessRefused) {
+        final sweep = await _sweep(proposalOperations, loadHeldBriefs);
+        if (_takes(token)) {
+          heldBriefs = _settle(BoardSource.heldBriefs, sweep, heldBriefs);
+        }
+      }
+      if (reads.contains(BoardRead.proposals) && _takes(token)) {
+        _slowAt = ooClock();
+        final sweep = await _loadAllProposals();
+        if (_takes(token)) {
+          missionProposals = _settle(
+            BoardSource.proposals,
+            sweep,
+            missionProposals,
           );
         }
       }
-      if (reads.contains(BoardRead.heldBriefs)) {
-        heldBriefs = _settle(
-          BoardSource.heldBriefs,
-          await _sweep(proposalOperations, loadHeldBriefs),
-          heldBriefs,
-        );
-      }
-      if (reads.contains(BoardRead.proposals)) {
+      if (reads.contains(BoardRead.greenInk) && _takes(token)) {
         _slowAt = ooClock();
-        missionProposals = _settle(
-          BoardSource.proposals,
-          await _loadAllProposals(),
-          missionProposals,
-        );
-      }
-      if (reads.contains(BoardRead.greenInk)) {
-        _slowAt = ooClock();
-        greenInkRequests = _settle(
-          BoardSource.greenInk,
-          await _sweep(greenInkOperations, loadGreenInk),
-          greenInkRequests,
-        );
+        final sweep = await _sweep(greenInkOperations, loadGreenInk);
+        if (_takes(token)) {
+          greenInkRequests = _settle(
+            BoardSource.greenInk,
+            sweep,
+            greenInkRequests,
+          );
+        }
       }
       if (accessToken != token) return;
       // What is not read this time still counts: its last read failed, and the page says so.
@@ -2855,6 +2897,8 @@ class MissionBoard extends ChangeNotifier
       error = failed || down
           ? 'Could not load Stations from Universal Exports.'
           : null;
+      // Access is back: what was passed over while it was refused is read now.
+      if (wasRefused && !accessRefused) unawaited(refresh());
     } on Object {
       error = 'Could not load Stations from Universal Exports.';
     } finally {
@@ -2875,10 +2919,13 @@ class MissionBoard extends ChangeNotifier
   void _clearBoard() {
     singleSignOn.signedOut();
     // What the profile kept of this person's own agents goes with the sign-in.
-    if (userSession?.personId case final person?) {
+    if (_personId case final person?) {
       unawaited(forgetAgentsOf(person));
     }
+    _personId = null;
     browserLinks.reset();
+    Vocabularies.current = Vocabularies.bundled;
+    ViewsCatalog.use(ViewsCatalog.bundled);
     pendingSignIn = null;
     pendingMethods = const [];
     pendingEnds = null;
@@ -2900,12 +2947,20 @@ class MissionBoard extends ChangeNotifier
     _idleDeadline = null;
     _active = false;
     _cadence?.forget();
+    _dropRead();
+    error = null;
+    loading = false;
+    for (final source in BoardSource.values) {
+      _freshness[source] = OoFreshness.loading;
+    }
+  }
+
+  /// Drops everything read for the person: each list, what was asked about them and the names.
+  void _dropRead() {
+    userSession = null;
     runs = const [];
-    missionBriefs = const [];
-    missionRuns = const {};
-    missionHandles = const {};
-    missionConversation = const {};
-    missionPending = const {};
+    _dropMissions();
+    _dropStations();
     auditEntries = const [];
     heldBriefs = const [];
     missionProposals = const [];
@@ -2913,20 +2968,35 @@ class MissionBoard extends ChangeNotifier
     attention = null;
     runsList = null;
     _sourcePages.clear();
+    _recordForms.clear();
+    agentAdapters = const [];
     controls = const {};
     requests = const {};
-    userSession = null;
-    stationBoard = const StationBoardSummary(
-      headquartersStation: null,
-      stations: [],
-    );
-    error = null;
-    loading = false;
+    principals.forget();
     _slowAt = null;
     _lastGood.clear();
     _unread.clear();
+  }
+
+  void _dropMissions() {
+    missionBriefs = const [];
+    missionRuns = const {};
+    missionHandles = const {};
+    missionConversation = const {};
+    missionPending = const {};
+    missionDispositions = const {};
+  }
+
+  void _dropStations() => stationBoard = const StationBoardSummary(
+    headquartersStation: null,
+    stations: [],
+  );
+
+  /// The profile was refused: nothing it allowed is kept, and no source may say it is empty.
+  void _refuseAccess() {
+    _dropRead();
     for (final source in BoardSource.values) {
-      _freshness[source] = OoFreshness.loading;
+      _freshness[source] = OoFreshness.noAccess;
     }
   }
 
