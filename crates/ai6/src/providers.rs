@@ -931,8 +931,8 @@ fn check_settings(
     let reads = READS_SECRETS.contains(&kind);
     let given = match TryAsRef::<Map>::try_as_ref(settings.value()) {
         Some(written) if reads => SecretBearing {
-            schema: entry.schema.as_deref(),
-            listed: &[],
+            schemas: entry.schema.as_deref().as_slice(),
+            ..SecretBearing::default()
         }
         .as_given(written),
         Some(written) => written.clone(),

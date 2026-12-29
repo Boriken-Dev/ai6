@@ -172,6 +172,13 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
             "x-section": "operation"},
         "page": {"type": "integer", "default": 50, "x-section": "operation"}
     }}});
+    // A handler as `acp` is: its environment is an open table, whose keys no schema declares.
+    let acp = json!({"id": "acp", "name": "acp", "version": "0", "digest": "",
+        "kinds": ["ai6_agent_handler"], "schema": {"type": "object", "properties": {
+            "command": {"type": "string", "x-section": "agent"},
+            "token_file": {"type": "string", "x-section": "agent"},
+            "env": {"type": "object", "additionalProperties": {"type": "string"}, "x-section": "agent"}
+    }}});
     let handler = json!({"id": "claude", "name": "claude", "version": "0", "digest": "",
         "kinds": ["ai6_agent_handler"], "schema": {"type": "object", "properties": {}}});
     served
@@ -183,7 +190,7 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
                     marked("vaulted", "ai6_safehouse", "operation"),
                     marked("tracker", "ai6_source", "operation"),
                     marked("link", "host_exec", "theater"),
-                    forge,
+                    forge, acp,
                     marked("marked", "ai6_agent_handler", "agent")]}))
             .unwrap(),
         )

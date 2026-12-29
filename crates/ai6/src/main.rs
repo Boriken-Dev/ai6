@@ -1883,6 +1883,12 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
         }
     }
     let mut check = ai6::station::config_check::check_station(&located, &snapshot, station);
+    check
+        .errors
+        .extend(ai6::station::config_check::inline_secrets(
+            provider.as_ref(),
+            station,
+        ));
     // The Registry holds the nodes' records; one that cannot be read leaves the note out.
     if let Ok(docs) =
         ai6::directorates::registry::node_grants::NodeGrantStore::host_documents(&*registry)

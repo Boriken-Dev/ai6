@@ -721,8 +721,9 @@ impl Plugins {
     }
 
     /// `settings` as `provider` is given them: each secret their record names in a field `provider`'s schema marks a
-    /// secret is read, and one that was moved out of that record is read wherever it stands. Blocks on the secret's
-    /// provider when they name one. Settings that are no record's are given as they are written.
+    /// secret, or under a key it does not declare whose name says a credential, is read, and one that was moved out of
+    /// that record is read wherever it stands. Blocks on the secret's provider when they name one. Settings that are
+    /// no record's are given as they are written.
     fn given(&self, provider: &str, settings: &ChosenSettings) -> Result<Given, String> {
         let written = settings.value();
         let (Some(record), Ok(table)) = (settings.holder(), <&guatiao::Map>::try_from(written))
@@ -743,8 +744,8 @@ impl Plugins {
             .map_err(|_| "its settings cannot be held".to_owned())?;
         let read = |reference: &SecretRef| secrets.read(reference, record);
         SecretBearing {
-            schema: self.config_schema(provider),
-            listed: &[],
+            schemas: self.config_schema(provider).as_slice(),
+            ..SecretBearing::default()
         }
         .resolve(&mut table, &read)
         .and_then(|()| {

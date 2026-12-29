@@ -11,7 +11,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use ai6::directorates::m::provider_secrets::changed_destinations;
+use ai6::directorates::m::provider_secrets::{changed_destinations, credential_name};
 use ai6::directorates::q::AccountKind;
 use ai6::directorates::q::moving::note_reviewed;
 use ai6::directorates::q::secret_use::SecretPlace;
@@ -21,7 +21,7 @@ use ai6::{
 };
 use axum::http::StatusCode;
 
-use crate::config_secrets::{credential_name, hide_credentials, placeholders};
+use crate::config_secrets::{hide_credentials, placeholders};
 use crate::roster::{audit, may_read, stored_record, target_of};
 use crate::{ApiError, Gateway, resource_action_allowed};
 
