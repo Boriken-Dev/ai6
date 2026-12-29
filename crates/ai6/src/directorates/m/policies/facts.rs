@@ -12,6 +12,7 @@ use guatiao::{FromValue, Map, Schema, ToValue, TryAsRef, Value};
 use crate::bounds::Seconds;
 use crate::directorates::m::assistant::{AssistantSettings, NetworkPolicy};
 use crate::directorates::m::config::{SignInProvider, UnexRecord};
+use crate::directorates::m::provider_secrets::SecretBearing;
 use crate::directorates::m::roster::Roster;
 use crate::directorates::m::source_instance::Reopen;
 use crate::directorates::m::theaters::{TheaterAccess, Theaters};
@@ -493,6 +494,33 @@ pub struct RecordFacts {
 }
 
 impl RecordFacts {
+    /// The credentials written as a value in the settings of `catalog`'s secret providers, where the provider's own
+    /// schema (`schema_of`, by the provider's ID) marks the setting a secret, however it is called:
+    /// `secret_provider.<record>.<setting>`, never the text.
+    #[must_use]
+    pub fn written_in_secret_providers<'s>(
+        catalog: &LoadoutCatalog,
+        schema_of: impl Fn(&str) -> Option<&'s Value>,
+    ) -> Vec<String> {
+        let mut found = Vec::new();
+        for (name, instance) in catalog.secret_providers() {
+            let Some(schema) = schema_of(instance.provider()) else {
+                continue;
+            };
+            let bearing = SecretBearing {
+                schema: Some(schema),
+                listed: &[],
+            };
+            let written = bearing.literal_paths(instance.settings().as_map());
+            found.extend(
+                written
+                    .iter()
+                    .map(|(path, _)| format!("secret_provider.{name}.{}", path.join("."))),
+            );
+        }
+        found
+    }
+
     /// Walks the provider settings of `catalog`'s secret providers, the Operations' Sources, the `theaters`'
     /// transports and the Agents' handlers (and their routes') for a credential written as a value.
     #[must_use]
@@ -974,6 +1002,17 @@ impl StationFacts {
         catalog: Option<&LoadoutCatalog>,
     ) -> Self {
         self.records = RecordFacts::of(roster, theaters, catalog);
+        self
+    }
+
+    /// Adds to the `records` facts the credentials `written` names
+    /// ([`RecordFacts::written_in_secret_providers`]), each once.
+    #[must_use]
+    pub fn with_written_credentials(mut self, written: Vec<String>) -> Self {
+        let found = &mut self.records.inline_credentials;
+        found.extend(written);
+        found.sort_unstable();
+        found.dedup();
         self
     }
 

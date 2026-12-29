@@ -654,6 +654,17 @@ pub(super) fn view(
     Some((settings, info.notices))
 }
 
+/// The credentials written in the settings of `catalog`'s secret providers, by what `plugins` have loaded.
+pub(super) fn written_credential_facts(
+    plugins: &crate::station::plugins::Plugins,
+    catalog: Option<&crate::directorates::q::LoadoutCatalog>,
+) -> Vec<String> {
+    use crate::directorates::m::policies::facts::RecordFacts;
+    catalog.map_or_else(Vec::new, |catalog| {
+        RecordFacts::written_in_secret_providers(catalog, |id| plugins.config_schema(id))
+    })
+}
+
 /// Account names (`<pool>.<account>`) holding an inline credential in their provider settings.
 pub(super) fn inline_credential_facts(
     plugins: &crate::station::plugins::Plugins,

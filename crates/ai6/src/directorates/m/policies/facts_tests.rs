@@ -828,6 +828,23 @@ fn a_credential_written_as_a_value_in_a_records_provider_settings_is_a_fact_nami
         .expect("a credential written as a value is a finding");
     assert!(!format!("{finding:?}").contains("held-text"));
 
+    // What a provider's schema marks is said beside it, and what both ways find is said once.
+    let both = StationFacts::default()
+        .with_record_credentials(&roster, &theaters, None)
+        .with_written_credentials(vec![
+            "theater.box.passphrase".to_owned(),
+            "secret_provider.door.way_in".to_owned(),
+        ]);
+    assert_eq!(
+        both.records.inline_credentials,
+        [
+            "agent.coder.handler_settings.password",
+            "operation.site.sources.tracker.api_token",
+            "secret_provider.door.way_in",
+            "theater.box.passphrase",
+        ]
+    );
+
     let clean = StationFacts::default().with_record_credentials(
         &Roster::builder().build().unwrap(),
         &Theaters::default(),

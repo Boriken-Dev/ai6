@@ -8,6 +8,7 @@ use crate::bootstrap::{Bootstrap, Located};
 use crate::directorates::m::charges::{ChargeScope, EVERY_STATION_SCOPE, M_SCOPE, coverage_gaps};
 use crate::directorates::m::config::ConfigSnapshot;
 use crate::directorates::m::policies::check::{PolicyCheck, StationEvalInput, evaluate_candidate};
+use crate::directorates::m::policies::facts::RecordFacts;
 use crate::directorates::m::policies::{BootstrapKeys, SystemFile};
 use crate::directorates::q::LoadoutCatalog;
 use crate::station::settings_status::{NoticeKind, SettingsClass, SettingsNotice};
@@ -91,6 +92,9 @@ pub fn check_station(
         elevated: elevation::is_elevated().unwrap_or(true),
         sealing: Default::default(),
         inline_pool_credentials: Vec::new(),
+        written_credentials: catalog.map_or_else(Vec::new, |catalog| {
+            RecordFacts::written_in_secret_providers(catalog, |id| loaded.config_schema(id))
+        }),
         bootstrap: Some(&bootstrap),
         plugin_scan: Some(&scan.policy_keys),
         system_limits: system.as_ref().map(SystemFile::limits),

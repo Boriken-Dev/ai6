@@ -31,6 +31,8 @@ pub struct StationEvalInput<'a> {
     pub sealing: SealingFacts,
     /// The inline credentials the account providers report.
     pub inline_pool_credentials: Vec<String>,
+    /// The credentials written in secret providers' settings, as the loaded providers mark them.
+    pub written_credentials: Vec<String>,
     /// The keys of the bootstrap file.
     pub bootstrap: Option<&'a BootstrapKeys>,
     /// What the provider library scan recorded.
@@ -109,6 +111,7 @@ pub fn evaluate_with_notices(input: &StationEvalInput<'_>) -> Result<Evaluation,
             .unwrap_or(&input.snapshot.settings.theaters),
         input.catalog,
     )
+    .with_written_credentials(input.written_credentials.clone())
     .with_sealing(input.sealing.clone())
     .with_inline_pool_credentials(input.inline_pool_credentials.clone());
     found.extend(effective.judge_facts(&facts)?.found);

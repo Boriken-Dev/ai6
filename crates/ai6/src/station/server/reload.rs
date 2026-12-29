@@ -931,6 +931,7 @@ fn evaluate_revision(
             vault.sealing_facts(super::unix_now())
         });
     let inline_pool_credentials = super::provided::inline_credential_facts(&state.plugins, catalog);
+    let written_credentials = super::provided::written_credential_facts(&state.plugins, catalog);
     let elevated = crate::station::elevation::is_elevated().unwrap_or(true);
     let input = super::settings_report::StationEvalInput {
         station_id: state.config.station.as_str(),
@@ -941,6 +942,7 @@ fn evaluate_revision(
         elevated,
         sealing,
         inline_pool_credentials,
+        written_credentials,
         bootstrap: state.config.bootstrap_keys.as_ref(),
         plugin_scan: Some(&state.plugins.scan_summary().policy_keys),
         system_limits: system.map(SystemFile::limits),
