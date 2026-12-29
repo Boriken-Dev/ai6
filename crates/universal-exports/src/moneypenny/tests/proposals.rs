@@ -1352,7 +1352,17 @@ async fn a_cards_confirm_is_a_yes_to_the_places_it_showed() {
         };
         seed("http://first.example");
         let served = served_with(AssistantConfig::default(), Some(source.clone())).await;
-        let (mut app, job) = accepted(&served, &served.admin, "Describe Agent 007.").await;
+        let keeper = issue_access_token_record(
+            Arc::new(served.registry.clone()),
+            "keeper-007".to_owned(),
+            Duration::from_secs(600),
+            ai6::TimeLimit::UNBOUNDED,
+        )
+        .await
+        .ok()
+        .unwrap()
+        .token;
+        let (mut app, job) = accepted(&served, &keeper, "Describe Agent 007.").await;
         let mut definition = agent("http://second.example");
         definition["description"] = json!("Reads the wiki.");
         let input = if tool == "propose_roster_edit" {

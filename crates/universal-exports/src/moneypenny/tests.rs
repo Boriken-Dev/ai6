@@ -180,7 +180,8 @@ impl Directory for People {
 
 /// Operator 007 reads and audits Operation G, reads its Runs' contexts, manages the roster
 /// and may read anyone's memory (`assistant.memory.admin`); viewer 007 only reads G; admin 007
-/// administers everything; member 007 holds no rule.
+/// administers everything; member 007 holds no rule; keeper 007 reads G, manages the roster
+/// and has the right to the secrets.
 const ROLES: &str = r#"
     [role.admin]
     actions = [
@@ -206,6 +207,24 @@ const ROLES: &str = r#"
 
     [role.roster-reader]
     actions = ["roster.read", "roster.manage"]
+
+    [role.secret-keeper]
+    actions = ["config.read", "config.manage"]
+
+    [[rule]]
+    subject = "person:keeper-007"
+    scope = "operation:G"
+    role = "viewer"
+
+    [[rule]]
+    subject = "person:keeper-007"
+    scope = "config:roster"
+    role = "roster-reader"
+
+    [[rule]]
+    subject = "person:keeper-007"
+    scope = "config:secret"
+    role = "secret-keeper"
 
     [role.memory-admin]
     actions = ["assistant.memory.admin", "assistant.own_agent", "assistant.external", "run.context"]

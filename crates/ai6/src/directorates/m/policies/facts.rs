@@ -5,7 +5,7 @@
 //! being pinned) are judged when that moment comes.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use guatiao::{FromValue, Map, Schema, ToValue, TryAsRef, Value};
 
@@ -97,12 +97,14 @@ impl SecretFacts {
             if matches!(provider, "env" | "inline") {
                 facts.from_environment_or_inline.push(name.clone());
             }
-            let key = Path::new(&source.key);
+            // On Windows a path with a root and no drive is not absolute, and leaves the folder as well.
             if provider == "file"
-                && (key.is_absolute()
-                    || key
-                        .components()
-                        .any(|part| matches!(part, std::path::Component::ParentDir)))
+                && Path::new(&source.key).components().any(|part| {
+                    matches!(
+                        part,
+                        Component::Prefix(_) | Component::RootDir | Component::ParentDir
+                    )
+                })
             {
                 facts.outside_secrets_dir.push(name.clone());
             }

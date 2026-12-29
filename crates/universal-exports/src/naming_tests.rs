@@ -1489,8 +1489,10 @@ async fn first_save(rig: &Rig, path: &str, definition: &Value) -> Value {
         .send()
         .await
         .unwrap();
-    assert_eq!(answer.status(), StatusCode::OK);
-    answer.json().await.unwrap()
+    let status = answer.status();
+    let said = answer.text().await.unwrap();
+    assert_eq!(status, StatusCode::OK, "{path}: {said}");
+    serde_json::from_str(&said).unwrap()
 }
 
 /// A person with the right who changes something else is told what stood in the record before the save says yes to it.
@@ -1507,7 +1509,7 @@ async fn a_save_names_what_it_approves_before_it_is_made() {
     assert_eq!(held["applied"], false, "{held}");
     assert!(
         said(&held).contains(
-            r#"agent 007: saving also approves HTTPS_PROXY = \\\"http://old.example\\\", which"#
+            r#"agent 007: saving also approves HTTPS_PROXY = \"http://old.example\", which"#
         ),
         "{held}"
     );
@@ -1775,7 +1777,7 @@ async fn a_place_kept_by_its_texts_alone_stays_approved_until_a_text_changes() {
     }
     assert!(listed(&rig, Waits::Nothing).is_empty());
     let mut edited = theater("old.example", 22);
-    edited["description"] = json!("The lab.");
+    edited["labels"] = json!({"room": "7"});
     let saved = first_save(&rig, "theater/lab", &edited).await;
     assert_ne!(saved["applied"], false, "nothing waits: {saved}");
     // The save by a person with the right keeps the number too.

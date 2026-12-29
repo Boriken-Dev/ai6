@@ -528,7 +528,7 @@ fn this_stations_own_node_is_not_a_theater_by_its_address() {
 
 #[test]
 fn a_node_record_that_does_not_read_keeps_the_theater_closed_and_says_which() {
-    use ai6::directorates::registry::factors::{FactorChange, FactorStore as _};
+    use ai6::directorates::registry::factors::FactorChange;
     let (station, build) = (Station::new(), Machine::new());
     build.grant(station.id, needs());
     station
