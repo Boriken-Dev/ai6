@@ -17,7 +17,8 @@ record's page says which settings hold one. In a configuration file, store the t
 `{ secret = "<name>" }` in its place. A setting
 counts when its name says it holds a credential (`password`, `passphrase`, `secret`, `token`, `api_key`, `private_key`) and
 is a text; a name that says it names a file, a variable or another secret (`_file`, `_path`, `_env`, `_name`, `_ref`,
-`_var`) does not. One counts whatever its name is when the provider's schema marks it a secret. In a `secret_provider`
+`_var`) does not. One counts whatever its name is when the provider's schema marks it a secret, or when it is written with
+the `inline` provider, which a record no longer takes. In a `secret_provider`
 record one marked `x-sensitive` has the Station refuse the provider until the text is moved; any other works meanwhile.
 
 Three layers hold policies. The **install** ships the policies `default` (the lists and refusals AI6

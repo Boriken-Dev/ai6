@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **A record takes no `inline` secret.** `{ provider = "inline", value = "…" }` in a record's settings is refused at the save, in an apply, in Moneypenny's proposal and by `ai6 config check`: type the text itself, or name a stored secret. A record that holds one works as before, with its text shown as `<redacted>` and a finding that names the setting. `ai6.cfg` and the other files of a host take it as before.
+- **A credential in an open table is known by its name.** Where a provider's schema declares no field for a key, as in an `acp` Agent's `handler_settings.env.OPENAI_API_KEY`, a name that says a credential makes it one: it is sealed when the record is saved, shown as `<redacted>` and given to the agent by the Station.
+- **A field runner's refusal is withheld where the Agent's settings name a secret,** at a start and a resume, as a handler's on the Station is.
+- **What a Source says of a failed poll has its own secrets replaced** by `[redacted]`.
+- **Every form of a secret reference in a provider's settings needs the right to name it,** one without a `key` too, and so does the same key at another provider.
+- **The certificate trust page covers a second gateway,** which uses the first one's key and certificate, and says that a revocation needs the Registry within reach. The refusal of the shared Station token says to allow it until the Station is certified.
+- **`tools/sdk/crates.py use` keeps its cargo home in your own cache** when `--out` is left out, and refuses a folder there that another user owns or may write.
 - **Moneypenny's tools after a proxy sign-in are tested end to end.** A person a reverse proxy signed in has them listed; nothing needed to change.
 - **Certificate trust has one page, in order.** [Certificate trust across a fleet](https://boriken-dev.github.io/ai6/certificate-trust/) goes from making the root key to the renewals, Moneypenny and Agents read it as a guide, and a Station's or gateway's refusal about certificates names it and the step to do.
 - **Outer Office for Windows keeps its preferences under its publisher, Boriken-Dev.** The first start copies what `%APPDATA%\com.example\Outer Office` holds to `%APPDATA%\Boriken-Dev\Outer Office`, unless that folder already has something, and leaves the old one as it is.
