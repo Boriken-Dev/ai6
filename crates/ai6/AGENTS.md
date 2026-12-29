@@ -2674,7 +2674,7 @@ pub mod audit {                             // the node's events as audit record
     pub trait Actors { fn actor_of(&self, peer: &str) -> String; }              // station:<id> | headquarters:<id> | person:<id> | unknown:sha256:…
     pub struct AuditConfig;                 // ::new(state_dir, station, sink, actors).spool_max(Limit).retry(Duration)
     pub struct AuditEvents;                 // bohio NodeEvents: AuditEvents::start(config) -> io::Result<Arc<Self>>; flush() waits for the writer
-    pub fn record(station: &str, actor: &str, action: &str, detail: &str) -> AuditRecord;   // resource and target `station:<id>` + detail
+    pub fn record(station: &str, actor: &str, action: &str, detail: &str) -> AuditRecord;   // resource and target `station:<id>` + detail, cut at TARGET_BYTES (the Registry's AUDIT_TARGET_BYTES)
 }
 pub mod act {                               // every act AI6 starts over a node goes through audited()
     pub struct Act<'a>;                     // ::new(actor, station, verb, argv: &[String])
@@ -2687,6 +2687,7 @@ pub mod theater {                          // a machine behind a Bohio node as a
     pub trait StationNodes: Send + Sync {   // how a Theater finds another Station's node; Plugins::station_nodes(Arc<dyn StationNodes>)
         fn own(&self) -> &str; fn key_file(&self) -> PathBuf /* this Station's node key */; fn timeout(&self) -> Duration; fn life(&self) -> Duration;
         fn address(&self, station: &str) -> Result<NodeAddress, String>;   // the verified, signed record; Err says why not
+        fn station_of(&self, node: &str) -> Result<Option<String>, String>;   // the Station whose node or repair key this id is, this one included; Err: not known, and the Theater is not opened
         fn sink(&self) -> Arc<dyn AuditSink>;                                 // where acts are audited
         fn held(&self, node: &PeerId) -> Option<Arc<dyn bohio_client::Open>>;  // a link this process's node holds to a node that dials in (default none)
     }
@@ -2694,7 +2695,7 @@ pub mod theater {                          // a machine behind a Bohio node as a
     pub struct NodeLinks;                   // Default, Clone: the ways in to a node that only dials: the node this process serves, ::set(Arc<bohio::node::Node>), and Universal Exports, ::set_gateway(Arc<dyn ThroughGateway>) (`ai6 serve` sets its publisher's link); StationConfig::node_links(..)
     pub struct StationHost;                 // Environment over the node: ::new(station, nodes, life); describe() is `Waiting` with the grant to make when the node grants nothing;
                                             // start() and open_terminal() are audited first (`station.host.act`, actor station:<own>) and refused when the record cannot be written; way() -> Result<Way, String>
-                                            // ::of_theater(id, NodeAccess, nodes, life): the same for a node that is no Station's; audited on `station:<own>` with `theater=<id>`
+                                            // ::of_theater(id, NodeAccess, nodes, life): the same for a node that is no Station's; audited on `station:<own>` with `theater=<id>`; the id of a Station's node, its own or a carrier's, is refused
 }
 pub mod host {                              // another Station's host, asked by M's tools and by people through Headquarters; `HostService` is the one place that judges it
                                             // Ask, HostReply, Outcome, HostRequest, HostAnswer and the two actions are `ai6::wire::station_host`'s, re-exported here; that module builds without any feature (ai6ctl reads it)
@@ -2762,6 +2763,7 @@ pub struct NodeGrant { pub id: String, node: NodeScope, subject: NodeSubject, al
 pub trait NodeGrantStore: FactorStore {                         // every Registry backend
     fn station_node(&self, station: &str) -> io::Result<Option<StationNode>>;  fn station_nodes(&self) -> io::Result<Vec<StationNode>>;
     fn publish_station_node(&self, &StationNode) -> io::Result<()>;
+    fn station_of_node(&self, id: &str) -> io::Result<Option<String>>;   // the Station whose node or repair key `id` is; Err when no record matches and one cannot be read
     fn node_grants(&self) -> io::Result<Vec<NodeGrant>>;  fn node_grant(&self, id: &str) -> io::Result<Option<NodeGrant>>;
     fn put_node_grant_once(&self, &NodeGrant) -> io::Result<bool>;   // false when the ID was ever used, by a grant or by one taken away
     fn revoke_node_grant(&self, id: &str, by: &str, at: f64, sealer: Option<&dyn Sealer>) -> io::Result<bool>;   // leaves a tombstone, signed by `sealer` (none: unsigned, which a node ignores)
@@ -3063,7 +3065,7 @@ is read-only. `claim_new(key)` moves one queued brief to `claimed/` under the sh
 
 ```rust
 pub const DEFAULT_LEASE: Duration = Duration::from_secs(60);
-record_audit(entry: &AuditRecord) -> io::Result<()>
+record_audit(entry: &AuditRecord) -> io::Result<()>              // a target past store::AUDIT_TARGET_BYTES (512) is cut to it and ends in `…`; a longer resource is refused
 list_audit(limit: usize) -> io::Result<Vec<AuditRecord>>
 list_audit_by_action(prefix: &str, limit: usize) -> io::Result<Vec<AuditRecord>>
 audit_records() -> io::Result<Vec<AuditRecord>>   // the newest `[registry.limits.audit] records` of a log past that
@@ -7541,8 +7543,8 @@ Station: kind `execute` is verb `exec`, `edit`/`delete`/`move` `write`, `read`/`
 request) after the clearance (`clearance_runs_commands` false refuses `exec`; `clearance_reads_only` refuses what
 changes anything). A tool of `RESERVED_SERVERS` (`mcp__ai6-cables__…`) and kind `think` are allowed; any other kind
 is refused. Each answer is audited first as `station.host.ask`, actor `charge:<scope>`, with `verb=`, `tool=`,
-`kind=`, the command or path, `decision=allowed|refused` and `reason=`; an ask whose record cannot be written is
-refused. Only harnesses that forward their asks reach it (`acp` agents): the `claude` handler runs `dontAsk` with no
+`kind=`, `decision=allowed|refused`, `reason=` and, last, the command or path, cut to the room the Registry's bound
+leaves; an ask whose record cannot be written is refused. Only harnesses that forward their asks reach it (`acp` agents): the `claude` handler runs `dontAsk` with no
 permission prompts and the `codex` handler answers its approvals itself with the green-ink gate.
 `station_report` answers JSON: `station`, `at`, `capacity`, `missions` not over (`mission`,
 `operation`, `agent`, `role`, `state`, `run`, `quiet_secs` (seconds its Run made no progress; absent

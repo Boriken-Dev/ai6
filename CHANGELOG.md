@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **A new bootstrap installs the pinned Flutter again.** A fresh clone reported `3.52.0-0.2.pre`, the newest tag of the Flutter repository, and the bootstrap stopped at its version check. It now drops from its own new clone the version tags the pinned commit does not descend from. A Flutter that is installed is not touched; one a bootstrap stopped on is removed by hand, as the message says.
 
 - **Stored credentials.** Tightened who may point a stored credential at an address.
+- **A Theater names a Station's host in one way,** `access = { station = "<id>" }`. A `node` form with the id of a Station's node is not opened, and its reason names the form to use. Look through your Theaters after the upgrade.
+- **An audit record is written however long what it names is:** past 512 bytes it is cut. A setting that says how much of it is kept takes at most 512; one stored above that still loads.
 - **Up and down move through a text field of several lines again,** the message to Moneypenny too: each press failed and the caret stayed.
 - **Pop out opens one window on Windows.** Moneypenny's own window came twice, and Bring back closed one and opened another. A start with her window open no longer loses what the app was about to do in that frame.
 - **A short answer of Moneypenny's stands beside her portrait,** where it sat at the far edge like the person's own words.

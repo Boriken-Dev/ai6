@@ -1427,10 +1427,12 @@ Every event the node reports is an audit record `station.host.<event>` (`link_up
 Bohío's events carry no command or path, so what a person runs with their own client is audited
 per stream; what AI6 itself starts over a node (M's tools, the gateway's repair routes, a Theater's
 commands) is audited with its command, `station.host.act`, before it runs, and does not run when its
-record cannot be written. The record holds the command whole, as a JSON array (so `["a b"]` and
-`["a","b"]` differ), up to `[node] command_audit_bytes`; a longer command is cut there and the record
-carries the SHA-256 of all of it (`argv_sha256`, `truncated=true`), with the working directory, the
-names of the variables it sets (never their values) and whether its input is a pipe. Every record's
+record cannot be written. The record ends with the command, as a JSON array (so `["a b"]` and
+`["a","b"]` differ), up to `[node] command_audit_bytes` and to what is left of the 512 bytes the
+Registry keeps of a record's target; a longer command is cut there (`truncated=true`). Before it stand
+the SHA-256 of all of the command (`argv_sha256`), the working directory, the names of the variables it
+sets (never their values), whether its input is a pipe and, for what a charge's harness asks, the
+decision and its reason. Every record's
 ID names its Station and has a random part, so two nodes' records never collide. Files and forwards
 a Theater opens on another host are audited by that node's own per-stream `opened` and `forwarded`
 records, not one record per file or forward by this Station.
@@ -1481,12 +1483,22 @@ all of them), a grant on the host's node to `station:<that Station>`, signed wit
 `theater_grant_roots` (`/`). The person who stores the record must hold `station.host.grant` on the
 host's Station, and the policy in force judges the grant's permissions as it does a grant a person
 makes (`facts.grant.reaches`), refusing the write when a rule refuses; both are checked before
-anything is stored. Each grant is audited first (`station.host.grant`, naming the Theater), and
+anything is stored, by `POST /v1/user/resources/apply` too (a dry run included), for each Station's host
+the Theater reaches: the one it names, and those of the Theaters its link goes `through`.
+
+**A Theater names a Station's host in one way,** `access = { station = "<id>" }`. A `node` whose
+`server` is the node or the repair key of a Station, this one included, is not opened: the Theater is
+unreachable, and its reason names the Station and the form to use. The gateway asks for the same right
+and the same judgement of such a record before it stores it. When the node records in the Registry
+cannot be read, neither the gateway nor the Station takes the node for nobody's: the record is not
+stored, or the Theater not opened, with the reason.
+
+Each grant is audited first (`station.host.grant`, naming the Theater), and
 storing the record again changes nothing. Removing the Theater, or storing it again with another
 host or none, takes the grants it made away (`station.host.revoke`). The answer's `changes` lists
 what was granted and taken away, or why a grant could not be written (the gateway holds no key to
 sign host documents, say), which leaves the record stored. A record written in a file, or
-stored through `POST /v1/user/roster/apply`, makes no grant: make it as above. The grant that lets
+stored through `POST /v1/user/resources/apply`, makes no grant: make it as above. The grant that lets
 Headquarters dial a Station that only dials (`forward.connect` on Headquarters's node) is still made
 with `ai6 theater grant` or through the gateway; Bohío has no rule for a held link to name. A Station whose node publishes no
 endpoint dials out (`[node] dial`) and is reached
