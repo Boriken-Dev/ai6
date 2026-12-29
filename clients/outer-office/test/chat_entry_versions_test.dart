@@ -476,9 +476,11 @@ void main() {
     testWidgets('the width the panel is given moves what was drawn', (
       tester,
     ) async {
+      // Long enough to fill either width: a short answer is only as wide as its words.
+      final answer = List.filled(40, 'word').join(' ');
       final (_, _, props) = await _open(
         tester,
-        [_json('person', 'Hello', 1), _json('moneypenny', 'Hi there.', 2)],
+        [_json('person', 'Hello', 1), _json('moneypenny', answer, 2)],
         size: const Size(1400, 900),
         given: _Given(textWidth: 400),
       );
@@ -486,7 +488,7 @@ void main() {
           .getSize(
             find
                 .ancestor(
-                  of: find.text('Hi there.'),
+                  of: find.text(answer),
                   matching: find.byType(MessageBox),
                 )
                 .first,
