@@ -8,7 +8,7 @@
 //! root it pins, never against anything the gateway says.
 //!
 //! The gateway certifies the keys, so a compromised gateway can certify its own key for a person:
-//! the limit `docs/agents.md` states.
+//! the limit `docs/credentials.md` states.
 
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};

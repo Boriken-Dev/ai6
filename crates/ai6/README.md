@@ -129,7 +129,7 @@ The same file holds the gateway's part of `[unex]` and Outer Office's `[oo]`
 ([Configuration](https://boriken-dev.github.io/ai6/configuration/)).
 
 - `ai6 serve` runs the Station. Its runtime settings are the provider's `station` record
-  ([Configuration](https://boriken-dev.github.io/ai6/configuration/)). Harnesses run in an
+  ([Configuration](https://boriken-dev.github.io/ai6/records/#the-station-record)). Harnesses run in an
   available terminal provider that suits the handler (`pipe` for one that speaks JSON, else
   `pty`, preferred); the record's `terminal` pins one. Agents and handlers do not choose it.
   `roles` and `labels` configure placement; both roles are on by default.
@@ -168,7 +168,7 @@ The same file holds the gateway's part of `[unex]` and Outer Office's `[oo]`
 - `ai6 peer waiting` lists certificates a peer-trust listener rejected; `ai6 peer accept`
   pins one of them.
 - `ai6 peer invite`, `join`, `ping`, `pin`, `pending`, `approve` and `deny` pair two Stations without
-  copying a fingerprint (see `docs/stations.md`, "Pairing Stations"); the Station listens for Stations only
+  copying a fingerprint (see `docs/identity.md`, "Pairing Stations"); the Station listens for Stations only
   with `[station.peers] listen` or `ai6 serve --peer-listen`.
 - `ai6 sleeper` lists an Operation's standing orders and authorizes or revokes them; a
   sleeper queues briefs on its schedule only while its current definition is authorized.

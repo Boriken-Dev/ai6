@@ -111,7 +111,7 @@ Each reviewer's turn is an answer-only Run of its own, on the Station's own host
 that changes anything, in an empty directory, started as a [Chief of Staff review](missions.md#vetting-and-held-briefs)
 is. It gets the goals, the Agent's own report (which is where any test results are: AI6 runs no
 tests of its own), the branch, its commits and the change, each cut to the Station's
-[`[review]` limits](configuration.md), a cut one saying so.
+[`[review]` limits](records.md#station-runtime-limits), a cut one saying so.
 
 Everything the author wrote, and any other reviewer's reasons in a later round, is quoted between
 markers no line of it contains. Whatever it says, it reaches a decision only through a reviewer's

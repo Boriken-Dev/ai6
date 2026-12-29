@@ -81,6 +81,7 @@ crates/universal-exports/src/main.rs 1
 crates/universal-exports/src/moneypenny/tests.rs 2
 crates/universal-exports/src/relay.rs 4
 crates/universal-exports/src/roster/findings.rs 4
-docs/agents.md 2
 docs/assistant.md 1
 docs/compartments.md 1
+docs/loadouts.md 1
+docs/run-tools.md 1

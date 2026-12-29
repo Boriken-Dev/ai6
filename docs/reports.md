@@ -97,13 +97,13 @@ goes only as far as its mark, and a Report with none is marked the narrowest.
 ## Filing
 
 **Agents.** Every Agent's Run has `file_report` on its AI6 MCP server, filed against its
-Mission's Operation and linked to its Mission ([Agents](agents.md#reports)). It takes a summary
+Mission's Operation and linked to its Mission ([Agents](cables.md#reports)). It takes a summary
 (its first line is the title), detail, typed findings, a proposed priority and deadline, and the
 markings. `reports` lists and `read_report` reads what the Run may, inside `<ai6-data>`; a
 Report from another Operation marks the Run exposed as that Operation's product.
 
 The **Station charge's** `file_report` keeps its logbook, check-in and channel
-([Stations](stations.md#chief-of-station)), and is also stored as a Report of its Station, kind
+([Stations](chief-of-station.md#chief-of-station)), and is also stored as a Report of its Station, kind
 `station`, filed by the charge and linked to no Mission.
 
 An Agent's filings are rate limited per Run (`per_run`) and per scope (`per_operation`)
@@ -219,7 +219,7 @@ for it to be read, as for every Report, and nobody hides a Report from themselve
 
 A write names the revision it read and is refused (`409`, with the revision it is at) once the Report
 has moved on. Each revision it replaces is kept, up to `versions` of
-[`[registry.limits.reports]`](configuration.md) (8 by default; `0` keeps none). Forgetting a `memory`
+[`[registry.limits.reports]`](records.md#limits-the-registry-record) (8 by default; `0` keeps none). Forgetting a `memory`
 removes it with its revisions, and the audit keeps that it was forgotten and by whom, never its text.
 Tradecraft, a rule or a contact is retired instead: `closed` with the resolution `retired`, kept.
 
@@ -333,7 +333,7 @@ Markdown**, the document of [As Markdown documents](#as-markdown-documents). Mon
 
 ### Limits
 
-`[registry.limits.reports]` ([Configuration](configuration.md#limits-the-registry-record)) holds what one scope may hold of
+`[registry.limits.reports]` ([Configuration](records.md#limits-the-registry-record)) holds what one scope may hold of
 knowledge: `knowledge_text_bytes` (256 KiB, a known Report's text; observations keep `text_bytes`, 16 KiB), `scope_entries` (1,024) and `scope_bytes` (8 MiB) standing Reports, `proposals` waiting
 (64), `versions` kept of each (8), `summary_bytes`, `topics`, and for a search `search_results` (50),
 `query_bytes` (4 KiB) and `index_bytes`. Hidden Reports count toward a scope's limits, so a full scope
@@ -622,6 +622,6 @@ A Report filed or remarked with a value outside these lists is refused. One alre
 classification since removed from the list is shown to nobody but by its ID and markings.
 
 Sizes, counts and rates are Registry limits, `[registry.limits.reports]` of the `registry` record of the configuration provider, applied by
-the Stations and the gateway alike at the next poll, with no restart ([Configuration](configuration.md#limits-the-registry-record)):
+the Stations and the gateway alike at the next poll, with no restart ([Configuration](records.md#limits-the-registry-record)):
 `record_bytes`, `reports`, `text_bytes`, `name_bytes`, `links`, `page`, `per_run`,
 `per_operation`, `window` and `keep_closed`.

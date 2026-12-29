@@ -114,7 +114,7 @@ ai6ctl run interrupt RUN_ID
 Every program reads what it needs before it reaches its configuration provider from one
 bootstrap file, `ai6.cfg` (`--config`, else `AI6_CONFIG`, else the user's then the system's
 configuration directory), each taking its own sections. Everything else is a record of the configuration provider every Station
-reads ([Configuration](https://boriken-dev.github.io/ai6/configuration/)). `ai6ctl` reads
+reads ([Configuration](https://boriken-dev.github.io/ai6/configuration-providers/)). `ai6ctl` reads
 `--server`, else `UNEX_URL`, else `ai6.cfg`'s `[unex] url` for the Universal Exports origin,
 and a user bearer from `UNEX_ACCESS_TOKEN`. A Station publishes to Universal Exports when
 `ai6.cfg` has `[unex] url` and `token`.

@@ -13,8 +13,11 @@ use guatiao::{Number, Tag, TryAsRef, Value};
 use super::{fields, schema, wire_dart};
 
 /// The docs holding generated tables, from the repository's root.
-pub const DOCS: [&str; 6] = [
+pub const DOCS: [&str; 9] = [
     "docs/configuration.md",
+    "docs/policies.md",
+    "docs/records.md",
+    "docs/clients.md",
     "docs/operations.md",
     "docs/assistant.md",
     "docs/compartments.md",
@@ -457,17 +460,14 @@ mod tests {
     #[test]
     fn a_changed_default_in_a_copy_is_found_and_written_back() {
         let row = "| `check_in` | 15 |";
-        let copy = copied("docs/configuration.md", |text| {
+        let copy = copied("docs/records.md", |text| {
             assert!(text.contains(row), "the row this test changes");
             text.replace(row, "| `check_in` | 16 |")
         });
-        assert_eq!(
-            stale(copy.path()),
-            Ok(vec!["docs/configuration.md".to_owned()])
-        );
+        assert_eq!(stale(copy.path()), Ok(vec!["docs/records.md".to_owned()]));
         write(copy.path()).unwrap();
         assert_eq!(stale(copy.path()), Ok(Vec::<String>::new()));
-        let text = std::fs::read_to_string(copy.path().join("docs/configuration.md")).unwrap();
+        let text = std::fs::read_to_string(copy.path().join("docs/records.md")).unwrap();
         assert!(text.contains(row));
     }
 

@@ -87,4 +87,4 @@ Headquarters Station, or none answering in time, the references carry no `boards
 ## Settings
 
 `document_bytes` (1 MiB), `document_references` (256) and `document_board_wait` (5 seconds) are in the `[text]` table of the `unex`
-record ([Configuration](configuration.md)); `"none"` takes either away.
+record ([Configuration](records.md#universal-exports-limits)); `"none"` takes either away.

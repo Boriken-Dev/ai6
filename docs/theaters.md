@@ -29,7 +29,7 @@ workdir = "/srv/work"
 
 | Key | Meaning |
 | --- | --- |
-| `access` | The transport: `"local"`, `{ ssh = { … } }`, `{ station = "<id>" }` (another Station's host, through [its Bohío node](stations.md#theaters-on-another-stations-host)), `{ node = { … } }` (a machine whose Bohío node is [no Station's](#a-machine-with-a-bohio-node-of-its-own)), or `{ transport = { provider = "…", config = { … } } }` for any other transport provider; `{ ephemeral = { … } }` makes the Theater a template (see [Ephemeral Theaters](#ephemeral-theaters)). |
+| `access` | The transport: `"local"`, `{ ssh = { … } }`, `{ station = "<id>" }` (another Station's host, through [its Bohío node](bohio-node.md#theaters-on-another-stations-host)), `{ node = { … } }` (a machine whose Bohío node is [no Station's](#a-machine-with-a-bohio-node-of-its-own)), or `{ transport = { provider = "…", config = { … } } }` for any other transport provider; `{ ephemeral = { … } }` makes the Theater a template (see [Ephemeral Theaters](#ephemeral-theaters)). |
 | `labels` | Labels an Operation's `station_labels` may match, overlaid on the Station's own. |
 | `agents` | Where the harness may run: `"auto"` (default), `"local"` or `"remote-hands"`. See [Two ways to work on a Theater](#two-ways-to-work-on-a-theater). |
 | `egress` | How the Theater reaches the provider's API: `"direct"` (default), `{ proxy = "http://…" }`, `"station"` (a proxy the Station provides over the transport's `forward`) or `"none"` (no internet). |
@@ -38,7 +38,7 @@ workdir = "/srv/work"
 | `runner` | The [field runner](#the-field-runner) that supervises harnesses on the Theater: `{}` for every default, or `command`, `state_dir`, `plugin_paths` and `terminal`. |
 | `requires` | What the Theater must have before Runs run there: `os`, `harnesses`, `tools`, `disk_mb`. See [Fitting a Theater out](#fitting-a-theater-out). |
 | `provision` | How `ai6 theater provision` installs what it lacks: `runner`, `plugins`, `install`, `install_timeout_secs`. |
-| `cables` | Whether a Run here must reach its [Cable endpoint](agents.md#cables): `"required"` (default) rules out field mode where the harness would have no way to it; `"optional"` starts such a Run without Cables. The shipped `default` policy reports `"optional"` as a finding on the Theater, and each such start is on the Operation's timeline (`configured`, `cables`). |
+| `cables` | Whether a Run here must reach its [Cable endpoint](cables.md#cables): `"required"` (default) rules out field mode where the harness would have no way to it; `"optional"` starts such a Run without Cables. The shipped `default` policy reports `"optional"` as a finding on the Theater, and each such start is on the Operation's timeline (`configured`, `cables`). |
 | `runner_build` | Whether a [runner](#the-field-runner) built from other source than the Station's own is accepted when it speaks the same wire: `"same"` (default) reports it against the policy in force, `"any"` does not ask. A runner on another wire is always refused. |
 
 A Station's own host is always reachable as the Theater `local` without any configuration;
@@ -118,7 +118,7 @@ Theater's transport provider and `--config` for another bootstrap file.
 default directory, the login user's home over SSH). Provisioning carries no secret: harness
 and forge credentials reach a Run as leases, never as files on the Theater.
 
-**By the Station's charge.** The [Chief of Station](stations.md#chief-of-station) runs the same steps
+**By the Station's charge.** The [Chief of Station](chief-of-station.md#chief-of-station) runs the same steps
 through its `provision_theater { theater, apply }` tool: `apply = false` is `--check`, and
 `apply = true` fits the Theater out unattended, because the operator declared every step it
 can take. What the declaration does not cover is reported, never changed. A run that changed
@@ -188,7 +188,7 @@ The `adb`, `container`, `qemu` and `wsl` transports are configured with
 provider's API header (in the agentic-host repository) lists its settings, and the Station's own host
 takes `[providers.native]` of the `station` record. Paths on a Theater are absolute.
 
-`access = { station = "<id>" }` is the host of another Station that serves a [Bohío node](stations.md#the-stations-bohio-node):
+`access = { station = "<id>" }` is the host of another Station that serves a [Bohío node](bohio-node.md#the-stations-bohio-node):
 this Station finds where it listens and the key it answers with in the node record that Station signed
 in the Registry, never in the Theater's settings, and shows it its own node key. What this Station may
 do there is what that node's grants to it allow (`info`, `fs.read`, `fs.write`, `exec` and `shell` for
@@ -229,7 +229,7 @@ Until it is granted, the Theater is unreachable and the reason holds the command
 
 With `through`, the carrying node must also grant this Station `forward.connect` and a rule for the
 endpoint: `connect = ["192.0.2.5:7000"]` in its `[peer."sha256:…".forward]` table, or `forward_connect`
-of the [grant](stations.md#the-stations-bohio-node) when it is a Station's. The rule names an address:
+of the [grant](bohio-node.md#the-stations-bohio-node) when it is a Station's. The rule names an address:
 the Station has looked up a host name by then. The carrying node passes sealed bytes on and cannot
 stand in for the far one. A `through` that names no declared Theater, one without a node, or a ring
 leaves the Theater unreachable with that reason, and the rest of the configuration is applied.
@@ -415,7 +415,7 @@ Theater's `runner` settings `connect_timeout_ms`, `initialize_timeout_ms` and
 `request_timeout_ms` bound the connection steps.
 
 A Station starting a runner hands it its `station` record's `[runner]` table and
-`[providers.<id>]` tables ([Station runtime limits](configuration.md#station-runtime-limits))
+`[providers.<id>]` tables ([Station runtime limits](records.md#station-runtime-limits))
 as JSON, `{"runner": {...}, "providers": {...}}`: in `settings.json` in the runner's state
 directory on its own host, over standard input on another (`--settings -`). `ai6 runner serve
 --settings PATH` reads such a file, a key left out keeping its default, and records what it
@@ -444,7 +444,7 @@ quarters of `[scheduler] control_timeout`. `[recovery] gate_check_tries`
 each re-attach reports as `gate-check-skipped`. A wrapped harness whose forward cannot be opened again
 is logged as a warning, and its gate calls fail closed. The `[runner]` keys `cable_request_bytes`,
 `cable_connect_timeout` and `cable_streams` bound it
-([Station runtime limits](configuration.md#station-runtime-limits)).
+([Station runtime limits](records.md#station-runtime-limits)).
 
 Run one by hand with `ai6 runner serve [--state-dir PATH] [--plugin-path PATH]...` (or
 `--detach` to start it in the background); `ai6 runner connect` relays standard input
@@ -490,7 +490,7 @@ runner keeps the work going while no Station is attached.
 
 ## Overlays on a Theater
 
-The [overlays](agents.md#overlays) a Run is issued go where it runs. A Station copies each one from
+The [overlays](loadouts.md#overlays) a Run is issued go where it runs. A Station copies each one from
 its store to `.ai6/overlays/trees/<digest>/` under the transport's default directory, the login
 user's home over SSH, file by file through the transport, and it appears there only when whole. Every
 later start hashes that copy against what the store holds and reuses it, so nothing is staged on a
@@ -509,7 +509,7 @@ login `PATH`, so the overlay's `bin/` goes before it rather than in place of it.
   refused for overlays: copies, hashes and steps go through `sh`. A Station's own Windows host needs
   none of it.
 - **Text.** An overlay with only text needs nothing else there. An overlay with code waits for what it
-  needs, as [Code in an overlay](agents.md#code-in-an-overlay) says.
+  needs, as [Code in an overlay](loadouts.md#code-in-an-overlay) says.
 - **Remote hands.** The harness is on the Station and has no file or shell tool, so the overlays go to
   the Theater, its context names them there, `fs_read` reads them, and `exec`'s commands
   get their environment. Skills are routing lines. `desk` keeps both tools from running anything.

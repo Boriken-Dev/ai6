@@ -100,7 +100,7 @@ see it, and the credential it needs is leased only against an approval.
 | **Sleepers** | real tradecraft | Standing orders: a schedule wakes an Agent with a set brief, once each authorized by M (`operation.<id>.sleepers`) |
 | **CX report** | real (SIS reporting) | The outcome report a Source receives when its Mission ends: an issue comment, a Jira transition |
 | **Chief of Staff** | novel, film | The `chief-of-staff` role: reviews untrusted briefs before M places them, and can only hold them; the deterministic vetting before it is M's (`operation.<id>.vetting`) |
-| **Chief of Station** | novel and real (SIS) | The Station's charge: keeps it fit, provides what 00s ask ([Stations](stations.md#chief-of-station)) |
+| **Chief of Station** | novel and real (SIS) | The Station's charge: keeps it fit, provides what 00s ask ([Stations](chief-of-station.md#chief-of-station)) |
 | **Liaison** | real | A2A, as Cables ([Liaison](liaison.md)) |
 
 ## Planned posts

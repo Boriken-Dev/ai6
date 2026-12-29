@@ -3,7 +3,7 @@
 AI6 starts working with nothing configured and asks a person for as little as it can: its
 [charges](charges.md) check a Mission's report, decide the green ink steps that wait, settle held
 briefs and lift a quarantine on their own. A person who wants to be asked chooses a stricter
-profile. A profile is a [policy](configuration.md#policies-the-policies-record): named rules over
+profile. A profile is a [policy](policies.md#policies-the-policies-record): named rules over
 settings, each saying what a value may be and whether one outside it is reported or refused. Three
 ship with AI6.
 
@@ -40,7 +40,7 @@ use = "attended"
 
 A policy of your own starts `from` a shipped one and lays its rules over it, so a stricter choice
 for one Operation or one Station is a rule of yours, not a change to AI6
-([the policies record](configuration.md#policies-the-policies-record) has the keys, the layers
+([the policies record](policies.md#policies-the-policies-record) has the keys, the layers
 and the system file that can fix a rule for every record).
 
 `ai6 config check` tells what a choice does to the records already stored: a line for each setting

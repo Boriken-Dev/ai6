@@ -65,12 +65,12 @@ On an [ACP agent](acp.md#the-acp-handler) AI6 does not choose her tools. It refu
 asks leave for beyond reading and her own MCP tools, and the rest is the agent's to give up: she
 is not restricted on Grok without the [agent profile](acp.md#grok) that takes its own tools away.
 An answer whose tool was refused may end there, which Grok does; the conversation says so. On the
-[`antigravity` handler](agents.md#what-an-antigravity-cli-mission-may-call) she has `read_file` and
+[`antigravity` handler](run-tools.md#what-an-antigravity-cli-mission-may-call) she has `read_file` and
 her own MCP tools, and a read it refuses ends the answer there, which the conversation also says.
 
 ### Routes and quota
 
-Her Agent may list [routes](agents.md#routes) like any other, and draws a pool account like any
+Her Agent may list [routes](credentials.md#routes) like any other, and draws a pool account like any
 other: a claim under `assistant--<conversation digest>`, held while her harness runs, freed when it
 closes. To try sources in order as quota is available:
 
@@ -111,7 +111,7 @@ key = "/etc/ai6/litellm.key"
 ```
 
 - **Her conversations are private work.** `[assistant] conversations_private` (default `true`) keeps
-  every conversation off a route marked `trains_on_input` ([Agents](agents.md#routes)), as a
+  every conversation off a route marked `trains_on_input` ([Agents](credentials.md#routes)), as a
   private Operation does: such a route is passed over, with the reason in the route list, and an
   Agent with only such routes answers that it has none. A person who sets it `false` lets
   those routes carry her conversations, and the default profile lists the value as outside it.
@@ -162,7 +162,7 @@ with the recap; `[harness] compaction` chooses where that order begins. Of its A
 
 Her harness's program (`claude`, `codex`) is found on the `PATH` of that environment, not the
 Station's: set it in her Agent's `[agent.moneypenny.env]`, or as [non-secret values on a
-loadout](agents.md#values-that-are-no-secret) her `[assistant] loadouts` names (`loadouts =
+loadout](credentials.md#values-that-are-no-secret) her `[assistant] loadouts` names (`loadouts =
 ["moneypenny"]`, with `[loadout.moneypenny] env = { PATH = "..." }`). She is a persona and the
 operator picks her tools, so an entry that is merely named for her codename reaches nothing of hers;
 a Station that had one writes its name into that list when it starts, once. An
@@ -185,7 +185,7 @@ reach its service and the one its tool check reads through, that one server adde
 tools approved without asking (`default_tools_approval_mode = "approve"`: Codex otherwise
 fails every MCP call it would ask about) and each of the user's own MCP servers switched off
 by name, and, as a further line, the read-only sandbox (no writes, no network) with approvals
-off. Then the [tool check](agents.md#codex-tool-check) renders what Codex would offer the
+off. Then the [tool check](run-tools.md#codex-tool-check) renders what Codex would offer the
 model and starts her only if that is exactly her server's tools. Codex 0.164 gives every
 model its code-mode JavaScript tools (`functions.exec`, `functions.wait`) and offers MCP
 tools only through them, which this check refuses, so with that release she starts on Codex
@@ -564,7 +564,7 @@ The page reads and writes through the Report routes, `/v1/reports` with `kind=me
 `scope=person:<your id>` ([Reports](reports.md#knowledge)): `GET` lists or searches, `POST` adds,
 `PUT` and `DELETE` on `/v1/reports/{id}` change and forget one, and `GET /v1/reports/{id}/versions`
 reads what it held before. A memory holds at most `knowledge_text_bytes` of
-[`[registry.limits.reports]`](configuration.md#limits-the-registry-record) of text, and your scope `scope_entries`
+[`[registry.limits.reports]`](records.md#limits-the-registry-record) of text, and your scope `scope_entries`
 memories and `scope_bytes` in all; up to `versions` prior revisions of each are kept, and forgetting it
 removes them. A save names the revision that was opened, so a memory she changed meanwhile is refused
 (`409`, with the `revision` it is at) rather than overwritten: open it again and make the change from
@@ -831,7 +831,7 @@ Codex runs her commands with no sandbox (`danger-full-access`), as reported abov
 ## Her skills
 
 Moneypenny can use [Claude Code skills](https://code.claude.com/docs/en/skills), but only
-those of [overlays](agents.md#overlays) the Station has an `[overlay.<name>]` record for. Her
+those of [overlays](loadouts.md#overlays) the Station has an `[overlay.<name>]` record for. Her
 catalog in the global `agents` file names each as `overlay/skill`, the skill `skill` of the
 overlay `overlay`; the overlay's own pin (`ai6 overlay pin DIR`) holds it to the exact files it
 was reviewed with:
@@ -948,7 +948,7 @@ The menu reads `GET /v1/user/moneypenny/commands[?conversation=ID]`, as the sign
 
 ## Cables
 
-She can talk to Agents for you over [Cables](agents.md#cables), in the Operations where you
+She can talk to Agents for you over [Cables](cables.md#cables), in the Operations where you
 may: `cable.send` on `operation:<id>` lets her send and reply there, `cable.read` lets her
 read the Cables sent to her there ([access policy](access.md#the-access-policy)). With
 neither anywhere she has no Cable tools at all. Universal Exports works out those Operations
@@ -1218,7 +1218,7 @@ styles and images of a bundle load as they are; anything else (a PDF included) d
 `replace` keeps a page's id. `unpublish_page` deletes one; `pages` lists yours.
 
 A page is kept for a day unless you **Remember** it, counts toward quotas
-(`[assistant.pages]`, [Moneypenny's limits](configuration.md#moneypennys-limits)) and is audited
+(`[assistant.pages]`, [Moneypenny's limits](records.md#moneypennys-limits)) and is audited
 (`moneypenny.page.published`, `.opened`, `.handoff`, `.handoff_used`, `.remembered`, `.forgotten`, `.shared`, `.public`,
 `.deleted`, `.expired`). A page is private: only you, and whoever you share it with, can ask for
 a link to it. Another person, an administrator included, gets 404 from `POST
@@ -1862,7 +1862,7 @@ force is reported where the operator edits it; a change to the roster is also au
 
 The app reads `[oo.agents]` from
 `ai6.cfg`; on the web, from the public one, and `ai6 config public` keeps a number, a boolean and `origins` (when no origin holds a credential, a query or a
-fragment) ([Configuration](configuration.md)).
+fragment) ([Configuration](clients.md#outer-office-unex-and-oo)).
 
 ## An assistant outside AI6
 
@@ -2232,10 +2232,10 @@ person's or everyone's for someone who holds both actions.
 
 | Setting | Default | Where |
 | --- | --- | --- |
-| The Agent she is | `moneypenny` | the `unex` record's `assistant_agent` ([Configuration](configuration.md)) |
+| The Agent she is | `moneypenny` | the `unex` record's `assistant_agent` ([Configuration](records.md#the-unex-record)) |
 | Serve her at all | yes | the `unex` record's `assistant` |
 | The bounds of her views | [Views she shows](#views-she-shows) | `[assistant.views]` |
-| What a job and a report may hold | 32 KiB a message, 64 events a report, and so on | `[assistant.limits]` ([Moneypenny's limits](configuration.md#moneypennys-limits)) |
+| What a job and a report may hold | 32 KiB a message, 64 events a report, and so on | `[assistant.limits]` ([Moneypenny's limits](records.md#moneypennys-limits)) |
 | Conversations kept | 20 a person, 2,000 in all, 7 days | `[assistant.gateway]` `conversations_per_person`, `conversations`, `conversation_age` |
 | Tool token lifetime | 1 hour, and past it for a turn already running while its Station is heard from | `[assistant.gateway] token_ttl` |
 | Time for a Station to take a message | 60 seconds | `[assistant.gateway] answer_timeout` |
@@ -2247,7 +2247,7 @@ person's or everyone's for someone who holds both actions.
 | Conversations' size | 1 MiB per conversation, 4 MiB per person (oldest views go first); the app is sent the newest 100 entries | `[assistant.gateway]` `conversation_bytes`, `person_bytes`, `ready_entries` |
 | Her conversation log | 90 days and 1 GiB in all, trimmed every hour; 1 MiB an entry | `[assistant.gateway]` `log_age`, `log_bytes`, `log_prune_every`; `[registry.limits.assistant_log] entry_bytes` |
 | Her Runs' contexts | 8 MiB each, its newest part kept; 2,000 kept | `[registry.limits.contexts]` `context_bytes`, `records` |
-| Her memory | 256 KiB a memory, 1,024 memories and 8 MiB a person, 8 prior revisions, 50 Reports a search | `[registry.limits.reports]` `knowledge_text_bytes`, `scope_entries`, `scope_bytes`, `versions`, `search_results` ([Configuration](configuration.md#limits-the-registry-record)) |
+| Her memory | 256 KiB a memory, 1,024 memories and 8 MiB a person, 8 prior revisions, 50 Reports a search | `[registry.limits.reports]` `knowledge_text_bytes`, `scope_entries`, `scope_bytes`, `versions`, `search_results` ([Configuration](records.md#limits-the-registry-record)) |
 | Her memory's summaries in a new harness | 8 KiB, and no more than the job's context leaves | `[assistant.gateway] memory_context_bytes` |
 | Assistant Runs on one Station | 4 running or starting; closed after 10 idle minutes | `[assistant.desk]` `live`, `idle` |
 | A clone of one of her repositories | 120 seconds and 512 MiB, then given up and removed | `[assistant.desk]` `clone_timeout`, `clone_bytes` |

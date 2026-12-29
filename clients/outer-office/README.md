@@ -558,7 +558,7 @@ Moneypenny's chat is hidden behind the top bar's Moneypenny button until opened;
 the button says she answered or proposed something meanwhile. Docked, it sits beside the
 page from 1200 px wide (drag the handle, or focus it and use the arrow keys, to make it 320
 to 720 px wide; `ai6.cfg`'s `[oo.chat]` changes these and its other sizes, see
-[Configuration](https://boriken-dev.github.io/ai6/configuration/)), is a modal sheet over the
+[Configuration](https://boriken-dev.github.io/ai6/clients/#outer-office-unex-and-oo)), is a modal sheet over the
 page from 900 px, and fills the screen below
 that. Expanded, it takes the centre, the rail stays, and the page keeps its scroll and
 filters for **Back to …**; below 900 px it is the same as docked. **Float over the page** makes

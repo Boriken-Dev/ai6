@@ -8,7 +8,7 @@
 //! fractional. A queue is a plain count of at least one, since it is allocated up front.
 //!
 //! Each table's fields are declared once here, with their title and default: the schema, the
-//! reference tables in `docs/configuration.md` and `ai6 config schema` read them.
+//! reference tables in `docs/records.md` and `ai6 config schema` read them.
 
 use std::collections::BTreeMap;
 

@@ -131,7 +131,7 @@ same A2A message ID (the Cable's ID) for the peer to drop a repeat, so a Cable i
 once across a gateway's death and sent at most once by a gateway that stays up (it retries only the
 answer). A dial has `[liaison] dial_wait` (10 seconds) to connect and the peer `proof_wait` (10 seconds)
 to prove itself; a peer's `ListTasks` is answered in pages of `page` rows (50) when it names no size, and
-never more than `max_page` (100), both in the `unex` record ([the settings](configuration.md#universal-exports-limits)). A peer whose link is up at one gateway (`liaison-link`, written only after that gateway
+never more than `max_page` (100), both in the `unex` record ([the settings](records.md#universal-exports-limits)). A peer whose link is up at one gateway (`liaison-link`, written only after that gateway
 listed the peer's Cables, and refreshed while the link stands) is left to that link by the dialers of
 the others; a Cable that has waited unclaimed longer than twice `[unex.relay] presence_ttl` is dialed
 for anyway. A peer cannot

@@ -42,7 +42,7 @@ In a provider's configuration a bound such as `max_chain` or one of `record_limi
 Universal Exports keeps what its Directory and Authorizer answer for a few seconds, to absorb
 bursts: a person found or an action granted 5 s, "no such person" or a denial 1 s, at most
 10 000 of each (the `unex` record's `access_cache_ttl`, `access_cache_negative_ttl` and
-`access_cache_entries`, [Configuration](configuration.md); `0` turns one off). A removed account or a withdrawn
+`access_cache_entries`, [Configuration](records.md#the-unex-record); `0` turns one off). A removed account or a withdrawn
 grant can pass for up to the first; passwords and keys are always checked at the provider (a personal key's scopes and its person's grants, at every use).
 A longer lifetime is reported at start.
 
@@ -137,7 +137,7 @@ Roster page, `ai6ctl` (`apply`, `edit`, `set`, `restore`), Moneypenny's proposal
   whether or not there is such a secret, and is audited (`roster.refused`). Taking a name away needs no right.
 - Outer Office offers the names of the stored secrets only to a person who may write them there.
 
-A credential the gateway moved out of an account pool ([Account pools](agents.md#account-pools)) or a secret provider
+A credential the gateway moved out of an account pool ([Account pools](credentials.md#account-pools)) or a secret provider
 ([below](#a-credential-typed-into-a-secret-provider)) belongs to the record and setting it came from, and a Station gives it to nothing else on the name alone. When a person with the right
 names it somewhere else, the gateway adds that place to `named_by` in the secret's record, and the Station gives it there
 too. A record that already named one elsewhere gets no value until a person with the right saves that record once; until
@@ -275,7 +275,7 @@ The `access` record of the configuration provider binds people to roles at a sco
 `operation:<id>`, `theater:<id>`, `config:roster` (the roster every Station reads),
 `config:assistant` (Moneypenny's repositories), `config:memory` (the global
 [memory](reports.md#knowledge)), `config:access` (the global policy) or
-`config:accounts` (the accounts) or `config:<family>` (a [configuration family](configuration.md#families) such as `config:charge`); the
+`config:accounts` (the accounts) or `config:<family>` (a [configuration family](configuration-providers.md#families) such as `config:charge`); the
 first rule that matches decides, and no match denies. The actions Universal Exports checks
 are `access.manage`, `access.read`, `account.manage`, `agent.configure`, `agent.read`, `approval.class`, `approval.decide`,
 `assistant.external`, `assistant.memory.admin`, `assistant.own_agent`, `audit.read`,
@@ -284,7 +284,7 @@ are `access.manage`, `access.read`, `account.manage`, `agent.configure`, `agent.
 `mission.control`, `mission.create`, `mission.read`, `mission.review`, `mission.verify`,
 `config.manage`, `config.read`, `plugin.manage`, `pool.manage`, `pool.read`,
 `roster.manage`, `roster.read`, `run.context`, `run.delete`, `run.input`, `run.read`,
-`secret.provide`, `secret.reveal`, `station.configure`, `station.enroll`, `station.host`, `station.host.grant` and `station.read`. `station.host` and `station.host.grant` (at `station:<id>`, held by the chief and seeded in no other role) let a person reach a Station host through its Bohío node and make the grants that say how; `approval.decide` there decides a request to repair one ([The Station's Bohío node](stations.md#the-stations-bohio-node)). `run.context` reads what an agent was given and did
+`secret.provide`, `secret.reveal`, `station.configure`, `station.enroll`, `station.host`, `station.host.grant` and `station.read`. `station.host` and `station.host.grant` (at `station:<id>`, held by the chief and seeded in no other role) let a person reach a Station host through its Bohío node and make the grants that say how; `approval.decide` there decides a request to repair one ([The Station's Bohío node](bohio-node.md#the-stations-bohio-node)). `run.context` reads what an agent was given and did
 in a Run ([Run context](missions.md#run-context)): on an Operation its Missions'
 Runs, and with `audit.read` on `config:assistant` another person's conversations with
 Moneypenny ([her conversation log](assistant.md#her-conversation-log)); an API key reads even its own
@@ -292,9 +292,9 @@ person's conversations only with a scope that covers it on `config:assistant`; s
 (`run.read`, `mission.read`) does not grant it. `roster.read` and `roster.manage` at `config:roster` list and edit the
 roster's Operations, Agents, roles and covers ([Changing the configuration of running
 Stations](operations.md#changing-the-configuration-of-running-stations)); `audit.read` there
-shows those edits and the refused ones. `pool.read` shows the [account pools](agents.md#account-pools) an Operation
+shows those edits and the refused ones. `pool.read` shows the [account pools](credentials.md#account-pools) an Operation
 may draw from, never a credential; `pool.manage` lifts an account's limit and changes which Stations hold a
-login or forgets it ([Logins kept in the Registry](agents.md#logins-kept-in-the-registry)). `mission.control`
+login or forgets it ([Logins kept in the Registry](credentials.md#logins-kept-in-the-registry)). `mission.control`
 (cancel, retry, resume and interrupt a Mission; a retake of a failed Mission takes `mission.create` instead) is separate from `run.input`: typing into
 a Run does not grant stopping it. `approval.decide` signs or refuses an Agent's request
 for [green ink](missions.md#green-ink) and `approval.class` manages class authorisations;
@@ -302,13 +302,13 @@ neither comes with `mission.create` or `mission.control`. `mission.review` decid
 Mission's [review](review.md) panel, with a reason, and lets a brief name a review policy, which
 may ask for less of one. `charge.converse` attaches a person to a [charge's live Run](charges.md#attaching-to-a-charges-run), at `operation:<id>`, `station:<id>` or `config:charge` (M's), to read it, type into it and answer it; it is in no seeded role. `mission.verify` gives a [verdict](missions.md#checking-an-outcome) on a Mission's
 outcome, which counts on its Agent's scorecard and settles a held Mission; it does not come with
-`mission.control`. `mission.delete` and `run.delete` delete a settled Mission or Run with everything kept by it ([Deleting Missions and Runs](missions.md#deleting-missions-and-runs)); each is audited, comes with `mission.control` in no role, and is seeded only on `controller` (and held by the chief). `secret.provide` and `secret.reveal` at `operation:<id>` let a person answer an Agent's request for a secret there, and take a value an Agent shows (see [Prompt keys and device keys](agents.md#secret-providers)); the gateway certifies a person's device only for one who holds either on some Operation. They are seeded only on `controller` (and held by the chief), and the default cap withholds them from an Operation's own roles. The purpose `secret-frontends` that lets the gateway certify those devices is new: a Station or gateway built before it reads a requester certificate that carries it as unknown and refuses it, and with it every secret request the gateway signs, so upgrade them all before adding the purpose to the certificate of an existing requester key.  `cable.send` and `cable.read` on
+`mission.control`. `mission.delete` and `run.delete` delete a settled Mission or Run with everything kept by it ([Deleting Missions and Runs](missions.md#deleting-missions-and-runs)); each is audited, comes with `mission.control` in no role, and is seeded only on `controller` (and held by the chief). `secret.provide` and `secret.reveal` at `operation:<id>` let a person answer an Agent's request for a secret there, and take a value an Agent shows (see [Prompt keys and device keys](credentials.md#secret-providers)); the gateway certifies a person's device only for one who holds either on some Operation. They are seeded only on `controller` (and held by the chief), and the default cap withholds them from an Operation's own roles. The purpose `secret-frontends` that lets the gateway certify those devices is new: a Station or gateway built before it reads a requester certificate that carries it as unknown and refuses it, and with it every secret request the gateway signs, so upgrade them all before adding the purpose to the certificate of an existing requester key.  `cable.send` and `cable.read` on
 `operation:<id>` are what [Moneypenny](assistant.md#cables) may do with Cables there for
 the person: send and reply, and read what is sent to her. The Station's `cables` record still
 has to let her Agent do it. A person reads and changes [Moneypenny's memory of
 them](assistant.md#your-memory-in-the-app) with no action at all, and nobody else's;
 `plugin.manage` on `config:plugin` approves a provider library a Station found and did not load
-(it decides what code that Station runs, so [it is held by the chief](stations.md#approving-a-library-from-outer-office)
+(it decides what code that Station runs, so [it is held by the chief](provider-libraries.md#approving-a-library-from-outer-office)
 until a role is given it); `assistant.memory.admin` on `config:assistant` lets an administrator read anyone's, each read
 audited `memory.read`, and change none. `assistant.own_agent` on `config:assistant` lets a person
 [link their own agent](assistant.md#your-own-agent), and every seeded role holds it; each connect of a relay asks again, so a person
@@ -642,7 +642,7 @@ passkey (the credential's key, a registration's or a challenge's state) is seale
 with passkeys enabled. The table's settings (`rp_id`, `rp_name`, `origins`, `user_verification`,
 `resident_key`, `attestation`, `algorithms`, `reject_synced`, `enrol_seconds`, `ceremony_seconds`,
 `max_credentials`, `ceremonies_per_source`, `ceremonies_total` and `counter_regression`) are listed in
-[the settings reference](configuration.md); every one has the provider's own default, and `rp_id` and
+[the settings reference](records.md); every one has the provider's own default, and `rp_id` and
 `origins` come from `public_origin` when left out. A synced passkey (one the platform copies between
 devices) is accepted unless `reject_synced` says otherwise. A passkey names its own person, so it is
 a first step; a policy lists it as `passkey`, by the ID `coqui_access_passkey` in a `providers`
@@ -786,7 +786,7 @@ in Firefox). There is one `public_origin`, so a page served under a second name 
 A proxy that checks tickets itself (`mod_auth_gssapi`, for one) can assert the person instead, with
 [`proxy_user_header`](#behind-a-reverse-proxy) and nothing of this section.
 
-The settings of `[negotiate]` are in [Configuration](configuration.md#single-sign-on).
+The settings of `[negotiate]` are in [Configuration](records.md#single-sign-on).
 
 #### Signing in with the computer's account
 
@@ -1049,8 +1049,8 @@ Seven paths under `/v1/` use WebSocket upgrades. They are `/v1/socket/{run_id}`
 or a Mission's Run), `/v1/user/moneypenny` (her chat),
 `/v1/socket/browser/link` (the browser's Noise link), `/v1/assistant/agent-link` (the link a
 person's [own agent](assistant.md#your-own-agent) dials), `/v1/links/station` (a Station's
-[link to the gateway](stations.md#the-link-to-universal-exports)) and `/v1/links/node` (the link of
-[a Station's node](stations.md#a-node-reached-through-universal-exports)). A proxy that does not pass the upgrade on `/v1/links/station`
+[link to the gateway](identity.md#the-link-to-universal-exports)) and `/v1/links/node` (the link of
+[a Station's node](bohio-node.md#a-node-reached-through-universal-exports)). A proxy that does not pass the upgrade on `/v1/links/station`
 answers it `400`, and the Station keeps publishing over the HTTP routes instead; on `/v1/links/node`,
 the node cannot be reached through the gateway. The first four send no ping, so the proxy's idle
 timeout closes a quiet one; give them a long one, as one location for `/v1/socket/` and one for

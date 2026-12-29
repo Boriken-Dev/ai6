@@ -132,7 +132,7 @@ pools = ["claude-team"]    # the account pools its Missions may draw from; defau
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `on_limit` | `rotate` | `rotate` moves the Run to another account of its [pools](agents.md#account-pools) that has headroom: a Claude Run on an environment credential resumes the same Run there; a Codex or `config-dir` Run, whose history stays with its account, is tried again as a new run with a hand-off. Without a pooled account to move to it waits. `wait` parks the Mission and resumes the same Run when the quota resets. `backup` posts the next qualified Agent whose handler is different, as a new run in the same safe house, and parks only when there is none |
+| `on_limit` | `rotate` | `rotate` moves the Run to another account of its [pools](credentials.md#account-pools) that has headroom: a Claude Run on an environment credential resumes the same Run there; a Codex or `config-dir` Run, whose history stays with its account, is tried again as a new run with a hand-off. Without a pooled account to move to it waits. `wait` parks the Mission and resumes the same Run when the quota resets. `backup` posts the next qualified Agent whose handler is different, as a new run in the same safe house, and parks only when there is none |
 | `pools` | every pool | The account pools whose own `operations` admit this Operation that its Missions may use; an empty list uses none |
 | `limit_fallback_secs` | `1800` | Seconds to park when the provider reports no reset time (or one already past). Must be above zero |
 
@@ -317,7 +317,7 @@ the provider's main target, as in `sources = { jira = "GUA" }`.
 
 `[operation.ID.issues]` says what AI6 writes on the issues a Mission is linked to, and how
 much ([Linked issues](missions.md#linked-issues)). Strict unless configured. A value outside the
-[policy in force](configuration.md#policies-the-policies-record) is printed when a Station starts and listed on the
+[policy in force](policies.md#policies-the-policies-record) is printed when a Station starts and listed on the
 Operation's page.
 
 ```toml
@@ -440,13 +440,13 @@ setting that is outside the policy in force; under the shipped `default` that in
 ## Private Operations
 
 `private = true` keeps an Operation's Missions off every route whose source may train on what it is
-sent (a route marked `trains_on_input`, [Agents](agents.md#routes)). Such a route is passed over
+sent (a route marked `trains_on_input`, [Agents](credentials.md#routes)). Such a route is passed over
 for its Runs, with the reason in the Mission's record; an Agent whose routes are all marked waits.
 It is off by default, and a subordinate Operation that sets `private = false`, or `inherit =
 false`, lifts it from its parent. A watch (charge) of an Operation follows its mark; Moneypenny's
 conversations name no Operation, so `[assistant] conversations_private` keeps them off those routes
 ([Moneypenny](assistant.md#routes-and-quota)). An Operation that is not marked uses those routes; a private
-[overlay](agents.md#overlays) does the same for the Runs that carry it.
+[overlay](loadouts.md#overlays) does the same for the Runs that carry it.
 
 ## Harness project settings
 
@@ -608,7 +608,7 @@ path = "~/projects/fortitude-south"
   Operation's own `parent` and `inherit`. A child does not read its parent's `.ai6/agents` file either.
 - **`inherit = false`** takes no policy from above, and nothing under it takes policy from
   above it either. The Operation stays in the tree for [access](access.md#the-access-policy),
-  [pools](agents.md#account-pools) and [Cables](agents.md#cables). A child cannot return a
+  [pools](credentials.md#account-pools) and [Cables](cables.md#cables). A child cannot return a
   parent's key to unset in any other way.
 - **Counters stay per Operation**: `max_concurrent`, `budget.operation_cost_usd_per_day` and
   the vetting rates count the one Operation, never its children.
@@ -746,7 +746,7 @@ bootstrap says about them: where the provider is.
   through Outer Office.
 
 Each Station reads its loadouts and Cable settings from the same provider, as the `loadout`
-families and `cables` record ([Configuration](configuration.md#configuration-providers)).
+families and `cables` record ([Configuration](configuration-providers.md#configuration-providers)).
 
 ### Changing the configuration of running Stations
 
@@ -766,7 +766,7 @@ withdraws the ones it no longer has. A secret's value is read from its source ea
 is leased, so it never needs a reload.
 
 Almost every family applies live. What waits for a restart, and why, is listed in
-[Configuration](configuration.md#what-stays-restart-only); the bootstrap file `ai6.cfg` (listen
+[Configuration](configuration-providers.md#what-stays-restart-only); the bootstrap file `ai6.cfg` (listen
 address, Registry and provider locations, Station ID, plugin paths, the Headquarters lease) is
 read at start only.
 
