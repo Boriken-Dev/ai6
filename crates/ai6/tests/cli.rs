@@ -3813,6 +3813,149 @@ fn config_check_leaves_an_older_schema_as_it_is() {
     }
 }
 
+/// Runs `ai6 args --config file`: whether it succeeded, and what it said on both outputs.
+fn said_of(args: &[&str], file: &std::path::Path) -> (bool, String) {
+    let output = ai6()
+        .args(args)
+        .arg("--config")
+        .arg(file)
+        .output()
+        .expect("the AI6 command should start");
+    (
+        output.status.success(),
+        format!("{}{}", text(&output.stdout), text(&output.stderr)),
+    )
+}
+
+/// The listings whose records are in tables a later schema brought.
+const LISTINGS: &[&[&str]] = &[
+    &["quarantine", "list"],
+    &["pools", "list"],
+    &["registry", "brief"],
+    &["registry", "brief", "MI6-1"],
+];
+
+#[test]
+fn a_listing_leaves_an_older_schema_as_it_is_and_says_which_command_moves_it() {
+    type Before = fn(&str);
+    for (stored, before) in [(1, at_version_one as Before), (2, at_version_two as Before)] {
+        for (backend, location, _kept) in databases() {
+            let dir = tempfile::tempdir().unwrap();
+            before(&location);
+            let file = bootstrap(
+                dir.path(),
+                &format!("[provider]\nlocation = '{location}'\n"),
+            );
+            let state = schema_state(&location);
+            assert_eq!(state.0, stored, "{backend}");
+            for listing in LISTINGS {
+                let (passed, said) = said_of(listing, &file);
+                assert_eq!(
+                    schema_state(&location),
+                    state,
+                    "{backend}: {listing:?} moved the schema: {said}"
+                );
+                assert!(
+                    !passed
+                        && said.contains(&format!("at schema {stored} "))
+                        && said.contains("`ai6 registry move`"),
+                    "{backend}: {listing:?}: {said}"
+                );
+            }
+            // What the older schema already holds is read from it, and a verb that asks the
+            // database nothing does its work.
+            for verb in [&["sleeper", "list"][..], &["peer", "waiting"]] {
+                let (passed, said) = said_of(verb, &file);
+                assert!(passed, "{backend}: {verb:?}: {said}");
+                assert_eq!(schema_state(&location), state, "{backend}: {verb:?}");
+            }
+            let (_, said) = said_of(&["theater", "repair", "status"], &file);
+            assert_eq!(schema_state(&location), state, "{backend}: {said}");
+
+            let (passed, said) = said_of(&["registry", "move"], &file);
+            assert!(passed, "{backend}: {said}");
+            assert_eq!(schema_state(&location).0, 7, "{backend}");
+            for listing in &LISTINGS[..3] {
+                let (passed, said) = said_of(listing, &file);
+                assert!(passed, "{backend}: {listing:?}: {said}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_verb_that_writes_moves_an_older_schema() {
+    for (backend, location, _kept) in databases() {
+        let dir = tempfile::tempdir().unwrap();
+        at_version_one(&location);
+        let file = bootstrap(
+            dir.path(),
+            &format!("[provider]\nlocation = '{location}'\n"),
+        );
+        let (passed, said) = said_of(&["quarantine", "add", "bond", "why", "--all"], &file);
+        assert!(passed, "{backend}: {said}");
+        assert_eq!(schema_state(&location).0, 7, "{backend}");
+        let (passed, said) = said_of(&["quarantine", "list"], &file);
+        assert!(passed && said.contains("bond\t(all)"), "{backend}: {said}");
+    }
+}
+
+#[test]
+fn a_listing_makes_no_schema_where_there_is_none() {
+    for (backend, location, _kept) in databases() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = bootstrap(
+            dir.path(),
+            &format!("[provider]\nlocation = '{location}'\n"),
+        );
+        let made = || {
+            open_raw(&location)
+                .read(|tx| -> coqui_db::Result<bool> {
+                    Ok(tx.query_opt("SELECT count(*) FROM ai6_schema", &[]).is_ok())
+                })
+                .unwrap_or(false)
+        };
+        let refuses = |why: &str| {
+            for listing in LISTINGS.iter().copied().chain([&["sleeper", "list"][..]]) {
+                let (passed, said) = said_of(listing, &file);
+                assert!(
+                    !passed && said.contains(why) && said.contains("`ai6 registry move`"),
+                    "{backend}: {listing:?}: {said}"
+                );
+            }
+        };
+        if let Some(path) = location.strip_prefix("sqlite:") {
+            let path = std::path::Path::new(path);
+            refuses("the database file is not there yet");
+            assert!(!path.exists(), "a listing made the database file");
+            std::fs::write(path, b"").unwrap();
+        }
+        refuses("it holds no tables of AI6 yet");
+        assert!(!made(), "{backend}: a listing made the schema");
+
+        let (passed, said) = said_of(&["registry", "move"], &file);
+        assert!(passed && made(), "{backend}: {said}");
+        let (passed, said) = said_of(&["quarantine", "list"], &file);
+        assert!(passed, "{backend}: {said}");
+    }
+}
+
+#[test]
+fn a_listing_makes_nothing_in_a_registry_of_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = dir.path().join("kept-elsewhere");
+    let file = bootstrap(
+        dir.path(),
+        &format!("[registry]\nlocation = {registry:?}\n"),
+    );
+    let (passed, said) = said_of(&["quarantine", "list"], &file);
+    assert!(
+        passed && said.contains("No Agents are quarantined."),
+        "{said}"
+    );
+    assert!(!registry.exists(), "a listing made the Registry's folder");
+}
+
 /// The tables of records schema 5 brought.
 const TABLES_OF_SCHEMA_5: &[&str] = &[
     "ai6_rec_usage",
@@ -4161,6 +4304,13 @@ fn config_check_refuses_a_newer_schema_naming_both() {
             "{backend}: {said}"
         );
         assert!(!said.contains("every record reads"), "{backend}: {said}");
+        for listing in LISTINGS.iter().copied().chain([&["sleeper", "list"][..]]) {
+            let (passed, said) = said_of(listing, &file);
+            assert!(
+                !passed && said.contains("version 9") && said.contains("up to 7"),
+                "{backend}: {listing:?}: {said}"
+            );
+        }
     }
 }
 

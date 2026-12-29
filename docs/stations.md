@@ -228,8 +228,11 @@ database of an earlier schema moves all it has left at once.
 | How far each Source was read | `ai6_rec_source_cursors` | `ai6_source_cursors` | `operation`, `provider` |
 | Pool accounts, and the Runs on each | `ai6_rec_accounts`, `seats`, `seat_accounts` | `ai6_accounts` | `pool`, `account` |
 
-The first process of this build to open the database (a Station, the gateway or an `ai6` command) moves the rows, in one
-transaction, and any other that starts meanwhile waits for it. Stop the Stations and gateways of the earlier build first: while the rows
+The first process of this build to open the database for writing (a Station, the gateway, `ai6 registry move`, or an `ai6`
+command that changes what the Registry keeps) moves the rows, in one transaction, and any other that starts meanwhile waits
+for it. A command that only shows something (`ai6 quarantine list`, `ai6 sleeper list`, `ai6 pools list`,
+`ai6 registry brief`) moves and makes nothing: it reads what the older schema holds in the same place, and otherwise stops
+and names `ai6 registry move`. Stop the Stations and gateways of the earlier build first: while the rows
 move their writes wait, and afterwards they are refused. Each row is sent on its own, so a million audit entries take
 about four minutes beside the database (PostgreSQL; under one on SQLite). Allow the service that long to start; it logs
 how far it is.

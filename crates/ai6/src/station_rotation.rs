@@ -19,16 +19,17 @@ use ai6::directorates::q::sealing::{
 };
 use ai6::directorates::registry::backend::RegistryBackend;
 
-use crate::{BootstrapArg, load_bootstrap, open_station, publisher_config, station_of};
+use crate::{BootstrapArg, Opens, load_bootstrap, open_station, publisher_config, station_of};
 
 pub(crate) fn activate(
     bootstrap: &BootstrapArg,
+    opens: Opens,
     path: &Path,
     force: bool,
     now: f64,
 ) -> Result<String, String> {
     let located = load_bootstrap(bootstrap)?;
-    let opened = open_station(&located)?;
+    let opened = open_station(&located, opens)?;
     let station = station_of(&located, &opened);
     let gateway = publisher_config(&located)?
         .ok_or("configure [unex] url and station_token for this Station first")?;

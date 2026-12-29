@@ -226,8 +226,29 @@ enum Inner<'a> {
     /// The record tables of this build, with the SQL beside them in the same transaction, and the
     /// store they are of.
     Records(RecordTx<'a>, &'a Store),
-    /// SQL alone: a reading handle on a database whose rows have not moved to records yet.
-    Plain(&'a mut dyn Ops),
+    /// SQL alone: a reading handle on a database whose rows have not moved to records yet, and the
+    /// schema version it holds.
+    Plain(&'a mut dyn Ops, i64),
+}
+
+/// What a reading handle says of a statement a database of schema `stored` cannot answer.
+fn behind(stored: i64) -> String {
+    format!(
+        "the database is at schema {stored} and this build reads this from schema \
+         {SCHEMA_VERSION}: `ai6 registry move` moves it, as the start of a Station or of the \
+         gateway does, and the build that runs on schema {stored} cannot open it afterwards; \
+         nothing was changed"
+    )
+}
+
+/// The failure of a reading handle's statement on a database of schema `stored`: a table or column
+/// a later schema brought is not there, which the database says in words that name no way out.
+fn unread(stored: i64, error: coqui_db::Error) -> io::Error {
+    let error = io::Error::from(error);
+    if stored < SCHEMA_VERSION && error.kind() == io::ErrorKind::Other {
+        return io::Error::other(format!("{error}; {}", behind(stored)));
+    }
+    error
 }
 
 impl<'a> Tx<'a> {
@@ -236,18 +257,16 @@ impl<'a> Tx<'a> {
     pub(crate) fn records(&mut self) -> io::Result<&mut RecordTx<'a>> {
         match &mut self.inner {
             Inner::Records(records, _) => Ok(records),
-            Inner::Plain(_) => Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "this handle was opened to read a database of an earlier schema, whose records \
-                 have not moved yet; the start of a Station or of the gateway moves them",
-            )),
+            Inner::Plain(_, stored) => {
+                Err(io::Error::new(io::ErrorKind::Unsupported, behind(*stored)))
+            }
         }
     }
 
     fn sql<T>(&mut self, work: impl FnOnce(&mut dyn Ops) -> coqui_db::Result<T>) -> io::Result<T> {
         Ok(match &mut self.inner {
             Inner::Records(records, _) => records.sql(|tx| work(tx))?,
-            Inner::Plain(tx) => work(*tx)?,
+            Inner::Plain(tx, stored) => work(*tx).map_err(|error| unread(*stored, error))?,
         })
     }
 
@@ -590,7 +609,8 @@ impl Database {
                 if !std::path::Path::new(path).exists() {
                     return Err(io::Error::new(
                         io::ErrorKind::NotFound,
-                        "the database file is not there yet; a Station's start makes it",
+                        "the database file is not there yet: the start of a Station makes it, \
+                         and so does `ai6 registry move`",
                     ));
                 }
             } else if let Some(parent) = std::path::Path::new(path)
@@ -762,7 +782,7 @@ impl Database {
         Ok(Tx {
             inner: match &self.kept {
                 Kept::Records(store) => Inner::Records(RecordTx::within(raw, store)?, store),
-                Kept::Plain(_) => Inner::Plain(raw),
+                Kept::Plain(_) => Inner::Plain(raw, self.stored),
             },
             carried: None,
         })
@@ -863,7 +883,8 @@ impl Database {
     pub(crate) fn read_one(&self, sql: &str, params: &[Value]) -> io::Result<Vec<Row>> {
         Ok(self
             .inner()
-            .read_one(sql, params)?
+            .read_one(sql, params)
+            .map_err(|error| unread(self.stored, error))?
             .into_iter()
             .map(Row)
             .collect())

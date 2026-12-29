@@ -122,6 +122,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A command that only shows something no longer moves the database.** `ai6 quarantine list`, `ai6 sleeper list`, `ai6 pools list`, `ai6 registry brief`, `ai6 peer` and `ai6 theater repair` run from a newer build moved the Registry's tables to that build's schema, and the Stations of the build before it were then refused. They now make and move nothing: they read what an older schema holds in the same place, and otherwise stop and name `ai6 registry move`, which moves it.
 - A Station that is no longer Headquarters stops reporting a tracker's failed write check (`source-write`), which it kept saying until it was restarted.
 - **A Claude Code Run that was resumed no longer ends early.** A turn Claude Code began by itself was taken for the end of the prompt that was sent, and the Run ended with that turn's text as its result.
 - **Refused Kerberos tickets hold nobody off from another way in.** They are counted by address in a count of their own, so a second step or a passkey from that address goes on.
