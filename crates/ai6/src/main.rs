@@ -173,6 +173,7 @@ impl Command {
                 SleeperCommand::Authorize { .. }
                     | SleeperCommand::Revoke { .. }
                     | SleeperCommand::Fire { .. }
+                    | SleeperCommand::Renew { .. }
             ),
             Self::Quarantine { command, .. } => matches!(
                 command,
@@ -5376,6 +5377,7 @@ mod tests {
         "sleeper authorize op name",
         "sleeper revoke op name",
         "sleeper fire op name",
+        "sleeper renew op name",
         "quarantine add bond why",
         "quarantine release bond --all --reason why",
         "pools add-login pool account --handler claude",
