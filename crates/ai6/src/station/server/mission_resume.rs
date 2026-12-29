@@ -888,9 +888,10 @@ pub(super) async fn resume_mission(
             tokio::task::spawn_blocking(move || {
                 let expected_run_id = resume_request.run_id.clone();
                 if !reattaching {
-                    let settings = worker_state
+                    let (settings, told) = worker_state
                         .plugins
-                        .settings_for_runner(&provider, &settings)?;
+                        .settings_for_runner(&provider, &settings)?
+                        .split();
                     let handler = HandlerSpec::new(provider, settings);
                     link.ensure()?;
                     verify_runner(&worker_state, &link)?;
@@ -899,6 +900,7 @@ pub(super) async fn resume_mission(
                         &handler,
                         Launch::Resume(resume_request),
                         cables.clone(),
+                        &told,
                     )?;
                     record_runner_run(&worker_state, &worker_mission, &report);
                     if another_run(report.run_id.as_ref(), &expected_run_id) {
