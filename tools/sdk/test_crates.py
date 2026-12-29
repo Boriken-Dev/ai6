@@ -1,5 +1,7 @@
 """Tests for the package patches in crates.py: python3 -m unittest discover tools/sdk."""
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -8,9 +10,12 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import crates  # noqa: E402
+
+USER_CACHE = crates.user_cache
 
 
 def sample_crate() -> tuple[dict[str, bytes], dict[str, bytes], bytes]:
@@ -88,6 +93,79 @@ def make_package(root: Path, name: str, version: str) -> Path:
     target = root / f"{name}-{version}"
     crates.write_package(target, files, None)
     return target
+
+
+class UseFolder(unittest.TestCase):
+    """Where `use` writes its config when no --out names a place."""
+
+    def setUp(self):
+        held = tempfile.TemporaryDirectory()
+        self.addCleanup(held.cleanup)
+        self.root = Path(held.name).resolve()
+        self.cache = self.root / "cache"
+        self.deps = self.root / "deps"
+        (self.deps / "crates").mkdir(parents=True)
+        self.lock_path = self.root / "Cargo.lock"
+        self.lock_path.write_bytes(b"version = 4\n")
+        self.name = f"crates-{crates.sha256(self.lock_path.read_bytes())[:12]}"
+        patched = mock.patch.object(crates, "user_cache", lambda: self.cache)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def use(self, out=None):
+        with contextlib.redirect_stdout(io.StringIO()):
+            crates.use(self.deps, crates.read_lock(self.lock_path), self.lock_path, out, False)
+
+    def test_the_config_is_in_the_users_own_cache(self):
+        self.use()
+        self.use()
+        config = self.cache / "ai6" / self.name / "cargo-home" / "config.toml"
+        self.assertTrue(config.read_text(encoding="utf-8").startswith(crates.CONFIG_MARK))
+        if os.name != "nt":
+            for folder in (self.cache / "ai6", config.parents[1], config.parent):
+                self.assertEqual(folder.stat().st_mode & 0o077, 0, folder)
+
+    def test_the_cache_is_the_systems(self):
+        own = self.root / "own"
+        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(own), "XDG_CACHE_HOME": str(own)}):
+            found = USER_CACHE()
+        expected = Path.home() / "Library" / "Caches" if sys.platform == "darwin" else own
+        self.assertEqual(found, expected)
+        self.assertNotIn(Path(tempfile.gettempdir()), [found, found.parent])
+
+    @unittest.skipIf(os.name == "nt", "Windows has no mode to read")
+    def test_a_folder_others_may_write_is_refused(self):
+        for folder in ("ai6", f"ai6/{self.name}", f"ai6/{self.name}/cargo-home"):
+            with self.subTest(folder):
+                self.use()
+                path = self.cache / folder
+                path.chmod(0o777)
+                with self.assertRaisesRegex(crates.Problem, "others may write"):
+                    self.use()
+                path.chmod(0o700)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no owner to read")
+    def test_a_folder_of_another_user_is_refused(self):
+        self.use()
+        with mock.patch.object(crates.os, "geteuid", lambda: os.getuid() + 1):
+            with self.assertRaisesRegex(crates.Problem, "another user"):
+                self.use()
+
+    @unittest.skipIf(os.name == "nt", "a link needs a right on Windows")
+    def test_a_link_in_the_folders_place_is_refused(self):
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        self.cache.mkdir()
+        (self.cache / "ai6").symlink_to(elsewhere)
+        with self.assertRaisesRegex(crates.Problem, "not a directory"):
+            self.use()
+        self.assertEqual(list(elsewhere.iterdir()), [])
+
+    def test_a_named_folder_is_used_as_it_is(self):
+        named = self.root / "named"
+        self.use(named)
+        self.assertTrue((named / "cargo-home" / "config.toml").is_file())
+        self.assertFalse(self.cache.exists())
 
 
 class PrivateKeys(unittest.TestCase):
