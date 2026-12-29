@@ -119,6 +119,7 @@ mod theater_links;
 mod theater_mcp;
 mod trials;
 mod turns;
+mod unplaced;
 mod usage_reads;
 mod verdicts;
 mod verification;
@@ -1038,6 +1039,7 @@ where
         reload::declare(&declaring);
         logins::recover(&declaring);
         charges::area::heal_at_start(&declaring);
+        restore_start_waits(&declaring);
     })
     .await;
     let scheduler = tokio::spawn(scheduler_loop(state.clone()));

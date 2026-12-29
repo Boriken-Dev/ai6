@@ -39,6 +39,7 @@ pub mod logbook;
 pub mod mend;
 pub mod mission_ids;
 pub mod mission_issues;
+pub mod mission_waits;
 pub mod node_grants;
 #[cfg(feature = "daemon")]
 pub mod node_seal;

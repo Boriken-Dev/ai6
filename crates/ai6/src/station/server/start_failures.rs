@@ -1,6 +1,9 @@
 //! A start that cannot happen: its report, its backoff and the entries kept of it.
 
+use sha2::{Digest, Sha256};
+
 use super::*;
+use crate::directorates::registry::mission_waits::{MissionWait, MissionWaitKind};
 
 /// Says on `mission`, and once on its Operation's timeline, which step holds a claimed Mission
 /// that has no Run yet, so a person is told and not left to read a Station that logged nothing.
@@ -145,19 +148,177 @@ pub(super) fn daemon_key(state: &DaemonState) -> usize {
     Arc::as_ptr(&state.retry_after) as usize
 }
 
-/// How long to wait before the next try of a start that failed once more: `retry_backoff`,
-/// doubled for each failure in a row before it, up to `retry_backoff_max`.
-pub(super) fn start_backoff(state: &DaemonState, mission_id: &str) -> Duration {
+/// How long to wait before the next try of `mission`, whose start failed once more with `error`:
+/// `retry_backoff`, doubled for each failure in a row before it, up to `retry_backoff_max`, or as
+/// long as the provider said when that is longer; and on top the Mission's own share of the spread.
+pub(super) fn start_backoff(state: &DaemonState, mission: &Mission, error: &str) -> Duration {
+    let id = mission.mission_id.as_str();
     let failures = {
         let mut tries = START_FAILURES.lock().unwrap_or_else(|e| e.into_inner());
-        let count = tries
-            .entry((daemon_key(state), mission_id.to_owned()))
-            .or_insert(0);
+        let count = tries.entry((daemon_key(state), id.to_owned())).or_insert(0);
         *count = count.saturating_add(1);
         *count
     };
     let limits = &state.station.limits().scheduler;
-    Backoff::doubling(limits.retry_backoff.0, limits.retry_backoff_max.0).wait_after(failures)
+    let wait =
+        Backoff::doubling(limits.retry_backoff.0, limits.retry_backoff_max.0).wait_after(failures);
+    let spread = spread(wait, limits.retry_spread_permille, id, failures);
+    wait.max(provider_wait(state, mission, error).unwrap_or_default()) + spread
+}
+
+/// What `mission_id` adds to its `wait` after `failures`: up to `permille` of it, the same each time
+/// it is asked, and another part of it for each Mission and each failure.
+fn spread(wait: Duration, permille: u16, mission_id: &str, failures: u32) -> Duration {
+    let digest = Sha256::digest(format!("{mission_id}\n{failures}").as_bytes());
+    let part = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]);
+    wait.mul_f64(f64::from(permille) / 1000.0 * (f64::from(part) / f64::from(u32::MAX)))
+}
+
+/// How long the provider's own words in `error` hold the next try back: until the reset they name
+/// and `[accounts] reset_grace`, or for the wait they state, at most `[accounts] limit_horizon`.
+/// `None` when they say neither, or when the Mission has another route or account to try.
+fn provider_wait(state: &DaemonState, mission: &Mission, error: &str) -> Option<Duration> {
+    let hit = crate::infer_limit(error, crate::DEFAULT_LIMIT_PHRASES)?;
+    let now = state.clock.now();
+    let stated = hit.retry_after.map(|wait| wait.as_secs());
+    if stated.is_none() && hit.resets_at.is_none_or(|reset| reset <= now) {
+        return None;
+    }
+    let agent = mission.agent_id.as_deref()?;
+    if routes::has_another_way(state, mission.operation_id.as_deref(), agent) {
+        return None;
+    }
+    let limits = &state.station.limits().accounts;
+    let grace = limits.reset_grace.0.as_secs_f64().ceil() as i64;
+    let until = parked_until(now, hit.resets_at, stated, 0, grace);
+    let wait = Duration::from_secs(u64::try_from(until.saturating_sub(now)).unwrap_or(0));
+    Some(wait.min(limits.limit_horizon.0))
+}
+
+/// The round of `mission_id` this Station holds: the `created` of the brief it claimed, empty for a
+/// Mission that runs past its brief or came from none.
+fn round_of(state: &DaemonState, mission_id: &str) -> io::Result<String> {
+    let brief = state.intake.read_claimed(mission_id)?;
+    Ok(brief.map(|brief| brief.created).unwrap_or_default())
+}
+
+/// Holds the next try of `mission_id`, whose start failed with `reason`, back for `wait`, and keeps
+/// that in the Registry, where this Station finds it when it is started again.
+pub(super) async fn hold_start(
+    state: &DaemonState,
+    mission_id: &str,
+    reason: String,
+    wait: Duration,
+) {
+    let key = (daemon_key(state), mission_id.to_owned());
+    let failures = START_FAILURES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&key)
+        .copied()
+        .unwrap_or(1);
+    START_REASONS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, reason.clone());
+    if let Ok(mut retries) = state.retry_after.lock() {
+        retries.insert(mission_id.to_owned(), Instant::now() + wait);
+    }
+    let until = state.clock.now() as f64 + wait.as_secs_f64();
+    let (worker, id) = (state.clone(), mission_id.to_owned());
+    let kept = tokio::task::spawn_blocking(move || {
+        let reason = credentials::mask(&worker, &id, &reason);
+        let round = round_of(&worker, &id)?;
+        let station = worker.station_id.as_str();
+        let wait = MissionWait::new(id.as_str(), MissionWaitKind::Start, station, round, reason);
+        worker
+            .intake
+            .keep_mission_wait(&wait.tried(failures, until))
+    })
+    .await;
+    if let Ok(Err(error)) = kept {
+        tracing::warn!(
+            %error,
+            "how long Mission {mission_id:?} waits is not kept: a restart would try it at once"
+        );
+    }
+}
+
+/// Takes up the waits of this Station's queued Missions as it left them, before its first round:
+/// how often each start had failed, why, and when it is tried again. A wait of a Mission that is
+/// queued no more, or of an earlier window of it, ends.
+pub(super) fn restore_start_waits(state: &DaemonState) {
+    let queued: BTreeSet<String> = state
+        .missions
+        .lock()
+        .map(|missions| {
+            missions
+                .list()
+                .into_iter()
+                .filter(|mission| mission.state == MissionState::Queued)
+                .map(|mission| mission.mission_id.to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    if queued.is_empty() {
+        return;
+    }
+    let station = state.station_id.as_str();
+    let waits = match state
+        .intake
+        .station_mission_waits(station, MissionWaitKind::Start)
+    {
+        Ok(waits) => waits,
+        Err(error) => {
+            tracing::warn!(%error, "the waits of failed starts could not be read");
+            return;
+        }
+    };
+    let now = state.clock.now() as f64;
+    let longest = state.station.limits().accounts.limit_horizon.0;
+    for wait in waits {
+        let id = wait.mission_id.as_str();
+        let current = match round_of(state, id) {
+            Ok(round) => queued.contains(id) && round == wait.round,
+            Err(error) => {
+                tracing::warn!(%error, "the brief of Mission {id:?} could not be read");
+                continue;
+            }
+        };
+        if !current {
+            end_start_wait(state, id);
+            continue;
+        }
+        let key = (daemon_key(state), id.to_owned());
+        START_FAILURES
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.clone(), wait.failures);
+        START_REASONS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key, wait.reason.clone());
+        let left = wait
+            .until
+            .and_then(|until| Duration::try_from_secs_f64(until - now).ok())
+            .unwrap_or_default()
+            .min(longest);
+        if !left.is_zero()
+            && let Ok(mut retries) = state.retry_after.lock()
+        {
+            retries.insert(id.to_owned(), Instant::now() + left);
+        }
+    }
+}
+
+fn end_start_wait(state: &DaemonState, mission_id: &str) {
+    let ended =
+        state
+            .intake
+            .end_mission_wait(mission_id, MissionWaitKind::Start, &state.station_id);
+    if let Err(error) = ended {
+        tracing::warn!(%error, "the wait of Mission {mission_id:?} could not be ended");
+    }
 }
 
 /// The entries of this Station's own queue as its check-in lists them: Missions waiting to start
@@ -240,8 +401,18 @@ pub(super) fn failed_start_entries(state: &DaemonState) -> Vec<crate::wire::Fail
 
 /// Forgets the failed start tries of every Mission of this Station that `gone` names.
 pub(super) fn forget_start_failures(state: &DaemonState, gone: impl Fn(&str) -> bool) {
+    let mut waited = Vec::new();
     if let Ok(mut tries) = START_FAILURES.lock() {
-        tries.retain(|(daemon, mission), _| *daemon != daemon_key(state) || !gone(mission));
+        tries.retain(|(daemon, mission), _| {
+            let kept = *daemon != daemon_key(state) || !gone(mission);
+            if !kept {
+                waited.push(mission.clone());
+            }
+            kept
+        });
+    }
+    for mission in waited {
+        end_start_wait(state, &mission);
     }
     if let Ok(mut reasons) = START_REASONS.lock() {
         reasons.retain(|(daemon, mission), _| *daemon != daemon_key(state) || !gone(mission));

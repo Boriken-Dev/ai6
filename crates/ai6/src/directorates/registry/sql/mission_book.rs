@@ -263,6 +263,29 @@ pub(super) fn allot_in(
     mission_ids::allot(&mut SqlBook(tx), entry, limits)
 }
 
+/// Gives `entry` a new Mission in place of the one it names.
+pub(super) fn give_in(
+    tx: &mut Tx<'_>,
+    entry: &MissionEntry,
+    limits: &BriefLimits,
+) -> io::Result<MissionHandle> {
+    mission_ids::give(&mut SqlBook(tx), entry, limits)
+}
+
+/// The Mission `entry` names, when it was deleted.
+pub(super) fn deleted_entry(
+    tx: &mut Tx<'_>,
+    entry: &MissionEntry,
+) -> io::Result<Option<MissionHandle>> {
+    let Some(name) = entry.book_name() else {
+        return Ok(None);
+    };
+    match entered_in(tx, &name)? {
+        Some(mission) if tombstoned(tx, &mission.mission_id)? => Ok(Some(mission)),
+        _ => Ok(None),
+    }
+}
+
 /// Gives the Mission `current` names the handle `handle`.
 pub(super) fn rename_in(
     tx: &mut Tx<'_>,

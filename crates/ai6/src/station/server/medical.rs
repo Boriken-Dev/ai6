@@ -159,7 +159,8 @@ pub(super) fn enforce_budget(
     let operation_id = operation_of(state, mission_id);
     let subtree_stop = operation_id
         .as_deref()
-        .and_then(|operation| super::subtree_caps::spend_stop(state, operation));
+        .and_then(|operation| super::subtree_caps::spend_stop(state, operation))
+        .map(|stop| stop.why);
     if !budget.is_limited() {
         return subtree_stop;
     }

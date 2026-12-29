@@ -402,6 +402,17 @@ pub(super) fn allot(
     {
         return Ok(entered);
     }
+    give(book, entry, limits)
+}
+
+/// A new Mission for `entry`, which names it from now on: a new UID with a handle by the rule,
+/// whatever Mission the entry named before. That one keeps its handles.
+pub(super) fn give(
+    book: &mut dyn MissionBook,
+    entry: &MissionEntry,
+    limits: &BriefLimits,
+) -> io::Result<MissionHandle> {
+    let name = entry.book_name();
     let bytes = id_bytes(limits);
     let handle = if entry.counted() {
         let counter = folded(&fit(entry.label(), bytes));

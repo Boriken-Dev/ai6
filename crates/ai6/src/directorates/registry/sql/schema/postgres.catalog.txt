@@ -623,6 +623,16 @@ column ai6_rec_mission_tombstones coqui_db_revision bigint NO 0
 column ai6_rec_mission_tombstones handle text NO 
 column ai6_rec_mission_tombstones mission_id text NO 
 column ai6_rec_mission_tombstones operation text NO 
+column ai6_rec_mission_waits coqui_db_revision bigint NO 0
+column ai6_rec_mission_waits failures bigint NO 
+column ai6_rec_mission_waits kind text NO 
+column ai6_rec_mission_waits mission_id text NO 
+column ai6_rec_mission_waits reason text NO 
+column ai6_rec_mission_waits round text NO 
+column ai6_rec_mission_waits set_at timestamp with time zone NO 
+column ai6_rec_mission_waits station text NO 
+column ai6_rec_mission_waits until bigint YES 
+column ai6_rec_mission_waits until_nsec integer YES 
 column ai6_rec_quarantines agent text NO 
 column ai6_rec_quarantines at bigint NO 
 column ai6_rec_quarantines at_nsec integer NO 
@@ -1110,6 +1120,7 @@ index ai6_rec_mission_ids_entry ai6_rec_mission_ids CREATE UNIQUE INDEX ai6_rec_
 index ai6_rec_mission_ids_pkey ai6_rec_mission_ids CREATE UNIQUE INDEX ai6_rec_mission_ids_pkey ON ai6_rec_mission_ids USING btree (folded)
 index ai6_rec_mission_proposals_pkey ai6_rec_mission_proposals CREATE UNIQUE INDEX ai6_rec_mission_proposals_pkey ON ai6_rec_mission_proposals USING btree (operation, id)
 index ai6_rec_mission_tombstones_pkey ai6_rec_mission_tombstones CREATE UNIQUE INDEX ai6_rec_mission_tombstones_pkey ON ai6_rec_mission_tombstones USING btree (mission_id)
+index ai6_rec_mission_waits_pkey ai6_rec_mission_waits CREATE UNIQUE INDEX ai6_rec_mission_waits_pkey ON ai6_rec_mission_waits USING btree (mission_id, kind)
 index ai6_rec_quarantines_pkey ai6_rec_quarantines CREATE UNIQUE INDEX ai6_rec_quarantines_pkey ON ai6_rec_quarantines USING btree (agent, scope)
 index ai6_rec_report_clearances_pkey ai6_rec_report_clearances CREATE UNIQUE INDEX ai6_rec_report_clearances_pkey ON ai6_rec_report_clearances USING btree (subject)
 index ai6_rec_report_links_pkey ai6_rec_report_links CREATE UNIQUE INDEX ai6_rec_report_links_pkey ON ai6_rec_report_links USING btree (report_id, kind, target)

@@ -74,6 +74,17 @@ static COUNTS: Mutex<BTreeMap<String, Counts>> = Mutex::new(BTreeMap::new());
 /// while a listing is in flight without racing a clock.
 static HELD: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
+/// What the starts of a key fail with, by key, until the test takes it away.
+static REFUSED: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+fn refuse_starts(key: &str, why: Option<&str>) {
+    let mut refused = REFUSED.lock().unwrap();
+    match why {
+        Some(why) => refused.insert(key.to_owned(), why.to_owned()),
+        None => refused.remove(key),
+    };
+}
+
 fn counts<T>(key: &str, read: impl FnOnce(&mut Counts) -> T) -> T {
     read(COUNTS.lock().unwrap().entry(key.to_owned()).or_default())
 }
@@ -85,6 +96,9 @@ impl AgentHandler for MockProgramHandler {
         _terminal: Object<dyn AgentTerminal>,
     ) -> Result<Object<dyn AgentSession>, ProviderError> {
         counts(&self.key, |counts| counts.starts += 1);
+        if let Some(why) = REFUSED.lock().unwrap().get(&self.key) {
+            return Err(ProviderError::new(Status::GUATIAO_ERR_INTERNAL, why));
+        }
         let run =
             RunId::try_new(format!("provider-id-{}", request.mission_id)).map_err(|error| {
                 ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &error.to_string())
@@ -327,19 +341,98 @@ fn a_waiting_reason_longer_than_the_timeline_keeps_is_cut_and_still_recorded() {
     assert!(reasons[0].starts_with("no place can take it: Station \"absent-station-0\""));
 }
 
+/// A standing Sleeper pinned to an Agent whose handler no Station has: its queued run says so, each
+/// window anew, and the window behind it says what it waits for.
+#[test]
+fn a_window_nobody_can_take_keeps_why_with_its_brief_until_a_station_takes_it() {
+    let root = tempfile::tempdir().unwrap();
+    let mut state = checked_in(root.path(), "");
+    let write = |handler: &str| {
+        let checkout = root.path().join("checkout");
+        let operations = format!(
+            "[operation.G]\npath = {:?}\n\
+             [operation.G.sleepers.deps]\nschedule = \"0 3 * * *\"\nagent = \"007\"\n\
+             title = \"Update\"\nstanding = true\nprompt = \"Go.\"\n",
+            checkout.to_string_lossy()
+        );
+        let agents = format!("[agent.007]\nhandler = {handler:?}\n");
+        fs::write(root.path().join("operations.toml"), operations).unwrap();
+        fs::write(root.path().join("agents.toml"), agents).unwrap();
+        Arc::new(Roster::read_dir(root.path()).unwrap())
+    };
+    state.roster = write("nobody-has-it");
+    let sleeper = state.roster.operation("G").unwrap().sleepers["deps"].clone();
+    let day = 86_400;
+    let first = STOPPED_CLOCK / day * day + 3 * 3600;
+    let registry = state.intake.clone();
+    registry
+        .authorize_sleeper("G", "deps", &sleeper, "operator", first - day)
+        .unwrap();
+    let fire = |state: &DaemonState, at: i64| {
+        crate::station::sources::fire_due_sleepers(
+            registry.as_ref(),
+            &state.roster,
+            "test",
+            at,
+            &mut BTreeSet::new(),
+        )
+    };
+    assert_eq!(fire(&state, first + 60), 1);
+    let brief = registry.list_new().unwrap().remove(0);
+    let kept = || {
+        registry
+            .mission_wait(&brief.key(), crate::MissionWaitKind::Placement)
+            .unwrap()
+    };
+    schedule_intake_once(&state);
+    schedule_intake_once(&state);
+    let wait = kept().expect("the reason is kept with the brief");
+    assert_eq!(wait.round, brief.created);
+    assert!(wait.reason.contains("nobody-has-it"), "{}", wait.reason);
+    assert_eq!(waits_for(&state, &brief.key()).len(), 1, "told once");
+
+    assert_eq!(fire(&state, first + day + 60), 0);
+    let approval = registry.sleeper_authorization("G", "deps").unwrap();
+    let why = approval.unwrap().mark.unwrap().why.unwrap();
+    assert!(
+        why.contains("no Station has taken it") && why.contains("nobody-has-it"),
+        "{why}"
+    );
+
+    state.roster = write("mock-agent");
+    schedule_intake_once(&state);
+    assert!(registry.lease(&brief.key()).unwrap().is_some());
+    assert_eq!(kept(), None, "a Station has it");
+}
+
 /// The account path still notes each new reason, its figures included.
 #[test]
 fn an_account_hold_is_noted_again_when_its_reason_changes() {
     let root = tempfile::tempdir().unwrap();
     let state = checked_in(root.path(), "");
-    accounts::note_waiting(&state, "k", "G", Some("frees at 100"));
-    accounts::note_waiting(&state, "k", "G", Some("frees at 100"));
-    accounts::note_waiting(&state, "k", "G", Some("frees at 200"));
+    accounts::note_waiting(&state, ("k", ""), "G", "frees at 100");
+    accounts::note_waiting(&state, ("k", ""), "G", "frees at 100");
+    accounts::note_waiting(&state, ("k", ""), "G", "frees at 200");
     assert_eq!(waits_for(&state, "k"), ["frees at 100", "frees at 200"]);
     // A placement reason whose figures alone changed is the same reason.
-    accounts::note_unplaced(&state, "p", "G", "Station \"a\": silent for 10 seconds");
-    accounts::note_unplaced(&state, "p", "G", "Station \"a\": silent for 12 seconds");
-    accounts::note_unplaced(&state, "p", "G", "Station \"b\": silent for 12 seconds");
+    accounts::note_unplaced(
+        &state,
+        ("p", ""),
+        "G",
+        "Station \"a\": silent for 10 seconds",
+    );
+    accounts::note_unplaced(
+        &state,
+        ("p", ""),
+        "G",
+        "Station \"a\": silent for 12 seconds",
+    );
+    accounts::note_unplaced(
+        &state,
+        ("p", ""),
+        "G",
+        "Station \"b\": silent for 12 seconds",
+    );
     assert_eq!(waits_for(&state, "p").len(), 2);
 }
 
@@ -1560,7 +1653,8 @@ async fn a_failing_start_waits_longer_each_time() {
         let at = *state.retry_after.lock().unwrap().get(&key).unwrap();
         waits.push(at.saturating_duration_since(Instant::now()).as_secs_f64());
     }
-    assert!(waits[0] <= 5.0 && waits[0] > 4.0, "{waits:?}");
+    // Each is up to half as long again: the spread's share of it.
+    assert!(waits[0] <= 7.5 && waits[0] > 4.0, "{waits:?}");
     assert!(waits[1] > 9.0 && waits[2] > 19.0, "{waits:?}");
 }
 
@@ -1716,4 +1810,178 @@ async fn a_queue_entry_is_reloaded_and_then_dropped_by_its_station() {
         state.intake.filed_brief(&key).unwrap().unwrap().state,
         "failed"
     );
+}
+
+/// The Unix second the Stations of these tests stand still at, 2030-03-17T17:46:40Z.
+const STOPPED_CLOCK: i64 = 1_900_000_000;
+
+/// A Station on Agent 007 of the mock program `key`, whose clock stands at [`STOPPED_CLOCK`], with
+/// `missions` queued and never started.
+fn standing_still(root: &Path, agents: &str, missions: &[&str]) -> DaemonState {
+    let mut state = empty_book(root, agents);
+    state.clock = Clock(Arc::new(|| STOPPED_CLOCK));
+    for id in missions {
+        let id = MissionId::try_new(*id).unwrap();
+        let (operation, agent) = (Some("G".to_owned()), Some("007".to_owned()));
+        let mut book = state.missions.lock().unwrap();
+        book.create(id, operation, "work".to_owned(), agent, None)
+            .unwrap();
+    }
+    state
+}
+
+/// How long after [`STOPPED_CLOCK`] each Mission is tried again, as the Registry keeps it.
+fn kept_waits(state: &DaemonState) -> BTreeMap<String, f64> {
+    let kind = crate::MissionWaitKind::Start;
+    let kept = state.intake.station_mission_waits("test", kind).unwrap();
+    kept.into_iter()
+        .map(|wait| (wait.mission_id, wait.until.unwrap() - STOPPED_CLOCK as f64))
+        .collect()
+}
+
+/// One cause fails many starts in one round: they do not all come back in one round.
+#[tokio::test]
+async fn missions_that_fail_to_start_together_come_back_apart() {
+    let root = tempfile::tempdir().unwrap();
+    let ids: Vec<String> = (0..10).map(|n| format!("apart-{n}")).collect();
+    let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let mut state = standing_still(root.path(), &program_agent("key = \"apart\""), &ids);
+    refuse_starts("apart", Some("the harness fell over"));
+    schedule_queued_once(&state).await;
+    let waits = kept_waits(&state);
+    assert_eq!(waits.len(), 10, "{waits:?}");
+    assert!(
+        waits.values().all(|wait| (5.0..=7.5).contains(wait)),
+        "never sooner than the backoff, nor past its spread: {waits:?}"
+    );
+    let round = state.station.limits().scheduler.interval.0.as_secs_f64();
+    let rounds: BTreeSet<u64> = waits.values().map(|wait| (wait / round) as u64).collect();
+    assert!(rounds.len() >= 4, "they share {rounds:?}: {waits:?}");
+
+    // The share is the owner's: none of it brings them back in step.
+    let mut limits = StationLimits::default();
+    limits.scheduler.retry_spread_permille = 0;
+    state.station = state.station.clone().into_builder().limits(limits).build();
+    state.retry_after.lock().unwrap().clear();
+    schedule_queued_once(&state).await;
+    let waits = kept_waits(&state);
+    assert!(waits.values().all(|wait| *wait == 10.0), "{waits:?}");
+    state.stopping.store(true, Ordering::Release);
+}
+
+/// A start the provider refuses until a time it names is not tried before: not after a few seconds,
+/// and not at that very second, where its clock and this one may differ.
+#[tokio::test]
+async fn a_start_refused_by_a_limit_waits_for_the_reset_the_error_names() {
+    let agent = program_agent("key = \"limited\"");
+    for (said, at_least) in [
+        (
+            "usage limit reached, resets at: 2030-03-17T18:46:40Z",
+            3_615.0,
+        ),
+        ("Error 429: rate limit, retry after 90 seconds", 90.0),
+        // A reset that is past says nothing of when it lifts.
+        ("usage limit reached, resets at: 2030-03-17T16:46:40Z", 5.0),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let state = standing_still(root.path(), &agent, &["limited-1"]);
+        refuse_starts("limited", Some(said));
+        schedule_queued_once(&state).await;
+        let wait = kept_waits(&state)["limited-1"];
+        assert!(
+            (at_least..=at_least + 2.5).contains(&wait),
+            "{said}: {wait}"
+        );
+        state.stopping.store(true, Ordering::Release);
+    }
+}
+
+/// A limit closes one route: an Agent with a second one is tried on it after the usual wait.
+#[tokio::test]
+async fn a_start_refused_by_a_limit_does_not_hold_an_agent_with_another_route() {
+    let root = tempfile::tempdir().unwrap();
+    let route = |model: &str| {
+        format!(
+            "[[agent.007.route]]\nhandler = \"mock-program\"\nmodel = \"{model}\"\n\
+             handler_settings = {{ key = \"routed-limit\" }}\n"
+        )
+    };
+    let agents = format!("[agent.007]\n{}{}", route("first"), route("second"));
+    let state = standing_still(root.path(), &agents, &["routed-1"]);
+    let said = "usage limit reached, resets at: 2030-03-17T18:46:40Z";
+    refuse_starts("routed-limit", Some(said));
+    schedule_queued_once(&state).await;
+    let wait = kept_waits(&state)["routed-1"];
+    assert!((5.0..=7.5).contains(&wait), "{wait}");
+    state.stopping.store(true, Ordering::Release);
+}
+
+/// A restart is no reason to try a failed start at once, nor to count its failures from one.
+#[tokio::test]
+async fn a_restart_keeps_how_long_a_failed_start_waits_and_how_often_it_failed() {
+    use crate::directorates::registry::mission_waits::{MissionWait, MissionWaitKind};
+    let root = tempfile::tempdir().unwrap();
+    let mut state = empty_book(root.path(), &program_agent("key = \"kept-wait\""));
+    state.clock = Clock(Arc::new(|| STOPPED_CLOCK));
+    let brief = named_brief("kept-wait", "007");
+    let key = brief.key();
+    state.intake.submit_brief(&brief).unwrap();
+    schedule_intake_once(&state);
+    refuse_starts("kept-wait", Some("the harness fell over"));
+    schedule_queued_once(&state).await;
+    state.retry_after.lock().unwrap().clear();
+    schedule_queued_once(&state).await;
+    let wait = kept_waits(&state)[&key];
+    assert!((10.0..=15.0).contains(&wait), "{wait}");
+
+    // What a process knows of its tries is named by its retry book: another one knows nothing.
+    let restarted = |clock: i64| {
+        let mut restarted = state.clone();
+        restarted.retry_after = Arc::new(Mutex::new(BTreeMap::new()));
+        restarted.clock = Clock(Arc::new(move || clock));
+        restore_start_waits(&restarted);
+        restarted
+    };
+    let soon = restarted(STOPPED_CLOCK + 4);
+    let retry_at = *soon.retry_after.lock().unwrap().get(&key).unwrap();
+    let left = retry_at.saturating_duration_since(Instant::now());
+    assert!(
+        (wait - 5.0..=wait - 4.0).contains(&left.as_secs_f64()),
+        "{left:?} of {wait}"
+    );
+    schedule_queued_once(&soon).await;
+    assert_eq!(counts("kept-wait", |counts| counts.starts), 2, "not yet");
+    let entry = queue_entries(&soon).remove(0);
+    assert_eq!(entry.failures, 2);
+    assert!(entry.waiting.unwrap().contains("the harness fell over"));
+
+    // Down for longer than the wait, it is tried at once, and its third failure waits as a third.
+    let late = restarted(STOPPED_CLOCK + 60);
+    assert!(late.retry_after.lock().unwrap().is_empty());
+    schedule_queued_once(&late).await;
+    assert_eq!(counts("kept-wait", |counts| counts.starts), 3);
+    let third = kept_waits(&late)[&key] - 60.0;
+    assert!((20.0..=30.0).contains(&third), "{third}");
+
+    // A wait of an earlier window of the Mission holds this one back no more.
+    let start = MissionWaitKind::Start;
+    let earlier = MissionWait::new(key.as_str(), start, "test", "another round", "old")
+        .tried(9, STOPPED_CLOCK as f64 + 900.0);
+    state.intake.keep_mission_wait(&earlier).unwrap();
+    let next = restarted(STOPPED_CLOCK);
+    assert!(next.retry_after.lock().unwrap().is_empty());
+    assert_eq!(state.intake.mission_wait(&key, start).unwrap(), None);
+
+    // Once it starts nothing is kept.
+    schedule_queued_once(&next).await;
+    assert!(state.intake.mission_wait(&key, start).unwrap().is_some());
+    refuse_starts("kept-wait", None);
+    next.retry_after.lock().unwrap().clear();
+    schedule_queued_once(&next).await;
+    assert_ne!(
+        super::tests::mission_state(&next, &key).state,
+        MissionState::Queued
+    );
+    assert_eq!(state.intake.mission_wait(&key, start).unwrap(), None);
+    state.stopping.store(true, Ordering::Release);
 }

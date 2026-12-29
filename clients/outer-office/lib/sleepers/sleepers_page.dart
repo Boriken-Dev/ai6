@@ -175,6 +175,16 @@ class _SleepersPageState extends State<SleepersPage> {
     if (confirmed && mounted) await _send(row, 'revoke');
   }
 
+  Future<void> _renew(SleeperRow row) async {
+    final confirmed = await _ask(
+      'Start a new Mission for ${row.$2.name}?',
+      'Its standing Mission ${row.$2.deletedMission} was deleted. A new one takes '
+          'its place and its windows fire again; the record of the deleted one stays.',
+      'Start a new Mission',
+    );
+    if (confirmed && mounted) await _send(row, 'renew');
+  }
+
   @override
   Widget build(BuildContext context) {
     final operations = widget.board.sleeperOperations;
@@ -413,7 +423,13 @@ class _SleepersPageState extends State<SleepersPage> {
             ],
           ),
           if (last.reason case final reason?)
-            OoInline(reason, style: muted, maxLines: 2),
+            last.state == 'new'
+                ? OoInline(
+                    'No Station has taken it: $reason',
+                    style: muted,
+                    maxLines: 4,
+                  )
+                : OoInline(reason, style: muted, maxLines: 2),
         ],
         if (sleeper.notFired case final why?)
           OoInline('The latest window has not fired: $why', style: muted),
@@ -433,6 +449,11 @@ class _SleepersPageState extends State<SleepersPage> {
       spacing: 4,
       alignment: WrapAlignment.end,
       children: [
+        if (sleeper.deletedMission != null)
+          TextButton(
+            onPressed: () => unawaited(_renew(row)),
+            child: const Text('Start a new Mission'),
+          ),
         if (!sleeper.authorized)
           TextButton(
             onPressed: () => unawaited(_send(row, 'authorize')),
@@ -478,6 +499,12 @@ class _SleepersPageState extends State<SleepersPage> {
           style: Theme.of(context).textTheme.bodyMedium
               ?.copyWith(color: sleeper.authorized ? null : tokens.warning),
         ),
+        if (sleeper.deletedMission case final handle?)
+          Text(
+            'Its standing Mission $handle was deleted: nothing fires until it has a new one',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: tokens.warning),
+          ),
         if (sleeper.pinProblem case final problem?)
           Text(
             'It cannot be placed: $problem',

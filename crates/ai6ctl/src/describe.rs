@@ -533,6 +533,12 @@ fn sleeper(view: &SleeperView, now: f64, lines: &mut Vec<Line>) {
             format!("its Agent cannot take its briefs: {problem}"),
         ));
     }
+    if let Some(handle) = &view.deleted_mission {
+        lines.push((
+            "BLOCKED",
+            format!("its standing Mission {handle} was deleted: nothing fires until it is renewed"),
+        ));
+    }
     if view.run_now_waiting {
         lines.push((
             "BLOCKED",

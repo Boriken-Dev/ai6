@@ -496,9 +496,15 @@ A start that cannot succeed whatever is tried fails the Mission at once with tha
 brief with it: an Agent not posted to the Operation, a safe
 house provider that is not there, or a safe house that cannot be opened. A start that fails any other
 way is tried again after `[scheduler] retry_backoff` (5 seconds), each further failure in a row
-doubling the wait up to `[scheduler] retry_backoff_max` (600 seconds); neither has a floor. A failed
+doubling the wait up to `[scheduler] retry_backoff_max` (600 seconds); neither has a floor. Each Mission
+adds a share of its own of up to `[scheduler] retry_spread_permille` of that wait (500: half of it), so
+those that one cause failed together do not all come back in the same round. When the error is a
+provider's limit that says when it lifts (`resets at: 2026-11-10T12:00:00Z`, `retry after 90 seconds`),
+the next try waits for that, and `[accounts] reset_grace` after a reset, unless the Agent has another
+route or account to be tried on. A restart of the Station keeps how often a start failed, why, and when
+it is tried again. A failed
 start leaves no Run record. A start that fails `[scheduler] start_report_after` times in a row (8,
-which takes about ten minutes at the default waits), each time for the same reason (no harness on the
+which takes ten to sixteen minutes at the default waits), each time for the same reason (no harness on the
 `PATH`, a loadout that cannot be applied), is put in front of the Operation's charge and a person in one
 Report of kind `start_blocked`, whichever Stations tried it. It names the Mission, the reason and what to
 do; the tries go on, and the Report closes by itself when the Mission starts or leaves the queue. One a
@@ -1910,9 +1916,10 @@ ai6 sleeper list
 ai6 sleeper authorize G nightly-deps
 ai6 sleeper revoke G nightly-deps
 ai6 sleeper fire G nightly-deps [--supersede]
+ai6 sleeper renew G nightly-deps
 ```
 
-Outer Office's Sleepers page, `ai6ctl sleeper list|authorize|revoke|fire|disable|enable OPERATION NAME`
+Outer Office's Sleepers page, `ai6ctl sleeper list|authorize|revoke|fire|disable|enable|renew OPERATION NAME`
 and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a Station is needed.
 
 - **Authorization.** `authorize` approves the sleeper exactly as written. Editing its
@@ -1926,7 +1933,9 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
 - **See what recurs.** `GET /v1/user/operations/{operation_id}/sleepers` (`mission.read`) lists each
   Sleeper with what starts it (its schedule in UTC, or its `on` event), whether an operator has
   stopped it, whether its current definition is authorized, its next scheduled window, the last window
-  that fired with its Mission and how that ended, why the latest window has not fired when it has
+  that fired with its Mission and how that ended, or why no Station has taken it while it is queued (the
+  places that were ruled out and why, an account with no room, a cap; an Operation above this one is not
+  named), why the latest window has not fired when it has
   not (a Run whose outcome is being verified is named as such, with when), and why the Agent it is pinned to
   cannot take its briefs when that is so, with its `loadouts` and why they are refused when they are
   (`loadout_problem`), and the Source it sweeps (`sweep`, `-` in the `SWEEP` column of `ai6ctl sleeper list` when none). `ai6 sleeper list` and `ai6ctl sleeper list` print them. Outer Office shows it as the Sleepers page, with a Mission's Sleeper origin linking there.
@@ -2006,6 +2015,17 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
   Run otherwise, as it does when the provider refuses the resume; the timeline says which
   (`sleeper`, `resumed` or `started`, with the window). `resume` without `standing` is refused when
   the roster loads.
+- **A deleted standing Mission.** Deleting a standing Sleeper's Mission, by hand or by the Operation's
+  retention, stops the Sleeper: a deleted Mission is never started again. The list names it
+  (`deleted_mission`, `DELETED_MISSION`), authorizing the Sleeper is refused with 422 and running it now
+  with 409, both naming it, and a window that comes is on the timeline as `skipped` with the same words,
+  once. Authorizing it again starts nothing. `ai6ctl sleeper renew G nightly-deps`, `ai6 sleeper renew`,
+  **Start a new Mission** on the Sleepers page or `POST .../sleepers/{name}/renew` (`mission.control`,
+  audited as `sleeper.renew`, on the timeline as `renewed`) gives it a new Mission with a handle of its
+  own; 409 when its Mission was not deleted. The approval stays as it was, and so do the deleted
+  Mission's handle and the record that it was deleted. The first run of the new Mission is the latest
+  window that did not fire, late and within `catch_up`, or else the next one; a window that fired before
+  the Mission was deleted is not run again.
 - **A failed run.** A failed run leaves the order standing: the next window fires as the
   next run, and the reason is in the run's outcome. The run of any Sleeper that fails
   is on the timeline (`sleeper`, `run-failed`, with the window and the reason, or a line saying
@@ -2024,7 +2044,7 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
   `[registry.limits.sleepers] catch_up`: by default its own period, the time since the window before
   it; `none` keeps no limit. It is never more than one. Every other window that passes unfired is on
   the timeline when a later one comes (`sleeper`, `skipped`, with the window and why: not authorized,
-  the scheduler was not running, the last run was in flight, no Station could take it, or older
+  the scheduler was not running, the last run was in flight, or queued with why no Station took it, or older
   than its catch-up bound), up to `skipped_events` of them, the older ones as one event. A window
   before an order's first approval never fires and is not recorded. An edit withdraws the approval,
   and the approval given again may fire what the order missed once; a revoke ends what was owed.

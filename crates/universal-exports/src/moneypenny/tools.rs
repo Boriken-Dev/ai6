@@ -1150,7 +1150,9 @@ static READ_TOOLS: &[ReadTool] = &[
                       operator has stopped it, whether its current definition is \
                       authorized, when it fires next (`next_window`, Unix seconds), \
                       the last window that fired with its Mission and how that \
-                      ended, why the latest window has not fired, and whether a run \
+                      ended (or, while it is `new`, why no Station has taken it), why the latest window has not fired, whether its \
+                      standing Mission was deleted (`deleted_mission`: nothing fires \
+                      until it is renewed), and whether a run \
                       now waits on a Run in flight. Call it for \"what recurs\" or \
                       \"when does the nightly run next\". Say what each does next \
                       and last did, then offer its `link`, the Sleepers page; \

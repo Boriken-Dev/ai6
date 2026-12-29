@@ -1191,6 +1191,64 @@ fn sleepers_are_listed_authorized_and_revoked() {
 }
 
 #[test]
+fn a_sleeper_whose_standing_mission_was_deleted_says_so_until_it_is_renewed() {
+    use ai6::directorates::registry::backend::*;
+    let config = tempfile::tempdir().unwrap();
+    let file = bootstrap(config.path(), "");
+    std::fs::write(
+        config.path().join("operations.toml"),
+        "[operation.G]\n[operation.G.sleepers.deps]\nschedule = \"0 3 * * *\"\n\
+         title = \"Update dependencies\"\nstanding = true\n",
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let output = ai6()
+            .args(["sleeper", "--config"])
+            .arg(&file)
+            .args(args)
+            .output()
+            .expect("the AI6 command should start");
+        (
+            output.status.success(),
+            String::from_utf8(output.stdout).unwrap() + &String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    assert!(run(&["authorize", "G", "deps"]).0);
+    assert!(run(&["fire", "G", "deps"]).0);
+    assert!(!run(&["renew", "G", "deps"]).0, "its Mission is there");
+    let registry = ai6::directorates::registry::store::FileRegistry::open(
+        config.path().join("state").join("registry"),
+    );
+    let brief = registry.claim_new(None).unwrap().unwrap();
+    registry
+        .finish(&brief, &ai6::MissionOutcome::bare(true), true, None, None)
+        .unwrap();
+    registry.delete_mission(&brief.key(), None).unwrap();
+
+    let named = format!("its standing Mission {} was deleted", brief.shown_handle());
+    let (_, listing) = run(&["list"]);
+    assert!(listing.contains(&named), "{listing}");
+    for refused in [["authorize", "G", "deps"], ["fire", "G", "deps"]] {
+        let (ok, said) = run(&refused);
+        assert!(!ok && said.contains(&named), "{said}");
+    }
+
+    let (ok, said) = run(&["renew", "G", "deps"]);
+    assert!(ok && said.contains(&brief.shown_handle()), "{said}");
+    assert!(!run(&["list"]).1.contains("was deleted"));
+    assert!(
+        registry
+            .audit_records()
+            .unwrap()
+            .iter()
+            .any(|record| record.action == "sleeper.renew"
+                && record.target.contains(&brief.shown_handle()))
+    );
+    assert!(run(&["fire", "G", "deps"]).0);
+    assert_eq!(registry.list_new().unwrap().len(), 1);
+}
+
+#[test]
 fn the_sleeper_listing_says_why_a_window_did_not_fire() {
     use ai6::SleeperStore as _;
     let config = tempfile::tempdir().unwrap();

@@ -565,7 +565,7 @@ const SLEEPERS: &str = r#"{"operation_id":"G","sleepers":[
    "agent":"003","role":null,"stations":[],"standing":false,"resume":false,"enabled":true,
    "authorization":"authorized","authorized_by":"operator-007","next_window":1800000000,
    "last":{"window":"20261025T0300Z","fired_at":1700000000,"mission_id":"uid-1","handle":"G-4",
-           "state":"done","reason":null},
+           "state":"new","reason":"no place can take it: handler \"x\" is not available"},
    "not_fired":null,"sweep":"gh","run_now_waiting":false},
   {"name":"tidy\u0007","title":"Tidy","trigger":"event","schedule":"","on":"source:gh:push",
    "agent":null,"role":"writer","stations":["hq"],"standing":true,"resume":true,"enabled":false,
@@ -573,7 +573,8 @@ const SLEEPERS: &str = r#"{"operation_id":"G","sleepers":[
    "not_fired":"disabled","pin_problem":"its pin is unqualified: Agent 009 is retired (on 2026-01-01)",
    "loadouts":["review-tools","wide"],
    "loadout_problem":"its loadouts are refused: role \"writer\" does not accept the loadout \"wide\"",
-   "run_now_waiting":true}]}"#;
+   "deleted_mission":"G-tidy-2","run_now_waiting":true}]}"#;
+const SLEEPER_RENEWED: &str = r#"{"operation_id":"G","name":"tidy","state":"renewed"}"#;
 const SLEEPER_STATE: &str = r#"{"operation_id":"G","name":"deps","state":"enabled"}"#;
 const SLEEPER_FIRED: &str =
     r#"{"operation_id":"G","name":"deps","state":"fired","window":"manual-1"}"#;
@@ -604,6 +605,10 @@ async fn sleepers_quarantines_and_charges_send_and_print_what_the_fixture_record
                 vec![(200, SLEEPER_FIRED)],
             ),
             (
+                "POST /v1/user/operations/G/sleepers/tidy/renew",
+                vec![(200, SLEEPER_RENEWED)],
+            ),
+            (
                 "GET /v1/user/operations/G/quarantine",
                 vec![(200, QUARANTINES)],
             ),
@@ -628,6 +633,7 @@ async fn sleepers_quarantines_and_charges_send_and_print_what_the_fixture_record
             case(&["sleeper", "authorize", "G", "deps"]),
             case(&["sleeper", "fire", "G", "deps"]),
             case(&["sleeper", "fire", "G", "deps", "--supersede"]),
+            case(&["sleeper", "renew", "G", "tidy"]),
             case(&["quarantine", "list", "--operation", "G"]),
             case(&["quarantine", "list"]),
             case(&[

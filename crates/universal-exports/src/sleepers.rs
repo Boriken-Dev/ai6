@@ -1,5 +1,5 @@
 //! Sleepers, AI6's recurring tasks, over the gateway: what each does next and did last, and the
-//! operator verbs to authorize, revoke and run one now.
+//! operator verbs to authorize, revoke, renew and run one now.
 //!
 //! Reading needs `mission.read` on the Operation; every verb needs `mission.control` and is
 //! audited, as disabling and enabling one is (`orders`). The definitions are the roster's; the
@@ -40,6 +40,8 @@ struct Defined {
     pin: Option<String>,
     /// What keeps its loadouts from being given to its Missions.
     loadouts: Option<String>,
+    /// That its standing Mission was deleted, when it was.
+    deleted: Option<String>,
 }
 
 /// Why the loadouts of `sleeper` are refused, as a person's assignment of them to a Mission is.
@@ -89,7 +91,7 @@ async fn defined(
     let pause_lane = found.green_ink.pause_lane();
     let pin = pin_problem(&snapshot.roster, &key, &sleeper, now);
     let named = name.to_owned();
-    let (checked, loadouts) = tokio::task::spawn_blocking(move || {
+    let (checked, loadouts, deleted) = tokio::task::spawn_blocking(move || {
         let loadouts = loadout_problem(
             source.as_ref(),
             registry.as_ref(),
@@ -97,7 +99,8 @@ async fn defined(
             (&key, &named),
             (&sleeper, author_may_read, now),
         );
-        (sleeper, loadouts)
+        let deleted = ai6::deleted_mission_problem(registry.as_ref(), &key, &named, &sleeper);
+        (sleeper, loadouts, deleted)
     })
     .await
     .map_err(|_| ApiError::internal())?;
@@ -106,6 +109,7 @@ async fn defined(
         pause_lane,
         pin,
         loadouts,
+        deleted: deleted.map_err(|_| ApiError::internal())?,
     })
 }
 
@@ -152,7 +156,7 @@ pub(crate) async fn list_sleepers(
                     Some(_) => SleeperAuthorization::Changed,
                     None => SleeperAuthorization::Waiting,
                 };
-                let last = filed
+                let newest = filed
                     .iter()
                     .filter(|filed| {
                         filed.brief.source == ai6::SLEEPER_BRIEF_SOURCE
@@ -165,20 +169,32 @@ pub(crate) async fn list_sleepers(
                     })
                     .max_by_key(|filed| {
                         filed.brief.provenance.as_ref().map_or(0, |p| p.received_at)
-                    })
-                    .map(|filed| LastWindow {
-                        window: ai6::window_of(&filed.brief).unwrap_or_default().to_owned(),
-                        fired_at: filed.brief.provenance.as_ref().map(|p| p.received_at),
-                        mission_id: filed.brief.key(),
-                        handle: filed.brief.shown_handle(),
-                        state: filed.state.clone(),
-                        reason: filed
-                            .outcome
-                            .as_ref()
-                            .and_then(ai6::MissionOutcome::reason)
-                            .map(str::to_owned),
                     });
+                let untaken = match newest {
+                    Some(filed) if filed.state == "new" => {
+                        ai6::unplaced_reason(registry.as_ref(), &filed.brief)?
+                    }
+                    _ => None,
+                };
+                let last = newest.map(|filed| LastWindow {
+                    window: ai6::window_of(&filed.brief).unwrap_or_default().to_owned(),
+                    fired_at: filed.brief.provenance.as_ref().map(|p| p.received_at),
+                    mission_id: filed.brief.key(),
+                    handle: filed.brief.shown_handle(),
+                    state: filed.state.clone(),
+                    reason: filed
+                        .outcome
+                        .as_ref()
+                        .and_then(ai6::MissionOutcome::reason)
+                        .map(str::to_owned)
+                        .or(untaken),
+                });
                 let mark = approval.as_ref().and_then(|a| a.mark.as_ref());
+                let deleted_mission = if sleeper.standing {
+                    registry.deleted_standing_mission(&key, name)?
+                } else {
+                    None
+                };
                 Ok(SleeperView {
                     name: name.clone(),
                     title: sleeper.title.clone(),
@@ -205,6 +221,7 @@ pub(crate) async fn list_sleepers(
                     pin_problem: pin_problem(&snapshot.roster, &key, sleeper, now),
                     loadouts: sleeper.loadouts.clone(),
                     sweep: sleeper.sweep.clone(),
+                    deleted_mission: deleted_mission.map(|mission| mission.handle),
                     loadout_problem: loadout_problem(
                         source.as_ref(),
                         registry.as_ref(),
@@ -279,9 +296,10 @@ pub(crate) async fn authorize_sleeper(
         sleeper,
         pin,
         loadouts,
+        deleted,
         ..
     } = defined(&gateway, &operation, &name, may_read).await?;
-    if let Some(problem) = pin.or(loadouts) {
+    if let Some(problem) = deleted.or(pin).or(loadouts) {
         return Err(refused(
             StatusCode::UNPROCESSABLE_ENTITY,
             format!("sleeper {name} {problem}"),
@@ -343,6 +361,58 @@ pub(crate) async fn revoke_sleeper(
         operation_id: operation.to_string(),
         name,
         state: SleeperVerbState::Revoked,
+    }))
+}
+
+/// `POST /v1/user/operations/{operation_id}/sleepers/{name}/renew`: gives a standing Sleeper whose
+/// Mission was deleted a new one, under `mission.control`; 409 when its Mission was not deleted.
+/// Its approval stays as it is, the deleted Mission's record too, and the next window that is due
+/// is the new Mission's first run.
+pub(crate) async fn renew_sleeper(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path((operation_id, name)): Path<(String, String)>,
+) -> Result<Json<SleeperState>, Refused> {
+    let (person, operation, registry) = controlled(&gateway, &headers, operation_id, &name).await?;
+    let Defined { deleted, .. } = defined(&gateway, &operation, &name, false).await?;
+    let not_deleted = || {
+        refused(
+            StatusCode::CONFLICT,
+            format!("Sleeper {name} was not renewed: it has no standing Mission that was deleted"),
+        )
+    };
+    if deleted.is_none() {
+        return Err(not_deleted());
+    }
+    let at = unix_timestamp()?;
+    let (store, key, sleeper_name, by) = (
+        registry.clone(),
+        operation.to_string(),
+        name.clone(),
+        crate::actor_of(&person),
+    );
+    let renewed = tokio::task::spawn_blocking(move || {
+        store.renew_standing_mission(&key, &sleeper_name, &by, at as i64)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::internal())?;
+    let Some(renewed) = renewed else {
+        return Err(not_deleted());
+    };
+    let target = format!(
+        "{name} {} in place of {}",
+        renewed.successor.handle, renewed.deleted.handle
+    );
+    audit(
+        registry,
+        record(&person, &operation, "sleeper.renew", target, at),
+    )
+    .await?;
+    Ok(Json(SleeperState {
+        operation_id: operation.to_string(),
+        name,
+        state: SleeperVerbState::Renewed,
     }))
 }
 

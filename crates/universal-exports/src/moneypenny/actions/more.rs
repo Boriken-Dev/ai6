@@ -696,7 +696,8 @@ choice!(SleeperAction {
     Revoke,
     Fire,
     Disable,
-    Enable
+    Enable,
+    Renew
 });
 
 #[derive(FromValue, Schema)]
@@ -1629,7 +1630,8 @@ pub(super) static MORE: &[WriteTool] = &[
         "propose_sleeper",
         "Propose acting on an Operation's Sleeper: authorize its current \
                       definition, revoke that, fire it now (optionally superseding a Run in \
-                      flight), or disable or enable it. Nothing changes until the person \
+                      flight), disable or enable it, or renew it: give a standing Sleeper whose \
+                      Mission was deleted a new one. Nothing changes until the person \
                       confirms it in the app. Needs mission.control.",
         SleeperArgs,
         |input, _| {

@@ -2417,6 +2417,7 @@ pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcom
                              //   File: cancels/KEY.json; SQL: ai6_rec_briefs.cancel_requested_at
 pub trait StationStore;      // check-ins, Station settings, Headquarters election (store.rs)
 pub trait StationStopStore;  // Stations stopped on purpose (stops.rs)
+pub trait MissionWaitStore;  // why a Mission waits, and until when (mission_waits.rs)
 pub trait AccessTokenStore;  // Universal Exports access tokens (store.rs)
 pub trait FactorStore;       // sign-in factor documents by family and key: factor_documents(family), factor_update_timed(family, key, edit(held, registry_now)) (as factor_update, with the Registry's clock: the database's on SQL), factor_update(family,
                              //   key, edit) (one atomic change from what is held: Keep, Put(text), Remove), factor_retain(family,
@@ -2482,7 +2483,7 @@ pub trait ChargeStore;        // each charge's record, lease and logbook (charge
 // A lower limit refuses new writes past it and removes nothing stored. A Station applies the `registry`
 // record at its next poll, Universal Exports the same.
 pub trait Limited { fn limits(&self) -> Arc<RegistryLimits>; fn set_limits(&self, limits: RegistryLimits); }
-pub trait RegistryBackend: Limited + AccountStore + AgentRecordStore + BriefStore + StationStore + StationStopStore + AccessTokenStore + CableStore
+pub trait RegistryBackend: Limited + AccountStore + AgentRecordStore + BriefStore + StationStore + StationStopStore + MissionWaitStore + AccessTokenStore + CableStore
     + AuditStore + AgentRoleStore + ApprovalStore + AssistantLogStore + ClearanceStore + LogbookStore
     + QuarantineStore + ReportStore + KnowledgeStore + RunContextStore + RunLedgerStore + RunStore + SleeperStore + SourceStore + TimelineStore
     + UsageStore + VettingStore + ChargeStore + PurgeStore + Send + Sync {}
@@ -3275,6 +3276,14 @@ stop_station(station: &str, length: Duration, reason: &str, by: &str) -> io::Res
 resume_station(station: &str) -> io::Result<Option<StationStop>>    // ends it; the mark when one was in force
 station_stop(station: &str) -> io::Result<Option<StationStop>>      // in force now
 station_stops() -> io::Result<Vec<StationStop>>                     // every one in force; a check-in after silence ends a mark
+// mission_waits.rs: MissionWait { mission_id, kind, station, round, reason, failures, until, at }; MissionWaitKind { Placement, Start };
+//   MissionWait::new(mission_id, kind, station, round, reason).tried(failures, until). One per Mission and kind; `round` is its brief's
+//   `created`, so a wait of an earlier window of a standing Mission is told apart; `at` is stamped by the Registry; it goes with its Mission.
+//   File: mission-waits/MISSION.KIND.json; SQL: ai6_rec_mission_waits
+keep_mission_wait(wait: &MissionWait) -> io::Result<()>             // replaces it; the reason is cut to [registry.limits.timeline] text_bytes
+mission_wait(mission_id: &str, kind: MissionWaitKind) -> io::Result<Option<MissionWait>>
+station_mission_waits(station: &str, kind: MissionWaitKind) -> io::Result<Vec<MissionWait>>          // what that Station said, by Mission
+end_mission_wait(mission_id: &str, kind: MissionWaitKind, station: &str) -> io::Result<bool>       // only when that Station said it
 pub fn forget_station(&self, station: &str) -> io::Result<bool>   // StationStore: removes the check-in record and the Station's mark (true when there was one); settings and charge records stay; a Station that checks in again is known again
 pub fn elect(&self, station: &str, ttl: Duration) -> io::Result<bool>
 pub fn headquarters(&self) -> io::Result<Option<HeadquartersLease>>
@@ -5033,7 +5042,10 @@ pub fn run_sleeper_now<R: ApprovalStore + BriefStore + SleeperStore + ?Sized>(re
 pub fn manual_label(at: i64) -> String;   // "manual-20261025T030012Z", to the second
 pub struct SleeperMark { pub since: i64, pub window: i64, pub settled: bool, pub why: Option<String> }
 impl SleeperMark { pub fn new(since: i64, window: i64) -> Self; }   // settled when window <= since
-pub enum Fire { Queued, AlreadyFired, InFlight /* a standing Sleeper's earlier run is still in flight */ }
+pub enum Fire { Queued, AlreadyFired, InFlight /* a standing Sleeper's earlier run is still in flight */, MissionDeleted /* its standing Mission was deleted: nothing fires until renew_standing_mission */ }
+pub struct RenewedMission { pub deleted: MissionHandle, pub successor: MissionHandle }
+/// The sentence the list, authorize, run now and the schedule refuse with while the standing Mission is a deleted one.
+pub fn deleted_mission_problem<R: SleeperStore + ?Sized>(registry: &R, operation: &str, name: &str, sleeper: &Sleeper) -> io::Result<Option<String>>;
 pub fn window_of(brief: &Brief) -> Option<&str>;   // the window a Sleeper's brief was queued for
 pub const SLEEPER_BRIEF_SOURCE: &str = "sleeper";
 
@@ -5066,6 +5078,8 @@ SleeperStore::fire_sleeper(operation: &str, name: &str, sleeper: &Sleeper, windo
 SleeperStore::fire_sleeper_manual(operation: &str, name: &str, sleeper: &Sleeper, window: (&str /* manual_label */, &str /* by */), received_by: &str) -> io::Result<Fire>   // a manual window beside the schedule; InFlight for a standing order's Run in flight
 SleeperStore::set_sleeper_fire_request(operation: &str, name: &str, request: Option<&FireRequest>) -> io::Result<bool>   // false with no approval
 SleeperStore::fire_sleeper_event(operation: &str, name: &str, sleeper: &Sleeper, event: &SleeperEvent, received_by: &str) -> io::Result<Fire>   // once per label; the brief names the event and item, quotes none of the item's text
+SleeperStore::deleted_standing_mission(operation: &str, name: &str) -> io::Result<Option<MissionHandle>>
+SleeperStore::renew_standing_mission(operation: &str, name: &str, by: &str, at: i64) -> io::Result<Option<RenewedMission>>   // None when its Mission was not deleted; timeline `sleeper` `renewed`; the caller audits
 ```
 
 Cron fields take `*`, numbers, `a-b`, `,` lists and `/step`; day-of-week is 0-7 (0 and 7 are

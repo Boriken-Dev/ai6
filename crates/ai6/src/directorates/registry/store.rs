@@ -202,7 +202,7 @@ impl Brief {
 
 /// `text` on one line for a person to read: control characters become spaces, characters that
 /// show nothing or reorder what is shown go, and it is cut to `bytes` at a character.
-pub(super) fn one_line_within(text: &str, bytes: usize) -> String {
+pub(crate) fn one_line_within(text: &str, bytes: usize) -> String {
     let line: String = text
         .chars()
         .filter(|character| !is_invisible(*character))
@@ -947,6 +947,26 @@ impl FileRegistry {
     /// Allots under the Registry lock the caller holds.
     pub(super) fn allot_locked(&self, entry: &MissionEntry) -> io::Result<MissionHandle> {
         mission_ids::allot(&mut FileBook(self), entry, &self.current_limits().briefs)
+    }
+
+    /// The Mission `entry` names, when it was deleted, while the caller holds the Registry lock.
+    pub(super) fn deleted_entry_locked(
+        &self,
+        entry: &MissionEntry,
+    ) -> io::Result<Option<MissionHandle>> {
+        let Some(name) = entry.book_name() else {
+            return Ok(None);
+        };
+        match self.entered_id(&name)? {
+            Some(mission) if self.tombstoned_locked(&mission.mission_id)? => Ok(Some(mission)),
+            _ => Ok(None),
+        }
+    }
+
+    /// Gives `entry` a new Mission in place of the one it names, while the caller holds the
+    /// Registry lock.
+    pub(super) fn give_locked(&self, entry: &MissionEntry) -> io::Result<MissionHandle> {
+        mission_ids::give(&mut FileBook(self), entry, &self.current_limits().briefs)
     }
 
     fn book_entry_path(&self, name: &str) -> PathBuf {

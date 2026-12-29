@@ -367,11 +367,14 @@ control's status route every `--poll-interval` (0.5 s) until the Station reports
   `ai6ctl station queue drop|reload <STATION> <ENTRY> [control options]` ask the Station to end an
   entry (a Mission waiting to start fails with a reason, one waiting to resume is abandoned) or to
   clear its retry wait, and print the control's outcome as `mission cancel` does.
-- `ai6ctl sleeper list <OPERATION>` prints `SLEEPER TRIGGER ENABLED AUTHORIZATION NEXT LAST LAST_MISSION LAST_STATE WHY PIN`
+- `ai6ctl sleeper list <OPERATION>` prints `SLEEPER TRIGGER ENABLED AUTHORIZATION NEXT LAST LAST_MISSION LAST_STATE WHY PIN LOADOUTS LOADOUT_PROBLEM SWEEP DELETED_MISSION LAST_REASON`
   (`mission.read`; WHY is why the latest window has not fired, PIN why the Agent it is pinned to cannot take
-  it, each `-` when there is nothing to say). `ai6ctl sleeper authorize|revoke|disable|enable <OPERATION> <NAME>` and `ai6ctl sleeper fire
+  it, DELETED_MISSION the handle of its standing Mission when that was deleted,
+  LAST_REASON the last window's outcome reason, or why no Station has taken it while it is `new`, each `-` when there is nothing to
+  say). `ai6ctl sleeper authorize|revoke|disable|enable|renew <OPERATION> <NAME>` and `ai6ctl sleeper fire
   <OPERATION> <NAME> [--supersede]` print `SLEEPER STATE WINDOW` (`mission.control`): authorize approves the roster's
-  current definition, revoke withdraws it, disable and enable stop and resume it, fire runs it now outside
+  current definition, revoke withdraws it, disable and enable stop and resume it, renew gives
+  one whose standing Mission was deleted a new Mission (409 otherwise), fire runs it now outside
   its schedule. A refusal prints the gateway's words (409 for an unauthorized or edited Sleeper, or a standing one
   whose Run is in flight without `--supersede`, 422 for authorizing one whose pinned Agent is retired, not posted
   to the Operation or without its role).

@@ -17,7 +17,8 @@ pub struct LastWindow {
     pub handle: String,
     /// The Mission's state in the Registry: `new`, `held`, `claimed`, `done` or `failed`.
     pub state: String,
-    /// What the Registry filed as the outcome's reason, once it finished.
+    /// What the Registry filed as the outcome's reason, once it finished; while it is `new`, why no
+    /// Station has taken it.
     pub reason: Option<String>,
 }
 
@@ -92,6 +93,10 @@ pub struct SleeperView {
     /// The Source whose changed items each brief lists, when it sweeps one.
     #[serde(default)]
     pub sweep: Option<String>,
+    /// The handle of its standing Mission, when that Mission was deleted: nothing fires, and it is
+    /// neither authorized nor run now, until it is renewed.
+    #[serde(default)]
+    pub deleted_mission: Option<String>,
     /// Whether a run now is waiting for the Run in flight to be superseded.
     pub run_now_waiting: bool,
 }
@@ -117,6 +122,8 @@ pub enum SleeperVerbState {
     Disabled,
     /// It mints briefs again.
     Enabled,
+    /// It has a new standing Mission in place of the one that was deleted.
+    Renewed,
 }
 
 /// What a Sleeper is now.
@@ -181,6 +188,7 @@ impl SleeperVerbState {
             Self::Revoked => "revoked",
             Self::Disabled => "disabled",
             Self::Enabled => "enabled",
+            Self::Renewed => "renewed",
         }
     }
 }

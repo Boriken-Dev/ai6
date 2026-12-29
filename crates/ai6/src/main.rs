@@ -1023,6 +1023,14 @@ enum SleeperCommand {
         #[arg(long)]
         supersede: bool,
     },
+    /// Give a standing sleeper whose Mission was deleted a new one; the deleted Mission's record
+    /// and the authorization stay.
+    Renew {
+        /// Operation ID or name.
+        operation: String,
+        /// Sleeper name.
+        name: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -3649,6 +3657,10 @@ fn sleeper_command(
             (true, now),
         )
     };
+    let deleted_problem = |operation: &str, name: &str, sleeper: &ai6::Sleeper| {
+        ai6::deleted_mission_problem(registry.as_ref(), operation, name, sleeper)
+            .map_err(|e| e.to_string())
+    };
     let find = |operation: &str, name: &str| -> Result<(String, ai6::Sleeper, bool), String> {
         let operation = roster.operation(operation).map_err(|e| e.to_string())?;
         let sleeper = operation
@@ -3690,6 +3702,10 @@ fn sleeper_command(
                         Some(problem) => format!("{state}; its pin is unqualified: {problem}"),
                         None => state,
                     };
+                    let state = match deleted_problem(&operation.id, name, sleeper)? {
+                        Some(problem) => format!("{state}; {problem}"),
+                        None => state,
+                    };
                     let state = match loadout_problem(&operation.id, name) {
                         Some(problem) => format!("{state}; {problem}"),
                         None => state,
@@ -3712,6 +3728,9 @@ fn sleeper_command(
             let by = std::env::var("USER")
                 .or_else(|_| std::env::var("USERNAME"))
                 .unwrap_or_else(|_| "operator".to_owned());
+            if let Some(problem) = deleted_problem(&operation, &name, &sleeper)? {
+                return Err(format!("sleeper {name}: {problem}"));
+            }
             if let Some(problem) = pin_problem(&operation, &name) {
                 return Err(format!("sleeper {name} {problem}"));
             }
@@ -3737,6 +3756,39 @@ fn sleeper_command(
             } else {
                 format!("Sleeper {name} of Operation {operation} was not authorized\n")
             })
+        }
+        SleeperCommand::Renew { operation, name } => {
+            let (operation, _, _) = find(&operation, &name)?;
+            let by = std::env::var("USER")
+                .or_else(|_| std::env::var("USERNAME"))
+                .unwrap_or_else(|_| "operator".to_owned());
+            let renewed = registry
+                .renew_standing_mission(&operation, &name, &by, now)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| {
+                    format!(
+                        "sleeper {name} of Operation {operation} has no standing Mission that was \
+                         deleted"
+                    )
+                })?;
+            let audit = ai6::directorates::registry::store::AuditRecord {
+                id: format!("sleeper.renew-{}", uuid::Uuid::new_v4().simple()),
+                actor: format!("operator:{by}"),
+                action: "sleeper.renew".to_owned(),
+                operation: operation.clone(),
+                resource: None,
+                target: format!(
+                    "{name} {} in place of {}",
+                    renewed.successor.handle, renewed.deleted.handle
+                ),
+                at: now as f64,
+            };
+            registry.record_audit(&audit).map_err(|e| e.to_string())?;
+            Ok(format!(
+                "Sleeper {name} of Operation {operation} has a new standing Mission, {}, in place \
+                 of {}, which was deleted\n",
+                renewed.successor.handle, renewed.deleted.handle
+            ))
         }
         SleeperCommand::Fire {
             operation,

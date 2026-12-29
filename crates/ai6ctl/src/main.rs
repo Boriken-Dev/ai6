@@ -234,6 +234,9 @@ enum SleeperCommand {
     Disable(SleeperName),
     /// Mint briefs again.
     Enable(SleeperName),
+    /// Give a standing Sleeper whose Mission was deleted a new one; the deleted Mission's record
+    /// and the authorization stay.
+    Renew(SleeperName),
 }
 
 #[derive(Debug, clap::Args)]
@@ -257,8 +260,8 @@ enum Command {
     },
     /// Check that the Universal Exports API is responding.
     Health,
-    /// List an Operation's Sleepers, and authorize, revoke, run now, stop or resume one (the
-    /// verbs need mission.control).
+    /// List an Operation's Sleepers, and authorize, revoke, run now, stop, resume or renew one
+    /// (the verbs need mission.control).
     Sleeper {
         #[command(subcommand)]
         command: SleeperCommand,
@@ -7227,6 +7230,7 @@ async fn sleeper_command(
         SleeperCommand::Revoke(name) => (name, "revoke", None),
         SleeperCommand::Disable(name) => (name, "disable", None),
         SleeperCommand::Enable(name) => (name, "enable", None),
+        SleeperCommand::Renew(name) => (name, "renew", None),
         SleeperCommand::Fire { sleeper, supersede } => {
             (sleeper, "fire", Some(FireRequest { supersede }))
         }
@@ -7261,7 +7265,7 @@ enum SleeperAnswer {
 /// Prints the Sleepers of `list` (the gateway's answer), one a line.
 fn print_sleepers(list: &SleeperList) {
     println!(
-        "SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAST_STATE\tWHY\tPIN\tLOADOUTS\tLOADOUT_PROBLEM\tSWEEP"
+        "SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAST_STATE\tWHY\tPIN\tLOADOUTS\tLOADOUT_PROBLEM\tSWEEP\tDELETED_MISSION\tLAST_REASON"
     );
     for sleeper in &list.sleepers {
         let trigger = match sleeper.trigger {
@@ -7273,7 +7277,7 @@ fn print_sleepers(list: &SleeperList) {
             .map_or_else(|| "-".to_owned(), ai6::window_label);
         let last = |field: fn(&LastWindow) -> &str| plain(sleeper.last.as_ref().map_or("-", field));
         println!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             plain(&sleeper.name),
             plain(trigger.unwrap_or("-")),
             if sleeper.enabled { "yes" } else { "no" },
@@ -7291,6 +7295,8 @@ fn print_sleepers(list: &SleeperList) {
             },
             plain(sleeper.loadout_problem.as_deref().unwrap_or("-")),
             plain(sleeper.sweep.as_deref().unwrap_or("-")),
+            plain(sleeper.deleted_mission.as_deref().unwrap_or("-")),
+            last(|last| last.reason.as_deref().unwrap_or("-")),
         );
     }
 }

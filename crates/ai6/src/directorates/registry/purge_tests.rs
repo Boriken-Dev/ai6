@@ -19,6 +19,7 @@ use crate::directorates::registry::mission_issues::{
     IssueLink, IssueProposal, IssueQuestion, IssueReply, LinkRelation, LinkState, ProposalState,
     ProposedIssue, QuestionState, ReplyState,
 };
+use crate::directorates::registry::mission_waits::{MissionWait, MissionWaitKind};
 use crate::directorates::registry::reviews::{MissionReview, ReviewMaterial};
 use crate::directorates::registry::runs::{FinalReport, NewRun, RunStatus, RunUpdate};
 use crate::directorates::registry::store::{AuditRecord, Brief, DEFAULT_LEASE, MissionProposal};
@@ -44,7 +45,7 @@ const NOW: f64 = 1_800_000_000.0;
 const TTL: Duration = Duration::from_secs(60);
 
 /// How many kinds of record `kept` leaves for a Mission that `everything_of` finds.
-const KINDS: usize = 16;
+const KINDS: usize = 17;
 
 fn brief(id: &str) -> Brief {
     serde_json::from_value(json!({"title": id, "id": id, "operation": "G"})).unwrap()
@@ -85,6 +86,11 @@ fn kept(registry: &dyn TestRegistry, tag: &str, finish: bool) -> Kept {
         .unwrap()
         .unwrap();
     let runs = [format!("{tag}-run-1"), format!("{tag}-run-2")];
+    let round = promoted.created.as_str();
+    let placement = MissionWaitKind::Placement;
+    registry
+        .keep_mission_wait(&MissionWait::new(&uid, placement, "hq", round, "why"))
+        .unwrap();
     for (index, run) in runs.iter().enumerate() {
         let opened = registry
             .open_run_at(
@@ -309,6 +315,13 @@ fn everything_of(registry: &dyn TestRegistry, mission: &Kept) -> Vec<&'static st
             .unwrap()
             .is_some(),
     );
+    note(
+        "wait",
+        registry
+            .mission_wait(uid, MissionWaitKind::Placement)
+            .unwrap()
+            .is_some(),
+    );
     note("links", !registry.issue_links(uid).unwrap().is_empty());
     note(
         "questions",
@@ -355,6 +368,7 @@ fn a_settled_mission_goes_with_everything_kept_by_it(store: &dyn Store) {
         (kinds::LEDGERS, 1),
         (kinds::LEDGER_LINES, 2),
         (kinds::APPROVALS, 1),
+        (kinds::MISSION_WAITS, 1),
         (kinds::REVIEWS, 1),
         (kinds::ISSUE_LINKS, 1),
         (kinds::ISSUE_QUESTIONS, 1),
@@ -366,7 +380,7 @@ fn a_settled_mission_goes_with_everything_kept_by_it(store: &dyn Store) {
         .map(|(kind, _)| (*kind, removed.count(kind)))
         .collect();
     assert_eq!(counted, expected, "{removed:?}");
-    assert_eq!(removed.total(), 17);
+    assert_eq!(removed.total(), 18);
 
     assert_eq!(
         everything_of(&*registry, &gone),
