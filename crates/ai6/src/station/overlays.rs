@@ -2432,6 +2432,7 @@ impl Prepared {
                 cwd: Some(root),
                 env: environment,
                 limit,
+                grace: self.limits.step_grace.0,
                 max_output: self.limits.output_bytes.or_max() as u64,
             })?;
             if finished.succeeded() {
@@ -2508,6 +2509,7 @@ impl Prepared {
             cwd: Some(directory),
             env: environment,
             limit: Some(self.limits.deps_timeout.0),
+            grace: self.limits.step_grace.0,
             max_output: self.limits.output_bytes.or_max() as u64,
         })?;
         if !finished.succeeded() {
@@ -2530,7 +2532,8 @@ impl Prepared {
             ],
             cwd: None,
             env: base,
-            limit: Some(Duration::from_secs(60)),
+            limit: Some(self.limits.tools_timeout.0),
+            grace: self.limits.step_grace.0,
             max_output: 64 * 1024,
         })?;
         if !finished.succeeded() {
@@ -2567,6 +2570,7 @@ impl Prepared {
             cwd: Some(root),
             env: &env,
             limit: (setup.timeout > 0).then(|| Duration::from_secs(setup.timeout)),
+            grace: self.limits.step_grace.0,
             max_output: self.limits.output_bytes.or_max() as u64,
         });
         let closed = site.close_dir(state);
@@ -2611,6 +2615,7 @@ impl Prepared {
                 cwd: Some(root),
                 env: environment,
                 limit: (script.timeout > 0).then(|| Duration::from_secs(script.timeout)),
+                grace: self.limits.step_grace.0,
                 max_output: self.limits.output_bytes.or_max() as u64,
             })
             .map_err(refuse)?;

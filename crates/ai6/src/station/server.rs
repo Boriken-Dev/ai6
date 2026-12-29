@@ -240,6 +240,13 @@ use self::test_support::*;
 use self::turns::*;
 pub(super) use self::window_limits::*;
 
+/// How often a wait looks whether the Station is stopping.
+const STOP_CHECK: Duration = Duration::from_millis(250);
+
+/// How long, in milliseconds, one read of a Run's events waits before its reader looks at what else
+/// it was asked for.
+const READ_SLICE_MS: i64 = 250;
+
 /// Runs the daemon's local service listener.
 ///
 /// The listener is private to the local host. User-facing Operation and Mission

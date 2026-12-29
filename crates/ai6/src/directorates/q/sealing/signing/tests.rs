@@ -2764,3 +2764,41 @@ fn a_registry_write_cannot_change_the_roots_a_station_trusts() {
         [authority.root.public_key().to_text()]
     );
 }
+
+#[test]
+fn a_claim_that_lost_the_race_is_tried_as_often_as_the_setting_says() {
+    use crate::directorates::q::sealing::prompts::{Holder, TakeError, take_claim};
+    use crate::directorates::registry::limits::RegistryLimits;
+    use crate::wire::secret_prompts::Capability;
+
+    let authority = Authority::new();
+    let signer = gateway(&authority, &frontends(), 1);
+    let holder = |serial: u64| Holder {
+        person: "alice".to_owned(),
+        chain: device_chain(&signer, serial).0,
+        capability: Capability::default(),
+        since: NOW,
+        seen: NOW,
+    };
+    let (laptop, phone) = (holder(1), holder(2));
+    // The laptop renews its claim while the phone asks whether it is live, once.
+    let taken_with = |tries: u32| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut limits = RegistryLimits::default();
+        limits.sealed.write_tries = tries;
+        let registry = FileRegistry::builder(dir.path()).limits(limits).build();
+        let known = |_: &Holder| Ok(true);
+        take_claim(&registry, "run-1", &laptop, true, &known, NOW).unwrap();
+        let raced = std::cell::Cell::new(false);
+        let live = |_: &Holder| {
+            if !raced.replace(true) {
+                take_claim(&registry, "run-1", &laptop, true, &known, NOW + 1.0).unwrap();
+            }
+            Ok(true)
+        };
+        take_claim(&registry, "run-1", &phone, true, &live, NOW + 2.0)
+    };
+    assert!(matches!(taken_with(1), Err(TakeError::Busy)));
+    let taken = taken_with(2).unwrap();
+    assert!(taken.claim.holder.unwrap().is_device_of(&phone));
+}

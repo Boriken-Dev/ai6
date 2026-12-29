@@ -633,7 +633,7 @@ fn note_untold(registry: &dyn RegistryBackend, id: &str, failed: Option<String>)
         match &failed {
             Some(why) => {
                 report.untold = Some(now);
-                report.untold_reason = Some(why.chars().take(500).collect());
+                report.untold_reason = Some(why.clone());
             }
             None => {
                 report.untold = None;
@@ -2709,6 +2709,7 @@ impl SourceDesk {
                     }
                     other => format!("the notice was refused: {other}"),
                 })
+                .map_err(|why| crate::bounds::one_line_cut(&why, self.limits().error_bytes))
         }))
     }
 
@@ -2907,7 +2908,8 @@ impl SourceDesk {
                             &setup.reopening(),
                             &intake,
                         )
-                    });
+                    })
+                    .map_err(|failure| failure.within(self.limits().error_bytes));
                 if let Some(secs) = retry_after {
                     let wait = Duration::from_secs(secs).min(self.limits().retry_after_max.0);
                     if wait > setup.interval {

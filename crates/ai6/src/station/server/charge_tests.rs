@@ -2178,3 +2178,44 @@ async fn a_limit_said_twice_does_not_end_the_next_turn() {
         "all three on one harness"
     );
 }
+
+/// How a turn failed is kept to `[charges] failure_chars`, and says how much was left out;
+/// `charge_detail` shows `[charges] detail_entries` of the logbook.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_turns_reason_and_the_detail_of_its_charge_are_cut_to_the_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "failchars";
+    FAILING.lock().unwrap().insert(key(tag));
+    let mut state = station(root.path(), tag, "test", "", "");
+    let mut limits = state.station.limits().clone();
+    limits.charges.failure_chars = crate::Limit::at(10);
+    limits.charges.detail_entries = crate::Limit::at(1);
+    state.station = state.station.clone().into_builder().limits(limits).build();
+    charges::tend(&state, false, true).await;
+    for turn in 1..=2 {
+        control(&state, tag, &format!("turn {turn}"));
+        tend_until(&state, "a failed turn", || turns(&state, tag) == turn).await;
+        state.charges.end_wait_of(&scope(tag));
+    }
+    let kept = record(&state, tag);
+    let reason = kept.failing.clone().expect("how it failed").reason;
+    let (said, left) = reason.split_once('…').expect("a mark where it was cut");
+    assert_eq!(said.chars().count(), 10, "{reason}");
+    assert!(left.ends_with(" more characters)"), "{reason}");
+
+    let desk = charges::triage::TriageDesk::new(
+        state.clone(),
+        crate::directorates::m::charges::ChargeScope::Operation(names(tag).0),
+        names(tag).1,
+    );
+    let detail = tokio::task::spawn_blocking(move || desk.charge_detail(None).unwrap())
+        .await
+        .unwrap();
+    let detail = host::data(&detail);
+    let logbook = record(&state, tag).logbook.len();
+    assert!(logbook > 1, "{kept:?}");
+    assert_eq!(detail["recent"].as_array().unwrap().len(), 1, "{detail}");
+    assert_eq!(detail["older"], logbook - 1, "{detail}");
+    FAILING.lock().unwrap().remove(&key(tag));
+    charges::close_all(&state).await;
+}

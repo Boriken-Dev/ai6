@@ -12788,6 +12788,28 @@
               "title": "Longest wait a tracker may ask for",
               "description": "The longest, in seconds, a Source is left alone after its tracker asked for a wait (a rate limit's `Retry-After`): a longer ask is cut to this. 0 ignores what the tracker asks and polls at the normal interval.",
               "default": 3600.0
+            },
+            "error_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Longest Source failure kept",
+              "description": "Bytes kept of why a Source's poll failed, or why its charge was not told of an item; a longer reason is cut and ends in `…`. `none` keeps it whole.",
+              "default": 1024,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -12812,7 +12834,8 @@
             "canary_every": 900.0,
             "retry_untold_every": 60.0,
             "poll_deadline": 120.0,
-            "retry_after_max": 3600.0
+            "retry_after_max": 3600.0,
+            "error_bytes": 1024
           }
         },
         "transports": {
@@ -13714,6 +13737,44 @@
               "title": "Keep a finished Mission's unread login for",
               "description": "Seconds the home of a Mission that is over is kept for a renewed login whose account the provider could not say; after them the home is removed and that login with it.",
               "default": 3600.0
+            },
+            "login_read_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest read of a login's account",
+              "description": "Seconds one read of whose a Claude login is may take, more than 0; past it the login's account stays unknown until the next read.",
+              "default": 15.0
+            },
+            "login_read_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Largest answer to whose a login is",
+              "description": "Bytes read of the provider's answer to whose a login is; a longer answer is not read, and the login's account stays unknown. `none` reads it whole.",
+              "default": 262144,
+              "x-null-reads-as": "none"
+            },
+            "usage_reads": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Usage reads at once",
+              "description": "Accounts whose usage is read at once before a Run is given one of them, at least 1; the rest wait their turn, so fewer make a start with many accounts slower.",
+              "default": 4
             }
           },
           "additionalProperties": false,
@@ -13747,7 +13808,10 @@
             "error_bytes": 512,
             "usage_result_chars": 300,
             "login_read_retry": 60.0,
-            "login_read_keep": 3600.0
+            "login_read_keep": 3600.0,
+            "login_read_timeout": 15.0,
+            "login_read_bytes": 262144,
+            "usage_reads": 4
           }
         },
         "approvals": {
@@ -14267,6 +14331,30 @@
               "description": "Seconds installing one overlay's dependency file may take.",
               "default": 600.0
             },
+            "step_grace": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Wait past an overlay step's limit",
+              "description": "Seconds a Theater, or this host, has past a step's own limit to end what the step started and answer; past them the step fails with no result.",
+              "default": 30.0
+            },
+            "copy_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest step of an overlay's copy",
+              "description": "Seconds one step of placing an overlay's copy on a Theater, or of checking it, may take, more than 0; past them the Run is refused.",
+              "default": 600.0
+            },
+            "tools_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest look for an overlay's tools",
+              "description": "Seconds a look at a Theater for its overlay directory, its `PATH` and the tools an overlay needs may take, more than 0; past them the Run is refused.",
+              "default": 60.0
+            },
             "output_bytes": {
               "anyOf": [
                 {
@@ -14491,6 +14579,9 @@
             "context_bytes": 24576,
             "fetch_timeout": 300.0,
             "deps_timeout": 600.0,
+            "step_grace": 30.0,
+            "copy_timeout": 600.0,
+            "tools_timeout": 60.0,
             "output_bytes": 1048576,
             "knowledge_file_bytes": 1048576,
             "knowledge_read_bytes": 65536,
@@ -15279,6 +15370,14 @@
               "title": "Ready answer kept",
               "description": "How long the Station keeps its answer to `GET /ready`, so a probe asks the Registry no more often than that; 0 asks on every probe.",
               "default": 5.0
+            },
+            "event_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest wait for a Run's next event",
+              "description": "The longest a request for a Run's next event waits for one, in seconds; a request that asks for more is answered with none after this. 0 answers every request at once.",
+              "default": 30.0
             }
           },
           "additionalProperties": false,
@@ -15287,7 +15386,8 @@
           "default": {
             "refused_body_drain_bytes": 65536,
             "audit_reads": true,
-            "ready_answer_life": 5.0
+            "ready_answer_life": 5.0,
+            "event_wait": 30.0
           }
         },
         "audit": {
@@ -15486,6 +15586,14 @@
               "description": "Seconds a Run whose harness's own tools are taken over waits, before its first message, for the harness's hook to report that it is in force; past it the Run does not start. None waits as long as it takes. A Run never goes on without the take-over.",
               "default": 30.0,
               "x-null-reads-as": "none"
+            },
+            "client_margin": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Harness waits past a command's limit",
+              "description": "Seconds a harness waits for a Theater tool past `max_timeout`, so the tool's own limit answers before the harness gives up. Read as a Run starts.",
+              "default": 30.0
             }
           },
           "additionalProperties": false,
@@ -15497,7 +15605,8 @@
             "timeout": 120.0,
             "max_timeout": 3600.0,
             "git_timeout": 30.0,
-            "take_over_wait": 30.0
+            "take_over_wait": 30.0,
+            "client_margin": 30.0
           }
         },
         "head_of_station": {
@@ -15633,13 +15742,129 @@
               "description": "Bytes of what a charge said that its logbook keeps of one turn; a longer answer is cut and the entry says how many bytes were left out. `none` keeps it whole.",
               "default": 1024,
               "x-null-reads-as": "none"
+            },
+            "tool_error_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Longest tool error quoted",
+              "description": "Bytes of the first failed tool call's error that a failed turn quotes; a longer one is cut and says how many bytes were left out. `none` quotes it whole.",
+              "default": 300,
+              "x-null-reads-as": "none"
+            },
+            "failure_chars": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Longest turn failure kept",
+              "description": "Characters of how a charge's failed turn ended that its record keeps; a longer text is cut and says how many characters were left out. `none` keeps it whole.",
+              "default": 1024,
+              "x-null-reads-as": "none"
+            },
+            "unanswered_window": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Tell of unanswered green ink for",
+              "description": "Seconds an expired green ink request nobody answered is told to the charges, more than 0; an older one stays parked and is told no more.",
+              "default": 604800.0
+            },
+            "detail_entries": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Logbook entries `charge_detail` shows",
+              "description": "Entries of a charge's logbook `charge_detail` shows, newest first; the answer says how many it left out. `none` shows them all.",
+              "default": 10,
+              "x-null-reads-as": "none"
+            },
+            "heal_log_lines": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Log lines a heal reads",
+              "description": "Lines of a dark Station's log a heal reads, at least 1.",
+              "default": 40
+            },
+            "heal_report_lines": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Log lines a heal's Report quotes",
+              "description": "Of the lines a heal read, the last ones its Report quotes; the Report says how many it left out. `none` quotes them all.",
+              "default": 12,
+              "x-null-reads-as": "none"
+            },
+            "heal_answer_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Wait of `station_heal` for a heal",
+              "description": "Seconds `station_heal` waits for a heal before it answers that the heal goes on, more than 0. A harness gives a tool call 60 seconds when nothing sets it: a longer wait than that can end in the harness's own timeout.",
+              "default": 45.0
             }
           },
           "additionalProperties": false,
           "title": "Charge logbooks",
           "description": "`[charges]`: what a charge's logbook keeps of a turn.",
           "default": {
-            "said_bytes": 1024
+            "said_bytes": 1024,
+            "tool_error_bytes": 300,
+            "failure_chars": 1024,
+            "unanswered_window": 604800.0,
+            "detail_entries": 10,
+            "heal_log_lines": 40,
+            "heal_report_lines": 12,
+            "heal_answer_wait": 45.0
           }
         },
         "safehouses": {
@@ -15832,6 +16057,27 @@
               "title": "Probe retried after",
               "description": "Seconds before a probe that could not run (a remote that did not answer, a tracker with no credential) is tried again while its Mission is verifying. Such a finding is `unknown`: it is never taken for a deliverable that is missing.",
               "default": 60.0
+            },
+            "claims": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Claims read from a report",
+              "description": "Claims of one kind (branches pushed, bases merged into, files written, requests opened) read from a Run's report, at least 1; the timeline says how many more were not read. `none` reads them all.",
+              "default": 16,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -15843,7 +16089,8 @@
             "tracker_timeout": 30.0,
             "file_timeout": 5.0,
             "comments": 100,
-            "retry_after": 60.0
+            "retry_after": 60.0,
+            "claims": 16
           }
         },
         "attach": {
@@ -16266,6 +16513,27 @@
               "description": "Bytes of what one subagent answered that the ledger keeps; a longer answer is cut and counted in the turn's `truncated`. `none` keeps it whole.",
               "default": 2048,
               "x-null-reads-as": "none"
+            },
+            "held_lines": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Ledger lines held for the Registry",
+              "description": "Lines of one Mission's ledger held while the Registry refuses them, at least 1; past it the oldest go, and a line in the ledger says how many. `none` holds them all, in memory.",
+              "default": 100000,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -16281,7 +16549,8 @@
             "compact_first": true,
             "bytes_per_token": 4,
             "subagents": 64,
-            "subagent_text_bytes": 2048
+            "subagent_text_bytes": 2048,
+            "held_lines": 100000
           }
         },
         "peers": {
@@ -16416,7 +16685,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "Handshake time",
-              "description": "Seconds a connection has to finish its TLS handshake.",
+              "description": "Seconds a connection has to finish its TLS handshake, and that `ai6 peer ping` waits for what the other Station says.",
               "default": 10.0
             },
             "rotate_margin": {
@@ -20603,6 +20872,25 @@
                 "refused_audit_window": 60.0
               }
             },
+            "sealed": {
+              "type": "object",
+              "properties": {
+                "write_tries": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 4294967295,
+                  "title": "Tries of a sealed write",
+                  "description": "Times a write of a sealed record (a secret moved to a new key, a claim on a Run's prompts, an answer, M's epoch) that lost to another writer's is read and tried again, at least 1 (0 is read as 1). Past them the write is refused as changed meanwhile.",
+                  "default": 8
+                }
+              },
+              "additionalProperties": false,
+              "title": "Sealed records",
+              "description": "`[registry.limits.sealed]`: sealed records.",
+              "default": {
+                "write_tries": 8
+              }
+            },
             "sleepers": {
               "type": "object",
               "properties": {
@@ -21570,6 +21858,9 @@
               "start_entries": 32,
               "prompt_excerpt_chars": 200,
               "refused_audit_window": 60.0
+            },
+            "sealed": {
+              "write_tries": 8
             },
             "sleepers": {
               "prompt_bytes": 16384,

@@ -4035,14 +4035,13 @@ fn secret_trust_command(
                 Some(("operation", id)) => id.to_owned(),
                 _ => String::new(),
             };
-            let target: String = format!(
-                "{} scope={} revision={} sha256={}",
-                digest.name, digest.scope, digest.revision, digest.sha256
-            )
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(512)
-            .collect();
+            let target = ai6::bounds::one_line_cut(
+                &format!(
+                    "{} scope={} revision={} sha256={}",
+                    digest.name, digest.scope, digest.revision, digest.sha256
+                ),
+                ai6::station::limits::AuditLimits::default().target_bytes,
+            );
             let audit = ai6::directorates::registry::store::AuditRecord {
                 id: format!("secret-check-{}", uuid::Uuid::new_v4().simple()),
                 actor,
@@ -4164,7 +4163,12 @@ fn mend_brief(
         .ok_or_else(|| format!("no brief is stored under {key}"))?;
     let mut said = vec![format!("brief {}", glance.key)];
     let shown = |label: &str, value: Option<String>| {
-        value.map(|value| format!("  {label}: {}", value.chars().take(200).collect::<String>()))
+        value.map(|value| {
+            format!(
+                "  {label}: {}",
+                ai6::bounds::first_chars(&value, ai6::Limit::at(200))
+            )
+        })
     };
     said.extend(shown("state", glance.state.clone()));
     said.extend(shown("title", glance.title.clone()));
@@ -4844,9 +4848,16 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
             let id = id
                 .parse::<identity::PeerId>()
                 .map_err(|error| error.to_string())?;
-            let said = ai6::station::pairing::greet(&identity, &id, &policy, &address, &effective)
-                .await
-                .map_err(|error| error.to_string())?;
+            let said = ai6::station::pairing::greet(
+                &identity,
+                &id,
+                &policy,
+                &address,
+                &effective,
+                peers_limits.handshake_timeout.0,
+            )
+            .await
+            .map_err(|error| error.to_string())?;
             identity::PeerAddresses::at(&dir)
                 .remember(&id, &address)
                 .map_err(|error| error.to_string())?;

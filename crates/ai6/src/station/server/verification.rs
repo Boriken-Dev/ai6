@@ -14,6 +14,7 @@ use coqui_acp_provider::AgentEvent;
 use serde::Serialize;
 
 use super::{DaemonState, agents, observations, publish_lifecycle, run_hold, vetting};
+use crate::bounds::one_line_cut;
 use crate::directorates::m::charges::M_SCOPE;
 use crate::directorates::m::claims::Claims;
 use crate::directorates::m::deliverables::{self, Deliverable, DeliverableKind};
@@ -126,7 +127,7 @@ pub(super) fn begin(state: &DaemonState, mission_id: &str) {
         .final_report(&hold.id)
         .ok()
         .flatten()
-        .map(|report| Claims::read(&report.text))
+        .map(|report| Claims::read(&report.text, state.station.limits().probes.claims))
         .unwrap_or_default();
     let derived = match &mission {
         Some(mission) if takes_up(state, "derived-deliverables") => {
@@ -161,9 +162,9 @@ pub(super) fn begin(state: &DaemonState, mission_id: &str) {
     }
 }
 
-/// Puts each pull or merge request the report says it opened on the Operation's timeline as
-/// `unknown`: nothing here can read one back, so it is neither found nor missing, and a person or
-/// the charge is told it was not checked.
+/// Puts what of the report's claims is not looked at on the Operation's timeline as `unknown`: each
+/// pull or merge request it says it opened, which nothing here can read back, and how many claims
+/// `[probes] claims` left out. A person or the charge is told they were not checked.
 fn note_unprobed_requests(
     state: &DaemonState,
     mission: Option<Mission>,
@@ -176,13 +177,17 @@ fn note_unprobed_requests(
     let Some(operation) = mission.operation_id.as_deref() else {
         return;
     };
-    for request in &claims.requests {
-        let said: String =
-            format!("unknown: a claimed request {request} cannot be read back by this Station")
-                .chars()
-                .map(|c| if c.is_control() { ' ' } else { c })
-                .take(500)
-                .collect();
+    let requests = claims.requests.iter().map(|request| {
+        format!("unknown: a claimed request {request} cannot be read back by this Station")
+    });
+    let left_out = (claims.left_out > 0).then(|| {
+        format!(
+            "unknown: {} more claims of the report were not read (station.probes.claims)",
+            claims.left_out
+        )
+    });
+    let room = state.intake.limits().timeline.text_bytes;
+    for said in requests.chain(left_out) {
         let event = TimelineEvent::new(
             "verify",
             "claim-unknown",
@@ -192,7 +197,7 @@ fn note_unprobed_requests(
         .mission(mission.mission_id.to_string())
         .run(run.to_owned())
         .actor(format!("station:{}", state.station_id))
-        .detail(TimelineDetailKey::Reason, said);
+        .detail(TimelineDetailKey::Reason, one_line_cut(&said, room));
         if let Err(error) = state.intake.record_event(&event) {
             tracing::warn!(%error, "Mission {:?}: an unprobed claim was not noted", mission.mission_id);
         }
@@ -795,11 +800,10 @@ fn note_missing_claims(
         if noted_before.is_some_and(|earlier| earlier.result == ProbeResult::Missing) {
             continue;
         }
-        let said: String = format!("{}: {}", look.deliverable, look.detail)
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .take(500)
-            .collect();
+        let said = one_line_cut(
+            &format!("{}: {}", look.deliverable, look.detail),
+            state.intake.limits().timeline.text_bytes,
+        );
         let event = TimelineEvent::new("verify", "claim-missing", operation, look.at.max(1.0))
             .mission(mission.mission_id.to_string())
             .run(record.id.clone())
@@ -2152,6 +2156,73 @@ mod by_default {
                 .filter(|report| report.kind == "verification-limit")
                 .count(),
             1
+        );
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn claims_past_the_setting_are_not_read_and_the_timeline_says_how_many() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = station(root.path(), OPERATION_CHARGE, "default");
+        let mut limits = state.station.limits().clone();
+        limits.probes.claims = crate::Limit::at(1);
+        state.station = state.station.clone().into_builder().limits(limits).build();
+        let mission = create(&state, "many", Some("G"), Some("plain"));
+        verifying(&state, &mission).await;
+        remote(root.path());
+        let long = format!("http://example.test/{}", "a".repeat(400));
+        reported(
+            &state,
+            &mission,
+            &format!(
+                "I pushed `branch-a`.\nI pushed `branch-b`.\nI pushed `branch-c`.\n\
+                 Opened a pull request {long} today."
+            ),
+        )
+        .await;
+        assert_eq!(latest(&state, &mission).claimed.len(), 1);
+        let noted: Vec<String> = state
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .iter()
+            .filter(|event| event.action == "claim-unknown")
+            .flat_map(|event| event.detail.iter().map(|(_, said)| said.clone()))
+            .collect();
+        assert!(
+            noted
+                .iter()
+                .any(|said| said.contains("2 more claims of the report were not read")),
+            "{noted:?}"
+        );
+        // A name longer than an event's text is noted all the same, and marked.
+        assert!(
+            noted
+                .iter()
+                .any(|said| said.contains("http://example.test/aaa") && said.ends_with('…')),
+            "{noted:?}"
+        );
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn a_decisions_long_reason_reaches_the_timeline_and_is_marked() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), OPERATION_CHARGE, "default");
+        let mission = create(&state, "wordy", Some("G"), Some("plain"));
+        verifying(&state, &mission).await;
+        let reason = format!("nothing was written {}", "and more ".repeat(60));
+        operation_desk(&state)
+            .decide(&mission, "failed", &reason, None)
+            .unwrap();
+        let events = state.intake.timeline_events("G").unwrap();
+        assert!(
+            events
+                .iter()
+                .any(|event| event.detail.iter().any(|(_, said)| said
+                    .starts_with("nothing was written")
+                    && said.ends_with('…'))),
+            "{events:?}"
         );
         stop(&state);
     }

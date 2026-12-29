@@ -77,7 +77,7 @@ pub(in super::super) fn spawn(state: &DaemonState) -> std::io::Result<Option<Joi
                     Some(job) => dispatch.send(job),
                     None => break,
                 },
-                () = tokio::time::sleep(STOP_CHECK) => {
+                () = tokio::time::sleep(crate::station::server::STOP_CHECK) => {
                     #[cfg(feature = "cables-mcp")]
                     dispatch.desk.sweep_left_held();
                 }

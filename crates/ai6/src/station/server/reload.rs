@@ -12,9 +12,10 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use super::{DaemonState, StationConfig, accounts, publish_station_check_in};
+use super::{DaemonState, STOP_CHECK, StationConfig, accounts, publish_station_check_in};
+use crate::bounds::one_line_cut;
 use crate::directorates::m::compartments::{self, CompiledCompartments};
 use crate::directorates::m::config::{
     ConfigProvider, ConfigRecord, ConfigRevision, ConfigSnapshot, ConfigStatus,
@@ -33,9 +34,6 @@ use crate::directorates::registry::store::AuditRecord;
 
 /// The audit action of a refused configuration.
 const REFUSED_ACTION: &str = "config.refused";
-/// The Registry's bound on an audit target.
-/// How often the poll task checks whether the Station is stopping.
-const STOP_CHECK: Duration = Duration::from_millis(250);
 
 /// The parts of a Station's configuration its `station` record sets.
 #[derive(Clone)]
@@ -1156,35 +1154,12 @@ fn refuse(state: &DaemonState, reason: &str) {
         action: REFUSED_ACTION.to_owned(),
         operation: String::new(),
         resource: Some(format!("station:{}", state.station_id)),
-        target: bounded(reason, state.station.limits().audit.target_bytes),
+        target: one_line_cut(reason, state.station.limits().audit.target_bytes),
         at: state.clock.now() as f64,
     };
     if let Err(error) = state.intake.record_audit(&record) {
         tracing::error!(%error, "configuration refusal audit record was not written");
     }
-}
-
-/// `text` on one line, cut to `bytes` at a character boundary and marked with `…` when cut.
-fn bounded(text: &str, bytes: crate::bounds::Limit) -> String {
-    let mut line = text
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect::<String>();
-    if !bytes.allows(line.len()) {
-        let mut end = bytes.or_max().saturating_sub('…'.len_utf8());
-        while !line.is_char_boundary(end) {
-            end -= 1;
-        }
-        line.truncate(end);
-        line.push('…');
-    }
-    line
 }
 
 #[cfg(test)]
@@ -1193,6 +1168,8 @@ mod tests {
 
     use std::fs;
     use std::path::Path;
+
+    use std::time::Duration;
 
     use super::super::tests::test_state;
     use super::*;

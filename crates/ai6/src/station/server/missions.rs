@@ -2444,4 +2444,39 @@ mod tests {
             "a runner's Run reaches its Cables over the runner's connection, with no forward"
         );
     }
+
+    #[tokio::test]
+    async fn a_wait_for_an_event_is_at_most_the_setting() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = test_state(root.path(), "", "[agent.007]\nhandler = \"mock-agent\"\n");
+        let mut limits = state.station.limits().clone();
+        limits.api.event_wait = crate::Seconds(Duration::from_millis(50));
+        state.station = state.station.clone().into_builder().limits(limits).build();
+        let mission_id = MissionId::try_new("mission-quiet").unwrap();
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .create(
+                mission_id.clone(),
+                None,
+                "say nothing".to_owned(),
+                Some("007".to_owned()),
+                None,
+            )
+            .unwrap();
+        let answer = tokio::time::timeout(
+            Duration::from_secs(10),
+            next_event(
+                State(state.clone()),
+                axum::extract::Path(mission_id.to_string()),
+                axum::extract::Query(EventQuery {
+                    timeout_ms: Some(25_000),
+                }),
+            ),
+        )
+        .await
+        .expect("it answers once the setting's wait is over");
+        assert!(require(answer, "a quiet Mission answers").0.event.is_none());
+    }
 }

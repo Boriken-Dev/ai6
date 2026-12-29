@@ -874,23 +874,9 @@ pub fn forget_report(
     Ok(KnowledgeForgotten::Retired(retired))
 }
 
-/// `text` on one line within `limit` bytes, for an audit record.
+/// `text` on one line within `limit` bytes, for an audit record: a longer one ends in `…`.
 pub fn bounded(text: &str, limit: Limit) -> String {
-    let line: String = text
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect();
-    let mut end = line.len().min(limit.or_max());
-    while !line.is_char_boundary(end) {
-        end -= 1;
-    }
-    line[..end].to_owned()
+    crate::bounds::one_line_cut(text, limit)
 }
 
 /// `value` fenced as data for a model: `<` is escaped inside the JSON, so nothing in a Report can

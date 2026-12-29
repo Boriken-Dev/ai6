@@ -36,8 +36,6 @@ const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
 const KEY_PREFIX: &str = "scope-key/";
 const VALUE_PREFIX: &str = "value/";
-/// How many times a re-encryption retries a value another writer replaced meanwhile.
-const REENCRYPT_ATTEMPTS: usize = 8;
 /// The term a value record carries: values are not signed, their key is what protects them.
 const VALUE_TERM: u64 = 0;
 
@@ -857,7 +855,7 @@ impl Vault {
             let Some(name) = stored_name.strip_prefix(VALUE_PREFIX) else {
                 continue;
             };
-            for _ in 0..REENCRYPT_ATTEMPTS {
+            for _ in 0..self.registry.limits().sealed.tries() {
                 let Some(record) = self.registry.sealed_value(&stored_name)? else {
                     break;
                 };
@@ -998,7 +996,7 @@ impl Vault {
         let mut revision =
             self.store_encrypted(&key, name, scope, value.as_bytes(), expect, now)?;
         self.marks.accept(&label, VALUE_TERM, revision, None)?;
-        for _ in 0..REENCRYPT_ATTEMPTS {
+        for _ in 0..self.registry.limits().sealed.tries() {
             let after = self.load_key(scope)?;
             if after.id == hex(&key.id) {
                 return Ok(revision);

@@ -1053,6 +1053,7 @@ fn commands_are_refused_without_the_setting_and_a_wrong_pin_refuses_with_it() {
             cwd: None,
             env: &delivered.environment,
             limit: Some(Duration::from_secs(60)),
+            grace: Duration::from_secs(30),
             max_output: 4096,
         })
         .unwrap_or_else(|error| panic!("stand-in started at {started:?}: {error}"));
@@ -1107,7 +1108,7 @@ fn in_a_container_a_helper_reaches_its_commands_and_code_with_no_python_waits() 
     let environment = BTreeMap::new();
     let fit = prepared
         .fit(
-            Site::theater("box", client.clone()).unwrap(),
+            Site::theater("box", client.clone(), &case.limits).unwrap(),
             &environment,
             true,
             true,
@@ -1143,7 +1144,7 @@ fn in_a_container_a_helper_reaches_its_commands_and_code_with_no_python_waits() 
     );
     // A second start finds the copy and checks it; a changed one refuses.
     let again = prepared.fit(
-        Site::theater("box", client.clone()).unwrap(),
+        Site::theater("box", client.clone(), &case.limits).unwrap(),
         &environment,
         true,
         true,
@@ -1177,7 +1178,7 @@ fn in_a_container_a_helper_reaches_its_commands_and_code_with_no_python_waits() 
     let list = records([record("coded", &with_code)]);
     let coded = case.prepare(&["coded"], &[], &list).unwrap().unwrap();
     let refused = coded.fit(
-        Site::theater("box", client.clone()).unwrap(),
+        Site::theater("box", client.clone(), &case.limits).unwrap(),
         &environment,
         true,
         true,
@@ -1702,4 +1703,112 @@ fn the_closure_of_what_is_required_holds_each_overlay_once_and_follows_a_cycle_t
     let mut all = required_closure(&["TOP".to_owned()], requires).unwrap();
     all.sort();
     assert_eq!(all, ["a", "b", "top"]);
+}
+
+/// A Theater with a shell and no file access: it answers each script as an empty host would, and
+/// keeps how long it was given for each.
+#[derive(Clone, Default)]
+struct Waits(Arc<Mutex<Vec<(&'static str, u64)>>>);
+
+impl crate::directorates::q::transport::Transport for Waits {
+    fn capabilities(
+        &self,
+    ) -> Result<crate::directorates::q::transport::Capabilities, guatiao::library::ProviderError>
+    {
+        Ok(crate::directorates::q::transport::Capabilities {
+            run: true,
+            os: Some("linux".to_owned()),
+            ..Default::default()
+        })
+    }
+
+    fn run(
+        &self,
+        spec: &crate::directorates::q::transport::RunSpec,
+    ) -> Result<crate::directorates::q::transport::Output, guatiao::library::ProviderError> {
+        let script = spec.argv[2].as_str();
+        let (what, code, printed) = if script.contains("pwd -P") {
+            ("home", 0, "/home/a/.ai6/overlays\n1000\n")
+        } else if script.contains("--version") {
+            ("tools", 0, "sh\t/bin/sh\tsh 1\n")
+        } else if script.contains("printf '%s' \"$PATH\"") {
+            ("path", 0, "/usr/bin:/bin")
+        } else if script.contains("sha256sum") {
+            ("check", 44, "")
+        } else if script.contains("setsid") {
+            ("step", 0, "{\"GREETING\":\"hi\"}")
+        } else {
+            ("copy", 0, "")
+        };
+        self.0.lock().unwrap().push((what, spec.timeout_ms));
+        Ok(crate::directorates::q::transport::Output {
+            code: Some(code),
+            stdout: Bytes(printed.as_bytes().to_vec()),
+            ..Default::default()
+        })
+    }
+}
+
+#[test]
+fn what_is_done_on_a_theater_waits_as_the_overlay_settings_say() {
+    let mut case = Case::new();
+    case.limits.tools_timeout = crate::Seconds::new(7);
+    case.limits.copy_timeout = crate::Seconds::new(9);
+    case.limits.step_grace = crate::Seconds::new(3);
+    let source = tempfile::tempdir().unwrap();
+    let dir = overlay_dir(
+        source.path(),
+        "tools",
+        &[("env.sh", "#!/bin/sh\necho '{\"GREETING\":\"hi\"}'\n")],
+    );
+    let list = records([record("tools", &dir)]);
+    let prepared = case.prepare(&["tools"], &[], &list).unwrap().unwrap();
+    let theater = Waits::default();
+    let client = Arc::new(crate::directorates::q::transport::TransportClient::new(
+        Box::new(theater.clone()),
+    ));
+    let keeper = Keeper::default();
+    let fit = prepared
+        .fit(
+            Site::theater("box", client, &case.limits).unwrap(),
+            &BTreeMap::new(),
+            true,
+            true,
+            (&keeper, Duration::from_secs(60)),
+        )
+        .unwrap();
+    prepared
+        .deliver(
+            &fit,
+            RunFacts {
+                environment: BTreeMap::new(),
+                handler: "codex",
+                working_directory: "/work",
+                key: "mission-1",
+            },
+            &keeper,
+        )
+        .unwrap();
+    let waits = theater.0.lock().unwrap().clone();
+    let of = |what: &str| -> Vec<u64> {
+        waits
+            .iter()
+            .filter(|(did, _)| *did == what)
+            .map(|(_, wait)| *wait)
+            .collect()
+    };
+    for look in ["home", "path", "tools"] {
+        assert!(!of(look).is_empty(), "{look}: {waits:?}");
+        assert!(of(look).iter().all(|wait| *wait == 7_000), "{waits:?}");
+    }
+    for copy in ["check", "copy"] {
+        assert!(!of(copy).is_empty(), "{copy}: {waits:?}");
+        assert!(of(copy).iter().all(|wait| *wait == 9_000), "{waits:?}");
+    }
+    // A step gets its own seconds and the grace after them.
+    assert!(!of("step").is_empty(), "{waits:?}");
+    assert!(
+        of("step").iter().all(|wait| wait % 10_000 == 3_000),
+        "{waits:?}"
+    );
 }

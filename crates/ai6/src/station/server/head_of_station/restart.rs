@@ -100,7 +100,7 @@ fn audit(state: &DaemonState, source: &str) -> Result<(), String> {
         action: "station.source.restart".to_owned(),
         operation: String::new(),
         resource: Some(format!("station:{}", state.station_id)),
-        target: source.chars().take(500).collect(),
+        target: crate::bounds::one_line_cut(source, state.station.limits().audit.target_bytes),
         at: state.clock.now() as f64,
     };
     state.intake.record_audit(&record).map_err(|error| {

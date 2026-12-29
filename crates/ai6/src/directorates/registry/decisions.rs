@@ -11,7 +11,12 @@ use super::runs::{
 };
 use super::store::AuditRecord;
 use super::timeline::{TimelineDetailKey, TimelineEvent};
+use crate::bounds::{Limit, one_line_cut};
 use crate::directorates::m::deliverables;
+
+/// What the audit record of a Mission done over its deliverables may hold: the Mission, what was
+/// passed over and the reason.
+const OVERRIDE_BYTES: Limit = Limit::at(1_000);
 
 /// What `by` found of the Mission's verifying run.
 #[non_exhaustive]
@@ -194,7 +199,7 @@ pub fn check_delivered(
             "passing over deliverables needs its reason",
         )));
     }
-    let said: String = format!(
+    let said = format!(
         "{} done over {}: {}",
         record.mission_id,
         open.iter()
@@ -202,11 +207,8 @@ pub fn check_delivered(
             .collect::<Vec<_>>()
             .join("; "),
         reason.trim()
-    )
-    .chars()
-    .map(|c| if c.is_control() { ' ' } else { c })
-    .take(1000)
-    .collect();
+    );
+    let said = one_line_cut(&said, OVERRIDE_BYTES);
     store.record_audit(&AuditRecord {
         id: uuid::Uuid::new_v4().to_string(),
         actor: by.to_owned(),
@@ -232,14 +234,9 @@ fn timeline(
         .run(record.id.clone())
         .actor(decision.by);
     // The reason names what the decision found, such as the branch that is missing.
-    let reason: String = decision
-        .reason
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .take(500)
-        .collect();
-    if !reason.trim().is_empty() {
-        event = event.detail(TimelineDetailKey::Reason, reason.trim());
+    if !decision.reason.trim().is_empty() {
+        let reason = one_line_cut(decision.reason.trim(), store.limits().timeline.text_bytes);
+        event = event.detail(TimelineDetailKey::Reason, reason);
     }
     let _ = store.record_event(&event);
 }

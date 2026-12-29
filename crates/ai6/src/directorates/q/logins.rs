@@ -670,6 +670,9 @@ pub trait AccountReader: Send + Sync {
     /// put back in the home. [`ReadFailure::Unavailable`]: the copy is neither kept nor
     /// replaced; it stays in the home and the next look asks again. The words name no token.
     fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, ReadFailure>;
+
+    /// Applies `[accounts] login_read_timeout` and `login_read_bytes` to the reads after this one.
+    fn set_limits(&self, _limits: &crate::station::limits::AccountLimits) {}
 }
 
 /// The reader of a Station that has none for a kind: no copy of it is checked.

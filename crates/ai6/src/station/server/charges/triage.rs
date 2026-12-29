@@ -162,7 +162,8 @@ impl TriageDesk {
             .charge(wanted)
             .map_err(|error| error.to_string())?
             .ok_or_else(|| "there is no such charge".to_owned())?;
-        Ok(detail_text(&record, super::super::unix_now()))
+        let shown = self.state.station.limits().charges.detail_entries;
+        Ok(detail_text(&record, super::super::unix_now(), shown))
     }
 
     /// The Station's state, for a Station's charge. Blocks.
@@ -377,6 +378,14 @@ struct ChargeDetail<'a> {
     failed_turns: u32,
     turns_last_hour: usize,
     recent: Vec<LogLine<'a>>,
+    /// The older entries of the logbook `recent` leaves out.
+    #[serde(skip_serializing_if = "is_zero")]
+    older: usize,
+}
+
+#[cfg(any(feature = "cables-mcp", test))]
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 /// One entry of a charge's logbook as `charge_detail` shows it.
@@ -389,14 +398,15 @@ struct LogLine<'a> {
     text: &'a str,
 }
 
-/// A charge's record as `charge_detail` reads it at `now`, fenced as data.
+/// A charge's record as `charge_detail` reads it at `now`, with the newest `shown` entries of its
+/// logbook, fenced as data.
 #[cfg(any(feature = "cables-mcp", test))]
-fn detail_text(record: &ChargeRecord, now: f64) -> String {
-    let recent = record
+fn detail_text(record: &ChargeRecord, now: f64, shown: crate::bounds::Limit) -> String {
+    let recent: Vec<LogLine<'_>> = record
         .logbook
         .iter()
         .rev()
-        .take(10)
+        .take(shown.or_max())
         .map(|entry| LogLine {
             at: entry.at,
             kind: &entry.kind,
@@ -416,6 +426,7 @@ fn detail_text(record: &ChargeRecord, now: f64) -> String {
             failed_turns: record.failed_turns,
             turns_last_hour: record
                 .turns_since(now - crate::directorates::registry::charges::TURN_WINDOW_SECS),
+            older: record.logbook.len() - recent.len(),
             recent,
         },
     )
@@ -479,7 +490,7 @@ mod tests {
         let mut live = record();
         text.push_str(&format!(
             "== lapsed\n{}",
-            canonical(&detail_text(&live, 5_000.0))
+            canonical(&detail_text(&live, 5_000.0, crate::Limit::at(10)))
         ));
         live.lease_expires = 9_999.0;
         live.last_wake = None;
@@ -488,8 +499,23 @@ mod tests {
         live.logbook.truncate(2);
         text.push_str(&format!(
             "== live\n{}",
-            canonical(&detail_text(&live, 5_000.0))
+            canonical(&detail_text(&live, 5_000.0, crate::Limit::at(10)))
         ));
         crate::golden::check("charge_detail_replies.txt", &text);
+    }
+
+    #[test]
+    fn a_detail_shows_the_entries_asked_for_and_how_many_older_there_are() {
+        let shown = |most| {
+            let text = canonical(&detail_text(&record(), 5_000.0, most));
+            let (start, end) = (text.find('{').unwrap(), text.rfind('}').unwrap());
+            let value: serde_json::Value = serde_json::from_str(&text[start..=end]).unwrap();
+            (
+                value["recent"].as_array().unwrap().len(),
+                value["older"].as_u64(),
+            )
+        };
+        assert_eq!(shown(crate::Limit::at(3)), (3, Some(9)));
+        assert_eq!(shown(crate::Limit::UNBOUNDED), (12, None));
     }
 }

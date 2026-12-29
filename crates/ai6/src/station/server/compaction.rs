@@ -28,9 +28,6 @@ use crate::{
     SessionCommands,
 };
 
-/// How long one read of a harness's events waits.
-const READ_SLICE_MS: i64 = 250;
-
 /// The size at which a conversation compacts: the smaller of `[harness] compact_at_tokens` and
 /// `[harness] compact_at_cap_percent` of the route's `token_cap`; none when neither is set.
 pub(super) fn threshold(limits: &HarnessLimits, cap: Option<u64>) -> Option<u64> {
@@ -230,7 +227,7 @@ fn ask(
             let seconds = wait.map_or(0.0, |wait| wait.as_secs_f64());
             return Ok(Reply::Failed(format!("no {what} report in {seconds} s")));
         }
-        let event = match session.next_event(READ_SLICE_MS) {
+        let event = match session.next_event(super::READ_SLICE_MS) {
             Ok(Some(event)) => event,
             Ok(None) => continue,
             Err(error) => return Err(Refusal::Gone(error.to_string())),

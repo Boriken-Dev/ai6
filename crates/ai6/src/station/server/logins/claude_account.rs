@@ -6,29 +6,52 @@
 //! login's own access token. A login file holds only opaque tokens, so this is how a copy a Run
 //! wrote back is held to the pool account's.
 
-use std::time::Duration;
+use std::sync::{PoisonError, RwLock};
 
 use coqui_acp_claude::account_usage::{DEFAULT_ENDPOINT, OAUTH_BETA};
 use coqui_acp_claude::accounts::CREDENTIALS_FILE;
 use serde::Deserialize;
 
+use crate::bounds::{Limit, Seconds};
 use crate::directorates::q::logins::{AccountReader, LoginFiles, ReadFailure};
+use crate::station::limits::AccountLimits;
 
 /// Where the OAuth API gives the profile of the token it is asked with.
 const PROFILE_PATH: &str = "/api/oauth/profile";
 
-/// What one read waits for the API.
-const TIMEOUT: Duration = Duration::from_secs(15);
+/// `[accounts] login_read_timeout` and `login_read_bytes`: what one read waits for the API, and
+/// the most of its answer that is read.
+#[derive(Debug, Clone, Copy)]
+struct ReadBounds {
+    timeout: Seconds,
+    bytes: Limit,
+}
 
-/// The most of the answer that is read; a profile is a few hundred bytes.
-const LARGEST_ANSWER: u64 = 256 * 1024;
+impl ReadBounds {
+    fn of(limits: &AccountLimits) -> Self {
+        Self {
+            timeout: limits.login_read_timeout,
+            bytes: limits.login_read_bytes,
+        }
+    }
+}
 
 /// Reads whose Claude account a login is, for a Station's [`LoginDesk`](super::LoginDesk): Claude
 /// Code's logins by the OAuth API's profile, any other kind of login unasked (`Ok(None)`).
-#[derive(Debug, Clone, Default)]
+#[derive(Debug)]
 pub(crate) struct ClaudeAccountReader {
     /// The API's address; Anthropic's when none.
     endpoint: Option<String>,
+    bounds: RwLock<ReadBounds>,
+}
+
+impl Default for ClaudeAccountReader {
+    fn default() -> Self {
+        Self {
+            endpoint: None,
+            bounds: RwLock::new(ReadBounds::of(&AccountLimits::default())),
+        }
+    }
 }
 
 impl ClaudeAccountReader {
@@ -37,6 +60,7 @@ impl ClaudeAccountReader {
     pub(crate) fn at(endpoint: impl Into<String>) -> Self {
         Self {
             endpoint: Some(endpoint.into()),
+            ..Self::default()
         }
     }
 }
@@ -66,6 +90,10 @@ struct ProfileAccount {
 }
 
 impl AccountReader for ClaudeAccountReader {
+    fn set_limits(&self, limits: &AccountLimits) {
+        *self.bounds.write().unwrap_or_else(PoisonError::into_inner) = ReadBounds::of(limits);
+    }
+
     fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, ReadFailure> {
         let Some(bytes) = login
             .files()
@@ -90,9 +118,10 @@ impl AccountReader for ClaudeAccountReader {
             .as_deref()
             .unwrap_or(DEFAULT_ENDPOINT)
             .trim_end_matches('/');
+        let bounds = *self.bounds.read().unwrap_or_else(PoisonError::into_inner);
         let agent = crate::http::agent(
             ureq::config::Config::builder()
-                .timeout_global(Some(TIMEOUT))
+                .timeout_global(Some(bounds.timeout.0))
                 .http_status_as_error(false)
                 .build(),
         );
@@ -117,7 +146,7 @@ impl AccountReader for ClaudeAccountReader {
         let text = response
             .body_mut()
             .with_config()
-            .limit(LARGEST_ANSWER)
+            .limit(bounds.bytes.get().unwrap_or(u64::MAX))
             .read_to_string()
             .map_err(|_| {
                 ReadFailure::Unavailable("Claude's profile could not be read".to_owned())
@@ -273,5 +302,60 @@ mod tests {
         let codex = LoginFiles::from_file(".codex/auth.json", b"{}".to_vec());
         let reader = ClaudeAccountReader::at("http://127.0.0.1:1");
         assert_eq!(reader.account_of(&codex), Ok(None));
+    }
+
+    #[test]
+    fn a_read_is_bounded_by_the_accounts_settings() {
+        let profile = r#"{"account":{"uuid":"acct-1234"}}"#;
+        let (endpoint, served) = api(vec![(200, profile), (200, profile)]);
+        let reader = ClaudeAccountReader::at(endpoint);
+        let mut limits = AccountLimits {
+            login_read_bytes: Limit::at(8),
+            ..AccountLimits::default()
+        };
+        reader.set_limits(&limits);
+        assert!(reader.account_of(&login(TOKEN)).is_err(), "past its bytes");
+        reader.set_limits(&AccountLimits::default());
+        assert_eq!(
+            reader.account_of(&login(TOKEN)),
+            Ok(Some("acct-1234".to_owned()))
+        );
+        served.join().unwrap();
+
+        // One that takes the connection and answers nothing.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let reader = ClaudeAccountReader::at(format!("http://{}", silent.local_addr().unwrap()));
+        limits.login_read_timeout = Seconds(std::time::Duration::from_millis(200));
+        reader.set_limits(&limits);
+        let began = std::time::Instant::now();
+        assert!(matches!(
+            reader.account_of(&login(TOKEN)),
+            Err(ReadFailure::Unavailable(_))
+        ));
+        assert!(began.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn the_desk_hands_its_reader_the_settings_in_force() {
+        #[derive(Default)]
+        struct Told(std::sync::Mutex<Vec<Limit>>);
+        impl AccountReader for Told {
+            fn account_of(&self, _: &LoginFiles) -> Result<Option<String>, ReadFailure> {
+                Ok(None)
+            }
+            fn set_limits(&self, limits: &AccountLimits) {
+                self.0.lock().unwrap().push(limits.login_read_bytes);
+            }
+        }
+        let told = std::sync::Arc::new(Told::default());
+        let desk = super::super::LoginDesk::builder()
+            .account_reader(told.clone())
+            .build();
+        let limits = AccountLimits {
+            login_read_bytes: Limit::at(9),
+            ..AccountLimits::default()
+        };
+        let _ = desk.reader(&limits);
+        assert_eq!(*told.0.lock().unwrap(), [Limit::at(9)]);
     }
 }

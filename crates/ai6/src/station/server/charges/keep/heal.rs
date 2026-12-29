@@ -34,16 +34,6 @@ const BEGIN: &str = "station.heal.begin";
 /// The audit action of a heal ending, with how.
 const END: &str = "station.heal.end";
 
-/// How many lines of the Station's log the heal reads, and how many of them its Report keeps.
-const LOG_LINES: u32 = 40;
-const LOG_KEPT: usize = 12;
-
-/// How long `station_heal` waits for a heal before it answers that the heal goes on: below the 60
-/// seconds a harness's MCP client waits for a tool call when nothing sets it (Codex's
-/// `tool_timeout_sec`, Claude Code's `MCP_TOOL_TIMEOUT`), which a charge's Cable server does not.
-/// A heal waits `[node] health_wait` after the restart and again after a rollback.
-const HEAL_ANSWER_WITHIN: Duration = Duration::from_secs(45);
-
 /// Where a heal running on its own thread sends its outcome.
 type HealAnswer = Receiver<Result<String, String>>;
 
@@ -100,15 +90,17 @@ struct Healed {
 impl AreaDesk {
     /// Heals `station` as M: status, log, restart, and a rollback when the restart does not bring
     /// it back within `[node] health_wait`; files the outcome as a Report. Answers within
-    /// [`HEAL_ANSWER_WITHIN`]: a heal still waiting then goes on, and the next call for `station`
+    /// `[charges] heal_answer_wait`: a heal still waiting then goes on, and the next call for `station`
     /// reads how it ended.
     pub(in crate::station::server) fn heal_station(
         &self,
         station: &str,
         reason: &str,
     ) -> Result<String, String> {
-        let wait = self.state.station.limits().node.health_wait.0;
-        self.heal_answering(station, reason, (wait, HEALTH_POLL), HEAL_ANSWER_WITHIN)
+        let limits = self.state.station.limits();
+        let wait = limits.node.health_wait.0;
+        let within = limits.charges.heal_answer_wait.0;
+        self.heal_answering(station, reason, (wait, HEALTH_POLL), within)
     }
 
     /// [`heal_station_within`](Self::heal_station_within) on a thread of its own, answered within
@@ -323,10 +315,11 @@ impl AreaDesk {
             return Ok(Healing::Healthy);
         }
         // Log: what it said last, kept short, in the Report.
+        let charges = &self.state.station.limits().charges;
         match self.heal_step(
             station,
             &Ask::Logs {
-                lines: Some(LOG_LINES),
+                lines: Some(charges.heal_log_lines),
             },
             reason,
             steps,
@@ -335,9 +328,15 @@ impl AreaDesk {
                 if let Ok(NodeReport::Logs(logs)) =
                     serde_json::from_str::<NodeReport>(&reply.stdout)
                 {
-                    let tail: Vec<&str> = logs.text.lines().rev().take(LOG_KEPT).collect();
-                    let tail: Vec<&str> = tail.into_iter().rev().collect();
-                    steps.push(format!("log, last lines:\n{}", tail.join("\n")));
+                    let read: Vec<&str> = logs.text.lines().collect();
+                    let left = read
+                        .len()
+                        .saturating_sub(charges.heal_report_lines.or_max());
+                    let said = match left {
+                        0 => "log, last lines".to_owned(),
+                        left => format!("log, last lines ({left} before them left out)"),
+                    };
+                    steps.push(format!("{said}:\n{}", read[left..].join("\n")));
                 }
             }
             Err(why) => steps.push(format!("log not read ({why})")),

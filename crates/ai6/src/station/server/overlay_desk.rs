@@ -99,7 +99,11 @@ pub(super) fn site_of(state: &DaemonState, theater: &str, here: bool) -> Result<
             dir: state_dir.join("overlays"),
         })
     } else {
-        Site::theater(theater, state.transports.client(theater)?)
+        Site::theater(
+            theater,
+            state.transports.client(theater)?,
+            &state.station.limits().overlays,
+        )
     }
 }
 

@@ -125,7 +125,7 @@ impl Pump {
                                 self.remember(id.as_str());
                                 run_id = Some(id);
                             }
-                            run.next_event(READ_SLICE_MS)
+                            run.next_event(crate::station::server::READ_SLICE_MS)
                         }
                         // A Run whose ID cannot be recorded could not be resumed: it fails.
                         Err(why) => Ok(Some(AgentEvent::new("failed", Some(why)))),

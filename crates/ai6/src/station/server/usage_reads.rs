@@ -254,7 +254,7 @@ pub(super) fn read(state: &DaemonState, account: &AccountRef, trigger: Trigger) 
 /// be chosen: reads each account the choice may fall on, a few at a time, so the choice is made
 /// on what the providers say now. An account read within `keep` seconds is not read again.
 pub(super) fn before_claim(state: &DaemonState, pools: &[&AccountPool]) {
-    const TOGETHER: usize = 4;
+    let together = state.station.limits().accounts.usage_reads.max(1) as usize;
     let accounts: Vec<AccountRef> = pools
         .iter()
         .flat_map(|pool| {
@@ -262,7 +262,7 @@ pub(super) fn before_claim(state: &DaemonState, pools: &[&AccountPool]) {
                 .map(|account| AccountRef::new(pool.id(), account.name()))
         })
         .collect();
-    for group in accounts.chunks(TOGETHER) {
+    for group in accounts.chunks(together) {
         std::thread::scope(|scope| {
             for account in group {
                 scope.spawn(|| read(state, account, Trigger::Claim));
@@ -1429,5 +1429,45 @@ mod tests {
             Read::Report(_)
         ));
         assert_eq!(handler.reads.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_claim_reads_as_many_accounts_at_a_time_as_the_setting_says() {
+        let most_at_once = |together: u32| {
+            let root = tempfile::tempdir().unwrap();
+            let (mut state, _now) = limited_state(
+                root.path(),
+                "",
+                "[agent.007]\nhandler = \"mock-limit\"\n",
+                START,
+            );
+            let mut limits = state.station.limits().clone();
+            limits.accounts.usage_reads = together;
+            state.station = state.station.clone().into_builder().limits(limits).build();
+            let mut pool = AccountPool::new("pool", "mock-limit");
+            for name in ["one", "two", "three"] {
+                pool = pool.account(Account::new(name, AccountKind::ClaudeOauthToken));
+                declared_by(&state, &AccountRef::new("pool", name));
+            }
+            let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+            let seen = most.clone();
+            state.usage_reads.read_with(move |_| {
+                let reading = now.fetch_add(1, Ordering::SeqCst) + 1;
+                seen.fetch_max(reading, Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                now.fetch_sub(1, Ordering::SeqCst);
+                Read::Report(boxed(vec![bucket(
+                    "five_hour",
+                    100,
+                    STATED_RESET,
+                    Coverage::All,
+                )]))
+            });
+            before_claim(&state, &[&pool]);
+            most.load(Ordering::SeqCst)
+        };
+        assert_eq!(most_at_once(1), 1);
+        assert_eq!(most_at_once(0), 1, "none at a time would read nothing");
+        assert!(most_at_once(4) > 1);
     }
 }

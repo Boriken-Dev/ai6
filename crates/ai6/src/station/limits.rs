@@ -213,6 +213,14 @@ impl StationLimits {
             ("accounts.login_read_retry", self.accounts.login_read_retry),
             ("accounts.login_read_keep", self.accounts.login_read_keep),
             (
+                "accounts.login_read_timeout",
+                self.accounts.login_read_timeout,
+            ),
+            ("overlays.copy_timeout", self.overlays.copy_timeout),
+            ("overlays.tools_timeout", self.overlays.tools_timeout),
+            ("charges.unanswered_window", self.charges.unanswered_window),
+            ("charges.heal_answer_wait", self.charges.heal_answer_wait),
+            (
                 "transports.host_probe_wait",
                 self.transports.host_probe_wait,
             ),
@@ -228,11 +236,25 @@ impl StationLimits {
         if self.accounts.script_operations == 0 {
             return Err("station.accounts.script_operations: at least 1".to_owned());
         }
+        for (key, count) in [
+            ("accounts.usage_reads", self.accounts.usage_reads),
+            ("charges.heal_log_lines", self.charges.heal_log_lines),
+        ] {
+            if count == 0 {
+                return Err(format!("station.{key}: at least 1"));
+            }
+        }
         if self.oversight.missions_page == 0 {
             return Err("station.oversight.missions_page: at least 1".to_owned());
         }
         for (key, limit) in [
             ("charges.said_bytes", self.charges.said_bytes),
+            ("charges.tool_error_bytes", self.charges.tool_error_bytes),
+            ("charges.failure_chars", self.charges.failure_chars),
+            ("ledger.held_lines", self.ledger.held_lines),
+            ("probes.claims", self.probes.claims),
+            ("sources.error_bytes", self.sources.error_bytes),
+            ("accounts.login_read_bytes", self.accounts.login_read_bytes),
             ("accounts.error_bytes", self.accounts.error_bytes),
             (
                 "accounts.usage_result_chars",
@@ -640,6 +662,11 @@ pub struct SourceLimits {
     #[schema(title = "Longest wait a tracker may ask for")]
     #[map(default = SourceLimits::default().retry_after_max)]
     pub retry_after_max: Seconds,
+    /// Bytes kept of why a Source's poll failed, or why its charge was not told of an item; a
+    /// longer reason is cut and ends in `…`. `none` keeps it whole.
+    #[schema(title = "Longest Source failure kept", format = "bytes")]
+    #[map(default = SourceLimits::default().error_bytes)]
+    pub error_bytes: Limit,
 }
 
 impl Default for SourceLimits {
@@ -664,6 +691,7 @@ impl Default for SourceLimits {
             retry_untold_every: TimeLimit::secs(60),
             poll_deadline: TimeLimit::secs(120),
             retry_after_max: Seconds::new(3_600),
+            error_bytes: Limit::at(KIB),
         }
     }
 }
@@ -1048,6 +1076,21 @@ pub struct AccountLimits {
     #[schema(title = "Keep a finished Mission's unread login for")]
     #[map(default = AccountLimits::default().login_read_keep)]
     pub login_read_keep: Seconds,
+    /// Seconds one read of whose a Claude login is may take, more than 0; past it the login's
+    /// account stays unknown until the next read.
+    #[schema(title = "Longest read of a login's account")]
+    #[map(default = AccountLimits::default().login_read_timeout)]
+    pub login_read_timeout: Seconds,
+    /// Bytes read of the provider's answer to whose a login is; a longer answer is not read, and
+    /// the login's account stays unknown. `none` reads it whole.
+    #[schema(title = "Largest answer to whose a login is", format = "bytes")]
+    #[map(default = AccountLimits::default().login_read_bytes)]
+    pub login_read_bytes: Limit,
+    /// Accounts whose usage is read at once before a Run is given one of them, at least 1; the
+    /// rest wait their turn, so fewer make a start with many accounts slower.
+    #[schema(title = "Usage reads at once")]
+    #[map(default = AccountLimits::default().usage_reads)]
+    pub usage_reads: u32,
 }
 
 /// Where a script account provider's fetch may go, `[accounts] host_fetch_origins`.
@@ -1099,6 +1142,9 @@ impl Default for AccountLimits {
             usage_result_chars: Limit::at(300),
             login_read_retry: Seconds::new(60),
             login_read_keep: Seconds::new(3_600),
+            login_read_timeout: Seconds::new(15),
+            login_read_bytes: Limit::at(256 * KIB),
+            usage_reads: 4,
         }
     }
 }
@@ -1322,6 +1368,21 @@ pub struct OverlayLimits {
     #[schema(title = "Longest dependency install")]
     #[map(default = OverlayLimits::default().deps_timeout)]
     pub deps_timeout: Seconds,
+    /// Seconds a Theater, or this host, has past a step's own limit to end what the step started
+    /// and answer; past them the step fails with no result.
+    #[schema(title = "Wait past an overlay step's limit")]
+    #[map(default = OverlayLimits::default().step_grace)]
+    pub step_grace: Seconds,
+    /// Seconds one step of placing an overlay's copy on a Theater, or of checking it, may take, more
+    /// than 0; past them the Run is refused.
+    #[schema(title = "Longest step of an overlay's copy")]
+    #[map(default = OverlayLimits::default().copy_timeout)]
+    pub copy_timeout: Seconds,
+    /// Seconds a look at a Theater for its overlay directory, its `PATH` and the tools an overlay
+    /// needs may take, more than 0; past them the Run is refused.
+    #[schema(title = "Longest look for an overlay's tools")]
+    #[map(default = OverlayLimits::default().tools_timeout)]
+    pub tools_timeout: Seconds,
     /// Bytes of each output stream kept from an overlay's setup, env script or package manager.
     #[schema(title = "Largest output of an overlay's step", format = "bytes")]
     #[map(default = OverlayLimits::default().output_bytes)]
@@ -1382,6 +1443,9 @@ impl Default for OverlayLimits {
             context_bytes: Limit::at(24 * 1024),
             fetch_timeout: Seconds::new(300),
             deps_timeout: Seconds::new(600),
+            step_grace: Seconds::new(30),
+            copy_timeout: Seconds::new(600),
+            tools_timeout: Seconds::new(60),
             output_bytes: Limit::at(MIB),
             knowledge_file_bytes: Limit::at(MIB),
             knowledge_read_bytes: Limit::at(64 * 1024),
@@ -1859,6 +1923,11 @@ pub struct ApiLimits {
     #[schema(title = "Ready answer kept")]
     #[map(default = ApiLimits::default().ready_answer_life)]
     pub ready_answer_life: Seconds,
+    /// The longest a request for a Run's next event waits for one, in seconds; a request that
+    /// asks for more is answered with none after this. 0 answers every request at once.
+    #[schema(title = "Longest wait for a Run's next event")]
+    #[map(default = ApiLimits::default().event_wait)]
+    pub event_wait: Seconds,
 }
 
 impl Default for ApiLimits {
@@ -1867,6 +1936,7 @@ impl Default for ApiLimits {
             refused_body_drain_bytes: Limit::at(64 * KIB),
             audit_reads: true,
             ready_answer_life: Seconds::new(5),
+            event_wait: Seconds::new(30),
         }
     }
 }
@@ -1945,6 +2015,11 @@ pub struct TheaterToolLimits {
     #[schema(title = "A take-over hook may take to start")]
     #[map(default = TheaterToolLimits::default().take_over_wait)]
     pub take_over_wait: TimeLimit,
+    /// Seconds a harness waits for a Theater tool past `max_timeout`, so the tool's own limit
+    /// answers before the harness gives up. Read as a Run starts.
+    #[schema(title = "Harness waits past a command's limit")]
+    #[map(default = TheaterToolLimits::default().client_margin)]
+    pub client_margin: Seconds,
 }
 
 impl Default for TheaterToolLimits {
@@ -1956,6 +2031,7 @@ impl Default for TheaterToolLimits {
             max_timeout: TimeLimit::secs(3_600),
             git_timeout: Seconds::new(30),
             take_over_wait: TimeLimit::secs(30),
+            client_margin: Seconds::new(30),
         }
     }
 }
@@ -2015,12 +2091,54 @@ pub struct ChargeLimits {
     #[map(default = ChargeLimits::default().said_bytes)]
     #[builder(rank = "descending")]
     pub said_bytes: Limit,
+    /// Bytes of the first failed tool call's error that a failed turn quotes; a longer one is cut
+    /// and says how many bytes were left out. `none` quotes it whole.
+    #[schema(title = "Longest tool error quoted", format = "bytes")]
+    #[map(default = ChargeLimits::default().tool_error_bytes)]
+    pub tool_error_bytes: Limit,
+    /// Characters of how a charge's failed turn ended that its record keeps; a longer text is cut
+    /// and says how many characters were left out. `none` keeps it whole.
+    #[schema(title = "Longest turn failure kept")]
+    #[map(default = ChargeLimits::default().failure_chars)]
+    pub failure_chars: Limit,
+    /// Seconds an expired green ink request nobody answered is told to the charges, more than 0;
+    /// an older one stays parked and is told no more.
+    #[schema(title = "Tell of unanswered green ink for")]
+    #[map(default = ChargeLimits::default().unanswered_window)]
+    pub unanswered_window: Seconds,
+    /// Entries of a charge's logbook `charge_detail` shows, newest first; the answer says how many
+    /// it left out. `none` shows them all.
+    #[schema(title = "Logbook entries `charge_detail` shows")]
+    #[map(default = ChargeLimits::default().detail_entries)]
+    pub detail_entries: Limit,
+    /// Lines of a dark Station's log a heal reads, at least 1.
+    #[schema(title = "Log lines a heal reads")]
+    #[map(default = ChargeLimits::default().heal_log_lines)]
+    pub heal_log_lines: u32,
+    /// Of the lines a heal read, the last ones its Report quotes; the Report says how many it
+    /// left out. `none` quotes them all.
+    #[schema(title = "Log lines a heal's Report quotes")]
+    #[map(default = ChargeLimits::default().heal_report_lines)]
+    pub heal_report_lines: Limit,
+    /// Seconds `station_heal` waits for a heal before it answers that the heal goes on, more than
+    /// 0. A harness gives a tool call 60 seconds when nothing sets it: a longer wait than that can
+    /// end in the harness's own timeout.
+    #[schema(title = "Wait of `station_heal` for a heal")]
+    #[map(default = ChargeLimits::default().heal_answer_wait)]
+    pub heal_answer_wait: Seconds,
 }
 
 impl Default for ChargeLimits {
     fn default() -> Self {
         Self {
             said_bytes: Limit::at(KIB),
+            tool_error_bytes: Limit::at(300),
+            failure_chars: Limit::at(1_024),
+            unanswered_window: Seconds::new(7 * DAY),
+            detail_entries: Limit::at(10),
+            heal_log_lines: 40,
+            heal_report_lines: Limit::at(12),
+            heal_answer_wait: Seconds::new(45),
         }
     }
 }
@@ -2181,6 +2299,11 @@ pub struct LedgerSettings {
     #[map(default = LedgerSettings::default().subagent_text_bytes)]
     #[builder(rank = "descending")]
     pub subagent_text_bytes: Limit,
+    /// Lines of one Mission's ledger held while the Registry refuses them, at least 1; past it the
+    /// oldest go, and a line in the ledger says how many. `none` holds them all, in memory.
+    #[schema(title = "Ledger lines held for the Registry")]
+    #[map(default = LedgerSettings::default().held_lines)]
+    pub held_lines: Limit,
 }
 
 impl Default for LedgerSettings {
@@ -2196,6 +2319,7 @@ impl Default for LedgerSettings {
             bytes_per_token: 4,
             subagents: Limit::at(64),
             subagent_text_bytes: Limit::at(2 * KIB),
+            held_lines: Limit::at(100_000),
         }
     }
 }
@@ -2250,6 +2374,12 @@ pub struct ProbeLimits {
     #[schema(title = "Probe retried after")]
     #[map(default = ProbeLimits::default().retry_after)]
     pub retry_after: Seconds,
+    /// Claims of one kind (branches pushed, bases merged into, files written, requests opened)
+    /// read from a Run's report, at least 1; the timeline says how many more were not read.
+    /// `none` reads them all.
+    #[schema(title = "Claims read from a report")]
+    #[map(default = ProbeLimits::default().claims)]
+    pub claims: Limit,
 }
 
 impl Default for ProbeLimits {
@@ -2261,6 +2391,7 @@ impl Default for ProbeLimits {
             file_timeout: Seconds::new(5),
             comments: Limit::at(100),
             retry_after: Seconds::new(60),
+            claims: Limit::at(16),
         }
     }
 }
@@ -2391,7 +2522,8 @@ pub struct PeerLimits {
     #[schema(title = "Connections at once")]
     #[map(default = PeerLimits::default().max_connections)]
     pub max_connections: u32,
-    /// Seconds a connection has to finish its TLS handshake.
+    /// Seconds a connection has to finish its TLS handshake, and that `ai6 peer ping` waits for what
+    /// the other Station says.
     #[schema(title = "Handshake time", format = "seconds")]
     #[map(default = PeerLimits::default().handshake_timeout)]
     pub handshake_timeout: Seconds,
@@ -2817,6 +2949,24 @@ mod tests {
         );
         assert_eq!(defaults.charges.said_bytes, Limit::at(1_024));
         assert_eq!(defaults.safehouses.rollover_reason_chars, Limit::at(240));
+        assert_eq!(defaults.sources.error_bytes, Limit::at(1_024));
+        assert_eq!(defaults.accounts.login_read_timeout, Seconds::new(15));
+        assert_eq!(defaults.accounts.login_read_bytes, Limit::at(262_144));
+        assert_eq!(defaults.accounts.usage_reads, 4);
+        assert_eq!(defaults.overlays.step_grace, Seconds::new(30));
+        assert_eq!(defaults.overlays.copy_timeout, Seconds::new(600));
+        assert_eq!(defaults.overlays.tools_timeout, Seconds::new(60));
+        assert_eq!(defaults.api.event_wait, Seconds::new(30));
+        assert_eq!(defaults.theater_tools.client_margin, Seconds::new(30));
+        assert_eq!(defaults.charges.tool_error_bytes, Limit::at(300));
+        assert_eq!(defaults.charges.failure_chars, Limit::at(1_024));
+        assert_eq!(defaults.charges.unanswered_window.0, 7 * day);
+        assert_eq!(defaults.charges.detail_entries, Limit::at(10));
+        assert_eq!(defaults.charges.heal_log_lines, 40);
+        assert_eq!(defaults.charges.heal_report_lines, Limit::at(12));
+        assert_eq!(defaults.charges.heal_answer_wait, Seconds::new(45));
+        assert_eq!(defaults.ledger.held_lines, Limit::at(100_000));
+        assert_eq!(defaults.probes.claims, Limit::at(16));
 
         let set = read(
             "[harness]\ninterrupt_grace = 3\n[head_of_station]\ndark_window = 3600\n\
@@ -2856,6 +3006,19 @@ mod tests {
             "[oversight]\nmissions_page = 0",
             "[peers]\njoin_timeout = 0",
             "[charges]\nsaid_bytes = 0",
+            "[charges]\ntool_error_bytes = 0",
+            "[charges]\nfailure_chars = 0",
+            "[charges]\nunanswered_window = 0",
+            "[charges]\nheal_log_lines = 0",
+            "[charges]\nheal_answer_wait = 0",
+            "[ledger]\nheld_lines = 0",
+            "[probes]\nclaims = 0",
+            "[sources]\nerror_bytes = 0",
+            "[accounts]\nlogin_read_timeout = 0",
+            "[accounts]\nlogin_read_bytes = 0",
+            "[accounts]\nusage_reads = 0",
+            "[overlays]\ncopy_timeout = 0",
+            "[overlays]\ntools_timeout = 0",
         ] {
             assert!(read(zero).unwrap().validate().is_err(), "{zero} is refused");
         }

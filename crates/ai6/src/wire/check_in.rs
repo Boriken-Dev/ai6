@@ -191,22 +191,20 @@ pub struct PollFailure {
 }
 
 impl PollFailure {
-    /// The most bytes of error text a failure keeps; a longer one is cut on a character boundary
-    /// and ends in `…`, so a provider that echoes a whole response cannot fill the check-in.
-    pub const ERROR_BYTES: usize = 1024;
-
     #[cfg(feature = "daemon")]
     pub(crate) fn at(step: PollStep, error: impl std::fmt::Display) -> Self {
-        let mut error = error.to_string();
-        if error.len() > Self::ERROR_BYTES {
-            let mut cut = Self::ERROR_BYTES - '…'.len_utf8();
-            while !error.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            error.truncate(cut);
-            error.push('…');
+        Self {
+            step,
+            error: error.to_string(),
         }
-        Self { step, error }
+    }
+
+    /// This failure with its error on one line of at most `bytes` (`[sources] error_bytes`), so a
+    /// provider that echoes a whole response cannot fill the check-in.
+    #[cfg(feature = "daemon")]
+    pub(crate) fn within(mut self, bytes: crate::bounds::Limit) -> Self {
+        self.error = crate::bounds::one_line_cut(&self.error, bytes);
+        self
     }
 }
 
@@ -508,21 +506,19 @@ mod tests {
     #[test]
     #[cfg(feature = "daemon")]
     fn a_poll_failure_keeps_a_bounded_error_cut_on_a_character_boundary() {
-        let short = PollFailure::at(PollStep::Fetch, "short");
+        let bound = crate::bounds::Limit::at(100);
+        let short = PollFailure::at(PollStep::Fetch, "short").within(bound);
         assert_eq!(short.error, "short");
         // Three bytes each, so the cut falls inside one unless it moves back.
         for text in ["€".repeat(2_000), format!("x{}", "€".repeat(2_000))] {
-            let failure = PollFailure::at(PollStep::Fetch, &text);
-            assert!(
-                failure.error.len() <= PollFailure::ERROR_BYTES,
-                "{}",
-                failure.error.len()
-            );
+            let failure = PollFailure::at(PollStep::Fetch, &text).within(bound);
+            assert!(failure.error.len() <= 100, "{}", failure.error.len());
             assert!(failure.error.ends_with('…'));
             assert!(text.starts_with(failure.error.trim_end_matches('…')));
         }
-        let exact = "a".repeat(PollFailure::ERROR_BYTES);
-        assert_eq!(PollFailure::at(PollStep::Fetch, &exact).error, exact);
+        let exact = "a".repeat(100);
+        let kept = PollFailure::at(PollStep::Fetch, &exact).within(bound);
+        assert_eq!(kept.error, exact);
     }
 
     #[test]

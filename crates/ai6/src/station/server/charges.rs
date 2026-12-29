@@ -1605,6 +1605,7 @@ fn held_briefs(state: &DaemonState, operation: &str) -> Vec<ChargeEvent> {
 fn unanswered_green_ink(state: &DaemonState, scope: &ChargeScope, waited: f64) -> Vec<ChargeEvent> {
     let now = state.clock.now() as f64;
     let asks = state.station.limits().approvals.re_asks;
+    let window = state.station.limits().charges.unanswered_window.0;
     let operations: Vec<String> = match scope {
         ChargeScope::Operation(operation) => vec![operation.clone()],
         ChargeScope::M => state
@@ -1623,7 +1624,7 @@ fn unanswered_green_ink(state: &DaemonState, scope: &ChargeScope, waited: f64) -
         let Ok(expired) =
             state
                 .intake
-                .expired_approvals(&operation, now - GREEN_INK_UNANSWERED_WINDOW_SECS, now)
+                .expired_approvals(&operation, now - window.as_secs_f64(), now)
         else {
             continue;
         };
@@ -1667,9 +1668,6 @@ fn unanswered_green_ink(state: &DaemonState, scope: &ChargeScope, waited: f64) -
     }
     found
 }
-
-/// How far back an expired green ink request is looked for: a week.
-const GREEN_INK_UNANSWERED_WINDOW_SECS: f64 = 7.0 * 24.0 * 3600.0;
 
 /// The tracker instances that do not take writes, told once each from when the failure began; a
 /// check that passes again clears it, and a later failure is told afresh.
@@ -2503,7 +2501,7 @@ async fn run_turn(
         live.tools_unanswered.store(false, Ordering::Release);
         // No turn ran, so the wakes it was to answer wait again, for this Station or the next.
         update = update.not_taken(wake_ids.clone());
-        update = update.turn_failure(failing_of(live, &outcome.ended));
+        update = update.turn_failure(failing_of(state, live, &outcome.ended));
         let _ = write(state, live, update.turn_ended(true)).await;
         return;
     }
@@ -2627,7 +2625,7 @@ async fn run_turn(
     if failed {
         wait_to_retry(state, live, now).await;
         live.tools_unanswered.store(unacted, Ordering::Release);
-        update = update.turn_failure(failing_of(live, &ended));
+        update = update.turn_failure(failing_of(state, live, &ended));
     }
     let _ = write(state, live, update.turn_ended(failed)).await;
 }
@@ -2641,15 +2639,13 @@ fn tools_unproven(failed: bool, acted: bool, failed_turns: u32, tools_unanswered
 
 /// What the record keeps of the run of failures the charge is in: how the last turn ended, the wait
 /// before its next wake, and whether its tools answered.
-fn failing_of(live: &Live, ended: &str) -> ChargeFailing {
+fn failing_of(state: &DaemonState, live: &Live, ended: &str) -> ChargeFailing {
+    let kept = state.station.limits().charges.failure_chars;
     let retry_after = live.retry_at.lock().map_or(0.0, |at| *at);
-    ChargeFailing::new(ended.chars().take(FAILURE_CHARS).collect::<String>())
+    ChargeFailing::new(crate::bounds::first_chars(ended, kept))
         .retry_after(retry_after)
         .tools_unanswered(live.tools_unanswered.load(Ordering::Acquire))
 }
-
-/// Characters of how a failed turn ended that the record keeps.
-const FAILURE_CHARS: usize = 1_024;
 
 /// Holds the charge back from its next wake: `retry_backoff`, doubled for each turn it failed in a
 /// row before this one, up to `retry_backoff_max` (as a Mission's start retry waits). Counts the

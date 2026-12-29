@@ -2259,3 +2259,39 @@ async fn a_charges_cancel_past_an_unreadable_run_names_it() {
     );
     charges::close_all(&state).await;
 }
+
+/// What the first failed tool call said is kept to `[charges] tool_error_bytes`, and says how much
+/// was left out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_tool_calls_words_are_cut_to_the_setting() {
+    let _only = M_CHARGE.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("q9", "stn-q9");
+    let mut state = kit(
+        root.path(),
+        tag,
+        station,
+        ("stuck_verifying_after = 0\nfailing_after = 1\n", true),
+        "",
+    );
+    let mut limits = state.station.limits().clone();
+    limits.charges.tool_error_bytes = crate::Limit::at(20);
+    state.station = state.station.clone().into_builder().limits(limits).build();
+    let m_key = charges::run_key(&ChargeScope::M);
+    listen(&m_key);
+    let spawn = "exec: failed to spawn the code-mode host: No such file or directory";
+    TOOL_ERRORS
+        .lock()
+        .unwrap()
+        .insert(m_key.clone(), spawn.to_owned());
+    seed(&state, "NOCH", "elsewhere", "v-q9", "verifying");
+    headquarters_until(&state, "M's turn fails naming its tools", || {
+        !charge_degradations(&state).is_empty()
+    })
+    .await;
+    TOOL_ERRORS.lock().unwrap().remove(&m_key);
+    let cut = format!("{}… ({} more bytes)", &spawn[..20], spawn.len() - 20);
+    let reason = &charge_degradations(&state)[0].reason;
+    assert!(reason.contains(&cut), "{reason}");
+    charges::close_all(&state).await;
+}

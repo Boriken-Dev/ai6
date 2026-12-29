@@ -57,9 +57,6 @@ struct LineMeta<'a> {
 /// The harness name a Station's ledger header carries.
 const ORIGIN: &str = "ai6";
 
-/// Lines held for a Registry that refuses them, at most, before the oldest are dropped.
-const HELD_LINES: usize = 100_000;
-
 /// The time as RFC 3339 in whole seconds, UTC.
 fn stamp(at: f64) -> String {
     time::OffsetDateTime::from_unix_timestamp(at.max(0.0) as i64)
@@ -77,6 +74,9 @@ pub(super) struct MissionLedger {
     operation: String,
     header: Header,
     pending: Vec<String>,
+    /// Lines dropped, the oldest first, while the Registry refused them, that no written line
+    /// tells of yet.
+    dropped: usize,
     oldest: Option<Instant>,
     /// Whether a turn is open: a prompt was written and no turn end after it.
     open: bool,
@@ -104,6 +104,8 @@ struct Batch {
     operation: String,
     header: String,
     lines: Vec<String>,
+    /// How many dropped lines the first of `lines` tells of; 0 when it is a line as any other.
+    dropped: usize,
     oldest: Option<Instant>,
     redactions: Option<u64>,
 }
@@ -143,6 +145,7 @@ impl MissionLedger {
                 Origin::new(ORIGIN),
             ),
             pending: Vec::new(),
+            dropped: 0,
             oldest: None,
             open: false,
             calls: 0,
@@ -372,11 +375,17 @@ impl MissionLedger {
             Body::TurnEnd { .. } => self.open = false,
             _ => {}
         }
-        if self.pending.len() >= HELD_LINES {
-            self.pending.remove(0);
-        }
         self.pending.push(text);
+        self.drop_past_the_bound();
         self.oldest.get_or_insert_with(Instant::now);
+    }
+
+    /// Drops the oldest lines past `[ledger] held_lines` and counts them.
+    fn drop_past_the_bound(&mut self) {
+        let most = self.settings.held_lines.or_max();
+        let over = self.pending.len().saturating_sub(most);
+        self.pending.drain(..over);
+        self.dropped += over;
     }
 
     /// Whether a batch is due: full, or its oldest line has waited the batch wait.
@@ -400,11 +409,25 @@ impl MissionLedger {
             tracing::info!("Mission {}: its ledger header is not valid", self.mission);
             return None;
         };
+        let mut lines = std::mem::take(&mut self.pending);
+        let mut dropped = 0;
+        if self.dropped > 0 {
+            let mut note = message_chunk(&format!(
+                "[left out of the ledger: {} lines the Registry did not take in time]",
+                self.dropped
+            ));
+            note.at = Some(stamp(unix_now()));
+            if let Ok(note) = note.to_json() {
+                lines.insert(0, note);
+                dropped = std::mem::take(&mut self.dropped);
+            }
+        }
         Some(Batch {
             mission: self.mission.clone(),
             operation: self.operation.clone(),
             header,
-            lines: std::mem::take(&mut self.pending),
+            lines,
+            dropped,
             oldest: self.oldest.take(),
             redactions: self.replaced(),
         })
@@ -422,8 +445,12 @@ impl MissionLedger {
                 );
                 let newer = std::mem::replace(&mut self.pending, batch.lines);
                 self.pending.extend(newer);
-                let over = self.pending.len().saturating_sub(HELD_LINES);
-                self.pending.drain(..over);
+                if batch.dropped > 0 {
+                    // The next write tells of these and of what is dropped until then.
+                    self.pending.remove(0);
+                    self.dropped += batch.dropped;
+                }
+                self.drop_past_the_bound();
                 self.oldest = batch.oldest.or(self.oldest);
             }
         }
@@ -1869,5 +1896,38 @@ mod tests {
             ["first", "second", "third", "fourth"]
         );
         assert!(state.ledgers.slot(&run.ledger).is_none(), "let go of");
+    }
+
+    #[test]
+    fn lines_the_registry_does_not_take_are_kept_to_the_setting_and_the_ledger_says_how_many_went()
+    {
+        let root = tempfile::tempdir().unwrap();
+        let (store, _begun) = SlowStore::new(root.path(), "none");
+        let mut few = settings(100);
+        few.held_lines = Limit::at(3);
+        let mut ledger = opened(&store.held, &[], &few);
+        ledger.prompt(None, "go", 1.0);
+        for index in 0..5 {
+            ledger.event(None, &text(&format!("part {index}")), 2.0);
+        }
+        store.refuse.store(true, Ordering::SeqCst);
+        ledger.write(store.as_ref(), 3.0);
+        assert!(store.lines(MISSION).is_empty(), "refused");
+        ledger.event(None, &text("part 5"), 4.0);
+        ledger.write(store.as_ref(), 5.0);
+        let lines = store.lines(MISSION);
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(
+            lines[0]
+                .contains("[left out of the ledger: 4 lines the Registry did not take in time]"),
+            "{lines:?}"
+        );
+        for (line, part) in lines[1..].iter().zip(["part 3", "part 4", "part 5"]) {
+            assert!(line.contains(part), "{lines:?}");
+        }
+        // What was told is not told again.
+        ledger.event(None, &text("part 6"), 6.0);
+        ledger.write(store.as_ref(), 7.0);
+        assert_eq!(store.lines(MISSION).len(), 5);
     }
 }

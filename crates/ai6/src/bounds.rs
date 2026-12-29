@@ -35,6 +35,75 @@ fn seconds_value(value: &Value) -> Result<Duration, MapError> {
 
 pub use ai6_api::Limit;
 
+/// `text` on one line, its control characters spaces, within `bytes`: a longer one is cut on a
+/// character and ends in `…`. For a record's line, such as an audit target or a timeline reason.
+pub fn one_line_cut(text: &str, bytes: Limit) -> String {
+    let mut line: String = text
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect();
+    if !bytes.allows(line.len()) {
+        let mut end = bytes.or_max().saturating_sub('…'.len_utf8());
+        while !line.is_char_boundary(end) {
+            end -= 1;
+        }
+        line.truncate(end);
+        line.push('…');
+    }
+    line
+}
+
+/// The first `bytes` bytes of `text`, ending on a character, and how many more there were when
+/// there were more.
+pub fn first_bytes(text: &str, bytes: Limit) -> String {
+    if bytes.allows(text.len()) {
+        return text.to_owned();
+    }
+    let mut end = bytes.or_max();
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}… ({} more bytes)", &text[..end], text.len() - end)
+}
+
+/// `text` within `bytes`, for a place that holds no more: a longer one is cut on a character and
+/// says at its end how many bytes were left out, when the bound has room for that.
+pub fn within_bytes(text: &str, bytes: Limit) -> String {
+    if bytes.allows(text.len()) {
+        return text.to_owned();
+    }
+    let most = bytes.or_max();
+    let cut_at = |mut end: usize| {
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        end
+    };
+    // Room for the mark with the largest number it can hold; the real one is no longer.
+    let room = format!("… ({} more bytes)", text.len()).len();
+    let Some(kept) = most.checked_sub(room) else {
+        return text[..cut_at(most)].to_owned();
+    };
+    let end = cut_at(kept);
+    format!("{}… ({} more bytes)", &text[..end], text.len() - end)
+}
+
+/// The first `chars` characters of `text`, and how many more there were at its end when there
+/// were more.
+pub fn first_chars(text: &str, chars: Limit) -> String {
+    let Some((end, _)) = text.char_indices().nth(chars.or_max()) else {
+        return text.to_owned();
+    };
+    let left = text[end..].chars().count();
+    format!("{}… ({left} more characters)", &text[..end])
+}
+
 /// A duration read and written as a number of seconds, whole or fractional, finite and not
 /// negative.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -632,5 +701,43 @@ mod tests {
             <TimeLimit as Leaf>::order(&TimeLimit::secs(5), &TimeLimit::UNBOUNDED),
             Some(Ordering::Less)
         );
+    }
+
+    #[test]
+    fn a_line_of_a_record_is_one_line_within_its_bytes_and_marked_when_cut() {
+        assert_eq!(one_line_cut("a\nb\tc", Limit::at(5)), "a b c");
+        assert_eq!(one_line_cut("abcdef", Limit::at(5)), "ab…");
+        // The cut falls on a character: two of `é` and the mark are seven bytes.
+        assert_eq!(one_line_cut("éééé", Limit::at(7)), "éé…");
+        assert_eq!(one_line_cut("éééé", Limit::at(6)), "é…");
+        assert_eq!(one_line_cut("abcdef", Limit::UNBOUNDED), "abcdef");
+    }
+
+    #[test]
+    fn a_text_held_within_a_bound_says_what_was_left_out_and_stays_within_it() {
+        assert_eq!(within_bytes("abc", Limit::at(3)), "abc");
+        assert_eq!(within_bytes("abc", Limit::UNBOUNDED), "abc");
+        let long = "é".repeat(50);
+        for most in 0..100 {
+            let held = within_bytes(&long, Limit::at(most as u64));
+            assert!(held.len() <= most, "{most}: {held}");
+        }
+        // 100 bytes: the mark takes 20 of the 31, and the 11 left hold five of `é`.
+        assert_eq!(
+            within_bytes(&long, Limit::at(31)),
+            format!("{}… (90 more bytes)", "é".repeat(5))
+        );
+        // No room for the mark: only the cut.
+        assert_eq!(within_bytes(&long, Limit::at(5)), "éé");
+    }
+
+    #[test]
+    fn a_cut_text_says_how_much_was_left_out() {
+        assert_eq!(first_bytes("abc", Limit::at(3)), "abc");
+        assert_eq!(first_bytes("éa", Limit::at(1)), "… (3 more bytes)");
+        assert_eq!(first_bytes("abcdef", Limit::at(4)), "abcd… (2 more bytes)");
+        assert_eq!(first_chars("ééé", Limit::at(3)), "ééé");
+        assert_eq!(first_chars("éééa", Limit::at(2)), "éé… (2 more characters)");
+        assert_eq!(first_chars("abc", Limit::UNBOUNDED), "abc");
     }
 }

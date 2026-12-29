@@ -12,6 +12,7 @@ use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
 
 use super::DaemonState;
+use crate::bounds::one_line_cut;
 use crate::directorates::registry::purge::{Due, PurgeError};
 use crate::directorates::registry::store::AuditRecord;
 use crate::directorates::registry::timeline::TimelineEvent;
@@ -65,7 +66,7 @@ pub(super) fn tend(state: &DaemonState, is_headquarters: bool) {
         action: ACTION.to_owned(),
         operation: String::new(),
         resource: Some(format!("station:{station}")),
-        target: bounded(&named.join(",")),
+        target: one_line_cut(&named.join(","), state.station.limits().audit.target_bytes),
         at: now,
     };
     // Written before anything is deleted: a pass that cannot be recorded does not run.
@@ -118,19 +119,6 @@ fn purge(state: &DaemonState, due: &[Due]) -> Removal {
         }
     }
     removal
-}
-
-/// `text` cut to what an audit target holds.
-fn bounded(text: &str) -> String {
-    const MOST: usize = 480;
-    if text.len() <= MOST {
-        return text.to_owned();
-    }
-    let mut end = MOST;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}...", &text[..end])
 }
 
 #[cfg(test)]

@@ -91,7 +91,10 @@ impl UseApprover for Scripted {
         self.asked
             .lock()
             .unwrap()
-            .push(super::secret_prompts::describe(approval));
+            .push(super::secret_prompts::describe(
+                approval,
+                crate::Limit::at(256),
+            ));
         let held = self.waiting.lock().unwrap().take();
         if let Some(held) = held {
             let _ = held.recv_timeout(Duration::from_secs(20));

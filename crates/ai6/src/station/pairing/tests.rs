@@ -92,6 +92,7 @@ async fn speak(from: &Station, to: &Station) -> Result<String, PairFailure> {
         &Policy::default(),
         &to.address,
         crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+        PeerLimits::default().handshake_timeout.0,
     )
     .await
 }
@@ -940,6 +941,7 @@ async fn greet_as(from: &Identity, to: &Station) -> Result<String, PairFailure> 
         &Policy::default(),
         &to.address,
         crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+        PeerLimits::default().handshake_timeout.0,
     )
     .await
 }

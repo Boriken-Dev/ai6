@@ -1161,8 +1161,8 @@ fn hex_digest(digest: &str) -> bool {
     digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-/// The most bytes an identity has.
-pub const IDENTITY_BYTES: usize = 256;
+/// The most bytes an identity has, the wire's own bound.
+pub const IDENTITY_BYTES: usize = ai6_diptel::MAX_ID_BYTES;
 
 /// Whether `value` is 1 to [`IDENTITY_BYTES`] bytes without control characters.
 pub fn valid_identity(value: &str) -> bool {

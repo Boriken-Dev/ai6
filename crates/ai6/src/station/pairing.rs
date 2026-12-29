@@ -325,7 +325,8 @@ async fn dial_pairing(
 }
 
 /// Connects to the Station at `address` over `ai6-station/1`, pinning `peer`, and returns what it
-/// says. A peer that has not accepted this Station's certificate refuses the handshake.
+/// says. A peer that has not accepted this Station's certificate refuses the handshake. The answer,
+/// and then the close, are waited for at most `wait` (`[peers] handshake_timeout`) each.
 ///
 /// # Errors
 ///
@@ -336,19 +337,16 @@ pub async fn greet(
     policy: &Policy,
     address: &str,
     effective: &crate::directorates::m::policies::EffectivePolicy,
+    wait: Duration,
 ) -> Result<String, PairFailure> {
     let built = identity::client_config(identity, peer, policy, effective)
         .map_err(|error| PairFailure(error.to_string()))?;
     let stream = TcpStream::connect(address).await.map_err(io_failure)?;
     let (mut tls, _) = dial(Arc::new(built.config), stream).await?;
-    let said = read_hello(&mut tls, Duration::from_secs(10)).await?;
+    let said = read_hello(&mut tls, wait).await?;
     // Nothing to hand over: closing our side tells the Station to stop waiting for us.
     let _ = tls.shutdown().await;
-    let _ = tokio::time::timeout(
-        Duration::from_secs(10),
-        (&mut tls).take(4096).read_to_end(&mut Vec::new()),
-    )
-    .await;
+    let _ = tokio::time::timeout(wait, (&mut tls).take(4096).read_to_end(&mut Vec::new())).await;
     Ok(said)
 }
 

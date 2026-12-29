@@ -27,11 +27,6 @@ use crate::directorates::registry::runs::RanOn;
 use crate::directorates::section_00::agent::{AgentResume, AgentStart};
 use crate::station::limits::CompactionMode;
 
-/// How long one read of the harness's events waits.
-const READ_SLICE_MS: i64 = 250;
-/// Bytes of the first failed tool call's error that a failed turn quotes.
-const TOOL_ERROR_BYTES: usize = 300;
-
 /// Which of a charge's two Agents takes a turn: its own, or the triage Agent that looks first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Seat {
@@ -910,7 +905,7 @@ fn read_turn(
             let _ = run.interrupt();
             interrupted = Some(Instant::now());
         }
-        let event = match run.next_event(READ_SLICE_MS) {
+        let event = match run.next_event(super::super::READ_SLICE_MS) {
             Ok(Some(event)) => {
                 if let Some(standing) = &standing {
                     state.ledgers.standing_event(state, standing, &event);
@@ -949,7 +944,10 @@ fn read_turn(
             TOOL_FAILED_EVENT => {
                 read.tool_failures = read.tool_failures.saturating_add(1);
                 if read.first_tool_error.is_empty() {
-                    read.first_tool_error = one_line(event.text.as_deref().unwrap_or_default());
+                    read.first_tool_error = one_line(
+                        event.text.as_deref().unwrap_or_default(),
+                        limits.charges.tool_error_bytes,
+                    );
                 }
             }
             COMPLETED_EVENT | BLOCKED_EVENT | CANCELLED_EVENT | LIMIT_EVENT => {
@@ -1090,8 +1088,8 @@ fn offered_changed(
     })
 }
 
-/// A failed tool call's words on one line, cut to [`TOOL_ERROR_BYTES`].
-fn one_line(text: &str) -> String {
+/// A failed tool call's words on one line, cut to `[charges] tool_error_bytes`.
+fn one_line(text: &str, bound: crate::bounds::Limit) -> String {
     let flat: String = text
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -1099,7 +1097,7 @@ fn one_line(text: &str) -> String {
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    cut(flat, TOOL_ERROR_BYTES)
+    crate::bounds::first_bytes(&flat, bound)
 }
 
 /// What a turn's reading kept of what the charge said, cut to `bound` bytes, and how many bytes

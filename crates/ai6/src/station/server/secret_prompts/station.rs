@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 
 use super::PromptRelay;
 use super::runs::{AuditRow, RunSecretsConfig, UseApprover};
+use crate::bounds::{Limit, one_line_cut};
 use crate::directorates::registry::store::AuditRecord;
 use crate::station::server::DaemonState;
 use crate::station::server::cables_mcp::SecretDesk;
@@ -28,9 +29,10 @@ pub(in crate::station::server) struct RunFacts {
 /// The one line of an [`Approval`] that names it and the whole of it, as the person is shown it.
 ///
 /// The target is bounded by what green ink accepts, so it carries a short summary and the digest
-/// of the whole text: two approvals that differ anywhere are two targets.
+/// of the whole text: two approvals that differ anywhere are two targets. The summary takes what the
+/// digest leaves of `bound` (`[approvals] target_bytes`) and ends in `…` when it was cut.
 #[must_use]
-pub(in crate::station::server) fn describe(approval: &Approval) -> (String, String) {
+pub(in crate::station::server) fn describe(approval: &Approval, bound: Limit) -> (String, String) {
     use coqui_acp_secrets::Action;
     let mut text = format!("Secret {:?}", approval.secret);
     if let Some(handle) = &approval.handle {
@@ -110,13 +112,17 @@ pub(in crate::station::server) fn describe(approval: &Approval) -> (String, Stri
         text.push('\n');
     }
     let digest = Sha256::digest(text.as_bytes());
-    let short: String = summary.chars().take(120).collect();
-    let target = format!("{short} #{}", data_encoding::HEXLOWER.encode(&digest[..8]));
+    let digest = format!(" #{}", data_encoding::HEXLOWER.encode(&digest[..8]));
+    let room = bound.get().map_or(Limit::UNBOUNDED, |most| {
+        Limit::at(most.saturating_sub(digest.len() as u64))
+    });
+    let target = format!("{}{digest}", one_line_cut(&summary, room));
     (target, text)
 }
 
 /// Asks the person through green ink (kind `secret-use`) and reads their word back.
 pub(in crate::station::server) struct GreenInkApprover {
+    state: DaemonState,
     desk: Desk,
     facts: RunFacts,
     run: String,
@@ -126,7 +132,8 @@ pub(in crate::station::server) struct GreenInkApprover {
 
 impl UseApprover for GreenInkApprover {
     fn decide(&self, approval: &Approval) -> Result<Decision, String> {
-        let (target, reason) = describe(approval);
+        let bound = self.state.station.limits().approvals.target_bytes;
+        let (target, reason) = describe(approval, bound);
         let id = self.desk.ask_secret_use(UseAsked {
             operation: self.facts.operation.clone(),
             mission: self.facts.mission.clone(),
@@ -154,19 +161,15 @@ impl UseApprover for GreenInkApprover {
 }
 
 fn audit_row(state: &DaemonState, facts: &RunFacts) -> AuditRow {
-    let (intake, operation, agent, clock) = (
-        state.intake.clone(),
+    let (state, operation, agent, clock) = (
+        state.clone(),
         facts.operation.clone(),
         facts.agent.clone(),
         state.clock.clone(),
     );
-    Arc::new(move |action: &str, mut target: String| {
-        // Audit text is bounded; what is cut here is a name or a path, never a value.
-        let mut end = target.len().min(480);
-        while !target.is_char_boundary(end) {
-            end -= 1;
-        }
-        target.truncate(end);
+    Arc::new(move |action: &str, target: String| {
+        // What is cut here is a name or a path, never a value.
+        let target = one_line_cut(&target, state.station.limits().audit.target_bytes);
         let record = AuditRecord {
             id: format!("{action}-{}", uuid::Uuid::new_v4().simple()),
             actor: format!("agent:{agent}"),
@@ -176,7 +179,7 @@ fn audit_row(state: &DaemonState, facts: &RunFacts) -> AuditRow {
             target,
             at: clock.now() as f64,
         };
-        if let Err(error) = intake.record_audit(&record) {
+        if let Err(error) = state.intake.record_audit(&record) {
             tracing::error!(%error, "audit record {action} was not written");
         }
     })
@@ -230,6 +233,7 @@ pub(in crate::station::server) fn desk_for(
                 }),
                 key: parts.key,
                 approver: Arc::new(GreenInkApprover {
+                    state: state.clone(),
                     desk: Desk::new(state.clone()),
                     facts: facts.clone(),
                     run: run.to_owned(),
