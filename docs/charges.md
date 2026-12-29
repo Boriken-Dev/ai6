@@ -569,6 +569,10 @@ A charge's tools are its scope's, and their rules are Station code:
 - **A triage Agent's tools**, on the Run of a charge's [triage Agent](#triage) alone: `board`,
   `mission_detail`, `charge_detail`, `station_report` (a Station's charge), `settle_wake` and
   `escalate`. None of the others exists for it.
+- **No green ink tool.** `request_approval`, `ask_person`, `check_approval` and `approval_reply` act for a
+  Run's Mission, and a charge's Run has none: they are not listed, and a call by name is refused. A
+  charge asks a person with `notify_person`, or with an `assess_report` of `decision`. Of the charges only
+  an Operation's has `propose_mission`.
 - **M's decision tools**, on M's charge: `mission_detail`, `deliverable_probe`, `verify_mission` and
   `redispatch` for a Mission of any Operation, and **`raise_flag`** ([below](#m-and-the-board)).
 

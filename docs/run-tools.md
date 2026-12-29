@@ -50,7 +50,8 @@ instructions, the Agent's context, its role's purpose and policy, the Theater's 
 the routing lines for the skills the harness does not load, then the Run's own part (a plan-stage notice, a hand-off, the
 start request's context, the briefing, a notice of what was withheld, the history a started Run replays, what a Sleeper's
 window gained). The Cable instructions name only the tool groups the Run has: the issue tools while the Mission is
-linked to an issue, the compartment tools while it holds a compartment, `propose_mission` for a `00` Agent.
+linked to an issue, the compartment tools while it holds a compartment, `propose_mission` for a `00` Agent, the green ink tools
+for any Run but a charge's.
 
 `PowerShell` is allowed but only there when Claude Code has it on: set
 `CLAUDE_CODE_USE_POWERSHELL_TOOL=1` in the Agent's `env`. [Green ink](missions.md#green-ink) stays

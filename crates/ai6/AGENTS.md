@@ -7509,6 +7509,8 @@ scoped held-Cable listing/release, acknowledgement and linked replies. Held meta
 the body; an explicit Release grant is required and current Receive grants are checked
 again before release. The endpoint and live Cable identity are removed when
 the Agent operation closes. Missing Cable grants continue to deny every action.
+A Run of no Mission (a charge's) is not listed `request_approval`, `ask_person`, `check_approval` and
+`approval_reply`, nor, unless it is an Operation's charge, `propose_mission`; a call by name is refused.
 The same endpoint offers `request_approval {kind, target, reason, idempotency_key}`, which
 answers at once with `{request_id?, status, expires_at?, message?}`: `not_required` when the
 Operation's green ink policy lets the Agent's clearance take the step, `approved` when a live

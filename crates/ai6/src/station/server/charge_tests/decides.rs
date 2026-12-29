@@ -842,6 +842,15 @@ async fn the_charge_has_the_decision_tools_and_proposes_missions_as_its_own() {
     ] {
         assert!(tools.iter().any(|name| name == tool), "{tool}: {tools:?}");
     }
+    // Its Run is of no Mission, which these four act for.
+    for tool in [
+        "approval_reply",
+        "ask_person",
+        "check_approval",
+        "request_approval",
+    ] {
+        assert!(!tools.iter().any(|name| name == tool), "{tool}: {tools:?}");
+    }
     let answer = PROPOSED.lock().unwrap().join(" ");
     assert!(answer.contains("pending_authorization"), "{answer}");
     let proposals = state
