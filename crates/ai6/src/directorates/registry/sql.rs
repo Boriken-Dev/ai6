@@ -836,7 +836,7 @@ mod tests {
     }
 
     /// Runs `case` on SQLite and, when a server is named, on PostgreSQL, with the location.
-    pub(super) fn on_each_database(case: fn(&str)) {
+    pub(super) fn on_each_database(case: impl Fn(&str)) {
         #[cfg(feature = "sqlite")]
         case(&suite::SqliteStore::new().location());
         #[cfg(feature = "postgres")]
