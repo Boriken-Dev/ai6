@@ -33,7 +33,7 @@ pub use sql::SqlProvider;
 pub use stored::StoredRecord;
 pub use unreadable::RefusedRecord;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io;
 use std::path::Path;
@@ -1968,7 +1968,38 @@ pub trait ConfigProvider: Send + Sync {
         let _ = (record, scope, key);
         Err(read_only())
     }
+
+    /// The destinations of stored records that a person with the right to the secrets has saved: for each record the
+    /// digests its writer gave ([`Self::note_destinations`]).
+    ///
+    /// # Errors
+    ///
+    /// [`RosterErrorKind::ReadOnly`] from a provider that keeps none (the default).
+    fn reviewed_destinations(&self) -> Result<ReviewedDestinations, RosterError> {
+        Err(read_only())
+    }
+
+    /// Keeps `digests`, of where the stored `record` `key` of `scope` sends credentials, in place of those kept of it:
+    /// a person with the right to the secrets has just saved it.
+    ///
+    /// # Errors
+    ///
+    /// [`RosterErrorKind::ReadOnly`] from a provider that keeps none (the default).
+    fn note_destinations(
+        &self,
+        record: ConfigRecord,
+        scope: &ConfigScope,
+        key: &str,
+        digests: &BTreeSet<String>,
+    ) -> Result<(), RosterError> {
+        let _ = (record, scope, key, digests);
+        Err(read_only())
+    }
 }
+
+/// The digests a provider keeps of each record, by its family, scope and key
+/// ([`ConfigProvider::reviewed_destinations`]).
+pub type ReviewedDestinations = BTreeMap<(ConfigRecord, ConfigScope, String), BTreeSet<String>>;
 
 /// How a record is shown in the history a provider keeps: it changes the definition in place. The second
 /// argument is the record as it stands once the write is done (`None` for a removal), so what the live

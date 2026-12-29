@@ -77,6 +77,7 @@ fn moving(steps: Vec<String>, goes: Map) -> Naming {
             },
             why: Why::Moves,
             by_default: false,
+            chosen: Map::new(),
         }),
     }
 }
@@ -185,7 +186,7 @@ const PLAIN_OF_THEATER: [&str; 9] = [
 
 /// Where a Theater has a Run go with all it holds: the host and how it is known, the proxy its harness is sent
 /// through, the program that takes it there. None for one on the Station's own host that sets none of these.
-fn moving_theater(theater: &StoredRecord) -> Vec<Naming> {
+pub(super) fn moving_theater(theater: &StoredRecord) -> Vec<Naming> {
     let mut found = Vec::new();
     for field in ["access", "egress", "runner"] {
         // A mode that is a word alone names no host: `local`, `direct`, `station`.
@@ -219,7 +220,7 @@ fn moving_theater(theater: &StoredRecord) -> Vec<Naming> {
 }
 
 /// The texts of the list `value`.
-fn texts(value: Option<&ai6::guatiao::Value>) -> Vec<String> {
+pub(super) fn texts(value: Option<&ai6::guatiao::Value>) -> Vec<String> {
     value
         .and_then(TryAsRef::<List>::try_as_ref)
         .into_iter()
@@ -481,7 +482,7 @@ impl World {
 }
 
 /// The fields of another record, or of an account, that may say where a value goes.
-fn said_of(held: &Map) -> Map {
+pub(super) fn said_of(held: &Map) -> Map {
     let mut said = Map::new();
     for entry in held.iter().filter(|entry| {
         !PLAIN.contains(&entry.key())

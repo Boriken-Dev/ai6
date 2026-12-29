@@ -898,6 +898,75 @@ impl ConfigProvider for SqlProvider {
             })
             .map_err(failed)
     }
+
+    fn reviewed_destinations(&self) -> Result<super::ReviewedDestinations, RosterError> {
+        let rows = self
+            .db
+            .read(|tx| {
+                tx.query(
+                    "SELECT record, scope, key, digest FROM ai6_config_destinations",
+                    &[],
+                )?
+                .into_iter()
+                .map(|row| Ok((row.text(0)?, row.text(1)?, row.text(2)?, row.text(3)?)))
+                .collect::<io::Result<Vec<_>>>()
+            })
+            .map_err(failed)?;
+        let mut found = super::ReviewedDestinations::new();
+        for (record, scope, key, digest) in rows {
+            // One of a family or a scope this build does not know belongs to a newer one.
+            let Some(record) = ConfigRecord::from_name(&record) else {
+                continue;
+            };
+            let Some(scope) = ConfigScope::parse(&scope) else {
+                continue;
+            };
+            found
+                .entry((record, scope, key))
+                .or_default()
+                .insert(digest);
+        }
+        Ok(found)
+    }
+
+    fn note_destinations(
+        &self,
+        record: ConfigRecord,
+        scope: &ConfigScope,
+        key: &str,
+        digests: &BTreeSet<String>,
+    ) -> Result<(), RosterError> {
+        let place = (record, scope.clone(), key.to_owned());
+        let held = self.reviewed_destinations()?.remove(&place);
+        // Every write tells the Stations to read again.
+        if held.unwrap_or_default() == *digests {
+            return Ok(());
+        }
+        let (name, scope, key) = (record.name(), scope.as_text(), key.to_owned());
+        self.db
+            .write(Clock::Config, |tx, _| {
+                tx.execute(
+                    "DELETE FROM ai6_config_destinations \
+                     WHERE record = $1 AND scope = $2 AND key = $3",
+                    &[name.into(), scope.clone().into(), key.clone().into()],
+                )?;
+                for digest in digests {
+                    tx.execute(
+                        "INSERT INTO ai6_config_destinations (record, scope, key, digest) \
+                         VALUES ($1, $2, $3, $4)",
+                        &[
+                            name.into(),
+                            scope.clone().into(),
+                            key.clone().into(),
+                            digest.clone().into(),
+                        ],
+                    )?;
+                }
+                Ok(())
+            })
+            .map_err(failed)
+    }
+
     /// Stores every record in one transaction, checked once at the end.
     fn put_all(
         &self,
@@ -2576,6 +2645,49 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    fn the_destinations_a_person_saved_are_kept_and_an_older_database_gains_their_table(
+        location: &str,
+    ) {
+        let provider = SqlProvider::open(location).unwrap();
+        let digests = |of: &[&str]| -> BTreeSet<String> {
+            of.iter().map(|digest| (*digest).to_owned()).collect()
+        };
+        let station = ConfigScope::Station("s".to_owned());
+        let place = |scope: &ConfigScope| (ConfigRecord::Theater, scope.clone(), "t".to_owned());
+        assert!(provider.reviewed_destinations().unwrap().is_empty());
+        for (scope, of) in [
+            (&ConfigScope::Global, digests(&["a", "b"])),
+            (&station, digests(&["a"])),
+            (&ConfigScope::Global, digests(&["b", "c"])),
+        ] {
+            provider
+                .note_destinations(ConfigRecord::Theater, scope, "t", &of)
+                .unwrap();
+        }
+        let kept = provider.reviewed_destinations().unwrap();
+        assert_eq!(kept[&place(&ConfigScope::Global)], digests(&["b", "c"]));
+        assert_eq!(kept[&place(&station)], digests(&["a"]));
+        provider
+            .note_destinations(ConfigRecord::Theater, &station, "t", &BTreeSet::new())
+            .unwrap();
+        assert_eq!(provider.reviewed_destinations().unwrap().len(), 1);
+
+        // An older database has no such table: opening it makes one.
+        provider
+            .db
+            .write(Clock::Config, |tx, _| {
+                tx.execute("DROP TABLE ai6_config_destinations", &[])
+            })
+            .unwrap();
+        let reopened = SqlProvider::open(location).unwrap();
+        assert!(reopened.reviewed_destinations().unwrap().is_empty());
+    }
+
+    #[test]
+    fn sql_keeps_the_destinations_a_person_saved_and_an_older_database_gains_their_table() {
+        run(the_destinations_a_person_saved_are_kept_and_an_older_database_gains_their_table);
     }
 
     #[test]

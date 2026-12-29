@@ -23,6 +23,7 @@ use ai6::wire::Attention;
 use ai6::wire::assistant_events::RouteView;
 
 use crate::moneypenny::routes::{Field, Limits, Page, Route};
+use crate::naming::Waits;
 use crate::{
     ApiError, BoardMission, BoardStation, Gateway, MissionsQuery, StationBoard, UserAuditQuery,
     bearer, green_ink, held, resolve_user, unix_timestamp,
@@ -73,6 +74,7 @@ pub(crate) struct Item {
     /// `blocked_run`, `green_ink`, `held_brief`, `mission_proposal`, `station_dark`,
     /// `config_refused`, `report`, `charge_failed`, `charge_lapsed`, `charge_missing`, `login_needs_person`,
     /// `environment_unreviewed` (a stored record whose variables hold Runs back),
+    /// `destination_unreviewed` (one that sends credentials where nobody with the right to the secrets has said),
     /// `revocation_unread` (a revocation the gateway cannot read, which stops every use of a sealed secret) or
     /// `assistant_proposal`: a proposal from an assistant outside AI6 that waits for the person's
     /// Confirm (`GET /v1/user/assistant/proposals`).
@@ -1144,11 +1146,11 @@ pub(crate) async fn read(
         coverage.push(prompts_read.settle());
     }
 
-    // A record that says where requests go holds back the Runs that would send a login or a secret there until a person
-    // with the right to the secrets saves it. The records are no Operation's, so a summary of one leaves them out.
+    // A record that says where credentials go waits for a person with the right to the secrets to save it, and some hold
+    // Runs back until then. The records are the configuration's, so a summary of one Operation leaves them out.
     let mut held_records = Coverage::new("environment", "Agents' and loadouts' environment", now);
     if wanted.is_none() && gateway.roster.is_some() {
-        match Read::of(crate::naming::held_back(&gateway, &person).await) {
+        match Read::of(crate::naming::unsaved(&gateway, &person).await) {
             Read::Done(records) => {
                 held_records.checked.push("all".to_owned());
                 for held in records {
@@ -1157,22 +1159,47 @@ pub(crate) async fn read(
                         ai6::ConfigScope::Global => String::new(),
                         own => format!(" of {}", own.as_text()),
                     };
-                    let (page, what) = if held.record == ai6::ConfigRecord::Agent {
-                        (Page::Agents, "Agent")
-                    } else {
-                        (Page::Loadouts, "Loadout")
+                    let (page, what) = match held.record {
+                        ai6::ConfigRecord::Agent => (Page::Agents, "Agent"),
+                        ai6::ConfigRecord::Operation => (Page::Operations, "Operation"),
+                        ai6::ConfigRecord::Overlay => (Page::Overlays, "Overlay"),
+                        ai6::ConfigRecord::Theater => (Page::Theaters, "Theater"),
+                        _ => (Page::Loadouts, "Loadout"),
+                    };
+                    let places = held
+                        .places
+                        .iter()
+                        .map(|place| plain(place))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let (kind, waits, sent) = match held.waits {
+                        Waits::Runs => (
+                            "environment_unreviewed",
+                            "holds back Runs",
+                            "a Run sends its harness's login or another loadout's secrets",
+                        ),
+                        Waits::Reviews => (
+                            "environment_unreviewed",
+                            "holds back the reviews done with it",
+                            "a review sends its harness's login",
+                        ),
+                        Waits::Nothing => (
+                            "destination_unreviewed",
+                            "waits for a person's approval",
+                            "credentials are sent",
+                        ),
                     };
                     found.push(item(
-                        format!("environment_unreviewed:{name}:{}:{}", held.scope.as_text(), held.key),
-                        "environment_unreviewed",
+                        format!("{kind}:{name}:{}:{}", held.scope.as_text(), held.key),
+                        kind,
                         Condition::Current,
                         format!(
-                            "{what} {}{place} holds back Runs",
+                            "{what} {}{place} {waits}",
                             plain(&held.key)
                         ),
                         Some(format!(
-                            "{} may say where a Run sends its harness's login or another loadout's secrets, and nobody with config.manage on config:secret has saved it: such a person saves the record as it is, or takes it out",
-                            held.variables.join(", ")
+                            "{places} may say where {sent}, and nobody with config.manage on config:secret has saved it: such a person saves the record as it is, or takes it out{}",
+                            if held.waits == Waits::Nothing { ". Its Runs go on meanwhile" } else { "" }
                         )),
                         Entity {
                             kind: name.into(),
@@ -1321,6 +1348,7 @@ pub(crate) fn attention_of(kind: &str) -> Attention {
         | "assistant_proposal"
         | "login_needs_person"
         | "environment_unreviewed"
+        | "destination_unreviewed"
         | "revocation_unread" => Attention::NeedsPerson,
         _ => Attention::WorthALook,
     }

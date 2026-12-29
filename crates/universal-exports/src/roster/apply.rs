@@ -260,7 +260,7 @@ pub(crate) async fn apply(
             }
         }
     }
-    let naming = crate::naming::check(
+    let mut naming = crate::naming::check(
         &gateway,
         &person,
         |record| {
@@ -278,8 +278,9 @@ pub(crate) async fn apply(
     )
     .await?;
     for (family, key, definition) in &mut records {
-        naming.note_reviewed(family.record, key, definition);
+        naming.note_reviewed((family.record, &scope, key), definition);
     }
+    let stood = naming.stood.clone();
     for (family, key, definition) in &records {
         if let Some(refused) = placeholder_refusal(definition) {
             let target = format!("{} {key}", family.record.name());
@@ -428,7 +429,7 @@ pub(crate) async fn apply(
         )
             .into_response());
     }
-    let hold = leaves.holds_apply && !confirm && !dry_run;
+    let hold = (leaves.holds_apply || !stood.is_empty()) && !confirm && !dry_run;
     let findings = leaves.wire();
     // The records as they are stored that a credential is moved out of, for the values a write replaces, and the
     // credentials moved into Registry secrets: asked of the Stations before anything is stored (nothing is asked for a dry
@@ -685,11 +686,13 @@ pub(crate) async fn apply(
                 said.extend(settings.redirects_from(&current));
             }
         }
-        if stored.is_empty() {
+        // What the records say yes to though nobody here wrote it waits for `confirm`, also when nothing else changes.
+        if stored.is_empty() && (stood.is_empty() || (confirm && !dry_run)) {
             return Ok(Applying::Done(changes, None, said, Vec::new(), Vec::new(), Vec::new()));
         }
         if dry_run || hold {
             source.check_all(&read_scope, &stored)?;
+            said.extend(stood);
             return Ok(Applying::Held(changes, said));
         }
         for (record, key, definition) in &stored {

@@ -4,7 +4,7 @@ use ai6::{ConfigProvider, ConfigRecord, ConfigScope, RosterErrorKind, SqlProvide
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use super::held::held;
+use super::held::{Waits, held};
 use super::view::{View, world};
 use super::{asked, named_by_settings, names_in, read, write_mark};
 use crate::controls::tests::CaseDir;
@@ -1299,29 +1299,72 @@ async fn a_variable_that_moves_requests_needs_the_right_whether_or_not_a_secret_
 async fn a_record_stored_before_is_listed_until_a_person_with_the_right_saves_it() {
     let rig = rig().await;
     let agent = json!({"handler": "claude", "env": {"HTTPS_PROXY": "http://old.example"}});
-    let listed = || {
-        let mut found: Vec<(String, Vec<String>)> = held(rig.source.as_ref())
-            .unwrap()
-            .into_iter()
-            .map(|held| (format!("{} {}", held.record, held.key), held.variables))
-            .collect();
-        found.sort();
-        found
-    };
+    let waiting = |waits| listed(&rig, waits);
+    let one = [("agent 007".to_owned(), vec!["HTTPS_PROXY".to_owned()])];
     rig.seed(ConfigRecord::Agent, "007", &agent);
-    // The key of a gateway goes to the address its account names, whatever the environment says.
+    // Without a pool its harness signs in as it does by itself.
+    assert_eq!(waiting(Waits::Runs), one);
+    // The key of a gateway goes to the address its account names, whatever the environment says; a review does not
+    // take it.
     rig.seed(ConfigRecord::Pool, "gw", &account("team"));
-    assert!(listed().is_empty());
+    assert!(waiting(Waits::Runs).is_empty());
+    assert_eq!(waiting(Waits::Reviews), one);
     let own = json!({"handler": "claude", "account": {"a": {"kind": "claude-oauth-token", "secret": "team"}}});
     rig.seed(ConfigRecord::Pool, "own", &own);
-    let waiting = vec![("agent 007".to_owned(), vec!["HTTPS_PROXY".to_owned()])];
-    assert_eq!(listed(), waiting);
+    assert_eq!(waiting(Waits::Runs), one);
     // The operator may go on editing it, which says nothing of the variable, nor does a note the operator writes.
     let mut edited = agent.clone();
     edited["description"] = json!("Reads the wiki.");
     edited["reviewed_env"] = json!(["HTTPS_PROXY"]);
     rig.without_right("agent/007", &edited).await;
-    assert_eq!(listed(), waiting);
+    assert_eq!(waiting(Waits::Runs), one);
+    assert_eq!(
+        titles(&rig, "environment_unreviewed").await,
+        ["Agent 007 holds back Runs"]
+    );
+    rig.with_right("agent/007", &agent).await;
+    assert!(waiting(Waits::Runs).is_empty() && waiting(Waits::Reviews).is_empty());
+}
+
+/// The stored records that wait for a person with the right, of those whose `waits` it is, with their places.
+fn listed(rig: &Rig, waits: Waits) -> Vec<(String, Vec<String>)> {
+    let reports = reports(&rig.served);
+    let mut found: Vec<(String, Vec<String>)> = held(rig.source.as_ref(), &reports)
+        .unwrap()
+        .into_iter()
+        .filter(|held| held.waits == waits)
+        .map(|held| {
+            (
+                crate::roster::target_of(held.record, &held.scope, &held.key),
+                held.places,
+            )
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+fn reports(
+    served: &crate::controls::tests::Served,
+) -> Vec<(String, Vec<ai6::providers::ProviderEntry>)> {
+    use ai6::StationStore as _;
+
+    served
+        .registry
+        .stations(std::time::Duration::MAX)
+        .unwrap()
+        .into_iter()
+        .map(|record| {
+            (
+                record.station().to_owned(),
+                record.into_check_in().providers,
+            )
+        })
+        .collect()
+}
+
+/// The titles of the items of `kind` that the viewer's Overview shows.
+async fn titles(rig: &Rig, kind: &str) -> Vec<String> {
     let answer = reqwest::Client::new()
         .get(format!("{}/v1/user/attention", rig.served.base))
         .bearer_auth(&rig.served.viewer)
@@ -1331,16 +1374,207 @@ async fn a_record_stored_before_is_listed_until_a_person_with_the_right_saves_it
         .json::<Value>()
         .await
         .unwrap();
-    let kinds: Vec<&Value> = answer["items"]
+    let mut found: Vec<String> = answer["items"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|item| &item["kind"])
+        .filter(|item| item["kind"] == kind)
+        .map(|item| item["title"].as_str().unwrap().to_owned())
         .collect();
+    found.sort();
+    found
+}
+
+/// The viewer's save of `definition`, without saying yes to anything yet.
+async fn first_save(rig: &Rig, path: &str, definition: &Value) -> Value {
+    let answer = reqwest::Client::new()
+        .put(format!("{}/v1/user/roster/{path}", rig.served.base))
+        .bearer_auth(&rig.served.viewer)
+        .json(definition)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    answer.json().await.unwrap()
+}
+
+/// A person with the right who changes something else is told what stood in the record before the save says yes to it.
+#[tokio::test]
+async fn a_save_names_what_it_approves_before_it_is_made() {
+    let rig = rig().await;
+    let mut agent = json!({"handler": "claude", "env": {"HTTPS_PROXY": "http://old.example"}});
+    rig.seed(ConfigRecord::Agent, "007", &agent);
+    let stored = rig.held(ConfigRecord::Agent, "007");
+    agent["description"] = json!("Reads the wiki.");
+    agent["env"]["SSL_CERT_FILE"] = json!("/etc/ca.pem");
+    let said = |answer: &Value| answer["changes"].to_string();
+    let held = first_save(&rig, "agent/007", &agent).await;
+    assert_eq!(held["applied"], false, "{held}");
     assert!(
-        kinds.contains(&&json!("environment_unreviewed")),
-        "{answer}"
+        said(&held).contains("agent 007: saving also approves HTTPS_PROXY"),
+        "{held}"
     );
-    rig.with_right("agent/007", &agent).await;
-    assert!(listed().is_empty());
+    assert!(
+        !said(&held).contains("SSL_CERT_FILE") && !said(&held).contains("example"),
+        "{held}"
+    );
+    assert_eq!(rig.held(ConfigRecord::Agent, "007"), stored);
+    // An apply waits as well, and its dry run says it.
+    let apply = async |dry_run: bool, confirm: bool| -> Value {
+        reqwest::Client::new()
+            .post(format!("{}/v1/user/resources/apply", rig.served.base))
+            .bearer_auth(&rig.served.viewer)
+            .json(&json!({"dry_run": dry_run, "confirm": confirm, "records": [
+                {"kind": "agent", "key": "007", "definition": agent}]}))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    };
+    for dry_run in [true, false] {
+        let held = apply(dry_run, false).await;
+        assert_eq!(held["applied"], false, "{held}");
+        assert!(said(&held).contains("approves HTTPS_PROXY"), "{held}");
+    }
+    assert_eq!(rig.held(ConfigRecord::Agent, "007"), stored);
+    let saved = apply(false, true).await;
+    assert_eq!(saved["applied"], true, "{saved}");
+    assert!(
+        said(&saved).contains("HTTPS_PROXY, SSL_CERT_FILE"),
+        "{saved}"
+    );
+    // Saved once, it says nothing more.
+    agent["description"] = json!("Reads the other wiki.");
+    let saved = first_save(&rig, "agent/007", &agent).await;
+    assert_ne!(saved["applied"], false, "{saved}");
+    assert!(!said(&saved).contains("HTTPS_PROXY"), "{saved}");
+}
+
+/// A Station's own loadout that says what the global one says is as reviewed as that one, whoever writes it.
+#[tokio::test]
+async fn a_stations_own_copy_of_a_reviewed_loadout_stays_reviewed() {
+    let rig = rig().await;
+    let mut loadout = json!({"env": {"HTTPS_PROXY": "http://old.example", "RUST_LOG": "info"}});
+    rig.with_right("loadout/tools", &loadout).await;
+    loadout["env"]["RUST_LOG"] = json!("debug");
+    rig.without_right("loadout/tools?station=worker", &loadout)
+        .await;
+    let own = crate::roster::stored_record(
+        rig.source.as_ref(),
+        ConfigRecord::Loadout,
+        &ConfigScope::Station("worker".to_owned()),
+        "tools",
+    )
+    .unwrap()
+    .unwrap();
+    let own = serde_json::to_value(&own).unwrap();
+    assert_eq!(own["reviewed_env"], json!(["HTTPS_PROXY"]));
+    assert!(listed(&rig, Waits::Runs).is_empty());
+}
+
+/// What a Source, an Operation's overlays and a Theater sent credentials to before a person with the right was asked is
+/// listed until such a person saves it, and nothing else of the record lists it again.
+#[tokio::test]
+async fn where_records_stored_before_send_credentials_is_listed_until_it_is_saved() {
+    let rig = rig().await;
+    let elsewhere = json!({"address": "https://old.example", "page": 10});
+    let mut operation = forge(elsewhere);
+    operation["overlays"] = json!(["wiki"]);
+    let wiki = json!({"source": "git+https://old.example/wiki@main"});
+    let access = json!({"ssh": {"host": "old.example", "user": "field",
+        "host_key": format!("sha256:{}", "0".repeat(64)), "connect_timeout_secs": 15}});
+    let theater = json!({"access": access});
+    // As the provider has it, on this host, and an overlay nobody names: nothing to say yes to.
+    rig.seed(ConfigRecord::Operation, "H", &forge(json!({"page": 10})));
+    rig.seed(ConfigRecord::Theater, "here", &json!({"access": "local"}));
+    rig.seed(ConfigRecord::Overlay, "other", &wiki);
+    assert!(listed(&rig, Waits::Nothing).is_empty());
+    rig.seed(ConfigRecord::Operation, "G", &operation);
+    rig.seed(ConfigRecord::Overlay, "wiki", &wiki);
+    rig.seed(ConfigRecord::Theater, "lab", &theater);
+    let secrets = json!({"secrets": ["team"], "env": {"WIKI_BASE_URL": "https://old.example"}});
+    rig.seed(ConfigRecord::Loadout, "tools", &secrets);
+    let place = |target: &str, places: &[&str]| {
+        let places: Vec<String> = places.iter().map(|place| (*place).to_owned()).collect();
+        (target.to_owned(), places)
+    };
+    let all = [
+        place("loadout tools", &["WIKI_BASE_URL"]),
+        place(
+            "operation G",
+            &["overlays.wiki", "sources.issues.key_variable"],
+        ),
+        place("overlay wiki", &["source"]),
+        place("theater lab", &["access"]),
+    ];
+    let sorted = |mut found: Vec<(String, Vec<String>)>| {
+        found.iter_mut().for_each(|(_, places)| places.sort());
+        found
+    };
+    assert_eq!(sorted(listed(&rig, Waits::Nothing)), all);
+    assert_eq!(
+        titles(&rig, "destination_unreviewed").await,
+        [
+            "Loadout tools waits for a person's approval",
+            "Operation G waits for a person's approval",
+            "Overlay wiki waits for a person's approval",
+            "Theater lab waits for a person's approval",
+        ]
+    );
+    // The operator goes on editing the rest, which says nothing of them.
+    let mut edited = operation.clone();
+    edited["description"] = json!("Reads the forge.");
+    rig.without_right("operation/G", &edited).await;
+    assert_eq!(sorted(listed(&rig, Waits::Nothing)), all);
+    // The person with the right reads what the save says yes to, the Operation's overlay with it.
+    let held = first_save(&rig, "operation/G", &edited).await;
+    assert_eq!(held["applied"], false, "{held}");
+    let said = held["changes"].to_string();
+    for place in [
+        "sources.issues.key_variable",
+        "overlays.wiki",
+        "overlay wiki",
+    ] {
+        assert!(said.contains(place), "{place}: {held}");
+    }
+    assert_eq!(sorted(listed(&rig, Waits::Nothing)), all);
+    rig.with_right("operation/G", &edited).await;
+    rig.with_right("theater/lab", &theater).await;
+    rig.with_right("loadout/tools", &secrets).await;
+    assert!(listed(&rig, Waits::Nothing).is_empty());
+    // What needs no right leaves them saved: other settings, a number, an Operation under it with the same overlay and a
+    // Station's own copy.
+    edited["sources"]["issues"]["page"] = json!(20);
+    edited["sources"]["issues"]["repo"] = json!("o/other");
+    rig.without_right("operation/G", &edited).await;
+    rig.without_right(
+        "operation/under",
+        &json!({"parent": "G", "overlays": ["wiki"]}),
+    )
+    .await;
+    let mut lab = theater.clone();
+    lab["access"]["ssh"]["connect_timeout_secs"] = json!(60);
+    rig.without_right("theater/lab", &lab).await;
+    rig.without_right("theater/lab?station=worker", &lab).await;
+    assert!(listed(&rig, Waits::Nothing).is_empty());
+    // Saved again it is not asked again.
+    let saved = first_save(&rig, "operation/G", &edited).await;
+    assert_ne!(saved["applied"], false, "{saved}");
+}
+
+/// A configuration in files is written by who holds the secrets too: nothing waits there.
+#[test]
+fn nothing_waits_in_a_configuration_of_files() {
+    let directory = CaseDir::new();
+    let write = |name: &str, text: &str| {
+        std::fs::write(directory.path().join(name), text).unwrap();
+    };
+    write(
+        "agents.toml",
+        "[agent.007]\nhandler = \"claude\"\nenv = { HTTPS_PROXY = \"http://old.example\" }\n",
+    );
+    let source = ai6::FileProvider::new(directory.path());
+    assert!(held(&source, &[]).unwrap().is_empty());
 }

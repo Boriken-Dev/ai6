@@ -49,6 +49,10 @@ column ai6_config_cover definition text NO
 column ai6_config_cover key text NO 
 column ai6_config_cover revision bigint NO 
 column ai6_config_cover scope text NO ''::text
+column ai6_config_destinations digest text NO 
+column ai6_config_destinations key text NO 
+column ai6_config_destinations record text NO 
+column ai6_config_destinations scope text NO ''::text
 column ai6_config_fragment definition text NO 
 column ai6_config_fragment key text NO 
 column ai6_config_fragment revision bigint NO 
@@ -1028,6 +1032,7 @@ index ai6_config_cache_pkey ai6_config_cache CREATE UNIQUE INDEX ai6_config_cach
 index ai6_config_charge_pkey ai6_config_charge CREATE UNIQUE INDEX ai6_config_charge_pkey ON ai6_config_charge USING btree (scope, key)
 index ai6_config_compartment_pkey ai6_config_compartment CREATE UNIQUE INDEX ai6_config_compartment_pkey ON ai6_config_compartment USING btree (scope, key)
 index ai6_config_cover_pkey ai6_config_cover CREATE UNIQUE INDEX ai6_config_cover_pkey ON ai6_config_cover USING btree (scope, key)
+index ai6_config_destinations_pkey ai6_config_destinations CREATE UNIQUE INDEX ai6_config_destinations_pkey ON ai6_config_destinations USING btree (record, scope, key, digest)
 index ai6_config_fragment_pkey ai6_config_fragment CREATE UNIQUE INDEX ai6_config_fragment_pkey ON ai6_config_fragment USING btree (scope, key)
 index ai6_config_history_pkey ai6_config_history CREATE UNIQUE INDEX ai6_config_history_pkey ON ai6_config_history USING btree (record, scope, key, revision)
 index ai6_config_loadout_pkey ai6_config_loadout CREATE UNIQUE INDEX ai6_config_loadout_pkey ON ai6_config_loadout USING btree (scope, key)
