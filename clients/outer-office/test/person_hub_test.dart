@@ -11,6 +11,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/access/person_hub.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/top_bar.dart' show UserChip;
+import 'package:outer_office/widgets/oo_entity_hub.dart';
+import 'package:outer_office/widgets/oo_fact.dart';
 
 import 'routes_test.dart' show browserBackTo, locations;
 
@@ -54,6 +56,18 @@ MissionBoard _demo() => MissionBoard(
   pollInterval: null,
 );
 
+/// The page's row [name], saying [value] when it is given.
+Finder _fact(String name, [String? value]) => find.byWidgetPredicate(
+  (widget) =>
+      widget is OoFact &&
+      widget.name == name &&
+      (value == null || widget.value == value),
+);
+
+/// What the page is titled.
+String _title(WidgetTester tester) =>
+    tester.widget<OoEntityHeader>(find.byType(OoEntityHeader)).title;
+
 /// The label of the tab the hub shows.
 String _shown(WidgetTester tester) => shownTab(tester);
 
@@ -64,17 +78,26 @@ http.Response _json(Object body) => http.Response(
 );
 
 /// A signed-in board of person `op-1` (account `operator`) with [global] actions, answering
-/// the accounts, the keys of two people and the access check.
+/// the accounts, the keys of two people, the access check and who each subject of [people] is.
 MissionBoard _signedIn(
   List<String> global, {
   List<http.Request>? requests,
   List<String> audit = const [],
+  Map<String, Object> people = const {},
 }) {
   final board = MissionBoard(
     apiOrigin: Uri.parse('https://oo.example'),
     pollInterval: null,
     client: MockClient((request) async {
       requests?.add(request);
+      const one = '/v1/user/principals/';
+      if (request.url.path.startsWith(one)) {
+        final subject = Uri.decodeComponent(
+          request.url.path.substring(one.length),
+        );
+        final person = people[subject];
+        return person == null ? http.Response('', 404) : _json(person);
+      }
       return switch (request.url.path) {
         '/v1/user/accounts' => _json([
           {
@@ -148,7 +171,7 @@ MissionBoard _signedIn(
 
 void main() {
   const demoTabs = {
-    'overview': ('Overview', 'Person ID: preview-operator'),
+    'overview': ('Overview', 'Person ID'),
     'permissions': ('Permissions', 'Your access by Operation'),
     'memory': ('Moneypenny memory and pages', null),
     'preferences': ('Preferences', 'Wallpaper'),
@@ -211,7 +234,7 @@ void main() {
       '/profile?person_id=person%3Aana&tab=permissions',
     );
     expect(find.text('Permissions'), findsNothing);
-    expect(find.text('Person ID: person:ana'), findsOneWidget);
+    expect(_fact('Person ID', 'ana'), findsOneWidget);
   });
 
   testWidgets('the account chip opens a popover that opens the account page '
@@ -236,14 +259,14 @@ void main() {
     expect(find.byKey(const ValueKey('operator-popover')), findsNothing);
     expect(locations(reported).last.$1, '/profile');
     expect(find.byType(PersonHub), findsOneWidget);
-    expect(find.text('Person ID: op-1'), findsOneWidget);
+    expect(_fact('Person ID', 'op-1'), findsOneWidget);
   });
 
   testWidgets("#/profile is the signed-in person's own hub", (tester) async {
     await _open(tester, _signedIn(const ['access.read']), '/profile');
     final own = tester.widget<PersonHub>(find.byType(PersonHub));
     expect(own.route['person_id'], isNull);
-    expect(find.text('Person ID: op-1'), findsOneWidget);
+    expect(_fact('Person ID', 'op-1'), findsOneWidget);
   });
 
   testWidgets('the Accounts row of the person lands on the same hub', (
@@ -259,11 +282,7 @@ void main() {
     final row = tester.widget<PersonHub>(find.byType(PersonHub));
     expect(row.route['person_id'], 'account:operator');
     expect(isOwnPerson(row.board, 'account:operator'), isTrue);
-    expect(
-      find.text('Person ID: op-1'),
-      findsOneWidget,
-      reason: 'the same hub',
-    );
+    expect(_fact('Person ID', 'op-1'), findsOneWidget, reason: 'the same hub');
   });
 
   testWidgets('another person\'s page reads their groups and, with '
@@ -274,11 +293,124 @@ void main() {
       '/profile?person_id=account%3Aana',
     );
     expect(find.text('analysts'), findsOneWidget);
-    expect(find.text('Account disabled'), findsOneWidget);
+    expect(_fact('Account', 'disabled'), findsOneWidget);
     await tester.tap(find.text('API keys'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('person-key-k-ana')), findsOneWidget);
     expect(find.byKey(const ValueKey('person-key-k-op')), findsNothing);
+  });
+
+  const ana = {
+    'id': 'S-1-5-21-7',
+    'name': 'aortiz',
+    'display_name': 'Ana Ortiz',
+    'first_name': 'Ana',
+    'last_name': 'Ortiz',
+    'email': 'ana@example.org',
+    'label': 'Ana Ortiz',
+    'groups': ['analysts'],
+    'last_seen': 5.0,
+  };
+
+  testWidgets('a directory person is titled by name, and the ID and the groups '
+      'are rows below it', (tester) async {
+    await _open(
+      tester,
+      _signedIn(
+        const ['access.read'],
+        people: const {'person:S-1-5-21-7': ana},
+      ),
+      '/profile?person_id=person%3AS-1-5-21-7',
+    );
+    expect(_title(tester), 'Ana Ortiz');
+    expect(_fact('Username', 'aortiz'), findsOneWidget);
+    expect(_fact('First name', 'Ana'), findsOneWidget);
+    expect(_fact('Last name', 'Ortiz'), findsOneWidget);
+    expect(_fact('Email', 'ana@example.org'), findsOneWidget);
+    expect(_fact('Person ID', 'S-1-5-21-7'), findsOneWidget);
+    expect(
+      find.text('S-1-5-21-7'),
+      findsOneWidget,
+      reason: 'the ID is in its row alone',
+    );
+    expect(
+      find.descendant(of: _fact('Groups'), matching: find.text('analysts')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a field the gateway left out has no row', (tester) async {
+    await _open(
+      tester,
+      _signedIn(
+        const [],
+        audit: const ['audit.read'],
+        people: {
+          'person:S-1-5-21-7': {...ana}..remove('email'),
+        },
+      ),
+      '/profile?person_id=person%3AS-1-5-21-7',
+    );
+    expect(_title(tester), 'Ana Ortiz');
+    expect(find.text('Email'), findsNothing);
+  });
+
+  testWidgets('a local account with no names is titled by its own', (
+    tester,
+  ) async {
+    await _open(
+      tester,
+      _signedIn(
+        const ['account.manage'],
+        people: const {
+          'account:ana': {
+            'id': 'ana',
+            'name': 'ana',
+            'label': 'ana',
+            'groups': ['analysts'],
+          },
+        },
+      ),
+      '/profile?person_id=account%3Aana',
+    );
+    expect(_title(tester), 'ana');
+    expect(_fact('Username', 'ana'), findsOneWidget);
+    expect(_fact('Last seen', 'Has not signed in'), findsOneWidget);
+    expect(_fact('Account', 'disabled'), findsOneWidget);
+    for (final absent in ['First name', 'Last name', 'Email']) {
+      expect(_fact(absent), findsNothing, reason: absent);
+    }
+  });
+
+  testWidgets('one\'s own page shows what the directory gives', (tester) async {
+    await _open(
+      tester,
+      _signedIn(
+        const [],
+        people: const {
+          'person:op-1': {
+            'id': 'op-1',
+            'name': 'operator',
+            'label': 'Operator One',
+            'email': 'one@example.org',
+            'groups': <String>[],
+          },
+        },
+      ),
+      '/profile',
+    );
+    expect(_title(tester), 'Operator One');
+    expect(_fact('Email', 'one@example.org'), findsOneWidget);
+    expect(_fact('Access expires'), findsOneWidget);
+  });
+
+  testWidgets('a gateway that does not know the question leaves one\'s own '
+      'page as the session has it', (tester) async {
+    await _open(tester, _signedIn(const []), '/profile');
+    expect(_title(tester), 'Operator One');
+    expect(_fact('Username', 'operator'), findsOneWidget);
+    expect(_fact('Email'), findsNothing);
+    expect(find.textContaining('knows no more'), findsNothing);
   });
 
   testWidgets('the tester asks the access policy about the person', (

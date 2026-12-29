@@ -321,8 +321,7 @@ class PersonOverview extends StatelessWidget {
         person?.name ??
         session?.name ??
         (ref.kind == 'account' ? ref.id : null);
-    final groups =
-        session?.groups ?? {...?person?.groups, ...?account?.groups};
+    final groups = session?.groups ?? {...?person?.groups, ...?account?.groups};
     final known = session != null || person != null || account != null;
     return ListView(
       padding: const EdgeInsets.all(24),

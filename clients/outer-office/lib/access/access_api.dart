@@ -400,9 +400,7 @@ class AccessApi {
       'GET',
       '/v1/user/principals/${Uri.encodeComponent(subject)}',
     );
-    return response.statusCode == 404
-        ? null
-        : OoPerson.fromJson(_ok(response));
+    return response.statusCode == 404 ? null : OoPerson.fromJson(_ok(response));
   }
 
   Future<List<AccountEntry>> accounts() async {

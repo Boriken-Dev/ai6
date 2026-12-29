@@ -8,8 +8,7 @@ import '../theme/oo_theme.dart';
 
 /// A poll's state as the gateway names it, in words: one this app does not know is shown as it
 /// came.
-String _stateWords(String state) =>
-    revealInvisible(state.replaceAll('_', ' '));
+String _stateWords(String state) => revealInvisible(state.replaceAll('_', ' '));
 
 /// How many Sources a Station polls and how they stand, in one line: `Source polls: 3 ok, 1
 /// failed`.
