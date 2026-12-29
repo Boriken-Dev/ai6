@@ -121,6 +121,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A standing Mission is told every comment on its issue.** When more had come since its last finished window than one window is shown (`[sources] replies_read`, 10), the older ones were never told. A window now gets the oldest first and how many more wait, and the next one goes on from there.
 - **Refused Kerberos tickets hold nobody off from another way in.** They are counted by address in a count of their own, so a second step or a passkey from that address goes on.
 - **A renewed certificate needs no restart for single sign-on.** The gateway reads the file `[unex.negotiate] binding_certificate` names again when it changes, and keeps the last good certificate while the file cannot be read.
 - **A renewed token keeps the lifetime it was asked for.** One asked for with `ttl_seconds` gets that again at each renewal, where it got `access_token_ttl`; that of `ai6ctl --negotiate` stays a minute.

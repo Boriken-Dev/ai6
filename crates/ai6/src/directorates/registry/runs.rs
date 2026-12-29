@@ -653,8 +653,8 @@ pub struct RunRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe_requested: Option<f64>,
     /// How far into its source issue's comments the brief of a standing window reached, as
-    /// `created`, a tab and the comment's ID. The next window briefs what is past the latest
-    /// such mark of a run that ended done.
+    /// `created`, a tab and the comment's ID. The next window briefs what was stored after the
+    /// comment the latest such mark of a run that ended done names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comments_through: Option<String>,
     /// The tokens the conversation held when the Run took its first message, after its session

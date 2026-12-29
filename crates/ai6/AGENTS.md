@@ -8528,8 +8528,9 @@ its brief given back; placement leaves that Station out for `[scheduler] claim_e
 (`PlacementRequest.brief`, `StationFacts.declined`). A provider event with no text, data, tool call or
 end does not reset the stall clock (`Watchdog::record_event`).
 
-A standing window's brief carries the source-issue comments newer than the latest `RunRecord.comments_through`
-of a run that ended done (`station/server/window_delta.rs`). `[operation.X.issues] writes` is `final` (one
+A standing window's brief carries the source-issue comments stored after the one the latest
+`RunRecord.comments_through` of a run that ended done names, oldest first and at most `[sources] replies_read`;
+the mark stops at the last one shown, and the text counts the rest (`station/server/window_delta.rs`). `[operation.X.issues] writes` is `final` (one
 Agent comment per Mission, the default), `any` or `none`; a post that is only a file path is refused
 (`Refusal::BarePath`). A brief held only for the rate returns to the queue once `[vetting] rate_window`
 has rolled.

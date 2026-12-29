@@ -1856,7 +1856,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `outbox_batch` | 20 | **Outbox entries sent per round.** Outbox entries sent in one round. |
 | `send_attempts` | 5 | **Tries to send an outbox entry.** Sends tried before an outbox entry fails. |
 | `retry_backoff` | 30 | **Retry a failed send after.** Seconds before a failed send is tried again; each run doubles it. |
-| `replies_read` | 10 | **Replies shown of a linked issue.** Stored replies `issue_read` shows of a linked issue, newest first. |
+| `replies_read` | 10 | **Replies shown of a linked issue.** Stored replies of linked issues shown at once: by `issue_read` the newest, and to a standing Sleeper's window the oldest it was not told yet; the rest wait for the next window. |
 | `reopen_watch_every` | 300 | **Read settled items every.** Seconds between rounds reading the newest settled items again, so a label taken off one is seen and its return reopens it. |
 | `reopen_watch` | 20 | **Settled items read per round.** Settled items read in each of those rounds, per tracker instance, newest first; each is one request to the tracker. |
 | `read_wait` | 20 | **Wait for a live tracker read.** Seconds one ask for a live tracker read waits at Universal Exports before asking again. |

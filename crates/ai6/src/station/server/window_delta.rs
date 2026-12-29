@@ -1,5 +1,6 @@
 //! What a standing Sleeper's window is told of its source issue: the comments made since the
-//! last window that ended done, and no others.
+//! last window that ended done, oldest first and at most `[sources] replies_read` of them. The mark
+//! stops at the last one told, so the rest are the next window's.
 //!
 //! A window that ended any other way leaves the mark where it was, so its comments are told
 //! again by the next one.
@@ -17,7 +18,7 @@ pub(super) struct Delta {
     pub(super) through: Option<String>,
 }
 
-/// The place of a comment in the tracker's order.
+/// What names a comment in a Run's record.
 fn mark(reply: &IssueReply) -> String {
     format!("{}\t{}", reply.created, reply.id)
 }
@@ -36,24 +37,15 @@ fn settled_mark(runs: &[RunRecord], mission_id: &str) -> Option<String> {
         .map(|(_, mark)| mark)
 }
 
-/// The comments of `mission_id`'s linked issues past `settled`, oldest first, at most `shown` of
-/// the newest, and the mark that reaches the newest of them.
-fn since(
-    replies: &[IssueReply],
-    settled: Option<&str>,
-    shown: usize,
-) -> (Vec<IssueReply>, Option<String>) {
-    let mut fresh: Vec<&IssueReply> = replies
-        .iter()
-        .filter(|reply| settled.is_none_or(|settled| mark(reply).as_str() > settled))
-        .collect();
-    fresh.sort_by_key(|reply| mark(reply));
-    let through = fresh
-        .last()
-        .map(|reply| mark(reply))
-        .or_else(|| settled.map(str::to_owned));
-    let skip = fresh.len().saturating_sub(shown);
-    (fresh.into_iter().skip(skip).cloned().collect(), through)
+/// The comments of `replies` no finished window was told, oldest first: those stored after the one
+/// `settled` names. Their place in the store counts and not their time, which two comments can
+/// share and a late one can have before the mark.
+fn untold<'a>(replies: &'a [IssueReply], settled: Option<&str>) -> &'a [IssueReply] {
+    // The store drops its oldest comments first, so a mark it no longer holds is before all of them.
+    let from = settled
+        .and_then(|settled| replies.iter().position(|reply| mark(reply) == settled))
+        .map_or(0, |at| at + 1);
+    &replies[from..]
 }
 
 /// The delta for the window `mission_id` is starting; `None` when it has no source comments.
@@ -64,16 +56,26 @@ pub(super) fn of(state: &DaemonState, mission_id: &str) -> Option<Delta> {
     if replies.is_empty() && settled.is_none() {
         return None;
     }
-    let shown = state.station.limits().sources.replies_read.or_max();
-    let (fresh, through) = since(&replies, settled.as_deref(), shown);
-    let text = (!fresh.is_empty()).then(|| {
+    let untold = untold(&replies, settled.as_deref());
+    let most = state.station.limits().sources.replies_read.or_max();
+    let (shown, waiting) = untold.split_at(untold.len().min(most));
+    let through = shown.last().map(mark).or(settled);
+    let text = (!shown.is_empty()).then(|| {
         let mut text = format!(
-            "{} comment{} on the source issue since your last finished window; earlier ones \
-             were handled then:",
-            fresh.len(),
-            if fresh.len() == 1 { "" } else { "s" }
+            "{} comment{} on the source issue since your last finished window, oldest first; \
+             earlier ones were handled then",
+            shown.len(),
+            if shown.len() == 1 { "" } else { "s" }
         );
-        for reply in &fresh {
+        match waiting.len() {
+            0 => {}
+            1 => text.push_str(". 1 newer one waits for the window after this one"),
+            more => text.push_str(&format!(
+                ". {more} newer ones wait for the windows after this one"
+            )),
+        }
+        text.push(':');
+        for reply in shown {
             text.push_str(&format!(
                 "\n\nComment {} at {}:\n{}",
                 reply.id,
@@ -88,9 +90,12 @@ pub(super) fn of(state: &DaemonState, mission_id: &str) -> Option<Delta> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::test_support::test_state;
     use super::*;
+    use crate::directorates::m::mission::MissionState;
     use crate::directorates::registry::mission_issues::ReplyState;
-    use crate::directorates::registry::runs::RunResult;
+    use crate::directorates::registry::runs::{NewRun, RunResult, RunStatus, RunUpdate};
+    use std::time::Duration;
 
     fn reply(id: &str, created: &str) -> IssueReply {
         IssueReply {
@@ -107,43 +112,95 @@ mod tests {
         }
     }
 
-    fn run(number: u32, state: &str, through: Option<&str>) -> RunRecord {
-        let mut run = crate::directorates::registry::runs::opened_for_test("m", number);
-        run.result = Some(RunResult::new(state));
-        run.comments_through = through.map(str::to_owned);
-        run
+    /// Runs the window `number`, whose Run ends `ended`: the text it was briefed with, and the IDs
+    /// of the comments in it.
+    fn window(state: &DaemonState, number: u32, ended: MissionState) -> (String, Vec<String>) {
+        let delta = of(state, "m").expect("the Mission has source comments");
+        let run = NewRun::builder(format!("run-{number}"), "m", "test")
+            .operation("G")
+            .number(number, None)
+            .window(format!("202612{number:02}T0300Z"))
+            .comments_through(delta.through)
+            .build();
+        let opened = state
+            .intake
+            .open_run(run, Duration::from_secs(600))
+            .unwrap();
+        let update = RunUpdate::default()
+            .result(RunResult::new(ended))
+            .status(RunStatus::Ended);
+        state
+            .intake
+            .update_run(&opened.id, "test", opened.fence, update)
+            .unwrap();
+        let text = delta.text.unwrap_or_default();
+        let told = text
+            .lines()
+            .filter_map(|line| line.strip_prefix("Comment ")?.split_once(" at "))
+            .map(|(id, _)| id.to_owned())
+            .collect();
+        (text, told)
+    }
+
+    fn ids(range: std::ops::RangeInclusive<u32>) -> Vec<String> {
+        range.map(|id| id.to_string()).collect()
+    }
+
+    fn every_comment_reaches_one_finished_window(state: &DaemonState) {
+        let store = |id: &str, created: &str| {
+            assert!(state.intake.store_issue_reply(&reply(id, created)).unwrap());
+        };
+        for id in 1..=25 {
+            // Comments 9 to 12 were made in one second, and the first window ends among them.
+            let day = if (9..=12).contains(&id) { 9 } else { id };
+            store(&id.to_string(), &format!("2026-11-{day:02}T00:00:00Z"));
+        }
+        let (text, told) = window(state, 1, MissionState::Done);
+        assert_eq!(told, ids(1..=10), "{text}");
+        assert!(text.contains("15 newer ones wait"), "{text}");
+        // A window that does not finish leaves its comments to the next.
+        assert_eq!(window(state, 2, MissionState::Failed).1, ids(11..=20));
+        assert_eq!(window(state, 3, MissionState::Done).1, ids(11..=20));
+        let (text, told) = window(state, 4, MissionState::Done);
+        assert_eq!(told, ids(21..=25), "{text}");
+        assert!(!text.contains("wait"), "{text}");
+
+        // One of the marked comment's own second, and one an issue read late had from before it.
+        store("100", "2026-11-25T00:00:00Z");
+        store("late", "2026-11-24T00:00:00Z");
+        assert_eq!(window(state, 5, MissionState::Done).1, ["100", "late"]);
+        assert_eq!(window(state, 6, MissionState::Done).0, "");
+        store("last", "2026-11-26T00:00:00Z");
+        assert_eq!(window(state, 7, MissionState::Done).1, ["last"]);
+    }
+
+    fn state(root: &std::path::Path) -> DaemonState {
+        test_state(root, "", "[agent.007]\nhandler = \"mock-agent\"\n")
     }
 
     #[test]
-    fn a_window_is_told_only_what_is_newer_than_the_last_one_that_ended_done() {
-        let all = [
-            reply("c1", "2026-11-01T00:00:00Z"),
-            reply("c2", "2026-11-02T00:00:00Z"),
+    fn every_comment_reaches_one_finished_window_on_the_file_registry() {
+        let root = tempfile::tempdir().unwrap();
+        every_comment_reaches_one_finished_window(&state(root.path()));
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn every_comment_reaches_one_finished_window_on_sqlite() {
+        let root = tempfile::tempdir().unwrap();
+        let store = crate::directorates::registry::suite::SqliteStore::new();
+        let mut state = state(root.path());
+        state.intake = std::sync::Arc::new(crate::SqlRegistry::open(&store.location()).unwrap());
+        every_comment_reaches_one_finished_window(&state);
+    }
+
+    #[test]
+    fn a_mark_the_store_has_dropped_hides_no_comment() {
+        let held = [
             reply("c3", "2026-11-03T00:00:00Z"),
+            reply("c4", "2026-11-04T00:00:00Z"),
         ];
-        let (first, through) = since(&all, None, 10);
-        assert_eq!(first.len(), 3, "the first window is told all of them");
-        let through = through.unwrap();
-        assert!(through.ends_with("c3"));
-
-        let runs = [run(1, "done", Some(&through))];
-        let mut later = all.to_vec();
-        later.push(reply("c4", "2026-11-04T00:00:00Z"));
-        let settled = settled_mark(&runs, "m");
-        let (second, next) = since(&later, settled.as_deref(), 10);
-        assert_eq!(
-            second.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
-            ["c4"]
-        );
-        assert!(next.unwrap().ends_with("c4"));
-
-        // A window that failed leaves the mark where the last done one put it.
-        let runs = [
-            run(1, "done", Some(&through)),
-            run(2, "failed", Some("2026-11-04T00:00:00Z\tc4")),
-        ];
-        assert_eq!(settled_mark(&runs, "m").as_deref(), Some(through.as_str()));
-        let (third, _) = since(&later, settled_mark(&runs, "m").as_deref(), 10);
-        assert_eq!(third.len(), 1, "c4 is told again");
+        assert_eq!(untold(&held, Some("2026-11-02T00:00:00Z\tc2")).len(), 2);
+        assert_eq!(untold(&held, Some(&mark(&held[0]))), &held[1..]);
     }
 }
