@@ -2922,7 +2922,7 @@ mod tests {
             };
             for refusal in refusals() {
                 let told = given.told(refusal).to_string();
-                assert!(told.contains("\"p\""), "{told}");
+                assert!(told.contains("`p`"), "{told}");
                 assert_eq!(told.contains("pl4nted"), !secret, "{told}");
             }
         }

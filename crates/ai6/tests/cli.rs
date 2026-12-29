@@ -3808,7 +3808,8 @@ fn at_version_one(location: &str) {
             tx.execute("DELETE FROM ai6_schema", &[])?;
             tx.execute("INSERT INTO ai6_schema (version) VALUES (1)", &[])?;
             tx.execute(
-                "CREATE TABLE ai6_headquarters (name TEXT PRIMARY KEY, holder TEXT)",
+                "CREATE TABLE ai6_headquarters (id BIGINT PRIMARY KEY, station TEXT NOT NULL, \
+                 expires DOUBLE PRECISION NOT NULL, term BIGINT NOT NULL, revision BIGINT NOT NULL)",
                 &[],
             )
         })

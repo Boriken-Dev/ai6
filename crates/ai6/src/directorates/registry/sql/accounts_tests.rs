@@ -556,7 +556,6 @@ fn accounts_over_one_login_answer_as_the_registry_of_files_does() {
 fn a_database_of_an_earlier_build_gets_the_table_of_logins_and_its_accounts_go_on() {
     on_each_database(|location| {
         const LOGINS: &str = "ai6_rec_account_logins";
-        let account = AccountRef::new("team", "a");
         let request =
             |mission: &str| AccountClaimRequest::new(&pool(&[("a", Some(1))]), "s", mission, TTL);
         let registry = SqlRegistry::open(location).unwrap();
@@ -589,14 +588,18 @@ fn a_database_of_an_earlier_build_gets_the_table_of_logins_and_its_accounts_go_o
                 forget(tx, "ai6_records_account_logins")
             })
             .unwrap();
-        // A handle that makes no table goes on as the build before does.
+        // A handle that makes no table reads what the build before kept, and writes nothing.
         let lacking = SqlOptions::default().into_builder().migrate(false).build();
         let lacking = lacking.open_sql_registry(location).unwrap();
         assert_eq!(lacking.accounts().unwrap().len(), 4);
-        assert_eq!(lacking.claim_account(&request("m2"), 0.0).unwrap(), None);
-        lacking.limit_account(&account, clock() + 600.0).unwrap();
-        assert!(lacking.clear_account_limit(&account).unwrap());
-        lacking.withdraw_account(&account, "s0").unwrap();
+        assert!(lacking.account_book(0.0).is_ok());
+        assert_eq!(
+            lacking
+                .claim_account(&request("m2"), 0.0)
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
         assert!(!has_table(&raw(location), LOGINS));
         drop(lacking);
 

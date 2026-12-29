@@ -766,14 +766,14 @@ async fn green_ink_shows_what_a_charge_recommends_and_why_a_question_is_parked()
             )
             .unwrap()
     );
-    let run = |list: &'static str| {
+    let run = |more: &'static [&'static str]| {
         let (server, token) = (server.clone(), token.clone());
         async move {
-            let args = ["green-ink", list, "--operation", "operation-01"];
+            let args = [&["green-ink", "list", "--operation", "operation-01"], more].concat();
             lines(&ai6ctl(server, Some(token), &args).await)
         }
     };
-    let waiting = run("list").await;
+    let waiting = run(&[]).await;
     let row: Vec<&str> = waiting[1].split('\t').collect();
     assert_eq!(
         row.len(),
@@ -785,7 +785,7 @@ async fn green_ink_shows_what_a_charge_recommends_and_why_a_question_is_parked()
     assert!(row[10].contains("clients still"), "{waiting:?}");
     assert!(row[11].contains("default_on_expiry"), "{waiting:?}");
 
-    let expired = run("expired").await;
+    let expired = run(&["--expired"]).await;
     let row: Vec<&str> = expired[1].split('\t').collect();
     assert_eq!((row[0], row[7]), (lapsed.as_str(), "reject"));
     assert_eq!(row[8], "charge:operation:operation-01");

@@ -272,7 +272,7 @@ fn the_verifying_run_behind_a_lost_attempt_is_the_one_probed_and_decided() {
     assert_eq!(held("run-lost").verdict, None);
 
     // Named by its handle, it is taken as well.
-    let handle = format!("{other}.1");
+    let handle = held(&elsewhere).handle.unwrap();
     own.decide(
         Target {
             mission: &other,
@@ -407,6 +407,7 @@ async fn a_question_that_names_no_expiry_follows_the_switch_and_a_wrong_one_is_r
     let own = desk(&state, "007");
     let elsewhere = AssessCall {
         assessment: "no_action".to_owned(),
+        question: None,
         ..refers(Some("approve"), None)
     };
     for (call, says) in [
