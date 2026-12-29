@@ -553,10 +553,10 @@ pub(crate) async fn put_record(
     // that manage the Theater what they need there: the person must be able to make that grant, and the
     // policy in force must not refuse it, before anything is stored.
     let wanted = if record == ConfigRecord::Theater {
-        let wanted =
-            crate::node_grants::theater_wants(&gateway, &scope, &key, Some(&definition)).await?;
-        crate::node_grants::may_grant_theater(&gateway, &person, &wanted).await?;
-        wanted
+        let written = [(key.clone(), definition.clone())];
+        crate::node_grants::may_store_theaters(&gateway, &person, &source, &scope, &written)
+            .await?;
+        crate::node_grants::theater_wants(&gateway, &scope, &key, Some(&definition)).await?
     } else {
         Vec::new()
     };

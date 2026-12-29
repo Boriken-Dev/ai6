@@ -812,6 +812,9 @@ mod placed {
             self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.inner.address(station)
         }
+        fn station_of(&self, node: &str) -> Result<Option<String>, String> {
+            self.inner.station_of(node)
+        }
         fn sink(&self) -> Arc<dyn ai6::station::node::audit::AuditSink> {
             self.inner.sink()
         }

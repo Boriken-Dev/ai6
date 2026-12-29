@@ -429,6 +429,14 @@ pub(crate) async fn apply(
         )
             .into_response());
     }
+    // A Theater on a Station's host needs the right to grant there, as when it is stored alone. A dry
+    // run asks too, so it never says that what would be refused can be stored.
+    let theaters: Vec<(String, StoredRecord)> = records
+        .iter()
+        .filter(|(family, _, _)| family.record == ConfigRecord::Theater)
+        .map(|(_, key, definition)| (key.clone(), definition.clone()))
+        .collect();
+    crate::node_grants::may_store_theaters(&gateway, &person, &source, &scope, &theaters).await?;
     let hold = (leaves.holds_apply || !stood.is_empty()) && !confirm && !dry_run;
     let findings = leaves.wire();
     // The records as they are stored that a credential is moved out of, for the values a write replaces, and the

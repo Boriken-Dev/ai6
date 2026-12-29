@@ -608,10 +608,28 @@ const THEATER_ROLES: &str = r#"
 
 #[cfg(feature = "cli")]
 async fn served_with_theaters() -> (Served, crate::controls::tests::CaseDir) {
+    served_with_theaters_under(None).await
+}
+
+/// As [`served_with_theaters`], with `policies` as the stored `policies` record.
+#[cfg(feature = "cli")]
+async fn served_with_theaters_under(
+    policies: Option<Value>,
+) -> (Served, crate::controls::tests::CaseDir) {
     let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source: std::sync::Arc<dyn ai6::ConfigProvider> =
         std::sync::Arc::new(ai6::SqlProvider::open(&location).unwrap());
+    if let Some(policies) = policies {
+        source
+            .put(
+                ai6::ConfigRecord::Policies,
+                &ai6::ConfigScope::Global,
+                ai6::ConfigRecord::SINGLETON_KEY,
+                &serde_json::from_value(policies).unwrap(),
+            )
+            .unwrap();
+    }
     let served = served_configured(
         &format!("{ROLES}{THEATER_ROLES}"),
         Some(source),
@@ -753,4 +771,154 @@ async fn a_theater_on_a_host_whose_grant_the_writer_may_not_make_is_not_stored()
     .await;
     assert_eq!(status, StatusCode::OK);
     assert!(served.registry.node_grants().unwrap().is_empty());
+}
+
+/// Puts Theater `key` as `token`'s person.
+#[cfg(feature = "cli")]
+async fn put_theater(
+    served: &Served,
+    token: &str,
+    key: &str,
+    access: Value,
+) -> (StatusCode, Value) {
+    let body = Some(json!({"access": access}));
+    send(served, token, reqwest::Method::PUT, &theater(key), body).await
+}
+
+/// Applies Theater `lab` with `access` as `token`'s person.
+#[cfg(feature = "cli")]
+async fn apply_theater(
+    served: &Served,
+    token: &str,
+    access: Value,
+    dry_run: bool,
+) -> (StatusCode, Value) {
+    let body = json!({"dry_run": dry_run, "records": [
+        {"kind": "theater", "key": "lab", "definition": {"access": access}}
+    ]});
+    let path = "/v1/user/resources/apply";
+    send(served, token, reqwest::Method::POST, path, Some(body)).await
+}
+
+#[cfg(feature = "cli")]
+fn node(server: &str) -> Value {
+    json!({"node": {"endpoint": "tcp://build.example:7000", "server": server}})
+}
+
+/// Station `worker`'s node record: its node is [`KEY`] and its repairs dial with [`OTHER`].
+#[cfg(feature = "cli")]
+fn publish_worker(served: &Served) {
+    use ai6::directorates::registry::node_grants::StationNode;
+    served
+        .registry
+        .publish_station_node(
+            &StationNode::unsigned("worker", KEY, Vec::new(), "ai6", "1", 10.0).repairing(OTHER),
+        )
+        .unwrap();
+}
+
+#[cfg(feature = "cli")]
+const NOBODYS: &str = "sha256:00000000000000000000000000000000000000000000000000000000000000cc";
+
+#[cfg(feature = "cli")]
+#[tokio::test]
+async fn a_theater_that_reaches_a_stations_host_in_any_form_needs_the_right_to_grant_there() {
+    let (served, _directory) = served_with_theaters().await;
+    publish_worker(&served);
+    // A carrier that stands: whoever stores a Theater reached through it reaches the host too.
+    let (status, body) = put_theater(
+        &served,
+        &served.operator,
+        "edge",
+        json!({"station": "worker"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let through = json!({"node": {"endpoint": "tcp://build.example:7000", "server": NOBODYS, "through": "edge"}});
+    for access in [
+        json!({"station": "worker"}),
+        node(KEY),
+        node(OTHER),
+        node(&format!("sha256:{}", KEY[7..].to_uppercase())),
+        through,
+    ] {
+        let (status, body) = put_theater(&served, &served.viewer, "lab", access.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "put {access}: {body}");
+        for dry_run in [true, false] {
+            let (status, body) =
+                apply_theater(&served, &served.viewer, access.clone(), dry_run).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "apply {access}: {body}");
+        }
+        // The operator holds the right on the host.
+        let (status, body) = apply_theater(&served, &served.operator, access.clone(), true).await;
+        assert_eq!(status, StatusCode::OK, "{access}: {body}");
+        let (status, body) = put_theater(&served, &served.operator, "kept", access.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{access}: {body}");
+    }
+    let (_, listed) = send(
+        &served,
+        &served.viewer,
+        reqwest::Method::GET,
+        "/v1/user/roster/theaters",
+        None,
+    )
+    .await;
+    assert!(
+        !listed.to_string().contains("lab"),
+        "nothing was stored: {listed}"
+    );
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test]
+async fn a_node_that_is_no_stations_is_the_writers_to_store() {
+    let (served, _directory) = served_with_theaters().await;
+    publish_worker(&served);
+    let (status, body) = put_theater(&served, &served.viewer, "lab", node(NOBODYS)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = apply_theater(&served, &served.viewer, json!("local"), false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(served.registry.node_grants().unwrap().is_empty());
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test]
+async fn a_theater_whose_node_cannot_be_looked_up_is_not_stored_and_the_answer_says_why() {
+    use ai6::directorates::registry::factors::{FactorChange, FactorStore as _};
+    let (served, _directory) = served_with_theaters().await;
+    served
+        .registry
+        .factor_update("station_nodes", "worker", &mut |_| {
+            Ok(FactorChange::Put("{".to_owned()))
+        })
+        .unwrap();
+    for (status, body) in [
+        put_theater(&served, &served.operator, "lab", node(NOBODYS)).await,
+        apply_theater(&served, &served.operator, node(NOBODYS), false).await,
+    ] {
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        let said = body.to_string();
+        assert!(
+            said.contains("not known") && said.contains("worker"),
+            "{said}"
+        );
+    }
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test]
+async fn the_policy_judges_every_form_that_reaches_a_stations_host() {
+    let rule = json!({"expect": "subset_of", "values": ["session"], "on_unmet": "refuse"});
+    let (served, _directory) = served_with_theaters_under(Some(json!({
+        "use": "no-exec",
+        "policy": {"no-exec": {"from": "default", "rules": {"facts": {"grant.reaches": rule}}}},
+    })))
+    .await;
+    publish_worker(&served);
+    for access in [json!({"station": "worker"}), node(KEY)] {
+        let (status, body) = put_theater(&served, &served.operator, "lab", access.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "put {access}: {body}");
+        let (status, body) = apply_theater(&served, &served.operator, access.clone(), false).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "apply {access}: {body}");
+    }
 }

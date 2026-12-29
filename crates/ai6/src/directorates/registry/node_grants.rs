@@ -774,6 +774,37 @@ pub trait NodeGrantStore: FactorStore {
             .collect())
     }
 
+    /// The Station whose node `id` is, by its node's id or its repair key's; none when it is no
+    /// Station's. The letters of an id may be of either case. Signatures are not checked: a record
+    /// that is not believed still says whose node it is taken for.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidData` naming the Station whose record does not read, when no other record has `id`;
+    /// the store's own errors.
+    fn station_of_node(&self, id: &str) -> io::Result<Option<String>> {
+        let mut unread = None;
+        for (station, text) in self.factor_documents(NODES)? {
+            match decode_node(&text) {
+                Ok(node)
+                    if node.node_id.eq_ignore_ascii_case(id)
+                        || node.repair_id.eq_ignore_ascii_case(id) =>
+                {
+                    return Ok(Some(station));
+                }
+                Ok(_) => {}
+                Err(error) => unread = Some((station, error)),
+            }
+        }
+        match unread {
+            None => Ok(None),
+            Some((station, error)) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("the node record of Station {station:?} does not read ({error})"),
+            )),
+        }
+    }
+
     /// Keeps `node` as its Station's record, replacing the one held.
     ///
     /// # Errors
@@ -1157,6 +1188,7 @@ mod tests {
 
     backend_tests!(
         a_station_node_is_published_and_replaced,
+        a_node_or_repair_key_names_its_station,
         a_grant_taken_away_leaves_a_tombstone_that_keeps_its_id,
         a_second_handle_reads_the_grants_the_first_made,
         a_key_belongs_to_one_person_and_a_handshake_proves_it,
@@ -1173,6 +1205,39 @@ mod tests {
             "1",
             10.0,
         )
+    }
+
+    fn a_node_or_repair_key_names_its_station(store: &dyn Store) {
+        let registry = store.handle();
+        registry
+            .publish_station_node(&node("a", "sha256:aa").repairing("sha256:ab"))
+            .unwrap();
+        registry
+            .publish_station_node(&node("b", "sha256:bb"))
+            .unwrap();
+        for (id, station) in [
+            ("sha256:aa", Some("a")),
+            ("sha256:AB", Some("a")),
+            ("sha256:bb", Some("b")),
+            ("sha256:cc", None),
+        ] {
+            assert_eq!(
+                registry.station_of_node(id).unwrap().as_deref(),
+                station,
+                "{id}"
+            );
+        }
+        // A record that does not read may be the one asked for, unless another has the id.
+        registry
+            .factor_update(NODES, "c", &mut |_| Ok(FactorChange::Put("{".to_owned())))
+            .unwrap();
+        assert_eq!(
+            registry.station_of_node("sha256:bb").unwrap().as_deref(),
+            Some("b")
+        );
+        let unread = registry.station_of_node("sha256:cc").unwrap_err();
+        assert_eq!(unread.kind(), io::ErrorKind::InvalidData);
+        assert!(unread.to_string().contains("Station \"c\""), "{unread}");
     }
 
     fn grant(id: &str) -> NodeGrant {
