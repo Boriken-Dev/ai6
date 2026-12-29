@@ -167,6 +167,9 @@ impl StationLimits {
         if self.ledger.bytes_per_token == 0 {
             return Err("station.ledger.bytes_per_token: at least 1".to_owned());
         }
+        if self.scheduler.retry_spread_permille > 1000 {
+            return Err("station.scheduler.retry_spread_permille: 0 to 1000".to_owned());
+        }
         if self.accounts.unknown_use_permille > 1000 {
             return Err("station.accounts.unknown_use_permille: 0 to 1000".to_owned());
         }
@@ -299,9 +302,15 @@ pub struct SchedulerLimits {
     #[schema(title = "Longest wait between start retries")]
     #[map(default = SchedulerLimits::default().retry_backoff_max)]
     pub retry_backoff_max: Seconds,
+    /// Permille of the wait between tries of a Mission start that each Mission adds a share of its
+    /// own to, so that those that failed together do not all come back at once: at 500 a wait of
+    /// 600 seconds is 600 to 900. `0` adds nothing.
+    #[schema(title = "Spread of the wait between start retries")]
+    #[map(default = SchedulerLimits::default().retry_spread_permille)]
+    pub retry_spread_permille: u16,
     /// Failed starts of one Mission in a row, each for the same reason, after which the Operation's
     /// charge and a person are told in a Report that names the reason and what to do: eight take
-    /// about ten minutes at the default waits. The tries go on, and the Report closes when the
+    /// ten to sixteen minutes at the default waits. The tries go on, and the Report closes when the
     /// Mission starts. A Mission that waits for a place or an account is not counted. `0` files none.
     #[schema(title = "Failed starts before a Report")]
     #[map(default = SchedulerLimits::default().start_report_after)]
@@ -384,6 +393,7 @@ impl Default for SchedulerLimits {
             interval: Seconds(std::time::Duration::from_millis(500)),
             retry_backoff: Seconds::new(5),
             retry_backoff_max: Seconds::new(600),
+            retry_spread_permille: 500,
             start_report_after: 8,
             check_in: Seconds::new(15),
             lease: Seconds::new(180),

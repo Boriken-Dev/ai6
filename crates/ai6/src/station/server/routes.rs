@@ -562,6 +562,32 @@ pub(super) fn waits_for_an_account(
     })
 }
 
+/// Whether a Mission of `agent_id` has another way to its model than the one a start failed on:
+/// a second route, or a second account in the pools its one route draws from.
+pub(super) fn has_another_way(
+    state: &DaemonState,
+    operation: Option<&str>,
+    agent_id: &str,
+) -> bool {
+    let Ok(agent) = state.roster.agent(operation, agent_id) else {
+        return false;
+    };
+    let routes = agent.route_list();
+    let [route] = routes.as_slice() else {
+        return !routes.is_empty();
+    };
+    let accounts::Source::Pools(ids) =
+        accounts::source_of(state, operation, &agent.on_route(route))
+    else {
+        return false;
+    };
+    let Some(catalog) = state.station.credentials.catalog() else {
+        return false;
+    };
+    let pools = ids.iter().filter_map(|id| catalog.pool(id));
+    pools.map(|pool| pool.accounts().count()).sum::<usize>() > 1
+}
+
 /// The routes whose start failed for a queued Mission, so its next try takes another. A failure
 /// is not a quota: nothing expires, and once every route that has room has failed the memory is
 /// dropped and the routes are tried again.

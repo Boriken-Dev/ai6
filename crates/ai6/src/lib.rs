@@ -310,6 +310,7 @@ pub use directorates::registry::logbook::{
 pub use directorates::registry::mission_ids::{
     MissionEntry, MissionHandle, is_uid, new_uid, run_handle, valid_handle,
 };
+pub use directorates::registry::mission_waits::{MissionWait, MissionWaitKind, MissionWaitStore};
 pub use directorates::registry::outcome::{
     AlreadyImplemented, Ended, Kept, Lost, MissionOutcome, Proof, Refused, SettledBy, TrialResult,
     Withdrawn,

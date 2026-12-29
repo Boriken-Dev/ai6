@@ -2417,6 +2417,7 @@ pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcom
                              //   File: cancels/KEY.json; SQL: ai6_rec_briefs.cancel_requested_at
 pub trait StationStore;      // check-ins, Station settings, Headquarters election (store.rs)
 pub trait StationStopStore;  // Stations stopped on purpose (stops.rs)
+pub trait MissionWaitStore;  // why a Mission waits, and until when (mission_waits.rs)
 pub trait AccessTokenStore;  // Universal Exports access tokens (store.rs)
 pub trait FactorStore;       // sign-in factor documents by family and key: factor_documents(family), factor_update_timed(family, key, edit(held, registry_now)) (as factor_update, with the Registry's clock: the database's on SQL), factor_update(family,
                              //   key, edit) (one atomic change from what is held: Keep, Put(text), Remove), factor_retain(family,
@@ -2482,7 +2483,7 @@ pub trait ChargeStore;        // each charge's record, lease and logbook (charge
 // A lower limit refuses new writes past it and removes nothing stored. A Station applies the `registry`
 // record at its next poll, Universal Exports the same.
 pub trait Limited { fn limits(&self) -> Arc<RegistryLimits>; fn set_limits(&self, limits: RegistryLimits); }
-pub trait RegistryBackend: Limited + AccountStore + AgentRecordStore + BriefStore + StationStore + StationStopStore + AccessTokenStore + CableStore
+pub trait RegistryBackend: Limited + AccountStore + AgentRecordStore + BriefStore + StationStore + StationStopStore + MissionWaitStore + AccessTokenStore + CableStore
     + AuditStore + AgentRoleStore + ApprovalStore + AssistantLogStore + ClearanceStore + LogbookStore
     + QuarantineStore + ReportStore + KnowledgeStore + RunContextStore + RunLedgerStore + RunStore + SleeperStore + SourceStore + TimelineStore
     + UsageStore + VettingStore + ChargeStore + PurgeStore + Send + Sync {}
@@ -3272,6 +3273,14 @@ stop_station(station: &str, length: Duration, reason: &str, by: &str) -> io::Res
 resume_station(station: &str) -> io::Result<Option<StationStop>>    // ends it; the mark when one was in force
 station_stop(station: &str) -> io::Result<Option<StationStop>>      // in force now
 station_stops() -> io::Result<Vec<StationStop>>                     // every one in force; a check-in after silence ends a mark
+// mission_waits.rs: MissionWait { mission_id, kind, station, round, reason, failures, until, at }; MissionWaitKind { Placement, Start };
+//   MissionWait::new(mission_id, kind, station, round, reason).tried(failures, until). One per Mission and kind; `round` is its brief's
+//   `created`, so a wait of an earlier window of a standing Mission is told apart; `at` is stamped by the Registry; it goes with its Mission.
+//   File: mission-waits/MISSION.KIND.json; SQL: ai6_rec_mission_waits
+keep_mission_wait(wait: &MissionWait) -> io::Result<()>             // replaces it; the reason is cut to [registry.limits.timeline] text_bytes
+mission_wait(mission_id: &str, kind: MissionWaitKind) -> io::Result<Option<MissionWait>>
+station_mission_waits(station: &str, kind: MissionWaitKind) -> io::Result<Vec<MissionWait>>          // what that Station said, by Mission
+end_mission_wait(mission_id: &str, kind: MissionWaitKind, station: &str) -> io::Result<bool>       // only when that Station said it
 pub fn forget_station(&self, station: &str) -> io::Result<bool>   // StationStore: removes the check-in record and the Station's mark (true when there was one); settings and charge records stay; a Station that checks in again is known again
 pub fn elect(&self, station: &str, ttl: Duration) -> io::Result<bool>
 pub fn headquarters(&self) -> io::Result<Option<HeadquartersLease>>

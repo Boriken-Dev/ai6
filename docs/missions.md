@@ -496,9 +496,15 @@ A start that cannot succeed whatever is tried fails the Mission at once with tha
 brief with it: an Agent not posted to the Operation, a safe
 house provider that is not there, or a safe house that cannot be opened. A start that fails any other
 way is tried again after `[scheduler] retry_backoff` (5 seconds), each further failure in a row
-doubling the wait up to `[scheduler] retry_backoff_max` (600 seconds); neither has a floor. A failed
+doubling the wait up to `[scheduler] retry_backoff_max` (600 seconds); neither has a floor. Each Mission
+adds a share of its own of up to `[scheduler] retry_spread_permille` of that wait (500: half of it), so
+those that one cause failed together do not all come back in the same round. When the error is a
+provider's limit that says when it lifts (`resets at: 2026-11-10T12:00:00Z`, `retry after 90 seconds`),
+the next try waits for that, and `[accounts] reset_grace` after a reset, unless the Agent has another
+route or account to be tried on. A restart of the Station keeps how often a start failed, why, and when
+it is tried again. A failed
 start leaves no Run record. A start that fails `[scheduler] start_report_after` times in a row (8,
-which takes about ten minutes at the default waits), each time for the same reason (no harness on the
+which takes ten to sixteen minutes at the default waits), each time for the same reason (no harness on the
 `PATH`, a loadout that cannot be applied), is put in front of the Operation's charge and a person in one
 Report of kind `start_blocked`, whichever Stations tried it. It names the Mission, the reason and what to
 do; the tries go on, and the Report closes by itself when the Mission starts or leaves the queue. One a

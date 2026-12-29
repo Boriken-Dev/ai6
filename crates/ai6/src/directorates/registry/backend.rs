@@ -40,6 +40,7 @@ pub use super::ledgers::RunLedgerStore;
 pub use super::logbook::LogbookStore;
 pub use super::mend::BriefMendStore;
 pub use super::mission_issues::MissionIssueStore;
+pub use super::mission_waits::MissionWaitStore;
 pub use super::oo_preferences::OoPreferenceStore;
 pub use super::principals::PrincipalStore;
 pub use super::purge::PurgeStore;
@@ -109,6 +110,7 @@ pub trait RegistryBackend:
     + LogbookStore
     + MissionIssueStore
     + MissionReviewStore
+    + MissionWaitStore
     + OoPreferenceStore
     + QuarantineStore
     + ReportStore
@@ -214,6 +216,7 @@ impl<T> RegistryBackend for T where
         + LogbookStore
         + MissionIssueStore
         + MissionReviewStore
+        + MissionWaitStore
         + OoPreferenceStore
         + QuarantineStore
         + ReportStore

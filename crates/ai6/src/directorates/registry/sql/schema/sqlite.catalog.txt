@@ -623,6 +623,16 @@ column ai6_rec_mission_tombstones coqui_db_revision INTEGER 1 0 0
 column ai6_rec_mission_tombstones handle TEXT 1 0 
 column ai6_rec_mission_tombstones mission_id TEXT 1 1 
 column ai6_rec_mission_tombstones operation TEXT 1 0 
+column ai6_rec_mission_waits coqui_db_revision INTEGER 1 0 0
+column ai6_rec_mission_waits failures INTEGER 1 0 
+column ai6_rec_mission_waits kind TEXT 1 2 
+column ai6_rec_mission_waits mission_id TEXT 1 1 
+column ai6_rec_mission_waits reason TEXT 1 0 
+column ai6_rec_mission_waits round TEXT 1 0 
+column ai6_rec_mission_waits set_at INTEGER 1 0 
+column ai6_rec_mission_waits station TEXT 1 0 
+column ai6_rec_mission_waits until INTEGER 0 0 
+column ai6_rec_mission_waits until_nsec INTEGER 0 0 
 column ai6_rec_quarantines agent TEXT 1 1 
 column ai6_rec_quarantines at INTEGER 1 0 
 column ai6_rec_quarantines at_nsec INTEGER 1 0 
@@ -1171,6 +1181,7 @@ index sqlite_autoindex_ai6_rec_mission_counters_1 ai6_rec_mission_counters
 index sqlite_autoindex_ai6_rec_mission_ids_1 ai6_rec_mission_ids 
 index sqlite_autoindex_ai6_rec_mission_proposals_1 ai6_rec_mission_proposals 
 index sqlite_autoindex_ai6_rec_mission_tombstones_1 ai6_rec_mission_tombstones 
+index sqlite_autoindex_ai6_rec_mission_waits_1 ai6_rec_mission_waits 
 index sqlite_autoindex_ai6_rec_quarantines_1 ai6_rec_quarantines 
 index sqlite_autoindex_ai6_rec_report_clearances_1 ai6_rec_report_clearances 
 index sqlite_autoindex_ai6_rec_report_links_1 ai6_rec_report_links 

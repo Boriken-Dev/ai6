@@ -43,6 +43,8 @@ pub mod kinds {
     pub const ISSUE_REPLIES: &str = "issue_replies";
     /// Issues the Mission's Agents proposed.
     pub const ISSUE_PROPOSALS: &str = "issue_proposals";
+    /// Why the Mission waited: for a Station to take it, or for the next try of its start.
+    pub const MISSION_WAITS: &str = "mission_waits";
     /// Reviews, one per gate.
     pub const REVIEWS: &str = "reviews";
     /// Green ink requests and their decisions.
@@ -432,6 +434,10 @@ impl PurgeStore for FileRegistry {
             );
         }
         removed.add(kinds::REVIEWS, self.purge_reviews_locked(mission_id)?);
+        removed.add(
+            kinds::MISSION_WAITS,
+            self.purge_mission_waits_locked(mission_id)?,
+        );
         let issues = self.purge_issues_locked(mission_id)?;
         removed.add(kinds::ISSUE_LINKS, issues.links);
         removed.add(kinds::ISSUE_QUESTIONS, issues.questions);

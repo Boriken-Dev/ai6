@@ -839,20 +839,14 @@ pub(super) async fn schedule_queued_once(state: &DaemonState) {
                 fail_unstartable(state, &mission_id, &error.error).await;
             }
             Err(ApiErrorResponse(_, Json(error))) => {
-                let wait = start_backoff(state, &mission_id);
+                let wait = start_backoff(state, &mission, &error.error);
                 tracing::info!(
                     "Mission {mission_id:?} did not start and will be tried again in {} s: {}",
                     wait.as_secs(),
                     error.error
                 );
                 report_unstartable(state, &mission, &error.error);
-                START_REASONS
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert((daemon_key(state), mission_id.clone()), error.error);
-                if let Ok(mut retries) = state.retry_after.lock() {
-                    retries.insert(mission_id, Instant::now() + wait);
-                }
+                hold_start(state, &mission_id, error.error, wait).await;
             }
         }
     }

@@ -81,6 +81,7 @@ mod mend;
 mod mend_tests;
 mod mission_book;
 mod mission_issues;
+mod mission_waits;
 mod moves;
 #[cfg(test)]
 mod moves_tests;
@@ -437,6 +438,15 @@ fn records_lifetimes() -> io::Result<RecordSchema> {
 fn records_account_logins() -> io::Result<RecordSchema> {
     Ok(RecordSchema::builder("ai6_records_account_logins", 1)
         .table(&account_logins::TABLE)
+        .require_hold()
+        .build()?)
+}
+
+/// Why Missions wait: as [`records_stops`], a table a later build added without moving a row,
+/// which an earlier build leaves alone.
+fn records_mission_waits() -> io::Result<RecordSchema> {
+    Ok(RecordSchema::builder("ai6_records_mission_waits", 1)
+        .table(&mission_waits::TABLE)
         .require_hold()
         .build()?)
 }

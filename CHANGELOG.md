@@ -127,6 +127,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Missions that fail to start together do not come back together.** Each adds up to `[scheduler] retry_spread_permille` (500) of the wait to it, a provider's limit that says when it lifts is waited for, and a restart of the Station keeps the wait and the count of failures.
 - **A Claude Code Run that was resumed no longer ends early.** A turn Claude Code began by itself was taken for the end of the prompt that was sent, and the Run ended with that turn's text as its result.
 - **An attached Run counts tools used, not sources checked.** Its row of tool calls is headed "Tools used (N)", since a call may have failed; Moneypenny's chat still says "Sources checked" for the reads that answered.
 - **A list of green ink says what it left out.** The inbox and the Expired tab show Universal Exports' note above a list that leaves out stored records it cannot read.

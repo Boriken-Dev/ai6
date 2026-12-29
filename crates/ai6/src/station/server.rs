@@ -1038,6 +1038,7 @@ where
         reload::declare(&declaring);
         logins::recover(&declaring);
         charges::area::heal_at_start(&declaring);
+        restore_start_waits(&declaring);
     })
     .await;
     let scheduler = tokio::spawn(scheduler_loop(state.clone()));

@@ -5,7 +5,7 @@ use std::io;
 use super::brief_rows::{self, brief_in};
 use super::mission_book::{self, bury, tombstoned};
 use super::runs::{mission_records, run_in};
-use super::{SqlRegistry, approvals, contexts, final_reports, ledgers, runs, usage};
+use super::{SqlRegistry, approvals, contexts, final_reports, ledgers, mission_waits, runs, usage};
 use crate::directorates::registry::purge::{
     PurgeError, PurgeStore, Removed, brief_revision, check_mission, check_run, kinds, run_revision,
 };
@@ -35,6 +35,7 @@ impl PurgeStore for SqlRegistry {
                     &*brief_rows::TABLE,
                     &*brief_rows::TRANSCRIPTS,
                     &*mission_book::TOMBSTONES,
+                    &*mission_waits::TABLE,
                 ])
                 .map_err(io::Error::from)?;
             let row = brief_in(tx, mission_id)?.ok_or(PurgeError::NotFound)?;
@@ -59,6 +60,10 @@ impl PurgeStore for SqlRegistry {
             removed.add(
                 kinds::APPROVALS,
                 self.remove_mission_approvals(tx, mission_id)?,
+            );
+            removed.add(
+                kinds::MISSION_WAITS,
+                self.remove_mission_waits(tx, mission_id)?,
             );
             let (ledgers, lines) = self.remove_ledger(tx, mission_id)?;
             removed.add(kinds::LEDGER_LINES, lines);
