@@ -5,18 +5,21 @@ import 'package:material_ui/material_ui.dart';
 import '../audit/audit_page.dart';
 import '../factors/second_factor_section.dart';
 import '../factors/passkeys_section.dart';
+import '../held/held_briefs_page.dart' show revealInvisible;
 import '../keys/keys_section.dart';
 import '../main.dart';
 import '../secret_prompts/board_service.dart' show promptServiceFor;
 import '../secret_prompts/trust_section.dart' show TrustStoreSection;
 import '../reports/reports_page.dart';
 import '../routes/oo_route.dart';
-import '../shell/oo_freshness.dart' show ooRelativeTime;
+import '../shell/oo_freshness.dart' show ooExactTime, ooRelativeTime;
 import '../shell/oo_shell.dart' show OoPage;
 import '../shell/operation_names.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
 import '../widgets/oo_entity_hub.dart';
+import '../widgets/oo_fact.dart';
+import '../widgets/oo_principals.dart';
 import 'access_api.dart';
 import 'access_words.dart';
 import 'operator_preferences.dart';
@@ -56,7 +59,7 @@ List<String> personHubTabs(MissionBoard board, {required bool own}) => [
 /// One person: groups, what they may do (with a tester), keys, compartments, what Moneypenny
 /// keeps for them, preferences and their audit trail, each tab with an address of its own.
 /// `#/profile` is the signed-in person's own.
-class PersonHub extends StatelessWidget {
+class PersonHub extends StatefulWidget {
   const PersonHub({
     required this.board,
     required this.route,
@@ -71,18 +74,102 @@ class PersonHub extends StatelessWidget {
   final ValueChanged<OoRoute> onRoute;
 
   @override
+  State<PersonHub> createState() => _PersonHubState();
+}
+
+class _PersonHubState extends State<PersonHub> {
+  /// Whom the gateway was asked about: `person:ID` or `account:NAME`.
+  String? _asked;
+  OoPerson? _person;
+  AccountEntry? _account;
+  String? _note;
+  bool _reading = false;
+
+  bool get _own => isOwnPerson(widget.board, widget.route['person_id']);
+
+  /// Whom the page is about; `null` while nobody is signed in.
+  OoPrincipalRef? get _ref {
+    if (!_own) return OoPrincipalRef.parse(widget.route['person_id']!);
+    final session = widget.board.userSession;
+    return session == null ? null : OoPrincipalRef('person', session.personId);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _ask();
+  }
+
+  @override
+  void didUpdateWidget(PersonHub oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _ask();
+  }
+
+  /// Asks the gateway about the person of the route, once for each.
+  void _ask() {
+    final ref = widget.board.demo ? null : _ref;
+    if (ref?.subject == _asked) return;
+    _asked = ref?.subject;
+    _person = null;
+    _account = null;
+    _note = null;
+    _reading = ref != null;
+    if (ref != null) unawaited(_read(ref, own: _own));
+  }
+
+  Future<void> _read(OoPrincipalRef ref, {required bool own}) async {
+    final api = AccessApi(widget.board);
+    OoPerson? person;
+    AccountEntry? account;
+    String? note;
+    try {
+      person = await api.person(ref.subject);
+      if (person == null && !own) {
+        note = 'The gateway knows no more of this person.';
+      }
+    } on AccessRefused catch (refused) {
+      note = refused.reason;
+    } on Object {
+      note = 'Who this person is could not be read.';
+    }
+    if (!own && widget.board.globalActions.contains('account.manage')) {
+      try {
+        account = (await api.accounts())
+            .where((account) => account.name == ref.id)
+            .firstOrNull;
+      } on Object {
+        note ??= 'The accounts could not be read.';
+      }
+    }
+    if (!mounted || _asked != ref.subject) return;
+    setState(() {
+      _person = person;
+      _account = account;
+      _note = note;
+      _reading = false;
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final board = widget.board;
+    final route = widget.route;
+    final onRoute = widget.onRoute;
     final person = route['person_id'];
-    final own = isOwnPerson(board, person);
+    final own = _own;
     final session = board.userSession;
-    final id = own ? (session?.personId ?? 'preview-operator') : person!;
-    final name = own
-        ? (session?.displayName?.isNotEmpty == true
-              ? session!.displayName!
-              : (session?.name ?? 'Preview Operator'))
-        : id.split(':').last;
+    final ref = _ref ?? const OoPrincipalRef('person', 'preview-operator');
+    final id = _person?.id ?? ref.id;
+    final name = revealInvisible(
+      _person?.label ??
+          (own
+              ? (session?.displayName?.isNotEmpty == true
+                    ? session!.displayName!
+                    : (session?.name ?? 'Preview Operator'))
+              : board.principals.labelOf(ref.id) ?? ref.id),
+    );
     final tokens = OoTokens.of(context);
-    final routeHere = route;
     final shown = personHubTabs(board, own: own);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -103,22 +190,6 @@ class PersonHub extends StatelessWidget {
           ],
           icon: const OoIcon(OoIconName.settings),
           title: name,
-          id: id == name ? null : id,
-          chips: [
-            if (own)
-              for (final group in session?.groups ?? const <String>[])
-                Chip(
-                  key: ValueKey('hub-group-$group'),
-                  avatar: Icon(
-                    Icons.group_outlined,
-                    size: 15,
-                    color: tokens.accent,
-                  ),
-                  label: Text(group),
-                  visualDensity: VisualDensity.compact,
-                  side: BorderSide(color: tokens.accent),
-                ),
-          ],
           actions: [
             if (own && !board.demo)
               FilledButton.icon(
@@ -133,14 +204,21 @@ class PersonHub extends StatelessWidget {
         Expanded(
           child: OoHubTabs(
             selected: route['tab'],
-            onSelect: (tab) => onRoute(routeHere.withField('tab', tab)),
+            onSelect: (tab) => onRoute(route.withField('tab', tab)),
             tabs: [
               for (final tab in shown)
                 switch (tab) {
                   'overview' => OoHubTab(
                     tab,
                     'Overview',
-                    PersonOverview(board: board, person: person, own: own),
+                    PersonOverview(
+                      ref: ref,
+                      person: _person,
+                      session: own ? session : null,
+                      account: _account,
+                      reading: _reading,
+                      note: _note,
+                    ),
                   ),
                   'permissions' => OoHubTab(
                     tab,
@@ -192,7 +270,7 @@ class PersonHub extends StatelessWidget {
                     AuditLogPage(
                       board: board,
                       route: const OoRoute(OoPage.audit)
-                          .withField('actor', [id.split(':').last]),
+                          .withField('actor', [id]),
                       onRoute: onRoute,
                     ),
                   ),
@@ -205,114 +283,96 @@ class PersonHub extends StatelessWidget {
   }
 }
 
-/// A person's name, groups and, for the signed-in one, when their access ends. For another
-/// person the groups come from the accounts the viewer may read.
-class PersonOverview extends StatefulWidget {
+/// What there is to know of a person, a row each: a field nobody gave has no row. The signed-in
+/// person's own page also says when their access ends.
+class PersonOverview extends StatelessWidget {
   const PersonOverview({
-    required this.board,
-    required this.person,
-    required this.own,
+    required this.ref,
+    this.person,
+    this.session,
+    this.account,
+    this.reading = false,
+    this.note,
     super.key,
   });
 
-  final MissionBoard board;
-  final String? person;
-  final bool own;
+  /// Whom the page is about, as its address names them.
+  final OoPrincipalRef ref;
 
-  @override
-  State<PersonOverview> createState() => _PersonOverviewState();
-}
+  /// Who the gateway says they are, once it has.
+  final OoPerson? person;
 
-class _PersonOverviewState extends State<PersonOverview> {
-  Future<AccountEntry?>? _account;
+  /// The signed-in person's session, on their own page.
+  final UserSessionSummary? session;
 
-  @override
-  void initState() {
-    super.initState();
-    if (!widget.own) _account = _read();
-  }
+  /// The local account of this name, for who manages accounts.
+  final AccountEntry? account;
+  final bool reading;
 
-  Future<AccountEntry?> _read() async {
-    final name = widget.person!.split(':').last;
-    final accounts = await AccessApi(widget.board).accounts();
-    return accounts.where((account) => account.name == name).firstOrNull;
-  }
+  /// Why there is no more to show.
+  final String? note;
 
   @override
   Widget build(BuildContext context) {
-    final tokens = OoTokens.of(context);
-    if (!widget.own) {
-      return FutureBuilder<AccountEntry?>(
-        future: _account,
-        builder: (context, snapshot) {
-          final account = snapshot.data;
-          return ListView(
-            padding: const EdgeInsets.all(24),
-            children: [
-              Text('Person ID: ${widget.person}'),
-              const SizedBox(height: 8),
-              if (snapshot.hasError)
-                Text(
-                  snapshot.error is AccessRefused
-                      ? (snapshot.error! as AccessRefused).reason
-                      : 'The accounts are not open to this account.',
-                  style: TextStyle(color: tokens.muted),
-                )
-              else if (snapshot.connectionState != ConnectionState.done)
-                const LinearProgressIndicator()
-              else if (account == null)
-                Text(
-                  'No local account has this name; it is a person a directory knows.',
-                  style: TextStyle(color: tokens.muted),
-                )
-              else ...[
-                Text('Account ${account.state}'),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final group in account.groups)
-                      Chip(label: Text(group)),
-                    if (account.groups.isEmpty) const Text('no groups'),
-                  ],
-                ),
-              ],
-            ],
-          );
-        },
-      );
-    }
-    final session = widget.board.userSession;
-    if (session == null) {
-      return const Padding(
-        padding: EdgeInsets.all(24),
-        child: Text('Demo data · no signed-in operator'),
-      );
-    }
-    final expires = DateTime.fromMillisecondsSinceEpoch(
-      (session.expiresAt * 1000).round(),
-      isUtc: true,
-    );
+    final muted = TextStyle(color: OoTokens.of(context).muted);
+    final person = this.person;
+    final session = this.session;
+    final username =
+        person?.name ??
+        session?.name ??
+        (ref.kind == 'account' ? ref.id : null);
+    final groups = session?.groups ?? {...?person?.groups, ...?account?.groups};
+    final known = session != null || person != null || account != null;
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
-        Text('Person ID: ${session.personId}'),
-        const SizedBox(height: 6),
-        Text(
-          'Access expires: ${expires.toLocal()} '
-          '(${ooRelativeTime(session.expiresAt)})',
-        ),
-        const SizedBox(height: 14),
-        Text('DIRECTORY GROUPS', style: ooSectionLabel(context)),
-        const SizedBox(height: 6),
-        if (session.groups.isEmpty)
-          Text('None.', style: TextStyle(color: tokens.muted))
-        else
-          Wrap(
-            spacing: 6,
-            children: [
-              for (final group in session.groups) Chip(label: Text(group)),
-            ],
+        if (username != null && username.isNotEmpty)
+          OoFact('Username', revealInvisible(username)),
+        if (person?.firstName case final first?)
+          OoFact('First name', revealInvisible(first)),
+        if (person?.lastName case final last?)
+          OoFact('Last name', revealInvisible(last)),
+        if (person?.email case final email?)
+          OoFact('Email', revealInvisible(email), copyable: true),
+        if (account case final account?) OoFact('Account', account.state),
+        if (known)
+          OoFact.of(
+            'Groups',
+            groups.isEmpty
+                ? Text('None', style: muted)
+                : Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final group in groups)
+                        Chip(
+                          label: Text(revealInvisible(group)),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                    ],
+                  ),
+          ),
+        if (session case final session?)
+          OoFact(
+            'Access expires',
+            ooRelativeTime(session.expiresAt),
+            exact: ooExactTime(session.expiresAt),
+          )
+        else if (person != null)
+          switch (person.lastSeen) {
+            final seen? => OoFact(
+              'Last seen',
+              ooRelativeTime(seen),
+              exact: ooExactTime(seen),
+            ),
+            null => const OoFact('Last seen', 'Has not signed in'),
+          },
+        OoFact('Person ID', person?.id ?? ref.id, copyable: true),
+        if (reading) const LinearProgressIndicator(),
+        if (note case final note?)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(note, style: muted),
           ),
       ],
     );

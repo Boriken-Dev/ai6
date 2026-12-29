@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 
 import '../forms/form_host.dart';
 import '../main.dart';
+import '../widgets/oo_principals.dart' show OoPerson;
 import '../wire/vocabularies.dart';
 
 /// A change the gateway refused, in its words.
@@ -390,6 +391,16 @@ class AccessApi {
     return AccessAnswer.fromJson(
       _ok(await board.accessRequest('GET', '/v1/user/access/check?$query')),
     );
+  }
+
+  /// Who [subject] is (`person:ID` or `account:NAME`), as the gateway tells this account; `null`
+  /// when it knows no such person or is older than the question.
+  Future<OoPerson?> person(String subject) async {
+    final response = await board.accessRequest(
+      'GET',
+      '/v1/user/principals/${Uri.encodeComponent(subject)}',
+    );
+    return response.statusCode == 404 ? null : OoPerson.fromJson(_ok(response));
   }
 
   Future<List<AccountEntry>> accounts() async {

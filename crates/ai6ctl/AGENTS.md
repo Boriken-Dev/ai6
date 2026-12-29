@@ -50,7 +50,8 @@ the policy asks for after it comes from `UNEX_CODE` or standard input, as for `l
   authorized Operations and last check-in from `GET /v1/stations`, then the host's
   resources: header `STATION\tHEALTH\tHQS\tRUNNING/CAPACITY\tROLES\tOPERATIONS\tSEEN_UNIX\t
   CPU_PERCENT\tCPUS\tLOAD_1M\tMEM_FREE_MB\tMEM_TOTAL_MB\tSAMPLED_UNIX` (one line, no
-  spaces); a figure the Station did not report prints `unknown`.
+  spaces); a figure the Station did not report prints `unknown`. Under a Station, a line for each Source it
+  polls: `  source OPERATION/NAME: STATE[ at STEP[: ERROR]]; began …, finished …, succeeded …`, `never` for none.
 - `ai6ctl stations stopping ID... --reason TEXT [--for 15m]` marks Stations stopped on purpose (`PUT
   /v1/user/stations/ID/stopped`; `--all`: each that checks in now) and `ai6ctl stations resuming ID...` (`--all`:
   each marked) ends the mark. One call per Station; exits 1 when any was refused. `ai6ctl stations` prints the mark.

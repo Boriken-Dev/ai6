@@ -162,7 +162,7 @@ async fn a_person_sees_what_they_hold_on_ms_own_reports() {
     );
 }
 
-async fn signed_in_as(served: &Served, person: &str) -> String {
+pub(crate) async fn signed_in_as(served: &Served, person: &str) -> String {
     crate::issue_access_token_record(
         std::sync::Arc::new(served.registry.clone()),
         person.to_owned(),

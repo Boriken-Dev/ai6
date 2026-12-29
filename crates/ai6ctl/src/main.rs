@@ -66,7 +66,7 @@ use ai6::wire::sleepers::{
     FireRequest, LastWindow, SleeperFired, SleeperList, SleeperState, SleeperTrigger,
 };
 use ai6::wire::trials::{QueueTrial, QueuedTrial};
-use ai6::wire::{BoardMission, BoardRun, BoardStation, MissionRun, StationBoard};
+use ai6::wire::{BoardMission, BoardRun, BoardSourcePoll, BoardStation, MissionRun, StationBoard};
 use clap::{Args, Parser, Subcommand};
 use reqwest::{Client, Method, StatusCode, Url};
 use serde::Deserialize;
@@ -2229,7 +2229,7 @@ async fn execute(
             match command {
                 None => {
                     let board = stations(&client, &server, &token).await?;
-                    print_stations(&board);
+                    print_stations(&board, describe::now());
                 }
                 Some(stations_pairing::StationsCommand::Pair { station, command }) => {
                     stations_pairing::run_pair(&client, &server, &token, station, command).await?;
@@ -6767,7 +6767,7 @@ fn agent_roles_request(
     Ok(client.get(url).bearer_auth(access_token))
 }
 
-fn print_stations(board: &StationBoard) {
+fn print_stations(board: &StationBoard, now: f64) {
     println!(
         "STATION\tHEALTH\tHQS\tRUNNING/CAPACITY\tROLES\tOPERATIONS\tSEEN_UNIX\t\
          CPU_PERCENT\tCPUS\tLOAD_1M\tMEM_FREE_MB\tMEM_TOTAL_MB\tSAMPLED_UNIX"
@@ -6793,6 +6793,9 @@ fn print_stations(board: &StationBoard) {
                 }
             );
         }
+        for poll in &station.source_polls {
+            println!("  {}", source_line(poll, now));
+        }
         print_settings(station.settings.as_ref(), "  ");
         for theater in &station.theaters {
             policy::print_findings(&theater.findings, "  ");
@@ -6806,6 +6809,41 @@ fn print_stations(board: &StationBoard) {
         }
     }
     print_settings(board.gateway_settings.as_ref(), "gateway ");
+}
+
+/// How one Source's polls go: how the last one ended, then when one last began, finished and
+/// succeeded.
+fn source_line(poll: &BoardSourcePoll, now: f64) -> String {
+    let when = |at: Option<f64>| at.map_or_else(|| "never".to_owned(), |at| describe::age(now, at));
+    let mut line = format!(
+        "source {}/{}: {}",
+        plain(&poll.operation_id),
+        plain(&poll.source),
+        plain(&poll.state.replace('_', " "))
+    );
+    if let Some(failed) = &poll.failed {
+        // While a poll runs, the failure is the one before it.
+        if poll.state == "running" {
+            line.push_str(", the last one failed");
+        }
+        line.push_str(&format!(" at {}", plain(&failed.step)));
+        if let Some(error) = &failed.error {
+            line.push_str(&format!(": {}", plain(error)));
+        }
+    }
+    line.push_str(&format!(
+        "; began {}, finished {}, succeeded {}",
+        when(poll.last_started),
+        when(poll.last_completed),
+        when(poll.last_ok)
+    ));
+    if let Some(until) = poll.deferred_until {
+        line.push_str(&format!(", held back until {}", describe::age(now, until)));
+    }
+    if let Some(moved) = poll.cursor_updated {
+        line.push_str(&format!(", cursor moved {}", describe::age(now, moved)));
+    }
+    line
 }
 
 /// What a Station's or the gateway's settings are against the policy in force: each finding, then each notice.
@@ -7679,6 +7717,52 @@ mod tests {
             station_row(&station, Some("worker"))
                 .ends_with("\tunknown\tunknown\tunknown\tunknown\tunknown\tunknown"),
             "a Station that reports no resources"
+        );
+    }
+
+    #[test]
+    fn a_source_s_line_tells_a_failed_poll_from_one_that_stopped() {
+        let poll = |value: serde_json::Value| -> BoardSourcePoll {
+            let mut whole = serde_json::json!({
+                "operation_id": "G", "source": "gh", "every": 60.0, "state": "ok"
+            });
+            for (key, value) in value.as_object().unwrap() {
+                whole[key] = value.clone();
+            }
+            serde_json::from_value(whole).unwrap()
+        };
+        assert_eq!(
+            source_line(
+                &poll(serde_json::json!({
+                    "state": "failed", "last_started": 90.0, "last_completed": 95.0,
+                    "last_ok": 30.0, "deferred_until": 160.0,
+                    "failed": {"step": "fetch", "error": "timed out\u{1b}[2J"}
+                })),
+                100.0
+            ),
+            "source G/gh: failed at fetch: timed out\u{fffd}[2J; began 90 (10 s ago), \
+             finished 95 (5 s ago), succeeded 30 (70 s ago), held back until 160 (in 60 s)"
+        );
+        assert_eq!(
+            source_line(
+                &poll(serde_json::json!({
+                    "state": "running", "last_started": 40.0, "failed": {"step": "deliver"}
+                })),
+                100.0
+            ),
+            "source G/gh: running, the last one failed at deliver; began 40 (60 s ago), \
+             finished never, succeeded never"
+        );
+        assert_eq!(
+            source_line(
+                &poll(serde_json::json!({
+                    "last_started": 10.0, "last_completed": 11.0, "last_ok": 11.0,
+                    "cursor_updated": 5.0
+                })),
+                100.0
+            ),
+            "source G/gh: ok; began 10 (90 s ago), finished 11 (89 s ago), \
+             succeeded 11 (89 s ago), cursor moved 5 (95 s ago)"
         );
     }
 

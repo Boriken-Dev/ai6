@@ -96,7 +96,7 @@ pub(crate) struct Reads {
 /// One line of the description.
 pub(crate) type Line = (&'static str, String);
 
-fn age(now: f64, at: f64) -> String {
+pub(crate) fn age(now: f64, at: f64) -> String {
     let secs = now - at;
     if secs >= 0.0 {
         format!("{} ({} s ago)", at as i64, secs as i64)
@@ -671,7 +671,7 @@ pub(crate) fn explain(kind: Kind, id: &str, now: f64, reads: &Reads) -> Vec<Line
     lines
 }
 
-fn now() -> f64 {
+pub(crate) fn now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())

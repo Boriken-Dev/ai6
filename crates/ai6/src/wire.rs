@@ -404,11 +404,60 @@ pub struct BoardStation {
     /// Operations this user may read.
     #[serde(default)]
     pub queue: Vec<BoardQueueEntry>,
+    /// How the polls of each Source go, of the Operations the person may read. Only the
+    /// Headquarters Station polls, so any other has none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default)]
+    pub source_polls: Vec<BoardSourcePoll>,
     /// Set while a person or a deploy has said the Station is stopped on purpose: until when, by
     /// whom and why. Nobody is woken for its silence until then; the mark is shown wherever the
     /// Station is, since it hides a fault if it is forgotten.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<StationStopped>,
+}
+
+/// How the polls of one Source go, as the Station that polls it last reported.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema, guatiao::ToValue)]
+pub struct BoardSourcePoll {
+    /// The Operation the Source is of.
+    pub operation_id: String,
+    /// The Source's name in it.
+    pub source: String,
+    /// `never_ran`, `running`, `ok` or `failed`.
+    pub state: String,
+    /// The interval between polls, in seconds.
+    pub every: f64,
+    /// When the last poll began, as Unix seconds; absent when none has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_started: Option<f64>,
+    /// When a poll last finished, failed or not, as Unix seconds; absent when none has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_completed: Option<f64>,
+    /// When a poll last succeeded, as Unix seconds; absent when none has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_ok: Option<f64>,
+    /// When it is polled next, as Unix seconds, while its tracker's rate limit holds it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred_until: Option<f64>,
+    /// When how far it was read last moved, as Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor_updated: Option<f64>,
+    /// How the last finished poll failed, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<BoardPollFailure>,
+}
+
+/// How a Source's poll failed.
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema, guatiao::ToValue,
+)]
+pub struct BoardPollFailure {
+    /// The step it failed at: `build`, `cursor`, `fetch`, `deliver` or `cursor-store`.
+    pub step: String,
+    /// What it said, on one bounded line; only for a person who reads the Station, since a tracker
+    /// may name an address in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 /// A Station stopped on purpose, as the board and the gateway name it.

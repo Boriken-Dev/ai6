@@ -1820,6 +1820,7 @@ pub(crate) mod tests {
                     } else {
                         BTreeMap::new()
                     },
+                    email: (lookup.value == "ortiz-007").then(|| "ana@example.org".to_owned()),
                     name: lookup.value,
                     ..Person::default()
                 }))

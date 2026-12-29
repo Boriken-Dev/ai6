@@ -101,7 +101,7 @@ Future<void> _pump(WidgetTester tester, Widget body) async {
 
 void main() {
   const tabs = {
-    'overview': ('Overview', 'CONFIGURATION'),
+    'overview': ('Overview', 'SOURCE POLLS'),
     'theaters': ('Theaters', 'Theater build-box'),
     'charge': ('Charge', 'No charge keeps this area.'),
     'settings': ('Runtime settings', 'Execution'),
@@ -120,6 +120,15 @@ void main() {
       }
     });
   }
+
+  testWidgets('the overview tab ends with the configuration of the Station', (
+    tester,
+  ) async {
+    await _open(tester, '/stations?station_id=$_hq&tab=overview');
+    await tester.drag(find.text('SOURCE POLLS'), const Offset(0, -600));
+    await tester.pumpAndSettle();
+    expect(find.text('CONFIGURATION'), findsOneWidget);
+  });
 
   testWidgets('a tab pick is a history entry of its own and Back returns', (
     tester,

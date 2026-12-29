@@ -23,6 +23,7 @@ import '../theme/oo_tokens.dart';
 import 'green_ink_moved.dart';
 import 'green_ink_reason.dart';
 import 'note_limit.dart';
+import '../widgets/oo_fact.dart';
 import '../widgets/oo_inline.dart';
 import '../widgets/oo_one_row.dart';
 
@@ -1645,14 +1646,14 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
               : null,
         ),
         const SizedBox(height: 8),
-        _RequestFact(
+        OoFact(
           request.question ? 'If nobody answers' : 'If nobody signs',
           request.unsigned,
           exact: request.expiresAt > 0 ? ooExactTime(request.expiresAt) : null,
         ),
-        _RequestFact('Revision', '${request.revision}'),
+        OoFact('Revision', '${request.revision}'),
         if (request.recommended case final recommended?)
-          _RequestFact('Recommended', revealInvisible(recommended)),
+          OoFact('Recommended', revealInvisible(recommended)),
         if (request.options.isNotEmpty) ...[
           const SizedBox(height: 12),
           Text(
@@ -1777,50 +1778,6 @@ Iterable<String> _hidden(Object? value) sync* {
       for (final item in value) {
         yield* _hidden(item);
       }
-  }
-}
-
-/// One row of a request's card: what it is about, and what it says, under a rule.
-class _RequestFact extends StatelessWidget {
-  const _RequestFact(this.name, this.value, {this.exact});
-
-  final String name;
-  final String value;
-
-  /// The whole date and time behind [value], where it names one.
-  final String? exact;
-
-  @override
-  Widget build(BuildContext context) {
-    final said = Text(value);
-    return MergeSemantics(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Divider(height: 1),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SizedBox(
-                  width: 144,
-                  child: Text(
-                    name,
-                    style: TextStyle(color: OoTokens.of(context).muted),
-                  ),
-                ),
-                Expanded(
-                  child: exact == null
-                      ? said
-                      : Tooltip(message: exact, child: said),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }
 

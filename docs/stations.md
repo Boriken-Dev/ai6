@@ -399,8 +399,8 @@ audited. The same settings hold the Station's resource limits, `min_free_memory_
 same view or through `PUT /v1/user/stations/{id}/settings`; the Station publishes them at check-in and placement
 applies them to the Station and each Theater it reaches. `GET /v1/stations` on Universal Exports returns the signed-in user's authorized
 view of Station health, roles, capacity, the Operations each Station serves, the Theaters
-each Station reaches and the current Headquarters Station; host and process details are
-omitted.
+each Station reaches, how the polls of each [Source](chief-of-station.md#sources-that-do-not-poll) go and the
+current Headquarters Station; host and process details are omitted.
 
 ## The `/internal` token
 

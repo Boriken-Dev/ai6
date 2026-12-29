@@ -6,6 +6,7 @@ import '../controls/mission_actions.dart';
 import '../main.dart';
 import '../routes/oo_route.dart';
 import '../stations/station_health.dart';
+import '../stations/station_sources.dart';
 import '../theme/oo_theme.dart';
 import 'missions_board.dart';
 import 'oo_document_view.dart';
@@ -108,7 +109,7 @@ List<(MissionGroup, RunSummary?)> runsHere(
 /// One Station: whether it is online, when it last checked in, its roles, its load, its
 /// resources as last sampled and its Theaters, with its Chief of Station's report and a button
 /// to start a Mission in each Operation it serves. [detailed] adds the Runs running there,
-/// each a link to its Mission.
+/// each a link to its Mission, and how the polls of each Source go.
 class StationCard extends StatelessWidget {
   const StationCard({
     required this.station,
@@ -230,6 +231,16 @@ class StationCard extends StatelessWidget {
             ),
             if (detailed)
               StationRunsHere(station: station, board: board, onRoute: onRoute),
+            if (station.sourcePolls.isNotEmpty)
+              if (detailed)
+                StationSources(station: station)
+              else ...[
+                const SizedBox(height: 2),
+                Text(
+                  sourcePollsLine(station.sourcePolls),
+                  style: text.bodySmall,
+                ),
+              ],
             if (station.theaters.isNotEmpty) ...[
               const SizedBox(height: 10),
               Wrap(

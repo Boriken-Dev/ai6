@@ -12,6 +12,10 @@ class OoPerson {
     required this.label,
     this.name = '',
     this.groups = const [],
+    this.firstName,
+    this.lastName,
+    this.email,
+    this.lastSeen,
   });
 
   /// The directory's person ID, as an access rule names it.
@@ -24,11 +28,24 @@ class OoPerson {
   final String name;
   final List<String> groups;
 
+  /// Of one person read alone, where their directory gives them; the address only when this
+  /// account may read it.
+  final String? firstName;
+  final String? lastName;
+  final String? email;
+
+  /// When they last used the gateway, as Unix seconds; `null` when they have not, or it does not say.
+  final double? lastSeen;
+
   factory OoPerson.fromJson(Map<String, dynamic> json) => OoPerson(
     id: json['id'] as String,
     label: json['label'] as String,
     name: json['name'] as String? ?? '',
     groups: (json['groups'] as List<dynamic>? ?? const []).cast<String>(),
+    firstName: json['first_name'] as String?,
+    lastName: json['last_name'] as String?,
+    email: json['email'] as String?,
+    lastSeen: (json['last_seen'] as num?)?.toDouble(),
   );
 }
 

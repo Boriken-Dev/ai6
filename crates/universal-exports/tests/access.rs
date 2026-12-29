@@ -1574,3 +1574,23 @@ async fn a_second_factor_is_reset_for_a_chief_only_by_a_chief() {
         assert_eq!(status, StatusCode::NOT_FOUND, "{person}");
     }
 }
+
+#[tokio::test]
+async fn an_account_is_told_by_name_to_who_manages_accounts_and_to_itself() {
+    let h = staffed_over(&["account:boss"], Keys::with(&["guest", "svc"])).await;
+    let acc = login(&h.base, "acc").await;
+    let guest = login(&h.base, "guest").await;
+    let svc = "/v1/user/principals/account:svc";
+    let (status, told) = call(&h, &acc, Method::GET, svc, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{told}");
+    assert_eq!(told["label"], "svc", "an account the directory has not");
+    assert_eq!(told["name"], "svc");
+    assert!(told.get("last_seen").is_none(), "{told}");
+    let (status, _) = call(&h, &guest, Method::GET, svc, None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let missing = "/v1/user/principals/account:none";
+    let (status, _) = call(&h, &acc, Method::GET, missing, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&h, &guest, Method::GET, missing, None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "not told that there is none");
+}

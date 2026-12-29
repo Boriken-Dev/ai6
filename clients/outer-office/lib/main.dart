@@ -690,6 +690,18 @@ class MissionBoard extends ChangeNotifier
             stationId: 'station-control-01',
             healthy: true,
             headquarters: true,
+            sourcePolls: [
+              SourcePoll(
+                operationId: 'G',
+                source: 'jira',
+                state: 'ok',
+                every: 60,
+                lastStarted: _demoNow() - 42,
+                lastCompleted: _demoNow() - 41,
+                lastOk: _demoNow() - 41,
+                cursorUpdated: _demoNow() - 7200,
+              ),
+            ],
             seen: _demoNow() - 2,
             roles: ['control', 'execution'],
             running: 2,
