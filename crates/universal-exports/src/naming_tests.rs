@@ -1676,7 +1676,7 @@ fn nothing_waits_in_a_configuration_of_files() {
         "[agent.007]\nhandler = \"claude\"\nenv = { HTTPS_PROXY = \"http://old.example\" }\n",
     );
     let source = ai6::FileProvider::new(directory.path());
-    assert!(held(&source, &[]).unwrap().is_empty());
+    assert!(held(&source, Some(&[])).unwrap().is_empty());
 }
 
 /// The yes counts for what the person read: what was changed meanwhile is shown, and waits for a yes of its own.
@@ -1834,6 +1834,7 @@ async fn what_was_judged_is_what_is_stored_for_every_writer() {
     for token in [&rig.served.viewer, &rig.served.operator] {
         let person = crate::identity::resolve_user(&rig.gateway, token)
             .await
+            .map_err(|error| error.message)
             .unwrap();
         source
             .put(at.0, at.1, at.2, &agent("http://old.example"))
@@ -1846,6 +1847,7 @@ async fn what_was_judged_is_what_is_stored_for_every_writer() {
             vec![(at.0, at.2.to_owned(), agent("http://old.example"))],
         )
         .await
+        .map_err(|error| error.message)
         .unwrap();
         let changed = agent("http://other.example");
         source.put(at.0, at.1, at.2, &changed).unwrap();

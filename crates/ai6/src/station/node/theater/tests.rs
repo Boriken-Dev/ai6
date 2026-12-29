@@ -113,9 +113,8 @@ fn a_command_whose_record_cannot_be_written_is_not_run() {
     assert_eq!(held[0].actor, "station:a");
     assert_eq!(held[0].resource.as_deref(), Some("station:b"));
     assert!(
-        held[0]
-            .target
-            .contains(r#"verb=exec argc=3 argv=["rm","-rf","scratch"]"#),
+        held[0].target.contains("verb=exec argc=3 ")
+            && held[0].target.ends_with(r#" argv=["rm","-rf","scratch"]"#),
         "{}",
         held[0].target
     );

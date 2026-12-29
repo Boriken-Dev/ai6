@@ -1389,8 +1389,10 @@ async fn a_cards_confirm_is_a_yes_to_the_places_it_showed() {
         let status = frames.last().unwrap()["proposal"]["status"].clone();
         let expected = if moved { "held" } else { "done" };
         assert_eq!(status, expected, "{tool}: {frames:?}");
-        let stored = source.roster().unwrap();
-        let agent = format!("{:?}", stored.agents().get("007"));
+        let stored = source
+            .definitions(ConfigRecord::Agent, &ai6::ConfigScope::Global)
+            .unwrap();
+        let agent = stored.records[0].1.to_string();
         assert_eq!(agent.contains("Reads the wiki."), !moved, "{tool}: {agent}");
     }
 }
