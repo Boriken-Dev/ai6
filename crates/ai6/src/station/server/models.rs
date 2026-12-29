@@ -369,8 +369,9 @@ fn of_account(
 
 /// Runs `question` with the environment a Run on `route` would start with: its own `env` and
 /// the secrets it names, leased for the question alone and revoked after it. No account is
-/// claimed. The question also gets the values the leases put there, so what it reports can be
-/// kept free of them.
+/// claimed: whatever serves the route, its secrets go where its variables say, so each of those is
+/// one a person with the right to the secrets has saved. The question also gets the values the
+/// leases put there, so what it reports can be kept free of them.
 pub(super) fn with_route<T>(
     state: &DaemonState,
     agent: &Agent,
@@ -383,7 +384,7 @@ pub(super) fn with_route<T>(
     environment.extend(routed.env.clone());
     let before = environment.clone();
     let unreviewed = super::moved_requests::unreviewed(state, &routed, &[], &environment);
-    super::moved_requests::check_unpooled(state, None, &routed, Some(route), &unreviewed)?;
+    super::moved_requests::check_route(&routed, route, &unreviewed)?;
     credentials::issue_for_listing(state, holder, &routed, route, &mut environment)?;
     let leased: Vec<String> = environment
         .iter()
