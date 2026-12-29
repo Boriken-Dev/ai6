@@ -109,6 +109,10 @@ type Reader = Arc<dyn Fn(&AccountState) -> Read + Send + Sync>;
 #[derive(Default)]
 pub(super) struct UsageReads {
     kept: Mutex<BTreeMap<String, (i64, Read)>>,
+    /// The login each account leads to, for those that name one: accounts over one login are read
+    /// once for all, so a provider that just refused it through one is not believed to have room by
+    /// a reading made through another.
+    logins: Mutex<BTreeMap<String, String>>,
     /// One lock per account, held while it is read.
     flights: Mutex<BTreeMap<String, Arc<Mutex<()>>>>,
     /// Set while a beat's answers run, so the beat never starts a second one beside it.
@@ -127,6 +131,12 @@ impl UsageReads {
     pub(super) fn read_with(&self, reader: impl Fn(&AccountState) -> Read + Send + Sync + 'static) {
         *locked(&self.reader) = Some(Arc::new(reader));
     }
+}
+
+/// Takes `logins` as the login each account this Station declares leads to, by its
+/// `pool/account`.
+pub(super) fn know_logins(state: &DaemonState, logins: BTreeMap<String, String>) {
+    *locked(&state.usage_reads.logins) = logins;
 }
 
 /// Whether no pass runs; `true` marks one running until [`end`].
@@ -195,7 +205,11 @@ pub(super) fn tend(state: &DaemonState) {
 /// read it. One reading at a time is made per account, and an ask that waits for it takes its
 /// answer.
 pub(super) fn read(state: &DaemonState, account: &AccountRef, trigger: Trigger) -> Option<Reading> {
-    let key = account.to_string();
+    let name = account.to_string();
+    let key = locked(&state.usage_reads.logins)
+        .get(&name)
+        .cloned()
+        .unwrap_or(name);
     let keep = i64::try_from(state.roster.settings().usage.keep.0.as_secs()).unwrap_or(i64::MAX);
     let standing = || {
         let now = state.clock.now();
@@ -763,6 +777,7 @@ mod tests {
             max_concurrent: None,
             labels: BTreeMap::new(),
             sealed_login: false,
+            login: None,
         }
     }
 

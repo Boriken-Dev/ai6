@@ -207,6 +207,11 @@ column ai6_rec_access_tokens session_cookie boolean NO
 column ai6_rec_access_tokens sign_in text YES 
 column ai6_rec_access_tokens station_run text YES 
 column ai6_rec_access_tokens token_id text NO 
+column ai6_rec_account_logins account text NO 
+column ai6_rec_account_logins coqui_db_revision bigint NO 0
+column ai6_rec_account_logins login text NO 
+column ai6_rec_account_logins pool text NO 
+column ai6_rec_account_logins station text NO 
 column ai6_rec_accounts account text NO 
 column ai6_rec_accounts coqui_db_revision bigint NO 0
 column ai6_rec_accounts daily_tokens bytea NO 
@@ -1077,6 +1082,7 @@ index ai6_oo_preferences_pkey ai6_oo_preferences CREATE UNIQUE INDEX ai6_oo_pref
 index ai6_principals_pkey ai6_principals CREATE UNIQUE INDEX ai6_principals_pkey ON ai6_principals USING btree (id)
 index ai6_rec_access_tokens_digest ai6_rec_access_tokens CREATE UNIQUE INDEX ai6_rec_access_tokens_digest ON ai6_rec_access_tokens USING btree (digest)
 index ai6_rec_access_tokens_pkey ai6_rec_access_tokens CREATE UNIQUE INDEX ai6_rec_access_tokens_pkey ON ai6_rec_access_tokens USING btree (token_id)
+index ai6_rec_account_logins_pkey ai6_rec_account_logins CREATE UNIQUE INDEX ai6_rec_account_logins_pkey ON ai6_rec_account_logins USING btree (pool, account, station)
 index ai6_rec_accounts_pkey ai6_rec_accounts CREATE UNIQUE INDEX ai6_rec_accounts_pkey ON ai6_rec_accounts USING btree (pool, account)
 index ai6_rec_api_keys_pkey ai6_rec_api_keys CREATE UNIQUE INDEX ai6_rec_api_keys_pkey ON ai6_rec_api_keys USING btree (id)
 index ai6_rec_approvals_pkey ai6_rec_approvals CREATE UNIQUE INDEX ai6_rec_approvals_pkey ON ai6_rec_approvals USING btree (operation, id)

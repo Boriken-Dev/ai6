@@ -328,7 +328,7 @@ fn standing_of(
             .as_ref()
             .filter(|row| !row.windows.is_empty())
             .map(|row| row.highest_use_for(route.model.as_deref(), now, unknown_use)),
-        active: best.as_ref().map_or(0, |row| row.live_claims(now).count()),
+        active: best.as_ref().map_or(0, |row| row.runs_on_login(now)),
         last_used: best.as_ref().and_then(|row| row.last_used),
         priority: route.priority,
     };

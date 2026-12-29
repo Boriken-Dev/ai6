@@ -717,7 +717,10 @@ pub(super) fn lineage(state: &DaemonState, operation: Option<&str>) -> Vec<Strin
 pub(in super::super) fn declare(state: &DaemonState) {
     let mut declared = std::collections::BTreeSet::new();
     let mut batch = Vec::new();
-    let pools = state.station.credentials.catalog().into_iter();
+    let mut logins = BTreeMap::new();
+    let catalog = state.station.credentials.catalog();
+    let secrets = catalog.map(LoadoutCatalog::secrets).unwrap_or_default();
+    let pools = catalog.into_iter();
     for pool in pools.flat_map(|catalog| catalog.pools()) {
         let operations: Vec<String> = state
             .roster
@@ -741,6 +744,10 @@ pub(in super::super) fn declare(state: &DaemonState) {
                 profile.notices = notices;
             }
             let reference = AccountRef::new(pool.id(), account.name());
+            profile.login = login_names::login_of(state, &secrets, pool, account);
+            if let Some(login) = &profile.login {
+                logins.insert(reference.to_string(), login.clone());
+            }
             declared.insert(reference.clone());
             batch.push((reference, profile));
             if cfg!(windows)
@@ -767,6 +774,7 @@ pub(in super::super) fn declare(state: &DaemonState) {
             }
         }
     }
+    super::super::usage_reads::know_logins(state, logins);
     declaring::declare_together(
         &*state.intake,
         &state.station_id,

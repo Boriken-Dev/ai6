@@ -41,6 +41,7 @@ pub(crate) use self::usage::*;
 
 mod claims;
 mod declaring;
+mod login_names;
 mod routing;
 #[cfg(test)]
 mod test_support;
@@ -445,5 +446,6 @@ mod tests {
     // Accounts of a kind an account provider defines, as the Station applies and reads them.
 
     mod relay;
+    mod shared_login;
     mod sign_in;
 }

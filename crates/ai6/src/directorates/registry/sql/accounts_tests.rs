@@ -9,15 +9,15 @@ use coqui_db::Value;
 
 use super::db::SCHEMA_VERSION;
 use super::moves_tests::{
-    columns, has_table, insert, int, killed_at, make_earlier, make_version_4, make_version_5,
-    make_version_6, opened_together, raw, statements_of, text,
+    columns, forget, has_table, insert, int, killed_at, make_earlier, make_version_4,
+    make_version_5, make_version_6, opened_together, raw, statements_of, text,
 };
 use super::tests::on_each_database;
 use super::{SqlOptions, SqlRegistry};
 use crate::directorates::q::{Account, AccountKind, AccountPool, PoolStrategy};
 use crate::directorates::registry::accounts::{
-    AccountClaimRequest, AccountRef, AccountState, AccountStore, AccountUse, LoginRequestAction,
-    QuotaWindow,
+    AccountClaimRequest, AccountProfile, AccountRef, AccountState, AccountStore, AccountUse,
+    LoginRequestAction, QuotaWindow,
 };
 use crate::directorates::registry::store::FileRegistry;
 
@@ -460,6 +460,7 @@ fn a_claim_a_renewal_and_the_board_send_the_statements_they_need() {
             claimed <= 18 && renewed <= 9 && read <= 4,
             "{claimed} statements for a claim, {renewed} for a renewal, {read} for the board"
         );
+        eprintln!("{claimed} for a claim, {renewed} for a renewal, {read} for the board");
     });
 }
 
@@ -509,8 +510,118 @@ fn a_thousand_random_steps_answer_as_the_registry_of_files_does() {
     });
 }
 
+/// Declares the accounts of [`random_steps`], each over the login `login` gives it.
+fn lead(registry: &dyn AccountStore, login: impl Fn(&str) -> Option<String>) {
+    let pool = pool(&CAPS);
+    for (name, _) in CAPS {
+        let mut profile = AccountProfile::of(&pool, name, Vec::new()).unwrap();
+        profile.login = login(name);
+        registry
+            .declare_account(&AccountRef::new("team", name), "s0", &profile)
+            .unwrap();
+    }
+}
+
+/// The oracle is a Registry that is told of no login, which counts as every build before did.
+#[test]
+fn accounts_that_each_have_a_login_of_their_own_behave_as_they_did() {
+    on_each_database(|location| {
+        let folder = tempfile::tempdir().unwrap();
+        let sql = SqlRegistry::open(location).unwrap();
+        let files = FileRegistry::open(folder.path());
+        lead(&sql, |name| Some(format!("login-of-{name}")));
+        lead(&files, |_| None);
+        random_steps(&sql, &files, 11, 500);
+    });
+}
+
+#[test]
+fn accounts_over_one_login_answer_as_the_registry_of_files_does() {
+    on_each_database(|location| {
+        let folder = tempfile::tempdir().unwrap();
+        let sql = SqlRegistry::open(location).unwrap();
+        let files = FileRegistry::open(folder.path());
+        for registry in [&sql as &dyn AccountStore, &files] {
+            lead(registry, |name| {
+                Some(if name > "b" { "m" } else { "l" }.to_owned())
+            });
+        }
+        random_steps(&sql, &files, 23, 500);
+    });
+}
+
+/// A database of the build before has no table of logins, and gets one when this build opens it;
+/// what that build reads of an account says nothing of its login.
+#[test]
+fn a_database_of_an_earlier_build_gets_the_table_of_logins_and_its_accounts_go_on() {
+    on_each_database(|location| {
+        const LOGINS: &str = "ai6_rec_account_logins";
+        let account = AccountRef::new("team", "a");
+        let request =
+            |mission: &str| AccountClaimRequest::new(&pool(&[("a", Some(1))]), "s", mission, TTL);
+        let registry = SqlRegistry::open(location).unwrap();
+        lead(&registry, |_| Some("name-of-it".to_owned()));
+        let of_it = "SELECT count(*) FROM ai6_rec_account_logins WHERE login = 'name-of-it'";
+        assert_eq!(int(&raw(location), of_it), 4);
+        let kept = raw(location)
+            .read_one(
+                "SELECT profiles FROM ai6_rec_accounts WHERE account = 'a'",
+                &[],
+            )
+            .unwrap();
+        let Some(Value::Bytes(kept)) = kept[0].get(0) else {
+            panic!("the profiles are bytes: {kept:?}");
+        };
+        let known = b"claude-oauth-token".as_slice();
+        let holds = |text: &[u8]| kept.windows(text.len()).any(|part| part == text);
+        assert!(holds(known) && !holds(b"name-of-it"));
+        assert!(
+            registry
+                .claim_account(&request("m1"), 0.0)
+                .unwrap()
+                .is_some()
+        );
+        drop(registry);
+
+        raw(location)
+            .write(|tx| {
+                tx.batch(&format!("DROP TABLE {LOGINS}"))?;
+                forget(tx, "ai6_records_account_logins")
+            })
+            .unwrap();
+        // A handle that makes no table goes on as the build before does.
+        let lacking = SqlOptions::default().into_builder().migrate(false).build();
+        let lacking = lacking.open_sql_registry(location).unwrap();
+        assert_eq!(lacking.accounts().unwrap().len(), 4);
+        assert_eq!(lacking.claim_account(&request("m2"), 0.0).unwrap(), None);
+        lacking.limit_account(&account, clock() + 600.0).unwrap();
+        assert!(lacking.clear_account_limit(&account).unwrap());
+        lacking.withdraw_account(&account, "s0").unwrap();
+        assert!(!has_table(&raw(location), LOGINS));
+        drop(lacking);
+
+        let registry = SqlRegistry::open(location).unwrap();
+        assert_eq!(
+            int(&raw(location), "SELECT max(version) FROM ai6_schema"),
+            SCHEMA_VERSION,
+            "an earlier build still opens it"
+        );
+        assert_eq!(registry.accounts().unwrap()[0].active.len(), 1);
+        lead(&registry, |_| Some("name-of-it".to_owned()));
+        assert_eq!(int(&raw(location), of_it), 4);
+        assert_eq!(
+            registry.accounts().unwrap()[3].runs_on_login(clock()),
+            1,
+            "the Run the earlier build put on another account over it"
+        );
+    });
+}
+
+const CAPS: [(&str, Option<usize>); 4] =
+    [("a", Some(1)), ("b", Some(2)), ("c", Some(3)), ("d", None)];
+
 fn random_steps(sql: &SqlRegistry, files: &FileRegistry, seed: u64, steps: usize) {
-    let caps = [("a", Some(1)), ("b", Some(2)), ("c", Some(3)), ("d", None)];
+    let caps = CAPS;
     let strategies = [
         PoolStrategy::Headroom,
         PoolStrategy::RoundRobin,
