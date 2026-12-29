@@ -304,10 +304,21 @@ fn retention_of(
         .unwrap_or_default())
 }
 
+/// Without the roster nobody can tell a standing Sleeper's Mission, which stays, from the rest.
+fn no_roster() -> Refused {
+    refused(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "the roster cannot be read, so the Missions its standing Sleepers run in are not known; \
+         nothing was listed or deleted",
+    )
+}
+
 /// `POST /v1/user/operations/{operation_id}/missions/purge` with `{"dry_run": false}`: lists the
 /// Missions the Operation's retention makes due, and with `dry_run` false deletes them as the
 /// Station's own pass would (at most the per-pass maximum), each audited on its own after one
-/// record for the pass. Needs `mission.delete`; `409` when the Operation sets no retention.
+/// record for the pass. A standing Sleeper's Mission is named as kept, and never due. Needs
+/// `mission.delete`; `409` when the Operation sets no retention, `503` when the roster cannot be
+/// read.
 pub(crate) async fn purge_missions(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -321,13 +332,25 @@ pub(crate) async fn purge_missions(
     let now = unix_timestamp()?;
 
     let (store, scope) = (registry.clone(), operation.to_string());
-    let (kept, due, more) = tokio::task::spawn_blocking(move || {
+    let roster = gateway.roster.clone().ok_or_else(no_roster)?;
+    // Read now: a Sleeper made standing since the last pass keeps its Mission too.
+    let snapshot = tokio::task::spawn_blocking(move || roster.load(""))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| no_roster())?;
+    let (kept_for, found) = tokio::task::spawn_blocking(move || {
         let policy = retention_of(store.as_ref(), &scope)?;
         let Some(kept) = policy.settled_missions else {
             return Ok(None);
         };
-        let (due, more) = store.settled_before(&scope, now - kept.as_secs_f64(), policy.max_per_pass)?;
-        Ok::<_, std::io::Error>(Some((kept, due, more)))
+        let sleepers = snapshot.roster.operation(&scope).map(|found| &found.sleepers);
+        let standing = match sleepers {
+            Ok(sleepers) => ai6::standing_missions(store.as_ref(), &scope, sleepers)?,
+            Err(_) => std::collections::BTreeMap::new(),
+        };
+        let cutoff = now - kept.as_secs_f64();
+        let found = store.settled_before(&scope, cutoff, policy.max_per_pass, &standing)?;
+        Ok::<_, std::io::Error>(Some((kept, found)))
     })
     .await
     .map_err(|_| ApiError::internal())?
@@ -342,9 +365,10 @@ pub(crate) async fn purge_missions(
     let mut answer = Purged {
         operation_id: operation.to_string(),
         dry_run: request.dry_run,
-        kept_for_secs: kept.as_secs(),
-        due,
-        more,
+        kept_for_secs: kept_for.as_secs(),
+        due: found.due,
+        more: found.more,
+        kept: found.kept,
         attempts: Vec::new(),
     };
     if request.dry_run || answer.due.is_empty() {

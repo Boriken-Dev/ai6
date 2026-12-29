@@ -3661,10 +3661,13 @@ pub trait PurgeStore: BriefStore + RunStore {   // in RegistryBackend; one trans
     fn run_revision(&self, run_id: &str) -> io::Result<Option<u64>>           // from the Run record
     /// The done and failed Missions of an Operation that settled before `cutoff` (Unix seconds), oldest first, at most
     /// `most`, and whether more were due. Settled = the end of its last Run, else its brief's RFC 3339 `created`;
-    /// neither, or a live Run, leaves it out.
-    fn settled_before(&self, operation: &str, cutoff: f64, most: Limit) -> io::Result<(Vec<Due>, bool)>
+    /// neither, or a live Run, leaves it out. One of `standing` (Mission UID -> Sleeper, from `standing_missions`) is never
+    /// due and is answered in `kept`.
+    fn settled_before(&self, operation: &str, cutoff: f64, most: Limit, standing: &BTreeMap<String, String>) -> io::Result<DueMissions>
 }
 // A revision is 53 bits of a hash, so it travels in JSON exactly.
+#[non_exhaustive] pub struct DueMissions { pub due: Vec<Due>, pub more: bool, pub kept: Vec<KeptMission> }
+#[non_exhaustive] pub struct KeptMission { pub mission_id: String, pub handle: String, pub sleeper: String }
 #[non_exhaustive] pub struct Removed { pub operation: Option<String>, pub handle: Option<String>,
                                        pub counts: BTreeMap<String, u64> /* by purge::kinds::*, nonzero only */ }
 impl Removed { pub fn count(&self, kind: &str) -> u64; pub fn total(&self) -> u64 }
@@ -3679,7 +3682,7 @@ default `DEFAULT_MAX_PER_PASS` = 100) and `resolve()` gives `RetentionPolicy { s
 max_per_pass: Limit }` (`Operation.retention`, `OperationPolicy.retention`, so the check-in carries it;
 `cutoff(now)`). The Headquarters Station's pass (`station::server::retention::tend`) purges what `settled_before`
 lists, after one `retention.purge` audit record (actor and resource `station:ID`, target `OP=N,...`), and files a
-`control` `retention.done` timeline event per Operation.
+`control` `retention.done` timeline event per Operation (`kept`: the handles of the standing Sleepers' Missions it passed over).
 
 A Station drops a finished Mission (done, failed, blown, abandoned) from its book at its next check-in
 when the Registry no longer has its brief, whichever Station or gateway deleted it; a Mission that came
@@ -5050,6 +5053,8 @@ pub fn window_of(brief: &Brief) -> Option<&str>;   // the window a Sleeper's bri
 pub const SLEEPER_BRIEF_SOURCE: &str = "sleeper";
 
 // Sweeps (`ai6::directorates::registry::sweeps`): a Sleeper with `sweep = NAME` lists the item Reports
+/// Mission UID -> Sleeper of each standing order in `sleepers` that is not disabled: what retention keeps.
+pub fn standing_missions<R: BriefStore + SleeperStore + ?Sized>(registry: &R, operation: &str, sleepers: &BTreeMap<String, Sleeper>) -> io::Result<BTreeMap<String, String>>;
 // of Source NAME (kind `source-item`, Operation scope) after its settled cursor, oldest change first
 // (provider time as an instant when it reads as ISO 8601, else as written, then item ID), at most
 // `[registry.limits.sleepers] sweep_items` (50; `Limit`, profile-compared). A scheduled or hand-run

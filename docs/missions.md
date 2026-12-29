@@ -268,18 +268,22 @@ The `retention` table takes these keys:
 
 A Mission is old once its last Run ended that long ago, or once its brief was made when it never had a
 Run; a brief with neither time is never purged, and neither is a Mission that is queued, working or has
-a live Run. The Headquarters Station (the elected one, so two Stations never purge at once) runs a pass at
+a live Run. The Mission of a standing [Sleeper](#sleepers) that is not disabled stays however old it is, since the
+Sleeper's next window is a run of it. The Headquarters Station (the elected one, so two Stations never purge at once) runs a pass at
 each check-in: it writes one audit record, action `retention.purge` on `station:ID`, whose target names
 each Operation and how many Missions it loses (`G=3,H=1`), and then deletes the Missions through the same
 delete as above, so spend is kept and a tombstone left. Each Operation's timeline gets a `control`
-`retention.done` event with the pass, the Missions removed, those skipped and what went. A pass that finds
+`retention.done` event with the pass, the Missions removed, those skipped, what went, and the standing
+Sleepers' Missions it `kept`. A pass that finds
 nothing writes nothing. `max_per_pass` keeps a first pass over a long history from holding the Registry;
 the rest goes on the next passes.
 
 `ai6ctl missions purge --operation OP` (or `POST .../missions/purge` with `{}`) lists what a pass would
-remove now, from the retention the Station last checked in with, and `--dry-run` says so; nothing is
+remove now, from the retention the Station last checked in with, and each Mission it keeps for a standing
+Sleeper (`kept`, with the Sleeper's name); `--dry-run` says so, and nothing is
 deleted. Running the pass by hand needs `mission.delete` and `--yes` (`{"dry_run": false}`): one audit
-record for the run, then each delete audited as above. An Operation with no retention answers `409`.
+record for the run, then each delete audited as above. An Operation with no retention answers `409`, and
+a gateway that cannot read the roster `503`: it cannot tell which Missions a Sleeper keeps.
 
 ## Searching Missions
 
@@ -2015,8 +2019,9 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
   Run otherwise, as it does when the provider refuses the resume; the timeline says which
   (`sleeper`, `resumed` or `started`, with the window). `resume` without `standing` is refused when
   the roster loads.
-- **A deleted standing Mission.** Deleting a standing Sleeper's Mission, by hand or by the Operation's
-  retention, stops the Sleeper: a deleted Mission is never started again. The list names it
+- **A deleted standing Mission.** Deleting a standing Sleeper's Mission stops the Sleeper: a deleted
+  Mission is never started again. The Operation's retention passes over it while the Sleeper is not
+  disabled, so only a person deletes it. The list names it
   (`deleted_mission`, `DELETED_MISSION`), authorizing the Sleeper is refused with 422 and running it now
   with 409, both naming it, and a window that comes is on the timeline as `skipped` with the same words,
   once. Authorizing it again starts nothing. `ai6ctl sleeper renew G nightly-deps`, `ai6 sleeper renew`,

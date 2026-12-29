@@ -743,9 +743,11 @@ fn settled_missions_are_listed_oldest_first_when_kept_long_enough(store: &dyn St
     );
     let cutoff = NOW - 1_000.0;
 
-    let (due, more) = registry
-        .settled_before("G", cutoff, Limit::UNBOUNDED)
+    let none = std::collections::BTreeMap::new();
+    let found = registry
+        .settled_before("G", cutoff, Limit::UNBOUNDED, &none)
         .unwrap();
+    let (due, more) = (found.due, found.more);
     let ids: Vec<&str> = due.iter().map(|due| due.mission_id.as_str()).collect();
     assert_eq!(ids, [older.as_str(), old.as_str()], "oldest first");
     assert!(!more);
@@ -754,7 +756,10 @@ fn settled_missions_are_listed_oldest_first_when_kept_long_enough(store: &dyn St
         assert!(!ids.contains(&kept.as_str()), "{kept} is not due");
     }
 
-    let (due, more) = registry.settled_before("G", cutoff, Limit::at(1)).unwrap();
+    let found = registry
+        .settled_before("G", cutoff, Limit::at(1), &none)
+        .unwrap();
+    let (due, more) = (found.due, found.more);
     assert_eq!(
         due.iter()
             .map(|due| due.mission_id.as_str())
@@ -764,10 +769,25 @@ fn settled_missions_are_listed_oldest_first_when_kept_long_enough(store: &dyn St
     assert!(more, "another was due");
     assert!(
         registry
-            .settled_before("G", NOW - 20_000.0, Limit::UNBOUNDED)
+            .settled_before("G", NOW - 20_000.0, Limit::UNBOUNDED, &none)
             .unwrap()
-            .0
+            .due
             .is_empty()
+    );
+    // One a standing Sleeper runs in is kept, and takes no place of the bound.
+    let standing = [(older.clone(), "weekly".to_owned())].into();
+    let found = registry
+        .settled_before("G", cutoff, Limit::at(1), &standing)
+        .unwrap();
+    assert_eq!((found.due.len(), found.more), (1, false));
+    assert_eq!(found.due[0].mission_id, old);
+    assert_eq!(found.kept.len(), 1);
+    assert_eq!(
+        (
+            found.kept[0].mission_id.as_str(),
+            found.kept[0].sleeper.as_str()
+        ),
+        (older.as_str(), "weekly")
     );
 }
 
@@ -806,7 +826,11 @@ fn a_mission_with_no_run_settled_when_its_brief_was_made(store: &dyn Store) {
     let new = made("new", "2099-01-01T00:00:00Z");
     let undated = made("undated", "");
     let garbled = made("garbled", "last tuesday");
-    let (due, _) = registry.settled_before("G", NOW, Limit::UNBOUNDED).unwrap();
+    let none = std::collections::BTreeMap::new();
+    let found = registry
+        .settled_before("G", NOW, Limit::UNBOUNDED, &none)
+        .unwrap();
+    let due = found.due;
     let ids: Vec<&str> = due.iter().map(|due| due.mission_id.as_str()).collect();
     assert_eq!(ids, [old.as_str()], "{new} {undated} {garbled}");
 }

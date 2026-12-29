@@ -198,7 +198,8 @@ the policy asks for after it comes from `UNEX_CODE` or standard input, as for `l
   `DELETE /v1/user/runs/{run}`.
 - `ai6ctl missions purge --operation O [--dry-run] [--yes]` posts `{"dry_run": ...}` to `.../missions/purge` and prints
   `would delete<TAB>HANDLE<TAB>UID` per Mission the Operation's retention makes due, or with `--yes` `deleted HANDLE: ...`
-  per Mission (a refused one on stderr, exit `1`); `--dry-run` and `--yes` conflict.
+  per Mission (a refused one on stderr, exit `1`), and `kept<TAB>HANDLE<TAB>UID<TAB>standing Sleeper NAME runs in it` per
+  Mission it passes over; `--dry-run` and `--yes` conflict.
 - `ai6ctl missions search [--operation O] [--agent A] [--state new|held|claimed|done|failed]
   [--handle H] [--ticket K] [--text WORDS] [--limit N]` gets `/v1/missions/search` and prints
   `HANDLE<TAB>STATE<TAB>OPERATION<TAB>TITLE` per Mission, and `<TAB>OUTCOME` after a finished one (how the

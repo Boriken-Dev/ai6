@@ -17,6 +17,7 @@ backend_tests!(
     an_operation_with_no_retention_loses_nothing,
     a_pass_removes_at_most_the_bound_oldest_first,
     only_headquarters_purges,
+    a_standing_sleepers_mission_stays_until_the_sleeper_is_disabled,
 );
 
 const AGENTS: &str = "[agent.007]\nhandler = \"mock-agent\"\n";
@@ -43,14 +44,22 @@ const ONE_HOUR: &str = "[operation.G.retention]\nsettled_missions = \"1h\"\n";
 /// A Mission of Operation G whose one Run closed `ago` seconds before the Station's clock, and
 /// whose brief is settled as `state`: `done`, `failed`, or `None` for one still working.
 fn settled(registry: &dyn TestRegistry, tag: &str, ago: i64, state: Option<&str>) -> String {
+    settled_as(registry, tag, ago, state, &MissionEntry::person(Some("G")))
+}
+
+/// [`settled`], entered as `entry`.
+fn settled_as(
+    registry: &dyn TestRegistry,
+    tag: &str,
+    ago: i64,
+    state: Option<&str>,
+    entry: &MissionEntry,
+) -> String {
     let brief: Brief = serde_json::from_value(serde_json::json!({
         "title": tag, "id": tag, "operation": "G"
     }))
     .unwrap();
-    let uid = registry
-        .enter_brief(&brief, &MissionEntry::person(Some("G")))
-        .unwrap()
-        .key();
+    let uid = registry.enter_brief(&brief, entry).unwrap().key();
     registry
         .claim_with_lease(
             Some(&uid),
@@ -226,4 +235,48 @@ fn only_headquarters_purges(store: &dyn Store) {
     assert!(gone(&*registry, &old));
     assert_eq!(passes(&*registry).len(), 1);
     assert_eq!(passes(&*registry)[0].actor, "station:station-a");
+}
+
+fn a_standing_sleepers_mission_stays_until_the_sleeper_is_disabled(store: &dyn Store) {
+    let root = tempfile::tempdir().unwrap();
+    let registry = store.handle();
+    let settings = format!(
+        "{ONE_HOUR}max_per_pass = 1\n[operation.G.sleepers.weekly]\nschedule = \"0 3 * * 0\"\n\
+         title = \"Tidy\"\nprompt = \"Go.\"\nagent = \"007\"\nstanding = true\n"
+    );
+    let hq = station(root.path(), "hq", store.handle(), &settings);
+    let sleeper = hq.roster.operation("G").unwrap().sleepers["weekly"].clone();
+    registry
+        .authorize_sleeper("G", "weekly", &sleeper, "operator", NOW - 90_000)
+        .unwrap();
+    let entry = MissionEntry::standing("G", "weekly");
+    let standing = settled_as(&*registry, "weekly", 90_000, Some("done"), &entry);
+
+    // Alone it makes no pass, and it takes no place of the bound from another.
+    tend(&hq, true);
+    assert!(passes(&*registry).is_empty());
+    let other = settled(&*registry, "other", 7_200, Some("done"));
+    tend(&hq, true);
+    assert!(gone(&*registry, &other));
+    let kept = registry.filed_brief(&standing).unwrap().expect("it stays");
+    let events = registry.timeline_events("G").unwrap();
+    let done: Vec<_> = events
+        .iter()
+        .filter(|event| event.action == "retention.done")
+        .collect();
+    assert_eq!(done.len(), 1, "{done:?}");
+    assert_eq!(
+        done[0].detail[TimelineDetailKey::Kept],
+        kept.brief.shown_handle(),
+        "the pass says what it kept"
+    );
+
+    let by = "person:operator";
+    assert!(
+        registry
+            .set_sleeper_disabled("G", "weekly", true, by, NOW)
+            .unwrap()
+    );
+    tend(&hq, true);
+    assert!(gone(&*registry, &standing), "nothing runs in it any more");
 }
