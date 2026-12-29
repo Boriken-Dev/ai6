@@ -1,5 +1,5 @@
-//! A credential written in a pool's accounts or in a secret provider's settings, moved into a Registry secret as the
-//! record is written. Of the families that hold a provider's settings these are the two whose references a Station reads.
+//! A credential written in a pool's accounts, or in the settings of a secret provider, an Operation's Source, a Theater's
+//! transport or an Agent's handler, moved into a Registry secret as the record is written.
 //!
 //! The gateway holds no sealing key, so it asks the Stations that hold the scope's key to put each
 //! value (`SecretRequest::Put`, as `POST /v1/user/secrets/requests` does), then stores the record
@@ -12,7 +12,8 @@
 //! write no longer references, or whose record is removed, is retired (`retired = true`), never deleted at
 //! once: [`Gateway::sweep_moved_credentials`] asks its value removed only when the request that put the
 //! value and the one that put its replacement report `Done`, and deletes the record when the removal does.
-//! The sweep is idempotent and every gateway replica may run it.
+//! The sweep is idempotent and every gateway replica may run it. A write that names a retired one again, an older version
+//! of its record put back, makes it live once more ([`named_again`]).
 //!
 //! Nothing here is per process: the requests, their answers and the records are in the Registry and the
 //! configuration store, so any gateway replica can take a write or sweep.
@@ -89,7 +90,7 @@ pub(crate) struct Moved {
     /// What asked them, to take them back.
     sealer: Sealer,
     /// What a dry run says would move (`pool.<id>.account.<name>.<key> would be sealed under scope <scope>`, or
-    /// `secret_provider.<name>.<setting> ...`).
+    /// `<family>.<key>.<setting> ...`).
     pub(crate) would: Vec<String>,
     /// What the answer reports of the secrets made: each that lists no Operation.
     pub(crate) notes: Vec<String>,
@@ -225,14 +226,20 @@ pub(crate) async fn audit_asked(
 }
 
 /// The families whose credentials a write moves.
-const MOVING: [ConfigRecord; 2] = [ConfigRecord::Pool, ConfigRecord::SecretProvider];
+const MOVING: [ConfigRecord; 5] = [
+    ConfigRecord::Pool,
+    ConfigRecord::SecretProvider,
+    ConfigRecord::Operation,
+    ConfigRecord::Theater,
+    ConfigRecord::Agent,
+];
 
 /// How a write of `definition`, a record of `record`, moves the credentials written in it: `None` when it moves none.
-/// A secret provider's own are read for no Operation, so they are sealed under the `global` key.
+/// Those of a provider's settings are read by the Station itself, for no Run, so they are sealed under the `global` key.
 fn moving(record: ConfigRecord, definition: &StoredRecord) -> Option<pieces::PoolSealing> {
     match record {
         ConfigRecord::Pool => pieces::pool_sealing(definition).filter(|pool| pool.allowed),
-        ConfigRecord::SecretProvider => Some(pieces::PoolSealing {
+        record if MOVING.contains(&record) => Some(pieces::PoolSealing {
             allowed: true,
             scope: "global".to_owned(),
             operations: Vec::new(),
@@ -301,7 +308,7 @@ pub(crate) fn still_written(
         )
 }
 
-/// A credential's place as an answer names it: `pool.gw.account.a.api_key`, `secret_provider.v.password`.
+/// A credential's place as an answer names it: `pool.gw.account.a.api_key`, `operation.G.sources.tracker.token`.
 fn spoken(place: &SecretPlace) -> String {
     let account = if place.record == ConfigRecord::Pool {
         "account."
@@ -314,6 +321,92 @@ fn spoken(place: &SecretPlace) -> String {
         place.key,
         place.steps.join(".")
     )
+}
+
+/// The secrets made for the record `key` of `record` that `definition` names, the stored record does not, and a write
+/// retired: a version from before is put back. Each `[secret]` record comes without its `retired`, to be stored with
+/// `definition`. A pool's are left as they are.
+///
+/// The inner `Err` is why `definition` cannot be stored: the credential one of them held is gone, or about to be, so
+/// the record would name nothing.
+pub(crate) async fn named_again(
+    source: &Arc<dyn ai6::ConfigProvider>,
+    scope: &ConfigScope,
+    (record, key): (ConfigRecord, &str),
+    definition: &StoredRecord,
+) -> Result<Result<Vec<(String, StoredRecord)>, String>, ApiError> {
+    if record == ConfigRecord::Pool || !MOVING.contains(&record) {
+        return Ok(Ok(Vec::new()));
+    }
+    let place = SecretPlace {
+        record,
+        scope: scope_label(scope),
+        key: key.to_owned(),
+        steps: Vec::new(),
+    };
+    let mut names = BTreeSet::new();
+    references(definition.value(), &mut names);
+    names.retain(|name| place.is_sealed_name_of_record(name));
+    if names.is_empty() {
+        return Ok(Ok(Vec::new()));
+    }
+    let (source, scope) = (source.clone(), scope.clone());
+    tokio::task::spawn_blocking(move || {
+        let stored = crate::roster::stored_record(source.as_ref(), record, &scope, &place.key)?;
+        let mut again = Vec::new();
+        for name in names {
+            if stored
+                .as_ref()
+                .is_some_and(|stored| pieces::references_secret(stored, &name))
+            {
+                continue;
+            }
+            let find = |scope| {
+                crate::roster::stored_record(source.as_ref(), ConfigRecord::Secret, scope, &name)
+            };
+            let gone = match find(&scope)? {
+                // One made for another record is judged by the right to name it alone.
+                Some(held)
+                    if made_for(&held, &name, &scope)
+                        .is_none_or(|made| (made.record, &made.key) != (record, &place.key)) =>
+                {
+                    false
+                }
+                Some(held) if is_retired(&held) && held.get("remove_request").is_none() => {
+                    let mut live = held;
+                    live.remove("retired");
+                    again.push((name.clone(), live));
+                    false
+                }
+                Some(held) => is_retired(&held),
+                None => scope == ConfigScope::Global || find(&ConfigScope::Global)?.is_none(),
+            };
+            if gone {
+                return Ok(Err(format!(
+                    "it names the secret {name:?}, whose credential was replaced and is removed: type the credential again, or name another secret"
+                )));
+            }
+        }
+        Ok(Ok(again))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_: ai6::RosterError| ApiError::unavailable())
+}
+
+/// The secrets `value` names as `{ secret = "<name>" }`, wherever in it.
+fn references(value: &ai6::guatiao::Value, into: &mut BTreeSet<String>) {
+    use ai6::guatiao::{List, Map, TryAsRef};
+    if let Some(list) = TryAsRef::<List>::try_as_ref(value) {
+        list.iter().for_each(|item| references(item, into));
+    } else if let Some(map) = TryAsRef::<Map>::try_as_ref(value) {
+        if map.len() == 1
+            && let Some(name) = map.get("secret").and_then(TryAsRef::<str>::try_as_ref)
+        {
+            into.insert(name.to_owned());
+        }
+        map.iter().for_each(|entry| references(entry.value(), into));
+    }
 }
 
 /// Finds the credentials written in `definition`, the record `key` of `record`, and, unless `dry_run`, asks the Stations
@@ -617,8 +710,8 @@ pub(crate) fn mark_change(
 }
 
 /// Every name a record of any scope may use for a secret or a Registry value, read once: the text of every pool,
-/// loadout, overlay, Agent and secret provider, and the `key` of every `[secret]` record that reads a Registry value
-/// under another name (an alias). A pass over many secrets asks this set, not the source, for each.
+/// loadout, overlay, Agent, Operation, Theater and secret provider, and the `key` of every `[secret]` record that reads
+/// a Registry value under another name (an alias). A pass over many secrets asks this set, not the source, for each.
 struct Named(BTreeSet<String>);
 
 impl Named {
@@ -640,6 +733,8 @@ impl Named {
                 ConfigRecord::Loadout,
                 ConfigRecord::Overlay,
                 ConfigRecord::Agent,
+                ConfigRecord::Operation,
+                ConfigRecord::Theater,
                 ConfigRecord::SecretProvider,
             ] {
                 match source.definitions(family, &scope) {

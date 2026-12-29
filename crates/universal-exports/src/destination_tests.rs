@@ -3,7 +3,10 @@
 
 use std::sync::Arc;
 
+use ai6::directorates::q::sealing::{Marks, Recipient, Scope, SealingKey, Trust, Vault};
 use ai6::directorates::registry::backend::*;
+use ai6::directorates::registry::sealed::StationSealingKey;
+use ai6::directorates::registry::store::FileRegistry;
 use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
@@ -53,6 +56,8 @@ pub(crate) struct Rig {
     pub(crate) served: Served,
     pub(crate) source: Arc<SqlProvider>,
     pub(crate) gateway: crate::Gateway,
+    /// The Station `a`, which holds the `global` scope key; none in a rig nobody can seal in.
+    station: Option<Vault>,
     _directory: CaseDir,
 }
 
@@ -64,15 +69,66 @@ async fn rig() -> Rig {
 
 /// [`rig`] with `roles` for its people.
 pub(crate) async fn rig_as(roles: &str) -> Rig {
+    rig_over(roles, None, false).await
+}
+
+/// The right to the secrets' records and values, which a write that types a credential needs.
+pub(crate) const SECRET_RIGHTS: &str = r#"
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:secret"
+    role = "managers"
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:secrets"
+    role = "managers"
+"#;
+
+/// [`rig`] where the operator has the right to the secrets and Station `a` can seal one.
+pub(crate) async fn sealing_rig() -> Rig {
+    rig_over(&format!("{ROLES}{SECRET_RIGHTS}"), None, true).await
+}
+
+/// When the Station of [`sealing_rig`] made its key and answers, in Unix seconds.
+const SEALED_AT: f64 = 1_790_000_000.0;
+
+/// [`rig`] with `roles` for its people, over the roster at `location` (a SQLite file of its own when none), with a
+/// Station that seals when `seals`.
+pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -> Rig {
     let directory = CaseDir::new();
-    let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+    let location = location.map_or_else(
+        || format!("sqlite:{}", directory.path().join("roster.db").display()),
+        str::to_owned,
+    );
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     let mut kept = None;
     let served = served_configured(roles, Some(source.clone()), None, |gateway| {
+        let gateway = if seals {
+            gateway.secret_trust(Trust::unsigned())
+        } else {
+            gateway
+        };
         kept = Some(gateway.clone());
         gateway
     })
     .await;
+    let station = seals.then(|| {
+        let registry: Arc<dyn RegistryBackend> =
+            Arc::new(FileRegistry::open(served.directory.path()));
+        let key = Arc::new(SealingKey::generate());
+        registry
+            .publish_sealing_key(&StationSealingKey::new("a", key.public_key().to_text()))
+            .unwrap();
+        let station = Vault::builder(registry, "a", key)
+            .trust(Trust::unsigned())
+            .marks(Arc::new(Marks::in_memory()))
+            .build();
+        station
+            .put_scope_key(&Scope::global(), &[Recipient::named("a")], SEALED_AT)
+            .unwrap();
+        station
+    });
     let account = json!({"id": "gateway_accounts", "name": "g", "version": "0", "digest": "",
     "kinds": ["account_provider"],
     "account_kinds": [{"id": "test-gateway", "title": "t", "provides": ["anthropic-api"],
@@ -101,6 +157,8 @@ pub(crate) async fn rig_as(roles: &str) -> Rig {
         json!({"id": id, "name": id, "version": "0", "digest": "", "kinds": [kind],
         "schema": {"type": "object", "properties": {
             "token": {"type": "string", "x-sensitive": true, "x-section": section},
+            "opener": {"type": "string", "x-sensitive": true, "x-section": section},
+            "password_note": {"type": "string", "x-section": section},
             "remote": {"type": "string", "x-section": section}
         }}})
     };
@@ -124,6 +182,7 @@ pub(crate) async fn rig_as(roles: &str) -> Rig {
                 "providers": [account, secret("vault"), secret("other"), handler,
                     marked("vaulted", "ai6_safehouse", "operation"),
                     marked("tracker", "ai6_source", "operation"),
+                    marked("link", "host_exec", "theater"),
                     forge,
                     marked("marked", "ai6_agent_handler", "agent")]}))
             .unwrap(),
@@ -133,6 +192,7 @@ pub(crate) async fn rig_as(roles: &str) -> Rig {
         served,
         source,
         gateway: kept.unwrap(),
+        station,
         _directory: directory,
     }
 }
@@ -149,7 +209,18 @@ impl Rig {
             .unwrap();
     }
 
-    fn stored(&self, record: ConfigRecord, key: &str) -> Value {
+    /// The value of the secret `reference` names, once the Station has done what waits for it.
+    pub(crate) fn sealed(&self, reference: &Value) -> String {
+        let station = self.station.as_ref().unwrap();
+        station.serve_requests(SEALED_AT).unwrap();
+        let name = reference["secret"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no reference: {reference}"));
+        let read = station.read_value_in(name, Some(&Scope::global())).unwrap();
+        read.value.as_str().to_owned()
+    }
+
+    pub(crate) fn stored(&self, record: ConfigRecord, key: &str) -> Value {
         let found = self
             .source
             .definitions(record, &ConfigScope::Global)
@@ -776,7 +847,7 @@ async fn an_inherited_credential_is_not_taken_to_a_childs_own_source() {
 
 #[tokio::test]
 async fn an_agents_env_is_compared_beside_its_handler_settings() {
-    let rig = rig().await;
+    let rig = sealing_rig().await;
     rig.seed(AT_AGENT.0, AT_AGENT.1, &agent());
     let mut sent = agent();
     sent["handler_settings"]["token"] = json!("<redacted>");
@@ -790,10 +861,8 @@ async fn an_agents_env_is_compared_beside_its_handler_settings() {
     .await;
     sent["env"]["BASE"] = json!(OLD);
     rig.accepted("agent/007", &sent).await;
-    assert_eq!(
-        rig.stored(AT_AGENT.0, AT_AGENT.1)["handler_settings"]["token"],
-        PLANTED
-    );
+    let kept = rig.stored(AT_AGENT.0, AT_AGENT.1);
+    assert_eq!(rig.sealed(&kept["handler_settings"]["token"]), PLANTED);
     let mut typed = agent();
     typed["env"]["BASE"] = json!(NEW);
     rig.accepted("agent/007", &typed).await;
@@ -837,7 +906,7 @@ impl Rig {
 
 #[tokio::test]
 async fn a_routed_agents_own_secret_is_on_no_read_and_is_kept_by_a_write() {
-    let rig = rig().await;
+    let rig = sealing_rig().await;
     rig.seed(AT_AGENT.0, AT_AGENT.1, &routed_with_its_own());
     // Of an Agent that names no handler at all, any reported one may take the settings.
     let based = json!({"extends": "007", "handler_settings": {"token": PLANTED, "remote": OLD}});
@@ -860,7 +929,10 @@ async fn a_routed_agents_own_secret_is_on_no_read_and_is_kept_by_a_write() {
         rig.accepted(&format!("agent/{key}"), &sent).await;
         let mut after = stored;
         after["description"] = json!("described");
-        assert_eq!(rig.stored(AT_AGENT.0, key), after);
+        let mut kept = rig.stored(AT_AGENT.0, key);
+        assert_eq!(rig.sealed(&kept["handler_settings"]["token"]), PLANTED);
+        kept["handler_settings"]["token"] = json!(PLANTED);
+        assert_eq!(kept, after);
         let kept = rig.read(&format!("resources/agent/{key}/history")).await;
         assert!(!kept.to_string().contains(PLANTED), "{kept}");
     }
@@ -870,7 +942,7 @@ async fn a_routed_agents_own_secret_is_on_no_read_and_is_kept_by_a_write() {
 
 #[tokio::test]
 async fn a_routed_agents_kept_secret_goes_to_no_other_handler_or_environment() {
-    let rig = rig().await;
+    let rig = sealing_rig().await;
     rig.seed(AT_AGENT.0, AT_AGENT.1, &routed_with_its_own());
     let mut read = routed_with_its_own();
     read["handler_settings"]["token"] = json!("<redacted>");
@@ -904,7 +976,9 @@ async fn a_routed_agents_kept_secret_goes_to_no_other_handler_or_environment() {
     sent["route"] = json!([{"handler": "marked", "env": {"BASE": OLD}}, own]);
     rig.accepted("agent/007", &sent).await;
     let stored = rig.stored(AT_AGENT.0, AT_AGENT.1);
-    assert_eq!(stored["handler_settings"]["token"], PLANTED);
+    assert_eq!(rig.sealed(&stored["handler_settings"]["token"]), PLANTED);
+    let own = &stored["route"][1]["handler_settings"]["token"];
+    assert_eq!(rig.sealed(own), "its-own");
 }
 
 /// With a route to a handler no host reports, nothing says which settings are its secrets: no text is shown.

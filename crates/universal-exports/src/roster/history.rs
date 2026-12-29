@@ -294,9 +294,12 @@ mod tests {
     #[cfg(feature = "cli")]
     #[tokio::test]
     async fn a_providers_credential_shows_in_no_history_and_in_no_effective_operation() {
+        use ai6::ConfigProvider as _;
+
         let directory = crate::controls::tests::CaseDir::new();
         let (source, _) = sql_source(&directory);
-        let served = served_with_roster(&format!("{ROLES}{CONFIG_ROLES}"), Some(source)).await;
+        let served =
+            served_with_roster(&format!("{ROLES}{CONFIG_ROLES}"), Some(source.clone())).await;
         let check_in = |id: &str| {
             let provider = json!({
                 "id": id, "name": id, "version": "0", "kinds": ["ai6_source"], "digest": "",
@@ -310,16 +313,17 @@ mod tests {
         served.registry.check_in("hq", check_in("tracker")).unwrap();
         let planted = "hunter2-planted";
         for board in ["first", "second"] {
-            let (status, answer) = post_apply(
-                &served,
-                json!({"records": [{"kind": "operations", "key": "G", "definition": {
-                    "path": "/srv/g", "sources": {"desk": {
+            // Stored as from before a write sealed one.
+            source
+                .put(
+                    ai6::ConfigRecord::Operation,
+                    &ai6::ConfigScope::Global,
+                    "G",
+                    &crate::rec(json!({"path": "/srv/g", "sources": {"desk": {
                         "provider": "tracker", "unlock": planted, "board": board
-                    }}
-                }}]}),
-            )
-            .await;
-            assert_eq!(status, StatusCode::OK, "{answer}");
+                    }}})),
+                )
+                .unwrap();
         }
         let read = async |path: &str| {
             let answer = call(&served, &served.operator, reqwest::Method::GET, path, None).await;

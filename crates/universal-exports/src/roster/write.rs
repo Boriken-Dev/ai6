@@ -23,12 +23,16 @@ pub(crate) async fn records(
             .await
             .unwrap_or_default()
     };
-    // The policy in force, to say which settings of the assistant record differ from it, and which of a secret
-    // provider's hold a credential as a value.
-    let policy = if matches!(
+    // The policy in force, to say which settings of the assistant record differ from it, and which of a provider's hold
+    // a credential as a value.
+    let provides = matches!(
         record,
-        ConfigRecord::Assistant | ConfigRecord::SecretProvider
-    ) {
+        ConfigRecord::SecretProvider
+            | ConfigRecord::Operation
+            | ConfigRecord::Theater
+            | ConfigRecord::Agent
+    );
+    let policy = if provides || record == ConfigRecord::Assistant {
         let gateway = gateway.clone();
         tokio::task::spawn_blocking(move || gateway.effective_policy().ok())
             .await
@@ -53,11 +57,11 @@ pub(crate) async fn records(
             .map(|(key, mut definition)| RosterRecord {
                 // The revision is of what is stored; what is shown holds no credential.
                 revision: token(Some(&definition)),
-                settings_differ: match (&policy, record) {
-                    (Some(policy), ConfigRecord::SecretProvider) => {
-                        written_credentials(policy, &key, &definition, &reports)
+                settings_differ: match &policy {
+                    Some(policy) if provides => {
+                        written_credentials(policy, (record, &key), &definition, &reports)
                     }
-                    (Some(policy), _) => definition
+                    Some(policy) => definition
                         .read::<AssistantSettings>()
                         .map(|settings| {
                             policy
@@ -68,7 +72,7 @@ pub(crate) async fn records(
                                 .collect()
                         })
                         .unwrap_or_default(),
-                    _ => Vec::new(),
+                    None => Vec::new(),
                 },
                 key,
                 definition: {
@@ -90,15 +94,14 @@ pub(crate) async fn records(
     }))
 }
 
-/// What `policy` says of the credentials the secret provider record `key` holds written as a value: the settings are
+/// What `policy` says of the credentials the settings of `record`'s `key` hold written as a value: the settings are
 /// named, never the texts.
 fn written_credentials(
     policy: &ai6::directorates::m::policies::EffectivePolicy,
-    key: &str,
+    (record, key): (ConfigRecord, &str),
     definition: &StoredRecord,
     reports: &ai6::providers::Reports,
 ) -> Vec<String> {
-    let record = ConfigRecord::SecretProvider;
     let written = crate::config_secrets::written_credentials(record, definition, reports)
         .into_iter()
         .map(|(path, _)| format!("{}.{key}.{}", record.name(), path.join(".")))
@@ -209,7 +212,8 @@ pub(crate) fn store_beside(
 }
 
 /// Stores `definition` and the `secrets` made for it in one change, only while the record is `current`, what the
-/// writer read, and each secret is new. With `expected` (`If-Match`) the record must also have that revision.
+/// writer read, and each secret is stored as it is given here but retired. With `expected` (`If-Match`) the record must also have
+/// that revision.
 pub(crate) fn store_moved(
     source: &dyn ai6::ConfigProvider,
     (record, scope, key): (ConfigRecord, &ai6::ConfigScope, &str),
@@ -595,8 +599,28 @@ pub(crate) async fn put_record(
     } else {
         Vec::new()
     };
-    // A credential written in a secret provider's record, or in a pool that allows it, is moved into a Registry secret:
-    // the Stations are asked before anything is stored, and a write nobody can be asked for is refused.
+    // An older version put back names a secret its replacement retired: it is live again with the record, or the write
+    // is refused where the value is gone.
+    let again = match crate::inline_seal::named_again(&source, &scope, (record, &key), &definition)
+        .await?
+    {
+        Ok(again) => again,
+        Err(refused) => {
+            audit(
+                &gateway,
+                &person,
+                &family.resource,
+                "roster.refused",
+                &format!("{target}: {refused}"),
+            )
+            .await?;
+            return Ok(
+                (StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response(),
+            );
+        }
+    };
+    // A credential written in a provider's settings, or in a pool that allows it, is moved into a Registry secret: the
+    // Stations are asked before anything is stored, and a write nobody can be asked for is refused.
     let mut moved = None;
     if crate::inline_seal::moves(record, &definition) {
         match crate::inline_seal::prepare(
@@ -625,7 +649,7 @@ pub(crate) async fn put_record(
             }
         }
     }
-    let (definition, secrets, sealed) = match &moved {
+    let (definition, mut secrets, sealed) = match &moved {
         Some(found) => (
             found.definition.clone(),
             found.secrets.clone(),
@@ -633,6 +657,13 @@ pub(crate) async fn put_record(
         ),
         None => (definition, Vec::new(), Vec::new()),
     };
+    // Every secret this write makes live, for the audit.
+    let made_live: Vec<String> = sealed
+        .iter()
+        .map(|credential| credential.secret.clone())
+        .chain(again.iter().map(|(name, _)| name.clone()))
+        .collect();
+    secrets.extend(again);
     let notes = moved
         .as_ref()
         .map(|found| found.notes.clone())
@@ -746,11 +777,10 @@ pub(crate) async fn put_record(
         }
     };
     let changes = if outcome.is_ok() {
-        // The record is stored: nothing below may fail the answer. The moved secrets are audited, and the ones this
+        // The record is stored: nothing below may fail the answer. The secrets made live are audited, and the ones this
         // write no longer names are retired.
-        for credential in &sealed {
-            let secret_target =
-                target_of(ConfigRecord::Secret, &reverting_scope, &credential.secret);
+        for secret in &made_live {
+            let secret_target = target_of(ConfigRecord::Secret, &reverting_scope, secret);
             if let Err(error) = audit(
                 &gateway,
                 &person,
@@ -762,7 +792,7 @@ pub(crate) async fn put_record(
             {
                 eprintln!(
                     "universal-exports: the audit row of the moved secret {:?} could not be written: {}",
-                    credential.secret, error.message
+                    secret, error.message
                 );
             }
         }
