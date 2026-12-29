@@ -120,6 +120,18 @@ async fn round(
         .probe(source)
         .await
         .map_err(ApiError::too_many_attempts)?;
+    // Only a sign-in under way brings a ticket to the provider. One that ended and one that never
+    // was are answered alike.
+    if let Some(pending) = &request.pending {
+        let under_way = waiting::find(gateway, from_browser, pending)
+            .await
+            .and_then(|found| found.map(drop).ok_or_else(ApiError::ended));
+        if let Err(error) = under_way {
+            let refused = Err(error);
+            counted.settle(&refused).await;
+            return refused;
+        }
+    }
     let negotiation = Negotiation {
         token: ticket.into(),
         context: context_of(headers),

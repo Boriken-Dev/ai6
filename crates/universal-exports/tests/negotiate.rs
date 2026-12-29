@@ -535,6 +535,53 @@ async fn another_persons_ticket_at_a_later_step_is_counted_with_the_tickets() {
 }
 
 #[tokio::test]
+async fn a_ticket_for_no_sign_in_under_way_reaches_no_provider() {
+    let rig = Rig {
+        per_address: 4,
+        ..Rig::allowing(&[&["password", "negotiate"]])
+    };
+    let h = rig.serve().await;
+    let password = json!({"name": "alice", "secret": "pw"});
+    let waits = h.login(password.clone()).await;
+    assert_eq!(waits.status, StatusCode::ACCEPTED);
+    let ended = json!({"pending": waits.body["pending"]});
+    let signed = h.sign_in_with("alice", ended.clone()).await;
+    assert_eq!(signed.status, StatusCode::CREATED, "{}", signed.body);
+    let judged = h.judged();
+
+    // One that ended, one that never was, and a program's, which no page continues.
+    let programs = answer(h.program("/v1/auth/login").json(&password)).await;
+    assert_eq!(programs.status, StatusCode::ACCEPTED);
+    let programs = json!({"pending": programs.body["pending"]});
+    let never = json!({"pending": "one that never was"});
+    let refused = h.sign_in_with("alice", ended.clone()).await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(refused.body["reason"], "ended");
+    assert_eq!(refused.asks(), None);
+    let said = |answer: &Answer| {
+        let mut names: Vec<_> = answer.headers.keys().map(|name| name.to_string()).collect();
+        names.sort();
+        (answer.status, names, answer.body.clone())
+    };
+    for pending in [&never, &programs] {
+        let other = h.sign_in_with("alice", pending.clone()).await;
+        assert_eq!(said(&other), said(&refused), "{pending}");
+    }
+    // Without a ticket each is asked for one, which says nothing of it either.
+    for pending in [&ended, &never] {
+        let bare = answer(h.page("/v1/auth/negotiate").json(pending)).await;
+        assert_eq!(
+            (bare.status, bare.asks()),
+            (StatusCode::UNAUTHORIZED, Some("Negotiate"))
+        );
+    }
+    // A name tried is a try, as a ticket refused is.
+    assert_eq!(h.sign_in_with("alice", never.clone()).await.status, 401);
+    assert_eq!(h.sign_in_with("alice", never).await.status, 429);
+    assert_eq!(h.judged(), judged, "no provider was asked");
+}
+
+#[tokio::test]
 async fn right_tickets_use_up_no_tries() {
     let rig = Rig {
         per_address: 1,
