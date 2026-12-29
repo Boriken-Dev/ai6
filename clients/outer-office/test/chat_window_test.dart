@@ -176,18 +176,19 @@ void main() {
     expect(chat.layout, ChatLayout.docked);
   });
 
-  testWidgets('a window that is not wanted any more once it is open is closed', (
-    tester,
-  ) async {
-    late MoneypennyChat chat;
-    final windows = _WindowsThatDraw(() => chat.togglePopOut());
-    final context = await _page(tester, windows);
-    chat = _chat()..windowContext = context;
-    chat.open(focus: false);
-    chat.togglePopOut();
-    expect(windows.opened.single.isClosed, isTrue);
-    expect(chat.layout, ChatLayout.docked);
-  });
+  testWidgets(
+    'a window that is not wanted any more once it is open is closed',
+    (tester) async {
+      late MoneypennyChat chat;
+      final windows = _WindowsThatDraw(() => chat.togglePopOut());
+      final context = await _page(tester, windows);
+      chat = _chat()..windowContext = context;
+      chat.open(focus: false);
+      chat.togglePopOut();
+      expect(windows.opened.single.isClosed, isTrue);
+      expect(chat.layout, ChatLayout.docked);
+    },
+  );
 
   testWidgets('the draft survives opening and closing the window, and closing '
       'it brings the chat back where it was', (tester) async {

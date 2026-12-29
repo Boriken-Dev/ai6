@@ -773,10 +773,9 @@ void main() {
       for (final n in [0, 1])
         tester.getRect(
           find.descendant(
-            of: find.ancestor(
-              of: portraits.at(n),
-              matching: find.byType(Row),
-            ).first,
+            of: find
+                .ancestor(of: portraits.at(n), matching: find.byType(Row))
+                .first,
             matching: boxes,
           ),
         ),
