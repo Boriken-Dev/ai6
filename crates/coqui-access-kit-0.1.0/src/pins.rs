@@ -13,7 +13,7 @@ use coqui_access::guatiao::library::ProviderError;
 use coqui_access::guatiao::{FromValue, Schema, ToValue};
 use coqui_access::{Claims, Person};
 
-use crate::table::{Keyed, Reloading, SourceError, Table};
+use crate::table::{Keyed, Reloading, SetAside, SourceError, Table};
 
 pub mod authorized;
 pub use authorized::{
@@ -135,8 +135,21 @@ impl fmt::Debug for AccountPin {
     }
 }
 
+/// Why [`TablePins::set_aside`] names a line.
+const NOT_A_PIN: &str = "the text is not a pin";
+
+/// Whether the line's text is no pin at all.
+fn unreadable_pin(record: &AccountPin) -> bool {
+    pin_matches(&record.pin, &PinSet::default()).is_none()
+}
+
 /// Pins kept in any [`Table`] of [`AccountPin`]s: the global source, for a consumer whose
 /// pins live in one place.
+///
+/// Each line is judged alone. One that does not read, or whose text is not a pin, matches
+/// nothing and is a pin of its account that cannot be read: [`check`](PinSource::check) of
+/// that account answers `Holds` for a pin another of its lines has and an error otherwise,
+/// never `Absent`. No other account is affected.
 pub struct TablePins {
     pins: Reloading<AccountPin>,
 }
@@ -152,19 +165,31 @@ impl TablePins {
     ///
     /// # Errors
     ///
-    /// When the table cannot be read, or holds a line that is not a pin.
+    /// When the table cannot be read. A line that is not a pin is no error here: see
+    /// [`set_aside`](Self::set_aside).
     pub fn new(table: Arc<dyn Table<AccountPin>>) -> Result<Self, SourceError> {
-        let wanted = PinSet::default();
         Ok(Self {
-            pins: Reloading::new(table, move |records| {
-                if records
-                    .iter()
-                    .any(|record| pin_matches(&record.pin, &wanted).is_none())
-                {
-                    return Err(SourceError::invalid("a pin in the table is not a pin"));
-                }
-                Ok(())
-            })?,
+            pins: Reloading::new(table, |_| Ok(()))?,
+        })
+    }
+
+    /// The lines that were read and are not pins, with the reason of each, for a host to
+    /// report. A line the table itself could not read is not among them.
+    ///
+    /// # Errors
+    ///
+    /// When the table cannot be read.
+    pub fn set_aside(&self) -> Result<Vec<SetAside<AccountPin>>, SourceError> {
+        self.pins.read(|records| {
+            Ok(records
+                .readable()
+                .iter()
+                .filter(|record| unreadable_pin(record))
+                .map(|record| SetAside {
+                    record: record.clone(),
+                    reason: NOT_A_PIN,
+                })
+                .collect())
         })
     }
 }
@@ -174,16 +199,23 @@ impl PinSource for TablePins {
         let held = self
             .pins
             .read(|records| {
-                let held = records.readable().iter().any(|record| {
-                    record.name == person.name && pin_matches(&record.pin, pins) == Some(true)
-                });
+                let theirs = || {
+                    records
+                        .readable()
+                        .iter()
+                        .filter(|record| record.name == person.name)
+                };
+                let held = theirs().any(|record| pin_matches(&record.pin, pins) == Some(true));
                 // A pin of this person's that cannot be read may be the one presented: could
                 // not find out, never "absent". The key is the name, a newline and the pin.
-                let lost = records.unreadable().iter().any(|key| {
-                    key.split_once('\n')
-                        .is_some_and(|(name, _)| name == person.name)
-                });
-                if !held && lost {
+                let lost = || {
+                    theirs().any(unreadable_pin)
+                        || records.unreadable().iter().any(|key| {
+                            key.split_once('\n')
+                                .is_some_and(|(name, _)| name == person.name)
+                        })
+                };
+                if !held && lost() {
                     return Err(SourceError::Unreadable);
                 }
                 Ok(held)
@@ -252,5 +284,68 @@ mod tests {
             lost.status,
             coqui_access::guatiao::Status::GUATIAO_ERR_INTERNAL
         );
+    }
+
+    #[test]
+    fn a_line_that_is_not_a_pin_closes_its_account_alone() {
+        let table = Arc::new(MemoryTable::from_records([
+            AccountPin::new("ana", ONE),
+            AccountPin::new("ben", "sha256:1111"),
+            AccountPin::new("cat", ONE),
+            AccountPin::new("cat", "not a pin"),
+        ]));
+        let pins = TablePins::new(table.clone()).expect("one bad line does not refuse the table");
+        let check = |name: &str, pin: &str| pins.check(&person(name), &presented(pin));
+        let internal = |name: &str, pin: &str| {
+            let status = check(name, pin).unwrap_err().status;
+            assert_eq!(
+                status,
+                coqui_access::guatiao::Status::GUATIAO_ERR_INTERNAL,
+                "{name}"
+            );
+        };
+        assert_eq!(check("ana", ONE).unwrap(), PinCheck::Holds);
+        assert_eq!(check("ana", TWO).unwrap(), PinCheck::Absent);
+        internal("ben", ONE);
+        internal("ben", "sha256:1111");
+        assert_eq!(check("cat", ONE).unwrap(), PinCheck::Holds, "a good line");
+        internal("cat", TWO);
+
+        let mut aside = pins.set_aside().unwrap();
+        aside.sort_by(|a, b| a.record.name.cmp(&b.record.name));
+        let named: Vec<_> = aside
+            .iter()
+            .map(|line| (line.record.name.as_str(), line.reason))
+            .collect();
+        assert_eq!(named, [("ben", NOT_A_PIN), ("cat", NOT_A_PIN)]);
+        assert!(!format!("{aside:?}").contains("sha256"));
+
+        // A line that goes bad or is mended is judged again at the next call.
+        table.put(AccountPin::new("ana", "sha256:zz")).unwrap();
+        internal("ana", TWO);
+        table
+            .remove(&AccountPin::new("ana", "sha256:zz").key())
+            .unwrap();
+        assert_eq!(check("ana", TWO).unwrap(), PinCheck::Absent);
+    }
+
+    #[test]
+    fn one_pin_written_twice_is_still_held() {
+        struct Twice;
+        impl Table<AccountPin> for Twice {
+            fn load(&self) -> Result<Snapshot<AccountPin>, SourceError> {
+                let line = AccountPin::new("ana", ONE);
+                Ok(Snapshot::new(
+                    crate::table::Revision::default(),
+                    vec![line.clone(), line],
+                ))
+            }
+        }
+        let pins = TablePins::new(Arc::new(Twice)).unwrap();
+        assert_eq!(
+            pins.check(&person("ana"), &presented(ONE)).unwrap(),
+            PinCheck::Holds
+        );
+        assert!(pins.set_aside().unwrap().is_empty());
     }
 }

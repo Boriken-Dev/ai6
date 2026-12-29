@@ -6,8 +6,9 @@
 //! is one write transaction that holds both tables' counters first, so writers in any number of
 //! processes queue and never deadlock; a change that leaves a record as it was leaves the
 //! revision too. [`DbTable::changes_since`](Table::changes_since) reads the revision alone.
+//! [`AccessTables::change`] makes one such transaction of the writes to several kinds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -200,6 +201,45 @@ impl AccessTables {
         }
     }
 
+    /// Changes records of several kinds in one write transaction: what `work` does through the
+    /// [`AccessChange`] is committed when it returns `Ok`, and none of it when it returns `Err`.
+    /// Each write is checked as the same write through its [`DbTable`] is, and each kind that
+    /// changed moves its revision once.
+    ///
+    /// A refused operation (a key that is [`SourceError::Taken`], say) writes nothing by
+    /// itself: `work` that returns its error drops the rest, and `work` that goes on keeps it.
+    ///
+    /// `work` may run more than once, from the start and with nothing written, when the database
+    /// gives a transaction up for another writer. It uses the [`AccessChange`] alone: a table's
+    /// own methods are outside this transaction, so a read misses what it wrote and a write
+    /// waits for it.
+    ///
+    /// # Errors
+    ///
+    /// `work`'s own, and [`SourceError::Unavailable`] when the database cannot be written, also
+    /// after a failed statement that `work` went on from. Nothing is written then.
+    pub fn change<R>(
+        &self,
+        mut work: impl FnMut(&mut AccessChange<'_, '_>) -> Result<R, SourceError>,
+    ) -> Result<R, SourceError> {
+        self.store
+            .write(|tx| {
+                tx.hold(&[&self.records, &self.revisions])?;
+                let mut change = AccessChange {
+                    tables: self,
+                    tx,
+                    changed: BTreeSet::new(),
+                };
+                let answer = work(&mut change)?;
+                let AccessChange { tx, changed, .. } = change;
+                for kind in changed {
+                    self.bump(tx, kind)?;
+                }
+                Ok::<_, Stop>(answer)
+            })
+            .map_err(SourceError::from)
+    }
+
     /// Removes every row of every kind whose account is one of `known_as` (an account's name
     /// and its id), and a row of no account whose key is, in one transaction, and answers how
     /// many of each kind went. Each kind that lost a row moves its revision.
@@ -288,6 +328,115 @@ impl AccessTables {
             .into_iter()
             .map(|stored| stored.row)
             .collect())
+    }
+}
+
+/// The write transaction of [`AccessTables::change`]. Every method takes the [`DbTable`] whose
+/// records it is about, which says their kind, what they are sealed with and which kinds they
+/// are apart from. The table is one of the same [`AccessTables`], else the answer is
+/// [`SourceError::Invalid`].
+pub struct AccessChange<'a, 'tx> {
+    tables: &'a AccessTables,
+    tx: &'a mut RecordTx<'tx>,
+    changed: BTreeSet<&'static str>,
+}
+
+impl fmt::Debug for AccessChange<'_, '_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("AccessChange")
+            .field("changed", &self.changed)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AccessChange<'_, '_> {
+    fn check_table<T>(&self, table: &DbTable<T>) -> Result<(), SourceError> {
+        let same = Arc::ptr_eq(&self.tables.store, &table.tables.store)
+            && self.tables.records.name() == table.tables.records.name()
+            && self.tables.revisions.name() == table.tables.revisions.name();
+        if same {
+            Ok(())
+        } else {
+            Err(SourceError::invalid("that table is of other access tables"))
+        }
+    }
+
+    /// The record under `key`, what this change wrote included.
+    ///
+    /// # Errors
+    ///
+    /// As [`Table::get`] of `table`.
+    pub fn get<T>(&mut self, table: &DbTable<T>, key: &str) -> Result<Option<T>, SourceError>
+    where
+        T: Keyed + ToValue + FromValue + Clone + Send,
+    {
+        self.check_table(table)?;
+        let row = self
+            .tables
+            .row_in(self.tx, table.kind, key)
+            .map_err(|error| unavailable(&error))?;
+        match row {
+            None => Ok(None),
+            Some(row) => match table.read(&row)? {
+                Read::Record(record) => Ok(Some(record)),
+                Read::Unreadable => Err(SourceError::Unreadable),
+            },
+        }
+    }
+
+    /// Puts `record`, over the one of its key if there is one.
+    ///
+    /// # Errors
+    ///
+    /// As [`Table::put`] of `table`.
+    pub fn put<T>(&mut self, table: &DbTable<T>, record: &T) -> Result<(), SourceError>
+    where
+        T: Keyed + ToValue + FromValue + Clone + Send,
+    {
+        self.write(table, record, false)
+    }
+
+    /// Puts `record`, whose key nobody holds.
+    ///
+    /// # Errors
+    ///
+    /// As [`Table::put_new`] of `table`: [`SourceError::Taken`] when the key is held.
+    pub fn put_new<T>(&mut self, table: &DbTable<T>, record: &T) -> Result<(), SourceError>
+    where
+        T: Keyed + ToValue + FromValue + Clone + Send,
+    {
+        self.write(table, record, true)
+    }
+
+    /// Removes the record under `key`, one that cannot be read too; whether there was one.
+    ///
+    /// # Errors
+    ///
+    /// As [`Table::remove`] of `table`.
+    pub fn remove<T>(&mut self, table: &DbTable<T>, key: &str) -> Result<bool, SourceError>
+    where
+        T: Keyed + ToValue + FromValue + Clone + Send,
+    {
+        self.check_table(table)?;
+        let removed = table
+            .remove_in(self.tx, key)
+            .map_err(|error| unavailable(&error))?;
+        if removed {
+            self.changed.insert(table.kind);
+        }
+        Ok(removed)
+    }
+
+    fn write<T>(&mut self, table: &DbTable<T>, record: &T, new: bool) -> Result<(), SourceError>
+    where
+        T: Keyed + ToValue + FromValue + Clone + Send,
+    {
+        self.check_table(table)?;
+        if table.write_in(self.tx, record, new)? {
+            self.changed.insert(table.kind);
+        }
+        Ok(())
     }
 }
 
@@ -444,6 +593,17 @@ impl<T: Keyed + ToValue + FromValue + Clone + Send> DbTable<T> {
         })
     }
 
+    /// Removes the row under `key` in `tx`; whether there was one.
+    fn remove_in(&self, tx: &mut RecordTx<'_>, key: &str) -> Result<bool, coqui_db::Error> {
+        if !storable(key) {
+            return Ok(false);
+        }
+        tx.delete(
+            &self.tables.records,
+            &[DbValue::from(self.kind), DbValue::from(key)],
+        )
+    }
+
     /// Writes `record` in `tx`: refused over an unreadable row, `Taken` for a new key another
     /// kind holds (or any row, when `new`); nothing when it is the row there. Whether it
     /// changed anything.
@@ -559,12 +719,8 @@ impl<T: Keyed + ToValue + FromValue + Clone + Send> Table<T> for DbTable<T> {
         if !storable(key) {
             return Ok(false);
         }
-        let kind = self.kind;
         self.write(|tx| {
-            let removed = tx.delete(
-                &self.tables.records,
-                &[DbValue::from(kind), DbValue::from(key)],
-            )?;
+            let removed = self.remove_in(tx, key)?;
             Ok((removed, removed))
         })
     }

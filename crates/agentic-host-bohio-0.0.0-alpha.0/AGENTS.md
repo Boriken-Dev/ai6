@@ -19,8 +19,8 @@ None is on by default.
 | --- | --- | --- | --- |
 | `native` | `native::Native`, `native` | `host_exec`, `host_files`, `host_terminal` | `bohio` with `default-features = false`: the host library without its node, link and desktop-node code (its `node` feature) |
 | `local` | `local::Local`, `local` | `environment` | `native` and `agentic-host/spawner`: no further dependency |
-| `ssh` | `ssh::Ssh`, `ssh` | `host_exec`, `host_files`, `host_terminal` | `bohio-provider-ssh` (russh over ring, russh-sftp, tokio) |
-| `serial` | `serial::Serial`, `serial` | `host_terminal` | `bohio-provider-serial` (coqui-transport-serial) |
+| `ssh` | `ssh::Ssh`, `ssh` | `host_exec`, `host_files`, `host_terminal` | `bohio-ssh` (russh over ring, russh-sftp, tokio) |
+| `serial` | `serial::Serial`, `serial` | `host_terminal` | `bohio-serial` (coqui-transport-serial) |
 | `node` | `node::Node`, `bohio` | `environment` | `bohio-client`, `bohio-proto`, `cabuya`, `coqui-peer`, `coqui-transport`, `serde`, `serde_json`, `tracing`; `agentic-host/spawner` |
 
 Imports: the root re-exports `ExecBridge`, `FilesBridge`, `TerminalBridge`, and by feature `Native`/`NativeSettings`, `Local`/`LocalSettings`,
@@ -102,7 +102,7 @@ spawner offers no files; empty is `BAD_VALUE`). No limit of its own: the bounds 
 ## `ssh` (`agentic_host_bohio::ssh`)
 
 ```rust
-pub use bohio_provider_ssh::SshSettings; // SshSettings::new(host) has every default
+pub use bohio_ssh::SshSettings; // SshSettings::new(host) has every default
 pub const ID: &str = "ssh";
 pub struct Ssh;                          // Clone, Debug; ExecSource + FilesSource + TerminalSource; guatiao provider `ssh`
 impl TryFrom<SshSettings> for Ssh { type Error = ProviderError; }   // Bohío's checks; touches neither the network nor a key file
@@ -110,14 +110,14 @@ impl TryFrom<SshSettings> for Ssh { type Error = ProviderError; }   // Bohío's 
 
 Bohío's ssh provider: one connection (russh, or the system's `ssh` with `client = "openssh"`), an exec channel per
 program, SFTP files (which lack `confined`: the server resolves names by path), a pty per terminal; strict,
-trust-on-first-use or pinned host keys. Every key and behaviour is `bohio-provider-ssh`'s own (its `AGENTS.md`).
+trust-on-first-use or pinned host keys. Every key and behaviour is `bohio-ssh`'s own (its `AGENTS.md`).
 `password` and `passphrase` are sensitive settings that hold the secret: the host reads the reference it keeps and passes
 the secret, as a Bohío node does. Bohío's desktop over SSH (`x11_display`) is not bridged: there is no host kind for it.
 
 ## `serial` (`agentic_host_bohio::serial`)
 
 ```rust
-pub use bohio_provider_serial::SerialConfig;   // `path` required; every other key has Bohío's default
+pub use bohio_serial::SerialConfig;   // `path` required; every other key has Bohío's default
 pub const ID: &str = "serial";
 pub struct Serial;                             // Clone, Debug; TerminalSource; guatiao provider `serial`
 impl TryFrom<SerialConfig> for Serial { type Error = ProviderError; }   // Bohío's checks; the line opens on first use

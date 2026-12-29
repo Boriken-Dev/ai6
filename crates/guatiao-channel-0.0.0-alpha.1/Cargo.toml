@@ -1,4 +1,4 @@
-# guatiao/crates/guatiao-channel at ff2fb24a349155f6fb4f9ca7a9012fe189083470, with what it inherits written out.
+# guatiao/crates/guatiao-channel at bb8157dae8ffe2aee6a101d6c907fe87e28730f3, with what it inherits written out.
 [package]
 name = "guatiao-channel"
 description = "A two-way stream of bytes between a host and a provider, as two guatiao object kinds with stated rules: back-pressure, ordering and closing"

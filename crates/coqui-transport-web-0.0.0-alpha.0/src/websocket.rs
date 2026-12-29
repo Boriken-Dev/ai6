@@ -15,7 +15,7 @@ use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering, fence};
 use core::time::Duration;
 use std::io::{self, IoSlice, Read, Write};
 use std::net::{TcpListener, TcpStream, ToSocketAddrs};
-use std::sync::mpsc::{self, Sender, SyncSender, TrySendError};
+use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::thread;
 use std::time::Instant;
@@ -35,7 +35,7 @@ use coqui_transport::{Capabilities, Carrier, Datagrams, Delivery};
 
 use crate::fallback::Kind;
 use crate::frame::{self, WS_DATAGRAMS_PROTOCOL, WsPart};
-use crate::pump::{Abandon, Admission, Cancel, Inbox, Limits, Reading, Received, bind_failure};
+use crate::pump::{Abandon, Admission, Cancel, Feed, Inbox, Limits, Reading, bind_failure, inbox};
 #[cfg(feature = "webrtc")]
 use crate::webrtc::{Climb, Plan, Port, Settings};
 use coqui_builder::{Builder, Describe, NonDefault};
@@ -488,7 +488,9 @@ impl Datagrams for WsDatagrams {
 /// The worker's end of [`WsDatagrams`].
 struct WorkerDatagrams {
     outgoing: mpsc::Receiver<Vec<u8>>,
-    inbox: SyncSender<Received>,
+    inbox: Feed,
+    // How many `inbox` holds for a slow reader.
+    pending: usize,
     dropped: Arc<AtomicU64>,
     wanted: Arc<AtomicBool>,
     max_size: usize,
@@ -517,7 +519,7 @@ impl WorkerDatagrams {
         }
         let kept = self.wanted.load(Ordering::SeqCst)
             && body.len() <= self.max_size
-            && self.inbox.try_send(Ok(body.to_vec())).is_ok();
+            && self.inbox.push_within(body.to_vec(), self.pending).is_ok();
         if !kept {
             self.dropped.fetch_add(1, Ordering::Relaxed);
         }
@@ -557,7 +559,7 @@ impl Channel {
             .map_err(|e| io_failure(&e))?;
         let waker = Arc::new(Waker::new(poll.registry(), CALLER).map_err(|e| io_failure(&e))?);
         // Holds no more than the worker may read ahead, and the failure that ends it.
-        let (to_reader, inbox) = mpsc::channel::<Received>();
+        let (to_reader, from_worker) = inbox();
         let (to_worker, outgoing) = mpsc::sync_channel::<Vec<u8>>(OUTGOING);
         let queued = Arc::new(AtomicUsize::new(0));
         let draining = Arc::clone(&queued);
@@ -574,7 +576,7 @@ impl Channel {
         let (datagrams, for_worker) = if tagged {
             let pending = limits.pending_datagrams.max(1);
             let (send, to_send) = mpsc::sync_channel(pending);
-            let (arrived, inbox) = mpsc::sync_channel(pending);
+            let (arrived, datagrams) = inbox();
             let dropped = Arc::new(AtomicU64::new(0));
             let wanted = Arc::new(AtomicBool::new(false));
             #[cfg(feature = "webrtc")]
@@ -607,7 +609,7 @@ impl Channel {
                 Some(WsDatagrams {
                     outgoing: send,
                     waker: Arc::clone(&waker),
-                    inbox: Inbox::new(inbox),
+                    inbox: datagrams,
                     dropped: Arc::clone(&dropped),
                     wanted: Arc::clone(&wanted),
                     max_size: limits.websocket_datagram,
@@ -617,6 +619,7 @@ impl Channel {
                 Some(WorkerDatagrams {
                     outgoing: to_send,
                     inbox: arrived,
+                    pending,
                     dropped,
                     wanted,
                     max_size: limits.websocket_datagram,
@@ -659,7 +662,7 @@ impl Channel {
             })
             .map_err(|_| Failure::Unsupported)?;
         Ok(Self {
-            inbox: Inbox::new(inbox),
+            inbox: from_worker,
             outgoing: Mutex::new(Some(to_worker)),
             submitted: AtomicU64::new(0),
             queued,
@@ -791,6 +794,18 @@ impl coqui_transport::Channel for Channel {
         }
         self.room_made();
         next
+    }
+
+    fn wake(&self) {
+        self.inbox.wake();
+    }
+
+    fn unwake(&self) {
+        self.inbox.unwake();
+    }
+
+    fn can_wake(&self) -> bool {
+        true
     }
 
     fn set_max_message(&self, bytes: usize) {
@@ -1162,7 +1177,7 @@ struct Worker {
     socket: WebSocket<Stream>,
     poll: Poll,
     events: Events,
-    inbox: Sender<Received>,
+    inbox: Feed,
     behind: Arc<AtomicBool>,
     outgoing: mpsc::Receiver<Vec<u8>>,
     frames: Frames,
@@ -1425,7 +1440,7 @@ impl Worker {
     fn arrived(&mut self, message: Vec<u8>) -> Result<(), Stop> {
         self.read += 1;
         self.reading.hold(message.len());
-        self.inbox.send(Ok(message)).map_err(|_| Stop::Closing)
+        self.inbox.push(message).map_err(|_| Stop::Closing)
     }
 
     /// Sends what it can. A peer that takes nothing for `Limits::send` while there is something to send ends the channel.
@@ -1491,7 +1506,7 @@ impl Worker {
 
     /// The failure, behind what came in before it. A channel being closed has no reader left to tell.
     fn report(&self, failure: Failure) {
-        let _ = self.inbox.send(Err(failure));
+        self.inbox.fail(failure);
     }
 
     /// Whether everything got to the socket, for as long as the peer keeps taking it.
@@ -1561,6 +1576,123 @@ fn endpoint_is_loopback(endpoint: &Url) -> bool {
         Some(url::Host::Ipv4(address)) => address.is_loopback(),
         Some(url::Host::Ipv6(address)) => address.is_loopback(),
         None => false,
+    }
+}
+
+/// Why a WebSocket dial failed.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum DialError {
+    /// The dial failed without an HTTP refusal.
+    Failed(Failure),
+    /// An HTTP response refused to switch protocols.
+    Refused(Refusal),
+}
+
+impl fmt::Display for DialError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Failed(failure) => fmt::Display::fmt(failure, f),
+            Self::Refused(refusal) => {
+                write!(f, "WebSocket opening refused (HTTP {})", refusal.status)
+            }
+        }
+    }
+}
+
+impl core::error::Error for DialError {}
+
+impl From<Failure> for DialError {
+    fn from(failure: Failure) -> Self {
+        Self::Failed(failure)
+    }
+}
+
+impl From<DialError> for Failure {
+    fn from(error: DialError) -> Self {
+        match error {
+            DialError::Failed(failure) => failure,
+            DialError::Refused(_) => Self::Permission,
+        }
+    }
+}
+
+/// The HTTP response to a refused WebSocket opening.
+///
+/// The body and header are untrusted peer input. Formatting the error shows only
+/// the status.
+#[non_exhaustive]
+pub struct Refusal {
+    /// The HTTP status code.
+    pub status: u16,
+    /// The first Retry-After header value as received, when present.
+    pub retry_after: Option<HeaderValue>,
+    /// Untrusted text as bytes, at most 4 KiB. Only the prefix already read with
+    /// the headers is available, so this may be empty or end mid-character.
+    /// Chunk framing is removed. Content encodings are left in place.
+    pub body: Vec<u8>,
+}
+
+impl fmt::Debug for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Refusal")
+            .field("status", &self.status)
+            .finish()
+    }
+}
+
+impl Refusal {
+    fn from_response(response: tungstenite::http::Response<Option<Vec<u8>>>) -> Self {
+        use tungstenite::http::header::{CONTENT_LENGTH, RETRY_AFTER, TRANSFER_ENCODING};
+
+        let (head, body) = response.into_parts();
+        let mut body = body.unwrap_or_default();
+        body.truncate(4096);
+        if matches!(head.status.as_u16(), 204 | 304) || head.status.is_informational() {
+            body.clear();
+        } else if let Some(coding) = head.headers.get_all(TRANSFER_ENCODING).iter().next_back() {
+            if coding
+                .as_bytes()
+                .rsplit(|&byte| byte == b',')
+                .next()
+                .is_some_and(|last| last.trim_ascii().eq_ignore_ascii_case(b"chunked"))
+            {
+                body = Self::chunked_prefix(&body);
+            }
+        } else if let Some(length) = head
+            .headers
+            .get(CONTENT_LENGTH)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<usize>().ok())
+        {
+            body.truncate(length);
+        }
+        Self {
+            status: head.status.as_u16(),
+            retry_after: head.headers.get(RETRY_AFTER).cloned(),
+            body,
+        }
+    }
+
+    fn chunked_prefix(mut bytes: &[u8]) -> Vec<u8> {
+        let mut body = Vec::new();
+        while let Ok(httparse::Status::Complete((offset, length))) =
+            httparse::parse_chunk_size(bytes)
+        {
+            if length == 0 {
+                break;
+            }
+            let data = &bytes[offset..];
+            let length = usize::try_from(length)
+                .unwrap_or(usize::MAX)
+                .min(data.len());
+            body.extend_from_slice(&data[..length]);
+            let Some(rest) = data[length..].strip_prefix(b"\r\n") else {
+                break;
+            };
+            bytes = rest;
+        }
+        body
     }
 }
 
@@ -1821,6 +1953,19 @@ impl crate::Dialer for Dialer {
         if kind != Kind::WebSocket {
             return Err(Failure::Unsupported);
         }
+        self.dial_detailed(endpoint, timeout).map_err(Failure::from)
+    }
+}
+
+impl Dialer {
+    /// Opens a WebSocket and returns a [`Refusal`] when the server answers without
+    /// switching protocols. The opening uses the shorter of the caller's timeout
+    /// and the configured handshake limit.
+    ///
+    /// The channel is open and unauthenticated. Other dial failures are
+    /// [`DialError::Failed`]. The refusal is what came with the response's headers: nothing
+    /// more is read or waited for.
+    pub fn dial_detailed(&self, endpoint: &Url, timeout: Duration) -> Result<Channel, DialError> {
         let timeout = timeout.min(self.limits.handshake);
         let deadline = Instant::now() + timeout;
         #[cfg(feature = "webrtc")]
@@ -1831,7 +1976,7 @@ impl crate::Dialer for Dialer {
             && !self.plain_beyond_loopback
             && !endpoint_is_loopback(endpoint)
         {
-            return Err(Failure::Permission);
+            return Err(Failure::Permission.into());
         }
         let tcp = Self::open_tcp(endpoint, deadline, self.local)?;
         #[cfg(feature = "webrtc")]
@@ -1856,7 +2001,7 @@ impl crate::Dialer for Dialer {
                 let session = ClientConnection::new(tls, name).map_err(|_| Failure::Protocol)?;
                 Stream::Client(Box::new(StreamOwned::new(session, Transport::new(tcp))))
             }
-            _ => return Err(Failure::Unsupported),
+            _ => return Err(Failure::Unsupported.into()),
         };
         let mut request = endpoint
             .as_str()
@@ -1876,8 +2021,11 @@ impl crate::Dialer for Dialer {
         let (socket, _response) =
             tungstenite::client::client_with_config(request, stream, Some(config(self.limits)))
                 .map_err(|error| match error {
-                    HandshakeError::Interrupted(_) => Failure::Timeout,
-                    HandshakeError::Failure(error) => ws_failure(&error),
+                    HandshakeError::Interrupted(_) => Failure::Timeout.into(),
+                    HandshakeError::Failure(tungstenite::Error::Http(response)) => {
+                        DialError::Refused(Refusal::from_response(*response))
+                    }
+                    HandshakeError::Failure(error) => ws_failure(&error).into(),
                 })?;
         #[cfg(feature = "webrtc")]
         let plan = match (self.webrtc, addresses) {
@@ -1900,6 +2048,7 @@ impl crate::Dialer for Dialer {
             #[cfg(feature = "webrtc")]
             plan,
         )
+        .map_err(DialError::from)
     }
 }
 

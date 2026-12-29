@@ -46,7 +46,8 @@ the caller hands it.
 - **Secrets** - a prefix plus 256 random bits, SHA-256 with optional domain separation,
   constant-time comparison, HMAC-SHA256 tags with domain and length framing (`mac`, `verify_mac`).
 - **Records in a database** (feature `db`, or `db-sqlite` for SQLite alone) - `AccessTables` keeps every kind's records in two tables a
-  host adds to its own coqui-db schema; `DbTable` is the `Table` of one kind, `apart_from` other kinds so one name
+  host adds to its own coqui-db schema, and `AccessTables::change` writes records of several kinds in one transaction;
+  `DbTable` is the `Table` of one kind, `apart_from` other kinds so one name
   is one account, `sealed` for secrets, and `remove_account` takes everything of one account in one transaction.
 - **Caches** (feature `cache`) - `Cached` in front of a directory or an authorizer keeps a
   found person or a grant 5 s and "not found" or a denial 1 s by default, to absorb bursts;
@@ -65,7 +66,7 @@ cargo add coqui-access-kit --git https://github.com/Boriken-Dev/coqui-access
 | Feature | Adds | Needed for | Default |
 | --- | --- | --- | --- |
 | `file` | `serde`, `guatiao-serde` (no format) | `FileTable`, `Codec`, `Source`, private writes, bounded reads, stamps | no |
-| `db` | `coqui-db` (`records`, `databases`: SQLite bundled, needs a C compiler, and PostgreSQL) | `AccessTables`, `DbTable`, `remove_account` | no |
+| `db` | `coqui-db` (`records`, `databases`: SQLite bundled, needs a C compiler, and PostgreSQL) | `AccessTables`, `AccessChange`, `DbTable`, `remove_account` | no |
 | `cache` | `moka` (`sync`) | `Cached`, `CacheOptions`, `CacheSetting`: lookups and decisions kept a few seconds | no |
 
 ## Quick start
@@ -125,9 +126,9 @@ combination, `Argon2Params::new` and making a hash do.
 | `pins` | `PinSource`, `AuthorizedFile` (a per-user file read as sshd reads `authorized_keys`, through a reader the consumer may supply), `TablePins`: where an account's pinned certificates live. |
 | `secret` | `generate`, `identifier`, `hash`, `hash_bytes`, `same`, `is_hash`, `mac`, `verify_mac`. |
 | `flow` | `Flow`, `FlowLimits`, `WaitingRecord`, `Waiting`, `Trying`, `Stepped`, `Found`, `Tried`, `Next`, `FlowError`, `OtherPerson`. |
-| `session` | `Sessions`, `SessionLimits`, `SignedIn`, `Marks`, `Session`, `SessionRecord`, `StandingSession`, `Checked`, `Which`, `SessionError`. |
+| `session` | `Sessions`, `SessionLimits`, `SignedIn`, `Marks`, `Session`, `SessionRecord`, `StandingSession`, `Issued`, `Checked`, `Which`, `SessionError`. |
 | `cookie` | `SessionCookie`, `own_page`. |
-| `pairing` | `Pairings`, `PairingLimits`, `Approvers`, `PairingRecord`, `About`, `Approver`, `Stands`, `Asking`, `Asked`, `Offered`, `Request`, `State`, `Lookup`, `Polled`, `Approved`, `Code`, `PairingError`, `link`. |
+| `pairing` | `Pairings`, `PairingLimits`, `Approvers`, `PairingRecord`, `About`, `Approver`, `Stands`, `Asking`, `Asked`, `Offered`, `Request`, `State`, `Lookup`, `Polled`, `Approved`, `Code`, `PairingError`, `link`, `offer_link`. |
 | `cache` | Feature `cache`. `Cached`, `CacheOptions`, `CacheSetting`, `DEFAULT_TTL`, `DEFAULT_NEGATIVE_TTL`, `DEFAULT_MAX_ENTRIES`. |
 | `file` | Feature `file`. `FileTable`, `Codec`, `CodecError`, `Source`, `FileSource`, `DEFAULT_MAX_BYTES`, `write_private`, `read_bounded`, `stamp`, `Stamp`. |
 

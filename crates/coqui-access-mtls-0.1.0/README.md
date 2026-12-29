@@ -20,8 +20,9 @@ subject's CN, the fingerprint.
 - **Any source** - an `Arc<dyn Table<PeerRecord>>` for the peers and an
   `Arc<dyn Table<Unaccepted>>` for the waiting list.
 - **Waiting list** - unaccepted fingerprints under coqui-peer's `WaitingQueue`: one place per
-  source (an IPv4 address or an IPv6 /64), 16 in all, the same certificate from one source
-  written down at most once a minute; each bound is an option.
+  source (an IPv4 address or an IPv6 /64), 16 in all; each bound is an option. A full list
+  refuses a newcomer or, told to (`waiting_when_total_full`), drops the oldest entry of the
+  source holding the most.
 - **Any spelling** - `sha256:<hex>`, bare hex, colon-separated hex or grouped base32.
 - **Claims** - a certificate is answered with everything it said (subject and issuer names,
   serial, UPN, email, DNS, URI and IP SANs, fingerprint, public key hash and the DER), and with no
@@ -63,14 +64,16 @@ The loadable plugin (provider id `coqui_access_mtls`) is configured with a `sour
 `{ "source": { "file": { "path": "peers.toml", "format": "toml" } } }` (`format` is `toml` or
 `json`); the waiting list defaults to
 `peers.toml.waiting` beside a file source and can be given its own `waiting` source. With no
-`source` both live in memory.
+`source` both live in memory. `waiting_when_full` (`refuse` or `replace-oldest`) and
+`waiting_when_total_full` (`refuse` or `replace-largest-source`) say what a newcomer gets once
+its source, or the list, is full.
 
 ## API overview
 
 | Item | Purpose |
 | --- | --- |
 | `MtlsAccounts` | The provider: `builder()` and the three kinds. |
-| `MtlsAccountsBuilder` | Options: `table`, `waiting`, `max_records`, `max_pins`, `waiting_limits`, `record_limits`; `build`. |
+| `MtlsAccountsBuilder` | Options: `table`, `waiting`, `max_records`, `max_pins`, `waiting_limits`, `waiting_when_full`, `waiting_when_total_full`, `record_limits`; `build`. |
 | `PeerRecord`, `Unaccepted` | The records the two tables keep; guatiao value traits. |
 | `Pin` | One thing an account pins: a `fingerprint` or a `key`; `key_of_certificate`, `parse`, `text`. |
 

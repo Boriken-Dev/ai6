@@ -4,7 +4,7 @@ Header-file-style reference for the `coqui-transport-web` crate: every public it
 
 | Feature | Adds | Default |
 | --- | --- | --- |
-| `websocket` | `websocket::{Channel, Dialer, Frames, Listener}`, on `tungstenite`, `rustls`, `mio` and `socket2` | off |
+| `websocket` | `websocket::{Channel, Dialer, DialError, Frames, Listener, Refusal}`, on `tungstenite`, `rustls`, `mio` and `socket2` | off |
 | `webtransport` | `webtransport::{Channel, Dialer, Listener}`, on `wtransport`, with a small runtime inside | off |
 | `webrtc` | `webrtc::{Port, Settings, Signaling}`, and a WebSocket channel that climbs onto a data channel, on `str0m`; implies both others | off |
 
@@ -65,6 +65,8 @@ peer or a failure ended it; false promises nothing.
 A reliable, ordered channel of whole messages. `peer_certificates` is the chain the peer presented and this side's rustls configuration accepted: the server's on a client, the client's on a server whose configuration asked for one. `None` without TLS, or when the peer presented none, as a client does when not asked. It proves what that configuration's verifier checked, and nothing about a channel wrapping this one.
 
 `set_max_receive_after(n, bytes)` stages the read bound by position: the next `n` messages `receive` has not yet returned are held to the bound in force now, and every one after them to `bytes`. Both drivers judge each message by its position as they read it, however far they have read ahead of the reader, so the bound for message k does not depend on timing: a large message right behind the small one is taken, and one in its place is refused as any message over its bound is (on a WebSocket, a close with 1009 and `Failure::Protocol` at both ends). Positions count from what `receive` has returned at the call, so stage before the peer can send what the stage is for. A message already read when the call is made keeps its judgement. A later `set_max_receive_after`, `set_max_receive` or `set_max_message` replaces a stage not yet reached. Both drivers return `Ok`; the default, for a channel that cannot stage, changes nothing and returns `Failure::Unsupported`, except `n` = 0, which is `set_max_receive`. `Box<dyn Channel>` forwards it.
+
+`wake()` ends one blocked `receive`, or the next, with `Failure::Timeout`, after what is held and leaving the channel open; `unwake()` cancels one no `receive` has spent. `websocket::Channel` (climbed onto a data channel or not) and `webtransport::Channel` implement both, and `can_wake()` is `true` for them: a `wake`, or a `close` from another thread, always ends a `receive(None)`, so a reader needs no timeout to be stopped. They are the messages' own: `Datagrams::receive` is not woken.
 
 `set_pending(n)` sets how far one channel reads ahead of its reader: the driver holds at most `n` messages `receive` has not yet returned, and reads nothing more from the peer until the reader takes one, which holds the peer's sends back exactly as a slow reader does (on a WebSocket it still pings every `idle`, and neither end is taken for gone). A channel starts at its driver's `Limits::pending`; 0 is 1. A new limit governs only reading not yet done: a message already read stays, a lower limit drops nothing and holds the driver until the reader is below it, and a higher one wakes the driver at once. The bound for each message is still fixed by its position, staged or not, so the two combine in any order. Both drivers return `Ok`; the default, for a channel that cannot bound its read-ahead, changes nothing and returns `Failure::Unsupported`. `Box<dyn Channel>` forwards it.
 
@@ -337,6 +339,9 @@ impl DialerBuilder {                          // derived; every setter takes and
 pub fn Dialer::settings(&self) -> DialerSettings
 pub const fn Dialer::plain_beyond_loopback(&self) -> bool
 pub fn Dialer::non_defaults(&self) -> Vec<NonDefault>   // every DialerSettings key that differs, by key path
+pub fn Dialer::dial_detailed(&self, endpoint: &Url, timeout: Duration) -> Result<Channel, DialError>
+#[non_exhaustive] pub enum DialError { Failed(Failure), Refused(Refusal) }  // Debug, Display, Error, From<Failure>; Failure: From<DialError>
+#[non_exhaustive] pub struct Refusal { pub status: u16, pub retry_after: Option<tungstenite::http::HeaderValue>, pub body: Vec<u8> }  // Debug shows status
 pub struct Connector                                                        // Clone, Debug; a coqui_transport::Connector
 pub const fn Connector::new(dialer: Dialer, endpoint: Url) -> Self          // connect(timeout) dials that endpoint, each call with a clone of the dialer
 pub fn Listener::builder(address: SocketAddr, tls: impl Into<ServerTls>) -> ListenerBuilder   // ServerTls::{Plain, Config(Arc<rustls::ServerConfig>)}, non_exhaustive; From<Arc<ServerConfig>>; ListenerBuilder::new().address(address).tls(tls)
@@ -398,7 +403,16 @@ own runtime and with a limit: not at all when hyper's `read_buf` holds something
 Both listeners are `coqui_transport::Listener`s: `accept()` with no timeout waits for the next connection, and a failed handshake
 fails that call only. Their own `accept(timeout)` is the inherent method; call the trait's as `coqui_transport::Listener::accept(&l)`.
 
+`Dialer::dial_detailed` returns `DialError::Refused` for an HTTP response that declines the upgrade, over TCP or TLS.
+The body is untrusted text as bytes. It has at most 4 KiB, and can be empty or partial because the dial uses only what arrived
+with the headers. Chunk framing is removed and content encodings are left intact. The first Retry-After header is kept as
+received. `Debug` and `Display` show the refusal's status alone. It blocks, as every dial does.
+`Failure::from(error)` gives `Permission` for a refusal and the original failure otherwise. The `Dialer` trait, `Connector` and
+`connect` still return `Failure`. A browser exposes neither the HTTP status nor the body to the page.
+
 ## WebTransport (`coqui_transport_web::webtransport`, feature `webtransport`)
+
+The WebTransport dependency discards the HTTP status of a refused session. The dialer reports `Failure::Unsupported`.
 
 ```rust
 pub struct Channel                          // implements coqui_transport_web::Channel

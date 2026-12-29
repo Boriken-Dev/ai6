@@ -7,12 +7,16 @@
 //! { "source": { "file": { "path": "peers.toml", "format": "toml" } },
 //!   "waiting": { "file": { "path": "peers.toml.waiting", "format": "toml" } },
 //!   "max_records": 10000, "max_pins": 4,
-//!   "waiting_per_source": 1, "waiting_total": 16, "waiting_rerecord_secs": 60 }
+//!   "waiting_per_source": 1, "waiting_total": 16, "waiting_rerecord_secs": 60,
+//!   "waiting_when_full": "refuse", "waiting_when_total_full": "refuse" }
 //! ```
 //!
 //! Every key is optional. With no `source` the peers live in memory. `waiting`, where the
 //! fingerprints nobody accepted are kept, defaults to a file beside a file source
-//! (`<path>.waiting`) and to memory otherwise.
+//! (`<path>.waiting`) and to memory otherwise. `waiting_when_full` (`refuse` or
+//! `replace-oldest`) says what a source holding its places does with another certificate, and
+//! `waiting_when_total_full` (`refuse` or `replace-largest-source`) what a newcomer gets once
+//! the list is full.
 //!
 //! Certificates a CA signed are trusted with `"trust": "ca"` or `"pinned-or-ca"`, a `ca_file`
 //! and optional `subject` and `san` globs; `account` picks the field that names the account:
@@ -42,7 +46,7 @@ use coqui_access_mtls::{
     DEFAULT_WAITING_RERECORD, DEFAULT_WAITING_TOTAL, MtlsAccounts, PeerRecord, TrustMode,
     Unaccepted, default_account,
 };
-use coqui_peer::WaitingLimits;
+use coqui_peer::{WaitingLimits, WhenFull, WhenTotalFull};
 use coqui_peer_tls::CaPolicy;
 
 use coqui_builder::{Describe, Partial};
@@ -70,12 +74,20 @@ pub struct MtlsAccountsConfig {
     /// Waiting places per source: an IPv4 address, or an IPv6 /64.
     #[map(default = DEFAULT_WAITING_PER_SOURCE as u32)]
     pub waiting_per_source: u32,
-    /// Waiting places in all; past them a newcomer is not written down.
+    /// Waiting places in all.
     #[map(default = DEFAULT_WAITING_TOTAL as u32)]
     pub waiting_total: u32,
     /// Seconds before one fingerprint from one source is written down again.
     #[map(default = DEFAULT_WAITING_RERECORD.as_secs())]
     pub waiting_rerecord_secs: u64,
+    /// What a source holding its places does with another certificate: `refuse`, or
+    /// `replace-oldest`.
+    #[map(default)]
+    pub waiting_when_full: WhenFull,
+    /// What a newcomer gets once every place is taken: `refuse`, or `replace-largest-source`
+    /// (the oldest entry of the source with the most gives way).
+    #[map(default)]
+    pub waiting_when_total_full: WhenTotalFull,
     /// How a certificate is trusted: `pinned` (a record of the table), `ca`, or
     /// `pinned-or-ca`.
     #[map(default)]
@@ -166,7 +178,10 @@ impl TryFrom<MtlsAccountsConfig> for MtlsAccountsProvider {
         limits.per_source = config.waiting_per_source as usize;
         limits.total = config.waiting_total as usize;
         limits.rerecord = Duration::from_secs(config.waiting_rerecord_secs);
-        builder = builder.waiting_limits(limits);
+        builder = builder
+            .waiting_limits(limits)
+            .waiting_when_full(config.waiting_when_full)
+            .waiting_when_total_full(config.waiting_when_total_full);
         builder = builder
             .trust(config.trust)
             .account(config.account)
@@ -318,7 +333,21 @@ mod tests {
         ));
         std::fs::write(
             &path,
-            "[[peers]]\nid='service-1'\nname='site-a'\ncertificate='bad'\n",
+            format!(
+                "[[peers]]\nid='1'\nname='site-a'\ncertificate='{certificate}'\n\
+                 [[peers]]\nid='2'\nname='site-b'\ncertificate='bad'\n"
+            ),
+        )
+        .unwrap();
+        let provider = MtlsAccountsProvider::try_from(config(&path)).unwrap();
+        let answer = provider.authenticate(shown(&certificate)).unwrap();
+        assert!(matches!(answer, Verdict::Valid(_)));
+        let listed = provider.accounts().unwrap();
+        assert!(!listed[0].is_unreadable());
+        assert!(listed[1].is_unreadable(), "the bad line alone");
+        std::fs::write(
+            &path,
+            "[[peers]]\nid='service-1'\nname='site-a'\nmore='x'\n",
         )
         .unwrap();
         assert!(MtlsAccountsProvider::try_from(config(&path)).is_err());
@@ -464,6 +493,37 @@ mod tests {
         ] {
             assert_eq!(default_in(&schema, field), Some(expected), "{field}");
         }
+    }
+
+    #[test]
+    fn what_a_full_waiting_list_does_reads_from_configuration() {
+        let empty = MtlsAccountsConfig::default();
+        assert_eq!(empty.waiting_when_full, WhenFull::Refuse);
+        assert_eq!(empty.waiting_when_total_full, WhenTotalFull::Refuse);
+        let mut map = coqui_access::guatiao::Map::new();
+        map.set("waiting_total", 1u32);
+        map.set("waiting_when_full", "replace-oldest");
+        map.set("waiting_when_total_full", "replace-largest-source");
+        let read = Described::<MtlsAccountsConfig>::from_value(&map.into())
+            .unwrap()
+            .0;
+        assert_eq!(read.waiting_when_full, WhenFull::ReplaceOldest);
+        assert_eq!(
+            read.waiting_when_total_full,
+            WhenTotalFull::ReplaceLargestSource
+        );
+        let provider = MtlsAccountsProvider::try_from(read).unwrap();
+        let [first, newcomer] = [(); 2].map(|()| Identity::generate().unwrap().fingerprint());
+        provider.authenticate(shown(&first.to_string())).unwrap();
+        provider
+            .authenticate(Attempt {
+                peer: Some("192.0.2.8:4000".to_owned()),
+                ..shown(&newcomer.to_string())
+            })
+            .unwrap();
+        let waiting = provider.waiting().unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].shown, newcomer.canonical());
     }
 
     #[test]

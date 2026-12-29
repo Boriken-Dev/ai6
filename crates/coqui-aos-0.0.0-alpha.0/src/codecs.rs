@@ -304,23 +304,21 @@ impl JsonReader<'_> {
                         self.at += 1;
                         builder.open_map().map_err(|error| (error, self.at))?;
                         self.space();
-                        if self.bytes.get(self.at) == Some(&b'}') {
-                            self.at += 1;
-                            builder.close().map_err(|error| (error, self.at))?;
-                            expect_value = false;
+                        if self.bytes.get(self.at) != Some(&b'}') {
+                            continue;
                         }
-                        continue;
+                        self.at += 1;
+                        builder.close().map_err(|error| (error, self.at))?;
                     }
                     b'[' if !is_key => {
                         self.at += 1;
                         builder.open_list().map_err(|error| (error, self.at))?;
                         self.space();
-                        if self.bytes.get(self.at) == Some(&b']') {
-                            self.at += 1;
-                            builder.close().map_err(|error| (error, self.at))?;
-                            expect_value = false;
+                        if self.bytes.get(self.at) != Some(&b']') {
+                            continue;
                         }
-                        continue;
+                        self.at += 1;
+                        builder.close().map_err(|error| (error, self.at))?;
                     }
                     b'"' => {
                         let text = self.string()?;

@@ -41,7 +41,7 @@
 //!     provider: None,
 //!     person: Some("ana".into()),
 //! };
-//! let (cookie, _) = sessions.issue(SignedIn::new("ana", vec![password]))?;
+//! let cookie = sessions.issue(SignedIn::new("ana", vec![password]))?.token;
 //! let Checked::Stands(session) = sessions.check(&cookie)? else { unreachable!() };
 //! let ana = Approver::Session(&session);
 //!
@@ -59,7 +59,7 @@
 //!
 //! // The television fetches the approval, once.
 //! let Polled::Approved(approved) = pairings.poll(&asked.token, &sessions)? else { unreachable!() };
-//! let (_cookie, issued) = sessions.issue(approved.signed_in)?;
+//! let issued = sessions.issue(approved.signed_in)?.session;
 //! assert!(pairings.signed_in(&asked.token, &issued.id)?);
 //!
 //! // The other direction: Ana's page offers, a telephone scans and takes, the page approves.

@@ -1,4 +1,4 @@
-# bohio/crates/bohio-client at ac1e78a0f0a8521c716375bacbb1e6c65a87b410, with what it inherits written out.
+# bohio/crates/bohio-client at 9e8558a913009937565b81fb43d67bbb0d540dbe, with what it inherits written out.
 [package]
 name = "bohio-client"
 description = "A Rust client for Bohío over any coqui channel"
@@ -27,7 +27,7 @@ path = "crates/bohio-api"
 optional = true
 [dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "ff2fb24a349155f6fb4f9ca7a9012fe189083470"
+rev = "bb8157dae8ffe2aee6a101d6c907fe87e28730f3"
 default-features = false
 optional = true
 [dependencies.bohio-transfer]
@@ -39,27 +39,30 @@ version = "3"
 path = "crates/bohio-proto"
 [dependencies.coqui-transport]
 git = "https://github.com/Boriken-Dev/coqui-transport"
-rev = "518f6b692f6e89fa2a22a6960c10b20984081a1f"
+rev = "c8b3829786393f89f34b892d223a394d9af1e7d1"
 default-features = false
 features = ["process"]
 [dependencies.cabuya]
 git = "https://github.com/Boriken-Dev/cabuya"
-rev = "0596853f416c178d3c600ae243554953e91d9f27"
+rev = "f4ed5d981644f96dcca03a896f8ebab29f660b82"
 features = ["sealed", "forward"]
 [dependencies.coqui-peer]
 git = "https://github.com/Boriken-Dev/coqui-peer"
-rev = "0af42bb803bf8f8f3e1c3fa96be05e44f8436429"
+rev = "51447094f485bf2a715939d76c6d8c3d1cddaa9b"
+[dependencies.coqui-route]
+git = "https://github.com/Boriken-Dev/coqui-route"
+rev = "e89da61dd915d4cf1e19215d98806c8ae0705a4a"
 [dependencies.coqui-transport-pipe]
 git = "https://github.com/Boriken-Dev/coqui-transport-pipe"
-rev = "2c8534d0d04714f20c0471ec8051b9ef8b1cca6c"
+rev = "407b50e4be0c5acb4ad786d4b7222da668b7d02c"
 features = ["channel"]
 [dependencies.coqui-transport-web]
 git = "https://github.com/Boriken-Dev/coqui-transport-web"
-rev = "171a3ac9d6c680560f0af0082e51e0b2db6741ce"
+rev = "796ef0bba925861dd892b2920183240efb863c48"
 features = ["websocket", "webtransport"]
 [dependencies.coqui-peer-tls]
 git = "https://github.com/Boriken-Dev/coqui-peer-tls"
-rev = "427daf8d130e2a55fc9288c7953bab79ab0b13cc"
+rev = "c3d665a5821a415fb6d83a488282bab2baca1e9a"
 features = ["generate", "platform-roots"]
 [dependencies.rustls]
 version = "0.23"
@@ -70,7 +73,7 @@ version = "0.18"
 default-features = false
 [dependencies.coqui-transport-serial]
 git = "https://github.com/Boriken-Dev/coqui-transport-serial"
-rev = "1fe63dae603bfd109f61103e3c19cf243c73c122"
+rev = "b5e8011628857576e1cc3f602e157c25d874fa30"
 [dependencies.url]
 version = "2.5"
 [dependencies.socket2]

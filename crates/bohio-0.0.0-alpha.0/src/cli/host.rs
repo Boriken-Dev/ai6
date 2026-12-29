@@ -62,6 +62,7 @@ fn node(
     .with_waiting(&config.waiting);
     let identity = data.identity().map_err(|error| error.to_string())?;
     let create = found.create.clone().filter(|file| watch.contains(file));
+    let files = watch.clone();
     let peers = Arc::new(
         LayeredPeers::new(watch, &data)
             .map_err(|error| error.to_string())?
@@ -81,6 +82,14 @@ fn node(
     .with_pairing(data.store().map_err(|error| error.to_string())?)
     .map_err(|error| error.to_string())?;
     let node = node.with_path(environment.path.clone().unwrap_or_default());
+    let node = if config.machine.is_empty() {
+        node
+    } else {
+        let machines = crate::gateway::Configured::new(&config.machine)
+            .map_err(|(key, message)| format!("{key} {message}"))?
+            .with_files(files);
+        node.with_gateway(Arc::new(machines))
+    };
     #[cfg(feature = "notify")]
     let node = node.with_notifier(Arc::new(crate::gui::DesktopNotifier::new()));
     Ok((node, peers))

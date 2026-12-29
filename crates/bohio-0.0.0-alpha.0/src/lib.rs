@@ -15,6 +15,8 @@ pub mod forward;
 #[cfg(feature = "node")]
 pub mod fs;
 #[cfg(feature = "node")]
+pub mod gateway;
+#[cfg(feature = "node")]
 pub mod gui;
 #[cfg(feature = "node")]
 pub mod info;

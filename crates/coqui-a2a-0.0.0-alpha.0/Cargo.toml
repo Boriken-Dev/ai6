@@ -1,4 +1,4 @@
-# coqui-a2a/crates/coqui-a2a at 6374c412898d313ff0c5e05643e4ee97dedf70c0, with what it inherits written out.
+# coqui-a2a/crates/coqui-a2a at 3f0a253776904e30c0c6c754eb524380844cb2ee, with what it inherits written out.
 bin = [{ name = "coqui-a2a", path = "src/main.rs", required-features = ["cli"] }]
 [package]
 name = "coqui-a2a"
@@ -27,10 +27,10 @@ cli = ["loopback", "cabuya/sealed", "dep:agentic-peer", "dep:clap", "dep:coqui-p
 serde_json = "1"
 [dependencies.cabuya]
 git = "https://github.com/Boriken-Dev/cabuya"
-rev = "0596853f416c178d3c600ae243554953e91d9f27"
+rev = "f4ed5d981644f96dcca03a896f8ebab29f660b82"
 [dependencies.coqui-transport]
 git = "https://github.com/Boriken-Dev/coqui-transport"
-rev = "518f6b692f6e89fa2a22a6960c10b20984081a1f"
+rev = "c8b3829786393f89f34b892d223a394d9af1e7d1"
 default-features = false
 [dependencies.serde]
 version = "1"
@@ -73,22 +73,24 @@ features = ["derive", "env"]
 optional = true
 [dependencies.agentic-peer]
 git = "https://github.com/Boriken-Dev/agentic-peer"
-rev = "7fb6e6d3017aac82b0bf0ea36cf24ff0c15d0578"
+rev = "905795818ddb322ea151abe30e81bec00de7bed4"
 optional = true
 [dependencies.coqui-peer-webcrypto]
 git = "https://github.com/Boriken-Dev/coqui-peer-webcrypto"
-rev = "7c6b7456637f0f2963657a59bdc38a3d36997b6a"
+rev = "784cb5ea5227fc979df510c7befe47dd19ce33eb"
 optional = true
 [dependencies.coqui-transport-web]
 git = "https://github.com/Boriken-Dev/coqui-transport-web"
-rev = "171a3ac9d6c680560f0af0082e51e0b2db6741ce"
+rev = "796ef0bba925861dd892b2920183240efb863c48"
 features = ["websocket"]
 optional = true
 [dependencies.coqui-peer]
-version = "=0.0.0-alpha.1"
+git = "https://github.com/Boriken-Dev/coqui-peer"
+rev = "51447094f485bf2a715939d76c6d8c3d1cddaa9b"
 optional = true
 [dependencies.coqui-peer-tls]
-version = "=0.0.0-alpha.1"
+git = "https://github.com/Boriken-Dev/coqui-peer-tls"
+rev = "c3d665a5821a415fb6d83a488282bab2baca1e9a"
 optional = true
 [dependencies.rustls]
 version = "0.23"
@@ -103,18 +105,18 @@ proptest = "1"
 url = "2.5"
 [dev-dependencies.cabuya]
 git = "https://github.com/Boriken-Dev/cabuya"
-rev = "0596853f416c178d3c600ae243554953e91d9f27"
+rev = "f4ed5d981644f96dcca03a896f8ebab29f660b82"
 features = ["sealed", "forward"]
 [dev-dependencies.coqui-acp]
 git = "https://github.com/Boriken-Dev/coqui-acp"
-rev = "97c8c98d1cfec0bf88e1e6b2528aa30ef2d50da4"
+rev = "1ca2ef2b7518c2a347c195bdb3c139977a953ae9"
 [dev-dependencies.coqui-peer-webcrypto]
 git = "https://github.com/Boriken-Dev/coqui-peer-webcrypto"
-rev = "7c6b7456637f0f2963657a59bdc38a3d36997b6a"
+rev = "784cb5ea5227fc979df510c7befe47dd19ce33eb"
 features = ["pin"]
 [dev-dependencies.coqui-transport-web]
 git = "https://github.com/Boriken-Dev/coqui-transport-web"
-rev = "171a3ac9d6c680560f0af0082e51e0b2db6741ce"
+rev = "796ef0bba925861dd892b2920183240efb863c48"
 features = ["websocket"]
 [lints]
 [lints.rust]

@@ -14,9 +14,9 @@ use agentic_host::{ExecSource, FilesSource, TerminalSource};
 
 use crate::adapt::{Kinds, forward_kinds};
 
-/// `ssh`'s settings: Bohío's, every key as its `bohio-provider-ssh` documents. `password` and `passphrase` are
+/// `ssh`'s settings: Bohío's, every key as its `bohio-ssh` documents. `password` and `passphrase` are
 /// sensitive settings: the host reads the reference it holds and passes the secret, as a Bohío node does.
-pub use bohio_provider_ssh::SshSettings;
+pub use bohio_ssh::SshSettings;
 
 /// The provider's id.
 pub const ID: &str = "ssh";
@@ -41,7 +41,7 @@ impl TryFrom<SshSettings> for Ssh {
 
     /// Checks the settings as Bohío does; nothing touches the network or a key file.
     fn try_from(settings: SshSettings) -> Result<Self, Self::Error> {
-        let ssh = bohio_provider_ssh::Ssh::try_from(settings)?;
+        let ssh = bohio_ssh::Ssh::try_from(settings)?;
         Ok(Self {
             kinds: Kinds::of(Arc::new(ssh)),
         })

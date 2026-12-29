@@ -34,12 +34,13 @@ Each message on the link is one frame:
 | --- | --- | --- |
 | 0 | open | one byte, the token's length; a protocol token; metadata, the rest |
 | 1 | data | the last or only part of a message, never empty |
-| 2 | credit | a little-endian `u32`, never zero: bytes read |
+| 2 | credit | a little-endian `u32`, never zero: bytes read; on stream 0, which is no stream, the codings this side unpacks (below) |
 | 3 | close | one byte: 0 done, 1 refused, 2 broken, 3 superseded, 4 revoked; then a reason in UTF-8, at most 256 bytes, possibly empty |
 | 4 | ping | none, on stream 0 |
 | 5 | pong | none, on stream 0 |
 | 6 | more | a part of a message, with more to come, never empty |
 | 7 | finish | none: this side will send nothing more on the stream, and still reads |
+| 8 | packed | the last or only part of a packed message, never empty (below) |
 
 A receiver MUST treat anything else as a peer not speaking this, and end the link.
 
@@ -55,9 +56,25 @@ Either side may open a stream, whoever connected. The other either serves it or 
 
 A message may be cut into `more` frames and a last `data`, 64 KiB each by default, so a long one cannot hold other streams up for as long as it takes, and an interrupt passes between two parts of someone else's message. The parts of one message arrive in order, and only a whole message is delivered.
 
-`finish` is half a close: a request answered on the same stream sends it after the request. The peer's reader then sees the end after what was sent, which tells a finished message from a truncated one, and it may go on answering. `data` after `finish` breaks the stream. `close` ends both directions.
+`finish` is half a close: a request answered on the same stream sends it after the request. The peer's reader then sees the end after what was sent, which tells a finished message from a truncated one, and it may go on answering. `data` or `more` after `finish` breaks the stream, and so does a `finish` in the middle of a message, after a `more` and before its `data`. `close` ends both directions.
 
 A reader gets the same end of stream from a peer that sent `finish` and from a stream or link closed in order with no `finish`, so an implementation exposes whether `finish` arrived (`finished_by_peer`, `finishedByPeer`). A protocol that needs the whole of a message tells them apart: a close without `finish` may have cut the message short.
+
+## Packed messages
+
+A long message may cross the link packed with raw deflate (RFC 1951). The streams are where this is done: the records below them are sealed, and sealed bytes do not shrink.
+
+**A `credit` on stream 0 says what a side unpacks.** No stream has id 0, so its number counts no bytes: it is a set of codings, one bit each, bit 0 raw deflate, and a receiver ignores the bits it does not know. It is never zero, as in any `credit`, so a side that unpacks nothing sends none. A side that unpacks sends it once, early, and a later one replaces the one before. The side that was connected to sends it when its mux starts. The side that connected never sends it as its first frame, by which a host tells a mux (below): it sends it right after its first `open`, or with its first answer to anything when it has opened nothing. A peer that does not know packed messages ignores this `credit`, as it ignores one for any stream it does not hold, and is sent no `packed`, so both kinds of peer can meet.
+
+**A `packed` frame ends a message as `data` does**, and the parts of that message together, its `more` frames and the `packed`, are the message's own length, a `u32`, little-endian, and then the message in raw deflate. Each message is packed by itself: nothing is kept from one to the next. A side sends `packed` only once its peer has said it unpacks raw deflate, and waits for nothing: what it sends before then is plain. A `packed` that reaches a side that has not said it unpacks ends the link.
+
+**The receiver keeps it packed until it is read.** The window and the credit count the bytes that crossed the link, the length's four among them, so a full window of packed messages nobody reads takes a window of memory, not what it unpacks to. It is unpacked when the application takes it. Fewer than five bytes, a length of 0 or a length over the receiver's largest message breaks the stream before anything is unpacked. Unpacking stops as soon as more than the length has come out, and the stream is broken (`close`, `broken`) unless exactly that many bytes came out; the other streams go on. The parts as they cross are bounded by the largest message too. A decompressor that may unpack all it is given before any of it can be read, as a browser's may, is given the stream a small piece at a time, so that it does stop.
+
+A sender MUST send one whole deflate stream with nothing after it. A receiver MAY refuse bytes after the stream's end, or a stream that has given the whole length and has no end, and need not.
+
+**Packing is off until the sending side asks**, stream by stream: every message of at least a size it names, which it may change between two messages. A message goes as `data` unless the four bytes of its length and its deflate are together shorter than it, and so does everything to a peer that has not said it unpacks, with no failure. `pack_from` in Rust (feature `pack`), `packFrom` in JavaScript and Dart. In a call (below) each side asks for what it sends.
+
+**When not to pack.** A packed message is shorter where it repeats itself, and the sealed record shows its length. So a secret packed in one message with text somebody else chose, a token beside a search query, can be guessed by watching how short each guess makes it: send such a message plain. What is compressed already, images, video, audio and archives, gains nothing and costs the time.
 
 ## Delivery
 
@@ -82,6 +99,38 @@ Any admitted peer may open `link/1`. The other side answers with one JSON messag
 `offers` is what this peer may open there now, which is authoritative where a DNS-SD record's `offers` is only a hint. `instance` is random per process, so a peer seeing a different one after a drop knows the other side restarted and lost what it held, as against a blip. `window` and `max_frame` are that side's initial window and largest frame, so a host can report a difference (see Flow control); an older peer leaves them out.
 
 A key is one entry in one store, so a new capability is a grant on that entry and never another pairing. Each open is decided against the grants, and each running stream again at an interval the host sets. A grant taken away ends its stream with `revoked`. A store that cannot be read refuses, so nothing fails open.
+
+## One question, one answer
+
+A call is a way of using one stream. It adds no frame and no mark in a message, so a peer that does the steps below by hand talks to one that uses a library's call layer (`cabuya::ask`, `cabuya/ask` in JavaScript, `ask` and `answer` in Dart). Every message on a stream is at least one byte, so the question and each part of an answer are too.
+
+The **asker**:
+
+1. opens a stream, with the protocol token and metadata as usual;
+2. sends the question as one message, then `finish`, and sends no other message;
+3. reads the answer: any number of messages, none included.
+
+The **answering side**:
+
+1. reads one message and then the asker's `finish`. No message, a second message or an end before the `finish` is no question. It limits the question's size and the time it waits for it, and refuses one past a limit;
+2. sends the parts of the answer;
+3. sends `finish`, then `close` with `done`. To refuse, before any part or after some, it sends `close` with `refused` and words saying why, and no `finish`. A handler that gives up for any other reason closes without `finish`.
+
+**The answer is whole only once the answering side's `finish` has arrived**, after everything before it was read. Before that, every end is a failure:
+
+| What ends the stream first | What the asker reports |
+| --- | --- |
+| `close` with `refused`, `superseded` or `revoked` | rejected, with the reason and its words, which are the peer's and untrusted |
+| `close` with `done` or `broken` | cut short |
+| the link closes, in order or not | cut short |
+
+Parts read before a failure stay read. A link lost after the `finish` takes nothing from the answer, while a `close` with a reason that the asker meets before it has seen the end is still a rejection. An answer of no parts, finished, is a whole and empty one. An implementation must not let the plain way of reading an answer mistake a failure for its end: a `receive` that returns "no more" says so only when the `finish` arrived.
+
+**Limits.** The asker limits one part, the whole answer and the time from the question to the end, and closes the stream when one is passed. Sizes are of the message, not of what it packed to. The defaults in every implementation are 1 MiB for a question, 1 MiB for a part, 4 MiB for an answer and 30 seconds.
+
+**Giving up.** The asker gives up by closing the stream (`close`, `done`). The answering side, which may be working and sending nothing, watches for the stream's end, not only for what it reads: after the asker's `finish`, a read reports the end of the asker's messages at once and says nothing of what happens later. A lost link counts as giving up. Once the answer is whole the asker sends nothing: the answering side's `close` ends the stream.
+
+Not part of a call: more than one message from the asker, going on after a lost link, and retrying.
 
 ## Joining two links
 
@@ -111,7 +160,7 @@ A stream's data frames are the connection's bytes in order, with no framing of t
 
 ## Flow control
 
-Each direction of each stream starts with a window of credit, 1 MiB by default. Sending a message costs its size in credit. A sender MAY start a message only while its credit is above zero, so a message larger than the window still passes, one at a time. A receiver returns credit as the application reads, not as the link delivers. It MAY hold credit for bytes read back, as QUIC and HTTP/2 do, as long as it owes less than the stream's window: a sender then always has some credit once everything it sent has been read, which is all it needs to start a message. The Rust mux gives back what it owes once that reaches half the stream's window, or once the oldest of it has been owed for 2 ms while its reader calls `receive`. So a quick request answered on the same stream costs two frames, not four, a sender on a long path hears of room at most 2 ms later than with a frame for each message, and a peer whose streams start with a smaller window is never left waiting. Dart and JavaScript give it back at each message. A sender needs no change either way.
+Each direction of each stream starts with a window of credit, 1 MiB by default. Sending a message costs its size on the link in credit: for a packed one, its packed size. A sender MAY start a message only while its credit is above zero, so a message larger than the window still passes, one at a time. A receiver returns credit as the application reads, not as the link delivers. It MAY hold credit for bytes read back, as QUIC and HTTP/2 do, as long as it owes less than the stream's window: a sender then always has some credit once everything it sent has been read, which is all it needs to start a message. The Rust mux gives back what it owes once that reaches half the stream's window, or once the oldest of it has been owed for 2 ms while its reader calls `receive`. So a quick request answered on the same stream costs two frames, not four, a sender on a long path hears of room at most 2 ms later than with a frame for each message, and a peer whose streams start with a smaller window is never left waiting. Dart and JavaScript give it back at each message. A sender needs no change either way. A receiver ignores a `credit` for a stream it does not hold, such as one that crossed its `close` on the way, and one on stream 0 is no stream's credit (Packed messages).
 
 The initial window is not negotiated: both sides start a stream from it, so it is one setting for a deployment. A receiver that wants a stream wider grants credit beyond what it has read, as one `credit` frame, and raises the window it holds that stream to by the same amount, so the check below uses it. A sender counts credit without a cap below 2^32 - 1, so every implementation already accepts it and the peer needs no change. How far a stream may grow is the receiver's own `max_window`, since the receiver pays the memory. A receiver may also grow a stream by itself: while data arrives with none outstanding it sends a `ping`, counts the bytes that arrive until the `pong`, and if that is over two thirds of the stream's window doubles it, up to `max_window`. One stream moves at most its window per round trip, so on a long path this is what lifts it.
 
@@ -119,7 +168,7 @@ So a stream whose reader has stopped stalls only itself, and a receiver holds at
 
 ## Telling a link from a plain message
 
-After the proof, the side that connected speaks first. A first message whose first byte is 0 is an `open`, and the link has streams. JSON never starts with a zero byte, so anything else is a peer speaking one JSON protocol directly, which keeps working. Nothing has to be agreed first, so this works through any proxy, on either transport, with no path to configure.
+After the proof, the side that connected speaks first. A first message whose first byte is 0 is an `open`, and the link has streams, so that side sends no `credit` on stream 0 before it. JSON never starts with a zero byte, so anything else is a peer speaking one JSON protocol directly, which keeps working. Nothing has to be agreed first, so this works through any proxy, on either transport, with no path to configure.
 
 ## Limits
 

@@ -16,8 +16,8 @@ use agentic_host::model::{SourceInfo, TerminalOpen};
 
 use crate::adapt::TerminalBridge;
 
-/// `serial`'s settings: Bohío's, every key as `bohio-provider-serial` documents (`path` required).
-pub use bohio_provider_serial::SerialConfig;
+/// `serial`'s settings: Bohío's, every key as `bohio-serial` documents (`path` required).
+pub use bohio_serial::SerialConfig;
 
 /// The provider's id.
 pub const ID: &str = "serial";
@@ -40,7 +40,7 @@ impl TryFrom<SerialConfig> for Serial {
 
     /// Checks the settings as Bohío does; the line is opened on first use.
     fn try_from(config: SerialConfig) -> Result<Self, Self::Error> {
-        let serial = bohio_provider_serial::Serial::try_from(config)?;
+        let serial = bohio_serial::Serial::try_from(config)?;
         Ok(Self {
             terminal: TerminalBridge::new(Arc::new(serial)),
         })

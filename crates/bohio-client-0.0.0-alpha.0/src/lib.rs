@@ -13,6 +13,7 @@ pub mod exec;
 pub mod follow;
 pub mod forward;
 pub mod fs;
+pub mod gateway;
 pub mod gui;
 pub mod hash;
 pub mod keep;
@@ -23,6 +24,7 @@ pub mod power;
 pub mod profile;
 pub mod range;
 pub mod relay;
+pub mod routes;
 pub mod search;
 pub mod session;
 pub mod shell;
@@ -105,6 +107,11 @@ pub trait Open: Send + Sync {
     /// a link that cannot tell finds out when an open fails.
     fn is_up(&self) -> bool {
         true
+    }
+
+    /// The id the host at the other end proved, when the link knows it. The default is `None`.
+    fn proven_host(&self) -> Option<coqui_peer::PeerId> {
+        None
     }
 
     /// As [`Open::open`], with a [`connect::Cause`] that says, once the stream ends, why: whether the host refused it because

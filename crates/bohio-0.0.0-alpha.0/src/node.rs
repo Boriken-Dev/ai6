@@ -9,7 +9,7 @@
 //! small message. A key that proves itself and that [`Keys`] does not accept is offered to
 //! [`Keys::stranger`] and the connection ends. An accepted peer's link is then served: each stream
 //! it opens is decided by [`crate::link`] at open and at every `[link] recheck`, and runs one engine
-//! behind a bounded [`Relay`](bohio_client::relay::Relay).
+//! behind a bounded [`Relay`].
 
 #![forbid(unsafe_code)]
 
@@ -26,7 +26,7 @@ use bohio_client::connect::Opener;
 pub use bohio_client::dial::Endpoint;
 use bohio_client::dial::{Mtu, SerialOptions, ServerTrust, serial};
 use bohio_client::link::Settings;
-use bohio_client::relay::relay;
+use bohio_client::relay::{Relay, relay};
 use bohio_proto::info::Info;
 use bohio_proto::{ErrorBody, ErrorCode, protocol};
 use cabuya::auth::{Identity, Proof, Sealed, Session, Trust, prove_out};
@@ -39,6 +39,7 @@ use coqui_transport::Channel;
 use crate::access::{Capability, DesktopOf, Sources};
 use crate::config::ConfigError;
 pub use crate::config::{DialConfig, NodeConfig};
+use crate::gateway::{self, Gate, Gateway};
 use crate::gui::{self, Desktop, GuiState, Notifier, Presence};
 use crate::limit::{Counted, Hold, Slots};
 use crate::link::{Bridge, NodePeers, PROTOCOLS, admission, grant_of, offered};
@@ -488,6 +489,8 @@ pub struct Node {
     unproven: Counted<IpAddr>,
     /// Proven links, by peer: `[link] max_links_per_peer` each.
     links: Counted<String>,
+    /// The machines this node leads to.
+    gate: Arc<Gate>,
 }
 
 /// The source a connection counts against: an IPv4 address (an IPv4-mapped IPv6 address is its IPv4
@@ -636,6 +639,7 @@ impl Node {
             pairing: Arc::new(PairState::new(config.pairing.clone())),
             unproven: Counted::new(config.link.max_unproven_per_source),
             links: Counted::new(config.link.max_links_per_peer),
+            gate: Arc::new(Gate::new(&config.gateway)),
         };
         // Once: rebuilding the shared state for another `PATH` or other sources does not repeat it.
         node.shared.start(&node.grants);
@@ -737,6 +741,14 @@ impl Node {
         self
     }
 
+    /// Leads peers that hold `machines` to the machines `gateway` says each has: they list them over `bohio-machines/1` and
+    /// link to one over `bohio-machine/1`, under the bounds of `[gateway]`.
+    #[must_use]
+    pub fn with_gateway(self, gateway: Arc<dyn Gateway>) -> Self {
+        self.gate.set(gateway);
+        self
+    }
+
     /// The desktop approvals the node waits on, which `bohio-gui-approve/1` of the local endpoint lists and decides.
     pub fn gui_approvals(&self) -> Arc<gui::Approvals> {
         self.gui.approvals()
@@ -772,11 +784,15 @@ impl Node {
     fn services(&self) -> Services {
         let mut services = Services::default();
         for (token, _) in PROTOCOLS {
-            let shared = Arc::clone(&self.shared);
+            let (shared, gate, own) = (Arc::clone(&self.shared), Arc::clone(&self.gate), self.host);
             services = services.with_admission(
                 token,
                 Box::new(move |stream: &dyn LinkStream, accepted: &Open| {
-                    stream_served(&shared, stream, accepted);
+                    if matches!(token, protocol::MACHINES | protocol::MACHINE) {
+                        gateway_served(&shared, &gate, own, stream, accepted);
+                    } else {
+                        stream_served(&shared, stream, accepted);
+                    }
                 }),
                 admission(Arc::clone(&self.grants), token),
             );
@@ -831,7 +847,7 @@ impl Node {
                 scope.spawn(move || {
                     match arrival.open() {
                         Ok((channel, source)) => {
-                            self.serve_proving(&channel, source, proving, Some(stop));
+                            self.serve_proving(&channel, source, proving, Some(stop), None);
                             channel.close();
                         }
                         Err(error) => tracing::info!("a connection could not be set up: {error}"),
@@ -851,7 +867,7 @@ impl Node {
         while !stop.load(Ordering::SeqCst) {
             match serial(path, options, settings) {
                 Ok(channel) => {
-                    self.serve_channel_until(&channel, None, Some(stop));
+                    self.serve_channel_until(&channel, None, Some(stop), None);
                     channel.close();
                 }
                 Err(error) => tracing::info!("the serial port {path} cannot be opened: {error}"),
@@ -879,15 +895,21 @@ impl Node {
     /// when the caller passes it), and at most `[link] max_links_per_peer` per peer. A channel past a bound is
     /// refused: this returns at once and logs it. The caller closes `channel`.
     pub fn serve_channel<C: Channel>(&self, channel: &C, source: Option<SocketAddr>) {
-        self.serve_channel_until(channel, source, None);
+        self.serve_channel_until(channel, source, None, None);
     }
 
-    /// As [`Node::serve_channel`], ending the proof or the link when `stop` is set.
+    /// As [`Node::serve_channel`], for `peer` alone: another key is refused, also one that [`Keys`] accept.
+    pub(crate) fn serve_only<C: Channel>(&self, channel: &C, peer: &PeerId) {
+        self.serve_channel_until(channel, None, None, Some(peer));
+    }
+
+    /// As [`Node::serve_channel`], ending the proof or the link when `stop` is set, and serving `only` when it is given.
     fn serve_channel_until<C: Channel>(
         &self,
         channel: &C,
         source: Option<SocketAddr>,
         stop: Option<&AtomicBool>,
+        only: Option<&PeerId>,
     ) {
         let proving = match source {
             Some(source) => match self
@@ -904,15 +926,20 @@ impl Node {
             },
             None => None,
         };
-        if self.connections.fetch_add(1, Ordering::SeqCst)
-            >= self.shared.config.link.max_connections
-        {
-            self.connections.fetch_sub(1, Ordering::SeqCst);
+        // Given back also when the application's code panics below.
+        struct Counted<'a>(&'a AtomicUsize);
+        impl Drop for Counted<'_> {
+            fn drop(&mut self) {
+                self.0.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        let open = self.connections.fetch_add(1, Ordering::SeqCst);
+        let _counted = Counted(&self.connections);
+        if open >= self.shared.config.link.max_connections {
             tracing::info!("a connection was refused: max_connections are open");
             return;
         }
-        self.serve_proving(channel, source, proving, stop);
-        self.connections.fetch_sub(1, Ordering::SeqCst);
+        self.serve_proving(channel, source, proving, stop, only);
     }
 
     /// As [`Node::serve_channel`], giving `proving` back once the proof has ended either way, and closing `channel` when
@@ -923,9 +950,10 @@ impl Node {
         source: Option<SocketAddr>,
         proving: Option<Hold<'_, IpAddr>>,
         stop: Option<&AtomicBool>,
+        only: Option<&PeerId>,
     ) {
         self.until_stopped(channel, stop, || {
-            self.prove_and_serve(channel, source, proving);
+            self.prove_and_serve(channel, source, proving, only);
         });
     }
 
@@ -934,6 +962,7 @@ impl Node {
         channel: &C,
         source: Option<SocketAddr>,
         proving: Option<Hold<'_, IpAddr>>,
+        only: Option<&PeerId>,
     ) {
         let settings = &self.shared.settings;
         let sourced = Sourced {
@@ -994,6 +1023,12 @@ impl Node {
                 error => return tracing::info!("a connection ended before its proof: {error}"),
             },
         };
+        if only.is_some_and(|only| *only != established.peer) {
+            return tracing::info!(
+                peer = %established.peer,
+                "a link was closed: another key proved itself than the one the way was opened for"
+            );
+        }
         let _ = self.serve_proven(channel, established, Side::Answered, source, None);
     }
 
@@ -1387,6 +1422,50 @@ fn endpoint_source(endpoint: &Endpoint) -> Option<SocketAddr> {
     }
 }
 
+/// Serves a list of machines or a link to one. The admission has seen that the peer holds `machines`; which machines it has
+/// the gateway says.
+fn gateway_served(
+    shared: &Shared,
+    gate: &Gate,
+    own: PeerId,
+    stream: &dyn LinkStream,
+    accepted: &Open,
+) {
+    let Ok(peer) = accepted.peer.parse::<PeerId>() else {
+        return stream.close_with(CloseReason::Refused, "that is not a peer id");
+    };
+    let Some(_held) = shared.streams_per_peer.take(accepted.peer.to_string()) else {
+        return stream.close_with(
+            CloseReason::Refused,
+            "this peer has as many streams open as the host allows",
+        );
+    };
+    let context = gateway::Context {
+        gate,
+        config: &shared.config.gateway,
+        settings: &shared.settings,
+        recheck: shared.config.link.recheck.0,
+        peer,
+        own,
+    };
+    // The relay's threads, which the scope waits for, end with this, also after a panic.
+    struct Closes<'a>(&'a Relay);
+    impl Drop for Closes<'_> {
+        fn drop(&mut self) {
+            self.0.close();
+        }
+    }
+    thread::scope(|scope| {
+        let relay = relay(scope, stream, &shared.settings);
+        let _closes = Closes(&relay);
+        if accepted.protocol == protocol::MACHINES {
+            gateway::serve_list(&relay, &accepted.metadata, &context);
+        } else {
+            gateway::serve_machine(&relay, &accepted.metadata, &context);
+        }
+    });
+}
+
 /// Runs one stream's engine behind a relay, under the grant the peer has now.
 fn stream_served(shared: &Shared, stream: &dyn LinkStream, accepted: &Open) {
     let grant: Grant = match grant_of(shared.grants.as_ref(), &accepted.peer) {
@@ -1559,8 +1638,10 @@ fn stream_served(shared: &Shared, stream: &dyn LinkStream, accepted: &Open) {
                     Err(error) => tracing::info!(code = ?error.code, "session refused"),
                 }
             }
+            // On a node made for a machine every terminal is its peer's own: the peers are not one another's company there.
             protocol::SHELL
                 if session::wants_console(metadata)
+                    && config.made_for.is_none()
                     && !shell::opens_own(metadata, &grant, &shared.sources) =>
             {
                 let host = session::ShellHost {
@@ -1703,7 +1784,7 @@ fn stream_served(shared: &Shared, stream: &dyn LinkStream, accepted: &Open) {
 }
 
 /// Closes an attached stream as the way it ended says: another attach took its place, or it is done.
-fn finish_attached(relay: &bohio_client::relay::Relay, ended: session::Ended) {
+fn finish_attached(relay: &Relay, ended: session::Ended) {
     if ended == session::Ended::Superseded {
         relay.close_with(
             CloseReason::Superseded,
