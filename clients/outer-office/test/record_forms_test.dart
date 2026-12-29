@@ -59,6 +59,9 @@ class FakeRoster {
   List<Map<String, Object?>>? hold;
   List<String> holdChanges = const [];
 
+  /// The digest a held answer gives; a save that does not give it back is held as well.
+  String? approves;
+
   /// An Operation's effective view by codename, as `roster/operation/ID/effective` answers it.
   final effective = <String, Map<String, dynamic>>{};
 
@@ -102,11 +105,13 @@ class FakeRoster {
       return _json({'changed': now}, 409);
     }
     if (hold case final findings? when request.method == 'PUT') {
-      if (request.url.queryParameters['confirm'] != 'true') {
+      final query = request.url.queryParameters;
+      if (query['confirm'] != 'true' || query['approves'] != approves) {
         return _json({
           'applied': false,
           'findings': findings,
           'changes': holdChanges,
+          'approves': ?approves,
         });
       }
     }
@@ -1161,8 +1166,10 @@ void main() {
       tester,
     ) async {
       const line = 'agent 007: saving also approves HTTPS_PROXY';
+      const later = 'agent 007: saving also approves ALL_PROXY';
       final roster = FakeRoster()
         ..holdChanges = [line]
+        ..approves = 'd1'
         ..hold = [];
       final board = _signedIn(
         roster,
@@ -1182,10 +1189,25 @@ void main() {
       final approve = find.widgetWithText(FilledButton, 'Save and approve');
       await tester.ensureVisible(approve);
       await tester.pumpAndSettle();
+      // The yes is to the text on the screen: something else by then is shown before it is stored.
+      roster
+        ..holdChanges = [later]
+        ..approves = 'd2';
+      await tester.tap(approve);
+      await tester.pumpAndSettle();
+      expect(roster.lastWrite.url.queryParameters['approves'], 'd1');
+      expect(roster.records.containsKey('agents/007'), isFalse);
+      expect(find.text('• $line'), findsNothing);
+      expect(find.text('• $later'), findsOneWidget);
+      await tester.ensureVisible(approve);
+      await tester.pumpAndSettle();
       await tester.tap(approve);
       await tester.pumpAndSettle();
       expect(roster.records['agents/007'], {'handler': 'claude'});
-      expect(roster.lastWrite.url.queryParameters['confirm'], 'true');
+      expect(roster.lastWrite.url.queryParameters, {
+        'confirm': 'true',
+        'approves': 'd2',
+      });
     });
 
     testWidgets('lets the ID be typed when no host reports a catalog', (

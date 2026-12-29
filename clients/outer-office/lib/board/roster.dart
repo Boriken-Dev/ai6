@@ -253,13 +253,14 @@ extension MissionBoardBoardRoster on MissionBoard {
     switch (response.statusCode) {
       case 200:
         final answer = jsonDecode(response.body) as Map<String, dynamic>;
-        // A trust-root family holds back a change that goes past what is in force until it is
-        // sent again with the confirmation.
+        // A change that goes past what is in force, or approves what stood in the record, is held
+        // until it is sent again with the confirmation.
         if (answer['applied'] == false) {
           throw RosterHeld(
             findings: SettingFinding.listFromJson(answer['findings']),
             changes: ((answer['changes'] as List<dynamic>?) ?? const [])
                 .cast<String>(),
+            approves: answer['approves'] as String?,
           );
         }
         return RosterChange.fromJson(answer);
