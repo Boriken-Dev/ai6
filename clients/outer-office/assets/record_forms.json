@@ -5157,7 +5157,7 @@
               ],
               "format": "bytes",
               "title": "Longest audit record target",
-              "description": "Bytes of an audit record's target.",
+              "description": "Bytes of an audit record's target; longer is cut. At most 512 when written: the Registry keeps no more of one, whatever an older record says here.",
               "default": 512,
               "x-null-reads-as": "none"
             },
@@ -11070,8 +11070,8 @@
                 }
               ],
               "format": "bytes",
-              "title": "Longest roster target line",
-              "description": "Bytes of a roster record's target line; longer text is cut.",
+              "title": "Longest audit target of the gateway",
+              "description": "Bytes of the target of the audit records the gateway writes; longer text is cut. At most 512 when written: the Registry keeps no more of one, whatever an older record says here.",
               "default": 512,
               "x-null-reads-as": "none"
             },
@@ -15635,8 +15635,8 @@
                 }
               ],
               "format": "bytes",
-              "title": "Longest refused configuration target",
-              "description": "Bytes of a refused configuration's audit target.",
+              "title": "Longest audit target",
+              "description": "Bytes of the target of the audit records the Station writes; a longer one is cut. At most 512 when written: the Registry keeps no more of one, whatever an older record says here.",
               "default": 512,
               "x-null-reads-as": "none"
             }
@@ -15898,7 +15898,7 @@
               ],
               "format": "bytes",
               "title": "Longest provisioning audit target",
-              "description": "Bytes of what a provisioning audit record names; longer is cut.",
+              "description": "Bytes of what a provisioning audit record names; longer is cut. At most 512 when written: the Registry keeps no more of one, whatever an older record says here.",
               "default": 500,
               "x-null-reads-as": "none"
             },
@@ -16735,7 +16735,7 @@
                 }
               ],
               "title": "Ledger lines held for the Registry",
-              "description": "Lines of one Mission's ledger held while the Registry refuses them, at least 1; past it the oldest go, and a line in the ledger says how many. `none` holds them all, in memory.",
+              "description": "Lines of one Mission's ledger held after the Registry refused a write of it, at least 1; past it the oldest go, and a line in the ledger says how many. `none` holds them all, in memory. A ledger whose writes are taken loses no line, whatever the number.",
               "default": 100000,
               "x-null-reads-as": "none"
             }
@@ -17137,7 +17137,7 @@
               "maximum": 4294967295,
               "format": "bytes",
               "title": "Audited command bytes",
-              "description": "Bytes of a command the audit record keeps whole; a longer one is kept to this length beside the SHA-256 of all of it.",
+              "description": "Bytes of a command its audit record keeps, as far as the rest of the record leaves room within the 512 the Registry keeps; a longer one is cut beside the SHA-256 of all of it.",
               "default": 2048
             },
             "health_stable": {

@@ -4409,6 +4409,7 @@ pub fn ai6::directorates::m::theaters::TheaterSummary::local() -> Self
 pub struct ai6::directorates::m::theaters::Theaters
 impl ai6::directorates::m::theaters::Theaters
 pub fn ai6::directorates::m::theaters::Theaters::find(&self, &str) -> core::option::Option<ai6::directorates::m::theaters::Theater>
+pub fn ai6::directorates::m::theaters::Theaters::from_records(impl core::iter::traits::collect::IntoIterator<Item = (alloc::string::String, ai6::StoredRecord)>) -> core::result::Result<Self, ai6::directorates::m::theaters::TheaterError>
 pub fn ai6::directorates::m::theaters::Theaters::host_station_of(&str, &guatiao::value::value::Value) -> core::option::Option<alloc::string::String>
 pub fn ai6::directorates::m::theaters::Theaters::insert(&mut self, ai6::directorates::m::theaters::Theater) -> core::result::Result<(), ai6::directorates::m::theaters::TheaterError>
 pub fn ai6::directorates::m::theaters::Theaters::merge(&mut self, ai6::directorates::m::theaters::Theaters)
@@ -11400,6 +11401,7 @@ pub fn ai6::directorates::registry::node_grants::NodeGrantStore::remove_bohio_ke
 pub fn ai6::directorates::registry::node_grants::NodeGrantStore::revoke_node_grant(&self, &str, &str, f64, core::option::Option<&dyn ai6::directorates::registry::node_grants::Sealer>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::node_grants::NodeGrantStore::station_node(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::node_grants::StationNode>>
 pub fn ai6::directorates::registry::node_grants::NodeGrantStore::station_nodes(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::node_grants::StationNode>>
+pub fn ai6::directorates::registry::node_grants::NodeGrantStore::station_of_node(&self, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 impl<T: ai6::directorates::registry::factors::FactorStore + ?core::marker::Sized> ai6::directorates::registry::node_grants::NodeGrantStore for T
 pub fn T::bohio_key(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::node_grants::BohioKey>>
 pub fn T::bohio_keys(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::node_grants::BohioKey>>
@@ -11417,6 +11419,7 @@ pub fn T::remove_bohio_key(&self, &str, &str, f64, core::option::Option<&dyn ai6
 pub fn T::revoke_node_grant(&self, &str, &str, f64, core::option::Option<&dyn ai6::directorates::registry::node_grants::Sealer>) -> core::io::error::Result<bool>
 pub fn T::station_node(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::node_grants::StationNode>>
 pub fn T::station_nodes(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::node_grants::StationNode>>
+pub fn T::station_of_node(&self, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub trait ai6::directorates::registry::node_grants::Sealed: serde_core::ser::Serialize + core::clone::Clone
 pub const ai6::directorates::registry::node_grants::Sealed::KIND: &'static str
 pub fn ai6::directorates::registry::node_grants::Sealed::bare(&self) -> Self
@@ -13987,6 +13990,7 @@ pub struct ai6::directorates::registry::store::StationSettingsBuilder(_)
 impl ai6::directorates::registry::store::StationSettingsBuilder
 pub fn ai6::directorates::registry::store::StationSettingsBuilder::build(self) -> ai6::directorates::registry::store::StationSettings
 pub fn ai6::directorates::registry::store::StationSettingsBuilder::resource_limits(self, ai6::directorates::m::placement::ResourceLimits) -> core::io::error::Result<Self>
+pub const ai6::directorates::registry::store::AUDIT_TARGET_BYTES: usize
 pub const ai6::directorates::registry::store::DEFAULT_LEASE: core::time::Duration
 pub trait ai6::directorates::registry::store::AccessTokenStore
 pub fn ai6::directorates::registry::store::AccessTokenStore::extend_access_token(&self, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
@@ -16727,7 +16731,6 @@ pub fn ai6::station::node::audit::AuditSink::record(&self, &ai6::directorates::r
 impl ai6::station::node::audit::AuditSink for ai6::station::node::trust::Trust
 pub fn ai6::station::node::trust::Trust::record(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 pub fn ai6::station::node::audit::record(&str, &str, &str, &str) -> ai6::directorates::registry::store::AuditRecord
-pub fn ai6::station::node::audit::record_with(&str, &str, &str, &str, usize) -> ai6::directorates::registry::store::AuditRecord
 pub mod ai6::station::node::dial
 pub struct ai6::station::node::dial::Dialer
 impl ai6::station::node::dial::Dialer
@@ -17193,6 +17196,7 @@ pub fn ai6::station::node::theater::RegistryNodes::life(&self) -> core::time::Du
 pub fn ai6::station::node::theater::RegistryNodes::own(&self) -> &str
 pub fn ai6::station::node::theater::RegistryNodes::repair_key_file(&self) -> std::path::PathBuf
 pub fn ai6::station::node::theater::RegistryNodes::sink(&self) -> alloc::sync::Arc<dyn ai6::station::node::audit::AuditSink>
+pub fn ai6::station::node::theater::RegistryNodes::station_of(&self, &str) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
 pub fn ai6::station::node::theater::RegistryNodes::timeout(&self) -> core::time::Duration
 pub struct ai6::station::node::theater::StationHost
 impl ai6::station::node::theater::StationHost
@@ -17217,6 +17221,7 @@ pub fn ai6::station::node::theater::StationNodes::life(&self) -> core::time::Dur
 pub fn ai6::station::node::theater::StationNodes::own(&self) -> &str
 pub fn ai6::station::node::theater::StationNodes::repair_key_file(&self) -> std::path::PathBuf
 pub fn ai6::station::node::theater::StationNodes::sink(&self) -> alloc::sync::Arc<dyn ai6::station::node::audit::AuditSink>
+pub fn ai6::station::node::theater::StationNodes::station_of(&self, &str) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
 pub fn ai6::station::node::theater::StationNodes::timeout(&self) -> core::time::Duration
 impl ai6::station::node::theater::StationNodes for ai6::station::node::theater::RegistryNodes
 pub fn ai6::station::node::theater::RegistryNodes::address(&self, &str) -> core::result::Result<ai6::station::node::theater::NodeAddress, alloc::string::String>
@@ -17228,6 +17233,7 @@ pub fn ai6::station::node::theater::RegistryNodes::life(&self) -> core::time::Du
 pub fn ai6::station::node::theater::RegistryNodes::own(&self) -> &str
 pub fn ai6::station::node::theater::RegistryNodes::repair_key_file(&self) -> std::path::PathBuf
 pub fn ai6::station::node::theater::RegistryNodes::sink(&self) -> alloc::sync::Arc<dyn ai6::station::node::audit::AuditSink>
+pub fn ai6::station::node::theater::RegistryNodes::station_of(&self, &str) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
 pub fn ai6::station::node::theater::RegistryNodes::timeout(&self) -> core::time::Duration
 pub mod ai6::station::node::trust
 pub struct ai6::station::node::trust::Described
@@ -26006,6 +26012,7 @@ pub fn ai6::directorates::m::theaters::TheaterSummary::local() -> Self
 pub struct ai6::Theaters
 impl ai6::directorates::m::theaters::Theaters
 pub fn ai6::directorates::m::theaters::Theaters::find(&self, &str) -> core::option::Option<ai6::directorates::m::theaters::Theater>
+pub fn ai6::directorates::m::theaters::Theaters::from_records(impl core::iter::traits::collect::IntoIterator<Item = (alloc::string::String, ai6::StoredRecord)>) -> core::result::Result<Self, ai6::directorates::m::theaters::TheaterError>
 pub fn ai6::directorates::m::theaters::Theaters::host_station_of(&str, &guatiao::value::value::Value) -> core::option::Option<alloc::string::String>
 pub fn ai6::directorates::m::theaters::Theaters::insert(&mut self, ai6::directorates::m::theaters::Theater) -> core::result::Result<(), ai6::directorates::m::theaters::TheaterError>
 pub fn ai6::directorates::m::theaters::Theaters::merge(&mut self, ai6::directorates::m::theaters::Theaters)

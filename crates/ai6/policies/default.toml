@@ -121,7 +121,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "text.green_ink_note_bytes" = { expect = "at_least", value = "1024", note = "Longest green ink note: a value above 1024, or no bound, lets more through than the default does" }
 "text.green_ink_expired_window" = { expect = "at_least", value = "2592000s", note = "Expired green ink listed by default: a value above 2592000s, or no bound, lets more through than the default does" }
 "text.held_reason_chars" = { expect = "at_least", value = "1024", note = "Longest reason for a held brief's decision: a value above 1024, or no bound, lets more through than the default does" }
-"text.roster_target_bytes" = { expect = "at_least", value = "512", note = "Longest roster target line: a value above 512, or no bound, lets more through than the default does" }
+"text.roster_target_bytes" = { expect = "at_least", value = "512", note = "Longest audit target of the gateway: a value above 512, or no bound, lets more through than the default does" }
 "text.attention_cause_bytes" = { expect = "at_least", value = "160", note = "Longest cause of an unread attention source: a value above 160, or no bound, lets more through than the default does" }
 "text.roster_key_bytes" = { expect = "at_least", value = "128", note = "Longest roster key: a value above 128, or no bound, lets more through than the default does" }
 "text.access_name_bytes" = { expect = "at_least", value = "128", note = "Longest role, Operation or account name: a value above 128, or no bound, lets more through than the default does" }
