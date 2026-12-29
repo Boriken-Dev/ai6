@@ -282,6 +282,30 @@ fn the_verifying_run_behind_a_lost_attempt_is_the_one_probed_and_decided() {
     assert!(held(&elsewhere).verdict.is_some());
 }
 
+/// The rows of a listing, checking it is fenced as data.
+fn rows(reply: Result<String, String>) -> Vec<serde_json::Value> {
+    let text = reply.unwrap();
+    let (fence, rest) = text.split_once('\n').unwrap();
+    assert!(fence.starts_with("<ai6-data"), "{text}");
+    serde_json::from_str(rest.strip_suffix("\n</ai6-data>").unwrap()).unwrap()
+}
+
+#[test]
+fn a_mission_whose_verifying_run_has_a_lost_one_above_it_is_listed() {
+    let root = tempfile::tempdir().unwrap();
+    let state = station(root.path());
+    let key = filed(&state, "G-7", "verifying");
+    lost_second_run(&state, &key);
+    let of_m = DecisionDesk::for_m(state.clone(), "007".to_owned(), "charge--m".to_owned());
+    for desk in [desk(&state, "007"), of_m] {
+        let listed = rows(desk.missions());
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0]["mission"], key.as_str());
+        assert_eq!(listed[0]["number"], 1, "the Run that is judged");
+        assert_eq!(listed[0]["state"], "verifying");
+    }
+}
+
 #[test]
 fn an_approval_the_charge_cannot_enact_is_filed_as_a_report_linked_to_it() {
     use crate::directorates::m::approvals::ActionScope;

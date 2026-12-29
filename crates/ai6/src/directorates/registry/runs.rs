@@ -2470,7 +2470,8 @@ fn state_of(record: &RunRecord) -> &str {
         .map_or("unrecorded", |result| result.state.as_str())
 }
 
-fn holds_verification(record: &RunRecord) -> bool {
+/// Whether `record` is open and waits for a verdict on its result.
+pub(crate) fn holds_verification(record: &RunRecord) -> bool {
     state_of(record) == "verifying" && !record.status.is_closed()
 }
 

@@ -133,6 +133,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A Mission whose verifying Run has a lost one after it is listed for its charge.** `operation_missions` left it out, though the charge could decide it.
 - **A power loss no longer leaves half of a Station's file.** The addresses of its peers, the certificates it was known by, a runner's settings and Runs, and the history of the installed releases are written to the disk before they take the place of the old file, and are readable by their owner alone. A Run whose `run.json` does not read is named in the runner's log, where it was skipped without a word, and an error about the Mission store or the runner's settings names the file.
 - **A command that only shows something no longer moves the database.** `ai6 quarantine list`, `ai6 sleeper list`, `ai6 pools list`, `ai6 registry brief`, `ai6 peer` and `ai6 theater repair` run from a newer build moved the Registry's tables to that build's schema, and the Stations of the build before it were then refused. They now make and move nothing: they read what an older schema holds in the same place, and otherwise stop and name `ai6 registry move`, which moves it.
 - A Station that is no longer Headquarters stops reporting a tracker's failed write check (`source-write`), which it kept saying until it was restarted.
