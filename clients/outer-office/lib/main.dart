@@ -2866,7 +2866,12 @@ class MissionBoard extends ChangeNotifier
       if (reads.contains(BoardRead.heldBriefs) && !accessRefused) {
         final sweep = await _sweep(proposalOperations, loadHeldBriefs);
         if (_takes(token)) {
-          heldBriefs = _settle(BoardSource.heldBriefs, sweep, heldBriefs);
+          heldBriefs = _settle(
+            BoardSource.heldBriefs,
+            sweep,
+            heldBriefs,
+            (brief) => brief.operationId,
+          );
         }
       }
       if (reads.contains(BoardRead.proposals) && _takes(token)) {
@@ -2877,6 +2882,7 @@ class MissionBoard extends ChangeNotifier
             BoardSource.proposals,
             sweep,
             missionProposals,
+            (proposal) => proposal.operationId,
           );
         }
       }
@@ -2888,6 +2894,7 @@ class MissionBoard extends ChangeNotifier
             BoardSource.greenInk,
             sweep,
             greenInkRequests,
+            (request) => request.operationId,
           );
         }
       }
