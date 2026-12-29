@@ -87,6 +87,12 @@ an export. Moneypenny's picture is her portrait, not the drawn mark.
   made elsewhere while a transfer is in progress. The device keeps the last look and mode for
   pre-sign-in display. Earlier appearance, table and chat keys are removed after transfer.
 
+## The preferences folder on Windows
+
+`shared_preferences` keeps its file under `%APPDATA%\CompanyName\ProductName`, both from `windows/runner/Runner.rc`, so a
+change of either moves it. `carryOverSettings` (`lib/settings/settings_folder_io.dart`) copies the former publisher's folder
+before the first read of a preference; a further change of name needs the same there.
+
 ## The shared chat
 
 Moneypenny's chat (`lib/assistant/assistant_panel.dart`, and so every placement and her window)
@@ -102,6 +108,10 @@ A message written while a permission request waits is held in the app (`WaitingM
 `Attachment.waiting` and `AssistantController.waiting`), since neither the Station nor the gateway can give one back. It is
 drawn by the package's `QueuePanel`, and only the end of the turn sends it. A Mission's Run sends no `turn` frame
 (`Attachment.tellsTurns`): there the answer to the request does.
+
+Both wrap the transcript in `SteadyTranscript` (`lib/assistant/transcript_scroll.dart`) and give it the controller: a
+change of size keeps the end in view, or for who reads further up the entry at the top. Without it `ChatTranscript` takes
+the list's own spring back for the person scrolling and stops following (`test/transcript_resize_test.dart`).
 
 The transcript draws again only what changed, so what a renderer reads has to reach it:
 - An entry of the chat carries a key (its role and ID, else its place) and a version (`OoVersion`: role, text, time and the

@@ -87,6 +87,9 @@ class FakeGreenInk {
   /// Operations whose routes answer 503.
   final failing = <String>{};
 
+  /// Whether the rejected list answers 503 while the others answer.
+  bool rejectedDown = false;
+
   /// When set, a decision is refused with this status and body (a 409 naming the revision that
   /// waits), and nothing is recorded.
   http.Response Function()? refuseDecision;
@@ -135,6 +138,7 @@ class FakeGreenInk {
       return http.Response(jsonEncode(const <Object>[]), 200);
     }
     if (path.endsWith('/green-ink/rejected')) {
+      if (rejectedDown) return http.Response('{"error":"down"}', 503);
       return http.Response(
         jsonEncode(
           rejection && !rearmed
@@ -657,6 +661,33 @@ void main() {
     expect(expired, findsOneWidget);
     expect(rejected, findsOneWidget);
     expect(find.text('No step has expired without a decision.'), findsNothing);
+  });
+
+  testWidgets('the Expired tab says that the rejected list was not read', (
+    tester,
+  ) async {
+    final gateway = FakeGreenInk()..rejectedDown = true;
+    await expiredTab(tester, gateway);
+
+    const said = 'The gateway refused the rejected green ink.';
+    expect(find.text(said), findsOneWidget);
+    expect(find.text('push · origin:refs/heads/main'), findsOneWidget);
+
+    // With nothing expired, the page still does not say there is nothing.
+    gateway.rearmed = true;
+    await tester.tap(find.byTooltip('Refresh expired green ink'));
+    await tester.pumpAndSettle();
+    expect(find.text(said), findsOneWidget);
+    expect(find.text('No step has expired without a decision.'), findsNothing);
+
+    gateway.rejectedDown = false;
+    await tester.tap(find.byTooltip('Refresh expired green ink'));
+    await tester.pumpAndSettle();
+    expect(find.text(said), findsNothing);
+    expect(
+      find.text('No step has expired without a decision.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a note of what was left out names its Operation when several '

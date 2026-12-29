@@ -1,11 +1,13 @@
 // What a person may no longer see is not kept or shown after the gateway refuses them.
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
-import 'package:outer_office/shell/missions_board.dart' show RunWindow;
+import 'package:outer_office/shell/missions_board.dart'
+    show RunWindow, openRunWindow;
 import 'package:outer_office/shell/operation_names.dart';
 import 'package:outer_office/shell/oo_freshness.dart';
 import 'package:outer_office/widgets/oo_principals.dart';
@@ -24,6 +26,67 @@ class _SlowGateway extends Gateway {
     final held = slow;
     if (held != null && request.url.path.endsWith(held)) await gate.future;
     return super.handle(request);
+  }
+}
+
+/// A person of two Operations, whose held briefs, proposals and green ink each answer as
+/// [status] says for that Operation.
+class _TwoOperations extends Gateway {
+  static const alpha = 'operation-alpha', bravo = 'operation-bravo';
+  final status = {alpha: 200, bravo: 200};
+
+  static final _list = RegExp(
+    r'/operations/([\w-]+)/(held-briefs|mission-proposals|green-ink)$',
+  );
+
+  Map<String, Object?> _row(String list, String operation) => switch (list) {
+    'held-briefs' => {
+      'key': 'held-$operation',
+      'operation': operation,
+      'brief': {'title': 'Held', 'body': ''},
+      'vetting': {'findings': <Object>[]},
+      'held_at': 1.0,
+    },
+    'mission-proposals' => {
+      'id': 'proposal-$operation',
+      'operation_id': operation,
+      'parent_mission_id': 'mission-007',
+      'proposer_agent_id': '007',
+      'proposer_run_id': 'run-1',
+      'brief': {'title': 'Proposed'},
+      'created_at': 1.0,
+    },
+    _ => {
+      'id': 'green-$operation',
+      'operation': operation,
+      'mission': 'mission-007',
+      'run': 'run-9',
+      'agent': '007',
+      'scope': {'kind': 'push', 'target': 'origin:refs/heads/main'},
+      'reason': '',
+      'requested_at': 1.0,
+      'expires_at': 2.0,
+    },
+  };
+
+  @override
+  Future<http.Response> handle(http.Request request) async {
+    final path = request.url.path;
+    if (_list.firstMatch(path) case final match?) {
+      final operation = match[1]!;
+      return status[operation] == 200
+          ? http.Response(jsonEncode([_row(match[2]!, operation)]), 200)
+          : http.Response('', status[operation]!);
+    }
+    final response = await super.handle(request);
+    if (path != '/v1/user/profile') return response;
+    final profile = jsonDecode(response.body) as Map<String, dynamic>;
+    final first = (profile['operations'] as List).single as Map;
+    profile['operations'] = [
+      first,
+      {...first, 'operation_id': bravo},
+    ];
+    return http.Response(jsonEncode(profile), 200);
   }
 }
 
@@ -152,6 +215,37 @@ void main() {
     });
   }
 
+  test('an Operation that refuses loses its rows though every other read '
+      'fails', () async {
+    final clock = ooClock;
+    var now = DateTime.utc(2026, 12, 29);
+    ooClock = () => now;
+    addTearDown(() => ooClock = clock);
+    final gateway = _TwoOperations();
+    final board = await signedIn(gateway);
+    List<List<String>> held() => [
+      [for (final row in board.heldBriefs) row.operationId],
+      [for (final row in board.missionProposals) row.operationId],
+      [for (final row in board.greenInkRequests) row.operationId],
+    ];
+    const both = [_TwoOperations.alpha, _TwoOperations.bravo];
+    expect(held(), [both, both, both]);
+
+    gateway.status[_TwoOperations.alpha] = 403;
+    gateway.status[_TwoOperations.bravo] = 500;
+    now = now.add(const Duration(hours: 1));
+    await board.refresh();
+    const kept = [_TwoOperations.bravo];
+    expect(held(), [kept, kept, kept]);
+    for (final source in [
+      BoardSource.heldBriefs,
+      BoardSource.proposals,
+      BoardSource.greenInk,
+    ]) {
+      expect(board.freshness(source), OoFreshness.stale, reason: source.name);
+    }
+  });
+
   test(
     'a 401 beside a 403 ends the sign-in, and one after a refusal does too',
     () async {
@@ -257,7 +351,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(_refused), findsOneWidget);
     expect(find.textContaining('mission-007'), findsNothing);
+    expect(find.textContaining('run-1'), findsNothing);
     expect(find.text('Terminal'), findsNothing);
+  });
+
+  testWidgets('a Run\'s own window loses the Run ID from its title while the '
+      'access is refused', (tester) async {
+    final gateway = Gateway();
+    final board = await signedIn(gateway);
+    final titles = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => openRunWindow(
+              context,
+              board.runs.single,
+              board,
+              open:
+                  (
+                    context, {
+                    required size,
+                    required title,
+                    required retitle,
+                    required builder,
+                  }) {
+                    void take() => titles.add(title());
+                    take();
+                    retitle.addListener(take);
+                    addTearDown(() => retitle.removeListener(take));
+                  },
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    expect(titles.single, 'Run run-1 | Outer Office');
+
+    gateway.profileStatus = 403;
+    await board.refresh();
+    expect(titles.last, 'Run | Outer Office');
+
+    gateway.profileStatus = 200;
+    await board.refresh();
+    await tester.pumpAndSettle();
+    expect(titles.last, 'Run run-1 | Outer Office');
   });
 
   test('a name looked up before a refusal is not added after it', () async {

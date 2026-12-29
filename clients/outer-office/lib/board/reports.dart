@@ -243,8 +243,14 @@ extension MissionBoardBoardReports on MissionBoard {
   }
 
   /// Settles [source] from what its [sweep] gave: live, or not asked, or refused everywhere
-  /// (no access, its data gone), or stale.
-  List<T> _settle<T>(BoardSource source, _Sweep<T> sweep, List<T> current) {
+  /// (no access, its data gone), or stale. Stale keeps of [current] the rows of the Operations
+  /// whose read failed, as [operationOf] names them, and none of one that refused.
+  List<T> _settle<T>(
+    BoardSource source,
+    _Sweep<T> sweep,
+    List<T> current,
+    String Function(T row) operationOf,
+  ) {
     final answered = sweep.asked - sweep.refused - sweep.failed;
     if (sweep.asked == 0 || answered > 0) {
       // Some answered: show them, and name the Operations that did not.
@@ -262,7 +268,10 @@ extension MissionBoardBoardReports on MissionBoard {
       return const [];
     }
     _failed(source);
-    return current;
+    return [
+      for (final row in current)
+        if (sweep.unread.containsKey(operationOf(row))) row,
+    ];
   }
 
   /// The Mission proposals in every Operation where this account may decide them.

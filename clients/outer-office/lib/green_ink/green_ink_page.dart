@@ -785,12 +785,21 @@ class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
                 final (read: rejected, leftOut: rejectedLeftOut) =
                     snapshot.data![1];
                 final several = scope.shown.length > 1;
-                if (read.rows.isEmpty && read.failed.isNotEmpty && !several) {
+                // The rejected section, where it has anything to say.
+                final rejectedSays =
+                    rejected.rows.isNotEmpty ||
+                    rejected.failed.isNotEmpty ||
+                    rejectedLeftOut.isNotEmpty;
+                if (read.rows.isEmpty &&
+                    read.failed.isNotEmpty &&
+                    !several &&
+                    !rejectedSays) {
                   return Center(child: Text(read.failed.values.single));
                 }
                 if (read.rows.isEmpty &&
                     read.failed.isEmpty &&
                     rejected.rows.isEmpty &&
+                    rejected.failed.isEmpty &&
                     leftOut.isEmpty &&
                     rejectedLeftOut.isEmpty) {
                   return const OoEmptyState(
@@ -815,7 +824,7 @@ class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
                             ? null
                             : () => _rearm(record.request),
                       ),
-                    if (rejected.rows.isNotEmpty || rejectedLeftOut.isNotEmpty)
+                    if (rejectedSays)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         child: Text(
@@ -823,6 +832,8 @@ class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                       ),
+                    if (rejected.failed.isNotEmpty)
+                      OoReadFailures(failed: rejected.failed, several: several),
                     if (rejectedLeftOut.isNotEmpty)
                       OoReadFailures(failed: rejectedLeftOut, several: several),
                     for (final (_, record) in rejected.rows)
