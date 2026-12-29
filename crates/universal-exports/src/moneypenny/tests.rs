@@ -160,21 +160,27 @@ impl Authenticator for People {
 }
 
 impl Directory for People {
-    /// Operator 007 and member 007 are in directory group `ops`; viewer 007 and admin 007 in
+    /// Operator 007 and member 007 are in directory group `ops`; viewer 007, admin 007 and keeper 007 in
     /// none.
     fn lookup(&self, lookup: Lookup) -> Result<Option<Person>, ProviderError> {
-        Ok(["operator-007", "viewer-007", "admin-007", "member-007"]
-            .contains(&lookup.value.as_str())
-            .then(|| Person {
-                id: lookup.value.clone(),
-                groups: if ["operator-007", "member-007"].contains(&lookup.value.as_str()) {
-                    vec!["ops".to_owned()]
-                } else {
-                    Vec::new()
-                },
-                name: lookup.value,
-                ..Person::default()
-            }))
+        Ok([
+            "operator-007",
+            "viewer-007",
+            "admin-007",
+            "member-007",
+            "keeper-007",
+        ]
+        .contains(&lookup.value.as_str())
+        .then(|| Person {
+            id: lookup.value.clone(),
+            groups: if ["operator-007", "member-007"].contains(&lookup.value.as_str()) {
+                vec!["ops".to_owned()]
+            } else {
+                Vec::new()
+            },
+            name: lookup.value,
+            ..Person::default()
+        }))
     }
 }
 
