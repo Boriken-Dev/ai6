@@ -470,6 +470,28 @@ install_deps() {
   report "deps $deps_commit" ok
 }
 
+# Whether the Flutter at $1 was finished by a bootstrap with the web SDK the lock names now.
+flutter_finished() {
+  [ "$(cat "$1/bin/cache/.ai6-sdk-precache" 2>/dev/null)" = "$(lock_field app flutter-web-sdk 5)" ]
+}
+
+# Puts the lock's web SDK into the cache of the Flutter at $1 as `flutter precache` would, which then
+# finds it there and fetches none: Flutter itself unpacks what it downloads unchecked.
+install_web_sdk() {
+  web_url=$(lock_field app flutter-web-sdk 6)
+  named=$(cat "$1/bin/internal/flutter_web_sdk.version" 2>/dev/null) || named=
+  [ "$named" = "$web_url" ] ||
+    die "flutter names its web SDK at '$named', sdk.lock says $web_url"
+  fetch_verified flutter-web-sdk "$(lock_field app flutter-web-sdk 3)" \
+    "$(lock_field app flutter-web-sdk 5)" "$web_url"
+  web_cache=$1/bin/cache
+  rm -rf "$web_cache/flutter_web_sdk" "$web_cache/flutter_web_sdk.partial" "$web_cache/flutter_web_sdk.stamp"
+  mkdir -p "$web_cache"
+  unzip -q "$fetched" -d "$web_cache/flutter_web_sdk.partial" || die "could not unpack $fetched"
+  mv "$web_cache/flutter_web_sdk.partial" "$web_cache/flutter_web_sdk"
+  printf '%s' "$web_url" >"$web_cache/flutter_web_sdk.stamp"
+}
+
 install_flutter() {
   flutter_rev=$(lock_field app flutter 3)
   flutter_url=${AI6_SDK_FLUTTER_URL:-$(lock_field app flutter 6)}
@@ -499,17 +521,21 @@ install_flutter() {
   PUB_CACHE=$(pub_cache_of "$(lock_field app deps 3)")
   export PUB_CACHE
   stamp=$root/bin/cache/.ai6-sdk-precache
-  if [ ! -e "$stamp" ]; then
+  if ! flutter_finished "$root"; then
     report "flutter $(lock_field app flutter-version 3)" "fetching its Dart and engine for $os and web"
     # From its own directory: it hashes its engine version with a git command that reads the current
     # directory, and fails in one whose .git it cannot follow.
     (
       cd "$root"
       bin/flutter --version >/dev/null
+    )
+    install_web_sdk "$root"
+    (
+      cd "$root"
       bin/flutter precache "$precache_flag" --web
     )
     verify_flutter "$root"
-    : >"$stamp"
+    lock_field app flutter-web-sdk 5 >"$stamp"
   else
     verify_flutter "$root"
   fi
@@ -547,7 +573,7 @@ group_app() {
     else
       need "deps $commit" "missing, would fetch from ${AI6_SDK_DEPS_URL:-$(lock_field app deps 6)}"
     fi
-    if git_head_is "$root" "$(lock_field app flutter 3)" && [ -e "$root/bin/cache/.ai6-sdk-precache" ]; then
+    if git_head_is "$root" "$(lock_field app flutter 3)" && flutter_finished "$root"; then
       report "flutter $(lock_field app flutter-version 3)" ok
     else
       need "flutter $(lock_field app flutter-version 3)" \

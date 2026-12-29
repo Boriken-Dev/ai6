@@ -428,6 +428,33 @@ function VerifyFlutter([string] $root) {
     if (-not $reported.dartSdkVersion.Contains($want)) { Die "flutter's Dart is $($reported.dartSdkVersion), sdk.lock says $want" }
 }
 
+# Whether the Flutter at $root was finished by a bootstrap with the web SDK the lock names now.
+function FlutterFinished([string] $root) {
+    $stamp = Join-Path $root 'bin\cache\.ai6-sdk-precache'
+    (Test-Path -LiteralPath $stamp) -and
+        "$(Get-Content -LiteralPath $stamp -Raw)".Trim() -eq (LockItem app flutter-web-sdk).Sha256
+}
+
+# Puts the lock's web SDK into the cache of the Flutter at $root as `flutter precache` would, which
+# then finds it there and fetches none: Flutter itself unpacks what it downloads unchecked.
+function InstallWebSdk([string] $root) {
+    $item = LockItem app flutter-web-sdk
+    $version = Join-Path $root 'bin\internal\flutter_web_sdk.version'
+    $named = if (Test-Path -LiteralPath $version) { "$(Get-Content -LiteralPath $version -Raw)".Trim() } else { '' }
+    if ($named -ne $item.Url) { Die "flutter names its web SDK at '$named', sdk.lock says $($item.Url)" }
+    $file = FetchVerified $item
+    $cache = Join-Path $root 'bin\cache'
+    $target = Join-Path $cache 'flutter_web_sdk'
+    foreach ($old in $target, "$target.partial", "$target.stamp") {
+        if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Recurse -Force }
+    }
+    New-Item -ItemType Directory -Path $cache -Force | Out-Null
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($file, "$target.partial")
+    Move-Item -LiteralPath "$target.partial" -Destination $target
+    [IO.File]::WriteAllText("$target.stamp", $item.Url)
+}
+
 function InstallFlutter {
     $item = LockItem app flutter
     $url = if ($env:AI6_SDK_FLUTTER_URL) { $env:AI6_SDK_FLUTTER_URL } else { $item.Url }
@@ -454,13 +481,14 @@ function InstallFlutter {
     $env:PUB_CACHE = PubCache (LockItem app deps).Version
     $env:FLUTTER_WINDOWING = 'true'
     $stamp = Join-Path $root 'bin\cache\.ai6-sdk-precache'
-    if (-not (Test-Path -LiteralPath $stamp)) {
+    if (-not (FlutterFinished $root)) {
         Report "flutter $version" 'fetching its Dart and engine for windows and web'
         $flutter = Join-Path $root 'bin\flutter.bat'
         Run $flutter --version | Out-Null
+        InstallWebSdk $root
         Run $flutter precache --windows --web
         VerifyFlutter $root
-        New-Item -ItemType File -Path $stamp -Force | Out-Null
+        [IO.File]::WriteAllText($stamp, (LockItem app flutter-web-sdk).Sha256)
     } else {
         VerifyFlutter $root
     }
@@ -475,7 +503,7 @@ function GroupApp {
         $root = FlutterRoot
         $item = LockItem app flutter
         $version = (LockItem app flutter-version).Version
-        if ((GitHeadIs $root $item.Version) -and (Test-Path -LiteralPath (Join-Path $root 'bin\cache\.ai6-sdk-precache'))) { Report "flutter $version" 'ok' }
+        if ((GitHeadIs $root $item.Version) -and (FlutterFinished $root)) { Report "flutter $version" 'ok' }
         else { Need "flutter $version" "missing, would clone $(if ($env:AI6_SDK_FLUTTER_URL) { $env:AI6_SDK_FLUTTER_URL } else { $item.Url }) at $($item.Version), then its engine for windows and web" }
         return
     }
