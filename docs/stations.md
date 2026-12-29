@@ -65,7 +65,9 @@ what field mode needs. When a detached Run starts without a Cable endpoint under
 
 [Chief of Station](chief-of-station.md), [Identity, pairing and the gateway link](identity.md),
 [the Station's Bohío node](bohio-node.md) and
-[provider libraries](provider-libraries.md) have pages of their own.
+[provider libraries](provider-libraries.md) have pages of their own. For the root key, the
+certificates that let Stations and Universal Exports trust each other and their renewal, in order,
+see [Certificate trust across a fleet](certificate-trust.md).
 
 ## Serving Operations
 

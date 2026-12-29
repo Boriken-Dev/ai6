@@ -266,6 +266,7 @@ no harness process of a Run that ended.
   it pins no root certificate (`ai6 secret-trust pin`; its policy findings and its status go on
   showing it), and a node with no Registry that it answers by the grants made on its host
   (`ai6 theater grant`). Pin a root, or name a Registry, and each line comes back where it applies.
+  [Certificate trust across a fleet](certificate-trust.md) sets the root up.
 - Nothing here asks a person to approve, decide or release anything. The stricter choices, where a
   person is asked, are [profiles](profiles.md) you pick.
 - A Mission that cannot start, for the same reason several times in a row (no harness on the
