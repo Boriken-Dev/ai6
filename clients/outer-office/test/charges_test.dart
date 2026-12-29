@@ -522,7 +522,7 @@ void main() {
         socket.frame(8, 'interrupted', {'by': 'ana'});
         await _flush(tester);
         expect(find.byType(SourcesChecked), findsOneWidget);
-        expect(find.text('Checking sources… (3)'), findsOneWidget);
+        expect(find.text('Using tools… (3)'), findsOneWidget);
         // The turn is the chat's typing state.
         expect(find.byType(WorkingRow), findsOneWidget);
         expect(find.text('Answering…'), findsOneWidget);
@@ -535,7 +535,18 @@ void main() {
         expect(find.textContaining('Turn begun'), findsNothing);
         expect(find.textContaining('Replay complete'), findsNothing);
 
-        socket.frame(9, 'closed', {'reason': 'the charge was removed'});
+        // A call by its tool's name alone is no source checked.
+        socket.frame(9, 'turn', {'state': 'ended'});
+        await _flush(tester);
+        expect(find.text('Tools used (3)'), findsOneWidget);
+        expect(
+          find.bySemanticsLabel('Tools used, 3 calls. Expand to list them.'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('Sources checked'), findsNothing);
+        expect(find.textContaining('Checking sources'), findsNothing);
+
+        socket.frame(10, 'closed', {'reason': 'the charge was removed'});
         await _flush(tester);
         expect(
           find.text('This Run closed: the charge was removed'),

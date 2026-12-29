@@ -117,6 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **An attached Run counts tools used, not sources checked.** Its row of tool calls is headed "Tools used (N)", since a call may have failed; Moneypenny's chat still says "Sources checked" for the reads that answered.
 - **A list of green ink says what it left out.** The inbox and the Expired tab show Universal Exports' note above a list that leaves out stored records it cannot read.
 - **A refused account keeps nothing on screen.** When Universal Exports answers `403` to the profile, Outer Office drops what it had read and shows that the account has no access, until the profile is read again.
 - **Refused Kerberos tickets hold nobody off from another way in.** They are counted by address in a count of their own, so a second step or a passkey from that address goes on.

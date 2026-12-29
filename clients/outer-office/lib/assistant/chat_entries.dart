@@ -105,7 +105,7 @@ final class OoEntry implements ChatEntryData, VersionedEntry {
   Compaction? get compaction => null;
 }
 
-/// The tools one turn used, in one row ("Sources checked (3)").
+/// The tools one turn used, in one row ("Sources checked (3)", "Tools used (3)").
 ///
 /// Its [key] is the row's place among the conversation's rows of sources, and its [version] the
 /// tools or reads the row lists and whether the turn is still being answered. The time it
@@ -142,7 +142,7 @@ final class OoSources implements ChatEntryData, VersionedEntry {
   MessageRole get role => MessageRole.notice;
 
   @override
-  String get text => 'Sources checked (${item.count})';
+  String get text => item.title;
 
   @override
   ToolCall? get tool => null;
