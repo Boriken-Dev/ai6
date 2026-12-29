@@ -304,6 +304,16 @@ CREATE TABLE IF NOT EXISTS ai6_config_history (
     PRIMARY KEY (record, scope, key, revision)
 );
 
+-- Where a stored record sends credentials, one digest per place, as a person with the right to the
+-- secrets last saved it. A record none of whose places is here was stored before that was asked.
+CREATE TABLE IF NOT EXISTS ai6_config_destinations (
+    record TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT '',
+    key TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    PRIMARY KEY (record, scope, key, digest)
+);
+
 -- A Mission's reviews, one JSON record per gate, written over the revision it read.
 CREATE TABLE IF NOT EXISTS ai6_mission_reviews (
     mission_id TEXT NOT NULL,

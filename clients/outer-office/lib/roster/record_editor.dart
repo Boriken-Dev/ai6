@@ -826,8 +826,8 @@ class _RecordEditorState extends State<_RecordEditor> {
   }
 }
 
-/// A change the gateway held back because it leaves the record outside the policy in force: what
-/// the change does, the values outside the policy, and the button that saves it anyway.
+/// A change the gateway held back until the person has read it: what the save does, the values it
+/// leaves outside the policy in force, and the button that saves it.
 class _HeldNotice extends StatelessWidget {
   const _HeldNotice({required this.held, required this.onConfirm});
 
@@ -848,7 +848,9 @@ class _HeldNotice extends StatelessWidget {
           spacing: 4,
           children: [
             Text(
-              'Nothing was saved. This change leaves the record outside the policy in force:',
+              held.findings.isEmpty
+                  ? 'Nothing was saved yet. Read what this save does besides your change:'
+                  : 'Nothing was saved. This change leaves the record outside the policy in force:',
               style: TextStyle(color: colors.onErrorContainer),
             ),
             for (final line in held.changes)
@@ -866,7 +868,9 @@ class _HeldNotice extends StatelessWidget {
               child: FilledButton(
                 key: const Key('record-form-confirm'),
                 onPressed: onConfirm,
-                child: const Text('Save anyway'),
+                child: Text(
+                  held.findings.isEmpty ? 'Save and approve' : 'Save anyway',
+                ),
               ),
             ),
           ],

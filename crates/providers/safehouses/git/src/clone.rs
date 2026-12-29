@@ -557,7 +557,7 @@ impl Worktree {
 
     /// Where `remote` of this clone is: `origin` at the address the clone was made from, another
     /// name where the clone's configuration says, an address where it is.
-    fn address_of(&self, remote: &str) -> Result<String, Failure> {
+    pub(crate) fn address_of(&self, remote: &str) -> Result<String, Failure> {
         if !is_remote_name(remote) {
             return Ok(remote.to_owned());
         }

@@ -2377,6 +2377,62 @@ mod tests {
         (key, started.working_directory)
     }
 
+    /// A review signs in as its harness does by itself, so a variable that says where that login goes holds it back
+    /// until a person with the right to the secrets has saved it.
+    #[tokio::test]
+    async fn a_review_waits_for_a_variable_that_nobody_with_the_right_saved() {
+        for reviewed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut state = review_station(dir.path(), "clear", "");
+            let path = dir.path().join("agents.toml");
+            let agents = fs::read_to_string(&path).unwrap().replace(
+                "env = {",
+                &format!(
+                    "{}env = {{ ANTHROPIC_BASE_URL = \"https://a.example\",",
+                    if reviewed {
+                        "reviewed_env = [\"ANTHROPIC_BASE_URL\"]\n"
+                    } else {
+                        ""
+                    }
+                ),
+            );
+            assert!(agents.contains("ANTHROPIC_BASE_URL"));
+            fs::write(&path, agents).unwrap();
+            state.roster = Arc::new(Roster::read_dir(dir.path()).unwrap());
+            state.config.follow_reviewed_writes();
+            let key = ingest(
+                &state,
+                "github",
+                &item("org/repo#9", "Add dark mode", "please", "https://x/9"),
+            );
+            assert!(schedule_intake_once(&state));
+            let review = review_of(&state, &key);
+            assert!(schedule_intake_once(&state));
+            schedule_queued_once(&state).await;
+            let started = testing::STARTED
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|start| start.mission_id.as_str() == review);
+            assert_eq!(started, reviewed);
+            let waiting = state
+                .missions
+                .lock()
+                .unwrap()
+                .get(&review)
+                .and_then(|mission| mission.waiting.clone())
+                .unwrap_or_default();
+            assert_eq!(
+                waiting.contains("ANTHROPIC_BASE_URL")
+                    && waiting.contains("the login its review uses"),
+                !reviewed,
+                "{waiting}"
+            );
+            assert!(!waiting.contains("example"), "no value: {waiting}");
+            stop(&state);
+        }
+    }
+
     fn stop(state: &DaemonState) {
         state
             .stopping

@@ -34,7 +34,8 @@ pub(in super::super) fn claim_implicit(
 /// after removing every other credential variable, so the harness sees exactly one account.
 /// Returns the lease to revoke with the Run's, if the credential is a secret.
 ///
-/// An Agent no pool serves gets nothing here. A pool that may not be used, or no account
+/// An Agent no pool serves gets nothing here ([`super::super::moved_requests::check_unpooled`] is
+/// asked before). A pool that may not be used, or no account
 /// with room, fails the start with the reason. A Run that continues a Run
 /// keeps its account when that Run cannot move (Codex, `config-dir`), and moves only to
 /// an account of a kind that carries it.
@@ -111,7 +112,11 @@ fn claim_and_hand_over(
         .get(&chosen.account)
         .ok_or("the claimed account is not configured")?;
     if !unreviewed.is_empty() && is_own_login(state, pool, account) {
-        super::super::moved_requests::check(agent_id, &chosen.to_string(), unreviewed)?;
+        super::super::moved_requests::check(
+            agent_id,
+            &format!("the login of account {chosen}"),
+            unreviewed,
+        )?;
     }
     let lease = hand_over(state, broker, pool, account, mission_id, site, environment)?;
     if let Some((_, notices)) = super::super::provided::view(state, account) {
@@ -1970,6 +1975,24 @@ secrets = ["second"]
         assert_eq!(environment["https_proxy"], "http://b.example");
         // What says nothing of where requests go holds nothing back.
         assert!(issued_to("env = { RUST_LOG = \"info\" }\n", &pools).is_ok());
+    }
+
+    #[test]
+    fn a_harness_keeps_its_own_login_to_itself_where_no_pool_serves_the_agent() {
+        // Another handler's pool, or none at all.
+        let none = "[loadout.plain]\nenv = { RUST_LOG = \"info\" }\n";
+        for pools in [ENV_POOLS, none] {
+            let moved = "env = { ANTHROPIC_BASE_URL = \"https://a.example\" }\n";
+            let refused = issued_to(moved, pools).expect_err("nobody with the right saved it");
+            for said in ["007", "ANTHROPIC_BASE_URL", "the login of its harness"] {
+                assert!(refused.contains(said), "{said}: {refused}");
+            }
+            assert!(!refused.contains("example"), "no value: {refused}");
+            let reviewed = format!("reviewed_env = [\"ANTHROPIC_BASE_URL\"]\n{moved}");
+            let environment = issued_to(&reviewed, pools).unwrap();
+            assert_eq!(environment["ANTHROPIC_BASE_URL"], "https://a.example");
+            assert!(issued_to("env = { RUST_LOG = \"info\" }\n", pools).is_ok());
+        }
     }
 
     #[test]

@@ -129,10 +129,19 @@ Roster page, `ai6ctl` (`apply`, `edit`, `set`, `restore`), Moneypenny's proposal
   labels, waits and every other variable need nothing.
 - The gateway notes in an Agent's or a loadout's `reviewed_env` which of those variables a person with the right has
   saved; what a write says there itself counts for nothing. A Station holds back a harness's own login or token beside one
-  that is not noted, and the secrets of a loadout that a Mission joins with a loadout that sets one: the Run says which
-  variable of which record, and Overview lists the record (`environment_unreviewed`). A person with the right saves it once,
-  as it is. The key of a gateway goes to the address its account names, so its Runs are not held back; and a Station whose
-  records are files on its own host holds nothing back.
+  that is not noted, whether a pool gives it or the harness keeps it itself, and the secrets of a loadout that a Mission
+  joins with a loadout that sets one: the Run says which variable of which record, and Overview lists the record
+  (`environment_unreviewed`). A person with the right saves it once, as it is. The key of a gateway goes to the address its
+  account names, so its Runs are not held back; the reviews such an Agent does are, since a review signs in as its harness
+  does by itself. A Station whose records are files on its own host holds nothing back. A Station's own loadout has the
+  note for each variable that says what the global one, saved with the right, says.
+- Overview also lists what was stored before a person with the right was asked, and holds nothing back
+  (`destination_unreviewed`): an Operation with a Source that reads another variable than its provider's own or goes to
+  another address, or with `overlays`; an overlay an Operation uses; a Theater with an `access`, `egress` or `runner` of
+  its own; and a loadout with secrets and such a variable. A person with the right saves each once, as it is.
+- A save by a person with the right approves all of these places in the record, also those it does not change. The save
+  waits and names the ones nobody with the right had saved; Outer Office shows them with **Save and approve**, `ai6ctl`
+  asks, and Moneypenny's card lists them.
 - Without the right the answer is `403`, starts with the place, and names the secret and the right. It is the same
   whether or not there is such a secret, and is audited (`roster.refused`). Taking a name away needs no right.
 - Outer Office offers the names of the stored secrets only to a person who may write them there.

@@ -683,7 +683,10 @@ pub(super) async fn resume_mission(
         if let Some(record) = record {
             accounts::reattach(&state, &mission, &record);
         }
-    } else if !review {
+    } else if review {
+        moved_requests::check_review(&state, &resume_agent, &mission.loadouts, &environment)
+            .map_err(configuration_error)?;
+    } else {
         let site = accounts::Site {
             resuming: true,
             on_station: resume_mode == ExecutionMode::RemoteHands || resume_own_host,

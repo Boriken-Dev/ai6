@@ -173,7 +173,7 @@ impl Worktree {
             .join(path_segment(&spec.operation_id))
             .join(path_segment(&spec.mission_id));
         // Forget worktrees whose directory is gone, so their branches can be used again.
-        prune(&common)?;
+        prune(&common, run)?;
         if path.exists() {
             if let Some(house) = Self::adopt(
                 run,
@@ -243,7 +243,7 @@ impl Worktree {
         address: Option<String>,
     ) -> Result<Option<Self>, Failure> {
         let path = git_path(path.canonicalize().map_err(|error| fail(path, error))?);
-        let Ok(admin) = admin_of(common, &path) else {
+        let Ok(admin) = admin_of(common, &path, run) else {
             return Ok(None);
         };
         let copy = Place::of_copy(&admin, &path, *run, address.as_deref())?;
@@ -416,7 +416,7 @@ impl Worktree {
         if !path.is_dir() {
             return Err("safe-house worktree is not a directory".to_owned());
         }
-        let admin = admin_of(&source.dirs.common, &path)?;
+        let admin = admin_of(&source.dirs.common, &path, &source.run)?;
         let copy = Place::of_copy(&admin, &path, *run, spec.repository.as_deref())?;
         let current = copy.run(&["symbolic-ref", "--short", "HEAD"], &[])?;
         if current.trim() != branch {
@@ -525,7 +525,16 @@ impl Worktree {
         if !self.path.exists() {
             return Ok(SafeHouseExports::default());
         }
-        let mut unexported = self.unexported_commits()?;
+        // As before a push: a commit of another repository's is not listed, by its subject either.
+        let address = if self.cloned {
+            self.address_of("origin").unwrap_or_default()
+        } else {
+            self.address.clone().unwrap_or_default()
+        };
+        let mut unexported = match self.lenders(&address).only(&self.place()?) {
+            Ok(()) => self.unexported_commits()?,
+            Err(why) => vec![format!("commits: not known, for {why}")],
+        };
         if let Some(wrong) = self.dot_git_wrong() {
             unexported.push(wrong);
         }
@@ -2581,7 +2590,8 @@ mod tests {
             format!("{}{}/.git\n", depth(&admin), named(&house.path)),
         )
         .unwrap();
-        assert_eq!(admin_of(&repo.join(".git"), &house.path).unwrap(), admin);
+        let of = |path: &Path| admin_of(&repo.join(".git"), path, &Runner::default());
+        assert_eq!(of(&house.path).unwrap(), admin);
         assert_eq!(house.dot_git_wrong(), None);
         fs::write(&link, kept.0).unwrap();
         fs::write(&back, kept.1).unwrap();
@@ -2595,7 +2605,7 @@ mod tests {
         // The checkout does not list a copy it did not make.
         let stranger = temp.0.join("stranger");
         fs::create_dir_all(&stranger).unwrap();
-        assert!(admin_of(&repo.join(".git"), &stranger).is_err());
+        assert!(of(&stranger).is_err());
     }
 
     #[test]

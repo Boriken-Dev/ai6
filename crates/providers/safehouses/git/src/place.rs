@@ -639,6 +639,13 @@ impl Place {
         Ok(place)
     }
 
+    /// This, with no time left for what is read from here on.
+    #[cfg(test)]
+    pub(crate) fn out_of_time(mut self) -> Self {
+        self.allowance.timeout = Duration::ZERO;
+        self
+    }
+
     /// Carries every ref over too, beside `HEAD` and the branch it names.
     pub(crate) fn with_refs(mut self) -> Result<Self, Failure> {
         if self.settings.reftable {
@@ -648,6 +655,8 @@ impl Place {
         let mut left = vec![PathBuf::from("refs")];
         while let Some(dir) = left.pop() {
             for entry in entries(&self.dirs.common.join(&dir))? {
+                let entry = entry?;
+                self.allowance.take(&entry.path(), 0)?;
                 let name = dir.join(entry.file_name());
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     left.push(name);
@@ -727,6 +736,8 @@ impl Place {
             self.allowance.take(&self.dirs.common.join(&dir), BLOCK)?;
             fs::create_dir_all(&to).map_err(|error| fail(&to, error))?;
             for entry in entries(&self.dirs.common.join(&dir))? {
+                let entry = entry?;
+                self.allowance.take(&entry.path(), 0)?;
                 if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
                     left.push(dir.join(entry.file_name()));
                 } else {
@@ -858,10 +869,9 @@ impl Place {
                 .carry(&within, &dirs.own.join(own), &self.git_dir.join(own))?;
         }
         // The rest of a split index.
-        for entry in fs::read_dir(&dirs.own)
-            .map_err(|error| fail(&dirs.own, error))?
-            .flatten()
-        {
+        for entry in entries(&dirs.own)? {
+            let entry = entry?;
+            self.allowance.take(&entry.path(), 0)?;
             let name = entry.file_name();
             if name.to_string_lossy().starts_with("sharedindex.") {
                 self.allowance
@@ -1026,7 +1036,7 @@ impl Place {
                 changed.push(path);
                 continue;
             }
-            let inner = Self::open(&sub, &sub, self.run)?;
+            let inner = self.submodule(&sub, &dirs)?;
             let files = if untracked { "all" } else { "no" };
             let status = inner.run(
                 &[
@@ -1058,6 +1068,14 @@ impl Place {
                 (path.to_owned(), commit.to_owned())
             })
             .collect())
+    }
+
+    /// The submodule at `sub`, read from `dirs`, which were looked at: what its `.git` names since
+    /// is not asked.
+    fn submodule(&self, sub: &Path, dirs: &Dirs) -> Result<Self, Failure> {
+        #[cfg(test)]
+        crate::place_tests::meanwhile("a submodule is read");
+        Self::open_on(dirs, sub, sub, self.run, Of::Checkout)
     }
 
     /// Where the submodule `path` is, or `None` when it is not checked out, or by a link that
@@ -1120,7 +1138,7 @@ impl Place {
                         return Err(why);
                     }
                     let commit = sub
-                        .and_then(|(sub, _)| Self::open(&sub, &sub, self.run).ok())
+                        .and_then(|(sub, dirs)| self.submodule(&sub, &dirs).ok())
                         .and_then(|sub| sub.run(&["rev-parse", "--verify", "HEAD"], &[]).ok());
                     if let Some(commit) = commit.as_deref().map(str::trim)
                         && commit != listed
@@ -1204,15 +1222,21 @@ pub(crate) fn is_id(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// What the directory `dir` holds, nothing when there is none.
-pub(crate) fn entries(dir: &Path) -> Result<Vec<fs::DirEntry>, Failure> {
-    match fs::read_dir(dir) {
-        Ok(listed) => listed
-            .collect::<Result<_, _>>()
-            .map_err(|error| fail(dir, error)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => Err(fail(dir, error)),
-    }
+/// What the directory `dir` holds, nothing when there is none, one entry read at a time: a Run may
+/// put any number there, so a walk takes each off its [`Allowance`].
+pub(crate) fn entries(
+    dir: &Path,
+) -> Result<impl Iterator<Item = Result<fs::DirEntry, Failure>>, Failure> {
+    let listed = match fs::read_dir(dir) {
+        Ok(listed) => Some(listed),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(fail(dir, error)),
+    };
+    let dir = dir.to_owned();
+    Ok(listed
+        .into_iter()
+        .flatten()
+        .map(move |entry| entry.map_err(|error| fail(&dir, error))))
 }
 
 /// Opens the regular file `path`, or `None` when there is none. A Run may put a pipe or a device
@@ -1364,15 +1388,34 @@ fn is_id_line(line: &[u8]) -> bool {
 
 /// Checks each line of `copy`, that of the file `from`, by `known`: Git prints one it does not
 /// know, and it may be of a file that is not the repository's.
+///
+/// A line holds one name, so it is read for [`NAME_BYTES`] as a file with one is.
 fn every_line(from: &Path, copy: &Path, known: impl Fn(&[u8]) -> bool) -> Result<(), Failure> {
     let file = fs::File::open(copy).map_err(|error| fail(copy, error))?;
-    for (at, line) in std::io::BufReader::new(file).split(b'\n').enumerate() {
-        let line = line.map_err(|error| fail(copy, error))?;
-        if !line.is_empty() && !known(&line) {
+    let mut file = std::io::BufReader::new(file);
+    let mut line = Vec::new();
+    for at in 1_u64.. {
+        line.clear();
+        let read = file
+            .by_ref()
+            .take(NAME_BYTES + 1)
+            .read_until(b'\n', &mut line)
+            .map_err(|error| fail(copy, error))?;
+        if read == 0 {
+            break;
+        }
+        let wrong = if line.last() == Some(&b'\n') {
+            line.pop();
+            (!line.is_empty() && !known(&line)).then_some("of another kind")
+        } else if read as u64 > NAME_BYTES {
+            Some("too long")
+        } else {
+            (!known(&line)).then_some("of another kind")
+        };
+        if let Some(wrong) = wrong {
             return Err(format!(
-                "{} is not a file Git writes: line {} is of another kind",
-                from.display(),
-                at + 1
+                "{} is not a file Git writes: line {at} is {wrong}",
+                from.display()
             ));
         }
     }

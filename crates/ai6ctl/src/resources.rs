@@ -119,7 +119,7 @@ pub(crate) struct Apply {
     /// with none, every record of the documents.
     #[arg(long, num_args = 0.., value_name = "KIND/KEY")]
     replace: Option<Vec<String>>,
-    /// Store though the records have findings the stored ones do not, without asking.
+    /// Store without asking, though the records have findings the stored ones do not or approve what stood in them.
     #[arg(short = 'y', long)]
     yes: bool,
     /// For global `plugin` records: `keep` lists each Station record that pins another digest and
@@ -768,7 +768,7 @@ fn confirmed(change: &Change) -> Result<bool, String> {
     print_outside(change);
     if !std::io::stdin().is_terminal() {
         return Err(
-            "these records have findings the stored ones do not; repeat with --yes to store them"
+            "nothing is stored until you say yes to the lines above; repeat with --yes to store it"
                 .to_owned(),
         );
     }

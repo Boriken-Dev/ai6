@@ -27,6 +27,7 @@ const needsPersonKinds = {
   'assistant_proposal',
   'login_needs_person',
   'environment_unreviewed',
+  'destination_unreviewed',
 };
 
 /// One item of the summary; its `attention` is the gateway's for its kind unless [attention] says.

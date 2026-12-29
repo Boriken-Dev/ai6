@@ -393,7 +393,7 @@ pub(crate) async fn put_record(
         vec![(record, key.clone(), definition.clone())],
     )
     .await?;
-    named.note_reviewed(record, &key, &mut definition);
+    named.note_reviewed((record, &scope, &key), &mut definition);
     // A new Operation that names no charge is given one, kept by an Agent that holds 00 on it; that
     // needs the Operation's clearance ceiling to allow 00, which a root Operation that says nothing
     // of it is given. A child that says nothing takes its parent's ceiling, which may be locked, so
@@ -540,11 +540,12 @@ pub(crate) async fn put_record(
         )
         .await;
     }
-    if leaves.holds && !scoped.confirm {
+    // So does one that says yes to what stood in the record and that the person did not write.
+    if (leaves.holds || !named.stood.is_empty()) && !scoped.confirm {
         return Ok(Json(Held {
             applied: false,
             findings: leaves.wire(),
-            changes: Vec::new(),
+            changes: named.stood,
         })
         .into_response());
     }

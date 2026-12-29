@@ -107,7 +107,7 @@ class AttentionEntry {
 
   /// `blocked_run`, `green_ink`, `held_brief`, `mission_proposal`, `station_dark`,
   /// `config_refused`, `report`, `charge_failed`, `charge_lapsed`, `charge_missing`, `login_needs_person`,
-  /// `environment_unreviewed` or `revocation_unread`.
+  /// `environment_unreviewed`, `destination_unreviewed` or `revocation_unread`.
   final String kind;
   final AttentionCondition condition;
 

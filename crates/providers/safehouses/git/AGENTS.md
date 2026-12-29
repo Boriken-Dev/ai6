@@ -20,7 +20,7 @@ them in `[providers.git]`.
 | --- | --- | --- |
 | `git_timeout_ms` | 120000 | Milliseconds one Git command may run before it is killed |
 | `measure_every_ms` | 250 | Milliseconds between measurements of a size-bounded command's directories |
-| `carry_bytes` | 1073741824 | The most bytes of a repository's own files (index, list of refs, logs, configuration) that are read for one Git command, all together; a sparse file counts by its length, a small one for 4096. They are read within `git_timeout_ms`. Past either the command is not run, the error names the file and the setting, and the work stays where it is |
+| `carry_bytes` | 268435456 | The most bytes of a repository's own files (index, list of refs, logs, configuration) that are read for one Git command, all together; a sparse file counts by its length, a small one for 4096. They are read within `git_timeout_ms`. Past either the command is not run, the error names the file and the setting, and the work stays where it is |
 | `output_bytes` | 536870912 | The most bytes one Git command may print before it is stopped, with an error that names the setting; a diff is cut there. Of what it says of an error the last 64 KiB are kept |
 | `alternates` | none | Directories of repositories on this machine whose objects a checkout may borrow while its work is saved |
 | `require_shared_root` | true | Refuse a push whose work shares no history with its target branch (`merge-base` finds nothing against the remote's `<base>` at open, and against the branch saved to at each save or checkpoint); a branch that is absent, a remote that cannot be reached and a shallow clone are not refusals. `false` pushes such work |
@@ -223,7 +223,9 @@ run for a copy as "Every command" below says.
   base is unexported. `unexported` lists `"<short id>
   <subject>"` for each commit in `<base>..HEAD` that none of the remote's branches holds
   (`--not --remotes=origin/*`), so a stale or locally written remote-tracking ref never
-  makes work read as exported; a commit reachable only from a tag counts as unexported.
+  makes work read as exported; a commit reachable only from a tag counts as unexported. A copy
+  that reads objects of a repository it may not borrow from (`alternates`) has one line in their
+  place, `commits: not known, for …`, and no commit is listed.
   `.gitmodules` adds a line saying submodules are not checked, and `filter=lfs` in
   `.gitattributes` a line saying LFS objects are not checked: either makes the work read as
   unexported. `dirty` is a non-empty `git status --porcelain --untracked-files=all

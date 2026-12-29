@@ -844,6 +844,13 @@ fn issue_for(
     let trackers = TrackerCredentials::of(state, |name| std::env::var(name).ok());
     trackers.strip(environment);
     release(state, mission_id);
+    super::moved_requests::check_unpooled(
+        state,
+        holder.operation,
+        agent,
+        on.map(|on| &on.route),
+        unreviewed,
+    )?;
     if let Some(on) = on
         && let Some(pool) = on.implicit.as_ref()
     {

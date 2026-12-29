@@ -31,10 +31,13 @@ mod view;
 #[path = "naming_settings.rs"]
 mod settings;
 
+#[path = "naming_sent.rs"]
+mod sent;
+
 #[path = "naming_held.rs"]
 mod held;
 
-pub(crate) use held::held_back;
+pub(crate) use held::{Waits, unsaved};
 
 use settings::named_by_settings;
 use view::{Change, Turn, View, is_judged_with_others, turns};
@@ -84,6 +87,8 @@ struct Told {
     why: Why,
     /// Whether both the name and where its value goes are the provider's own defaults.
     by_default: bool,
+    /// The settings of `goes` that are not the provider's defaults, where a provider's settings name the secret.
+    chosen: Map,
 }
 
 /// The settings that say where a value goes.
@@ -486,24 +491,60 @@ pub(crate) struct Named {
     pub(crate) families: Vec<FamilyAsRead>,
     /// Whether the writer has the right to the secrets; false when nothing asked for it.
     with_right: bool,
+    /// Each written record that says where requests go: as it is stored, and the global one a Station's own replaces.
+    held: Vec<(ConfigRecord, String, Vec<StoredRecord>)>,
+    /// Where the written records send credentials, to be kept as saved by a person with the right.
+    confirmed: Vec<sent::Confirmed>,
+    /// What this save is the first by a person with the right to say yes to although it stood there before: a line for
+    /// each record. Such a save waits for `confirm`, so that the person reads it first.
+    pub(crate) stood: Vec<String>,
+    /// The variables this save is the first by such a person to store, a line for each record.
+    first: Vec<String>,
 }
 
 impl Named {
-    /// Notes in `definition`, `record`'s `key` as it is about to be stored, which of its variables that say where
-    /// requests go a person with the right to the secrets has saved. The note a sender writes counts for nothing.
+    /// Notes in `definition`, `record`'s `key` of `scope` as it is about to be stored, which of its variables that say
+    /// where requests go a person with the right to the secrets has saved. The note a sender writes counts for nothing.
     pub(crate) fn note_reviewed(
-        &self,
-        record: ConfigRecord,
-        key: &str,
+        &mut self,
+        (record, scope, key): (ConfigRecord, &ConfigScope, &str),
         definition: &mut StoredRecord,
     ) {
-        let stored = self
-            .kept
+        let held: Vec<&StoredRecord> = self
+            .held
             .iter()
-            .find(|(held, at, _)| *held == record && at == key)
-            .and_then(|(_, _, stored)| stored.as_ref());
-        note_reviewed(record, definition, stored, self.with_right);
+            .filter(|(held, at, _)| *held == record && at == key)
+            .flat_map(|(_, _, stored)| stored)
+            .collect();
+        let first = note_reviewed(record, definition, &held, self.with_right);
+        let target = target_of(record, scope, key);
+        let names = |stood: Option<bool>| -> Vec<String> {
+            first
+                .iter()
+                .filter(|first| stood.is_none_or(|stood| first.stood == stood))
+                .map(|first| first.name.clone())
+                .collect()
+        };
+        let (stood, all) = (names(Some(true)), names(None));
+        if !stood.is_empty() {
+            self.stood.push(stood_line(&target, &stood));
+        }
+        if !all.is_empty() {
+            self.first.push(format!(
+                "{target}: saved with the right to the secrets for the first time: {}",
+                all.join(", ")
+            ));
+        }
     }
+}
+
+/// What a save of `target` says yes to besides what it changes.
+fn stood_line(target: &str, places: &[String]) -> String {
+    format!(
+        "{target}: saving also approves {}, which was there before, may say where credentials are sent, and was not \
+         saved by anybody with {MANAGE} on {SECRETS} yet",
+        places.join(", ")
+    )
 }
 
 /// A record that a write leaves with a secret it may not keep or name without the right.
@@ -592,6 +633,12 @@ fn read(
     if !named_at.is_empty() {
         found.named.marks = marks(source, scope, &named_at)?;
     }
+    let (confirmed, stood) = sent::confirmed(source, scope, changes, reports)?;
+    found.named.confirmed = confirmed;
+    found.named.stood = stood
+        .iter()
+        .map(|(target, places)| stood_line(target, places))
+        .collect();
     Ok(found)
 }
 
@@ -704,6 +751,14 @@ fn judge_turn(
         if here {
             read_with.extend(sent.read.iter().cloned());
             if mine {
+                let global = (turn.at != ConfigScope::Global)
+                    .then(|| turn.global.get(record, key))
+                    .flatten();
+                found.named.held.push((
+                    record,
+                    key.clone(),
+                    stored.into_iter().chain(global).cloned().collect(),
+                ));
                 found
                     .named
                     .kept
@@ -863,7 +918,11 @@ async fn judge(
             .await
             .map_err(|_| ApiError::internal())?
             .map_err(|_| ApiError::unavailable())?;
-    if found.asked.is_empty() && found.named.marks.is_empty() && found.named.kept.is_empty() {
+    if found.asked.is_empty()
+        && found.named.marks.is_empty()
+        && found.named.kept.is_empty()
+        && found.named.confirmed.is_empty()
+    {
         return Ok(found.named);
     }
     if resource_action_allowed(gateway, person.clone(), SECRETS.to_owned(), MANAGE).await? {
@@ -877,6 +936,8 @@ async fn judge(
     if found.asked.is_empty() {
         return Ok(Named {
             marks: Vec::new(),
+            confirmed: Vec::new(),
+            stood: Vec::new(),
             ..found.named
         });
     }
@@ -1084,14 +1145,36 @@ fn sent_beside(refused: &Refused, readable: &BTreeSet<ConfigRecord>) -> String {
 }
 
 /// Writes in the record of each moved secret that `named` found where it is named now, and drops the places of the same
-/// record that name it no more. The records are stored already: what could not be marked is said, not refused.
+/// record that name it no more; and keeps where the records send credentials as saved by a person with the right.
+/// Answers what the save approved. The records are stored already: what could not be written is said, not refused.
 pub(crate) async fn mark(
     gateway: &Gateway,
     person: &Person,
     source: &Arc<dyn ConfigProvider>,
     named: Named,
 ) -> Vec<String> {
-    let mut said = Vec::new();
+    let mut said = named.first;
+    if !named.confirmed.is_empty() {
+        let (writing, confirmed) = (source.clone(), named.confirmed);
+        let kept = tokio::task::spawn_blocking(move || {
+            confirmed.iter().try_for_each(|places| {
+                writing.note_destinations(
+                    places.record,
+                    &places.scope,
+                    &places.key,
+                    &places.digests,
+                )
+            })
+        })
+        .await;
+        if !matches!(kept, Ok(Ok(()))) {
+            said.push(
+                "that you approved where these records send credentials could not be kept, so Overview goes on listing \
+                 them: save them again"
+                    .to_owned(),
+            );
+        }
+    }
     for mark in named.marks {
         let (writing, actor, wanted) = (source.clone(), crate::actor_of(person), mark.clone());
         let tries = gateway.config.unex().moved_credentials.mark_tries;

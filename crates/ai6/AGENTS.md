@@ -1710,7 +1710,13 @@ pub trait ConfigProvider: Send + Sync {
         -> Result<Option<ConfigRevision>, RosterError>;
     /// Global and each Station scope that holds records (default: Global).
     fn scopes(&self) -> Result<Vec<ConfigScope>, RosterError>;
+    /// Where stored records send credentials, as a person with the right to the secrets saved it: the digests the
+    /// writer gave of each record, kept beside the records (SQL: `ai6_config_destinations`); default ReadOnly.
+    fn reviewed_destinations(&self) -> Result<ReviewedDestinations, RosterError>;
+    fn note_destinations(&self, record: ConfigRecord, scope: &ConfigScope, key: &str,
+        digests: &BTreeSet<String>) -> Result<(), RosterError>;
 }
+pub type ReviewedDestinations = BTreeMap<(ConfigRecord, ConfigScope, String), BTreeSet<String>>;
 /// A family's records as they were read, at one scope or (None) every one: what a change was judged on.
 #[non_exhaustive] #[derive(Debug, Clone, PartialEq)]
 pub struct FamilyAsRead { pub record: ConfigRecord, pub scope: Option<ConfigScope>,
@@ -5853,11 +5859,14 @@ pub trait AccountLogin: Send + Sync {
     fn login(&self, pool: &AccountPool, account: &Account, grant: &coqui_acp_api::AccountGrant, key: Option<&str>, home: &Path, credential: &str) -> Result<(), String>;
 }
 // directorates::q::moving: the variables of an Agent's or a loadout's `env` that say where requests go (an endpoint, a
-// proxy, whom a client trusts). A Run with a harness's own login or token starts only when each is in the record's `reviewed_env`.
+// proxy, whom a client trusts). A Run with a harness's own login or token, of a pool or the harness's own, and a review start
+// only when each is in the record's `reviewed_env`.
 pub const REVIEWED_ENV: &str = "reviewed_env";
 pub fn moves_requests(name: &str) -> bool;
 pub fn moving_variables(record: ConfigRecord, definition: &StoredRecord) -> BTreeMap<String, BTreeSet<String>>;
-pub fn note_reviewed(record: ConfigRecord, definition: &mut StoredRecord, stored: Option<&StoredRecord>, with_right: bool);
+pub struct FirstReview { pub name: String, pub stood: bool /* there with that value before the save */ }
+// `held`: the record as stored and, for a Station's own, the global one; answers what this save is the first to review.
+pub fn note_reviewed(record: ConfigRecord, definition: &mut StoredRecord, held: &[&StoredRecord], with_right: bool) -> Vec<FirstReview>;
 pub fn unreviewed_variables(record: ConfigRecord, definition: &StoredRecord) -> Vec<String>;
 // directorates::q::inline_seal: a pool record's credentials written in its accounts' settings, and the rewrite the gateway
 // makes when it moves each into a Registry secret (universal-exports' write of a pool; `credential_scope` picks the scope key).

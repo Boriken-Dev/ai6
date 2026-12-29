@@ -99,36 +99,58 @@ pub fn moving_variables(
     found
 }
 
-/// Writes in `definition`, about to be stored in place of `stored`, which of its variables a person with the right to
-/// the secrets has saved: every one when `with_right` says such a person writes it now, else those `stored` says it
-/// of and whose values are all of `stored`'s. What `definition` said of it before is not read.
+/// A variable that a save is the first to review ([`note_reviewed`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FirstReview {
+    /// The variable.
+    pub name: String,
+    /// Whether it stood with that value before, so that the save did not change it.
+    pub stood: bool,
+}
+
+/// Writes in `definition`, about to be stored, which of its variables a person with the right to the secrets has
+/// saved: every one when `with_right` says such a person writes it now, else those whose every value one of `held` has
+/// and says it of. `held` are the record as it is stored and, for a Station's own, the global one it takes the place
+/// of. What `definition` said of it before is not read. Answers those that no such person had saved before.
 pub fn note_reviewed(
     record: ConfigRecord,
     definition: &mut StoredRecord,
-    stored: Option<&StoredRecord>,
+    held: &[&StoredRecord],
     with_right: bool,
-) {
+) -> Vec<FirstReview> {
+    let mut first = Vec::new();
     if !matches!(record, ConfigRecord::Agent | ConfigRecord::Loadout) {
-        return;
+        return first;
     }
     definition.remove(REVIEWED_ENV);
-    let before = stored
-        .map(|stored| (reviewed_of(stored), moving_variables(record, stored)))
-        .unwrap_or_default();
+    let held: Vec<_> = held
+        .iter()
+        .map(|held| (reviewed_of(held), moving_variables(record, held)))
+        .collect();
     let mut names = List::new();
     for (name, values) in moving_variables(record, definition) {
-        let kept = before.0.contains(&name)
-            && before
-                .1
+        let has = |variables: &BTreeMap<String, BTreeSet<String>>| {
+            variables
                 .get(&name)
-                .is_some_and(|held| values.is_subset(held));
-        if with_right || kept {
+                .is_some_and(|held| values.is_subset(held))
+        };
+        let reviewed = held
+            .iter()
+            .any(|(reviewed, variables)| reviewed.contains(&name) && has(variables));
+        if with_right && !reviewed {
+            first.push(FirstReview {
+                name: name.clone(),
+                stood: held.iter().any(|(_, variables)| has(variables)),
+            });
+        }
+        if with_right || reviewed {
             names.push(name);
         }
     }
     if !names.is_empty() {
         definition.insert(REVIEWED_ENV, names);
     }
+    first
 }
 
 /// The names in the record's [`REVIEWED_ENV`].
@@ -203,28 +225,59 @@ mod tests {
     fn a_variable_is_reviewed_by_a_person_with_the_right_and_stays_so_with_its_value() {
         let text = "env = { HTTPS_PROXY = \"http://a.example\", A = \"b\" }\n[[route]]\nhandler = \"claude\"\nenv = { ANTHROPIC_BASE_URL = \"https://a.example\" }";
         let mut saved = record(text);
-        note_reviewed(ConfigRecord::Agent, &mut saved, None, false);
-        assert!(saved.get(REVIEWED_ENV).is_none());
+        let none = note_reviewed(ConfigRecord::Agent, &mut saved, &[], false);
+        assert!(none.is_empty() && saved.get(REVIEWED_ENV).is_none());
         assert_eq!(
             unreviewed_variables(ConfigRecord::Agent, &saved),
             ["ANTHROPIC_BASE_URL", "HTTPS_PROXY"]
         );
-        note_reviewed(ConfigRecord::Agent, &mut saved, None, true);
+        let stored = saved.clone();
+        let first = note_reviewed(ConfigRecord::Agent, &mut saved, &[&stored], true);
         assert!(unreviewed_variables(ConfigRecord::Agent, &saved).is_empty());
+        let named: Vec<(&str, bool)> = first
+            .iter()
+            .map(|first| (first.name.as_str(), first.stood))
+            .collect();
+        assert_eq!(named, [("ANTHROPIC_BASE_URL", true), ("HTTPS_PROXY", true)]);
+        let stored = saved.clone();
+        assert!(note_reviewed(ConfigRecord::Agent, &mut saved, &[&stored], true).is_empty());
+        // One the save writes did not stand there.
+        let mut other = record("env = { HTTPS_PROXY = \"http://c.example\" }");
+        let first = note_reviewed(ConfigRecord::Agent, &mut other, &[&stored], true);
+        assert!(first.len() == 1 && !first[0].stood);
         // Written again by a person without it: what is as it was stays reviewed, what has another value does not.
         let mut again = record(&text.replace("http://a.example", "http://b.example"));
         again.insert(REVIEWED_ENV, saved.get(REVIEWED_ENV).unwrap().clone());
-        note_reviewed(ConfigRecord::Agent, &mut again, Some(&saved), false);
+        note_reviewed(ConfigRecord::Agent, &mut again, &[&saved], false);
         assert_eq!(
             unreviewed_variables(ConfigRecord::Agent, &again),
             ["HTTPS_PROXY"]
         );
         let mut unread = record("reviewed_env = [\"HTTPS_PROXY\"]\nenv = { HTTPS_PROXY = \"x\" }");
-        note_reviewed(ConfigRecord::Agent, &mut unread, None, false);
+        note_reviewed(ConfigRecord::Agent, &mut unread, &[], false);
         assert!(
             unread.get(REVIEWED_ENV).is_none(),
             "a sender does not say it"
         );
+    }
+
+    #[test]
+    fn a_stations_own_copy_keeps_the_review_of_what_it_says_as_the_global_one_does() {
+        let mut global =
+            record("env = { HTTPS_PROXY = \"http://a.example\", SSL_CERT_FILE = \"/c\" }");
+        note_reviewed(ConfigRecord::Loadout, &mut global, &[], true);
+        let mut own =
+            record("env = { HTTPS_PROXY = \"http://a.example\", SSL_CERT_FILE = \"/other\" }");
+        note_reviewed(ConfigRecord::Loadout, &mut own, &[&global], false);
+        assert_eq!(
+            unreviewed_variables(ConfigRecord::Loadout, &own),
+            ["SSL_CERT_FILE"]
+        );
+        // What the global one holds without a review gives none.
+        let bare = record("env = { HTTPS_PROXY = \"http://a.example\" }");
+        let mut own = bare.clone();
+        note_reviewed(ConfigRecord::Loadout, &mut own, &[&bare], false);
+        assert!(own.get(REVIEWED_ENV).is_none());
     }
 
     #[test]
@@ -235,7 +288,7 @@ mod tests {
             unreviewed_variables(ConfigRecord::Loadout, &loadout),
             ["ALL_PROXY", "SSL_CERT_FILE"]
         );
-        note_reviewed(ConfigRecord::Loadout, &mut loadout, None, true);
+        note_reviewed(ConfigRecord::Loadout, &mut loadout, &[], true);
         assert!(unreviewed_variables(ConfigRecord::Loadout, &loadout).is_empty());
         assert!(moving_variables(ConfigRecord::Mcp, &loadout).is_empty());
     }
