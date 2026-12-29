@@ -1375,7 +1375,7 @@ void main() {
     expect(find.text('Operator 007'), findsOneWidget);
     expect(find.text('field'), findsOneWidget);
     expect(
-      find.text('operator-007'),
+      find.text('Person ID'),
       findsNothing,
       reason: 'the popover is short; the account page has the rest',
     );
@@ -1393,6 +1393,7 @@ void main() {
     await tester.ensureVisible(find.text('Open my account'));
     await tester.tap(find.text('Open my account'));
     await tester.pumpAndSettle();
+    expect(find.text('Person ID'), findsOneWidget);
     expect(find.text('operator-007'), findsOneWidget);
     await tester.tap(find.text('Permissions'));
     await tester.pumpAndSettle();
