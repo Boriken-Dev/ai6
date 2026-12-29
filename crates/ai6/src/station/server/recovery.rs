@@ -1106,15 +1106,18 @@ pub(super) fn ended_mission(record: &RunRecord) -> Option<MissionState> {
 
 /// The Station-book sweep's first half: a brief of another Station whose claim ran out, though
 /// the Registry already holds that its latest Run ended the Mission, is filed from that Run's
-/// record, as a verdict files one, and not queued for a second run. Answers whether it was.
-pub(super) fn settle_ended_run(state: &DaemonState, lease: &Lease) -> bool {
+/// record, as a verdict files one, and not queued for a second run. A Run of an earlier window of
+/// a standing Mission settles nothing: its Station died before the claimed window had a Run.
+/// Answers how the Mission ended when it was filed.
+pub(super) fn settle_ended_run(state: &DaemonState, lease: &Lease) -> Option<MissionState> {
     let mission_id = lease.meta().mission_id.as_deref().unwrap_or(lease.key());
-    let Ok(Some(record)) = state.intake.latest_run(mission_id) else {
-        return false;
-    };
-    let Some(ended) = ended_mission(&record) else {
-        return false;
-    };
+    let brief = state.intake.read_claimed(lease.key()).ok()??;
+    let record = state.intake.latest_run(mission_id).ok()??;
+    if !crate::directorates::registry::store::run_answers_window(Some(&record), mission_id, &brief)
+    {
+        return None;
+    }
+    let ended = ended_mission(&record)?;
     let reason =
         (ended != MissionState::Done).then(|| {
             record.result.as_ref().and_then(|result| result.reason.clone()).unwrap_or_else(|| {
@@ -1136,18 +1139,21 @@ pub(super) fn settle_ended_run(state: &DaemonState, lease: &Lease) -> bool {
             ..Ended::default()
         },
     );
-    let settled =
-        super::finish_intake_claim(state, lease, &outcome, ended == MissionState::Done).is_some();
-    if settled {
-        tracing::info!(
-            "Mission {mission_id:?} ended {} on Station {:?} and its claim ran out; filed from \
-             the Registry's record of Run {}",
-            ai6_diptel::word_of(&ended),
-            lease.station(),
-            record.id
-        );
-    }
-    settled
+    super::finish_intake_claim_for(
+        state,
+        lease,
+        &outcome,
+        ended == MissionState::Done,
+        Some(record.id.as_str()),
+    )?;
+    tracing::info!(
+        "Mission {mission_id:?} ended {} on Station {:?}, which did not file it; filed from the \
+         Registry's record of Run {}",
+        ai6_diptel::word_of(&ended),
+        lease.station(),
+        record.id
+    );
+    Some(ended)
 }
 
 /// A claim this Station holds whose Mission its own book still keeps live, though the Registry's
@@ -1172,26 +1178,9 @@ pub(super) fn settle_ended_own_claim(state: &DaemonState, lease: &Lease) -> bool
     {
         return false;
     }
-    let Ok(Some(brief)) = state.intake.read_claimed(lease.key()) else {
+    let Some(ended) = settle_ended_run(state, lease) else {
         return false;
     };
-    let record = state.intake.latest_run(mission_id).ok().flatten();
-    let Some(ended) = record
-        .as_ref()
-        .filter(|record| {
-            crate::directorates::registry::store::run_answers_window(
-                Some(record),
-                mission_id,
-                &brief,
-            )
-        })
-        .and_then(ended_mission)
-    else {
-        return false;
-    };
-    if !settle_ended_run(state, lease) {
-        return false;
-    }
     if let Ok(mut missions) = state.missions.lock() {
         let reason = format!("its Run ended {}", ai6_diptel::word_of(&ended));
         if missions.transition(mission_id, ended).is_err() {

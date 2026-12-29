@@ -284,7 +284,7 @@ pub(super) fn schedule_intake_once(state: &DaemonState) -> bool {
         for lease in expired {
             // A Run the Registry already holds ended the Mission is filed as it ended, not run
             // again.
-            if lease.station() != station && recovery::settle_ended_run(state, &lease) {
+            if lease.station() != station && recovery::settle_ended_run(state, &lease).is_some() {
                 continue;
             }
             // Not recovered or declared lost for the silence of a stop on purpose: the lease stays
