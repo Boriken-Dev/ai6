@@ -19,6 +19,12 @@ struct Request {
 
 type Requests = Arc<Mutex<Vec<Request>>>;
 
+/// A save held for what stood in the Agent `key`, whose digest is `approves`.
+fn held(key: &str, approves: &str) -> Value {
+    json!({"applied": false, "findings": [], "records": [], "approves": approves,
+        "changes": [format!("agent {key}: saving also approves HTTPS_PROXY ({approves})")]})
+}
+
 async fn gateway(
     State(requests): State<Requests>,
     method: Method,
@@ -67,6 +73,31 @@ async fn gateway(
                 "definition": { "agent": "007", "max_turns_per_hour": 4 }
             }]
         }),
+        ("GET", "/v1/user/roster/agent") => json!({
+            "kind": "agent", "revision": "8", "writable": true,
+            "records": [{
+                "key": "007", "revision": "r1",
+                "definition": { "handler": "claude", "description": "Reads." }
+            }]
+        }),
+        // What stood in 007 stays as it was shown; in 008 it is something else at every look.
+        ("PUT", "/v1/user/roster/agent/007") if !uri.to_string().contains("approves=d1") => {
+            held("007", "d1")
+        }
+        ("PUT", "/v1/user/roster/agent/007") => json!({"revision": "r2"}),
+        ("POST", "/v1/user/resources/apply") if body.contains("\"007\"") => {
+            let request: Value = serde_json::from_str(&body).unwrap();
+            if request["approves"] == "d1" && request["confirm"] == true {
+                json!({"applied": true, "revision": "9",
+                    "records": [{"kind": "agent", "key": "007", "change": "changed", "revision": "r2"}],
+                    "changes": ["agent 007: approved HTTPS_PROXY"]})
+            } else {
+                held("007", "d1")
+            }
+        }
+        ("POST", "/v1/user/resources/apply") if body.contains("\"008\"") => {
+            held("008", &format!("d{}", requests.lock().unwrap().len()))
+        }
         ("POST", "/v1/user/resources/apply") if body.contains("\"plugin\"") => json!({
             "applied": true,
             "revision": "9",
@@ -214,6 +245,13 @@ async fn serve() -> (String, Requests) {
 }
 
 async fn invoke(server: &str, args: &[&str], editor: Option<&str>) -> String {
+    let (ok, out, err) = run(server, args, editor).await;
+    assert!(ok && err.is_empty(), "{err}");
+    out
+}
+
+/// Whether the command succeeded, and what it wrote to its output and to its errors.
+async fn run(server: &str, args: &[&str], editor: Option<&str>) -> (bool, String, String) {
     let server = server.to_owned();
     let args: Vec<_> = args.iter().map(|arg| (*arg).to_owned()).collect();
     let editor = editor.map(str::to_owned);
@@ -229,17 +267,12 @@ async fn invoke(server: &str, args: &[&str], editor: Option<&str>) -> String {
             command.env("EDITOR", editor);
         }
         let output = command.output().unwrap();
-        assert!(
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (
             output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        assert!(
-            output.stderr.is_empty(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
+            text(output.stdout),
+            text(output.stderr),
+        )
     })
     .await
     .unwrap()
@@ -252,6 +285,80 @@ fn expect(method: Method, path: &str, revision: Option<&str>, body: Option<Value
         revision: revision.map(|revision| format!("\"{revision}\"")),
         body,
     }
+}
+
+/// `--yes` answers the digest that came with the lines it printed, and not another one after it.
+#[tokio::test]
+async fn a_yes_is_to_the_lines_that_were_printed() {
+    let document = |key: &str| {
+        let file = tempfile::Builder::new().suffix(".toml").tempfile().unwrap();
+        std::fs::write(
+            file.path(),
+            format!("[agent.\"{key}\"]\nhandler = \"claude\"\n"),
+        )
+        .unwrap();
+        file
+    };
+    let sent = |key: &str, more: Value| {
+        let mut body = json!({"confirm": true, "dry_run": false,
+            "records": [{"kind": "agent", "key": key, "definition": {"handler": "claude"}}]});
+        for (key, value) in more.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        expect(Method::POST, "resources/apply", None, Some(body))
+    };
+    let (server, requests) = serve().await;
+    let (same, moving) = (document("007"), document("008"));
+    let apply = |file: &tempfile::NamedTempFile| {
+        let args = ["apply", "-f", file.path().to_str().unwrap(), "--yes"].map(str::to_owned);
+        let server = server.clone();
+        async move { run(&server, &args.each_ref().map(String::as_str), None).await }
+    };
+    let (ok, out, err) = apply(&same).await;
+    assert!(ok, "{err}");
+    assert!(
+        out.contains("saving also approves HTTPS_PROXY (d1)")
+            && out.contains("change\tagent 007: approved HTTPS_PROXY"),
+        "{out}"
+    );
+    assert_eq!(
+        std::mem::take(&mut *requests.lock().unwrap()),
+        [
+            sent("007", json!({})),
+            sent("007", json!({"approves": "d1"}))
+        ]
+    );
+    let (ok, out, err) = apply(&moving).await;
+    assert!(!ok && err.contains("run it again"), "{out}{err}");
+    assert!(out.contains("(d0)") && out.contains("(d1)"), "{out}");
+    assert_eq!(
+        std::mem::take(&mut *requests.lock().unwrap()),
+        [
+            sent("008", json!({})),
+            sent("008", json!({"approves": "d0"}))
+        ]
+    );
+    // One record's own route says it the same way.
+    let (ok, out, err) = run(
+        &server,
+        &["unset", "agent", "007", "description", "--yes"],
+        None,
+    )
+    .await;
+    assert!(ok && out.contains("(d1)"), "{out}{err}");
+    let paths: Vec<String> = requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|request| request.path.clone())
+        .collect();
+    assert_eq!(
+        paths[1..],
+        [
+            "/v1/user/roster/agent/007?confirm=true",
+            "/v1/user/roster/agent/007?confirm=true&approves=d1"
+        ]
+    );
 }
 
 #[tokio::test]
