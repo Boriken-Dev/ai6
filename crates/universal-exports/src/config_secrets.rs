@@ -456,8 +456,9 @@ pub(crate) fn hide_credentials(
 }
 
 /// The credentials written as a text in the settings of the providers `definition` holds, each by the keys and list
-/// positions that lead to it in the settings, for a family that holds them at its top (`secret_provider`). Of a provider
-/// no host reports they are the texts whose setting's name says so.
+/// positions that lead to it in the record: of the providers whose secrets a Station reads
+/// ([`READS_SECRETS`](ai6::providers::READS_SECRETS)) alone. Of a provider no host reports they are the texts whose
+/// setting's name says so.
 pub(crate) fn written_credentials(
     record: ai6::ConfigRecord,
     definition: &StoredRecord,
@@ -469,6 +470,9 @@ pub(crate) fn written_credentials(
         &mut definition.clone(),
         reports,
         &mut |held, bearings| {
+            if !ai6::providers::READS_SECRETS.contains(&held.kind) {
+                return;
+            }
             for bearing in bearings {
                 let listed = by_name(bearing.listed.to_vec()).0;
                 let bearing = SecretBearing {
@@ -479,7 +483,8 @@ pub(crate) fn written_credentials(
                     bearing
                         .literal_paths(held.settings)
                         .into_iter()
-                        .filter(|(_, value)| value.as_str() != REDACTED),
+                        .filter(|(_, value)| value.as_str() != REDACTED)
+                        .map(|(path, value)| ([held.steps.clone(), path].concat(), value)),
                 );
             }
         },
@@ -488,7 +493,8 @@ pub(crate) fn written_credentials(
 }
 
 /// `definition`, a version the history kept, without the texts that stand where `live`, the record now, names a secret:
-/// what was moved into one, or typed there before a person named one, is a credential whatever its setting is called.
+/// what was moved into one, or typed there before a person named one, is a credential whatever its setting is called. An
+/// entry of a list is held against every entry of the live one, since entries may have moved.
 pub(crate) fn redact_since_named(definition: &mut StoredRecord, live: &StoredRecord) {
     fn walk(value: &mut Value, live: &Value) {
         if TryAsRef::<str>::try_as_ref(value).is_some() {
@@ -507,8 +513,8 @@ pub(crate) fn redact_since_named(definition: &mut StoredRecord, live: &StoredRec
         } else if let Some(items) = TryAsMut::<List>::try_as_mut(value)
             && let Some(live) = TryAsRef::<List>::try_as_ref(live)
         {
-            for (item, live) in items.iter_mut().zip(live.iter()) {
-                walk(item, live);
+            for item in items.iter_mut() {
+                live.iter().for_each(|live| walk(item, live));
             }
         }
     }
@@ -531,9 +537,9 @@ pub(crate) fn redact_reported(
     });
 }
 
-/// Puts the text `stored` holds back wherever `definition` sends `<redacted>` in the settings of the same
-/// provider at the same place ([`keep_redacted`]). A provider that is an entry of a list has no name to find it by,
-/// so there `<redacted>` stays, and is refused: never another entry's credential.
+/// Puts the text, or the reference to a secret, that `stored` holds back wherever `definition` sends `<redacted>` in the
+/// settings of the same provider at the same place ([`keep_redacted`]). A provider that is an entry of a list has no name to
+/// find it by, so there `<redacted>` stays, and is refused: never another entry's credential.
 ///
 /// # Errors
 ///

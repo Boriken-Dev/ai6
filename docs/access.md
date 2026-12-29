@@ -158,18 +158,19 @@ Roster page, `ai6ctl` (`apply`, `edit`, `set`, `restore`), Moneypenny's proposal
   whether or not there is such a secret, and is audited (`roster.refused`). Taking a name away needs no right.
 - Outer Office offers the names of the stored secrets only to a person who may write them there.
 
-A credential the gateway moved out of an account pool ([Account pools](credentials.md#account-pools)) or a secret provider
-([below](#a-credential-typed-into-a-secret-provider)) belongs to the record and setting it came from, and a Station gives it to nothing else on the name alone. When a person with the right
+A credential the gateway moved out of an account pool ([Account pools](credentials.md#account-pools)) or a provider's
+settings ([below](#a-credential-typed-into-a-providers-settings)) belongs to the record and setting it came from, and a Station gives it to nothing else on the name alone. When a person with the right
 names it somewhere else, the gateway adds that place to `named_by` in the secret's record, and the Station gives it there
 too. A record that already named one elsewhere gets no value until a person with the right saves that record once; until
 then its Runs say that the secret was moved out of another record.
 
-### A credential typed into a secret provider
+### A credential typed into a provider's settings
 
-A credential typed into the settings of a `[secret_provider.<name>]` is never stored in the record, as one typed into an
-account of a pool is not. The gateway asks a Station that holds the `global` scope's key to put the value in the sealed
-Registry, stores `{ secret = "secret_provider.<name>.<setting>.<8 hex>" }` in its place, and makes the `[secret.<name>]`
-record that says where it came from. The answer lists what moved under `sealed`, and `dry_run` says what would.
+A credential typed into the settings of a `[secret_provider.<name>]`, of an Operation's Source, of a Theater's transport or
+of an Agent's handler (`handler_settings`, also a route's) is never stored in the record, as one typed into an account of a
+pool is not. The gateway asks a Station that holds the `global` scope's key to put the value in the sealed Registry, stores
+`{ secret = "<family>.<key>.<setting>.<8 hex>" }` in its place (`operation.G.sources.board.token.0badc0de`), and makes the
+`[secret.<name>]` record that says where it came from. The answer lists what moved under `sealed`, and `dry_run` says what would.
 
 - The write needs `config.manage` on `config:secrets` and on `config:secret`, besides the right to the record: `403` names
   the one missing. With no Station to ask it is `422`. Nothing is stored either way; a reference typed in the credential's
@@ -180,9 +181,21 @@ record that says where it came from. The answer lists what moved under `sealed`,
   history keeps then show `<redacted>` in its place too, and the store holds no copy of it.
 - When a write replaces the credential or the record is removed, the secret is retired, and its value is removed once no
   record names it.
+- An older version put back names the secret it named then, which is live again with it. Where that value was removed since,
+  the save is refused and says to type the credential again. A version from before the credential was sealed shows
+  `<redacted>`, and putting it back keeps the credential the record has now; in an Agent's route, which has no name to find
+  its credential by, that is refused.
+- A save that waits for a yes seals nothing until the yes. An assistant's proposal is kept while it waits, so one that types
+  a credential is not made, and her conversation log keeps the call without it: it names a stored secret, or the person
+  types the credential in the record's own form. A credential written in a message to her stays in that log.
+- An Operation's safe house and the settings of a provider that makes Theaters take no reference, so a credential typed there
+  stays in the record and is shown as `<redacted>`.
 
-A Station gives such a secret to the provider it came from, and to another place as
-[Naming a stored secret](#naming-a-stored-secret) says.
+The Station reads such a secret as it builds the provider, and gives it to the record it came from (an Agent's also to the
+Agents that extend it with the same handler), and to another place as [Naming a stored secret](#naming-a-stored-secret)
+says. A stored secret of another name works in the same places: `token = { secret = "board" }`. A Theater's transport that
+is already open keeps the value it was opened with until the Theater's record changes or the Station starts again. In a
+project's own `.ai6/` files a reference is not read.
 
 ## Several sign-in providers
 

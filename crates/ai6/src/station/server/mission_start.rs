@@ -1154,10 +1154,8 @@ pub(super) async fn start_mission(
             .await
         }
         (None, Some(link), Some(attachment)) => {
-            let (link, handler) = (
-                link.clone(),
-                HandlerSpec::new(handler_provider.clone(), handler_settings.clone()),
-            );
+            let link = link.clone();
+            let (provider, settings) = (handler_provider.clone(), handler_settings.clone());
             let key = attachment.key.clone();
             let run_attachment = RunnerAttachment {
                 key: key.clone(),
@@ -1170,6 +1168,10 @@ pub(super) async fn start_mission(
             let (worker_state, worker_mission) = (state.clone(), mission_id.clone());
             let worker_reach = reach.clone();
             tokio::task::spawn_blocking(move || {
+                let settings = worker_state
+                    .plugins
+                    .settings_for_runner(&provider, &settings)?;
+                let handler = HandlerSpec::new(provider, settings);
                 link.ensure()?;
                 verify_runner(&worker_state, &link)?;
                 if let Some(stale) = stale_runner_run {

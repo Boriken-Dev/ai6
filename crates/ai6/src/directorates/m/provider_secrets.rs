@@ -189,11 +189,60 @@ fn leaves(value: &Value, path: &mut Path, found: &mut Vec<Path>) {
     }
 }
 
+/// Whether `value` holds a reference to a secret, at any depth.
+pub(crate) fn names_a_secret(value: &Value) -> bool {
+    let mut found = Vec::new();
+    references(value, &mut Vec::new(), &mut found);
+    !found.is_empty()
+}
+
 /// Whether `value` holds a text that is no part of a secret reference, at any depth.
 pub fn holds_literal(value: &Value) -> bool {
     let mut found = Vec::new();
     leaves(value, &mut Vec::new(), &mut found);
     !found.is_empty()
+}
+
+/// Puts what `read` gives for each reference of `found` in its place in `config`.
+fn read_into(
+    config: &mut Map,
+    found: Vec<(Path, SecretRef)>,
+    read: &dyn Fn(&SecretRef) -> Result<Zeroizing<String>, String>,
+) -> Result<(), String> {
+    for (path, reference) in found {
+        let field = field_of(&path);
+        let text = read(&reference).map_err(|why| format!("`{field}`: {why}"))?;
+        let text = guatiao::Text::new_in(guatiao::Alloc::wiping(), text.as_str())
+            .map_err(|_| format!("`{field}` cannot be held"))?;
+        if let Some(value) = value_at_mut(config, &path) {
+            *value = Value::from(text);
+        }
+    }
+    Ok(())
+}
+
+/// Replaces each reference of `config` to a named secret `wanted` says yes to, wherever it stands, with what `read`
+/// gives for it.
+///
+/// # Errors
+///
+/// What `read` refuses; the text names the field and never a value.
+#[cfg_attr(
+    not(feature = "daemon"),
+    allow(dead_code, reason = "used only by the daemon")
+)]
+pub(crate) fn resolve_named(
+    config: &mut Map,
+    wanted: &dyn Fn(&str) -> bool,
+    read: &dyn Fn(&SecretRef) -> Result<Zeroizing<String>, String>,
+) -> Result<(), String> {
+    let mut found = Vec::new();
+    for entry in config.iter() {
+        let mut path = vec![Step::Key(entry.key().to_owned())];
+        references(entry.value(), &mut path, &mut found);
+    }
+    found.retain(|(_, reference)| matches!(reference, SecretRef::Named(name) if wanted(name)));
+    read_into(config, found, read)
 }
 
 impl SecretBearing<'_> {
@@ -299,22 +348,15 @@ impl SecretBearing<'_> {
         read: &dyn Fn(&SecretRef) -> Result<Zeroizing<String>, String>,
     ) -> Result<(), String> {
         for mut path in self.marked(config) {
-            let field = field_of(&path).to_owned();
             let mut found = Vec::new();
             if let Some(value) = value_at(config, &path) {
                 references(value, &mut path, &mut found);
                 if found.is_empty() && TryAsRef::<Map>::try_as_ref(value).is_some() {
+                    let field = field_of(&path);
                     return Err(format!("`{field}` is a credential: a secret reference"));
                 }
             }
-            for (path, reference) in found {
-                let text = read(&reference).map_err(|why| format!("`{field}`: {why}"))?;
-                let text = guatiao::Text::new_in(guatiao::Alloc::wiping(), text.as_str())
-                    .map_err(|_| format!("`{field}` cannot be held"))?;
-                if let Some(value) = value_at_mut(config, &path) {
-                    *value = Value::from(text);
-                }
-            }
+            read_into(config, found, read)?;
         }
         Ok(())
     }
@@ -581,6 +623,9 @@ fn put_back(sent: &mut Value, stored: &Value, compared: (Option<&Value>, Option<
     if is_held(sent) {
         if let Some(text) = TryAsRef::<str>::try_as_ref(stored) {
             *sent = Value::from(text);
+        } else if <SecretRef as guatiao::FromValue>::from_value(stored).is_ok() {
+            // An older version of a record shows a credential so that has been moved into a secret since.
+            *sent = stored.clone();
         }
     } else if let Some(sent) = TryAsMut::<Map>::try_as_mut(sent) {
         if let Some(stored) = TryAsRef::<Map>::try_as_ref(stored) {

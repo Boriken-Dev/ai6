@@ -530,7 +530,7 @@ pub(crate) fn write_tools() -> &'static [&'static WriteTool] {
 
 mod prepare;
 
-pub(crate) use prepare::{prepare, recheck, resolve};
+pub(crate) use prepare::{logged_arguments, prepare, recheck, resolve};
 
 /// A string choice of fixed names, as a tool's argument and as the body the route reads.
 macro_rules! choice {

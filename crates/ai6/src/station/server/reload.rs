@@ -849,6 +849,9 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
             let loadouts_changed =
                 live.catalog.is_some() && live.catalog.as_ref() != Some(&loadouts);
             if live.catalog.is_some() {
+                let mut desk = state.station.credentials.clone();
+                desk.set_catalog(loadouts.clone());
+                desk.serve_records(&state.plugins);
                 live.catalog = Some(loadouts);
             }
             apply_registry(state, &mut live, &snapshot.settings.registry);
@@ -931,7 +934,14 @@ fn evaluate_revision(
             vault.sealing_facts(super::unix_now())
         });
     let inline_pool_credentials = super::provided::inline_credential_facts(&state.plugins, catalog);
-    let written_credentials = super::provided::written_credential_facts(&state.plugins, catalog);
+    let written_credentials = super::provided::written_credential_facts(
+        &state.plugins,
+        catalog,
+        (
+            &snapshot.roster,
+            effective_theaters.unwrap_or(&snapshot.settings.theaters),
+        ),
+    );
     let elevated = crate::station::elevation::is_elevated().unwrap_or(true);
     let input = super::settings_report::StationEvalInput {
         station_id: state.config.station.as_str(),

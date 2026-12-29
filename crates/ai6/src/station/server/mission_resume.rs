@@ -867,12 +867,10 @@ pub(super) async fn resume_mission(
             .await
         }
         (None, Some(link), Some(attachment)) => {
-            let (link, handler) = (
-                link.clone(),
-                HandlerSpec::new(
-                    handler_provider.clone(),
-                    resume_agent.handler_settings.clone(),
-                ),
+            let link = link.clone();
+            let (provider, settings) = (
+                handler_provider.clone(),
+                resume_agent.handler_settings.clone(),
             );
             let key = attachment.key.clone();
             let run_attachment = RunnerAttachment {
@@ -890,6 +888,10 @@ pub(super) async fn resume_mission(
             tokio::task::spawn_blocking(move || {
                 let expected_run_id = resume_request.run_id.clone();
                 if !reattaching {
+                    let settings = worker_state
+                        .plugins
+                        .settings_for_runner(&provider, &settings)?;
+                    let handler = HandlerSpec::new(provider, settings);
                     link.ensure()?;
                     verify_runner(&worker_state, &link)?;
                     let (report, started) = link.launch(

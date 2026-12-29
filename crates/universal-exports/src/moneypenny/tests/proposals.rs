@@ -1320,6 +1320,71 @@ async fn a_done_card_shows_what_the_mission_is_still_owed_and_never_passes_over_
     assert!(run.verdict.is_none(), "nothing was decided");
 }
 
+/// A proposal is kept until the person confirms it, so one that types a credential into a record is not made.
+#[cfg(feature = "cli")]
+#[tokio::test]
+async fn a_proposal_that_types_a_credential_is_not_made() {
+    use ai6::SqlProvider;
+
+    let planted = "planted-in-a-proposal-0451";
+    let directory = crate::controls::tests::CaseDir::new();
+    let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+    let source = Arc::new(SqlProvider::open(&location).unwrap());
+    let served = served_with(AssistantConfig::default(), Some(source)).await;
+    let (_app, job) = accepted(&served, &served.operator, "Give 007 its token.").await;
+    let agent = |token: serde_json::Value| {
+        json!({"kind": "agents", "key": "007", "definition": {
+            "handler": "mock-agent", "handler_settings": {"token": token}}})
+    };
+    let on_disk = async || {
+        served.assistant.flush_log().await;
+        crate::controls::tests::text_below(served.pages_dir.parent().unwrap())
+    };
+    for (token, refused) in [
+        (json!(planted), true),
+        (json!({"secret": "team-0451"}), false),
+    ] {
+        for (tool, input) in [
+            ("propose_roster_edit", agent(token.clone())),
+            (
+                "propose_resources_apply",
+                json!({"records": [agent(token.clone())]}),
+            ),
+        ] {
+            let answer = call_tool(&served, &job.mcp_token, tool, input).await;
+            let said = said(&answer);
+            assert!(!said.contains(planted), "{tool}: {said}");
+            assert_eq!(
+                said.contains("agent.007.handler_settings.token would hold a credential"),
+                refused,
+                "{tool}: {said}"
+            );
+            let kept = on_disk().await;
+            assert!(kept.contains(tool), "the call is logged");
+            assert!(!kept.contains(planted), "{tool}: it is on disk");
+            assert_eq!(kept.contains("team-0451"), !refused, "{tool}");
+        }
+    }
+    // A call no proposal can be made of is logged too.
+    for (tool, input) in [
+        (
+            "propose_roster_edit",
+            json!({"kind": "agents", "key": "007",
+                "definition": format!("{{\"handler_settings\": {{\"token\": \"{planted}\"}}}}")}),
+        ),
+        ("propose_resources_apply", json!({"records": [planted]})),
+        ("propose_resources_apply", json!({"records": planted})),
+        (
+            "propose_resources_apply",
+            json!({"records": [{"kind": "no-such-kind", "key": "x", "definition": {"a": planted}}]}),
+        ),
+    ] {
+        call_tool(&served, &job.mcp_token, tool, input).await;
+        let kept = on_disk().await;
+        assert!(!kept.contains(planted), "{tool}: it is on disk");
+    }
+}
+
 /// A card that saves an Agent says what the save approves that stood in it before, and Confirm says yes to what the card
 /// said: with one place more standing there by then, the save is held.
 #[cfg(feature = "cli")]

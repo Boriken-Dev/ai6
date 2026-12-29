@@ -103,6 +103,8 @@ mod purge;
 mod purge_tests;
 mod quarantines;
 mod queued;
+#[cfg(all(test, feature = "cli"))]
+mod record_seal_tests;
 mod refused;
 pub mod relay;
 #[cfg(test)]

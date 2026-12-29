@@ -5,7 +5,8 @@
 //! Besides what the app shows, the log keeps each tool call she made with its arguments
 //! (`tool_call`) and the size and status of its answer (`tool_result`), and each change of a
 //! proposal's status (`proposal_status`). The person's access token and her tool token never
-//! reach it: they are not part of an entry, and are taken out of any text that carries them.
+//! reach it: they are not part of an entry, and are taken out of any text that carries them. Nor does a credential she
+//! types into the settings of a record she proposes.
 //!
 //! When the gateway stops, it waits up to `log_flush_timeout` for the writer to keep what is
 //! still queued ([`Sink::flush`]).

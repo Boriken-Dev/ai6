@@ -5928,6 +5928,7 @@ impl SecretPlace {
     pub fn same_record(&self, other: &Self) -> bool;
     pub fn sealed_name(&self) -> String;   // `<family>.<key>.<step>...`, unfit characters `_`, cut to 55 bytes, `.`, 8 hex: fresh each call, a valid secret name
     pub fn is_sealed_name(&self, name: &str) -> bool;   // exactly that stem, `.` and 8 lowercase hex
+    pub fn is_sealed_name_of_record(&self, name: &str) -> bool;   // that shape for some place of this record, whatever the steps
 }
 pub enum SecretUser<'a> { Account { pool: &'a str, account: &'a str, key: Option<&'a str> /* None: the account's `secret` */ }, Record(ConfigRecord, &'a str) }
 pub fn rewrite(definition: &mut StoredRecord, path: &[String], secret: &str);   // the setting at `path` becomes `{ secret = secret }`
@@ -8402,9 +8403,10 @@ Plugins::catalog() -> Vec<ProviderEntry>   // every loaded provider of every kin
 pub const PROVIDER_FORMAT, SETTINGS_FORMAT, FLAT_SETTINGS_FORMAT: &str;
 pub fn settings_of(format: &str) -> Option<(&str, Option<&str>)>;
 pub fn check_provider_settings(schema: &Value, definition: &Value, reports: &[(String, Vec<ProviderEntry>)]) -> Result<(), String>;
+pub const READS_SECRETS: [&str; 4];   // the kinds whose settings may name a secret in a credential's place: ai6_secret, ai6_source, host_exec, ai6_agent_handler
 // The settings of each provider a record holds, whether or not it names the provider beside them (not an account's: `account_kind_schema`).
 pub fn each_settings(schema: &Value, record: &mut Value, visit: &mut dyn FnMut(HeldSettings<'_>));
-#[non_exhaustive] pub struct HeldSettings<'a> { pub place: Option<String> /* None inside a list */, pub kind: &'a str,
+#[non_exhaustive] pub struct HeldSettings<'a> { pub place: Option<String> /* None inside a list */, pub steps: Vec<String> /* keys and list positions from the record's top */, pub kind: &'a str,
     pub providers: Vec<&'a str> /* the one named beside them, else those an Agent's routes name; empty: the record names none */,
     pub own: Vec<&'a str> /* the record's own keys, when the settings are beside them */, pub settings: &'a mut Map }
 ```
@@ -8612,6 +8614,6 @@ has rolled.
   scope; the reason names a Report and each cause), on the Headquarters Station until the notice goes through.
 - `directorates::m::placement::Degradation.kind` `charge-limit`: a charge whose every route is out at a limit that names its end; the subject
   is the charge's scope.
-- `directorates::m::policies::facts::RecordFacts` (`StationFacts.records`, `StationFacts::with_record_credentials`, and `with_written_credentials` with what `RecordFacts::written_in_secret_providers` finds by the loaded providers' schemas): `records.inline_credentials`,
+- `directorates::m::policies::facts::RecordFacts` (`StationFacts.records`, `StationFacts::with_record_credentials`, and `with_written_credentials` with what `RecordFacts::written_in_secret_providers` and `RecordFacts::written_in_records(roster, theaters, schema_of)` find by the loaded providers' schemas): `records.inline_credentials`,
   the settings of a `secret_provider`, an Operation's Source, a Theater's transport and an Agent's (or route's) handler that hold a credential
   as a text, each `family.record.setting`, never the text.

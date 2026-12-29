@@ -6646,6 +6646,7 @@ pub ai6::directorates::q::secret_use::SecretPlace::scope: alloc::string::String
 pub ai6::directorates::q::secret_use::SecretPlace::steps: alloc::vec::Vec<alloc::string::String>
 impl ai6::directorates::q::secret_use::SecretPlace
 pub fn ai6::directorates::q::secret_use::SecretPlace::is_sealed_name(&self, &str) -> bool
+pub fn ai6::directorates::q::secret_use::SecretPlace::is_sealed_name_of_record(&self, &str) -> bool
 pub fn ai6::directorates::q::secret_use::SecretPlace::of_account(&str, &str, &str, &str) -> Self
 pub fn ai6::directorates::q::secret_use::SecretPlace::parse(&str) -> core::option::Option<Self>
 pub fn ai6::directorates::q::secret_use::SecretPlace::same_record(&self, &Self) -> bool
@@ -15815,6 +15816,7 @@ pub ai6::providers::HeldSettings::own: alloc::vec::Vec<&'a str>
 pub ai6::providers::HeldSettings::place: core::option::Option<alloc::string::String>
 pub ai6::providers::HeldSettings::providers: alloc::vec::Vec<&'a str>
 pub ai6::providers::HeldSettings::settings: &'a mut guatiao::value::types::map::Map
+pub ai6::providers::HeldSettings::steps: alloc::vec::Vec<alloc::string::String>
 pub struct ai6::providers::ProviderEntry
 pub ai6::providers::ProviderEntry::account_kinds: alloc::vec::Vec<ai6::providers::AccountKindEntry>
 pub ai6::providers::ProviderEntry::digest: alloc::string::String
@@ -15836,6 +15838,7 @@ pub const ai6::providers::ACCOUNT_PROVIDER_KIND: &str
 pub const ai6::providers::AI6_ACCOUNT_PROVIDER_KIND: &str
 pub const ai6::providers::FLAT_SETTINGS_FORMAT: &str
 pub const ai6::providers::PROVIDER_FORMAT: &str
+pub const ai6::providers::READS_SECRETS: [&str; 4]
 pub const ai6::providers::SETTINGS_FORMAT: &str
 pub fn ai6::providers::account_kind_schema(core::option::Option<&str>, &str, &ai6::providers::Reports) -> core::option::Option<guatiao::value::value::Value>
 pub fn ai6::providers::check_kind_schema(&str, &str, &str, &guatiao::value::value::Value, &ai6::provider_settings::ChosenSettings, bool) -> core::result::Result<(), alloc::string::String>

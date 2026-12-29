@@ -1866,6 +1866,21 @@ pub(crate) mod tests {
         }
     }
 
+    /// The text of every file below `directory`.
+    #[cfg(feature = "cli")]
+    pub(crate) fn text_below(directory: &std::path::Path) -> String {
+        let mut text = String::new();
+        for entry in std::fs::read_dir(directory).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                text.push_str(&text_below(&path));
+            } else if let Ok(bytes) = std::fs::read(&path) {
+                text.push_str(&String::from_utf8_lossy(&bytes));
+            }
+        }
+        text
+    }
+
     impl Drop for CaseDir {
         fn drop(&mut self) {
             let mut away = 0;

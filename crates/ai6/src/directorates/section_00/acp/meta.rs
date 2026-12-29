@@ -23,7 +23,7 @@ use crate::directorates::section_00::loadout::RunLoadout;
 use crate::wire::OpaqueJson;
 
 /// The handler provider a field runner starts, by id and Guatiao configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct HandlerSpec {
     /// The provider id (`claude`).
@@ -31,6 +31,16 @@ pub struct HandlerSpec {
     /// Its configuration; `null` for the defaults.
     #[serde(default, deserialize_with = "handler_settings")]
     pub config: Option<ChosenSettings>,
+}
+
+/// The configuration may hold a credential, so only whether there is one is written.
+impl fmt::Debug for HandlerSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HandlerSpec")
+            .field("id", &self.id)
+            .field("configured", &self.config.is_some())
+            .finish()
+    }
 }
 
 fn handler_settings<'de, D: serde::Deserializer<'de>>(

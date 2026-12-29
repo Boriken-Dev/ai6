@@ -486,6 +486,50 @@ pub(crate) async fn apply(
     let mut expected: Vec<(ConfigRecord, String, Option<StoredRecord>)> = naming.kept.clone();
     let judged_on = naming.families.clone();
     let mut notes: Vec<String> = Vec::new();
+    // An older version put back names secrets its replacement retired: they are live again with the records, or the apply
+    // is refused where a value is gone. A secret the document itself writes is stored as it says.
+    for (family, key, definition) in &records {
+        let again = match crate::inline_seal::named_again(
+            &source,
+            &scope,
+            (family.record, key),
+            definition,
+        )
+        .await?
+        {
+            Ok(again) => again,
+            Err(refused) => {
+                let refused = format!("{} {key}: {refused}", family.record.name());
+                audit(
+                    &gateway,
+                    &person,
+                    &family.resource,
+                    "roster.refused",
+                    &refused,
+                )
+                .await?;
+                return Ok(
+                    (StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response(),
+                );
+            }
+        };
+        if dry_run || hold {
+            continue;
+        }
+        for (name, record) in again {
+            let written = records
+                .iter()
+                .any(|(family, key, _)| family.record == ConfigRecord::Secret && *key == name);
+            if !written {
+                expected.push((
+                    ConfigRecord::Secret,
+                    name.clone(),
+                    Some(record.clone().with("retired", true)),
+                ));
+                moved_secrets.push((family_of("secrets")?, name, record));
+            }
+        }
+    }
     for (family, key, definition) in &mut records {
         if !crate::inline_seal::moves(family.record, definition) {
             continue;

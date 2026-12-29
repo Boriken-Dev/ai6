@@ -1,6 +1,6 @@
 //! Where a record names a secret, and who may be given one that was moved out of a record.
 //!
-//! A credential the gateway moved out of a pool or a secret provider's settings ([`super::inline_seal`]) belongs to the
+//! A credential the gateway moved out of a pool or a provider's settings ([`super::inline_seal`]) belongs to the
 //! place it came from. Its `[secret.<name>]` record says so (`moved_from`), and lists in `named_by` every other place a
 //! person with the right to the secret named it. A Station gives the value to those places alone.
 
@@ -112,6 +112,17 @@ impl SecretPlace {
         name.strip_prefix(&self.stem())
             .and_then(|rest| rest.strip_prefix('.'))
             .is_some_and(is_suffix)
+    }
+
+    /// Whether `name` has the shape [`sealed_name`](Self::sealed_name) gives to some place of this one's record.
+    pub fn is_sealed_name_of_record(&self, name: &str) -> bool {
+        let record = Self {
+            steps: Vec::new(),
+            ..self.clone()
+        };
+        name.strip_prefix(&record.stem())
+            .and_then(|rest| rest.rsplit_once('.'))
+            .is_some_and(|(_, hex)| is_suffix(hex))
     }
 
     /// Whether `other` is a place of the same record.
@@ -229,6 +240,11 @@ mod tests {
         let name = vault.sealed_name();
         assert!(name.starts_with("secret_provider.v.login.token."), "{name}");
         assert!(vault.is_sealed_name(&name) && !here.is_sealed_name(&name));
+        // Another setting of the same record has it too, another record has not.
+        let of_record =
+            |key| place(ConfigRecord::SecretProvider, key, &[]).is_sealed_name_of_record(&name);
+        assert!(of_record("v") && !of_record("w"));
+        assert!(!vault.is_sealed_name_of_record("secret_provider.v.login.token"));
         // One of more than the room is cut and still matches itself.
         let long =
             SecretPlace::of_account("global", &"p".repeat(40), "an account with spaces", "k");
@@ -239,7 +255,7 @@ mod tests {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')),
             "{name}"
         );
-        assert!(long.is_sealed_name(&name));
+        assert!(long.is_sealed_name(&name) && long.is_sealed_name_of_record(&name));
         // Anything but 8 lowercase hex after the stem is no moved name.
         for bad in ["", ".", ".0BADC0DE", ".0badc0d", ".0badc0de0", ".0badc0dg"] {
             let name = format!("{}{bad}", here.stem());

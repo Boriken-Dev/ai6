@@ -92,9 +92,18 @@ pub fn check_station(
         elevated: elevation::is_elevated().unwrap_or(true),
         sealing: Default::default(),
         inline_pool_credentials: Vec::new(),
-        written_credentials: catalog.map_or_else(Vec::new, |catalog| {
-            RecordFacts::written_in_secret_providers(catalog, |id| loaded.config_schema(id))
-        }),
+        written_credentials: {
+            let schema_of = |id: &str| loaded.config_schema(id);
+            let mut found = catalog.map_or_else(Vec::new, |catalog| {
+                RecordFacts::written_in_secret_providers(catalog, schema_of)
+            });
+            found.extend(RecordFacts::written_in_records(
+                &snapshot.roster,
+                &snapshot.settings.theaters,
+                schema_of,
+            ));
+            found
+        },
         bootstrap: Some(&bootstrap),
         plugin_scan: Some(&scan.policy_keys),
         system_limits: system.as_ref().map(SystemFile::limits),

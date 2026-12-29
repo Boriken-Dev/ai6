@@ -560,6 +560,22 @@ impl SecretDefinition {
         self.moved.as_ref().is_none_or(|moved| moved.serves(user))
     }
 
+    /// Whether it is a credential that was typed into the record `key` of `family` and moved out of it.
+    #[cfg_attr(
+        not(feature = "daemon"),
+        allow(dead_code, reason = "used only by the daemon")
+    )]
+    pub(crate) fn moved_out_of(
+        &self,
+        family: crate::directorates::m::config::ConfigRecord,
+        key: &str,
+    ) -> bool {
+        self.moved
+            .as_ref()
+            .and_then(|moved| moved.from.as_ref())
+            .is_some_and(|place| place.record == family && place.key == key)
+    }
+
     /// The secret's name in loadouts.
     pub fn name(&self) -> &str {
         &self.name

@@ -390,7 +390,12 @@ fn a_credential_marked_only_write_only_works_as_it_is_and_is_a_finding() {
         assert_eq!(lease.expose(name, str::to_owned).unwrap(), value, "{name}");
     }
 
-    let written = super::super::provided::written_credential_facts(&plugins, Some(&catalog));
+    let (roster, theaters) = Default::default();
+    let written = super::super::provided::written_credential_facts(
+        &plugins,
+        Some(&catalog),
+        (&roster, &theaters),
+    );
     assert_eq!(written, ["secret_provider.door.way_in"]);
     let facts =
         crate::directorates::m::policies::StationFacts::default().with_written_credentials(written);
@@ -403,7 +408,7 @@ fn a_credential_marked_only_write_only_works_as_it_is_and_is_a_finding() {
         .map(|finding| finding.line())
         .expect("it is a finding");
     assert!(line.contains("secret_provider.door.way_in"), "{line}");
-    assert!(line.contains("saving a secret provider's record"), "{line}");
+    assert!(line.contains("saving the record"), "{line}");
     assert!(!line.contains(PLANTED), "{line}");
 }
 
@@ -693,4 +698,148 @@ fn a_failed_mission_s_filed_outcome_masks_the_values_its_run_was_given() {
     let filed = crate::station::server::terminal_outcome(&state, "mission-p15", &mission);
     assert_eq!(filed.reason(), Some("auth failed with [redacted]"));
     assert!(!filed.to_string().contains(PLANTED), "{filed}");
+}
+
+/// The settings a record chose name a secret where a credential stands: the Station reads it as it builds the provider,
+/// for that record alone where the credential was moved out of it.
+#[test]
+fn a_records_settings_are_given_the_secrets_they_name() {
+    use crate::directorates::m::config::{ConfigProvider as _, FileProvider};
+    use crate::directorates::m::theaters::TheaterAccess;
+    use crate::provider_settings::ChosenSettings;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("kept"), "kept-way-in").unwrap();
+    std::fs::write(dir.path().join("typed"), PLANTED).unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let settings = "way_in = { secret = 'kept' }";
+    for (file, text) in [
+        (
+            "operations.toml",
+            format!(
+                "[operation.G.sources.desk]\nprovider = 'test-door-vault'\n{settings}\n\
+                 [operation.G.sources.other]\nprovider = 'test-door-vault'\nway_in = {{ secret = 'of-007' }}\n"
+            ),
+        ),
+        (
+            "theaters.toml",
+            format!(
+                "[theater.box.access.transport]\nprovider = 'test-door-vault'\nconfig = {{ {settings} }}\n"
+            ),
+        ),
+        (
+            "agents.toml",
+            format!(
+                "[agent.007]\nhandler = 'test-door-vault'\n\
+                 handler_settings = {{ way_in = {{ secret = 'of-007' }}, address = {{ secret = 'of-007' }} }}\n\
+                 [agent.008]\nextends = '007'\n\
+                 [[agent.009.route]]\nhandler = 'test-door-vault'\nhandler_settings = {{ {settings} }}\n"
+            ),
+        ),
+    ] {
+        std::fs::write(config.path().join(file), text).unwrap();
+    }
+    let snapshot = FileProvider::new(config.path()).load("").unwrap();
+    assert!(snapshot.refused.is_empty(), "{:?}", snapshot.refused);
+    let (desk, _) = desk_of(
+        "[secret.kept]\nprovider = 'file'\nkey = 'kept'\n\
+         [secret.of-007]\nprovider = 'file'\nkey = 'typed'\n\
+         moved_from = 'agent:global/007/handler_settings/way_in'\n",
+    );
+    let desk = desk.into_builder().secrets_dir(dir.path()).build();
+    let plugins = plugins();
+    let given =
+        |settings: &ChosenSettings| plugins.settings_for_runner("test-door-vault", settings);
+
+    let sources = &snapshot.roster.operation("G").unwrap().sources;
+    let agent = |id: &str| snapshot.roster.agent(None, id).unwrap();
+    let theaters = snapshot.settings.theaters.reachable();
+    let transport = theaters
+        .iter()
+        .find_map(|theater| match &theater.access {
+            TheaterAccess::Transport(access) => Some(&access.config),
+            _ => None,
+        })
+        .unwrap();
+    // Before a Station serves its records' secrets, a reference is told as one that cannot be read, never passed on.
+    let early = given(transport).unwrap_err();
+    assert!(early.contains("only a running Station"), "{early}");
+    desk.serve_records(&plugins);
+    for settings in [
+        &sources["desk"].settings,
+        transport,
+        &agent("009").routes[0].handler_settings,
+    ] {
+        assert_eq!(
+            given(settings).unwrap().get_str("way_in"),
+            Some("kept-way-in")
+        );
+    }
+    // An Agent that extends the one it was typed into is given it too, and what was moved out of a setting the schema
+    // does not mark is read there as well.
+    for id in ["007", "008"] {
+        let read = given(&agent(id).handler_settings).unwrap();
+        assert_eq!(read.get_str("way_in"), Some(PLANTED), "{id}");
+        assert_eq!(read.get_str("address"), Some(PLANTED), "{id}");
+    }
+    let refused = given(&sources["other"].settings).unwrap_err();
+    assert!(refused.contains("way_in"), "{refused}");
+    assert!(!refused.contains(PLANTED), "{refused}");
+    // Settings that are no record's, as a project's own file writes them, are given as they are.
+    let written = agent("009").routes[0].handler_settings.value().clone();
+    let loose = ChosenSettings::from_value(&written).unwrap();
+    assert_eq!(given(&loose).unwrap(), loose);
+}
+
+/// A credential typed into a setting whose schema marks it, under a name that says nothing, is a finding in every record
+/// that chose a provider; a reference in its place is none.
+#[test]
+fn a_typed_credential_is_a_finding_in_every_record_that_holds_one() {
+    use crate::directorates::m::config::{ConfigProvider as _, FileProvider};
+
+    let config = tempfile::tempdir().unwrap();
+    let typed = format!("way_in = '{PLANTED}'");
+    for (file, text) in [
+        (
+            "operations.toml",
+            format!(
+                "[operation.G.sources.desk]\nprovider = 'test-door-vault'\n{typed}\n\
+                 [operation.G.sources.test-door-vault]\n{typed}\n\
+                 [operation.G.sources.named]\nprovider = 'test-door-vault'\nway_in = {{ secret = 'kept' }}\n"
+            ),
+        ),
+        (
+            "theaters.toml",
+            format!(
+                "[theater.box.access.transport]\nprovider = 'test-door-vault'\nconfig = {{ {typed} }}\n"
+            ),
+        ),
+        (
+            "agents.toml",
+            format!(
+                "[agent.007]\nhandler = 'test-door-vault'\nhandler_settings = {{ {typed} }}\n\
+                 [[agent.009.route]]\nhandler = 'claude'\n\
+                 [[agent.009.route]]\nhandler = 'test-door-vault'\nhandler_settings = {{ {typed} }}\n"
+            ),
+        ),
+    ] {
+        std::fs::write(config.path().join(file), text).unwrap();
+    }
+    let snapshot = FileProvider::new(config.path()).load("").unwrap();
+    assert!(snapshot.refused.is_empty(), "{:?}", snapshot.refused);
+    let written = super::super::provided::written_credential_facts(
+        &plugins(),
+        None,
+        (&snapshot.roster, &snapshot.settings.theaters),
+    );
+    assert_eq!(
+        written,
+        [
+            "agent.007.handler_settings.way_in",
+            "agent.009.route[1].handler_settings.way_in",
+            "operation.G.sources.desk.way_in",
+            "operation.G.sources.test-door-vault.way_in",
+            "theater.box.way_in",
+        ]
+    );
 }

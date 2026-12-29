@@ -25,6 +25,7 @@ use crate::directorates::q::secret_kind::{BUILT_IN, REGISTRY_PROVIDER};
 use crate::directorates::q::{AccountKind, AccountPool, LoadoutCatalog};
 use crate::directorates::registry::bona_fides::{PinSet, Require};
 use crate::directorates::section_00::gate::GATE_PROGRAM_ENV;
+use crate::provider_settings::ChosenSettings;
 
 /// What an assistant's network setting reaches, `limited` with no host reaching nothing.
 #[non_exhaustive]
@@ -506,20 +507,63 @@ impl RecordFacts {
     ) -> Vec<String> {
         let mut found = Vec::new();
         for (name, instance) in catalog.secret_providers() {
-            let Some(schema) = schema_of(instance.provider()) else {
-                continue;
-            };
-            let bearing = SecretBearing {
-                schema: Some(schema),
-                listed: &[],
-            };
-            let written = bearing.literal_paths(instance.settings().as_map());
-            found.extend(
-                written
-                    .iter()
-                    .map(|(path, _)| format!("secret_provider.{name}.{}", path.join("."))),
+            marked_texts(
+                &format!("secret_provider.{name}"),
+                schema_of(instance.provider()),
+                Some(instance.settings().as_map()),
+                &mut found,
             );
         }
+        found
+    }
+
+    /// As [`written_in_secret_providers`](Self::written_in_secret_providers), those in the settings of the Operations'
+    /// Sources, of the `theaters`' transports and of the Agents' handlers and their routes', named as [`of`](Self::of)
+    /// names them.
+    #[must_use]
+    pub fn written_in_records<'s>(
+        roster: &Roster,
+        theaters: &Theaters,
+        schema_of: impl Fn(&str) -> Option<&'s Value>,
+    ) -> Vec<String> {
+        let mut found = Vec::new();
+        for operation in roster.operations() {
+            for (name, source) in &operation.sources {
+                let place = format!("operation.{}.sources.{name}", operation.id);
+                let schema = schema_of(source.provider.as_deref().unwrap_or(name));
+                marked_texts(&place, schema, table(&source.settings), &mut found);
+            }
+        }
+        for theater in theaters.reachable() {
+            if let TheaterAccess::Transport(access) = &theater.access {
+                let place = format!("theater.{}", theater.id);
+                let schema = schema_of(&access.provider);
+                marked_texts(&place, schema, table(&access.config), &mut found);
+            }
+        }
+        let ids: Vec<String> = roster.agent_ids().map(str::to_owned).collect();
+        for agent in ids.iter().filter_map(|id| roster.agent(None, id).ok()) {
+            let own = format!("agent.{}.handler_settings", agent.id);
+            for handler in agent
+                .handler
+                .iter()
+                .chain(agent.routes.iter().map(|route| &route.handler))
+            {
+                marked_texts(
+                    &own,
+                    schema_of(handler),
+                    table(&agent.handler_settings),
+                    &mut found,
+                );
+            }
+            for (index, route) in agent.routes.iter().enumerate() {
+                let place = format!("agent.{}.route[{index}].handler_settings", agent.id);
+                let schema = schema_of(&route.handler);
+                marked_texts(&place, schema, table(&route.handler_settings), &mut found);
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
         found
     }
 
@@ -589,6 +633,32 @@ impl RecordFacts {
             inline_credentials: found,
         }
     }
+}
+
+fn table(settings: &ChosenSettings) -> Option<&Map> {
+    TryAsRef::<Map>::try_as_ref(settings.value())
+}
+
+/// Adds to `found` each text of `settings`, those `place` holds, that `schema` marks a secret.
+fn marked_texts(
+    place: &str,
+    schema: Option<&Value>,
+    settings: Option<&Map>,
+    found: &mut Vec<String>,
+) {
+    let (Some(schema), Some(settings)) = (schema, settings) else {
+        return;
+    };
+    let bearing = SecretBearing {
+        schema: Some(schema),
+        listed: &[],
+    };
+    found.extend(
+        bearing
+            .literal_paths(settings)
+            .iter()
+            .map(|(path, _)| format!("{place}.{}", path.join("."))),
+    );
 }
 
 /// The facts about Station sealing trust and identity status.
@@ -1008,7 +1078,7 @@ impl StationFacts {
     }
 
     /// Adds to the `records` facts the credentials `written` names
-    /// ([`RecordFacts::written_in_secret_providers`]), each once.
+    /// ([`RecordFacts::written_in_secret_providers`], [`RecordFacts::written_in_records`]), each once.
     #[must_use]
     pub fn with_written_credentials(mut self, written: Vec<String>) -> Self {
         let found = &mut self.records.inline_credentials;
