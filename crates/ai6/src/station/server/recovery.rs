@@ -35,7 +35,7 @@ use crate::directorates::registry::reports::ReportFiler;
 use crate::directorates::registry::runs::{
     RunEnd, RunEndKind, RunError, RunLaunch, RunRecord, RunResult, RunStatus, RunUpdate,
 };
-use crate::directorates::registry::store::{Lease, LeaseRecovery};
+use crate::directorates::registry::store::{Lease, LeaseRecovery, window_run};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::station::reach::ReachWatch;
 #[cfg(feature = "cables-mcp")]
@@ -99,7 +99,7 @@ pub(super) fn extract(state: &DaemonState, lease: &Lease) -> Extraction {
     let Some(mission_id) = lease.meta().mission_id.as_deref() else {
         return Extraction::Requeue;
     };
-    let record = match state.intake.latest_run(mission_id) {
+    let record = match window_run(state.intake.as_ref(), lease.key(), mission_id) {
         // A Mission waiting on a person has no harness to lose, so its Station going dark spends
         // no run; the verdict settles it once the Station is back.
         Ok(Some(record)) if waits_for_verdict(&record) => return Extraction::Wait,
@@ -110,7 +110,11 @@ pub(super) fn extract(state: &DaemonState, lease: &Lease) -> Extraction {
                 on_lost: operation_on_lost(state, lease),
             };
         }
-        Ok(_) => return Extraction::Requeue,
+        Ok(Some(_)) => return Extraction::Requeue,
+        Ok(None) => {
+            lose_earlier_window(state, mission_id);
+            return Extraction::Requeue;
+        }
         Err(error) => {
             tracing::warn!(%error, "Mission {mission_id:?} not recovered yet");
             return Extraction::Wait;
@@ -165,15 +169,33 @@ pub(super) fn extract(state: &DaemonState, lease: &Lease) -> Extraction {
     }
 }
 
+/// Marks the last window's Run lost when nothing holds it any more, though its Mission's claim is
+/// for a later window: the claim's Station died before that window had a Run.
+fn lose_earlier_window(state: &DaemonState, mission_id: &str) {
+    let Ok(Some(record)) = state.intake.latest_run(mission_id) else {
+        return;
+    };
+    if record.status.is_closed() || record.leased_at(unix_now()) {
+        return;
+    }
+    match state
+        .intake
+        .lose_run(&record.id, "a later window took its place")
+    {
+        Ok(_) | Err(RunError::Ended | RunError::HeldBy(_)) => {}
+        Err(error) => tracing::warn!("Run {:?} not marked lost: {error}", record.id),
+    }
+}
+
 /// Whether a Station other than the holder of the lapsed `lease` could go on with its Mission now:
 /// adopt its Run, or take it as the new run its Operation and the run limit still allow. Nothing is
 /// placed or counted.
 pub(super) fn another_could_take(state: &DaemonState, lease: &Lease) -> bool {
-    let run = lease
-        .meta()
-        .mission_id
-        .as_deref()
-        .and_then(|mission_id| state.intake.latest_run(mission_id).ok().flatten());
+    let run = lease.meta().mission_id.as_deref().and_then(|mission_id| {
+        window_run(state.intake.as_ref(), lease.key(), mission_id)
+            .ok()
+            .flatten()
+    });
     if let Some(record) = run.filter(|record| !record.status.is_closed())
         && adoption_choice(state, lease, &record).is_ok_and(|station| station != lease.station())
     {
@@ -341,7 +363,8 @@ pub(super) fn give_up_with(
     let to = hand_back(state, mission_id);
     if to == MissionState::Failed {
         // A Mission with no brief to queue again fails here, so its Runs say so.
-        super::standing::fail_runs(state, mission_id, Some(reason.to_owned()));
+        let run = hold.as_ref().map(|hold| hold.id.as_str());
+        super::standing::fail_runs(state, mission_id, run, Some(reason.to_owned()));
     }
     if let Some(hold) = &hold {
         super::agents::count_lost(state, mission_id, hold.number);
@@ -1111,12 +1134,7 @@ pub(super) fn ended_mission(record: &RunRecord) -> Option<MissionState> {
 /// Answers how the Mission ended when it was filed.
 pub(super) fn settle_ended_run(state: &DaemonState, lease: &Lease) -> Option<MissionState> {
     let mission_id = lease.meta().mission_id.as_deref().unwrap_or(lease.key());
-    let brief = state.intake.read_claimed(lease.key()).ok()??;
-    let record = state.intake.latest_run(mission_id).ok()??;
-    if !crate::directorates::registry::store::run_answers_window(Some(&record), mission_id, &brief)
-    {
-        return None;
-    }
+    let record = window_run(state.intake.as_ref(), lease.key(), mission_id).ok()??;
     let ended = ended_mission(&record)?;
     let reason =
         (ended != MissionState::Done).then(|| {
@@ -1233,7 +1251,7 @@ pub(super) fn report_gone_verifying(state: &DaemonState) {
             continue;
         };
         let mission_id = lease.meta().mission_id.as_deref().unwrap_or(lease.key());
-        let Ok(Some(record)) = state.intake.latest_run(mission_id) else {
+        let Ok(Some(record)) = window_run(state.intake.as_ref(), lease.key(), mission_id) else {
             continue;
         };
         let Some(result) = record
@@ -1305,7 +1323,7 @@ pub(super) fn report_stuck_verifying(state: &DaemonState) {
     let now = unix_now();
     for lease in &leases {
         let mission_id = lease.meta().mission_id.as_deref().unwrap_or(lease.key());
-        let Ok(Some(record)) = state.intake.latest_run(mission_id) else {
+        let Ok(Some(record)) = window_run(state.intake.as_ref(), lease.key(), mission_id) else {
             continue;
         };
         let Some(result) = record

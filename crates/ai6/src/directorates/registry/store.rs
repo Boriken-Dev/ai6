@@ -1910,12 +1910,20 @@ pub trait BriefStore {
 
     /// Replaces the outcome of a brief filed as lost, because its Station was dark, with the one
     /// the Station settled for its Mission afterwards: `ok` files it as done, otherwise as failed.
-    /// `false`, changing nothing, when `key` is not filed as lost.
+    /// `false`, changing nothing, when `key` is not filed as lost, or when `run`, the Run the
+    /// outcome is of, did not answer the window the brief was filed for, as for
+    /// [`BriefStore::finish_run`]. Without `run` the outcome is the Mission's as it stands.
     ///
     /// # Errors
     ///
-    /// Returns an error for an invalid key or Registry I/O failures.
-    fn refile_lost(&self, key: &str, outcome: &MissionOutcome, ok: bool) -> io::Result<bool>;
+    /// Returns an error for an invalid key or Run ID or Registry I/O failures.
+    fn refile_lost(
+        &self,
+        key: &str,
+        outcome: &MissionOutcome,
+        ok: bool,
+        run: Option<&str>,
+    ) -> io::Result<bool>;
 
     /// The briefs of `operation`, newest first, at most `limit` of them. Every brief is read to
     /// find them, up to `[registry.limits.briefs] records` per state.
@@ -2035,13 +2043,24 @@ impl BriefStore for FileRegistry {
         Ok(None)
     }
 
-    fn refile_lost(&self, key: &str, outcome: &MissionOutcome, ok: bool) -> io::Result<bool> {
+    fn refile_lost(
+        &self,
+        key: &str,
+        outcome: &MissionOutcome,
+        ok: bool,
+        run: Option<&str>,
+    ) -> io::Result<bool> {
         validate_registry_key(key)?;
         let _registry_lock = self.lock()?;
         let Some(filed) = self.filed_in("failed", key)? else {
             return Ok(false);
         };
         if !filed.outcome.as_ref().is_some_and(MissionOutcome::is_lost) {
+            return Ok(false);
+        }
+        if let Some(run) = run
+            && !self.run_answers(run, key, &filed.brief)?
+        {
             return Ok(false);
         }
         let failed = self.root.join("failed");
@@ -3048,6 +3067,14 @@ impl BriefStore for FileRegistry {
 }
 
 impl FileRegistry {
+    /// [`run_answers_window`] of the Run `run` as it is stored. The caller holds the lock.
+    fn run_answers(&self, run: &str, key: &str, brief: &Brief) -> io::Result<bool> {
+        let limits = &self.current_limits().runs;
+        super::runs::validate_run_id(run, limits)?;
+        let record = super::runs::read_run(&self.run_path(run), limits)?;
+        Ok(run_answers_window(record.as_ref(), key, brief))
+    }
+
     /// [`BriefStore::finish`], and with `run` also [`BriefStore::finish_run`]: the Run is read
     /// under the same lock that files the outcome.
     fn finish_checked(
@@ -3061,11 +3088,9 @@ impl FileRegistry {
     ) -> io::Result<bool> {
         let _registry_lock = self.lock()?;
         if let Some(run) = run {
-            super::runs::validate_run_id(run, &self.current_limits().runs)?;
             let key = brief.key();
             let queued_for = self.read_claimed(&key)?;
-            let record = super::runs::read_run(&self.run_path(run), &self.current_limits().runs)?;
-            if !run_answers_window(record.as_ref(), &key, queued_for.as_ref().unwrap_or(brief)) {
+            if !self.run_answers(run, &key, queued_for.as_ref().unwrap_or(brief))? {
                 return Ok(false);
             }
         }
@@ -3090,21 +3115,47 @@ impl FileRegistry {
     }
 }
 
+/// The window the Runs of `brief` record: the one it is queued for now, for a standing Sleeper's.
+/// Any other brief is queued for one window in its life, and its Runs record none.
+pub fn recorded_window(brief: &Brief) -> Option<&str> {
+    let origin = brief.data.sleeper.as_ref()?;
+    origin.standing.then_some(origin.window.as_str())
+}
+
 /// Whether `run` is a Run of the Mission `key` that answered the window `brief` is queued for
-/// now. Only a standing Sleeper's Runs record a window: any other brief is queued for one window
-/// in its life, and its Runs name none.
+/// now.
 pub(crate) fn run_answers_window(
     run: Option<&super::runs::RunRecord>,
     key: &str,
     brief: &Brief,
 ) -> bool {
-    let standing = brief
-        .data
-        .sleeper
-        .as_ref()
-        .is_some_and(|origin| origin.standing);
-    let window = super::sleepers::window_of(brief).filter(|_| standing);
-    run.is_some_and(|run| run.mission_id == key && run.window.as_deref() == window)
+    run.is_some_and(|run| run.mission_id == key && run.window.as_deref() == recorded_window(brief))
+}
+
+/// The latest Run of the Mission `mission_id`, when it answered the window the brief `key` is
+/// queued or was filed for; the latest one whatever it answered when no such brief is kept.
+///
+/// Until a standing Mission's new window has a Run, its latest Run is the last window's, and
+/// neither its state nor how it ended is the new window's: ask this, not
+/// [`RunStore::latest_run`](super::runs::RunStore::latest_run), before a claim is filed, given up
+/// or named by its Run.
+///
+/// # Errors
+///
+/// Returns an error for an invalid key or when the Registry cannot be read.
+pub fn window_run<R>(
+    registry: &R,
+    key: &str,
+    mission_id: &str,
+) -> io::Result<Option<super::runs::RunRecord>>
+where
+    R: BriefStore + super::runs::RunStore + ?Sized,
+{
+    let run = registry.latest_run(mission_id)?;
+    Ok(match registry.filed_brief(key)? {
+        Some(filed) => run.filter(|run| run_answers_window(Some(run), mission_id, &filed.brief)),
+        None => run,
+    })
 }
 
 /// Where a claimed brief's cancel request is kept.
@@ -6640,7 +6691,7 @@ mod tests {
         let key = lease.key().to_owned();
         let done = MissionOutcome::bare(true);
         assert!(
-            !registry.refile_lost(&key, &done, true).unwrap(),
+            !registry.refile_lost(&key, &done, true, None).unwrap(),
             "a claimed brief is not filed lost"
         );
         let lapsed = lapse(registry.as_ref(), &key, "operation-01");
@@ -6651,14 +6702,14 @@ mod tests {
         let filed = registry.filed_brief(&key).unwrap().unwrap();
         assert_eq!(filed.state, "failed");
 
-        assert!(registry.refile_lost(&key, &done, true).unwrap());
+        assert!(registry.refile_lost(&key, &done, true, None).unwrap());
         let filed = registry.filed_brief(&key).unwrap().unwrap();
         assert_eq!(
             (filed.state.as_str(), filed.outcome),
             ("done", Some(done.clone()))
         );
         assert!(
-            !registry.refile_lost(&key, &done, false).unwrap(),
+            !registry.refile_lost(&key, &done, false, None).unwrap(),
             "a brief that was settled stays settled"
         );
     }

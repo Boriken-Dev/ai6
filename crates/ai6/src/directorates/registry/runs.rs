@@ -2188,15 +2188,20 @@ fn ends_result(state: &ResultState) -> bool {
 }
 
 /// Gives each closed Run of a Mission that still reports a state which is not an end a result
-/// of its own: `latest` for the highest run, `earlier` for those before it. Answers the
-/// records changed.
+/// of its own: `latest` for the highest run of `window`, `earlier` for those before it, and
+/// nothing for a later window's. Answers the records changed.
 pub(super) fn settle_results(
     records: Vec<RunRecord>,
+    window: Option<&str>,
     latest: &RunResult,
     earlier: &RunResult,
     limits: &RunLimits,
 ) -> Vec<RunRecord> {
-    let last = records.iter().map(|record| record.number).max();
+    let last = records
+        .iter()
+        .filter(|record| record.window.as_deref() == window)
+        .map(|record| record.number)
+        .max();
     let cut = |text: &str| -> String {
         text.chars()
             .take(limits.recent_event_chars.or_max())
@@ -2206,6 +2211,7 @@ pub(super) fn settle_results(
         .into_iter()
         .filter(|record| {
             record.status.is_closed()
+                && last.is_none_or(|last| record.number <= last)
                 && record
                     .result
                     .as_ref()
@@ -2298,7 +2304,7 @@ pub(crate) fn heal_superseded(
         }
         let earlier =
             RunResult::new(MissionState::Abandoned).reason(Some(RunResult::SUPERSEDED.to_owned()));
-        match registry.settle_results(mission, result, &earlier) {
+        match registry.settle_results(mission, last.window.as_deref(), result, &earlier) {
             Ok(changed) => healed += changed,
             Err(error) => {
                 tracing::warn!(%error, "Mission {mission:?}: its Run records were not healed");
@@ -2760,9 +2766,12 @@ pub trait RunStore {
     fn lose_run(&self, id: &str, reason: &str) -> Result<RunRecord, RunError>;
 
     /// Settles the results of a Mission's closed Runs that still report a state which is not an
-    /// end (`working`, `verifying`, `queued`): the highest run is given `latest`, those before it
-    /// `earlier`. A Run another Station holds is left alone, since it is not closed. Answers how
-    /// many records changed.
+    /// end (`working`, `verifying`, `queued`): the highest run of `window` is given `latest`, those
+    /// before it `earlier`, and a later window's nothing. When no Run answered `window` every one
+    /// is an earlier window's. `window` is what the Runs record
+    /// ([`recorded_window`](super::store::recorded_window)): `None` but for a standing Sleeper's. A
+    /// Run another Station holds is left alone, since it is not closed. Answers how many records
+    /// changed.
     ///
     /// Call it when the Mission itself is ended or queued again, so that no Run of it reports
     /// work that is over.
@@ -2773,6 +2782,7 @@ pub trait RunStore {
     fn settle_results(
         &self,
         mission_id: &str,
+        window: Option<&str>,
         latest: &RunResult,
         earlier: &RunResult,
     ) -> io::Result<usize>;
@@ -2979,6 +2989,7 @@ impl RunStore for FileRegistry {
     fn settle_results(
         &self,
         mission_id: &str,
+        window: Option<&str>,
         latest: &RunResult,
         earlier: &RunResult,
     ) -> io::Result<usize> {
@@ -2988,7 +2999,13 @@ impl RunStore for FileRegistry {
             .into_iter()
             .filter(|record| record.mission_id == mission_id)
             .collect();
-        let changed = settle_results(records, latest, earlier, &self.current_limits().runs);
+        let changed = settle_results(
+            records,
+            window,
+            latest,
+            earlier,
+            &self.current_limits().runs,
+        );
         for record in &changed {
             self.write_run(&self.run_path(&record.id), record)?;
         }
@@ -3294,6 +3311,8 @@ mod tests {
         a_word_on_a_run_whose_brief_moved_is_refused,
         an_outcome_is_filed_only_for_a_run_of_the_window_the_brief_is_queued_for,
         the_outcome_of_a_sleepers_run_is_filed_though_only_a_standing_ones_names_its_window,
+        a_lost_window_is_refiled_only_by_a_run_of_its_own,
+        a_windows_results_leave_a_later_windows_run_alone,
         a_final_report_is_kept_by_its_run_and_cut_when_long,
         a_station_whose_run_was_taken_over_does_not_replace_its_report,
         every_start_is_recorded_with_its_prompt_and_kept_within_bounds,
@@ -3946,6 +3965,106 @@ mod tests {
         }
     }
 
+    /// The brief `id` of a standing Sleeper for the window `20261202T0300Z`, entered in `registry`.
+    fn standing_brief(registry: &dyn RegistryBackend, id: &str) -> String {
+        let mut queued = brief(id);
+        queued.data.sleeper = Some(crate::directorates::registry::brief_data::SleeperOrigin {
+            operation: "G".to_owned(),
+            name: id.to_owned(),
+            window: "20261202T0300Z".to_owned(),
+            manual: None,
+            event: None,
+            standing: true,
+            resume: false,
+            definition: None,
+            sweep: None,
+        });
+        registry.submit_brief(&queued).unwrap();
+        queued.key()
+    }
+
+    fn a_lost_window_is_refiled_only_by_a_run_of_its_own(store: &dyn Store) {
+        use crate::directorates::registry::store::window_run;
+        let registry = store.handle();
+        let key = standing_brief(registry.as_ref(), "refiled");
+        let open = |id: &str, number: u32, window: &str| {
+            let new = NewRun::builder(id, key.as_str(), "station-a")
+                .operation("G")
+                .number(number, None)
+                .window(window)
+                .build();
+            registry.open_run_at(new, TTL, NOW).unwrap();
+        };
+        let latest = || {
+            window_run(registry.as_ref(), &key, &key)
+                .unwrap()
+                .map(|run| run.id)
+        };
+        open("r-last", 1, "20261201T0300Z");
+        assert_eq!(latest(), None, "the queued window has no Run yet");
+        registry
+            .claim_with_lease(None, "station-a", TTL, LeaseMeta::default())
+            .unwrap()
+            .unwrap();
+        let lapsed = lapse(registry.as_ref(), &key, "station-a");
+        registry.recover(&lapsed, 0, "station-b").unwrap();
+        let done = crate::MissionOutcome::bare(true);
+        for run in ["r-last", "r-unregistered"] {
+            let refiled = registry.refile_lost(&key, &done, true, Some(run)).unwrap();
+            assert!(!refiled, "{run}");
+        }
+        assert_eq!(latest(), None, "nor has the window filed lost");
+        let filed = registry.filed_brief(&key).unwrap().unwrap();
+        assert_eq!(filed.state, "failed", "{filed:?}");
+        assert!(filed.outcome.is_some_and(|outcome| outcome.is_lost()));
+
+        open("r-now", 2, "20261202T0300Z");
+        assert_eq!(latest().as_deref(), Some("r-now"));
+        assert!(
+            registry
+                .refile_lost(&key, &done, true, Some("r-now"))
+                .unwrap()
+        );
+        let filed = registry.filed_brief(&key).unwrap().unwrap();
+        assert_eq!(filed.state, "done", "{filed:?}");
+    }
+
+    fn a_windows_results_leave_a_later_windows_run_alone(store: &dyn Store) {
+        let registry = store.handle();
+        for (number, window) in [(1, "a"), (2, "b"), (3, "b"), (4, "c")] {
+            let id = format!("w-{number}");
+            let new = NewRun::builder(id.as_str(), "mission-1", "station-a")
+                .number(number, None)
+                .window(window)
+                .build();
+            let opened = registry.open_run_at(new, TTL, NOW).unwrap();
+            let update = RunUpdate::default()
+                .result(RunResult::new(MissionState::Queued))
+                .status(RunStatus::Ended);
+            registry
+                .write_fenced(&id, "station-a", opened.fence, NOW, None, update)
+                .unwrap();
+        }
+        let settle = |window: &str| {
+            let done = RunResult::new(MissionState::Done);
+            let over = RunResult::new(MissionState::Abandoned);
+            registry
+                .settle_results("mission-1", Some(window), &done, &over)
+                .unwrap()
+        };
+        let states = || {
+            [1, 2, 3, 4].map(|number| {
+                let run = registry.run(&format!("w-{number}")).unwrap().unwrap();
+                run.result.unwrap().state.to_string()
+            })
+        };
+        assert_eq!(settle("b"), 3);
+        assert_eq!(states(), ["abandoned", "abandoned", "done", "queued"]);
+        // A window no Run answered: the Run still open is an earlier one's.
+        assert_eq!(settle("d"), 1);
+        assert_eq!(states(), ["abandoned", "abandoned", "done", "abandoned"]);
+    }
+
     fn every_start_is_recorded_with_its_prompt_and_kept_within_bounds(store: &dyn Store) {
         use crate::directorates::registry::limits::RegistryLimits;
         let registry = store.handle_with(RegistryLimits {
@@ -4349,6 +4468,7 @@ mod tests {
         let changed = registry
             .settle_results(
                 "mission-1",
+                None,
                 &RunResult::new(MissionState::Done),
                 &RunResult::new(MissionState::Abandoned).reason(Some("superseded".to_owned())),
             )
@@ -4385,6 +4505,7 @@ mod tests {
             registry
                 .settle_results(
                     "mission-1",
+                    None,
                     &RunResult::new(MissionState::Done),
                     &RunResult::new(MissionState::Abandoned)
                 )

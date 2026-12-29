@@ -130,6 +130,8 @@ mod web_run_tests;
 #[cfg(feature = "cables-mcp")]
 mod window_delta;
 mod window_limits;
+#[cfg(test)]
+mod window_outcome_tests;
 mod workspace_notes;
 
 pub use secret_prompts::{ActiveClaim, PromptRelay, PromptRelayBuilder, RelayError};

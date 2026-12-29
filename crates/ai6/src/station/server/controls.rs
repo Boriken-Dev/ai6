@@ -26,7 +26,7 @@ use crate::directorates::m::mission::{Mission, MissionState};
 use crate::directorates::q::outbound::{self, LinkRule, SecretSet};
 use crate::directorates::registry::outcome::{Ended, MissionOutcome};
 use crate::directorates::registry::runs::{RunError, RunStatus, RunUpdate};
-use crate::directorates::registry::store::Reentry;
+use crate::directorates::registry::store::{Reentry, window_run};
 use crate::station::publisher::{ControlDelivery, ControlOutcome};
 
 /// Starts applying this Station's controls; `None` without a Universal Exports publisher.
@@ -742,9 +742,7 @@ pub(super) fn settle_unconfirmed_cancels(state: &DaemonState) {
             .as_deref()
             .unwrap_or(&key)
             .to_owned();
-        let run = state
-            .intake
-            .latest_run(&mission_id)
+        let run = window_run(state.intake.as_ref(), &key, &mission_id)
             .ok()
             .flatten()
             .and_then(|record| record.provider_id);

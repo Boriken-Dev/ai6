@@ -7,7 +7,7 @@ use super::backend::RegistryBackend;
 use super::mission_issues::OutboxKind;
 use super::outcome::{Kept, MissionOutcome, kept};
 use super::runs::{RunRecord, RunStatus};
-use super::store::{FiledBrief, Lease};
+use super::store::{FiledBrief, Lease, run_answers_window};
 use crate::bounds::Limit;
 
 /// Marks a text cut at a compartment's `max_product_bytes`.
@@ -135,9 +135,13 @@ pub fn mission_status(registry: &dyn RegistryBackend, filed: &FiledBrief) -> Mis
     }
 }
 
-/// The latest Run of Mission `key`.
-fn latest_run(registry: &dyn RegistryBackend, key: &str) -> Option<RunRecord> {
-    registry.latest_run(key).ok()?
+/// The latest Run of the window `filed` is for.
+fn latest_run(registry: &dyn RegistryBackend, filed: &FiledBrief) -> Option<RunRecord> {
+    let key = filed.brief.key();
+    registry
+        .latest_run(&key)
+        .ok()?
+        .filter(|run| run_answers_window(Some(run), &key, &filed.brief))
 }
 
 /// Why a Mission is not moving, as a word: held by vetting, or its Run parked or lost.
@@ -148,7 +152,7 @@ fn blocked_reason(registry: &dyn RegistryBackend, filed: &FiledBrief) -> Option<
     if filed.state != "claimed" {
         return None;
     }
-    match latest_run(registry, &filed.brief.key())?.status {
+    match latest_run(registry, filed)?.status {
         RunStatus::Parked => Some("parked"),
         RunStatus::Lost => Some("lost"),
         _ => None,
@@ -194,7 +198,7 @@ pub fn mission_product(
             .map(str::to_owned),
         commit: None,
     };
-    if let Some(checkpoint) = latest_run(registry, &key).and_then(|run| run.checkpoint) {
+    if let Some(checkpoint) = latest_run(registry, filed).and_then(|run| run.checkpoint) {
         refs.branch = Some(checkpoint.branch);
         refs.commit = Some(checkpoint.commit);
     }

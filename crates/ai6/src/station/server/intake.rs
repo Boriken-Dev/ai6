@@ -303,12 +303,16 @@ pub(super) fn file_settled_brief(state: &DaemonState, mission_id: &str) -> std::
     };
     let outcome = terminal_outcome(state, mission_id, &mission);
     let done = mission.state == MissionState::Done;
-    // The Run the outcome is of, and so the window it answered.
-    let run = state.intake.latest_run(mission_id)?;
+    let run = settled_run(state, mission_id)?;
     let run_id = run.as_ref().map(|run| run.id.as_str());
+    // With no Run to name its window, what the Mission was told says whether this is its brief.
+    let operation = mission.operation_id.as_deref().unwrap_or_default();
+    if run.is_none() && is_next_run(&mission, operation, &filed.brief) {
+        return Ok(false);
+    }
     match filed.state.as_str() {
         "failed" => {
-            let refiled = state.intake.refile_lost(mission_id, &outcome, done);
+            let refiled = state.intake.refile_lost(mission_id, &outcome, done, run_id);
             if matches!(refiled, Ok(true)) {
                 assessing::mission_settled(state, mission_id);
             }
@@ -350,6 +354,23 @@ pub(super) fn file_settled_brief(state: &DaemonState, mission_id: &str) -> std::
         }
         _ => Ok(false),
     }
+}
+
+/// The Run whose end a Mission of this Station's book holds: the one it has, or the last this
+/// Station had. Another Station's later Run may have answered another window.
+fn settled_run(
+    state: &DaemonState,
+    mission_id: &str,
+) -> std::io::Result<Option<crate::directorates::registry::runs::RunRecord>> {
+    if let Some(hold) = run_hold(state, mission_id) {
+        return state.intake.run(&hold.id);
+    }
+    Ok(state
+        .intake
+        .mission_runs(mission_id)?
+        .into_iter()
+        .filter(|run| run.station == state.station_id)
+        .max_by_key(|run| run.number))
 }
 
 pub(super) fn finish_intake_claim(

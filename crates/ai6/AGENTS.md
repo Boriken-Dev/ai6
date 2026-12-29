@@ -2410,7 +2410,8 @@ pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcom
                              // ticket /* item key, number or code */, text /* words, without case, in title, name, body, outcome */, scan: Limit }
                              // has Default (everything, unbounded) and `matches(&FiledBrief, named_uid)`
                              // finish_run(brief, outcome, ok, transcript, station, run) -> bool: as finish, and false unless `run` is a Run of the brief's Mission that answered the window the brief is queued for now (checked in the filing transaction)
-                             // refile_lost(key, outcome, ok) -> bool: replaces the outcome of a brief filed as lost (its Station was dark) with the one the Station settled; false when not filed as lost
+                             // refile_lost(key, outcome, ok, run: Option<&str>) -> bool: replaces the outcome of a brief filed as lost (its Station was dark) with the one the Station settled; false when not filed as lost, or when `run` is named and did not answer the window the brief is of now (checked in the filing transaction)
+                             // A standing Sleeper's Mission has one Run per window, and its latest Run is the last window's until the new one opens its own: store::recorded_window(&brief) -> Option<&str> is the window a brief is of, store::window_run(registry, key, mission_id) -> io::Result<Option<RunRecord>> the Run that answered it (the latest Run when there is no brief). Ask it, not latest_run, for whose outcome a brief gets
                              // request_cancel(key, at) -> io::Result<bool>: keeps the first time a cancel of the
                              //   claimed brief was asked (false: not claimed); finishing forgets it, a lapse back to
                              //   the queue keeps it. cancel_requests() -> io::Result<BTreeMap<key, at>>: claimed ones.
@@ -3528,9 +3529,10 @@ pub trait RunStore {
     fn update_run(&self, id: &str, station: &str, fence: u64, update: RunUpdate) -> Result<RunRecord, RunError>
     fn lose_run(&self, id: &str, reason: &str) -> Result<RunRecord, RunError>
     fn latest_run(&self, mission_id: &str) -> io::Result<Option<RunRecord>>  // highest run
-    fn settle_results(&self, mission_id: &str, latest: &RunResult, earlier: &RunResult) -> io::Result<usize>
+    fn settle_results(&self, mission_id: &str, window: Option<&str>, latest: &RunResult, earlier: &RunResult) -> io::Result<usize>
         // gives each CLOSED Run of the Mission whose result is not an end (done, failed, abandoned, blown) a result:
-        // `latest` to the highest run, `earlier` to the rest; answers how many changed; for a Mission being ended or queued again
+        // `latest` to the highest run of `window` (None: a Mission with no windows), `earlier` to those before it, and none to a
+        // later window's; all are earlier ones when no Run answered `window`. Answers how many changed; for a Mission being ended or queued again
     fn record_verdict(&self, operation, mission_id, &MissionVerdict) -> Result<RunRecord, RunError>
         // `record_verdict_on` with no Run named
     fn record_verdict_on(&self, operation, mission_id, run: Option<&str>, &MissionVerdict) -> Result<RunRecord, RunError>

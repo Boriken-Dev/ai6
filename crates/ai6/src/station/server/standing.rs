@@ -11,7 +11,7 @@ use crate::directorates::registry::bona_fides::Origin;
 use crate::directorates::registry::outcome::MissionOutcome;
 use crate::directorates::registry::runs::{RunRecord, RunResult, RunStatus, RunUpdate};
 use crate::directorates::registry::sleepers::{window_label, window_of};
-use crate::directorates::registry::store::{AuditRecord, Brief};
+use crate::directorates::registry::store::{AuditRecord, Brief, recorded_window};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::{AgentResume, AgentStart, RunId};
 
@@ -464,40 +464,66 @@ pub(super) fn attempt_failed(state: &DaemonState, brief: &Brief, outcome: &Missi
 pub(super) fn recovered_failed(state: &DaemonState, key: &str) {
     if let Ok(Some(filed)) = state.intake.filed_brief(key) {
         // The Mission is failed, so no Run of it may go on reporting work or a retry.
-        settle_failed_runs(state, &filed.brief.key(), filed.outcome.as_ref());
+        let reason = filed.outcome.as_ref().and_then(MissionOutcome::reason);
+        fail_runs(state, &filed.brief.key(), None, reason.map(str::to_owned));
         if let Some(outcome) = &filed.outcome {
             attempt_failed(state, &filed.brief, outcome);
         }
     }
 }
 
-/// Gives the Runs of a Mission the Registry filed failed the results that say so: the latest
-/// `failed` with the outcome's reason, the earlier ones `abandoned`.
-fn settle_failed_runs(state: &DaemonState, mission_id: &str, outcome: Option<&MissionOutcome>) {
-    let reason = outcome.and_then(MissionOutcome::reason).map(str::to_owned);
-    fail_runs(state, mission_id, reason);
+/// Ends the results of a Mission's closed Runs that still report work, because its window failed:
+/// the window's latest `failed` with `reason`, the earlier ones `abandoned`. `run` is as for
+/// [`settle_window`].
+pub(super) fn fail_runs(
+    state: &DaemonState,
+    mission_id: &str,
+    run: Option<&str>,
+    reason: Option<String>,
+) {
+    let latest = RunResult::new(MissionState::Failed).reason(reason);
+    settle_window(state, mission_id, run, &latest);
 }
 
-/// Ends the results of a Mission's closed Runs that still report work, because the Mission is
-/// failed: the latest `failed` with `reason`, the earlier ones `abandoned`.
-pub(super) fn fail_runs(state: &DaemonState, mission_id: &str, reason: Option<String>) {
-    if let Err(error) = state.intake.settle_results(
-        mission_id,
-        &RunResult::new(MissionState::Failed).reason(reason),
-        &RunResult::new(MissionState::Abandoned).reason(Some(SUPERSEDED.to_owned())),
-    ) {
+/// Gives the closed Runs of a Mission that still report work the results of a window that is
+/// over: `latest` to the last Run of that window, `abandoned` to those before it. The window is
+/// [`window_answered`]'s.
+pub(super) fn settle_window(
+    state: &DaemonState,
+    mission_id: &str,
+    run: Option<&str>,
+    latest: &RunResult,
+) {
+    let settled = window_answered(state, mission_id, run).and_then(|window| {
+        let earlier = RunResult::new(MissionState::Abandoned).reason(Some(SUPERSEDED.to_owned()));
+        state
+            .intake
+            .settle_results(mission_id, window.as_deref(), latest, &earlier)
+    });
+    if let Err(error) = settled {
         tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
     }
 }
 
-/// Ends the results of the earlier Runs of a Mission that is over, which a lost or replaced Run
-/// left reporting `queued` or `working`; the Run that ended it already says how.
-pub(super) fn settle_earlier_runs(state: &DaemonState, mission_id: &str, over: MissionState) {
-    let latest = RunResult::new(ai6_diptel::word_of(&over));
-    let earlier = RunResult::new(MissionState::Abandoned).reason(Some(SUPERSEDED.to_owned()));
-    if let Err(error) = state.intake.settle_results(mission_id, &latest, &earlier) {
-        tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
+/// The window the closed Runs of a Mission are settled for, as they record it: the one `run`
+/// answered, or without a Run the one the Mission's brief is for.
+pub(super) fn window_answered(
+    state: &DaemonState,
+    mission_id: &str,
+    run: Option<&str>,
+) -> std::io::Result<Option<String>> {
+    if let Some(run) = run
+        && let Some(record) = state.intake.run(run)?
+    {
+        return Ok(record.window);
     }
+    Ok(match state.intake.filed_brief(mission_id)? {
+        Some(filed) => recorded_window(&filed.brief).map(str::to_owned),
+        None => state
+            .intake
+            .latest_run(mission_id)?
+            .and_then(|record| record.window),
+    })
 }
 
 /// A run a later window takes the place of.

@@ -27,7 +27,7 @@ use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::outcome::{Ended, MissionOutcome};
 use crate::directorates::registry::reports::{Report, ReportFiler, ReportScope};
 use crate::directorates::registry::runs::{RunError, RunRecord, RunResult, RunStatus};
-use crate::directorates::registry::store::{AuditRecord, LeaseRecovery};
+use crate::directorates::registry::store::{AuditRecord, LeaseRecovery, recorded_window};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::station::server::reports::AssessCall;
 
@@ -470,11 +470,20 @@ impl AreaDesk {
             &format!("{} {outcome}", view.mission),
         )?;
         self.lose_unheld(&run, reason)?;
+        // The window that is stuck may have no Run yet: the latest is then the last window's, and
+        // this is not how that one ended.
+        let window = match intake
+            .filed_brief(&view.mission)
+            .map_err(|error| error.to_string())?
+        {
+            Some(filed) => recorded_window(&filed.brief).map(str::to_owned),
+            None => run.window.clone(),
+        };
         let latest = RunResult::new(outcome).reason(Some(reason.to_owned()));
         let earlier =
             RunResult::new(MissionState::Abandoned).reason(Some(RunResult::SUPERSEDED.to_owned()));
         let settled = intake
-            .settle_results(&view.mission, &latest, &earlier)
+            .settle_results(&view.mission, window.as_deref(), &latest, &earlier)
             .map_err(|error| error.to_string())?;
         let filed = if outcome == "failed" {
             self.file_failed(&view.mission, reason)?
@@ -555,7 +564,7 @@ impl AreaDesk {
             "failed" => {
                 state
                     .intake
-                    .refile_lost(mission, &outcome, false)
+                    .refile_lost(mission, &outcome, false, None)
                     .map_err(|error| error.to_string())?;
                 Ok("already filed failed")
             }
