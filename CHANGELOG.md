@@ -130,6 +130,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - **A chat stays where you read it when its window or panel changes size.** In Outer Office, Moneypenny's chat and an attached Run stay at their end if you were there, and keep the message you were reading in view if you had scrolled up.
+- **A Run's window no longer names the Run in its title while your account is refused.**
 - **The Expired tab says when the rejected list could not be read.** It said nothing, or that no step had expired.
 - **An Operation that refuses you keeps no rows on screen, even when the other reads fail.** Outer Office showed its old held briefs, proposals and green ink requests until another Operation answered.
 - **A Claude Code Run that was resumed no longer ends early.** A turn Claude Code began by itself was taken for the end of the prompt that was sent, and the Run ended with that turn's text as its result.

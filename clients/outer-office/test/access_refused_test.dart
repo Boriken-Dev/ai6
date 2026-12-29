@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/missions_board.dart'
-    show RunWindow;
+    show RunWindow, openRunWindow;
 import 'package:outer_office/shell/operation_names.dart';
 import 'package:outer_office/shell/oo_freshness.dart';
 import 'package:outer_office/widgets/oo_principals.dart';
@@ -351,7 +351,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text(_refused), findsOneWidget);
     expect(find.textContaining('mission-007'), findsNothing);
+    expect(find.textContaining('run-1'), findsNothing);
     expect(find.text('Terminal'), findsNothing);
+  });
+
+  testWidgets('a Run\'s own window loses the Run ID from its title while the '
+      'access is refused', (tester) async {
+    final gateway = Gateway();
+    final board = await signedIn(gateway);
+    final titles = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => openRunWindow(
+              context,
+              board.runs.single,
+              board,
+              open:
+                  (
+                    context, {
+                    required size,
+                    required title,
+                    required retitle,
+                    required builder,
+                  }) {
+                    void take() => titles.add(title());
+                    take();
+                    retitle.addListener(take);
+                    addTearDown(() => retitle.removeListener(take));
+                  },
+            ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    expect(titles.single, 'Run run-1 | Outer Office');
+
+    gateway.profileStatus = 403;
+    await board.refresh();
+    expect(titles.last, 'Run | Outer Office');
+
+    gateway.profileStatus = 200;
+    await board.refresh();
+    await tester.pumpAndSettle();
+    expect(titles.last, 'Run run-1 | Outer Office');
   });
 
   test('a name looked up before a refusal is not added after it', () async {

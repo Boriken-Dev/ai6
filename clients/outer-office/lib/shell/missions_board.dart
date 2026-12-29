@@ -843,17 +843,35 @@ void openRunPage(BuildContext context, RunSummary run, MissionBoard board) {
   );
 }
 
-void openRunWindow(BuildContext context, RunSummary run, MissionBoard board) =>
-    openAppWindow(
-      context,
-      size: const Size(900, 680),
-      title: 'Run ${run.runId} | Outer Office',
-      builder: (_) => boardThemedApp(
-        board,
-        title: 'Run ${run.runId}',
-        home: RunWindow(run: run, board: board),
-      ),
-    );
+/// How a native window is opened: [openAppWindow], or a test's stand-in.
+typedef RunWindowOpener = void Function(
+  BuildContext context, {
+  required Size size,
+  required String Function() title,
+  required Listenable retitle,
+  required WidgetBuilder builder,
+});
+
+/// What a Run's window is called: without the Run's ID while the access is refused.
+String _runTitle(RunSummary run, MissionBoard board) =>
+    board.accessRefused ? 'Run' : 'Run ${run.runId}';
+
+void openRunWindow(
+  BuildContext context,
+  RunSummary run,
+  MissionBoard board, {
+  RunWindowOpener open = openAppWindow,
+}) => open(
+  context,
+  size: const Size(900, 680),
+  title: () => '${_runTitle(run, board)} | Outer Office',
+  retitle: board,
+  builder: (_) => boardThemedApp(
+    board,
+    title: 'Run',
+    home: RunWindow(run: run, board: board),
+  ),
+);
 
 class RunWindow extends StatelessWidget {
   const RunWindow({required this.run, required this.board, super.key});
@@ -863,7 +881,12 @@ class RunWindow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text('Run ${run.runId}')),
+    appBar: AppBar(
+      title: ListenableBuilder(
+        listenable: board,
+        builder: (context, _) => Text(_runTitle(run, board)),
+      ),
+    ),
     body: _RunDetailContent(run: run, board: board),
   );
 }

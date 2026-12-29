@@ -15,29 +15,36 @@ abstract interface class AppWindow {
 
 /// Opens a native window of [size] titled [title], drawn by [builder], through the
 /// [WindowRegistry] above [context]. [onClosed] runs once when the window goes, whether the
-/// person closed it or [AppWindow.close] did.
+/// person closed it or [AppWindow.close] did. Each notification of [retitle] sets the title
+/// to what [title] then gives.
 ///
 /// Desktop only, with Flutter's experimental windowing enabled: elsewhere there is no
 /// registry and this throws.
 AppWindow openAppWindow(
   BuildContext context, {
   required Size size,
-  required String title,
+  required String Function() title,
   required WidgetBuilder builder,
+  Listenable? retitle,
   VoidCallback? onClosed,
 }) {
   final registry = WindowRegistry.of(context);
   late final _RegisteredWindow window;
   final controller = WindowController(
     size: size,
-    title: title,
+    title: title(),
     delegate: _WindowDelegate(onDestroyed: () => window._gone()),
   );
+  void rename() => controller.setTitle(title());
+  retitle?.addListener(rename);
   window = _RegisteredWindow(
     registry,
     controller,
     WindowEntry(controller: controller, builder: builder),
-    onClosed,
+    () {
+      retitle?.removeListener(rename);
+      onClosed?.call();
+    },
   );
   registry.register(window._entry);
   return window;
