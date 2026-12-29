@@ -162,7 +162,7 @@ ai6-api = { path = "../ai6-api" }
 guatiao = { workspace = true, features = ["provider"] }
 guatiao-intake.workspace = true
 guatiao-builder.workspace = true
-guatiao-serde = { workspace = true, features = ["json", "toml", "yaml"] }
+guatiao-serde = { workspace = true, features = ["anycfg", "json", "toml", "yaml"] }
 anycfg.workspace = true
 coqui-aos.workspace = true
 fs2 = "0.4"

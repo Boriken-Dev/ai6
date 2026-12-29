@@ -17,7 +17,7 @@ use std::fmt;
 use std::path::Path;
 use std::sync::OnceLock;
 
-use anycfg::{Callbacks, CodecError, Formats, Options};
+use anycfg::{Formats, Options};
 use guatiao::value::types::Tag;
 use guatiao::{Alloc, FromValue, Map, Value};
 use guatiao_serde::{Presentation, text};
@@ -106,89 +106,13 @@ impl FormatError {
     }
 }
 
-/// What a codec may pass on: guatiao's refusals carry a position and the parser's words, and no
-/// excerpt of the document.
-fn failure(error: text::Error) -> CodecError {
-    let at = error.position().map_or_else(CodecError::new, |position| {
-        CodecError::new()
-            .line(position.line)
-            .column(position.column)
-    });
-    let words = error.to_string();
-    // TOML's and YAML's parsers call a repeated key a duplicate; Guatiao's JSON reader says
-    // `a key repeated in its map`. A person sees one word for it in every format.
-    if words.contains("a key repeated in its map") {
-        return at.message(format!("duplicate key: {words}"));
-    }
-    at.message(words)
-}
-
-fn utf8(bytes: &[u8]) -> Result<&str, CodecError> {
-    std::str::from_utf8(bytes).map_err(|error| {
-        CodecError::at_offset(bytes, error.valid_up_to()).message("not valid UTF-8")
-    })
-}
-
 /// The three formats over one value, with `.cfg` choosing by its first line and then TOML.
 fn formats() -> Result<&'static Formats<Value>, FormatError> {
     static FORMATS: OnceLock<Result<Formats<Value>, FormatError>> = OnceLock::new();
-    let how = Presentation::default;
     FORMATS
         .get_or_init(|| {
             let mut formats = Formats::new();
-            let registered = formats
-                .register(
-                    Format::Toml.name(),
-                    ["toml"],
-                    Callbacks::new(
-                        move |bytes: &[u8]| {
-                            text::toml::from_str(utf8(bytes)?, Alloc::rust(), how())
-                                .map_err(failure)
-                        },
-                        move |value: &Value| {
-                            // Its pretty writer keeps a table's keys in the order they came.
-                            toml::to_string_pretty(&guatiao_serde::Serializable::from(value))
-                                .map(String::into_bytes)
-                                .map_err(|_| {
-                                    CodecError::new().message("the value has no TOML form")
-                                })
-                        },
-                    ),
-                )
-                .and_then(|()| {
-                    formats.register(
-                        Format::Json.name(),
-                        ["json"],
-                        Callbacks::new(
-                            move |bytes: &[u8]| {
-                                text::json::from_str(utf8(bytes)?, Alloc::rust(), how())
-                                    .map_err(failure)
-                            },
-                            move |value: &Value| {
-                                text::json::to_string_pretty(value, how())
-                                    .map(|text| format!("{text}\n").into_bytes())
-                                    .map_err(failure)
-                            },
-                        ),
-                    )
-                })
-                .and_then(|()| {
-                    formats.register(
-                        Format::Yaml.name(),
-                        ["yaml", "yml"],
-                        Callbacks::new(
-                            move |bytes: &[u8]| {
-                                text::yaml::from_str(utf8(bytes)?, Alloc::rust(), how())
-                                    .map_err(failure)
-                            },
-                            move |value: &Value| {
-                                text::yaml::to_string(value, how())
-                                    .map(String::into_bytes)
-                                    .map_err(failure)
-                            },
-                        ),
-                    )
-                })
+            let registered = guatiao_serde::anycfg::register(&mut formats, Presentation::default())
                 .and_then(|()| formats.register_auto(["cfg"], Format::Toml.name()))
                 .and_then(|()| formats.register_marker(Format::Yaml.name(), b"%YAML"));
             registered
