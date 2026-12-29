@@ -619,16 +619,22 @@ fn tell(
                 "source {instance}: the charge was not told of item {:?}: {error}",
                 report.id
             );
-            note_untold(registry, &report.id, Some(error));
+            note_untold(registry, &report.id, Some(error), unix_seconds() as f64);
         }
-        Ok(()) if report.untold.is_some() => note_untold(registry, &report.id, None),
+        Ok(()) if report.untold.is_some() => {
+            note_untold(registry, &report.id, None, unix_seconds() as f64);
+        }
         Ok(()) => {}
     }
 }
 
-/// Marks the Report `id` as one its charge was not told of, with why, or as told.
-fn note_untold(registry: &dyn RegistryBackend, id: &str, failed: Option<String>) {
-    let now = unix_seconds() as f64;
+/// Marks the Report `id` as one its charge was not told of at `now`, with why, or as told.
+pub(crate) fn note_untold(
+    registry: &dyn RegistryBackend,
+    id: &str,
+    failed: Option<String>,
+    now: f64,
+) {
     let result = registry.change_report(id, &mut |report| {
         match &failed {
             Some(why) => {
@@ -682,7 +688,8 @@ pub(crate) fn retell_untold(
         else {
             continue;
         };
-        if now - failed < every.as_secs_f64() {
+        // One with no reason was opened again by the clock and is told as that.
+        if report.untold_reason.is_none() || now - failed < every.as_secs_f64() {
             continue;
         }
         tell(registry, intake, source, "retold", &report);
@@ -2699,17 +2706,9 @@ impl SourceDesk {
             relay
                 .notice(&from, &operation.id, agent, body.to_owned(), key)
                 .map(|_| ())
-                .map_err(|error| match error {
-                    crate::directorates::registry::cables::CableRelayError::Unavailable => {
-                        "no charge Agent may receive it: its grant or inbound mode refuses the notice"
-                            .to_owned()
-                    }
-                    crate::directorates::registry::cables::CableRelayError::RegistryUnavailable => {
-                        "the Registry could not take the notice".to_owned()
-                    }
-                    other => format!("the notice was refused: {other}"),
+                .map_err(|error| {
+                    crate::bounds::one_line_cut(error.words(), self.limits().error_bytes)
                 })
-                .map_err(|why| crate::bounds::one_line_cut(&why, self.limits().error_bytes))
         }))
     }
 

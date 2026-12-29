@@ -9493,6 +9493,16 @@ pub ai6::directorates::registry::cables::CableAction::Send
 pub ai6::directorates::registry::cables::CableInboundMode::Deliver
 pub ai6::directorates::registry::cables::CableInboundMode::Hold
 pub ai6::directorates::registry::cables::CableInboundMode::Refuse
+#[non_exhaustive] pub enum ai6::directorates::registry::cables::CableNoticeError
+pub ai6::directorates::registry::cables::CableNoticeError::InvalidRequest
+pub ai6::directorates::registry::cables::CableNoticeError::NoReceiver
+pub ai6::directorates::registry::cables::CableNoticeError::Registry(core::io::error::Error)
+impl ai6::directorates::registry::cables::CableNoticeError
+pub fn ai6::directorates::registry::cables::CableNoticeError::words(&self) -> &'static str
+impl core::error::Error for ai6::directorates::registry::cables::CableNoticeError
+pub fn ai6::directorates::registry::cables::CableNoticeError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Display for ai6::directorates::registry::cables::CableNoticeError
+pub fn ai6::directorates::registry::cables::CableNoticeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum ai6::directorates::registry::cables::CableRelayError
 pub ai6::directorates::registry::cables::CableRelayError::InvalidRequest
 pub ai6::directorates::registry::cables::CableRelayError::RegistryUnavailable
@@ -9708,7 +9718,7 @@ pub fn ai6::CableRelay::inbox(&self, &ai6::CablePrincipal, usize) -> core::resul
 pub fn ai6::CableRelay::inbox_from(&self, &ai6::CablePrincipal, &str, usize) -> core::result::Result<alloc::vec::Vec<ai6::CableDelivery>, ai6::CableRelayError>
 pub fn ai6::CableRelay::limits(&self) -> alloc::sync::Arc<ai6::directorates::registry::limits::RegistryLimits>
 pub fn ai6::CableRelay::new(alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, ai6::CablePolicy, impl core::ops::function::Fn() -> alloc::vec::Vec<ai6::CableEndpoint> + core::marker::Send + core::marker::Sync + 'static, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::set::BTreeSet<alloc::string::String>>) -> Self
-pub fn ai6::CableRelay::notice(&self, &ai6::CablePrincipal, &str, &str, alloc::string::String, &str) -> core::result::Result<ai6::directorates::registry::cables::Cable, ai6::CableRelayError>
+pub fn ai6::CableRelay::notice(&self, &ai6::CablePrincipal, &str, &str, alloc::string::String, &str) -> core::result::Result<ai6::directorates::registry::cables::Cable, ai6::directorates::registry::cables::CableNoticeError>
 pub fn ai6::CableRelay::register_endpoint(&self, ai6::CableEndpoint) -> core::result::Result<(), ai6::CableRelayError>
 pub fn ai6::CableRelay::release(&self, &ai6::CablePrincipal, &str) -> core::result::Result<ai6::CableRelease, ai6::CableRelayError>
 pub fn ai6::CableRelay::reply(&self, &ai6::CablePrincipal, &str, alloc::string::String, alloc::string::String) -> core::result::Result<ai6::directorates::registry::cables::Cable, ai6::CableRelayError>
@@ -22143,7 +22153,7 @@ pub fn ai6::CableRelay::inbox(&self, &ai6::CablePrincipal, usize) -> core::resul
 pub fn ai6::CableRelay::inbox_from(&self, &ai6::CablePrincipal, &str, usize) -> core::result::Result<alloc::vec::Vec<ai6::CableDelivery>, ai6::CableRelayError>
 pub fn ai6::CableRelay::limits(&self) -> alloc::sync::Arc<ai6::directorates::registry::limits::RegistryLimits>
 pub fn ai6::CableRelay::new(alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, ai6::CablePolicy, impl core::ops::function::Fn() -> alloc::vec::Vec<ai6::CableEndpoint> + core::marker::Send + core::marker::Sync + 'static, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::set::BTreeSet<alloc::string::String>>) -> Self
-pub fn ai6::CableRelay::notice(&self, &ai6::CablePrincipal, &str, &str, alloc::string::String, &str) -> core::result::Result<ai6::directorates::registry::cables::Cable, ai6::CableRelayError>
+pub fn ai6::CableRelay::notice(&self, &ai6::CablePrincipal, &str, &str, alloc::string::String, &str) -> core::result::Result<ai6::directorates::registry::cables::Cable, ai6::directorates::registry::cables::CableNoticeError>
 pub fn ai6::CableRelay::register_endpoint(&self, ai6::CableEndpoint) -> core::result::Result<(), ai6::CableRelayError>
 pub fn ai6::CableRelay::release(&self, &ai6::CablePrincipal, &str) -> core::result::Result<ai6::CableRelease, ai6::CableRelayError>
 pub fn ai6::CableRelay::reply(&self, &ai6::CablePrincipal, &str, alloc::string::String, alloc::string::String) -> core::result::Result<ai6::directorates::registry::cables::Cable, ai6::CableRelayError>

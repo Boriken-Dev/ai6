@@ -20,6 +20,7 @@ mod keep;
 mod notices;
 #[cfg(feature = "cables-mcp")]
 mod replies;
+mod retold;
 mod sources;
 #[cfg(feature = "cables-mcp")]
 mod station;

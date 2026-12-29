@@ -3823,8 +3823,8 @@ pub struct ReportLink { pub kind: ReportLinkKind, pub id: String } // new(kind, 
     pub updated_by: Option<String> /* person:ID, agent:CODENAME or moneypenny:ID */,
     pub exposures: Vec<String> /* how the writing Run was exposed */,
     pub proposes: Option<ReportProposes> /* what an open proposal changes */,
-    pub untold: Option<f64> /* a Source item's charge could not be told: when the last try failed */,
-    pub untold_reason: Option<String>,
+    pub untold: Option<f64> /* its Operation's charge is still to be told: when it was reopened, or the last try failed */,
+    pub untold_reason: Option<String> /* none before a first try ended */,
     pub subject: Option<String>,            // a charge's notice/flag key: one open Report per subject
     pub occurrences: u32,                   // times the subject was reported while open; 1 when once
     pub last_reported: Option<f64>,
@@ -6402,7 +6402,8 @@ reports delivered/refused counts.
 delivered to the caller and derives its destination and reply threading from the stored
 record. `update_policy` applies revocations to queued messages on their next inbox read.
 The default lifetime is 15 minutes, maximum 24 hours and default fan-out limit is 100.
-`CableRelayError` keeps unavailable and unauthorized targets indistinguishable.
+`CableRelayError` keeps unavailable and unauthorized targets indistinguishable. `CableRelay::notice` answers
+`CableNoticeError { NoReceiver, InvalidRequest, Registry(io::Error) }` instead (`words()`: why, without what the Registry said).
 `audit_sink` emits sender/target/decision/time metadata only; bodies are omitted.
 Inbound bodies are untrusted data and do not grant authority.
 
@@ -8553,6 +8554,8 @@ has rolled.
 
 - `directorates::q::logins::round_clock(registry, station_now) -> f64`: the clock a login round (its renewal leases and the `next_try`
   after a failure) is judged by, `AccountStore::registry_clock`.
+- `directorates::m::placement::Degradation.kind` `report-notice`: an Operation's charge was not told of open Reports (subject the charge's
+  scope; the reason names a Report and each cause), on the Headquarters Station until the notice goes through.
 - `directorates::m::placement::Degradation.kind` `charge-limit`: a charge whose every route is out at a limit that names its end; the subject
   is the charge's scope.
 - `directorates::m::policies::facts::RecordFacts` (`StationFacts.records`, `StationFacts::with_record_credentials`, and `with_written_credentials` with what `RecordFacts::written_in_secret_providers` finds by the loaded providers' schemas): `records.inline_credentials`,

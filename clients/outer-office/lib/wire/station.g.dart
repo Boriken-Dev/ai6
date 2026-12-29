@@ -681,7 +681,7 @@ class WireStationBoardStationsDegraded {
     this.depends = const [],
   });
 
-  /// What kind of thing it is: `library`, `source-poll`, `source-write`, `charge`, `charge-missing`, `charge-unstartable`, `charge-limit`, `revocation` or `sessions`.
+  /// What kind of thing it is: `library`, `source-poll`, `source-write`, `charge`, `charge-missing`, `charge-unstartable`, `charge-limit`, `report-notice`, `revocation` or `sessions`.
   final String kind;
 
   /// What it names: a library's file, a Source's tracker, a charge's scope or the Station's Runs.

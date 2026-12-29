@@ -808,6 +808,12 @@ tells the charge again, with the charge's roster Agent as it is then, once `[sou
 seconds (60 by default) have passed since the failure. The notice is keyed, so one that went through
 meanwhile is the Cable already sent. `none` retells only when the item changes.
 
+The same holds for the notice of any Report whose deadline or time came (`report:clock` sends it). It
+is marked as still to be told in the write that opens it again, so it arrives also when its Station
+stopped before sending it or another became the Headquarters, and it arrives once. While a notice
+fails, the Headquarters Station is `degraded` with a `report-notice` entry naming the Operation's
+charge, a Report and the cause: a missing grant, or what the Registry answered.
+
 The charge has these tools for them, beside its Mission tools; `reports` and `read_report` (see
 [Reports](reports.md)) list and read any Report of its Operation it may read, and `assess_report` and
 `reopen_report` take any of them, not only items:

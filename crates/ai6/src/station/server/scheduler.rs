@@ -233,6 +233,9 @@ pub(super) async fn scheduler_loop(base: DaemonState) {
         .unwrap_or_default();
         health::settle_poll_board(&state, is_headquarters);
         charges::tend(&state, is_headquarters, check_in).await;
+        let telling = state.clone();
+        let _ =
+            tokio::task::spawn_blocking(move || assessing::retell(&telling, is_headquarters)).await;
         #[cfg(feature = "publisher")]
         if check_in {
             controls::stop_settled(&state).await;

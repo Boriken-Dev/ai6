@@ -13029,7 +13029,7 @@
               ],
               "format": "seconds",
               "title": "Tell a missed item again after",
-              "description": "Seconds before an item whose charge could not be told of it is told again, each pass of the Headquarters poll tick; `none` tells it again only when the item changes.",
+              "description": "Seconds before a charge that could not be told of an item, or of a Report that is open again, is told again by the Headquarters Station; `none` tells it again only when the item changes.",
               "default": 60.0,
               "x-null-reads-as": "none"
             },

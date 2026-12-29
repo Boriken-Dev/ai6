@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
+use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -109,6 +110,53 @@ impl fmt::Display for CableRelayError {
 }
 
 impl Error for CableRelayError {}
+
+/// Why a charge was not told something its Station saw ([`CableRelay::notice`]). It is the Station's
+/// own fault to mend, so unlike [`CableRelayError`] it keeps a missing right apart from a failing
+/// Registry.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum CableNoticeError {
+    /// No grant lets the charge's Agent receive Cables in its Operation.
+    NoReceiver,
+    /// The body or the key is out of bounds.
+    InvalidRequest,
+    /// The Registry did not take the notice.
+    Registry(io::Error),
+}
+
+impl CableNoticeError {
+    /// Why, in AI6's own words: nothing of what the Registry said, which only the log and the
+    /// Station's own condition carry.
+    pub fn words(&self) -> &'static str {
+        match self {
+            Self::NoReceiver => {
+                "no charge Agent may receive it: its grant or inbound mode refuses the notice"
+            }
+            Self::InvalidRequest => "the notice was refused: Cable request is invalid",
+            Self::Registry(_) => "the Registry could not take the notice",
+        }
+    }
+}
+
+impl fmt::Display for CableNoticeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.words())?;
+        match self {
+            Self::Registry(error) => write!(formatter, ": {error}"),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Error for CableNoticeError {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Registry(error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Relay action controlled by an explicit grant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToValue, FromValue, Schema)]
@@ -2235,8 +2283,8 @@ impl CableRelay {
     ///
     /// # Errors
     ///
-    /// `InvalidRequest` for a body or key out of bounds, `Unavailable` when no Agent may receive
-    /// it, or an error from the Registry.
+    /// `InvalidRequest` for a body or key out of bounds, `NoReceiver` when `agent` may not receive
+    /// it, `Registry` with what the Registry said.
     pub fn notice(
         &self,
         from: &CablePrincipal,
@@ -2244,31 +2292,32 @@ impl CableRelay {
         agent: &str,
         body: String,
         key: &str,
-    ) -> Result<Cable, CableRelayError> {
+    ) -> Result<Cable, CableNoticeError> {
         let target = CableTarget::try_new(CableScope::Operation, Some(operation.to_owned()))
-            .map_err(|_| CableRelayError::InvalidRequest)?;
+            .map_err(|_| CableNoticeError::InvalidRequest)?;
         let request = CableSendRequest::new(target.clone(), body, key.to_owned());
         if request.body.trim().is_empty()
             || !self.tuning().body_bytes.allows(request.body.len())
             || super::validate_text("Cable idempotency_key", Some(key), 256, true).is_err()
         {
-            return Err(CableRelayError::InvalidRequest);
+            return Err(CableNoticeError::InvalidRequest);
         }
         let now = (self.now)();
         if !now.is_finite() || now <= 0.0 {
-            return Err(CableRelayError::RegistryUnavailable);
+            return Err(CableNoticeError::Registry(io::Error::other(
+                "the clock gives no time",
+            )));
         }
         if let Some(existing) = self
             .registry
             .find_cable(&from.agent, key)
-            .map_err(|_| CableRelayError::RegistryUnavailable)?
+            .map_err(CableNoticeError::Registry)?
         {
             return Ok(existing);
         }
-        let policy = self
-            .policy
-            .read()
-            .map_err(|_| CableRelayError::RegistryUnavailable)?;
+        let policy = self.policy.read().map_err(|_| {
+            CableNoticeError::Registry(io::Error::other("the Cable policy cannot be read"))
+        })?;
         // Only the charge is told, whichever of the Operation's Runs are live: the Cable
         // waits for its Run between turns or its next one.
         let mut recipients = Vec::new();
@@ -2280,20 +2329,22 @@ impl CableRelay {
             };
             recipients.push(
                 CableRecipient::try_new(agent.to_owned(), None, state)
-                    .map_err(|_| CableRelayError::InvalidRequest)?,
+                    .map_err(|_| CableNoticeError::InvalidRequest)?,
             );
         }
         if recipients.is_empty() {
             self.record_event("cable_send", from, &target, "denied", None);
-            return Err(CableRelayError::Unavailable);
+            return Err(CableNoticeError::NoReceiver);
         }
-        let draft = self.draft(from, &request, recipients, now)?;
+        let draft = self
+            .draft(from, &request, recipients, now)
+            .map_err(|_| CableNoticeError::InvalidRequest)?;
         let cable = Cable::try_new(draft, &self.registry.limits().cables)
-            .map_err(|_| CableRelayError::InvalidRequest)?;
+            .map_err(|_| CableNoticeError::InvalidRequest)?;
         let accepted = self
             .registry
             .submit_cable(&cable)
-            .map_err(|_| CableRelayError::Unavailable)?;
+            .map_err(CableNoticeError::Registry)?;
         self.record_event("cable_send", from, &target, "accepted", Some(&accepted));
         Ok(accepted)
     }

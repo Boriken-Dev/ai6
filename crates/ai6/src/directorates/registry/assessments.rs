@@ -1450,6 +1450,12 @@ fn reopen_if_assessed(
             report.state = ReportState::Open;
             report.deadline = None;
             report.updated = at.max(report.created);
+            // Kept with the reopening: a Station that stops before it tells the charge leaves the
+            // notice to be sent.
+            if report.scope.operation().is_some() {
+                report.untold = Some(at);
+                report.untold_reason = None;
+            }
         }
         Ok(())
     })?;

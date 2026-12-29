@@ -93,6 +93,8 @@ pub(super) struct ChargeDesk {
     live: Mutex<BTreeMap<String, Arc<Live>>>,
     /// How the Source polls this Station runs are going, for M's charge.
     pub(super) polls: Arc<PollBoard>,
+    /// The Reports whose charge was not told of them, as this Station knows.
+    pub(super) notices: super::assessing::NoticeBoard,
     /// How the charges every Station and M must have stand on this Station, as the last pass of
     /// [`tend`] found them; empty until it has run.
     coverage: Mutex<Vec<ChargeCoverage>>,
