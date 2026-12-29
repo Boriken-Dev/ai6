@@ -11,7 +11,18 @@ class PasskeyOriginRefused implements Exception {
       'The passkey would state an origin the gateway does not know.';
 }
 
+/// The gateway asked for a passkey of a site it is not.
+class PasskeySiteRefused implements Exception {
+  const PasskeySiteRefused();
+
+  @override
+  String toString() => 'The gateway asked for a passkey of another site.';
+}
+
 /// [inner], the device's own passkey support, for a gateway at [origin].
+///
+/// A browser holds the relying party id to the page's own host or a domain above it. No desktop
+/// does, so it is held here: a gateway has no passkey of another site signed.
 ///
 /// A browser states the page's own origin. Windows has the app write it into the signed data, so
 /// it is [origin], the one the gateway's `public_origin` names, instead of caney's default
@@ -38,6 +49,10 @@ class GatewayPasskeys implements PasskeyAuthenticator {
   @override
   Future<PasskeyAssertion> get(PasskeyRequest request) {
     if (_web) return inner.get(request);
+    final rpId = request.rpId;
+    if (rpId != null && !_covers(rpId.toLowerCase(), origin.host)) {
+      throw const PasskeySiteRefused();
+    }
     if (_platform == TargetPlatform.macOS &&
         origin.origin != 'https://${request.rpId}') {
       throw const PasskeyOriginRefused();
@@ -53,4 +68,11 @@ class GatewayPasskeys implements PasskeyAuthenticator {
       ),
     );
   }
+
+  /// Whether [rpId] is [host] or a domain above it, a top-level one never.
+  static bool _covers(String rpId, String host) =>
+      rpId == host ||
+      (rpId.contains('.') &&
+          host.endsWith('.$rpId') &&
+          !RegExp(r'^[\d.]+$').hasMatch(host));
 }

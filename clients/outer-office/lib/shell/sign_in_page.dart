@@ -165,6 +165,9 @@ String _reasonText(String reason, SignInMethodKind? method) {
     'passkey_origin' =>
       'This app cannot use a passkey at this gateway: it would state an address the '
           'gateway does not know. Open Outer Office in a browser.',
+    'passkey_site' =>
+      'This gateway asked for a passkey of another site, so nothing was signed. Check the '
+          'address you entered, and tell an administrator.',
     _ when reason.startsWith('http_') =>
       'Universal Exports refused the sign-in (HTTP ${reason.substring(5)}).',
     _ =>

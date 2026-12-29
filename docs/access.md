@@ -747,6 +747,7 @@ The gateway accepts an answer only from an origin in `[unex.passkey] origins`, w
 desktop passkey signs in when `public_origin` is the address the app is given; where `rp_id` is a parent domain of that host,
 macOS is refused by the app before it asks (the origin it would state is `https://` and the parent domain, which the gateway does
 not list unless `origins` names it), and Windows signs in because the app states the gateway's own.
+A desktop app asks only for a passkey of the gateway's own host or a domain above it, as a browser does.
 
 ### Single sign-on (Kerberos)
 

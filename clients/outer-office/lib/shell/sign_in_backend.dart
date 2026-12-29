@@ -179,6 +179,8 @@ class OoSignInBackend extends SignInBackend {
       );
     } on PasskeyOriginRefused {
       return const SignInDenied('passkey_origin');
+    } on PasskeySiteRefused {
+      return const SignInDenied('passkey_site');
     } on PasskeyCancelled {
       rethrow;
     } on Object {

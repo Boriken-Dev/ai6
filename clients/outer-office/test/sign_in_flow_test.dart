@@ -375,6 +375,39 @@ void main() {
       expect(device.asked.single.rpId, 'example.org');
     });
 
+    test('no passkey of a site the gateway is not is asked for', () async {
+      Future<int> asked(String origin, String rpId, TargetPlatform on) async {
+        final device = _Device();
+        try {
+          await passkeys(
+            Uri.parse(origin),
+            platform: on,
+            device: device,
+          ).get(request(rpId: rpId));
+        } on PasskeySiteRefused {
+          expect(device.asked, isEmpty);
+        }
+        return device.asked.length;
+      }
+
+      for (final on in [TargetPlatform.windows, TargetPlatform.macOS]) {
+        for (final (origin, rpId) in [
+          ('https://oo.example.org', 'bank.example'),
+          ('https://oo.example.org', 'other.example.org'),
+          ('https://oo.example.org', 'my.oo.example.org'),
+          ('https://badexample.org', 'example.org'),
+          ('https://oo.example.org', 'org'),
+          ('https://oo.example.org', ''),
+          ('https://oo.example.org', '.example.org'),
+          ('https://192.0.2.11', '2.11'),
+        ]) {
+          expect(await asked(origin, rpId, on), 0, reason: '$rpId, $origin');
+        }
+        expect(await asked('https://oo.example.org', 'oo.example.org', on), 1);
+        expect(await asked('https://gateway', 'gateway', on), 1);
+      }
+    });
+
     test(
       'macOS states its own, so a gateway at another origin is refused before '
       'the person is asked',
