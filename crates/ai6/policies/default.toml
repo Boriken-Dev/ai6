@@ -38,6 +38,8 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "peers.join_timeout" = { expect = "at_least", value = "900s", note = "a pairing stays open longer: a join waits that much longer on an operator who has not decided" }
 "peers.retire_after" = { expect = "at_least", value = "168h", note = "a longer window keeps a leaked old key working" }
 
+"charges.unanswered_window" = { expect = "at_least", value = "604800s", note = "an expired green ink request nobody answered stops being told to the charges sooner, and stays parked" }
+
 # `0` skips the check; only it was listed.
 "recovery.gate_check_tries" = { expect = "within", min = "1", note = "a Run re-attached to is continued without checking that its gate (green ink and approvals) answers" }
 
@@ -57,6 +59,8 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 # Universal Exports' record: every bound its tables hold, as a number or no bound at all.
 [rules.unex]
 "provider_config_depth" = { expect = "at_least", value = "64", note = "Deepest provider configuration: a value above 64, or no bound, lets more through than the default does" }
+"gateway.link_key_kept" = { expect = "at_least", value = "2592000s", note = "another host's gateway that shows a different link key is taken as a new one, and not reported, after a shorter silence" }
+"relay.failure_log_interval" = { expect = "at_least", value = "30s", note = "mail the relay refused and a Registry that fails are said in the log less often; what happens in between is only counted" }
 "gateway.runs" = { expect = "at_least", value = "16", note = "Live Runs: a value above 16, or no bound, lets more through than the default does" }
 "gateway.board_runs" = { expect = "at_least", value = "2000", note = "Runs on the Mission board: a value above 2000, or no bound, lets more through than the default does" }
 "gateway.clients_per_run" = { expect = "at_least", value = "12", note = "Browser connections per Run: a value above 12, or no bound, lets more through than the default does" }

@@ -1457,6 +1457,61 @@ mod tests {
 
     #[cfg(feature = "cli")]
     #[tokio::test]
+    async fn a_shorter_memory_or_a_rarer_sign_waits_for_confirmation() {
+        use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
+
+        for (family, definition, wanted) in [
+            (
+                "unex",
+                json!({
+                    "gateway": {"link_key_kept": 86_400},
+                    "relay": {"failure_log_interval": 3_600}
+                }),
+                &["gateway.link_key_kept", "relay.failure_log_interval"][..],
+            ),
+            (
+                "station",
+                json!({"charges": {"unanswered_window": 60}}),
+                &["charges.unanswered_window"][..],
+            ),
+        ] {
+            let roles = CONFIG_ROLES.replace("config:charge", &format!("config:{family}"));
+            let directory = crate::controls::tests::CaseDir::new();
+            let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+            let source = Arc::new(SqlProvider::open(&location).unwrap());
+            let served = served_with_roster(&roles, Some(source.clone())).await;
+            let record = ConfigRecord::from_name(family).unwrap();
+            let route = format!("roster/{family}/settings");
+            for (route, stored) in [
+                (route.clone(), false),
+                (format!("{route}?confirm=true"), true),
+            ] {
+                let answer = call(
+                    &served,
+                    &served.operator,
+                    reqwest::Method::PUT,
+                    &route,
+                    Some(definition.clone()),
+                )
+                .await;
+                assert_eq!(answer.status(), StatusCode::OK);
+                let answer: serde_json::Value = answer.json().await.unwrap();
+                let mut keys: Vec<&str> = answer["findings"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("no findings: {answer}"))
+                    .iter()
+                    .map(|finding| finding["key"].as_str().unwrap())
+                    .collect();
+                keys.sort_unstable();
+                assert_eq!(keys, wanted, "{answer}");
+                let held = source.definitions(record, &ConfigScope::Global).unwrap();
+                assert_eq!(!held.records.is_empty(), stored, "{answer}");
+            }
+        }
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
     async fn naming_a_secret_field_hides_it_in_the_versions_kept_before() {
         use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 

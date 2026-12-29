@@ -2107,6 +2107,7 @@ pub struct ChargeLimits {
     /// an older one stays parked and is told no more.
     #[schema(title = "Tell of unanswered green ink for")]
     #[map(default = ChargeLimits::default().unanswered_window)]
+    #[builder(rank = "ascending")]
     pub unanswered_window: Seconds,
     /// Entries of a charge's logbook `charge_detail` shows, newest first; the answer says how many
     /// it left out. `none` shows them all.
