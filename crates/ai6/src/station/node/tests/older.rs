@@ -306,7 +306,7 @@ fn a_node_is_reached_through_an_older_gateway() {
 #[test]
 fn an_older_mux_passes_over_a_credit_on_no_stream_and_ends_on_an_unknown_kind() {
     let frame = |kind: u8| [&[kind][..], &0_u32.to_le_bytes(), &1_u32.to_le_bytes()].concat();
-    let within = Duration::from_millis(500);
-    assert!(older_links::survives(&frame(2), within));
-    assert!(!older_links::survives(&frame(8), within));
+    let while_nothing_ends_it = Duration::from_millis(500);
+    assert!(older_links::survives(&frame(2), while_nothing_ends_it));
+    assert!(!older_links::survives(&frame(8), WAIT));
 }
