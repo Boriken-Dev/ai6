@@ -1064,7 +1064,8 @@ impl Signer {
         if !self.certificate.purposes.contains(&Purpose::HostGrants) {
             return Err(
                 "this signer's certificate does not allow host-grants: certify its key \
-                        for that purpose with `ai6 secret-trust certify`"
+                        for that purpose with `ai6 secret-trust certify` \
+                        (https://boriken-dev.github.io/ai6/certificate-trust/#step-2)"
                     .to_owned(),
             );
         }

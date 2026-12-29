@@ -66,6 +66,10 @@ const SHIPPED: &[(&str, &str)] = &[
         include_str!("../../../../../docs/credentials.md"),
     ),
     (
+        "docs/certificate-trust.md",
+        include_str!("../../../../../docs/certificate-trust.md"),
+    ),
+    (
         "docs/loadouts.md",
         include_str!("../../../../../docs/loadouts.md"),
     ),

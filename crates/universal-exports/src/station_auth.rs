@@ -387,12 +387,7 @@ impl Gateway {
         }
         if !self.shared_station_token_accepted() {
             if !self.station_auth.refused_said.swap(true, Ordering::Relaxed) {
-                tracing::warn!(
-                    "the shared Station token was refused: this gateway pins a \
-                     root, so a Station proves itself with its certificate; certify it with `ai6 \
-                     secret-trust certify-station`, or set AI6_EXPORTS_SHARED_STATION_TOKEN=on to \
-                     accept the token"
-                );
+                tracing::warn!("{SHARED_TOKEN_REFUSED}");
             }
             return Err(ApiError::unauthorized());
         }
@@ -406,6 +401,12 @@ impl Gateway {
         Ok(StationCaller::Shared)
     }
 }
+
+/// What the gateway says, once, when it refuses the shared Station token.
+const SHARED_TOKEN_REFUSED: &str = "the shared Station token was refused: this gateway pins a \
+     root, so a Station proves itself with its certificate; certify it with `ai6 secret-trust \
+     certify-station`, or set AI6_EXPORTS_SHARED_STATION_TOKEN=on to accept the token: \
+     https://boriken-dev.github.io/ai6/certificate-trust/#step-6";
 
 /// The one place a Station is authenticated. Every request under `/v1/station/` passes through
 /// it; the routes behind it read who it was from [`StationCaller`].
@@ -515,6 +516,41 @@ pub(crate) async fn credential(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A refusal about certificates names the page that sets them up, at a step the page has.
+    #[test]
+    fn every_step_a_refusal_names_is_on_the_page() {
+        const PAGE: &str = include_str!("../../../docs/certificate-trust.md");
+        const ADDRESS: &str = "https://boriken-dev.github.io/ai6/certificate-trust/#";
+        assert!(SHARED_TOKEN_REFUSED.contains("certificate-trust/#step-6"));
+        let sources = [
+            ("station_auth.rs", include_str!("station_auth.rs")),
+            ("secret_prompts.rs", include_str!("secret_prompts.rs")),
+            ("main.rs", include_str!("main.rs")),
+        ];
+        for (name, source) in sources {
+            // Everything before the tests, so that this one's own words do not count.
+            let source = source
+                .split("#[cfg(test)]\nmod tests")
+                .next()
+                .unwrap_or(source);
+            let steps: Vec<String> = source
+                .split(ADDRESS)
+                .skip(1)
+                .map(|after| {
+                    after
+                        .chars()
+                        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                        .collect()
+                })
+                .collect();
+            assert!(!steps.is_empty(), "{name} names no step");
+            for step in steps {
+                let anchor = format!("<a id=\"{step}\"></a>");
+                assert!(PAGE.contains(&anchor), "{name}: {step} is not on the page");
+            }
+        }
+    }
 
     #[test]
     fn a_proof_is_taken_once_until_its_nonce_is_forgotten() {
