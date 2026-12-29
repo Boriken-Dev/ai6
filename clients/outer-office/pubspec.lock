@@ -54,8 +54,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: c60b62a7a7de63c814f50a2b4936b6410caba75e
-      resolved-ref: c60b62a7a7de63c814f50a2b4936b6410caba75e
+      ref: 888aed32702cc7fe5c2a97ead5a00a36630513d2
+      resolved-ref: 888aed32702cc7fe5c2a97ead5a00a36630513d2
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -63,8 +63,8 @@ packages:
     dependency: transitive
     description:
       path: "packages/caney_core"
-      ref: c60b62a7a7de63c814f50a2b4936b6410caba75e
-      resolved-ref: c60b62a7a7de63c814f50a2b4936b6410caba75e
+      ref: 888aed32702cc7fe5c2a97ead5a00a36630513d2
+      resolved-ref: 888aed32702cc7fe5c2a97ead5a00a36630513d2
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"

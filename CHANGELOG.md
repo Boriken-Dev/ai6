@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **A new bootstrap installs the pinned Flutter again.** A fresh clone reported `3.52.0-0.2.pre`, the newest tag of the Flutter repository, and the bootstrap stopped at its version check. It now drops from its own new clone the version tags the pinned commit does not descend from. A Flutter that is installed is not touched; one a bootstrap stopped on is removed by hand, as the message says.
 
 - **Stored credentials.** Tightened who may point a stored credential at an address.
+- **Up and down move through a text field of several lines again,** the message to Moneypenny too: each press failed and the caret stayed.
 - **Pop out opens one window on Windows.** Moneypenny's own window came twice, and Bring back closed one and opened another. A start with her window open no longer loses what the app was about to do in that frame.
 - **A short answer of Moneypenny's stands beside her portrait,** where it sat at the far edge like the person's own words.
 - **A Theater reached through a node follows what the node grants.** The Station asks the node again every `[transports] reprobe_after` seconds what it offers. A node that is away, or that took this Station's grant away, leaves the Theater unreachable with the reason; it was listed as reachable with what the first answer had offered.
