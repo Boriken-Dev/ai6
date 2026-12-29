@@ -1153,6 +1153,7 @@ mod tests {
 
     use coqui_acp_api::{Spend, UsageReport};
     use std::collections::VecDeque;
+    #[cfg(unix)]
     use std::fs;
 
     use std::sync::Mutex;
