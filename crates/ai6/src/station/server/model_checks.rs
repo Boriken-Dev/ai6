@@ -564,6 +564,57 @@ mod gateway_tests {
         assert_eq!(hold("007"), None, "and Agent 007 has room again");
     }
 
+    /// The check sends the route's secret where the route's variables say, whatever pool serves the route: nothing is
+    /// asked until a person with the right to the secrets has saved them.
+    #[test]
+    fn a_route_a_pool_serves_is_not_checked_at_an_address_nobody_with_the_right_saved() {
+        for reviewed in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let gateway = Gateway::start();
+            gateway.list(&["local-27b"]);
+            let mut agents = agents(&gateway, "models", "local-27b");
+            if reviewed {
+                agents = agents.replace(
+                    "balance = \"priority\"\n",
+                    "balance = \"priority\"\nreviewed_env = [\"ANTHROPIC_BASE_URL\"]\n",
+                );
+            }
+            let (mut state, _now) = state_for(root.path(), "", &agents);
+            state.station = state
+                .station
+                .clone()
+                .into_builder()
+                .loadouts(
+                    crate::directorates::q::LoadoutCatalog::from_text(
+                        crate::bootstrap::format::Format::Toml,
+                        "[secret.gateway]\nenv = \"ANTHROPIC_AUTH_TOKEN\"\n\
+                         [pool.team]\nhandler = \"mock-pooled\"\n\
+                         [pool.team.account.alpha]\nkind = \"claude-oauth-token\"\n\
+                         secret = \"env-alpha\"\n",
+                    )
+                    .unwrap()
+                    .into_builder()
+                    .default_secret_provider("fake-secrets")
+                    .build(),
+                )
+                .build();
+            state.config.follow_reviewed_writes();
+            let agent = state.roster.agent(Some("G"), "007").unwrap();
+            let routed = agent.on_route(&agent.routes[0]);
+            assert_ne!(
+                super::super::accounts::source_of(&state, Some("G"), &routed),
+                super::super::accounts::Source::Unpooled,
+                "a pool serves the route"
+            );
+            let taken = if reviewed { "local-27b" } else { "backup" };
+            assert_eq!(chosen(&state).unwrap(), taken);
+            assert_eq!(gateway.requests(), usize::from(reviewed));
+            let waits = routes::survey(&state, Some("G"), &agent, &place()).reasons();
+            assert_eq!(waits.contains("ANTHROPIC_BASE_URL"), !reviewed, "{waits}");
+            assert!(!waits.contains(&gateway.address), "no value: {waits}");
+        }
+    }
+
     #[test]
     fn the_interval_is_a_roster_setting_with_no_floor() {
         let root = tempfile::tempdir().unwrap();

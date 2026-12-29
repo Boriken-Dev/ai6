@@ -346,7 +346,8 @@ pub(crate) async fn remove_record_keyed_schema(
 /// `roster.manage`. 200 with the new revision, what the stored record is outside the policy in
 /// force that the one it replaces was not (`findings`) and, for the `assistant` record, what it
 /// redirects against the settings in force (`changes`); a trust-root record with a new finding is
-/// held until `confirm=true` (`applied: false`);
+/// held until `confirm=true` (`applied: false`), and one that approves what stood there before until
+/// the `approves` of that answer comes with it;
 /// 422 with the reason when the policy in force or the roster it would leave does not accept it
 /// (`refused`, with the rule's layer, and `findings`); 409 when the source
 /// takes no edits, or with `changed` when `If-Match` names a revision the record no longer has.
@@ -394,6 +395,7 @@ pub(crate) async fn put_record(
     )
     .await?;
     named.note_reviewed((record, &scope, &key), &mut definition);
+    let asks = named.asks(&gateway);
     // A new Operation that names no charge is given one, kept by an Agent that holds 00 on it; that
     // needs the Operation's clearance ceiling to allow 00, which a root Operation that says nothing
     // of it is given. A child that says nothing takes its parent's ceiling, which may be locked, so
@@ -541,11 +543,14 @@ pub(crate) async fn put_record(
         .await;
     }
     // So does one that says yes to what stood in the record and that the person did not write.
-    if (leaves.holds || !named.stood.is_empty()) && !scoped.confirm {
+    if (leaves.holds && !scoped.confirm)
+        || !asks.answered(scoped.confirm, scoped.approves.as_deref())
+    {
         return Ok(Json(Held {
             applied: false,
             findings: leaves.wire(),
-            changes: named.stood,
+            changes: asks.lines,
+            approves: asks.approves,
         })
         .into_response());
     }
@@ -603,8 +608,7 @@ pub(crate) async fn put_record(
         .map(|found| found.notes.clone())
         .unwrap_or_default();
     let (reverting, reverting_scope) = (source.clone(), scope.clone());
-    // A name kept without the right to it is one the stored record has, and goes where the records read with it say:
-    // only while those are what is stored.
+    // What was judged is what is stored, whoever writes: only while the record and those read with it are as they were.
     let (own, beside): (Vec<AsRead>, Vec<AsRead>) = std::mem::take(&mut named.kept)
         .into_iter()
         .partition(|(held, at, _)| (*held, at) == (record, &key));
@@ -999,12 +1003,15 @@ enum Removal {
 }
 
 /// An edit held back because a record of a trust-root family has a finding the stored one does not;
-/// repeat it with `confirm=true`.
+/// repeat it with `confirm=true`, and with the `approves` it is answered, if any.
 #[derive(Serialize)]
 struct Held {
     applied: bool,
     findings: Vec<WireFinding>,
     changes: Vec<String>,
+    /// The digest of what `changes` says the save approves; the yes counts for that alone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    approves: Option<String>,
 }
 
 #[cfg(test)]

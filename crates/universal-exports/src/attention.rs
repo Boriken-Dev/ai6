@@ -1151,9 +1151,28 @@ pub(crate) async fn read(
     let mut held_records = Coverage::new("environment", "Agents' and loadouts' environment", now);
     if wanted.is_none() && gateway.roster.is_some() {
         match Read::of(crate::naming::unsaved(&gateway, &person).await) {
-            Read::Done(records) => {
-                held_records.checked.push("all".to_owned());
-                for held in records {
+            Read::Done(unsaved) => {
+                let undescribed: usize = unsaved
+                    .records
+                    .iter()
+                    .map(|held| held.undescribed.len())
+                    .sum();
+                if !unsaved.described {
+                    held_records.checked.push("the rest".to_owned());
+                    held_records.gap(
+                        "Operations' Sources".to_owned(),
+                        "what the Stations' providers say of their settings could not be read",
+                        cause_bytes,
+                    );
+                } else if undescribed > 0 {
+                    held_records.checked.push("the rest".to_owned());
+                    held_records.unavailable.push(format!(
+                        "{undescribed} Source(s) whose provider no Station describes"
+                    ));
+                } else {
+                    held_records.checked.push("all".to_owned());
+                }
+                for held in unsaved.records {
                     let name = held.record.name();
                     let place = match &held.scope {
                         ai6::ConfigScope::Global => String::new(),
@@ -1189,6 +1208,33 @@ pub(crate) async fn read(
                             "credentials are sent",
                         ),
                     };
+                    let entity = || Entity {
+                        kind: name.into(),
+                        id: held.key.clone(),
+                        operation_id: None,
+                        station_id: None,
+                    };
+                    for source in &held.undescribed {
+                        found.push(item(
+                            format!("source_undescribed:{name}:{}:{}:{source}", held.scope.as_text(), held.key),
+                            "source_undescribed",
+                            Condition::Current,
+                            format!("{what} {}{place} has a Source nobody can check", plain(&held.key)),
+                            Some(format!(
+                                "{}: its provider is not described by any Station, so whether it names a secret, and where that is sent, is not known. A Station that has the provider says it; or take the Source out",
+                                plain(source)
+                            )),
+                            entity(),
+                            target(page, &[]),
+                            "configuration",
+                            now,
+                            None,
+                            None,
+                        ));
+                    }
+                    if held.places.is_empty() {
+                        continue;
+                    }
                     found.push(item(
                         format!("{kind}:{name}:{}:{}", held.scope.as_text(), held.key),
                         kind,
@@ -1201,12 +1247,7 @@ pub(crate) async fn read(
                             "{places} may say where {sent}, and nobody with config.manage on config:secret has saved it: such a person saves the record as it is, or takes it out{}",
                             if held.waits == Waits::Nothing { ". Its Runs go on meanwhile" } else { "" }
                         )),
-                        Entity {
-                            kind: name.into(),
-                            id: held.key.clone(),
-                            operation_id: None,
-                            station_id: None,
-                        },
+                        entity(),
                         target(page, &[]),
                         "configuration",
                         now,

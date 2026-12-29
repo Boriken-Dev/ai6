@@ -2656,7 +2656,9 @@ plugins' `[[library]]` entries. A document named for a whole-record family's fil
 the records would leave and stores them in one transaction, and a refusal names why. It needs the
 manage action of each kind named, audits each record it stores, and prints the revision it moved
 to. A record that lets more through than what is in force (today the `assistant` record) is held until the
-request is repeated with `--yes`. `set`, `unset`, `edit` and `delete` read the record first and
+request is repeated with `--yes`. So is one that approves a place where a secret is sent
+([Access](access.md)): `--yes` answers the lines the command prints, and when others stand there by
+then it stores nothing and says to run it again. `set`, `unset`, `edit` and `delete` read the record first and
 write it back against the revision they read, so an edit made meanwhile is refused; `--if-revision`
 names one instead. `delete` is refused while another record names the one it removes, listing
 them and where in each the name is; `--force` removes it anyway and the audit record says what
@@ -2672,7 +2674,8 @@ still named it.
 - Each store, removal and refusal is an audit record, `roster.update`, `roster.remove` or
   `roster.refused`, on the kind's resource; an Operation write that raises or lifts a subtree
   cap, drops a lock, raises a locked value or removes a capped or locking Operation adds one
-  `roster.bounds_changed`.
+  `roster.bounds_changed`, and a save that approves where a secret is sent adds one `roster.approve`
+  that names the places.
 - A directory of files takes no changes: edit its files, or move the configuration to SQL.
 
 A first install starts every service on an empty database. The bootstrap's `chief` is the first
