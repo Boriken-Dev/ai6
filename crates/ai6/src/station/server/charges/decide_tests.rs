@@ -193,6 +193,95 @@ fn a_done_decision_is_held_on_a_finding_another_run_read_and_passes_on_this_runs
     own.decide(&key, "done", "all there", None).unwrap();
 }
 
+/// The second Run of `mission`, lost: `run-lost`.
+fn lost_second_run(state: &DaemonState, mission: &str) {
+    state
+        .intake
+        .open_run(
+            NewRun::builder("run-lost", mission, state.station_id.as_str())
+                .operation("G")
+                .handle(format!("{mission}.2"))
+                .number(2, Some(format!("run-{mission}")))
+                .build(),
+            Duration::from_nanos(1),
+        )
+        .unwrap();
+    loop {
+        match state.intake.lose_run("run-lost", "its Station went dark") {
+            Ok(_) => break,
+            Err(crate::directorates::registry::runs::RunError::HeldBy(_)) => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+}
+
+#[test]
+fn the_verifying_run_behind_a_lost_attempt_is_the_one_probed_and_decided() {
+    let root = tempfile::tempdir().unwrap();
+    let state = station(root.path());
+    let key = filed(&state, "G-5", "verifying");
+    let other = filed(&state, "G-6", "verifying");
+    lost_second_run(&state, &key);
+    let verifying = format!("run-{key}");
+    let own = desk(&state, "007");
+    let on = |run| Target {
+        mission: &key,
+        run: Some(run),
+    };
+    let held = |id: &str| state.intake.run(id).unwrap().unwrap();
+
+    // The lost Run is refused by name, and so is a Run of another Mission of the Operation.
+    let elsewhere = format!("run-{other}");
+    for named in ["run-lost", elsewhere.as_str()] {
+        for refused in [
+            own.probe(on(named)),
+            own.decide(on(named), "failed", "the branch is wrong", None),
+        ] {
+            let why = refused.unwrap_err();
+            assert!(
+                why.contains(&format!("Run {named:?} is not the Run to judge"))
+                    && why.contains(&format!("Run {verifying:?} holds verification")),
+                "{why}"
+            );
+        }
+    }
+    assert!(own.detail(on(&elsewhere)).is_err());
+    for id in [verifying.as_str(), "run-lost", elsewhere.as_str()] {
+        assert_eq!(held(id).probe_requested, None, "{id}");
+        assert_eq!(held(id).verdict, None, "{id}");
+    }
+
+    // Unnamed, the lost latest gives way to the Run that is verifying.
+    let shown = own.detail(&key).unwrap();
+    assert!(shown.contains("the branch is there"), "{shown}");
+    own.probe(&key).unwrap();
+    assert!(held(&verifying).probe_requested.is_some());
+    assert_eq!(held("run-lost").probe_requested, None);
+    own.decide(&key, "redispatch", "the branch is wrong", None)
+        .unwrap();
+    assert_eq!(
+        held(&verifying).verdict.unwrap().verdict,
+        OutcomeVerdict::Redispatch
+    );
+    assert_eq!(held("run-lost").verdict, None);
+
+    // Named by its handle, it is taken as well.
+    let handle = format!("{other}.1");
+    own.decide(
+        Target {
+            mission: &other,
+            run: Some(&handle),
+        },
+        "failed",
+        "the branch is wrong",
+        None,
+    )
+    .unwrap();
+    assert!(held(&elsewhere).verdict.is_some());
+}
+
 #[test]
 fn an_approval_the_charge_cannot_enact_is_filed_as_a_report_linked_to_it() {
     use crate::directorates::m::approvals::ActionScope;

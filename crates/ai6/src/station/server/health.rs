@@ -706,6 +706,7 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
             vec!["its area being kept by its charge".to_owned()],
         ));
     }
+    found.extend(super::assessing::degradations(state));
     for id in orphaned(state) {
         found.push(Degradation::new(
             "orphaned-claim",

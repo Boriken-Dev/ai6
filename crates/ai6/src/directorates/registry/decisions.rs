@@ -6,9 +6,7 @@
 //! is audited and timelined the same way and settles nothing.
 
 use super::backend::RegistryBackend;
-use super::runs::{
-    Judging, MissionVerdict, NO_OPERATION, OutcomeVerdict, RunError, RunRecord, judged_run,
-};
+use super::runs::{Judging, MissionVerdict, OutcomeVerdict, RunError, RunRecord, judged_run};
 use super::store::AuditRecord;
 use super::timeline::{TimelineDetailKey, TimelineEvent};
 use crate::bounds::{Limit, one_line_cut};
@@ -111,29 +109,6 @@ impl<'a> VerifyingDecision<'a> {
     fn verdict_record(&self) -> MissionVerdict {
         MissionVerdict::new(self.verdict, self.by, self.at, Some(self.reason.to_owned()))
             .amendment(self.amendment.map(str::to_owned))
-    }
-}
-
-/// Why `latest`, the latest run at a Mission, is not one `operation` may decide, recommend
-/// on or probe: it is not the Operation's, or not verifying.
-///
-/// # Errors
-///
-/// `NotFound` for no run or another Operation's; `Unsettled` with its state otherwise.
-pub fn check_verifying(latest: &Option<RunRecord>, operation: &str) -> Result<(), RunError> {
-    match latest {
-        Some(record) if record.operation.as_deref().unwrap_or(NO_OPERATION) == operation => {
-            let state = record
-                .result
-                .as_ref()
-                .map_or("unrecorded", |result| result.state.as_str());
-            if state == "verifying" && !record.status.is_closed() {
-                Ok(())
-            } else {
-                Err(RunError::Unsettled(state.to_owned()))
-            }
-        }
-        _ => Err(RunError::NotFound),
     }
 }
 

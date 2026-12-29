@@ -1052,6 +1052,55 @@ fn every_agent_that_authored_an_iteration_is_barred_from_the_panel() {
 }
 
 #[tokio::test]
+async fn a_reviewer_on_a_replaced_authors_model_is_not_chosen() {
+    let root = tempfile::tempdir().unwrap();
+    let state = station(
+        root.path(),
+        "[review.one]\npanel = [{ agent = \"r1\" }]\n",
+        "[operation.G.review]\noutput = \"one\"\n",
+        &agents(&[("r1", "author-model")]),
+    );
+    submit(&state, "rv-first", "the goals");
+    until(&state, "waiting", |state| {
+        status(state, "rv-first") == Some(ReviewStatus::Waiting)
+    })
+    .await;
+
+    // 007 leaves the roster for 008, on another model; r1 stays on the model 007 wrote with.
+    fs::write(
+        root.path().join("agents.toml"),
+        "[agent.008]\nhandler = \"mock-author\"\nmodel = \"second-author\"\n\
+         [agent.r1]\nhandler = \"mock-reviewer\"\nmodel = \"author-model\"\n",
+    )
+    .unwrap();
+    let mut state = state;
+    state.roster = Arc::new(crate::directorates::m::roster::Roster::read_dir(root.path()).unwrap());
+    state
+        .missions
+        .lock()
+        .unwrap()
+        .requeue_for("rv-first", "008".to_owned())
+        .unwrap();
+    until(&state, "the second author's work judged", |state| {
+        output_review(state, "rv-first").is_some_and(|review| {
+            review.author == "008"
+                && (review.status == ReviewStatus::Waiting || !review.panel.is_empty())
+        })
+    })
+    .await;
+    let review = output_review(&state, "rv-first").unwrap();
+    assert!(review.panel.is_empty(), "{:?}", review.panel);
+    let why = review.why.unwrap();
+    assert!(
+        why.contains("r1 shares an author's model: author-model"),
+        "{why}"
+    );
+    assert_eq!(review.author_models[0].agent, "007");
+    assert_eq!(review.author_models[0].model, "author-model");
+    stop(&state);
+}
+
+#[tokio::test]
 async fn a_review_continues_after_its_author_is_replaced() {
     let root = tempfile::tempdir().unwrap();
     let state = station(

@@ -327,6 +327,8 @@ fn awaiting_comes_back_at_its_deadline_and_a_question_stays_within_the_handling_
     assert_eq!(swept.reopened.len(), 1);
     let report = store.report("r-ask").unwrap().unwrap();
     assert_eq!(report.state, ReportState::Open);
+    // The same write says its charge is still to be told, so a Station that stops now loses nothing.
+    assert_eq!((report.untold, report.untold_reason), (Some(1_000.0), None));
     assert_eq!(report.deadline, None);
     assert_eq!(report.assessment.as_ref().unwrap().verdict, "awaiting");
     assert_eq!(audits(store, "report.reopen"), 1);

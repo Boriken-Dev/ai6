@@ -119,6 +119,11 @@ ends in one verdict. An author the roster no longer holds does not hold the revi
 written before the list existed has none and reads as its one recorded author, the first
 iteration's Agent; the Mission's Agent of now is out in any case.
 
+The record also keeps, with each author, the model its Run was launched on when the work was put up
+(`author_models`). An Agent on any of them is out as one on the current author's model is, also after
+the first author was replaced or put on another model, and the reason the Mission waits with names the
+model. A record written before that list has none and is judged by the current author's models.
+
 ## The output gate
 
 Where a Mission would be `done`, it waits as `blocked`, reason `review-output`. Its Run is

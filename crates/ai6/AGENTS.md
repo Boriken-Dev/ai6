@@ -334,8 +334,8 @@ A reviewer's turn is a brief AI6 writes (`PANEL_SOURCE` `"ai6-review"`, data key
 any `=` run inside), `redo_message(gate, reasons, sent_back, limit) -> String`, `one_line`.
 
 `ai6::directorates::registry::reviews`: `MissionReview { mission_id, operation, gate, revision, policy_name,
-policy, author, authors (every Agent that authored an iteration; none in an older record, which reads as its `author`), status: ReviewStatus, why, iteration, sent_back, round, panel, asked, votes, material:
-ReviewMaterial, tokens, overrule }` (`open`, `authors()`, `bind_author(agent)`, `vote_of`, `asked_of`, `record_vote` (one a seat a round),
+policy, author, authors (every Agent that authored an iteration; none in an older record, which reads as its `author`), author_models: Vec<AuthorModel { agent, model }> (what each iteration was put up from; none in an older record), status: ReviewStatus, why, iteration, sent_back, round, panel, asked, votes, material:
+ReviewMaterial, tokens, overrule }` (`open`, `authors()`, `bind_author(agent)`, `note_author_model(agent, model)`, `vote_of`, `asked_of`, `record_vote` (one a seat a round),
 `ballots`, `turns`, `others_reasons`, `redo_reasons`); `ReviewStatus { Reviewing, Waiting, Person,
 SendingBack, Redoing, Passed, Refused }`; `MissionReviewStore` on `RegistryBackend`: `mission_review`,
 `mission_reviews`, `put_mission_review` (written only over the revision read; `None` when another
@@ -3826,8 +3826,8 @@ pub struct ReportLink { pub kind: ReportLinkKind, pub id: String } // new(kind, 
     pub updated_by: Option<String> /* person:ID, agent:CODENAME or moneypenny:ID */,
     pub exposures: Vec<String> /* how the writing Run was exposed */,
     pub proposes: Option<ReportProposes> /* what an open proposal changes */,
-    pub untold: Option<f64> /* a Source item's charge could not be told: when the last try failed */,
-    pub untold_reason: Option<String>,
+    pub untold: Option<f64> /* its Operation's charge is still to be told: when it was reopened, or the last try failed */,
+    pub untold_reason: Option<String> /* none before a first try ended */,
     pub subject: Option<String>,            // a charge's notice/flag key: one open Report per subject
     pub occurrences: u32,                   // times the subject was reported while open; 1 when once
     pub last_reported: Option<f64>,
@@ -6405,7 +6405,8 @@ reports delivered/refused counts.
 delivered to the caller and derives its destination and reply threading from the stored
 record. `update_policy` applies revocations to queued messages on their next inbox read.
 The default lifetime is 15 minutes, maximum 24 hours and default fan-out limit is 100.
-`CableRelayError` keeps unavailable and unauthorized targets indistinguishable.
+`CableRelayError` keeps unavailable and unauthorized targets indistinguishable. `CableRelay::notice` answers
+`CableNoticeError { NoReceiver, InvalidRequest, Registry(io::Error) }` instead (`words()`: why, without what the Registry said).
 `audit_sink` emits sender/target/decision/time metadata only; bodies are omitted.
 Inbound bodies are untrusted data and do not grant authority.
 
@@ -7212,7 +7213,6 @@ impl<'a> VerifyingDecision<'a> {
     pub fn verdict_named(word: &str) -> Option<OutcomeVerdict>;   // "done" | "failed" | "redispatch"
     pub fn word(&self) -> &'static str;
 }
-pub fn check_verifying(latest: &Option<RunRecord>, operation: &str) -> Result<(), RunError>;
 pub fn check_judged(store: &dyn RegistryBackend, operation, mission, run: Option<&str>, Judging) -> Result<RunRecord, RunError>;
     // `judged_run` over the Mission's Runs and the brief's lease, as read now; the write that follows checks again
 pub fn check_delivered(store: &dyn RegistryBackend, record: &RunRecord, passing: Option<&str>, (operation, by, at): (&str, &str, f64)) -> Result<(), RunError>;
@@ -7446,8 +7446,10 @@ An Operation's charge is its 00 Agent in charge: `Roster` refuses an `operation:
 configured clearance is not `00`. Its `verifying` event carries the run (brief and final report,
 untrusted; deliverables; evidence; verdict; recommendation). Its Cable endpoint gets `operation_missions`,
 `mission_detail`, `deliverables`, `deliverable_probe` (probes locally and keeps the evidence, or asks the
-holding Station through `request_probe`), `verify_mission(mission, done|failed, reason)` and
-`redispatch(mission, brief_amendment?, reason)`, and the read-only `search_missions`,
+holding Station through `request_probe`), `verify_mission(mission, run?, done|failed, reason)` and
+`redispatch(mission, run?, brief_amendment?, reason)` (`mission_detail`,
+`deliverables` and `deliverable_probe` take a `run?` too; a probe and a decision are on the Run
+`decisions::check_judged` picks), and the read-only `search_missions`,
 `mission_record`, `mission_attempts`, `held_briefs`, `mission_timeline` and `operation_approvals` over its
 own Operation alone (another Operation's Mission is `unknown Mission`; bounded by the station record's
 `[oversight]`: `page`, `max_page`, `scan`, `text_bytes`), which call `registry::decisions` as the charge
@@ -7510,6 +7512,8 @@ scoped held-Cable listing/release, acknowledgement and linked replies. Held meta
 the body; an explicit Release grant is required and current Receive grants are checked
 again before release. The endpoint and live Cable identity are removed when
 the Agent operation closes. Missing Cable grants continue to deny every action.
+A Run of no Mission (a charge's) is not listed `request_approval`, `ask_person`, `check_approval` and
+`approval_reply`, nor, unless it is an Operation's charge, `propose_mission`; a call by name is refused.
 The same endpoint offers `request_approval {kind, target, reason, idempotency_key}`, which
 answers at once with `{request_id?, status, expires_at?, message?}`: `not_required` when the
 Operation's green ink policy lets the Agent's clearance take the step, `approved` when a live
@@ -8555,6 +8559,8 @@ has rolled.
 
 - `directorates::q::logins::round_clock(registry, station_now) -> f64`: the clock a login round (its renewal leases and the `next_try`
   after a failure) is judged by, `AccountStore::registry_clock`.
+- `directorates::m::placement::Degradation.kind` `report-notice`: an Operation's charge was not told of open Reports (subject the charge's
+  scope; the reason names a Report and each cause), on the Headquarters Station until the notice goes through.
 - `directorates::m::placement::Degradation.kind` `charge-limit`: a charge whose every route is out at a limit that names its end; the subject
   is the charge's scope.
 - `directorates::m::policies::facts::RecordFacts` (`StationFacts.records`, `StationFacts::with_record_credentials`, and `with_written_credentials` with what `RecordFacts::written_in_secret_providers` finds by the loaded providers' schemas): `records.inline_credentials`,

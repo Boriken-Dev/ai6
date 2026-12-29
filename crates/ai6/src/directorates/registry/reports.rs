@@ -770,11 +770,12 @@ pub struct Report {
     /// What it asks to change in another Report, for a proposal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proposes: Option<ReportProposes>,
-    /// For a Source item whose charge was not told of it: when the last try failed, as Unix
-    /// seconds. A retry pass tells it again, and a notice that goes through clears it.
+    /// For a Report its Operation's charge has yet to be told of, a Source item or one whose time
+    /// came: when it was opened again, or the last try failed, as Unix seconds. A retry pass tells
+    /// it, and a notice that goes through clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub untold: Option<f64>,
-    /// Why that try failed, in AI6's own words.
+    /// Why that try failed, in AI6's own words; none before the first try has ended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub untold_reason: Option<String>,
     /// What a charge's notice or flag is about, one key: while a Report of it is open, the next

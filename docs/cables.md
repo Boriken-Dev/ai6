@@ -16,8 +16,9 @@ inbox reads, acknowledgements, replies and explicitly authorized held-Cable rele
 authorized 00 Agent, and an Operation's charge, also has the `propose_mission` tool for submitting
 work to M; this does not make the proposal a Cable or scheduler input. The Station checks the Agent's clearance
 again on every proposal, so a lowered clearance or a retirement stops a running Run's
-proposals at once. Every Agent has `request_approval`, which
-asks a person for [green ink](missions.md#green-ink) before an irreversible step.
+proposals at once. Every Agent at work on a Mission has `request_approval`, which
+asks a person for [green ink](missions.md#green-ink) before an irreversible step; a charge's Run is of
+no Mission and has neither it nor `ask_person`, `check_approval` and `approval_reply`.
 The relay supplies sender identity outside the tool schema and rechecks recipient
 permissions at delivery. Cables are durable messages; terminal output and live stream
 events are DipTels.

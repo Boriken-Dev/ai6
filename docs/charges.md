@@ -569,6 +569,10 @@ A charge's tools are its scope's, and their rules are Station code:
 - **A triage Agent's tools**, on the Run of a charge's [triage Agent](#triage) alone: `board`,
   `mission_detail`, `charge_detail`, `station_report` (a Station's charge), `settle_wake` and
   `escalate`. None of the others exists for it.
+- **No green ink tool.** `request_approval`, `ask_person`, `check_approval` and `approval_reply` act for a
+  Run's Mission, and a charge's Run has none: they are not listed, and a call by name is refused. A
+  charge asks a person with `notify_person`, or with an `assess_report` of `decision`. Of the charges only
+  an Operation's has `propose_mission`.
 - **M's decision tools**, on M's charge: `mission_detail`, `deliverable_probe`, `verify_mission` and
   `redispatch` for a Mission of any Operation, and **`raise_flag`** ([below](#m-and-the-board)).
 
@@ -684,9 +688,14 @@ It verifies them itself: `deliverable_probe` reads every deliverable back, read-
 it found as the Mission's evidence, and `mission_detail` and the rest of its harness let it read the
 work. Then it decides:
 
-- `verify_mission(mission, done|failed, reason)`;
-- `redispatch(mission, brief_amendment?, reason)`: the Mission's next run, told the reason and
+- `verify_mission(mission, run?, done|failed, reason)`;
+- `redispatch(mission, run?, brief_amendment?, reason)`: the Mission's next run, told the reason and
   the amendment.
+
+A probe or a decision is on the Run that is verifying, also when a later Run of the Mission was
+lost, as a person's verdict is. `run`, a Run's UID or handle, names it; one that is not verifying, or
+that is another Mission's, is refused and the refusal names the Run that is. `mission_detail` and
+`deliverables` take a `run` in any state, to read an earlier one.
 
 The decision is a person's decision made by the charge ([Missions](missions.md#verifying)): audited,
 on the timeline and the outcome, applied by the Mission's Station, and counted on the scorecard. A
@@ -802,6 +811,12 @@ is not lost: the Report records when and why (`untold`, `untold_reason`), and th
 tells the charge again, with the charge's roster Agent as it is then, once `[sources] retry_untold_every`
 seconds (60 by default) have passed since the failure. The notice is keyed, so one that went through
 meanwhile is the Cable already sent. `none` retells only when the item changes.
+
+The same holds for the notice of any Report whose deadline or time came (`report:clock` sends it). It
+is marked as still to be told in the write that opens it again, so it arrives also when its Station
+stopped before sending it or another became the Headquarters, and it arrives once. While a notice
+fails, the Headquarters Station is `degraded` with a `report-notice` entry naming the Operation's
+charge, a Report and the cause: a missing grant, or what the Registry answered.
 
 The charge has these tools for them, beside its Mission tools; `reports` and `read_report` (see
 [Reports](reports.md)) list and read any Report of its Operation it may read, and `assess_report` and

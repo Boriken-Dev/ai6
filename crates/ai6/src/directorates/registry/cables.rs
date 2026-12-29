@@ -5,9 +5,10 @@ mod relay;
 pub use relay::{
     CableAction, CableAuditRecord, CableCompartments, CableConfig, CableCrossing, CableDelivery,
     CableEndpoint, CableEndpointBuilder, CableGrant, CableHeldDelivery, CableHeldRecipient,
-    CableInboundMode, CablePeer, CablePolicy, CablePrincipal, CablePrincipalBuilder, CableRelay,
-    CableRelayBuilder, CableRelayError, CableRelease, CableSendRequest, CrossOperation,
-    LIAISON_PREFIX, LIAISON_STATION, MAX_CABLE_FANOUT, liaison_peer,
+    CableInboundMode, CableNoticeError, CablePeer, CablePolicy, CablePrincipal,
+    CablePrincipalBuilder, CableRelay, CableRelayBuilder, CableRelayError, CableRelease,
+    CableSendRequest, CrossOperation, LIAISON_PREFIX, LIAISON_STATION, MAX_CABLE_FANOUT,
+    liaison_peer,
 };
 
 use std::error::Error;

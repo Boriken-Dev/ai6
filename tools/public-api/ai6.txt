@@ -9555,6 +9555,16 @@ pub ai6::directorates::registry::cables::CableAction::Send
 pub ai6::directorates::registry::cables::CableInboundMode::Deliver
 pub ai6::directorates::registry::cables::CableInboundMode::Hold
 pub ai6::directorates::registry::cables::CableInboundMode::Refuse
+#[non_exhaustive] pub enum ai6::directorates::registry::cables::CableNoticeError
+pub ai6::directorates::registry::cables::CableNoticeError::InvalidRequest
+pub ai6::directorates::registry::cables::CableNoticeError::NoReceiver
+pub ai6::directorates::registry::cables::CableNoticeError::Registry(core::io::error::Error)
+impl ai6::directorates::registry::cables::CableNoticeError
+pub fn ai6::directorates::registry::cables::CableNoticeError::words(&self) -> &'static str
+impl core::error::Error for ai6::directorates::registry::cables::CableNoticeError
+pub fn ai6::directorates::registry::cables::CableNoticeError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
+impl core::fmt::Display for ai6::directorates::registry::cables::CableNoticeError
+pub fn ai6::directorates::registry::cables::CableNoticeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum ai6::directorates::registry::cables::CableRelayError
 pub ai6::directorates::registry::cables::CableRelayError::InvalidRequest
 pub ai6::directorates::registry::cables::CableRelayError::RegistryUnavailable
@@ -9770,7 +9780,7 @@ pub fn ai6::CableRelay::inbox(&self, &ai6::CablePrincipal, usize) -> core::resul
 pub fn ai6::CableRelay::inbox_from(&self, &ai6::CablePrincipal, &str, usize) -> core::result::Result<alloc::vec::Vec<ai6::CableDelivery>, ai6::CableRelayError>
 pub fn ai6::CableRelay::limits(&self) -> alloc::sync::Arc<ai6::directorates::registry::limits::RegistryLimits>
 pub fn ai6::CableRelay::new(alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, ai6::CablePolicy, impl core::ops::function::Fn() -> alloc::vec::Vec<ai6::CableEndpoint> + core::marker::Send + core::marker::Sync + 'static, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::set::BTreeSet<alloc::string::String>>) -> Self
-pub fn ai6::CableRelay::notice(&self, &ai6::CablePrincipal, &str, &str, alloc::string::String, &str) -> core::result::Result<ai6::directorates::registry::cables::Cable, ai6::CableRelayError>
+pub fn ai6::CableRelay::notice(&self, &ai6::CablePrincipal, &str, &str, alloc::string::String, &str) -> core::result::Result<ai6::directorates::registry::cables::Cable, ai6::directorates::registry::cables::CableNoticeError>
 pub fn ai6::CableRelay::register_endpoint(&self, ai6::CableEndpoint) -> core::result::Result<(), ai6::CableRelayError>
 pub fn ai6::CableRelay::release(&self, &ai6::CablePrincipal, &str) -> core::result::Result<ai6::CableRelease, ai6::CableRelayError>
 pub fn ai6::CableRelay::reply(&self, &ai6::CablePrincipal, &str, alloc::string::String, alloc::string::String) -> core::result::Result<ai6::directorates::registry::cables::Cable, ai6::CableRelayError>
@@ -10152,7 +10162,6 @@ pub fn ai6::directorates::registry::decisions::VerifyingDecision<'a>::verdict_na
 pub fn ai6::directorates::registry::decisions::VerifyingDecision<'a>::word(&self) -> &'static str
 pub fn ai6::directorates::registry::decisions::check_delivered(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::runs::RunRecord, core::option::Option<&str>, (&str, &str, f64)) -> core::result::Result<(), ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::decisions::check_judged(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, &str, core::option::Option<&str>, ai6::directorates::registry::runs::Judging) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
-pub fn ai6::directorates::registry::decisions::check_verifying(&core::option::Option<ai6::directorates::registry::runs::RunRecord>, &str) -> core::result::Result<(), ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::decisions::decide(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::decisions::VerifyingDecision<'_>) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::decisions::recommend(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::decisions::VerifyingDecision<'_>) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub mod ai6::directorates::registry::factors
@@ -12244,10 +12253,14 @@ pub ai6::directorates::registry::reviews::AskedReviewer::iteration: u32
 pub ai6::directorates::registry::reviews::AskedReviewer::review_id: alloc::string::String
 pub ai6::directorates::registry::reviews::AskedReviewer::round: u32
 pub ai6::directorates::registry::reviews::AskedReviewer::seat: usize
+#[non_exhaustive] pub struct ai6::directorates::registry::reviews::AuthorModel
+pub ai6::directorates::registry::reviews::AuthorModel::agent: alloc::string::String
+pub ai6::directorates::registry::reviews::AuthorModel::model: alloc::string::String
 #[non_exhaustive] pub struct ai6::directorates::registry::reviews::MissionReview
 pub ai6::directorates::registry::reviews::MissionReview::arbiter: core::option::Option<ai6::directorates::m::review::Reviewer>
 pub ai6::directorates::registry::reviews::MissionReview::asked: alloc::vec::Vec<ai6::directorates::registry::reviews::AskedReviewer>
 pub ai6::directorates::registry::reviews::MissionReview::author: alloc::string::String
+pub ai6::directorates::registry::reviews::MissionReview::author_models: alloc::vec::Vec<ai6::directorates::registry::reviews::AuthorModel>
 pub ai6::directorates::registry::reviews::MissionReview::authors: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::reviews::MissionReview::gate: ai6::directorates::m::review::ReviewGate
 pub ai6::directorates::registry::reviews::MissionReview::iteration: u32
@@ -12272,6 +12285,7 @@ pub fn ai6::directorates::registry::reviews::MissionReview::authors(&self) -> al
 pub fn ai6::directorates::registry::reviews::MissionReview::ballots(&self) -> alloc::vec::Vec<ai6::directorates::m::review::Ballot>
 pub fn ai6::directorates::registry::reviews::MissionReview::ballots_of(&self, u32) -> alloc::vec::Vec<ai6::directorates::m::review::Ballot>
 pub fn ai6::directorates::registry::reviews::MissionReview::bind_author(&mut self, &str) -> bool
+pub fn ai6::directorates::registry::reviews::MissionReview::note_author_model(&mut self, &str, &str) -> bool
 pub fn ai6::directorates::registry::reviews::MissionReview::open((&str, &str, ai6::directorates::m::review::ReviewGate), (&str, &ai6::directorates::m::review::ReviewPolicy), &str, ai6::directorates::registry::reviews::ReviewMaterial, f64) -> Self
 pub fn ai6::directorates::registry::reviews::MissionReview::others_reasons(&self, usize) -> alloc::vec::Vec<(alloc::string::String, ai6::directorates::m::review::Vote, alloc::string::String)>
 pub fn ai6::directorates::registry::reviews::MissionReview::record_vote(&mut self, (u32, u32), ai6::directorates::registry::reviews::RecordedVote) -> bool
@@ -22265,7 +22279,7 @@ pub fn ai6::CableRelay::inbox(&self, &ai6::CablePrincipal, usize) -> core::resul
 pub fn ai6::CableRelay::inbox_from(&self, &ai6::CablePrincipal, &str, usize) -> core::result::Result<alloc::vec::Vec<ai6::CableDelivery>, ai6::CableRelayError>
 pub fn ai6::CableRelay::limits(&self) -> alloc::sync::Arc<ai6::directorates::registry::limits::RegistryLimits>
 pub fn ai6::CableRelay::new(alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, ai6::CablePolicy, impl core::ops::function::Fn() -> alloc::vec::Vec<ai6::CableEndpoint> + core::marker::Send + core::marker::Sync + 'static, alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::set::BTreeSet<alloc::string::String>>) -> Self
-pub fn ai6::CableRelay::notice(&self, &ai6::CablePrincipal, &str, &str, alloc::string::String, &str) -> core::result::Result<ai6::directorates::registry::cables::Cable, ai6::CableRelayError>
+pub fn ai6::CableRelay::notice(&self, &ai6::CablePrincipal, &str, &str, alloc::string::String, &str) -> core::result::Result<ai6::directorates::registry::cables::Cable, ai6::directorates::registry::cables::CableNoticeError>
 pub fn ai6::CableRelay::register_endpoint(&self, ai6::CableEndpoint) -> core::result::Result<(), ai6::CableRelayError>
 pub fn ai6::CableRelay::release(&self, &ai6::CablePrincipal, &str) -> core::result::Result<ai6::CableRelease, ai6::CableRelayError>
 pub fn ai6::CableRelay::reply(&self, &ai6::CablePrincipal, &str, alloc::string::String, alloc::string::String) -> core::result::Result<ai6::directorates::registry::cables::Cable, ai6::CableRelayError>

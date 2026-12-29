@@ -832,6 +832,22 @@ impl fmt::Display for PanelRefusal {
 
 impl std::error::Error for PanelRefusal {}
 
+/// Why `candidate` may not judge work written on the models of `author`, naming those it shares.
+fn shares_model(candidate: &PanelCandidate, author: &PanelCandidate) -> Option<String> {
+    let shared: Vec<&str> = candidate
+        .models
+        .intersection(&author.models)
+        .map(String::as_str)
+        .collect();
+    (!shared.is_empty()).then(|| {
+        format!(
+            "{} shares an author's model: {}",
+            candidate.id,
+            shared.join(", ")
+        )
+    })
+}
+
 /// Fills a panel: each seat an Agent, the author and anyone sharing a model with it out, nobody
 /// twice, and at least `distinct_models` models behind it. Agents that share a model name count
 /// as one model, however they are connected.
@@ -860,8 +876,8 @@ pub fn choose_panel(
             }
             if candidate.id == author.id {
                 why.push(format!("{} wrote the work", candidate.id));
-            } else if !candidate.models.is_disjoint(&author.models) {
-                why.push(format!("{} shares the author's model", candidate.id));
+            } else if let Some(shared) = shares_model(candidate, author) {
+                why.push(shared);
             } else if groups.get(&candidate.id) == groups.get(&author.id) {
                 why.push(format!("{} shares a model with the author's", candidate.id));
             } else if let Some(reason) = &candidate.unavailable {
@@ -949,10 +965,10 @@ pub fn choose_arbiter(
         let group = groups.get(&candidate.id).cloned().unwrap_or_default();
         if candidate.id == author.id {
             why.push(format!("{} wrote the work", candidate.id));
-        } else if !candidate.models.is_disjoint(&author.models)
-            || groups.get(&candidate.id) == groups.get(&author.id)
-        {
-            why.push(format!("{} shares the author's model", candidate.id));
+        } else if let Some(shared) = shares_model(candidate, author) {
+            why.push(shared);
+        } else if groups.get(&candidate.id) == groups.get(&author.id) {
+            why.push(format!("{} shares a model with the author's", candidate.id));
         } else if panel.iter().any(|reviewer| reviewer.agent == candidate.id) {
             why.push(format!("{} sits on the panel", candidate.id));
         } else if policy.distinct_models >= 2
