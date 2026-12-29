@@ -104,10 +104,7 @@ async fn round(
         .negotiating
         .clone()
         .ok_or_else(ApiError::not_found)?;
-    let ttl = sign_in_ttl(
-        &gateway.config.unex().gateway,
-        access_token_ttl(gateway, request.ttl_seconds)?,
-    );
+    let lifetime = Lifetime::of(gateway, request.ttl_seconds)?;
     let context = gateway.sign_in_context(purposes::SIGN_IN, headers, address, sign_in::SERVICE);
     // Decided before the provider is asked or a try is counted: a refusal costs the address
     // nothing. The next step of a sign-in under way is decided with its person, further on.
@@ -185,7 +182,7 @@ async fn round(
                 gateway,
                 &providers,
                 from_browser,
-                ttl,
+                lifetime,
                 context,
                 proven,
                 asked,
@@ -207,7 +204,7 @@ async fn first_step(
     gateway: &Gateway,
     providers: &AccessProviders,
     from_browser: bool,
-    ttl: Duration,
+    lifetime: Lifetime,
     context: SignInContext,
     proven: Proven,
     asked: waiting::Asked,
@@ -227,8 +224,16 @@ async fn first_step(
     match decision {
         Some(decision) if decision.complete => {
             let wants_cookie = from_browser && asked.session_cookie != Some(false);
-            let ttl = capped(ttl, asked.until_unix)?;
-            complete_login(gateway, from_browser, wants_cookie, ttl, person, factors).await
+            let lifetime = lifetime.until(asked.until_unix)?;
+            complete_login(
+                gateway,
+                from_browser,
+                wants_cookie,
+                lifetime,
+                person,
+                factors,
+            )
+            .await
         }
         Some(decision) if !decision.methods.is_empty() => {
             gateway

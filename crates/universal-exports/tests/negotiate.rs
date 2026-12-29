@@ -686,6 +686,43 @@ async fn a_sign_in_by_ticket_is_renewed_and_resumed_as_any_other() {
 }
 
 #[tokio::test]
+async fn a_renewal_gives_the_lifetime_that_was_asked_for_again() {
+    let minute = |renewed: &Answer| {
+        assert_eq!(renewed.status, StatusCode::OK, "{}", renewed.body);
+        let lasts = renewed.body["expires_in"].as_f64().unwrap();
+        assert!(lasts <= 60.0 && lasts > 40.0, "{lasts}");
+    };
+    // A program that asks for a minute, as `ai6ctl --negotiate` does.
+    let h = Rig::default().serve().await;
+    let signed = answer(
+        h.program("/v1/auth/negotiate")
+            .header("authorization", line("alice"))
+            .json(&json!({"ttl_seconds": 60})),
+    )
+    .await;
+    for _ in 0..2 {
+        minute(&answer(h.program("/v1/auth/renew").bearer_auth(signed.token())).await);
+    }
+
+    // What the first step asked for holds through the next, whichever comes first.
+    let h = Rig::allowing(&[&["negotiate", "totp"], &["password", "totp"]])
+        .serve()
+        .await;
+    let by_ticket = h.sign_in_with("alice", json!({"ttl_seconds": 60})).await;
+    let by_password = h
+        .login(json!({"name": "alice", "secret": "pw", "ttl_seconds": 60}))
+        .await;
+    for waits in [by_ticket, by_password] {
+        assert_eq!(waits.status, StatusCode::ACCEPTED, "{}", waits.body);
+        let code = json!({
+            "pending": waits.body["pending"], "method": "totp", "secret": "123456"
+        });
+        let signed = h.login(code).await;
+        minute(&answer(h.page("/v1/auth/renew").bearer_auth(signed.token())).await);
+    }
+}
+
+#[tokio::test]
 async fn a_provider_that_cannot_answer_refuses_nobody_and_costs_no_try() {
     let rig = Rig {
         per_address: 1,

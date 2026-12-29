@@ -41,6 +41,7 @@ async fn issue_access_token_record(
             expires_at: issued_at + ttl.as_secs_f64(),
             now: issued_at,
             idle: None,
+            asked: None,
         },
         session_max,
         None,
