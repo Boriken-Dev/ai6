@@ -108,10 +108,13 @@ class _AccessGateState extends State<_AccessGate> {
   StreamSubscription<AwayTarget>? _clicks;
   bool _signedIn = false;
 
+  bool get _hasAccess =>
+      widget.board.accessToken != null && !widget.board.accessRefused;
+
   @override
   void initState() {
     super.initState();
-    _signedIn = widget.board.accessToken != null;
+    _signedIn = _hasAccess;
     widget.board.addListener(_closeDialogsAtSignOut);
     _clicks = widget.board.away.targets.listen(_openTarget);
   }
@@ -145,9 +148,10 @@ class _AccessGateState extends State<_AccessGate> {
     }
   }
 
-  /// A dialog of the person who signed out goes with the sign-in, and with it a secret it showed.
+  /// A dialog of the person who signed out, or whose access was refused, goes with it, and with it
+  /// a secret it showed.
   void _closeDialogsAtSignOut() {
-    final signedIn = widget.board.accessToken != null;
+    final signedIn = _hasAccess;
     if (_signedIn && !signedIn) {
       widget.router.navigatorKey?.currentState?.popUntil(
         (route) => route.settings is Page,

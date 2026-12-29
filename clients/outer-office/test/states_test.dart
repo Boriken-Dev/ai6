@@ -54,6 +54,12 @@ class Gateway {
   /// Status of `/v1/user/profile`.
   int profileStatus = 200;
 
+  /// Whom the profile names.
+  String personId = 'operator-007';
+
+  /// What the profile calls its Operation, when it gives a name.
+  String? operationName;
+
   List<Map<String, Object?>> held = [_held];
   List<Map<String, Object?>> greenInk = [_greenInk];
   List<Map<String, Object?>> runs = [
@@ -116,7 +122,7 @@ class Gateway {
     if (path == '/v1/user/profile') {
       if (profileStatus != 200) return http.Response('', profileStatus);
       return ok({
-        'person_id': 'operator-007',
+        'person_id': personId,
         'name': 'operator',
         'display_name': null,
         'groups': <Object>[],
@@ -124,6 +130,7 @@ class Gateway {
         'operations': [
           {
             'operation_id': 'operation-alpha',
+            'name': ?operationName,
             'actions': [
               'mission.read',
               'mission.control',

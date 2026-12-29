@@ -913,6 +913,8 @@ class _RunDetailContent extends StatelessWidget {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: board,
     builder: (context, _) {
+      // A Run's own window stays open, so it is emptied here too.
+      if (board.accessRefused) return accessRefusedState(board);
       final current =
           board.runs.where((item) => item.runId == run.runId).firstOrNull ??
           run;

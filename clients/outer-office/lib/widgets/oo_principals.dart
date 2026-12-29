@@ -102,6 +102,9 @@ class OoPrincipals extends ChangeNotifier {
   bool _disposed = false;
   int _revision = 0;
 
+  /// Moves with [forget], so a lookup asked before it adds nothing after.
+  int _generation = 0;
+
   /// Moves with every name learned: what a list sorted or searched by names is kept by.
   int get revision => _revision;
 
@@ -144,17 +147,28 @@ class OoPrincipals extends ChangeNotifier {
     final ids = _wanted.toList()..sort();
     _wanted.clear();
     if (ids.isEmpty) return;
+    final generation = _generation;
     try {
       final people = await lookup(ids);
-      if (_disposed) return;
+      if (_disposed || generation != _generation) return;
       for (final person in people) {
         _known[person.id] = person;
       }
       _learned();
     } on Object {
       // A failed read leaves the IDs shown; a later reload asks again.
-      _asked.removeAll(ids);
+      if (generation == _generation) _asked.removeAll(ids);
     }
+  }
+
+  /// Forgets every name and what was asked, as when the access that read them ends.
+  void forget() {
+    _generation++;
+    _wanted.clear();
+    _asked.clear();
+    if (_known.isEmpty) return;
+    _known.clear();
+    _learned();
   }
 
   /// Forgets what was asked, so the next view asks again; names kept stay until replaced.

@@ -117,6 +117,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A refused account keeps nothing on screen.** When Universal Exports answers `403` to the profile, Outer Office drops what it had read and shows that the account has no access, until the profile is read again.
 - **Refused Kerberos tickets hold nobody off from another way in.** They are counted by address in a count of their own, so a second step or a passkey from that address goes on.
 - **A renewed certificate needs no restart for single sign-on.** The gateway reads the file `[unex.negotiate] binding_certificate` names again when it changes, and keeps the last good certificate while the file cannot be read.
 - **A renewed token keeps the lifetime it was asked for.** One asked for with `ttl_seconds` gets that again at each renewal, where it got `access_token_ttl`; that of `ai6ctl --negotiate` stays a minute.

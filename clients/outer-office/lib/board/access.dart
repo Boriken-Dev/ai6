@@ -231,6 +231,7 @@ extension MissionBoardBoardAccess on MissionBoard {
     var status = ControlStatusSummary.fromJson(
       jsonDecode(response.body) as Map<String, dynamic>,
     );
+    if (!_takes(token)) return status;
     _recordControl(status, action);
     // The wait counts the pauses, not the clock, so a long wait is the same everywhere.
     var waited = Duration.zero;
@@ -239,7 +240,7 @@ extension MissionBoardBoardAccess on MissionBoard {
     while (status.isOpen && waited < limit) {
       await Future<void>.delayed(pause);
       waited += pause;
-      if (accessToken != token) return status;
+      if (!_takes(token)) return status;
       final polled = await _client.get(
         apiOrigin.resolve('$path/${Uri.encodeComponent(status.controlId)}'),
         headers: {'authorization': 'Bearer $token'},
@@ -248,8 +249,10 @@ extension MissionBoardBoardAccess on MissionBoard {
       status = ControlStatusSummary.fromJson(
         jsonDecode(polled.body) as Map<String, dynamic>,
       );
+      if (!_takes(token)) return status;
       _recordControl(status, action);
     }
+    if (!_takes(token)) return status;
     _recordControl(status, action, ended: true);
     await refresh();
     return status;
@@ -274,7 +277,7 @@ extension MissionBoardBoardAccess on MissionBoard {
       ),
       headers: {'authorization': 'Bearer $token'},
     );
-    if (polled.statusCode != 200 || accessToken != token) return null;
+    if (polled.statusCode != 200 || !_takes(token)) return null;
     final status = ControlStatusSummary.fromJson(
       jsonDecode(polled.body) as Map<String, dynamic>,
     );
