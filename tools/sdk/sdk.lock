@@ -36,7 +36,7 @@ app flutter-web-engine 7cdce6072827c4f15dc1eb0e4477b6e7d80e21ce any - -
 app flutter-version 3.52.0-1.0.pre-447 any - -
 app flutter-engine 2ebd4b405dc519510035df3b98733332c7dd824d any - -
 app dart 3.15.0-293.0.dev any - -
-app deps 648f7cbaed42ba2ae29369aa96d3ce725a15bdd5 any - https://github.com/Boriken-Dev/ai6.git
+app deps 08eda22656d14c7f8c2bf7b1e89c6fc0b5c7ade5 any - https://github.com/Boriken-Dev/ai6.git
 
 # Public API snapshots.
 api rust nightly-2026-09-21 any - -
