@@ -2,8 +2,11 @@
 //! the card shows what confirming does and not only what she wrote. Every read is the person's
 //! own, through the gateway's routes; a proposal whose preview cannot be made is not recorded.
 
+use ai6::directorates::m::provider_secrets::REDACTED;
 use ai6::wire::OpaqueJson;
 use axum::http::{Method, StatusCode};
+use coqui_acp_api::mcp::ToolCall;
+use guatiao::{List, Map, TryAsMut, TryAsRef, Value};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -182,6 +185,19 @@ struct DryApply {
     approves: Option<String>,
 }
 
+/// The records of a proposed apply.
+#[derive(Deserialize)]
+struct ProposedRecords {
+    records: Vec<ProposedRecord>,
+}
+
+#[derive(Deserialize)]
+struct ProposedRecord {
+    kind: String,
+    key: String,
+    definition: OpaqueJson,
+}
+
 /// One record asked of the roster as a dry run.
 #[derive(Serialize)]
 struct DryEdit<'a> {
@@ -220,6 +236,90 @@ struct DryRefusal {
     refused: Option<String>,
 }
 
+/// Refuses a proposal whose `records` hold a credential as a text: a proposal is kept as it was made, readable, until
+/// the person confirms it.
+async fn no_credential(
+    gateway: &Gateway,
+    records: &[(String, String, OpaqueJson)],
+) -> Result<(), Outcome> {
+    let reports = crate::providers::every_host(gateway)
+        .await
+        .unwrap_or_default();
+    let found: Vec<String> = records
+        .iter()
+        .filter_map(|(kind, key, definition)| {
+            let record = ai6::directorates::m::config::family_of_kind(kind)?;
+            let definition = ai6::StoredRecord::from_serde(definition).ok()?;
+            Some(crate::inline_seal::written_places(
+                (record, key),
+                &definition,
+                &reports,
+            ))
+        })
+        .flatten()
+        .collect();
+    if found.is_empty() {
+        return Ok(());
+    }
+    Err(refused(format!(
+        "{} would hold a credential as a text, and a proposal is kept readable until the person confirms it: name a \
+         stored secret as {{ secret = \"<name>\" }}, or leave the setting out and ask the person to type it in the \
+         record's own form",
+        found.join(", ")
+    )))
+}
+
+/// The arguments of `call` as her log keeps them, for good: of the records she proposes, each credential typed into the
+/// settings of a provider is `<redacted>`, and so is a definition nothing can be told of.
+pub(crate) async fn logged_arguments(gateway: &Gateway, call: &ToolCall) -> OpaqueJson {
+    let Some(mut arguments) = call
+        .arguments
+        .as_ref()
+        .filter(|_| ["propose_roster_edit", "propose_resources_apply"].contains(&&*call.name))
+        .map(|arguments| arguments.as_ref().clone())
+    else {
+        return OpaqueJson::capture(&call.arguments).unwrap_or_default();
+    };
+    let reports = crate::providers::every_host(gateway)
+        .await
+        .unwrap_or_default();
+    if let Some(arguments) = TryAsMut::<Map>::try_as_mut(&mut arguments) {
+        hide_definition(arguments, &reports);
+        if let Some(records) = arguments.get_mut("records") {
+            match TryAsMut::<List>::try_as_mut(records) {
+                Some(records) => {
+                    for record in records.iter_mut() {
+                        match TryAsMut::<Map>::try_as_mut(record) {
+                            Some(record) => hide_definition(record, &reports),
+                            None => *record = Value::from(REDACTED),
+                        }
+                    }
+                }
+                None => *records = Value::from(REDACTED),
+            }
+        }
+    }
+    OpaqueJson::capture(guatiao_serde::Serializable::from(&arguments)).unwrap_or_default()
+}
+
+/// Hides the credentials of the `definition` that `record` holds, by the family its `kind` names.
+fn hide_definition(record: &mut Map, reports: &ai6::providers::Reports) {
+    let family = record
+        .get("kind")
+        .and_then(TryAsRef::<str>::try_as_ref)
+        .and_then(ai6::directorates::m::config::family_of_kind);
+    let Some(definition) = record.get_mut("definition") else {
+        return;
+    };
+    let shown = family.and_then(|family| {
+        TryAsRef::<Map>::try_as_ref(definition)?;
+        let mut shown = ai6::StoredRecord::from_value(definition).ok()?;
+        crate::config_secrets::hide_credentials(family, &mut shown, reports);
+        Some(shown.value().clone())
+    });
+    *definition = shown.unwrap_or_else(|| Value::from(REDACTED));
+}
+
 /// `propose_roster_edit`: when saving the record approves what stood in it before, the card says so and the person's
 /// Confirm says yes to that. Anything else the roster has to say of the record it says when it is confirmed.
 async fn roster_edit(
@@ -232,6 +332,11 @@ async fn roster_edit(
     let Some(definition) = &draft.call.body else {
         return Ok(());
     };
+    no_credential(
+        gateway,
+        &[(kind.to_owned(), key.to_owned(), definition.clone())],
+    )
+    .await?;
     let body = OpaqueJson::capture(DryEdit {
         dry_run: true,
         replace: [format!("{kind}/{key}")],
@@ -280,6 +385,18 @@ async fn apply(
         .as_ref()
         .and_then(read)
         .expect("an apply sends its records");
+    let written: ProposedRecords = draft
+        .call
+        .body
+        .as_ref()
+        .and_then(read)
+        .expect("an apply sends its records");
+    let written: Vec<_> = written
+        .records
+        .into_iter()
+        .map(|record| (record.kind, record.key, record.definition))
+        .collect();
+    no_credential(gateway, &written).await?;
     body.insert("dry_run", true);
     let (status, value) = ask(
         gateway,

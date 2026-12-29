@@ -409,6 +409,23 @@ fn references(value: &ai6::guatiao::Value, into: &mut BTreeSet<String>) {
     }
 }
 
+/// Where a credential is written as a text in the settings of a provider that `definition`, the record `key` of
+/// `record`, chose, as an answer names it: never the text. A pool's are not looked for.
+pub(crate) fn written_places(
+    (record, key): (ConfigRecord, &str),
+    definition: &StoredRecord,
+    reports: &ai6::providers::Reports,
+) -> Vec<String> {
+    if record == ConfigRecord::Pool || !MOVING.contains(&record) {
+        return Vec::new();
+    }
+    written((record, key), &ConfigScope::Global, definition, reports)
+        .unwrap_or_default()
+        .iter()
+        .map(|found| spoken(&found.place))
+        .collect()
+}
+
 /// Finds the credentials written in `definition`, the record `key` of `record`, and, unless `dry_run`, asks the Stations
 /// of the scope's key to put each. `Ok(Ok(None))` when there is none.
 ///

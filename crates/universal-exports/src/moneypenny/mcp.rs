@@ -789,11 +789,12 @@ pub(crate) async fn endpoint(
                 }
             }
             let write = actions::write_tools().iter().find(|tool| tool.name == name);
+            let arguments = actions::logged_arguments(&gateway, &call).await;
             assistant.log_tool(
                 &granted.conversation_id,
                 name,
                 ai6::AssistantLogEvent::ToolCall(Some(ai6::wire::assistant_events::ToolCall {
-                    arguments: ai6::wire::OpaqueJson::capture(&call.arguments).unwrap_or_default(),
+                    arguments,
                 })),
             );
             let started = std::time::Instant::now();
