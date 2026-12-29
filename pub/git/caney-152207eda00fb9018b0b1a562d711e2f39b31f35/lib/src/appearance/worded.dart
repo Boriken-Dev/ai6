@@ -1,0 +1,457 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../plots/plot_words.dart';
+import '../shell/anywhere_key.dart';
+import '../shell/layout.dart' show PanelPlacement;
+import '../shell/notices.dart' show NoticeKind;
+import '../shell/shell_words.dart';
+import '../sign_in/model.dart' show SignInMethodKind, SignInStrings;
+import '../windows/app_windows.dart' show WindowRefusal;
+import 'words.dart';
+
+/// caney's classes of words, saying what [AppWords] holds under `shell.`, `plot.` and `signin.`.
+extension CaneyWords on AppWords {
+  ShellWords get shell => _Shell(this);
+
+  PlotWords get plots => _Plots(this);
+
+  /// For `SignInScreen` and `SignInFlow`, which take their words as an argument.
+  SignInStrings get signInStrings {
+    String word(String key) => this('signin.$key');
+    return SignInStrings(
+      heading: word('heading'),
+      account: word('account'),
+      password: word('password'),
+      code: word('code'),
+      recoveryCode: word('recoveryCode'),
+      submit: word('submit'),
+      working: word('working'),
+      signedIn: word('signedIn'),
+      signingInAs: (account) => account.isEmpty
+          ? word('continuing')
+          : this('signin.signingInAs', {'account': account}),
+      chooseMethod: word('chooseMethod'),
+      waitMessage: word('waitMessage'),
+      waitCountdown: (seconds) => count('signin.waitCountdown', seconds),
+      waitOver: word('waitOver'),
+      failed: word('failed'),
+      certificateNote: word('certificateNote'),
+      certificateRetry: word('certificateRetry'),
+      passkeyButton: word('passkeyButton'),
+      passkeyUnavailable: word('passkeyUnavailable'),
+      passkeyCancelled: word('passkeyCancelled'),
+      showPassword: word('showPassword'),
+      hidePassword: word('hidePassword'),
+      startAgain: word('startAgain'),
+      proxyNote: word('proxyNote'),
+      proxyButton: word('proxyButton'),
+      certificateMethod: word('certificateMethod'),
+      proxyMethod: word('proxyMethod'),
+      passkeyMethod: word('passkeyMethod'),
+      loading: word('loading'),
+      unreachable: word('unreachable'),
+      retry: word('retry'),
+      nothingSetUp: word('nothingSetUp'),
+      notUsable: word('notUsable'),
+      timeUp: word('timeUp'),
+      setupAllowed: word('setupAllowed'),
+      setupAction: word('setupAction'),
+      setupAdministrator: word('setupAdministrator'),
+      unknownReason: word('unknownReason'),
+      continuing: word('continuing'),
+      certificateMissing: word('certificateMissing'),
+      accessKey: word('accessKey'),
+      accountMethod: word('accountMethod'),
+      showAccessKey: word('showAccessKey'),
+      hideAccessKey: word('hideAccessKey'),
+      refusal: (reason, method) => switch (reason) {
+        'failed' => switch (method) {
+          null => word('failed'),
+          SignInMethodKind.password => word('refused.password'),
+          SignInMethodKind.totp => word('refused.totp'),
+          SignInMethodKind.recoveryCode => word('refused.recoveryCode'),
+          SignInMethodKind.passkey => word('refused.passkey'),
+          SignInMethodKind.certificate => word('refused.certificate'),
+          SignInMethodKind.proxy => word('refused.proxy'),
+          SignInMethodKind.accessKey => word('refused.accessKey'),
+          SignInMethodKind.account => word('refused.account'),
+        },
+        'ended' ||
+        'not_offered' ||
+        'too_many_attempts' ||
+        'unavailable' ||
+        'no_certificate' ||
+        'certificate_expired' ||
+        'certificate_not_enrolled' ||
+        'disabled' => word(reason),
+        _ => null,
+      },
+    );
+  }
+}
+
+final class _Shell extends ShellWords {
+  const _Shell(this.words);
+
+  final AppWords words;
+
+  String _word(String key, [Map<String, Object?> args = const {}]) =>
+      words('shell.$key', args);
+  String _count(String key, num n, [Map<String, Object?> args = const {}]) =>
+      words.count('shell.$key', n, args);
+  String _time(Duration time) => time.inSeconds < 120
+      ? _word('seconds', {'n': time.inSeconds})
+      : _word('minutes', {'n': time.inMinutes});
+
+  @override
+  String get sections => _word('sections');
+  @override
+  String badge(int count) => _count('badge', count);
+  @override
+  String get resize => _word('resize');
+  @override
+  String get resizeHint => _word('resizeHint');
+  @override
+  String pixels(int count) => _count('pixels', count);
+  @override
+  String get paletteLabel => _word('paletteLabel');
+  @override
+  String get paletteHint => _word('paletteHint');
+  @override
+  String get paletteNothing => _word('paletteNothing');
+  @override
+  String get paletteSearching => _word('paletteSearching');
+  @override
+  String get paletteFailed => _word('paletteFailed');
+  @override
+  String get dismissNotice => _word('dismissNotice');
+  @override
+  String noticesWaiting(int count) => _count('noticesWaiting', count);
+  @override
+  String noticeKind(NoticeKind kind) => switch (kind) {
+    NoticeKind.info => '',
+    NoticeKind.success => _word('noticeSuccess'),
+    NoticeKind.warning => _word('noticeWarning'),
+    NoticeKind.error => _word('noticeError'),
+  };
+  @override
+  String paletteResults(int count) => _count('paletteResults', count);
+  @override
+  String paletteFirst(int shown, int count) =>
+      _word('paletteFirst', {'shown': shown, 'total': count});
+  @override
+  String withKeys(String what, String keys) =>
+      _word('withKeys', {'what': what, 'keys': keys});
+  @override
+  String get more => _word('more');
+  @override
+  String get resizeSide => _word('resizeSide');
+  @override
+  String resizePanel(String title) => _word('resizePanel', {'title': title});
+  @override
+  String get panelWindow => _word('panelWindow');
+  @override
+  String get panelBack => _word('panelBack');
+  @override
+  String windowRefused(WindowRefusal? why) =>
+      _word(why == WindowRefusal.blocked ? 'windowBlocked' : 'windowRefused');
+  @override
+  String get tryAgain => _word('tryAgain');
+  @override
+  String get closeDialog => _word('closeDialog');
+  @override
+  String get shortcutPress => _word('shortcutPress');
+  @override
+  String shortcutChange(String what, String keys) =>
+      _word('shortcutChange', {'what': what, 'keys': keys});
+  @override
+  String shortcutReset(String keys) => _word('shortcutReset', {'keys': keys});
+  @override
+  String get shortcutUnusable => _word('shortcutUnusable');
+  @override
+  String shortcutKept(String keys, String what) =>
+      _word('shortcutKept', {'keys': keys, 'what': what});
+  @override
+  String shortcutTaken(String keys, String what) =>
+      _word('shortcutTaken', {'keys': keys, 'what': what});
+  @override
+  String shortcutTakeAway(String keys) =>
+      _word('shortcutTakeAway', {'keys': keys});
+  @override
+  String get shortcutNone => _word('shortcutNone');
+  @override
+  String? shortcutAnywhere(AnywhereKey key) => switch (key.state) {
+    AnywhereKeyState.on => switch (key.chosen) {
+      final keys? => _word('anywhereChosen', {'keys': keys}),
+      null => null,
+    },
+    AnywhereKeyState.taken => _word('anywhereTaken'),
+    AnywhereKeyState.waiting => _word('anywhereWaiting'),
+    AnywhereKeyState.refused => _word('anywhereRefused'),
+    AnywhereKeyState.unusable => _word('anywhereUnusable'),
+    AnywhereKeyState.notHere => _word('anywhereNotHere'),
+  };
+  @override
+  String get linkOpen => _word('linkOpen');
+  @override
+  String get linkNewTab => _word('linkNewTab');
+  @override
+  String get linkNewWindow => _word('linkNewWindow');
+  @override
+  String get linkCopy => _word('linkCopy');
+  @override
+  String get linkNotCopied => _word('linkNotCopied');
+  @override
+  String get copyCommand => _word('copyCommand');
+  @override
+  String get copied => _word('copied');
+  @override
+  String get copyRefused => _word('copyRefused');
+  @override
+  String secretShow(String name) => _word('secretShow', {'name': name});
+  @override
+  String secretHide(String name) => _word('secretHide', {'name': name});
+  @override
+  String secretCopy(String name) => _word('secretCopy', {'name': name});
+  @override
+  String secretHidden(String name) => _word('secretHidden', {'name': name});
+  @override
+  String get secretWaiting => _word('secretWaiting');
+  @override
+  String get secretRefused => _word('secretRefused');
+  @override
+  String get secretFailed => _word('secretFailed');
+  @override
+  String get secretNotCopied => _word('secretNotCopied');
+  @override
+  String secretCopied(Duration after) =>
+      _word('secretCopied', {'time': _time(after)});
+  @override
+  String secretCopiedIfFocused(Duration after) =>
+      _word('secretCopiedIfFocused', {'time': _time(after)});
+  @override
+  String get secretCopiedStays => _word('secretCopiedStays');
+  @override
+  String get secretClear => _word('secretClear');
+  @override
+  String get secretCleared => _word('secretCleared');
+  @override
+  String get selectAll => _word('selectAll');
+  @override
+  String selectRow(String? name) => name == null
+      ? _word('selectRow')
+      : _word('selectRowNamed', {'name': name});
+  @override
+  String sortedBy(String label, {required bool ascending}) => _word(
+    ascending ? 'sortedAscending' : 'sortedDescending',
+    {'label': label},
+  );
+  @override
+  String tabPlace(int place, int count) =>
+      _word('tabPlace', {'place': place, 'total': count});
+  @override
+  String tabMoved(String label, int place, int count) =>
+      _word('tabMoved', {'label': label, 'place': place, 'total': count});
+  @override
+  String tabsMore(int count) => _count('tabsMore', count);
+  @override
+  String get tabAdd => _word('tabAdd');
+  @override
+  String get tabRename => _word('tabRename');
+  @override
+  String get tabClose => _word('tabClose');
+  @override
+  String tabMove({required bool right}) =>
+      _word(right ? 'tabMoveRight' : 'tabMoveLeft');
+  @override
+  String get tabName => _word('tabName');
+  @override
+  String get menuLoading => _word('menuLoading');
+  @override
+  String get menuFailed => _word('menuFailed');
+  @override
+  String get menuEmpty => _word('menuEmpty');
+  @override
+  String treeRow(
+    String name, {
+    required int level,
+    required int place,
+    required int count,
+    required bool? open,
+  }) => [
+    _word('treeRow', {
+      'name': name,
+      'level': level,
+      'place': place,
+      'total': count,
+    }),
+    if (open != null) _word(open ? 'treeRowOpen' : 'treeRowClosed'),
+  ].join(', ');
+  @override
+  String treeArrow(String name, {required bool open}) =>
+      _word(open ? 'treeArrowClose' : 'treeArrowOpen', {'name': name});
+  @override
+  String get treeOpen => _word('treeOpen');
+  @override
+  String treeFailed(Object reason) => _word('treeFailed', {'reason': reason});
+  @override
+  String get treeAgain => _word('treeAgain');
+  @override
+  String get treeNoMatch => _word('treeNoMatch');
+  @override
+  String get treePartly => _word('treePartly');
+  @override
+  String get openMenu => _word('openMenu');
+  @override
+  String get showControls => _word('showControls');
+  @override
+  String get terminal => _word('terminal');
+  @override
+  String get terminalCopy => _word('terminalCopy');
+  @override
+  String get terminalPaste => _word('terminalPaste');
+  @override
+  String get terminalSelectAll => _word('terminalSelectAll');
+  @override
+  String get terminalFind => _word('terminalFind');
+  @override
+  String get terminalFindOlder => _word('terminalFindOlder');
+  @override
+  String get terminalFindNewer => _word('terminalFindNewer');
+  @override
+  String get terminalFindClose => _word('terminalFindClose');
+  @override
+  String terminalMatches(int at, int count, {bool more = false}) => count == 0
+      ? _word('terminalNotFound')
+      : _word(more ? 'terminalMatchesMore' : 'terminalMatches', {
+          'at': at,
+          'total': count,
+        });
+  @override
+  String get terminalLeave => _word('terminalLeave');
+  @override
+  String terminalLinesBefore(int count) => _count('terminalLinesBefore', count);
+  @override
+  String terminalArrow(AxisDirection to) => _word(switch (to) {
+    AxisDirection.up => 'terminalUp',
+    AxisDirection.down => 'terminalDown',
+    AxisDirection.left => 'terminalLeft',
+    AxisDirection.right => 'terminalRight',
+  });
+  @override
+  String get terminalReset => _word('terminalReset');
+  @override
+  String get terminalBigger => _word('terminalBigger');
+  @override
+  String get terminalSmaller => _word('terminalSmaller');
+  @override
+  String get terminalNormalSize => _word('terminalNormalSize');
+  @override
+  String terminalOpenLink(String host) =>
+      _word('terminalOpenLink', {'host': host});
+  @override
+  String get terminalCopyLink => _word('terminalCopyLink');
+  @override
+  String terminalLinkKeys({required bool apple}) =>
+      _word(apple ? 'terminalLinkKeysApple' : 'terminalLinkKeys');
+  @override
+  String get terminalLinkRefused => _word('terminalLinkRefused');
+  @override
+  String terminalCopyAsked(int characters, {int lines = 1}) {
+    final what = {'characters': _count('characters', characters)};
+    return lines > 1
+        ? _count('terminalCopyAskedLines', lines, what)
+        : _word('terminalCopyAsked', what);
+  }
+
+  @override
+  String get terminalAlways => _word('terminalAlways');
+  @override
+  String get terminalDont => _word('terminalDont');
+  @override
+  String get terminalCopiesOver => _word('terminalCopiesOver');
+  @override
+  String terminalPasteAsked(int lines) => _count('terminalPasteAsked', lines);
+  @override
+  String get terminalPasteUnasked => _word('terminalPasteUnasked');
+  @override
+  String get terminalTakesNothing => _word('terminalTakesNothing');
+  @override
+  String get terminalNothingToPaste => _word('terminalNothingToPaste');
+  @override
+  String get terminalPasteRefused => _word('terminalPasteRefused');
+  @override
+  String get terminalPasteLate => _word('terminalPasteLate');
+  @override
+  String get terminalCopyRefused => _word('terminalCopyRefused');
+  @override
+  String get panelMenu => _word('panelMenu');
+  @override
+  String get panelPlace => _word('panelPlace');
+  @override
+  String panelPlacement(PanelPlacement? placement) => _word(switch (placement) {
+    null => 'placeAuto',
+    PanelPlacement.side => 'placeSide',
+    PanelPlacement.sheet => 'placeSheet',
+    PanelPlacement.fullScreen => 'placeFullScreen',
+    PanelPlacement.window => 'placeWindow',
+    PanelPlacement.hidden => 'placeHidden',
+  });
+  @override
+  String get panelFocus => _word('panelFocus');
+  @override
+  String get panelRestore => _word('panelRestore');
+  @override
+  String get panelClose => _word('panelClose');
+
+  @override
+  bool operator ==(Object other) => other is _Shell && other.words == words;
+
+  @override
+  int get hashCode => words.hashCode;
+}
+
+final class _Plots extends PlotWords {
+  const _Plots(this.words);
+
+  final AppWords words;
+
+  String _word(String key, [Map<String, Object?> args = const {}]) =>
+      words('plot.$key', args);
+
+  @override
+  String cell(String row, String column, String value) =>
+      _word('cell', {'row': row, 'column': column, 'value': value});
+  @override
+  String point(String at, String value) =>
+      _word('point', {'at': at, 'value': value});
+  @override
+  String between(String from, String to) =>
+      _word('between', {'from': from, 'to': to});
+  @override
+  String get missing => _word('missing');
+  @override
+  String get gridHint => _word('gridHint');
+  @override
+  String get nextColumn => _word('nextColumn');
+  @override
+  String get previousColumn => _word('previousColumn');
+  @override
+  String get nextRow => _word('nextRow');
+  @override
+  String get previousRow => _word('previousRow');
+  @override
+  String get position => _word('position');
+  @override
+  String get rangeStart => _word('rangeStart');
+  @override
+  String get rangeEnd => _word('rangeEnd');
+  @override
+  String get seriesHint => _word('seriesHint');
+
+  @override
+  bool operator ==(Object other) => other is _Plots && other.words == words;
+
+  @override
+  int get hashCode => words.hashCode;
+}
