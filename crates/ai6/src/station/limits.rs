@@ -2301,8 +2301,9 @@ pub struct LedgerSettings {
     #[map(default = LedgerSettings::default().subagent_text_bytes)]
     #[builder(rank = "descending")]
     pub subagent_text_bytes: Limit,
-    /// Lines of one Mission's ledger held while the Registry refuses them, at least 1; past it the
-    /// oldest go, and a line in the ledger says how many. `none` holds them all, in memory.
+    /// Lines of one Mission's ledger held after the Registry refused a write of it, at least 1;
+    /// past it the oldest go, and a line in the ledger says how many. `none` holds them all, in
+    /// memory. A ledger whose writes are taken loses no line, whatever the number.
     #[schema(title = "Ledger lines held for the Registry")]
     #[map(default = LedgerSettings::default().held_lines)]
     pub held_lines: Limit,

@@ -77,6 +77,9 @@ pub(super) struct MissionLedger {
     /// Lines dropped, the oldest first, while the Registry refused them, that no written line
     /// tells of yet.
     dropped: usize,
+    /// Whether the last write that ended was refused: only then are the lines held to
+    /// `[ledger] held_lines`.
+    refused: bool,
     oldest: Option<Instant>,
     /// Whether a turn is open: a prompt was written and no turn end after it.
     open: bool,
@@ -146,6 +149,7 @@ impl MissionLedger {
             ),
             pending: Vec::new(),
             dropped: 0,
+            refused: false,
             oldest: None,
             open: false,
             calls: 0,
@@ -380,8 +384,12 @@ impl MissionLedger {
         self.oldest.get_or_insert_with(Instant::now);
     }
 
-    /// Drops the oldest lines past `[ledger] held_lines` and counts them.
+    /// Drops the oldest lines past `[ledger] held_lines` and counts them, when the Registry does not
+    /// take them. A write that hangs ends refused at the Registry's own timeout.
     fn drop_past_the_bound(&mut self) {
+        if !self.refused {
+            return;
+        }
         let most = self.settings.held_lines.or_max();
         let over = self.pending.len().saturating_sub(most);
         self.pending.drain(..over);
@@ -437,7 +445,10 @@ impl MissionLedger {
     /// since, so the order holds, and is kept for the next write.
     fn settle(&mut self, batch: Batch, written: std::io::Result<()>) {
         match written {
-            Ok(()) => self.redactions = batch.redactions,
+            Ok(()) => {
+                self.redactions = batch.redactions;
+                self.refused = false;
+            }
             Err(error) => {
                 tracing::error!(
                     "Mission {}: its Run ledger was not written: {error}",
@@ -450,6 +461,7 @@ impl MissionLedger {
                     self.pending.remove(0);
                     self.dropped += batch.dropped;
                 }
+                self.refused = true;
                 self.drop_past_the_bound();
                 self.oldest = batch.oldest.or(self.oldest);
             }
@@ -1929,5 +1941,31 @@ mod tests {
         ledger.event(None, &text("part 6"), 6.0);
         ledger.write(store.as_ref(), 7.0);
         assert_eq!(store.lines(MISSION).len(), 5);
+        // Taken again, the Registry is asked for every line, however many wait for one write.
+        for index in 7..12 {
+            ledger.event(None, &text(&format!("part {index}")), 8.0);
+        }
+        ledger.write(store.as_ref(), 9.0);
+        assert_eq!(store.lines(MISSION).len(), 10);
+    }
+
+    #[test]
+    fn a_ledger_whose_writes_are_taken_loses_no_line_whatever_the_number_held() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, _begun) = SlowStore::new(root.path(), "none");
+        let mut one = settings(100);
+        one.held_lines = Limit::at(1);
+        let mut ledger = opened(&store.held, &[], &one);
+        ledger.prompt(None, "go", 1.0);
+        for index in 0..5 {
+            ledger.event(None, &text(&format!("part {index}")), 2.0);
+        }
+        ledger.write(store.as_ref(), 3.0);
+        let lines = store.lines(MISSION);
+        assert_eq!(lines.len(), 6, "{lines:?}");
+        assert!(
+            lines.iter().all(|line| !line.contains("left out")),
+            "{lines:?}"
+        );
     }
 }
