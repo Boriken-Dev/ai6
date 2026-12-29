@@ -1918,8 +1918,10 @@ async fn a_confirmed_roster_edit_goes_through_the_roster_with_its_checks_and_aud
     let frames = receive_until(&mut app, |frame| frame["type"] == "error").await;
     assert_eq!(frames.last().unwrap()["code"], "conflict");
 
-    // An edit the roster refuses fails with its reason, and nothing changes.
+    // An edit the roster refuses fails with its reason, and nothing changes. The roster was asked what the record
+    // would approve when the card was made, and refused it then as well.
     let revision = source.revision("").unwrap();
+    assert_eq!(audits(&served, "roster.refused").len(), 1);
     app.send(WsMessage::Text(
         json!({"type": "confirm", "proposal": bad_id})
             .to_string()
@@ -1937,7 +1939,7 @@ async fn a_confirmed_roster_edit_goes_through_the_roster_with_its_checks_and_aud
         "{failed}"
     );
     assert_eq!(source.revision("").unwrap(), revision);
-    assert_eq!(audits(&served, "roster.refused").len(), 1);
+    assert_eq!(audits(&served, "roster.refused").len(), 2);
     assert_eq!(audits(&served, "moneypenny.confirmed").len(), 2);
 }
 
