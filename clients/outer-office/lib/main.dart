@@ -94,6 +94,7 @@ import 'settings/oo_config.dart';
 import 'settings/oo_schema.dart';
 import 'widgets/oo_data_table.dart' show OoDensity, OoTablePreferences;
 import 'settings/oo_config_file.dart';
+import 'settings/settings_folder.dart';
 import 'shell/demo_documents.dart';
 import 'shell/oo_markdown.dart' show OoDocument;
 import 'shell/attention_summary.dart';
@@ -258,6 +259,8 @@ Future<void> _startDesktop() async {
   trustDesktopCa(config);
   OoRouteLimits.current = config.routeLimits;
   OoArtLimits.current = config.art;
+  // Before the first read of a preference.
+  await carryOverSettings();
   final appearance = AppearancePreferences(SharedPreferences.getInstance());
   final board = MissionBoard(
     apiOrigin: _apiOrigin(config),

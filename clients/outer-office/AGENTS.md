@@ -87,6 +87,12 @@ an export. Moneypenny's picture is her portrait, not the drawn mark.
   made elsewhere while a transfer is in progress. The device keeps the last look and mode for
   pre-sign-in display. Earlier appearance, table and chat keys are removed after transfer.
 
+## The preferences folder on Windows
+
+`shared_preferences` keeps its file under `%APPDATA%\CompanyName\ProductName`, both from `windows/runner/Runner.rc`, so a
+change of either moves it. `carryOverSettings` (`lib/settings/settings_folder_io.dart`) copies the former publisher's folder
+before the first read of a preference; a further change of name needs the same there.
+
 ## The shared chat
 
 Moneypenny's chat (`lib/assistant/assistant_panel.dart`, and so every placement and her window)
