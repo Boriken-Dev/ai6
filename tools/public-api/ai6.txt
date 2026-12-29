@@ -13,6 +13,7 @@ pub use ai6::AuthorizationRequest
 pub use ai6::Authorizer
 pub use ai6::Bucket
 pub use ai6::BucketStatus
+pub use ai6::CANCELLED_EVENT
 pub use ai6::CacheLifetime
 pub use ai6::Change
 pub use ai6::ChangeLog
@@ -8538,7 +8539,7 @@ pub fn ai6::directorates::registry::backend::BriefStore::promote_mission_proposa
 pub fn ai6::directorates::registry::backend::BriefStore::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::backend::BriefStore::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::backend::BriefStore::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::backend::BriefStore::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::backend::BriefStore::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::backend::BriefStore::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::backend::BriefStore::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::backend::BriefStore::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -8573,7 +8574,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::promote_mission_proposal(&
 pub fn ai6::directorates::registry::sql::SqlRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -8608,7 +8609,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::promote_mission_proposa
 pub fn ai6::directorates::registry::store::FileRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::store::FileRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::store::FileRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -9112,7 +9113,7 @@ pub fn ai6::directorates::registry::backend::RunStore::request_probe_on(&self, &
 pub fn ai6::directorates::registry::backend::RunStore::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::backend::RunStore::run_counts(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>>
 pub fn ai6::directorates::registry::backend::RunStore::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
-pub fn ai6::directorates::registry::backend::RunStore::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::backend::RunStore::settle_results(&self, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::backend::RunStore::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::backend::RunStore::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 impl ai6::directorates::registry::runs::RunStore for ai6::directorates::registry::sql::SqlRegistry
@@ -9134,7 +9135,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe_on(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run_counts(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 impl ai6::directorates::registry::runs::RunStore for ai6::directorates::registry::store::FileRegistry
@@ -9156,7 +9157,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::request_probe_on(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::run_counts(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
-pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub trait ai6::directorates::registry::backend::SealedStore
@@ -11101,6 +11102,9 @@ pub ai6::directorates::registry::mission_issues::ReplyState::Delivered
 pub ai6::directorates::registry::mission_issues::ReplyState::Ignored
 pub ai6::directorates::registry::mission_issues::ReplyState::Pending
 pub ai6::directorates::registry::mission_issues::ReplyState::Reopening
+pub struct ai6::directorates::registry::mission_issues::DroppedReplies
+pub ai6::directorates::registry::mission_issues::DroppedReplies::count: u64
+pub ai6::directorates::registry::mission_issues::DroppedReplies::last: alloc::string::String
 pub struct ai6::directorates::registry::mission_issues::IssueLink
 pub ai6::directorates::registry::mission_issues::IssueLink::branch: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::mission_issues::IssueLink::item: alloc::string::String
@@ -11148,12 +11152,16 @@ pub ai6::directorates::registry::mission_issues::IssueReply::author: alloc::stri
 pub ai6::directorates::registry::mission_issues::IssueReply::author_id: alloc::string::String
 pub ai6::directorates::registry::mission_issues::IssueReply::body: alloc::string::String
 pub ai6::directorates::registry::mission_issues::IssueReply::created: alloc::string::String
+pub ai6::directorates::registry::mission_issues::IssueReply::dropped: core::option::Option<ai6::directorates::registry::mission_issues::DroppedReplies>
 pub ai6::directorates::registry::mission_issues::IssueReply::id: alloc::string::String
 pub ai6::directorates::registry::mission_issues::IssueReply::item: alloc::string::String
 pub ai6::directorates::registry::mission_issues::IssueReply::mission_id: alloc::string::String
 pub ai6::directorates::registry::mission_issues::IssueReply::operator: bool
 pub ai6::directorates::registry::mission_issues::IssueReply::state: ai6::directorates::registry::mission_issues::ReplyState
 pub ai6::directorates::registry::mission_issues::IssueReply::tracker: alloc::string::String
+impl ai6::directorates::registry::mission_issues::IssueReply
+pub fn ai6::directorates::registry::mission_issues::IssueReply::has_text(&self) -> bool
+pub fn ai6::directorates::registry::mission_issues::IssueReply::mark(&self) -> alloc::string::String
 pub struct ai6::directorates::registry::mission_issues::IssueSnapshot
 pub ai6::directorates::registry::mission_issues::IssueSnapshot::body: alloc::string::String
 pub ai6::directorates::registry::mission_issues::IssueSnapshot::labels: alloc::vec::Vec<alloc::string::String>
@@ -12700,7 +12708,7 @@ pub fn ai6::directorates::registry::runs::RunStore::request_probe_on(&self, &str
 pub fn ai6::directorates::registry::runs::RunStore::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::runs::RunStore::run_counts(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>>
 pub fn ai6::directorates::registry::runs::RunStore::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
-pub fn ai6::directorates::registry::runs::RunStore::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::runs::RunStore::settle_results(&self, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::runs::RunStore::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::runs::RunStore::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 impl ai6::directorates::registry::runs::RunStore for ai6::directorates::registry::sql::SqlRegistry
@@ -12722,7 +12730,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe_on(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run_counts(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 impl ai6::directorates::registry::runs::RunStore for ai6::directorates::registry::store::FileRegistry
@@ -12744,7 +12752,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::request_probe_on(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::run_counts(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
-pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::runs::judged_run(impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::registry::runs::RunRecord>, &str, core::option::Option<&str>, ai6::directorates::registry::runs::Judging, impl core::ops::function::FnOnce(&str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Lease>>) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -13348,7 +13356,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe_on(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run_counts(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 impl ai6::directorates::registry::sealed::SealedStore for ai6::directorates::registry::sql::SqlRegistry
@@ -13431,7 +13439,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::promote_mission_proposal(&
 pub fn ai6::directorates::registry::sql::SqlRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -13885,7 +13893,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::request_probe_on(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::run_counts(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
-pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 impl ai6::directorates::registry::sealed::SealedStore for ai6::directorates::registry::store::FileRegistry
@@ -13968,7 +13976,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::promote_mission_proposa
 pub fn ai6::directorates::registry::store::FileRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::store::FileRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::store::FileRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -14182,7 +14190,7 @@ pub fn ai6::directorates::registry::store::BriefStore::promote_mission_proposal(
 pub fn ai6::directorates::registry::store::BriefStore::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::store::BriefStore::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::store::BriefStore::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::store::BriefStore::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::BriefStore::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::BriefStore::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::BriefStore::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::BriefStore::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -14217,7 +14225,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::promote_mission_proposal(&
 pub fn ai6::directorates::registry::sql::SqlRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -14252,7 +14260,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::promote_mission_proposa
 pub fn ai6::directorates::registry::store::FileRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::store::FileRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::store::FileRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -14315,6 +14323,8 @@ pub fn ai6::directorates::registry::store::FileRegistry::headquarters(&self) -> 
 pub fn ai6::directorates::registry::store::FileRegistry::set_station_settings(&self, &str, &ai6::directorates::registry::store::StationSettings) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::directorates::registry::store::FileRegistry::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
+pub fn ai6::directorates::registry::store::recorded_window(&ai6::directorates::registry::store::Brief) -> core::option::Option<&str>
+pub fn ai6::directorates::registry::store::window_run<R>(&R, &str, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>> where R: ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::runs::RunStore + ?core::marker::Sized
 pub mod ai6::directorates::registry::subtree
 #[non_exhaustive] pub enum ai6::directorates::registry::subtree::LeaseClaim
 pub ai6::directorates::registry::subtree::LeaseClaim::Capped(ai6::directorates::registry::subtree::CapRefusal)
@@ -15003,6 +15013,7 @@ impl ai6::directorates::section_00::agent::TokenCapRefusal
 pub fn ai6::directorates::section_00::agent::TokenCapRefusal::into_text(self) -> core::option::Option<alloc::string::String>
 impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::section_00::agent::TokenCapRefusal
 pub fn ai6::directorates::section_00::agent::TokenCapRefusal::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub const ai6::directorates::section_00::agent::OWN_TURN_EVENT: &str
 pub const ai6::directorates::section_00::agent::READ_CLEARANCE: &str
 pub const ai6::directorates::section_00::agent::TOOL_FAILED_EVENT: &str
 pub trait ai6::directorates::section_00::agent::AgentHandler: ai6::directorates::section_00::agent::AgentHandlerOffers + core::marker::Send + core::marker::Sync
@@ -23125,7 +23136,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::request_probe_on(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::run_counts(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
-pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 impl ai6::directorates::registry::sealed::SealedStore for ai6::directorates::registry::store::FileRegistry
@@ -23208,7 +23219,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::promote_mission_proposa
 pub fn ai6::directorates::registry::store::FileRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::store::FileRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::store::FileRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -25696,7 +25707,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe_on(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run_counts(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 impl ai6::directorates::registry::sealed::SealedStore for ai6::directorates::registry::sql::SqlRegistry
@@ -25779,7 +25790,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::promote_mission_proposal(&
 pub fn ai6::directorates::registry::sql::SqlRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -26857,6 +26868,7 @@ pub const ai6::NO_APPROVAL_REASON: &str
 pub const ai6::NO_OPERATION: &str
 pub const ai6::NO_REVIEW: &str
 pub const ai6::OPERATION_ACTIONS: &[&str]
+pub const ai6::OWN_TURN_EVENT: &str
 pub const ai6::PREFER_KIND: &str
 pub const ai6::PROJECT_DIRECTORIES: [&str; 4]
 pub const ai6::PROJECT_FILES: [&str; 5]
@@ -27341,7 +27353,7 @@ pub fn ai6::BriefStore::promote_mission_proposal(&self, &str, &str, &str) -> cor
 pub fn ai6::BriefStore::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::BriefStore::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::BriefStore::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::BriefStore::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
+pub fn ai6::BriefStore::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::BriefStore::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::BriefStore::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::BriefStore::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -27376,7 +27388,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::promote_mission_proposal(&
 pub fn ai6::directorates::registry::sql::SqlRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::sql::SqlRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::sql::SqlRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::sql::SqlRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::sql::SqlRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -27411,7 +27423,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::promote_mission_proposa
 pub fn ai6::directorates::registry::store::FileRegistry::read_claimed(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::Brief>>
 pub fn ai6::directorates::registry::store::FileRegistry::recover(&self, &ai6::directorates::registry::store::Lease, u32, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::LeaseRecovery>>
 pub fn ai6::directorates::registry::store::FileRegistry::reenter_brief(&self, &ai6::directorates::registry::store::Brief, &ai6::directorates::registry::mission_ids::MissionEntry, &dyn core::ops::function::Fn(&ai6::directorates::registry::store::Brief) -> bool) -> core::io::error::Result<ai6::directorates::registry::store::Reentry>
-pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool) -> core::io::error::Result<bool>
+pub fn ai6::directorates::registry::store::FileRegistry::refile_lost(&self, &str, &ai6::directorates::registry::outcome::MissionOutcome, bool, core::option::Option<&str>) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::reject_mission_proposal(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::store::MissionProposal>
 pub fn ai6::directorates::registry::store::FileRegistry::rename_mission(&self, &str, &str) -> core::io::error::Result<ai6::directorates::registry::mission_ids::MissionHandle>
 pub fn ai6::directorates::registry::store::FileRegistry::renew(&self, &str, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -27737,7 +27749,7 @@ pub fn ai6::RunStore::request_probe_on(&self, &str, &str, core::option::Option<&
 pub fn ai6::RunStore::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::RunStore::run_counts(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>>
 pub fn ai6::RunStore::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
-pub fn ai6::RunStore::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
+pub fn ai6::RunStore::settle_results(&self, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::RunStore::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::RunStore::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 impl ai6::directorates::registry::runs::RunStore for ai6::directorates::registry::sql::SqlRegistry
@@ -27759,7 +27771,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::request_probe_on(&self, &s
 pub fn ai6::directorates::registry::sql::SqlRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::run_counts(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
-pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::sql::SqlRegistry::settle_results(&self, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 impl ai6::directorates::registry::runs::RunStore for ai6::directorates::registry::store::FileRegistry
@@ -27781,7 +27793,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::request_probe_on(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::run(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::runs::RunRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::run_counts(&self) -> core::io::error::Result<alloc::collections::btree::map::BTreeMap<alloc::string::String, u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::runs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::runs::RunRecord>>
-pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
+pub fn ai6::directorates::registry::store::FileRegistry::settle_results(&self, &str, core::option::Option<&str>, &ai6::directorates::registry::runs::RunResult, &ai6::directorates::registry::runs::RunResult) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::take_run(&self, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::store::FileRegistry::update_run(&self, &str, &str, u64, ai6::directorates::registry::runs::RunUpdate) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub trait ai6::SealedStore
