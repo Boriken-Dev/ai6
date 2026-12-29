@@ -417,7 +417,7 @@ pub struct BoardStation {
 }
 
 /// How the polls of one Source go, as the Station that polls it last reported.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema, guatiao::ToValue)]
 pub struct BoardSourcePoll {
     /// The Operation the Source is of.
     pub operation_id: String,
@@ -448,7 +448,9 @@ pub struct BoardSourcePoll {
 }
 
 /// How a Source's poll failed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema, guatiao::ToValue,
+)]
 pub struct BoardPollFailure {
     /// The step it failed at: `build`, `cursor`, `fetch`, `deliver` or `cursor-store`.
     pub step: String,
