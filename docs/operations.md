@@ -749,9 +749,11 @@ path = "~/projects/fortitude-south"
   The running Missions are the leases the Registry holds, so every Station agrees, and they are
   counted in the same transaction that takes a brief: two Stations cannot both take the last
   place. A Mission waiting for a person takes no place. A brief a cap leaves queued waits, and
-  its timeline says which Operation's cap and the count (`Operation "BODYGUARD" is at its
-  subtree max_concurrent: 2 of 2 Missions are running under it`). Every Operation from the
-  brief's own up to its root may set a cap, and the nearest one with no room is named. The
+  its timeline says why: with the count for a cap of its own Operation (`Operation "BODYGUARD" is at its
+  subtree max_concurrent: 2 of 2 Missions are running under it`), and for one above it only that
+  an Operation above has no room, since who reads the one below may not know of it. The
+  Station's log names it. Every Operation from the
+  brief's own up to its root may set a cap, and the nearest one with no room is the reason. The
   spend is the sum of each member's day counter: once it reaches `cost_usd_per_day`, no new
   Mission under that Operation is placed that day, and a Run that reports usage is stopped,
   naming the Operation. Neither key is inherited: a child's own `subtree` table caps the

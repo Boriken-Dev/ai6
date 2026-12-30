@@ -12,8 +12,9 @@ pub(super) fn waits(state: &DaemonState, brief: &Brief, operation: &str, why: &s
     }
 }
 
-/// Notes that nothing may take `brief`, each time what rules the places out changes. The timeline
-/// is told `why`; `shown` is what a reader of the Mission is told, naming no other Operation.
+/// Notes that nothing may take `brief`, each time what rules the places out changes. The Station's
+/// log is told `why`; `shown` is what the Operation's timeline and a reader of the Mission are
+/// told, naming no other Operation.
 pub(super) fn unplaced(
     state: &DaemonState,
     brief: &Brief,
@@ -21,7 +22,7 @@ pub(super) fn unplaced(
     why: &str,
     shown: &str,
 ) {
-    if accounts::note_unplaced(state, (&brief.key(), &brief.created), operation, why) {
+    if accounts::note_unplaced(state, (&brief.key(), &brief.created), operation, why, shown) {
         keep(state, brief, shown);
     }
 }

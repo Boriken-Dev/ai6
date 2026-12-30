@@ -184,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn a_parent_cap_of_two_refuses_the_third_running_mission_in_either_child_naming_the_parent() {
+    fn a_parent_cap_of_two_refuses_the_third_mission_in_either_child_and_names_no_parent_there() {
         let root = tempfile::tempdir().unwrap();
         let state = tree(root.path(), "[operation.P.subtree]\nmax_concurrent = 2\n");
         let first = queue(&state, "one", "A1");
@@ -202,16 +202,15 @@ mod tests {
             assert!(!placed(&state, key), "{key} waits under the parent's cap");
             let why = why_waiting(&state, operation, key);
             assert!(told.contains(&why), "told once, not each round: {why}");
-            assert!(
-                why.contains("Operation \\\"P\\\" is at its subtree max_concurrent"),
-                "{why}"
-            );
-            assert!(why.contains("2 of 2 Missions"), "{why}");
             let shown = shown(&state, key);
-            assert!(
-                shown.contains("an Operation above this one") && !shown.contains("\"P\""),
-                "a reader of {operation} may not know of P: {shown}"
-            );
+            assert!(shown.contains("an Operation above this one"), "{shown}");
+            assert!(why.contains(&shown), "{why}");
+            for told in [&why, &shown] {
+                assert!(
+                    !told.contains("\"P") && !told.contains("2 of 2"),
+                    "a reader of {operation} may not know of P: {told}"
+                );
+            }
         }
     }
 
@@ -278,14 +277,10 @@ mod tests {
         let after = queue(&state, "after", "A1");
         assert!(schedule_intake_once(&state));
         assert!(!placed(&state, &after), "the subtree has spent its day");
-        let why = why_waiting(&state, "A1", &after);
-        assert!(why.contains("subtree cost_usd_per_day"), "{why}");
-        assert!(why.contains("\\\"P\\\""), "{why}");
-        let shown = shown(&state, &after);
-        assert!(
-            shown.contains("has spent what it allows") && !shown.contains('$'),
-            "{shown}"
-        );
+        for told in [why_waiting(&state, "A1", &after), shown(&state, &after)] {
+            assert!(told.contains("has spent what it allows"), "{told}");
+            assert!(!told.contains('$') && !told.contains("\"P"), "{told}");
+        }
         let own = super::spend_stop(&state, "P").unwrap();
         assert_eq!(own.shown, own.why, "its own cap is named to its readers");
         assert!(super::spend_stop(&state, "B").is_some());

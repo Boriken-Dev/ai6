@@ -333,6 +333,7 @@ pub(super) fn schedule_intake_once(state: &DaemonState) -> bool {
                     (lease.key(), ""),
                     lease.meta().operation.as_deref().unwrap_or_default(),
                     &why,
+                    &why,
                 );
                 let _ = state
                     .intake
