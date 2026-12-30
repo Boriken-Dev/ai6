@@ -49,7 +49,10 @@ dir = "/etc/ai6/secrets"
   its Operation, never the union of every Operation's. Station variables reach a Run only through
   the `[harness] os_env` allowlist.
 - What the Station keeps of a Run's words (a charge's logbook, a Mission's reason and report) has
-  every value the Run was given, and anything shaped like a credential, replaced by `[redacted]`.
+  every value the Run was given, and anything shaped like a credential, replaced by `[redacted]`. The values of each
+  Run of a Mission count until the Mission is over. A Station that takes up a Run it did not start itself, after a
+  restart or from another Station, reads again what the Run was given, for this alone; one it cannot read, or whose
+  loadout has changed since, is on the Mission's timeline by name (`credential` / `unmasked`).
   `[secrets] redact_retained = false` keeps them as said, and the startup log names that.
 - When a Run starts or resumes, the Station leases the Agent's secrets from their
   providers and puts each value in the harness's environment under `env`, replacing what the
@@ -110,7 +113,7 @@ Three are built in, so they work before anything loads:
 | --- | --- | --- | --- |
 | `file` | a path, relative to `dir` | `dir`, default the Station's secrets directory (`[station.secrets] dir`) | one trailing newline is dropped |
 | `env` | an environment variable of the Station | none | reported: every process the Station starts inherits it |
-| `inline` | none | none | the value is the field `value`; reported: it sits in the configuration. A setting of a record takes none ([A credential typed into a provider's settings](access.md#a-credential-typed-into-a-providers-settings)) |
+| `inline` | none | none | the value is the field `value`; reported: it sits in the configuration. A setting of a record takes none, and no `[secret_provider.<name>]` record is an instance of it ([A credential typed into a provider's settings](access.md#a-credential-typed-into-a-providers-settings)) |
 
 A fourth, `registry`, keeps a value in the Registry, encrypted under a **scope key**: `key` is the
 value's name, and a new value goes under the field `scope` (`global`, `operation:<id>` or
@@ -491,7 +494,8 @@ settings what opens it. Each read ends after 60 seconds. Its programs get the St
 of the Station's.
 
 A provider that asks another machine (Guácara's `remote`) needs that machine's address in its record. To have it ask the
-Guácara on the Station's own machine instead, leave the address out and say so:
+Guácara on the Station's own machine instead, say so, and leave the address out or name a pipe, a socket or a loopback
+address:
 
 ```toml
 [secret_provider.here]
@@ -500,8 +504,19 @@ ask_this_machine = true
 ```
 
 `ask_this_machine` is off by default. The secrets then come from whatever answers at that Guácara's usual socket for the user the
-Station runs as, or at the one `GUACARA_SOCK` in the Station's environment names. So turning it on needs `config.manage` on
-`config:secret`, as a new address does, and the policy reports it (`facts.secrets.providers_asking_this_machine`).
+Station runs as, or at the one `GUACARA_SOCK` in the Station's environment names. Without it an address of this machine
+(`pipe:`, `unix:`, `localhost`, `127.0.0.0/8`, `::1`) is refused like a missing one.
+
+**Where a secret provider asks** is said by its `provider`, by `ask_this_machine` and by each setting its schema gives a use
+(an address, whom to expect there, whose key to show) or marks as a destination, and by its other texts that are neither a
+secret nor a secret's name: a path, a folder, an account. Whoever answers there says what the secrets are, so:
+
+- A new `[secret_provider.<name>]` and a change of any of these need `config.manage` on `config:secret`, also when the record
+  names no secret itself ([Naming a stored secret](access.md#naming-a-stored-secret)). A number or a switch, such as a wait,
+  needs only the right to the record.
+- The policy reports a provider that asks the Station's own machine, by the switch or by an address
+  (`facts.secrets.providers_asking_this_machine`), and one with a path outside the Station's secrets directory
+  (`facts.secrets.providers_outside_secrets_dir`). A name that only the resolver leads back to this machine is not told.
 
 Guácara has providers of its own with the IDs `system` and `bitwarden`, which are not the two above. **Its `system` cannot read
 what `ai6-secret-system` wrote, nor the other way round, with the same `service` either: every value has to be stored again.**
