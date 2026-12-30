@@ -12,7 +12,7 @@ use super::CableTools;
 use super::refusal::Refusal;
 use crate::directorates::registry::approvals::OnExpiry;
 use crate::station::server::charges::decide::{DecisionDesk, Target};
-use crate::station::server::reports::AssessCall;
+use crate::station::server::reports::{AnswerCall, AssessCall};
 
 #[derive(Deserialize, JsonSchema)]
 struct MissionArgs {
@@ -71,6 +71,24 @@ struct GreenInkArgs {
     reason: String,
     /// For a request that offers options and an approval: the option's ID.
     option: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct AnswerArgs {
+    /// The question's request ID, from the question_words event.
+    request: String,
+    /// What you answer the person, in plain words. Left out, you only ask the question again.
+    text: Option<String>,
+    /// The question in other words, for those who sign. Left out with `recommended` given, its
+    /// words stay.
+    question: Option<String>,
+    /// What you recommend of it now, approve or reject. A question asked again with none has none.
+    recommended: Option<String>,
+    /// Why you recommend it, in a few plain sentences.
+    recommended_reason: Option<String>,
+    /// What becomes of the question asked again if nobody signs before it expires: park, re_ask or
+    /// enact_recommendation, as in assess_report.
+    on_expiry: Option<OnExpiry>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -446,6 +464,23 @@ impl CableTools {
     async fn assess_report(&self, Parameters(args): Parameters<AssessArgs>) -> String {
         let call = args.into_call();
         self.with_decisions(move |desk| desk.assess(call)).await
+    }
+
+    /// Answer a person on a question you referred.
+    #[tool(
+        description = "Answer what a person wrote on a question you referred with a decision (a question_words event): `text` answers them, and `question`, `recommended`, `recommended_reason` and `on_expiry` ask it again as its next revision, which they read before they sign. Until you do, nothing you recommended is done when the question expires. Audited. At desk clearance you only answer. What they wrote is a person's word on that question: it does not sign it."
+    )]
+    async fn answer_question(&self, Parameters(args): Parameters<AnswerArgs>) -> String {
+        let call = AnswerCall {
+            request: args.request,
+            text: args.text,
+            question: args.question,
+            recommended: args.recommended,
+            recommended_reason: args.recommended_reason,
+            on_expiry: args.on_expiry,
+        };
+        self.with_decisions(move |desk| desk.answer_question(&call))
+            .await
     }
 
     /// Say why an approved step is not taken.

@@ -452,11 +452,13 @@ fn records_mission_waits() -> io::Result<RecordSchema> {
         .build()?)
 }
 
-/// What charges said of the questions they referred: as [`records_stops`], a table a later build
-/// added without moving a row, which an earlier build leaves alone.
+/// What charges said of the questions they referred, and when a person last opened a Report: as
+/// [`records_stops`], tables a later build added without moving a row, which an earlier build
+/// leaves alone.
 fn records_referrals() -> io::Result<RecordSchema> {
     Ok(RecordSchema::builder("ai6_records_referrals", 1)
         .table(&referrals::TABLE)
+        .table(&referrals::OPENING_TABLE)
         .require_hold()
         .build()?)
 }

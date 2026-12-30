@@ -2,29 +2,6 @@
 
 use super::*;
 
-/// What becomes of a request of `operation` that names no mode and expires undecided: its
-/// charge's `default_on_expiry`.
-pub(in super::super) fn default_on_expiry(state: &DaemonState, operation: &str) -> OnExpiry {
-    let scope = crate::directorates::m::charges::ChargeScope::Operation(operation.to_owned());
-    let charge = state.roster.charges().get(&scope.to_string());
-    let mode = charge.map_or(
-        crate::directorates::m::charges::ChargeDefinition::DEFAULTS.default_on_expiry,
-        |charge| charge.settings.default_on_expiry,
-    );
-    // Asking again is the charge's choice only where the effective policy accepts it.
-    match (mode, state.roster.operation(operation)) {
-        (OnExpiry::ReAsk, Ok(record))
-            if !state.config.effective_policy().accepts_operation(
-                &crate::directorates::m::policies::OperationKeys::of(record).with_charge(charge),
-                "green_ink.re_asks_on_expiry",
-            ) =>
-        {
-            OnExpiry::Park
-        }
-        (mode, _) => mode,
-    }
-}
-
 impl Desk {
     /// `[approvals] checked_steps`.
     pub(in super::super) fn checked_steps(&self) -> crate::bounds::Limit {
@@ -284,7 +261,7 @@ impl Desk {
         let state = &self.state;
         let now = state.clock.now() as f64;
         let current = self.pending_of(operation, mission, request_id, now)?;
-        if current.awaiting != Awaiting::Agent {
+        if !current.expects_agent() {
             return Err(format!(
                 "request {request_id} is waiting for a person; nothing asks for an answer"
             ));
@@ -599,7 +576,7 @@ impl Desk {
             ));
         }
         if current.revision > 1
-            && current.awaiting == Awaiting::Person
+            && !current.expects_agent()
             && current.reason == asked.reason
             && current.scope.target == scope.target
             && current.links == asked.links

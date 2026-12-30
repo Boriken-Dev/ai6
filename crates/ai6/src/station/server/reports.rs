@@ -21,8 +21,8 @@ use std::time::Duration;
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::assessing::default_on_expiry;
 use super::compartments::Reader;
-use super::green_ink::default_on_expiry;
 use super::{DaemonState, agents};
 use crate::bounds::{Limit, one_line_cut};
 use crate::directorates::m::compartments::{
@@ -40,10 +40,11 @@ use crate::directorates::m::roster::clearance_rank;
 use crate::directorates::medical::exposure::{product_source, report_source};
 use crate::directorates::registry::approvals::OnExpiry;
 use crate::directorates::registry::assessments::{
-    self, Assessment, Context, Judgement, Verdict, VerdictParts,
+    self, AskedAgain, Assessment, Context, Judgement, QuestionAnswer, Verdict, VerdictParts,
 };
+use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::knowledge::ReportQuery;
-use crate::directorates::registry::referrals::Referring;
+use crate::directorates::registry::referrals::{Referring, Rejection};
 use crate::directorates::registry::reports::{
     Report, ReportClearance, ReportFiler, ReportFilter, ReportLink, ReportLinkKind, ReportScope,
     ReportState,
@@ -367,13 +368,21 @@ struct Assessed {
     /// Why it parks the question, when something else was asked for.
     #[serde(skip_serializing_if = "Option::is_none")]
     parks_because: Option<String>,
+    /// The question about the Report a person rejected before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rejected: Option<Rejection>,
     note: &'static str,
 }
 
 impl Assessed {
-    /// What the charge is answered about `report`, whose question it referred as `referring`.
-    fn of(report: &Report, referring: Option<&Referring<'_>>) -> Self {
+    /// What the charge is answered about `report`, with what the Registry kept of the question it
+    /// `referred`.
+    fn of(store: &dyn RegistryBackend, report: &Report, referred: bool, now: f64) -> Self {
         let assessment = report.assessment.as_ref();
+        let referral = referred
+            .then(|| assessments::referral_about(store, report, now))
+            .and_then(Result::ok)
+            .flatten();
         Self {
             assessed: assessment.map(|each| each.verdict.as_str().to_owned()),
             report: report.id.clone(),
@@ -381,10 +390,11 @@ impl Assessed {
             judgement: assessment
                 .and_then(|each| each.judgement)
                 .map(|each| each.statement()),
-            on_expiry: referring.map(Referring::on_expiry),
-            parks_because: referring
-                .and_then(Referring::parks_because)
-                .map(str::to_owned),
+            on_expiry: referral.as_ref().map(|referral| referral.on_expiry),
+            parks_because: referral
+                .as_ref()
+                .and_then(|referral| referral.parks_because.clone()),
+            rejected: referral.and_then(|referral| referral.rejected),
             note: assessed_note(report),
         }
     }
@@ -395,6 +405,44 @@ impl Assessed {
 struct Reopened {
     reopened: String,
     state: ReportState,
+    /// The last question about it a person rejected, which its charge may not have been told yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rejected: Option<Rejection>,
+}
+
+/// What answering a person on a question came to.
+#[derive(Serialize)]
+struct QuestionAnswered {
+    request: String,
+    revision: u32,
+    waits_for: crate::Awaiting,
+    expires_at: f64,
+    /// What expiry does with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    on_expiry: Option<OnExpiry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parks_because: Option<String>,
+}
+
+/// What a charge says to a person who wrote on a question it referred.
+#[derive(Debug, Clone, Default)]
+pub(super) struct AnswerCall {
+    pub request: String,
+    pub text: Option<String>,
+    pub question: Option<String>,
+    pub recommended: Option<String>,
+    pub recommended_reason: Option<String>,
+    pub on_expiry: Option<OnExpiry>,
+}
+
+impl AnswerCall {
+    /// Whether it asks the question again.
+    pub(super) fn asks_again(&self) -> bool {
+        self.question.is_some()
+            || self.recommended.is_some()
+            || self.recommended_reason.is_some()
+            || self.on_expiry.is_some()
+    }
 }
 
 /// What reading a Report answers.
@@ -819,6 +867,9 @@ impl ReportDesk {
                     report: shown,
                 };
             }
+            let mut shown = shown;
+            let now = state.clock.now() as f64;
+            assessments::show_questions(state.intake.as_ref(), &mut shown, &report, now);
             Read::Shown(shown)
         })?;
         Ok(match answer {
@@ -899,7 +950,12 @@ impl ReportDesk {
                 agent: &reader.agent,
             };
             match assessments::assess(state.intake.as_ref(), &assessment, &context) {
-                Ok(assessed) => Reply::Done(Assessed::of(&assessed, assessment.referring.as_ref())),
+                Ok(assessed) => Reply::Done(Assessed::of(
+                    state.intake.as_ref(),
+                    &assessed,
+                    assessment.referring.is_some(),
+                    now,
+                )),
                 Err(error) => refused(store_refusal(&error)),
             }
         })?;
@@ -963,7 +1019,12 @@ impl ReportDesk {
         };
         Ok(
             match assessments::assess(state.intake.as_ref(), &assessment, &context) {
-                Ok(assessed) => Reply::Done(Assessed::of(&assessed, assessment.referring.as_ref())),
+                Ok(assessed) => Reply::Done(Assessed::of(
+                    state.intake.as_ref(),
+                    &assessed,
+                    assessment.referring.is_some(),
+                    now,
+                )),
                 Err(error) => refused(store_refusal(&error)),
             }
             .to_string(),
@@ -1098,17 +1159,81 @@ impl ReportDesk {
                 Ok(report) => report,
                 Err(refusal) => return Reply::Refused(refusal),
             };
-            match assessments::reopen(
-                state.intake.as_ref(),
-                &report.id,
-                by,
-                why,
-                state.clock.now() as f64,
-            ) {
+            let (store, now) = (state.intake.as_ref(), state.clock.now() as f64);
+            match assessments::reopen(store, &report.id, by, why, now) {
                 Ok(opened) => Reply::Done(Reopened {
                     reopened: opened.id.clone(),
                     state: opened.state,
+                    rejected: assessments::last_rejection(store, &opened, now)
+                        .ok()
+                        .flatten(),
                 }),
+                Err(error) => refused(store_refusal(&error)),
+            }
+        })?;
+        Ok(answer.to_string())
+    }
+
+    /// Answers, as the charge `by`, what a person wrote on a question it referred about a Report
+    /// the Run reads, or asks it again; a question asked again waits `request_ttl`.
+    pub(super) fn answer_question(
+        &self,
+        reader: &Reader,
+        call: &AnswerCall,
+        by: &str,
+        request_ttl: Duration,
+    ) -> Result<String, String> {
+        let answer = self.with_reader(reader, None, None, |state, caller| {
+            let (store, now) = (state.intake.as_ref(), state.clock.now() as f64);
+            let operation = &reader.operation;
+            let referral = match store.referral(operation, &call.request) {
+                Ok(Some(referral)) => referral,
+                Ok(None) | Err(_) => return refused("no question of yours has that ID"),
+            };
+            if let Err(refusal) = self.readable(state, caller, &referral.report) {
+                return Reply::Refused(refusal);
+            }
+            let again = if call.asks_again() {
+                let recommended = match call.recommended.as_deref().map(str::parse).transpose() {
+                    Ok(recommended) => recommended,
+                    Err(reason) => return refused::<QuestionAnswered>(reason),
+                };
+                match Referring::new(
+                    recommended,
+                    call.recommended_reason.as_deref(),
+                    call.on_expiry,
+                    default_on_expiry(state, operation),
+                ) {
+                    Ok(referring) => Some(AskedAgain {
+                        question: call.question.as_deref(),
+                        referring,
+                    }),
+                    Err(reason) => return refused(reason),
+                }
+            } else {
+                None
+            };
+            let answer = QuestionAnswer {
+                request: &call.request,
+                by,
+                text: call.text.as_deref(),
+                again,
+                at: now,
+                request_ttl,
+            };
+            match assessments::answer_question(store, operation, &answer) {
+                Ok(standing) => {
+                    let kept = store.referral(operation, &standing.id).ok().flatten();
+                    Reply::Done(QuestionAnswered {
+                        request: standing.id,
+                        revision: standing.revision,
+                        waits_for: standing.awaiting,
+                        expires_at: standing.expires_at,
+                        on_expiry: kept.as_ref().map(|kept| kept.on_expiry),
+                        parks_because: kept.and_then(|kept| kept.parks_because),
+                    })
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => refused(error.to_string()),
                 Err(error) => refused(store_refusal(&error)),
             }
         })?;

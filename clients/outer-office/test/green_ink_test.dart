@@ -999,6 +999,59 @@ void main() {
     expect(find.text('the switch is re_ask'), findsOneWidget);
   });
 
+  testWidgets('a question asked again says who rejected it before, and why', (
+    tester,
+  ) async {
+    final gateway = FakeGreenInk()
+      ..customRequest = {
+        ...pendingRequest(),
+        'referred': {
+          ...referred,
+          'rejected': {
+            'request': 'gi-0',
+            'by': 'ana',
+            'at': 1_798_000_000.0,
+            'note': 'keep\u200B it',
+          },
+        },
+      };
+    final board = await signedIn(
+      gateway,
+      actions: const ['mission.read', 'approval.decide'],
+    );
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+
+    expect(find.text('Rejected before by'), findsOneWidget);
+    expect(find.textContaining('ana'), findsWidgets);
+    expect(find.text('Their note'), findsOneWidget);
+    expect(find.textContaining('keep'), findsOneWidget);
+    expect(find.textContaining('\u200B'), findsNothing);
+    expect(find.text('Rework…'), findsOneWidget);
+  });
+
+  testWidgets('a question nobody answers is only signed or rejected', (
+    tester,
+  ) async {
+    final gateway = FakeGreenInk()
+      ..customRequest = {
+        ...pendingRequest(),
+        'words_refused': 'nobody answers it',
+      };
+    final board = await signedIn(
+      gateway,
+      actions: const ['mission.read', 'approval.decide'],
+    );
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+
+    expect(find.text('Review and sign…'), findsOneWidget);
+    expect(find.text('Reject…'), findsOneWidget);
+    expect(find.text('Rework…'), findsNothing);
+    expect(find.text('Talk it over…'), findsNothing);
+    expect(find.byTooltip('More actions'), findsNothing);
+  });
+
   testWidgets('a parked question says why it is parked', (tester) async {
     final gateway = FakeGreenInk()
       ..expiredRow = {

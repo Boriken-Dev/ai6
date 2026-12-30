@@ -400,6 +400,13 @@ class _Facts extends StatelessWidget {
             if (report.referral case final referral?)
               ReferralFacts(referral, expiry: true),
           ],
+          // A question that waits shows it itself.
+          if (report.rejected case final rejected?
+              when report.referral?.rejected == null)
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: RejectionFacts(rejected),
+            ),
           if (report.resolution case final resolution?) ...[
             const SizedBox(height: 16),
             Text('RESOLUTION', style: ooSectionLabel(context)),

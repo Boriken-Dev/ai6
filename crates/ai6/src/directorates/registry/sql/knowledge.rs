@@ -9,9 +9,9 @@ use std::io;
 
 use coqui_db::records::{Filter, Order, Query, Words};
 
-use super::SqlRegistry;
 use super::report_rows::{LINK_TABLE, TABLE, VERSION_TABLE};
 use super::reports::{checked, known_held, put, put_version, report_in};
+use super::{SqlRegistry, referrals};
 use crate::directorates::registry::knowledge::{
     KnowledgeStore, ReportQuery, ReportWriteError, check_room, replacing, unforgettable,
 };
@@ -67,7 +67,13 @@ impl KnowledgeStore for SqlRegistry {
         let limits = self.current_limits();
         self.db.write_records(|tx| {
             tx.records()?
-                .hold(&[&*TABLE, &*VERSION_TABLE, &*LINK_TABLE])
+                .hold(&[
+                    &*TABLE,
+                    &*VERSION_TABLE,
+                    &*LINK_TABLE,
+                    &*referrals::TABLE,
+                    &*referrals::OPENING_TABLE,
+                ])
                 .map_err(io::Error::from)?;
             let found = report_in(tx, id)?.ok_or(ReportWriteError::Missing)?;
             let report = checked(found, &limits.reports)?;

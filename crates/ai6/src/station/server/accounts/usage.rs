@@ -280,7 +280,7 @@ pub(in super::super) fn note_waiting(
     operation_id: &str,
     reason: &str,
 ) -> bool {
-    note(state, (key, round), operation_id, reason, reason)
+    note(state, (key, round), operation_id, (reason, reason), reason)
 }
 
 /// Forgets why the brief `key` waited, once it was taken, and answers whether anything was noted.
@@ -292,14 +292,16 @@ pub(in super::super) fn forget_waiting(state: &DaemonState, key: &str) -> bool {
 
 /// Records, as [`note_waiting`] does, why placement found nothing for the brief `key`. Reasons
 /// that differ only in their figures (seconds silent, Missions held) are one reason, so a
-/// brief is noted again only when what rules each place out changes.
+/// brief is noted again only when what rules each place out changes. The log is told `reason`, and
+/// the timeline `shown`, which names nothing the Operation's readers may not know of.
 pub(in super::super) fn note_unplaced(
     state: &DaemonState,
     brief: (&str, &str),
     operation_id: &str,
     reason: &str,
+    shown: &str,
 ) -> bool {
-    let figures_aside: String = reason
+    let figures_aside: String = shown
         .chars()
         .map(|character| {
             if character.is_ascii_digit() {
@@ -309,16 +311,16 @@ pub(in super::super) fn note_unplaced(
             }
         })
         .collect();
-    note(state, brief, operation_id, reason, &figures_aside)
+    note(state, brief, operation_id, (reason, shown), &figures_aside)
 }
 
-/// Logs and records `reason` once for a round of `key`, until `seen` (what tells one reason from
+/// Logs `reason` and records `shown` once for a round of `key`, until `seen` (what tells one reason from
 /// another) changes, and answers whether it did. The timeline keeps as much of it as `[registry.limits.timeline] text_bytes` allows.
 fn note(
     state: &DaemonState,
     (key, round): (&str, &str),
     operation_id: &str,
-    reason: &str,
+    (reason, shown): (&str, &str),
     seen: &str,
 ) -> bool {
     let seen = format!("{round}\n{seen}");
@@ -329,7 +331,7 @@ fn note(
     waiting.insert(key.to_owned(), seen);
     drop(waiting);
     tracing::info!("brief {key:?} waits: {reason}");
-    let kept = cut(reason, state.intake.limits().timeline.text_bytes.or_max());
+    let kept = cut(shown, state.intake.limits().timeline.text_bytes.or_max());
     record(
         state,
         TimelineEvent::new(

@@ -18,7 +18,7 @@ use super::db::{Row, Tx};
 use super::moves::{Family, GiveBack};
 use super::rows::{bounded, end, exact, seconds, unread};
 use super::runs::listed;
-use super::{SqlRegistry, to_json};
+use super::{SqlRegistry, audit, to_json};
 use crate::directorates::m::approvals::ActionScope;
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::registry::approvals::earlier::{Earlier, current_text};
@@ -31,7 +31,7 @@ use crate::directorates::registry::approvals::{
     validate_expiry_ruling, validate_note, validate_rearming, validate_ruling,
 };
 use crate::directorates::registry::limits::ApprovalLimits;
-use crate::directorates::registry::store::{invalid_data, validate_registry_key};
+use crate::directorates::registry::store::{AuditRecord, invalid_data, validate_registry_key};
 
 /// An [`ApprovalRequest`] and its decision as the database keeps them.
 #[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
@@ -787,9 +787,23 @@ impl SqlRegistry {
         &self,
         work: impl FnOnce(&mut Tx<'_>, &ApprovalLimits) -> io::Result<T>,
     ) -> io::Result<T> {
+        self.write_approvals_said(false, work)
+    }
+
+    /// [`write_approvals`](Self::write_approvals), of work that also writes its own entry to the
+    /// audit log when it is `said`.
+    fn write_approvals_said<T>(
+        &self,
+        said: bool,
+        work: impl FnOnce(&mut Tx<'_>, &ApprovalLimits) -> io::Result<T>,
+    ) -> io::Result<T> {
         let limits = self.current_limits();
         self.db.write_records(|tx| {
-            hold(tx)?;
+            if said {
+                tx.records()?.hold(&[&*TABLE, &*audit::TABLE])?;
+            } else {
+                hold(tx)?;
+            }
             work(tx, &limits.approvals)
         })
     }
@@ -1164,21 +1178,26 @@ impl ApprovalStore for SqlRegistry {
         self.decided_since(operation, Decision::Rejected, since)
     }
 
-    fn rearm_approval(
+    fn rearm_approval_said(
         &self,
         operation: &str,
         id: &str,
         rearming: &Rearming,
         expires_at: f64,
+        said: Option<&AuditRecord>,
     ) -> io::Result<ApprovalRequest> {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
         validate_rearming(rearming, expires_at, &self.current_limits().approvals)?;
-        self.write_approvals(|tx, limits| {
+        let said = said.map(|said| self.audit_row(said)).transpose()?;
+        self.write_approvals_said(said.is_some(), |tx, limits| {
             let (seq, status) = status_in(tx, operation, id, rearming.at, limits)?.unzip();
-            let approval = expired_undecided(status)?;
+            let approval = expired_undecided(status, &rearming.by)?;
             check_waiting(tx, operation, limits)?;
             let request = rearmed(approval.request, rearming, expires_at);
+            if let Some(said) = &said {
+                audit::say(tx, said)?;
+            }
             put_pending(tx, seq.unwrap_or_default(), &request, limits)?;
             Ok(request)
         })
@@ -1190,11 +1209,13 @@ impl ApprovalStore for SqlRegistry {
         id: &str,
         at: f64,
         expires_at: f64,
+        said: &AuditRecord,
     ) -> io::Result<Approval> {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
+        let said = self.audit_row(said)?;
         // A request found expired is recorded as expired even though enacting it is refused.
-        self.write_approvals(|tx, limits| {
+        self.write_approvals_said(true, |tx, limits| {
             Ok(match status_in(tx, operation, id, at, limits)? {
                 None => Err(io::Error::new(
                     io::ErrorKind::NotFound,
@@ -1207,6 +1228,7 @@ impl ApprovalStore for SqlRegistry {
                 Some((seq, ApprovalStatus::Decided(approval))) => {
                     enacted(approval.clone(), at, expires_at).and_then(|enacted| {
                         if enacted != approval {
+                            audit::say(tx, &said)?;
                             settle(tx, seq, &enacted, limits)?;
                         }
                         Ok(enacted)
@@ -1221,14 +1243,17 @@ impl ApprovalStore for SqlRegistry {
         operation: &str,
         id: &str,
         ruling: &Ruling,
+        said: &AuditRecord,
     ) -> io::Result<Option<Approval>> {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
         validate_expiry_ruling(ruling, &self.current_limits().approvals)?;
-        self.write_approvals(|tx, limits| {
+        let said = self.audit_row(said)?;
+        self.write_approvals_said(true, |tx, limits| {
             let (seq, status) = status_in(tx, operation, id, ruling.at, limits)?.unzip();
             let settled = settled_expired(status, ruling)?;
             if let Some(approval) = &settled {
+                audit::say(tx, &said)?;
                 settle(tx, seq.unwrap_or_default(), approval, limits)?;
             }
             Ok(settled)

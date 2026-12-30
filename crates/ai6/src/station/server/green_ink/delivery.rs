@@ -132,8 +132,8 @@ fn settle_expired(state: &DaemonState, statuses: &[ApprovalStatus], now: f64) ->
         let request = &approval.request;
         changed |= match request.on_expiry {
             OnExpiry::Park => false,
-            OnExpiry::ReAsk => ask_again_on_expiry(state, request, now),
-            OnExpiry::EnactRecommendation => enact_on_expiry(state, request, now),
+            OnExpiry::ReAsk => ask_again_on_expiry(state, approval, now),
+            OnExpiry::EnactRecommendation => enact_on_expiry(state, approval, now),
         };
     }
     changed
@@ -214,6 +214,18 @@ pub(in super::super) fn settle_ended(state: &DaemonState, mission_id: &str) {
         return;
     };
     for approval in expired_with_a_mode(&statuses) {
+        let said = expiry_audit("approval.expired.not_enacted", approval, now);
+        match state.intake.record_audit(&said) {
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                tracing::warn!(
+                    "green ink request {:?} expired with its Mission ended and was not settled: \
+                     its audit record was not written: {error}",
+                    approval.request.id
+                );
+                continue;
+            }
+            _ => {}
+        }
         if let Err(error) = state.intake.mark_approval_notified(
             &approval.request.operation,
             &approval.request.id,
@@ -225,19 +237,26 @@ pub(in super::super) fn settle_ended(state: &DaemonState, mission_id: &str) {
             );
             continue;
         }
-        audit(
-            state,
-            "approval.expired.not_enacted",
-            EXPIRY_SIGNER,
-            &approval.request,
-            now,
-        );
         record_event(state, &approval.request, "not_enacted", EXPIRY_SIGNER);
     }
 }
 
+/// The audit entry of what the expiry of `expired` does as `action`.
+fn expiry_audit(action: &str, expired: &Approval, now: f64) -> AuditRecord {
+    let request = &expired.request;
+    AuditRecord::of_expiry(
+        action,
+        request.operation.clone(),
+        &request.id,
+        expired.at,
+        audit_target(request),
+        now,
+    )
+}
+
 /// Opens an expired request again, as the same request with a new deadline.
-fn ask_again_on_expiry(state: &DaemonState, request: &ApprovalRequest, now: f64) -> bool {
+fn ask_again_on_expiry(state: &DaemonState, expired: &Approval, now: f64) -> bool {
+    let request = &expired.request;
     let Ok(operation) = state.roster.operation(&request.operation) else {
         return false;
     };
@@ -257,18 +276,15 @@ fn ask_again_on_expiry(state: &DaemonState, request: &ApprovalRequest, now: f64)
         Some("it expired undecided, so it is asked again".to_owned()),
     );
     let expires_at = now + operation.green_ink.request_ttl().as_secs_f64();
-    match state
-        .intake
-        .rearm_approval(&request.operation, &request.id, &rearming, expires_at)
-    {
+    let said = expiry_audit(RE_ASKED_ACTION, expired, now);
+    match state.intake.rearm_approval_said(
+        &request.operation,
+        &request.id,
+        &rearming,
+        expires_at,
+        Some(&said),
+    ) {
         Ok(_) => {
-            audit(
-                state,
-                &format!("approval.expired.{}", ai6_diptel::word_of(&OnExpiry::ReAsk)),
-                EXPIRY_SIGNER,
-                request,
-                now,
-            );
             record_event(state, request, "re_asked", EXPIRY_SIGNER);
             true
         }
@@ -285,10 +301,20 @@ fn ask_again_on_expiry(state: &DaemonState, request: &ApprovalRequest, now: f64)
 /// Approves the recommended option of an expired request, as the expiry and never as a person. A
 /// step that needs green ink is enacted only where the policy in force accepts it, read now and
 /// not as it was when the request was filed.
-fn enact_on_expiry(state: &DaemonState, request: &ApprovalRequest, now: f64) -> bool {
+fn enact_on_expiry(state: &DaemonState, expired: &Approval, now: f64) -> bool {
+    let request = &expired.request;
     let Ok(operation) = state.roster.operation(&request.operation) else {
         return false;
     };
+    if let Some(words) = request.unanswered_words() {
+        tracing::info!(
+            "green ink request {:?} expired; its recommendation is not enacted, so it stays \
+             parked: {} wrote on it and nobody answered",
+            request.id,
+            words.by
+        );
+        return false;
+    }
     if gates_green_ink(state, request)
         && let Some(refusal) = enact_on_expiry_refusal(
             &state.config.effective_policy(),
@@ -303,18 +329,15 @@ fn enact_on_expiry(state: &DaemonState, request: &ApprovalRequest, now: f64) -> 
         return false;
     }
     let expires_at = now + operation.green_ink.approval_ttl().as_secs_f64();
-    match state
-        .intake
-        .enact_expired_approval(&request.operation, &request.id, now, expires_at)
-    {
+    let said = expiry_audit(ENACTED_ACTION, expired, now);
+    match state.intake.enact_expired_approval(
+        &request.operation,
+        &request.id,
+        now,
+        expires_at,
+        &said,
+    ) {
         Ok(approval) => {
-            audit(
-                state,
-                "approval.expired.enacted",
-                EXPIRY_SIGNER,
-                &approval.request,
-                now,
-            );
             record_event(state, &approval.request, "enacted", EXPIRY_SIGNER);
             true
         }
@@ -656,6 +679,20 @@ async fn resume_with(
 /// Records that the Agent was told, on the Registry record and the timeline.
 pub(super) fn told(state: &DaemonState, approval: &Approval, now: f64) {
     let request = &approval.request;
+    if approval.decision == Decision::Expired {
+        // Told as expired, a request is parked, whatever mode it asked for and could not be given.
+        for action in ["green_ink.expired", PARKED_ACTION] {
+            match state
+                .intake
+                .record_audit(&expiry_audit(action, approval, now))
+            {
+                Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                    tracing::error!(%error, "green ink audit record {action} was not written");
+                }
+                _ => {}
+            }
+        }
+    }
     if let Err(error) = state
         .intake
         .mark_approval_notified(&request.operation, &request.id, now)
@@ -671,17 +708,6 @@ pub(super) fn told(state: &DaemonState, approval: &Approval, now: f64) {
         &ai6_diptel::word_of(&approval.decision),
         &approval.signer,
     );
-    if approval.decision == Decision::Expired {
-        audit(state, "green_ink.expired", &approval.signer, request, now);
-        // Told as expired, a request is parked, whatever mode it asked for and could not be given.
-        audit(
-            state,
-            &format!("approval.expired.{}", ai6_diptel::word_of(&OnExpiry::Park)),
-            &approval.signer,
-            request,
-            now,
-        );
-    }
     if !request.question && approval.decision == Decision::Rejected {
         super::super::agents::count(
             state,

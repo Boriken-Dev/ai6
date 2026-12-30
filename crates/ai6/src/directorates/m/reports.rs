@@ -26,7 +26,7 @@ use crate::directorates::m::config::{ConfigProvider, ConfigRecord, ConfigScope};
 use crate::directorates::m::roster::{RosterError, RosterErrorKind, RosterSettings};
 use crate::directorates::registry::limits::ReportLimits;
 use crate::directorates::registry::logbook::Severity;
-use crate::directorates::registry::referrals::Referral;
+use crate::directorates::registry::referrals::{Referral, Rejection};
 use crate::directorates::registry::reports::{
     Reliability, Report, ReportAssessment, ReportClearance, ReportFiler, ReportLink,
     ReportProposes, ReportResolution, ReportScope, ReportSource, ReportState, Tearline,
@@ -445,6 +445,10 @@ pub struct ReportContentView {
     /// `decision`: text it wrote, for the person who decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub referred: Option<Referral>,
+    /// The last question about it a person rejected: who, when and their note, shown with one
+    /// Report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected: Option<Rejection>,
 }
 
 /// What a [`ReportSight`] lets a reader see of a Report, as routes and tools answer it.
@@ -574,6 +578,7 @@ pub fn report_view(
             assessment: report.assessment.clone(),
             resolution: report.resolution.clone(),
             referred: None,
+            rejected: None,
         })),
     }
 }

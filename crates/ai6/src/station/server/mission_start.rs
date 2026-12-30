@@ -616,6 +616,18 @@ pub(super) async fn start_mission(
         return Err(start_failure(&state, &mission_id, refusal, area.safe_house.clone()).await);
     }
     let exposure = medical::open_gate(&state, &mission);
+    // A standing Sleeper's window may take up the Run its last run left, and is told what its
+    // source issue gained since the last window that ended done. Those comments are other people's
+    // text, so the gate knows of them before anything of this Run is issued through it.
+    let window_run = standing::of(&state, mission_id.as_str());
+    #[cfg(feature = "cables-mcp")]
+    let window_delta = window_run
+        .as_ref()
+        .and_then(|_| window_delta::of(&state, mission_id.as_str()));
+    #[cfg(feature = "cables-mcp")]
+    for source in window_delta.iter().flat_map(|delta| &delta.exposures) {
+        exposure.mark(source, state.clock.now() as f64);
+    }
     let restrictions: Vec<Restriction> = exposure.policy().restrictions().collect();
     #[cfg(feature = "cables-mcp")]
     let cables_reason = optional_cables_reason(&state, &theater_id, wrapped);
@@ -850,8 +862,6 @@ pub(super) async fn start_mission(
         .await;
         (project.load, project.mcp)
     };
-    // A standing Sleeper's window may take up the Run its last run left.
-    let window_run = standing::of(&state, mission_id.as_str());
     // A conversation that has taken in as much as the Station lets one hold starts a fresh
     // session; the last run's own account of what it did goes with it as the summary.
     let grown = window_run
@@ -966,12 +976,8 @@ pub(super) async fn start_mission(
             initial_context.push(text);
         }
     }
-    // What its source issue gained since the last window that ended done.
     #[cfg(feature = "cables-mcp")]
-    let comments_through = match window_run
-        .as_ref()
-        .and_then(|_| window_delta::of(&state, mission_id.as_str()))
-    {
+    let comments_through = match window_delta {
         Some(delta) => {
             initial_context.extend(delta.text);
             delta.through

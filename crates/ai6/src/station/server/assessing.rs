@@ -15,9 +15,10 @@ use std::time::Duration;
 use serde::Serialize;
 
 use super::DaemonState;
-use super::green_ink::default_on_expiry;
-use crate::directorates::m::charges::ChargeScope;
+use crate::OnExpiry;
+use crate::directorates::m::charges::{ChargeDefinition, ChargeScope};
 use crate::directorates::m::placement::Degradation;
+use crate::directorates::m::policies::OperationKeys;
 use crate::directorates::registry::assessments::{self, ExpiryRules, Swept};
 use crate::directorates::registry::cables::{CableNoticeError, CablePrincipal};
 use crate::directorates::registry::referrals::not_enacted_under;
@@ -28,6 +29,28 @@ use crate::station::sources::note_untold;
 /// How often the open Reports are read for one whose charge was not told, when `[sources]
 /// retry_untold_every` gives no time.
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
+
+/// What becomes of a request of `operation` that names no mode and expires undecided: its
+/// charge's `default_on_expiry`.
+pub(super) fn default_on_expiry(state: &DaemonState, operation: &str) -> OnExpiry {
+    let scope = ChargeScope::Operation(operation.to_owned());
+    let charge = state.roster.charges().get(&scope.to_string());
+    let mode = charge.map_or(ChargeDefinition::DEFAULTS.default_on_expiry, |charge| {
+        charge.settings.default_on_expiry
+    });
+    // Asking again is the charge's choice only where the effective policy accepts it.
+    match (mode, state.roster.operation(operation)) {
+        (OnExpiry::ReAsk, Ok(record))
+            if !state.config.effective_policy().accepts_operation(
+                &OperationKeys::of(record).with_charge(charge),
+                "green_ink.re_asks_on_expiry",
+            ) =>
+        {
+            OnExpiry::Park
+        }
+        (mode, _) => mode,
+    }
+}
 
 /// The Reports whose charge this Station knows was not told of them.
 #[derive(Default)]

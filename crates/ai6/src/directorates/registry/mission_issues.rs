@@ -160,6 +160,9 @@ pub enum ReplyState {
     Delivered,
     /// Not delivered: the Mission is not running.
     Ignored,
+    /// Stored without its text, only so that it is not looked at again: it was a decision, or its
+    /// author may not write to the Mission.
+    Withheld,
 }
 
 /// A comment from a permitted author on a linked issue. Untrusted text.
@@ -946,12 +949,12 @@ pub(super) fn store_reply_in(
         stored.body.truncate(end);
     }
     replies.push(stored);
-    // The oldest delivered or ignored replies make room; a pending one never does.
+    // The oldest replies with nothing left to do make room; a pending one never does.
     if let Some(most) = limits.replies_per_mission.get() {
         while replies.len() > most as usize {
             match replies
                 .iter()
-                .position(|held| matches!(held.state, ReplyState::Delivered | ReplyState::Ignored))
+                .position(|held| !matches!(held.state, ReplyState::Pending | ReplyState::Reopening))
             {
                 Some(index) => {
                     replies.remove(index);

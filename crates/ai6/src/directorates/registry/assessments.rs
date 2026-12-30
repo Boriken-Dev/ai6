@@ -7,7 +7,9 @@
 //! `assessed`; it closes when that ends (its Mission settles, its green ink request is signed),
 //! keeping its resolution, and `awaiting` and `later` open it again at their time or on request.
 //! A question a charge referred ([`Referral`]) that expires unsigned is settled as the charge's
-//! recommendation where its Operation lets the expiry do that, asked again, or parked saying why.
+//! recommendation where its Operation lets the expiry do that, asked again, or parked saying why:
+//! always parked when a person's words on it went unanswered, and when a person rejected another
+//! question on the same Report and no person has opened the Report since.
 //! Closing counts toward the Report's source: the deployment's rule in
 //! [`ReportSettings`] says which outcomes count and how a tally becomes a reliability.
 //!
@@ -22,10 +24,14 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::approvals::{
-    Approval, ApprovalRequest, ApprovalStatus, Decision, EXPIRY_SIGNER, OnExpiry, Rearming, Ruling,
+    Amendment, Approval, ApprovalRequest, ApprovalStatus, Decision, EXPIRY_SIGNER, OnExpiry,
+    Rearming, Revising, Ruling, unanswered,
 };
 use super::backend::RegistryBackend;
-use super::referrals::{Recommended, Referral, Referring, check_reason};
+use super::limits::ApprovalLimits;
+use super::referrals::{
+    Opening, Recommended, Referral, Referring, Rejection, check_reason, referral_of,
+};
 use super::reports::{
     RETIRED, Reliability, Report, ReportAssessment, ReportFilter, ReportLink, ReportLinkKind,
     ReportProposes, ReportResolution, ReportScope, ReportSource, ReportState,
@@ -35,7 +41,7 @@ use super::timeline::TimelineEvent;
 use crate::bounds::Limit;
 use crate::directorates::m::approvals::ActionScope;
 use crate::directorates::m::identity::{MissionId, RunId};
-use crate::directorates::m::reports::ReportSettings;
+use crate::directorates::m::reports::{ReportSettings, ReportView};
 
 /// The audit action of an assessment.
 pub const ASSESS_ACTION: &str = "report.assess";
@@ -52,6 +58,15 @@ pub const ENACTED_ACTION: &str = "approval.expired.enacted";
 pub const RE_ASKED_ACTION: &str = "approval.expired.re_ask";
 /// The audit action of a referred question parked at its expiry.
 pub const PARKED_ACTION: &str = "approval.expired.park";
+/// The audit action of a question withdrawn because its Report no longer waits for it.
+pub const WITHDRAWN_ACTION: &str = "approval.withdrawn";
+/// The audit action of a charge answering a person's words on its question.
+pub const REPLIED_ACTION: &str = "green_ink.replied";
+/// The audit action of a charge asking its question again with other words.
+pub const REVISED_ACTION: &str = "green_ink.revised";
+
+/// Why a question is parked once its Report was opened again.
+const OPENED_AGAIN: &str = "its report was opened again";
 
 /// The kind of green ink request an assessment `decision` files.
 pub const DECISION_KIND: &str = "decision";
@@ -840,6 +855,10 @@ pub fn assess(
         let request = decision_request(store, &stored, question, a, cx)?;
         tie = Some(ReportLink::new(ReportLinkKind::Decision, request.id));
     }
+    let asked = tie
+        .as_ref()
+        .filter(|link| link.kind == ReportLinkKind::Decision)
+        .map(|link| link.id.clone());
     // What a proposal changes is changed after it is audited and before it closes.
     let mut applied = false;
     if matches!(a.verdict, Verdict::Accepted)
@@ -944,7 +963,20 @@ pub fn assess(
                 .get()
                 .is_some_and(|outcome| rate(source, outcome, cx.settings, a.at))
         },
-    )?;
+    );
+    let report = match report {
+        Ok(report) => report,
+        Err(error) => {
+            // Another assessment came first: nobody is left with a question nothing waits for.
+            if let Some(asked) = &asked
+                && let Err(error) =
+                    withdraw(store, &stored, asked, "it was assessed meanwhile", a.at)
+            {
+                tracing::warn!("the question {asked:?} was not withdrawn: {error}");
+            }
+            return Err(error);
+        }
+    };
     timeline(store, &report.scope, word, a.by, a.at);
     Ok(report)
 }
@@ -1019,9 +1051,19 @@ fn check_mission_scope(
     }
 }
 
+/// `text` as the reason of a request, cut to what one holds.
+fn question_text<'q>(text: &'q str, limits: &ApprovalLimits) -> &'q str {
+    let text = text.trim();
+    let mut cut = text.len().min(limits.reason_bytes.or_max());
+    while !text.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    &text[..cut]
+}
+
 /// Files the green ink request a `decision` assessment asks: kind `decision`, its target the
-/// Report, its reason the question. Asking again for the same Report in the same second finds
-/// the request that exists.
+/// Report, its reason the question. Each assessment asks a question of its own, also two of one
+/// Report in the same second.
 fn decision_request(
     store: &dyn RegistryBackend,
     report: &Report,
@@ -1034,11 +1076,6 @@ fn decision_request(
         .operation()
         .ok_or_else(|| invalid("a decision is asked in an Operation"))?;
     let limits = store.limits().approvals.clone();
-    let text = question.trim();
-    let mut cut = text.len().min(limits.reason_bytes.or_max());
-    while !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
     let to_identity = |_| invalid("a report's ID names the request's Mission");
     let request = ApprovalRequest::try_new(
         operation,
@@ -1046,25 +1083,393 @@ fn decision_request(
         RunId::try_new(DECISION_RUN).map_err(to_identity)?,
         cx.agent,
         ActionScope::try_new(DECISION_KIND, format!("report:{}", report.id))?,
-        &text[..cut],
-        &format!("{}#{}", report.id, a.at as u64),
+        question_text(question, &limits),
+        &format!("{}#{}", report.id, uuid::Uuid::new_v4().simple()),
         &limits,
     )?
     .expiring(a.at, cx.request_ttl);
     // Kept before the request: whoever finds the question finds what its charge says of it.
     if let Some(referring) = &a.referring {
-        store.keep_referral(&Referral::new(
+        let referral = Referral::new(
             request.id.clone(),
             operation,
             report.id.clone(),
             a.by,
             referring,
-        ))?;
+        );
+        store.keep_referral(&under_rejection(store, report, referral, a.at)?)?;
     }
     match store.request_approval(&request)? {
         ApprovalStatus::Pending(stored) => Ok(stored),
         ApprovalStatus::Decided(approval) => Ok(approval.request),
     }
+}
+
+/// The questions asked of `report`, by the ID of their requests, the newest first.
+fn questions_of(report: &Report) -> impl Iterator<Item = &str> {
+    let links = report.links.iter().rev();
+    links
+        .filter(|link| link.kind == ReportLinkKind::Decision)
+        .map(|link| link.id.as_str())
+}
+
+/// The last rejection by a person of a question asked of `report`: who, when and their note.
+///
+/// # Errors
+///
+/// `InvalidData` for a decision that does not read; I/O errors otherwise.
+pub fn last_rejection(
+    store: &dyn RegistryBackend,
+    report: &Report,
+    now: f64,
+) -> io::Result<Option<Rejection>> {
+    let Some(operation) = report.scope.operation() else {
+        return Ok(None);
+    };
+    let mut last: Option<Rejection> = None;
+    for question in questions_of(report) {
+        if let Some(ApprovalStatus::Decided(approval)) = store.approval(operation, question, now)?
+            && let Some(rejection) = Rejection::of(&approval)
+            && last.as_ref().is_none_or(|last| last.at < rejection.at)
+        {
+            last = Some(rejection);
+        }
+    }
+    Ok(last)
+}
+
+/// `referral` of a question on `report` with what a person last rejected about it. Its expiry only
+/// parks it until a person opens the Report, and so it does when an earlier decision, or when a
+/// person opened it, cannot be read.
+fn under_rejection(
+    store: &dyn RegistryBackend,
+    report: &Report,
+    mut referral: Referral,
+    now: f64,
+) -> io::Result<Referral> {
+    fn unread<T>(error: io::Error) -> io::Result<Option<T>> {
+        if error.kind() == io::ErrorKind::InvalidData {
+            Ok(None)
+        } else {
+            Err(error)
+        }
+    }
+    let Some(rejection) = last_rejection(store, report, now)
+        .map(Some)
+        .or_else(unread)?
+    else {
+        return Ok(referral.parking("an earlier decision on its report cannot be read"));
+    };
+    let Some(rejection) = rejection else {
+        return Ok(referral);
+    };
+    let opened = store.opening(&report.id).or_else(unread)?;
+    if opened.is_none_or(|opening| opening.at < rejection.at) {
+        referral = referral.parking(format!(
+            "{} rejected an earlier question on its report, and no person has opened the report \
+             since",
+            rejection.by
+        ));
+    }
+    referral.rejected = Some(rejection);
+    Ok(referral)
+}
+
+/// The question `report` waits for, or last waited for, with what its charge said of it: `None`
+/// for a Report no charge referred a question of.
+///
+/// # Errors
+///
+/// An error from the Registry.
+pub fn referral_about(
+    store: &dyn RegistryBackend,
+    report: &Report,
+    now: f64,
+) -> io::Result<Option<Referral>> {
+    let decision = report
+        .assessment
+        .as_ref()
+        .is_some_and(|assessment| assessment.verdict == "decision");
+    let (true, Some(operation), Some(question)) = (
+        decision,
+        report.scope.operation(),
+        questions_of(report).next(),
+    ) else {
+        return Ok(None);
+    };
+    match store.approval(operation, question, now)? {
+        Some(status) => referral_of(store, &status),
+        None => Ok(None),
+    }
+}
+
+/// Why nothing waits for the question of `request` any more, when nothing does: its Report was
+/// opened again, is closed or is gone. `None` for a request that is no question on a Report.
+///
+/// # Errors
+///
+/// An error from the Registry.
+pub fn question_over(
+    store: &dyn RegistryBackend,
+    request: &ApprovalRequest,
+) -> io::Result<Option<&'static str>> {
+    if request.scope.kind != DECISION_KIND || request.run.as_str() != DECISION_RUN {
+        return Ok(None);
+    }
+    let Some(report) = store.report(request.mission.as_str())? else {
+        return Ok(Some("its report is gone"));
+    };
+    let waits = report.state == ReportState::Assessed
+        && questions_of(&report).next() == Some(request.id.as_str());
+    Ok(match report.state {
+        _ if waits => None,
+        ReportState::Closed => Some("its report is closed: open the report to ask again"),
+        _ => Some(OPENED_AGAIN),
+    })
+}
+
+/// Why a person cannot write on `request`, when nobody would read it: a question on a Report that
+/// no Operation's charge referred.
+///
+/// # Errors
+///
+/// An error from the Registry.
+pub fn words_refused(
+    store: &dyn RegistryBackend,
+    request: &ApprovalRequest,
+) -> io::Result<Option<&'static str>> {
+    if request.scope.kind != DECISION_KIND || request.run.as_str() != DECISION_RUN {
+        return Ok(None);
+    }
+    let answered = store
+        .referral(&request.operation, &request.id)?
+        .is_some_and(|referral| referral.by.starts_with("charge:operation:"));
+    Ok(
+        (!answered)
+            .then_some("nobody answers it: approve or reject it, and your note goes with it"),
+    )
+}
+
+/// Shows on `view` of `report` what its charge said of the question it referred and what a person
+/// last rejected of it, where the view shows the content. What does not read is left out.
+pub fn show_questions(
+    store: &dyn RegistryBackend,
+    view: &mut ReportView,
+    report: &Report,
+    now: f64,
+) {
+    let ReportView::Content(content) = view else {
+        return;
+    };
+    let unread = |error: io::Error| {
+        tracing::warn!(%error, "what was asked about report {:?} was not read", report.id);
+        None
+    };
+    content.referred = referral_about(store, report, now).unwrap_or_else(unread);
+    let unread = |error: io::Error| {
+        tracing::warn!(%error, "what was decided about report {:?} was not read", report.id);
+        None
+    };
+    content.rejected = last_rejection(store, report, now).unwrap_or_else(unread);
+}
+
+/// Makes the question `rejected`, which a person rejected and now asks again themselves, wait for
+/// a person at its expiry whatever its charge asked of it. Before the request is re-armed, which
+/// takes the rejection out of the Registry.
+///
+/// # Errors
+///
+/// An error from the Registry.
+pub fn asked_again_after_rejection(
+    store: &dyn RegistryBackend,
+    rejected: &Approval,
+) -> io::Result<()> {
+    let Some(rejection) = Rejection::of(rejected) else {
+        return Ok(());
+    };
+    let request = &rejected.request;
+    if let Some(referral) = store.referral(&request.operation, &request.id)? {
+        let mut referral = referral.parking(format!("{} rejected it before", rejection.by));
+        referral.rejected = Some(rejection);
+        store.keep_referral(&referral)?;
+    }
+    Ok(())
+}
+
+/// Takes back the question `question` of `report` when it still waits: it expires at once and is
+/// parked because of `why`, audited first.
+fn withdraw(
+    store: &dyn RegistryBackend,
+    report: &Report,
+    question: &str,
+    why: &str,
+    at: f64,
+) -> io::Result<()> {
+    let Some(operation) = report.scope.operation() else {
+        return Ok(());
+    };
+    if !matches!(
+        store.approval(operation, question, at)?,
+        Some(ApprovalStatus::Pending(_))
+    ) {
+        return Ok(());
+    }
+    audit(
+        store,
+        WITHDRAWN_ACTION,
+        &report.scope,
+        "station:resolution",
+        format!("{question} report:{}", report.id),
+        at,
+    )?;
+    let over = match store.amend_approval(operation, question, &Amendment::Withdraw { at }, at) {
+        Ok(request) => request.expires_at,
+        // A person decided it in the same moment, and that stands.
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    store.approval(operation, question, over)?;
+    store.park_referral(operation, question, over, at, why, None)?;
+    Ok(())
+}
+
+/// A question asked again as the next revision of its request.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AskedAgain<'a> {
+    /// Its new words; `None` keeps the ones it has.
+    pub question: Option<&'a str>,
+    /// What the charge recommends of it now and asks of its expiry.
+    pub referring: Referring<'a>,
+}
+
+/// What a charge says to a person who wrote on the question it referred.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuestionAnswer<'a> {
+    /// The question's green ink request.
+    pub request: &'a str,
+    /// The charge that referred it, such as `charge:operation:ID`.
+    pub by: &'a str,
+    /// Its words to the person.
+    pub text: Option<&'a str>,
+    /// The question as it asks it now.
+    pub again: Option<AskedAgain<'a>>,
+    /// When, as Unix seconds.
+    pub at: f64,
+    /// How long the revision waits.
+    pub request_ttl: Duration,
+}
+
+/// Answers a person's words on a question a charge of `operation` referred, or asks it again in
+/// other words as the request's next revision, or both. Audited first. The question then waits for
+/// a person.
+///
+/// # Errors
+///
+/// `NotFound` for a question that is not waiting or is not the charge's; `InvalidInput` when
+/// nobody wrote on it, for nothing to say, and for words out of bounds; an audit that cannot be
+/// written, or a Registry failure.
+pub fn answer_question(
+    store: &dyn RegistryBackend,
+    operation: &str,
+    answer: &QuestionAnswer<'_>,
+) -> io::Result<ApprovalRequest> {
+    let missing = || {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "no question of yours waits under that ID",
+        )
+    };
+    let Some(ApprovalStatus::Pending(request)) =
+        store.approval(operation, answer.request, answer.at)?
+    else {
+        return Err(missing());
+    };
+    let kept = store
+        .referral(operation, answer.request)?
+        .filter(|referral| referral.by == answer.by)
+        .ok_or_else(missing)?;
+    let report = store.report(&kept.report)?.ok_or_else(missing)?;
+    if !request.expects_agent() {
+        return Err(invalid(
+            "nobody wrote on that question, so there is nothing to answer",
+        ));
+    }
+    if answer.text.is_none() && answer.again.is_none() {
+        return Err(invalid("say something, or ask the question again"));
+    }
+    let say = |action: &str| {
+        audit(
+            store,
+            action,
+            &report.scope,
+            answer.by,
+            format!("{} report:{}", request.id, report.id),
+            answer.at,
+        )
+    };
+    let mut standing = request.clone();
+    if let Some(again) = &answer.again {
+        let limits = store.limits().approvals.clone();
+        let question = question_text(again.question.unwrap_or(&request.reason), &limits);
+        if question.is_empty() {
+            return Err(invalid("a question needs its words"));
+        }
+        say(REVISED_ACTION)?;
+        // First, while the person's words still keep the expiry from enacting anything.
+        let next = Referral::new(
+            request.id.clone(),
+            operation,
+            report.id.clone(),
+            answer.by,
+            &again.referring,
+        );
+        store.keep_referral(&under_rejection(store, &report, next, answer.at)?)?;
+        let revising = Revising::new(
+            request.run.clone(),
+            question,
+            request.scope.target.clone(),
+            request.links.clone(),
+            answer.at,
+            answer.at + answer.request_ttl.as_secs_f64(),
+        );
+        standing = store.amend_approval(
+            operation,
+            &request.id,
+            &Amendment::Revise(revising),
+            answer.at,
+        )?;
+        let asked = again.question.map(|question| question.trim().to_owned());
+        store.change_report(&report.id, &mut |report| {
+            if let (Some(asked), Some(assessment)) = (&asked, &mut report.assessment) {
+                assessment.waits_for = Some(asked.clone());
+            }
+            Ok(())
+        })?;
+        timeline(
+            store,
+            &report.scope,
+            "question_revised",
+            answer.by,
+            answer.at,
+        );
+    }
+    if let Some(text) = answer.text {
+        say(REPLIED_ACTION)?;
+        let reply = Amendment::Reply {
+            by: answer.by.to_owned(),
+            text: text.to_owned(),
+            at: answer.at,
+        };
+        standing = store.amend_approval(operation, &request.id, &reply, answer.at)?;
+        timeline(
+            store,
+            &report.scope,
+            "question_answered",
+            answer.by,
+            answer.at,
+        );
+    }
+    Ok(standing)
 }
 
 /// Counts the closing of a Report with `outcome` toward its `source`, by the deployment's rule,
@@ -1134,9 +1539,31 @@ pub fn standing(store: &dyn RegistryBackend, key: &str) -> io::Result<SourceStan
     })
 }
 
+/// [`reopen`] by a person: a question a charge asks of the Report from then on is no longer bound
+/// by what a person rejected before.
+///
+/// # Errors
+///
+/// As [`reopen`].
+pub fn reopen_by_person(
+    store: &dyn RegistryBackend,
+    id: &str,
+    by: &str,
+    why: &str,
+    at: f64,
+) -> io::Result<Report> {
+    let report = reopen(store, id, by, why, at)?;
+    // Not kept, the next question of a charge waits for a person: the report is open either way.
+    if let Err(error) = store.keep_opening(&Opening::new(id, by, at)) {
+        tracing::warn!("that a person opened report {id:?} was not kept: {error}");
+    }
+    Ok(report)
+}
+
 /// Opens an assessed or closed Report again, audited first, with `why`; its assessment stays as
 /// the last one given and its resolution is dropped. This is how an answer to an `awaiting`
-/// question, or a met `later` condition, brings a Report back.
+/// question, or a met `later` condition, brings a Report back. A question it still waited for is
+/// withdrawn. For a person, [`reopen_by_person`].
 ///
 /// # Errors
 ///
@@ -1169,6 +1596,10 @@ pub fn reopen(
         ),
         at,
     )?;
+    // Before the Report opens: no question of it is left for a person when another is asked.
+    if let Some(question) = questions_of(&stored).next() {
+        withdraw(store, &stored, question, OPENED_AGAIN, at)?;
+    }
     let report = store.change_report(id, &mut |report| {
         if report.state == ReportState::Open {
             return Err(invalid("this report was opened meanwhile"));
@@ -1446,28 +1877,22 @@ fn decision_state(
     now: f64,
     rules: Option<RulesOf<'_>>,
 ) -> io::Result<Option<Signed>> {
-    let (Some(operation), Some(link)) = (
-        report.scope.operation(),
-        report
-            .links
-            .iter()
-            .rev()
-            .find(|link| link.kind == ReportLinkKind::Decision),
-    ) else {
+    let (Some(operation), Some(question)) = (report.scope.operation(), questions_of(report).next())
+    else {
         return Ok(None);
     };
-    let Some(ApprovalStatus::Decided(approval)) = store.approval(operation, &link.id, now)? else {
+    let Some(ApprovalStatus::Decided(approval)) = store.approval(operation, question, now)? else {
         return Ok(None);
     };
     if approval.decision != Decision::Expired {
         return signed(store, &approval);
     }
-    let referral = match store.referral(operation, &link.id) {
+    let referral = match store.referral(operation, question) {
         Ok(Some(referral)) => referral,
         Ok(None) => return Ok(Some(Signed::Unsigned)),
         // One this build cannot read keeps its question where it is, and holds up no other.
         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
-            tracing::warn!("green ink request {:?} expired: {error}", link.id);
+            tracing::warn!("green ink request {question:?} expired: {error}");
             return Ok(None);
         }
         Err(error) => return Err(error),
@@ -1522,19 +1947,17 @@ fn expire(
 ) -> io::Result<Option<Approval>> {
     let request = &approval.request;
     let (operation, id) = (request.operation.as_str(), request.id.as_str());
-    let said = |action: &str, word: &str| -> io::Result<()> {
-        audit(
-            store,
-            action,
-            &report.scope,
-            EXPIRY_SIGNER,
-            format!("{id} report:{}", report.id),
-            now,
-        )?;
-        timeline(store, &report.scope, word, EXPIRY_SIGNER, now);
-        Ok(())
+    // Written with the act, so neither stands without the other.
+    let said = |action: &str| {
+        let target = format!("{id} report:{}", report.id);
+        let mut said = AuditRecord::of_expiry(action, operation, id, approval.at, target, now);
+        said.resource = Some(audit_scope(&report.scope).1);
+        said
     };
+    let show = |word: &str| timeline(store, &report.scope, word, EXPIRY_SIGNER, now);
+    let words = request.unanswered_words().map(unanswered);
     let parks = match (referral.on_expiry, referral.recommended) {
+        _ if words.is_some() => words.unwrap_or_default(),
         (OnExpiry::EnactRecommendation, Some(recommended)) => match &rules.enact_refusal {
             Some(refusal) => refusal.clone(),
             None => {
@@ -1554,9 +1977,10 @@ fn expire(
                         Ruling::reject(EXPIRY_SIGNER, request.revision, now, Some(note))
                     }
                 };
-                match store.settle_expired_approval(operation, id, &ruling) {
+                let said = said(ENACTED_ACTION);
+                match store.settle_expired_approval(operation, id, &ruling, &said) {
                     Ok(Some(settled)) => {
-                        said(ENACTED_ACTION, "enacted")?;
+                        show("enacted");
                         return Ok(Some(settled));
                     }
                     Ok(None) => return Ok(None),
@@ -1571,9 +1995,10 @@ fn expire(
             let why = "it expired undecided, so it is asked again".to_owned();
             let rearming = Rearming::new(EXPIRY_SIGNER, now, Some(why));
             let until = now + rules.request_ttl.as_secs_f64();
-            match store.rearm_approval(operation, id, &rearming, until) {
+            let said = said(RE_ASKED_ACTION);
+            match store.rearm_approval_said(operation, id, &rearming, until, Some(&said)) {
                 Ok(_) => {
-                    said(RE_ASKED_ACTION, "re_asked")?;
+                    show("re_asked");
                     return Ok(None);
                 }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
@@ -1590,8 +2015,9 @@ fn expire(
             .clone()
             .unwrap_or_else(|| format!("{} asked that it wait for a person", referral.by)),
     };
-    if store.park_referral(operation, id, approval.at, now, &parks)? {
-        said(PARKED_ACTION, "parked")?;
+    let said = said(PARKED_ACTION);
+    if store.park_referral(operation, id, approval.at, now, &parks, Some(&said))? {
+        show("parked");
     }
     Ok(None)
 }
