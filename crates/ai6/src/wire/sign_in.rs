@@ -619,6 +619,9 @@ mod tests {
         let schema = guatiao_serde::SerdeValue::from(SignInState::schema().unwrap());
         let text = serde_json::to_string(&schema).unwrap();
         assert!(text.contains("revision"), "the schema was read: {text}");
-        assert!(!text.contains("x-sensitive"), "{text}");
+        // As a field's own mark: the words of a description may name it.
+        for mark in ["x-sensitive", "writeOnly"] {
+            assert!(!text.contains(&format!("\"{mark}\":")), "{text}");
+        }
     }
 }

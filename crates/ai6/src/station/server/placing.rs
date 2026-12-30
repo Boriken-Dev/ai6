@@ -809,6 +809,7 @@ mod tests {
                 "mock-lines",
                 "mock-pooled",
                 "mock-program",
+                "mock-quoting",
                 "mock-recorder",
                 "mock-reviewer",
                 "mock-spend",

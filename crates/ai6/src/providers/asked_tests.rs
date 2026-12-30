@@ -29,7 +29,7 @@ fn schema() -> Value {
         "one": {"type": "string", "x-guacara-use": "machine_address"},
         "two": {"type": "string", "x-guacara-use": "machine_id"},
         "three": {"type": ["string", "null"], "x-guacara-use": "machine_identity"},
-        "four": {"type": "boolean", "x-destination": {}},
+        "four": {"type": "boolean", "x-destination": true},
         "five": {"type": "string", "default": "usual"},
         "six": {"type": "string", "x-sensitive": true},
         "seven": {"type": "string", "enum": ["a", "b"]},

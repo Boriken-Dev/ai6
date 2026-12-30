@@ -1234,6 +1234,11 @@ mod tests {
         TryAsRef::<str>::try_as_ref(at)
     }
 
+    /// The whole of `config` as text: the `Debug` of a value shows none of what it holds.
+    fn written(config: Map) -> String {
+        serde_json::to_string(&guatiao_serde::SerdeValue::from(Value::from(config))).unwrap()
+    }
+
     fn listed() -> Vec<String> {
         ["bind_password", "token", "ref_password"]
             .map(str::to_owned)
@@ -1254,7 +1259,11 @@ mod tests {
         assert_eq!(text(&shown, "inner.name"), Some("x"));
         assert_eq!(text(&shown, "url"), Some("ldaps://dc"));
         assert_eq!(shown.get("ref_password"), config().get("ref_password"));
-        assert!(!format!("{:?}", Value::from(shown)).contains(PLANTED));
+        let shown = written(shown);
+        assert!(
+            shown.contains("ldaps://dc") && !shown.contains(PLANTED),
+            "{shown}"
+        );
     }
 
     #[test]
@@ -1313,7 +1322,7 @@ mod tests {
         }));
         assert_eq!(value_places(&config), ["unlock", "list.0"]);
         SecretBearing::default().redact(&mut config);
-        let shown = format!("{:?}", Value::from(config));
+        let shown = written(config);
         assert!(!shown.contains(PLANTED), "{shown}");
         assert_eq!(shown.matches("shown").count(), 3, "{shown}");
         assert_eq!(shown.matches(REDACTED).count(), 2, "{shown}");

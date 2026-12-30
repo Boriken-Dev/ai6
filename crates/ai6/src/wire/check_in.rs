@@ -570,7 +570,7 @@ mod tests {
                 "found_libraries": [{"file": "sample.so", "digest": "sha256:library", "kinds": [],
                                      "verdict": "unpinned", "signed": false}],
                 "queue": [{"mission_id": "queued", "operation_id": "G", "agent": null, "state": "queued",
-                           "failures": 1, "retry_in_secs": 5.0, "waiting": null}],
+                           "failures": 1, "retry_in_secs": 5.0, "needs_person": false, "waiting": null}],
                 "failed_starts": [{"mission_id": "failed", "operation_id": "G", "agent": "007", "reason": "start failed"}],
                 "config": {"revision": "9007199254740993", "needs_restart": ["theater"]},
                 "head_of_station": {"station": "s", "at": 4, "summary": "ready", "findings": []},

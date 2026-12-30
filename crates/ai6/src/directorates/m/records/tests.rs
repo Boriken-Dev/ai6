@@ -593,6 +593,11 @@ fn family_example(record: ConfigRecord) -> Value {
                     "config": {},
                     "keep_failed": 2,
                     "keep_failed_hours": 6
+                },
+                "sources": {
+                    "source": {"desk": {"provider": "bench"}},
+                    "exec": ["desk"],
+                    "fs": ["desk"]
                 }
             },
             "labels": {"os": "linux"},

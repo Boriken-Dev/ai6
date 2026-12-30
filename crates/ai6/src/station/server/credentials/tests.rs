@@ -731,9 +731,14 @@ fn a_run_result_reason_holding_a_leased_value_is_masked_when_filed() {
         filed, "push refused: [redacted] is revoked; PATH=/usr/local/bin:/usr/bin",
         "a secret's value goes, an ordinary variable's stays"
     );
-    // A Run that is gone masks only what is shaped like a credential.
+    // What a Run that is gone says late is still masked while its Mission is not over.
     super::release(&state, "mission-1");
-    assert!(super::mask(&state, "mission-1", PLANTED).contains(PLANTED));
+    assert!(!super::mask(&state, "mission-1", PLANTED).contains(PLANTED));
+    // What is no Mission is forgotten with its Run.
+    super::remember_masks(&state, "no-mission", None, &environment);
+    assert!(!super::mask(&state, "no-mission", PLANTED).contains(PLANTED));
+    super::release(&state, "no-mission");
+    assert!(super::mask(&state, "no-mission", PLANTED).contains(PLANTED));
 }
 
 /// What an earlier Run of a Mission says late is filed while the next one works, or after it.
@@ -1002,7 +1007,8 @@ fn a_theaters_sources_are_given_a_secret_only_where_its_record_may_have_it() {
     };
     enters("lab").unwrap();
     let given = std::fs::read_to_string(dir.path().join("lab.log")).unwrap();
-    assert_eq!(given.trim(), PLANTED);
+    // Once for the `uname` that names the machine's system and once for the command.
+    assert_eq!(given.lines().collect::<Vec<_>>(), [PLANTED; 2]);
     let why = enters("other").expect_err("the secret of another Theater");
     assert!(why.contains("token") && !why.contains(PLANTED), "{why}");
     assert!(!dir.path().join("other.log").exists());

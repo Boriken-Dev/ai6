@@ -2233,7 +2233,7 @@ mod tests {
         let (a, b) = (station("station-a"), station("station-b"));
         let brief: Brief = serde_json::from_value(serde_json::json!({
             "title": "say every tick", "id": format!("masked-{}", std::process::id()),
-            "source": "manual", "operation": "G", "agent": "007", "loadouts": ["007"],
+            "source": "manual", "operation": "G", "agent": "007", "data": {"loadouts": ["007"]},
         }))
         .unwrap();
         a.intake.submit_brief(&brief).unwrap();

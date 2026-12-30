@@ -787,8 +787,9 @@ fn a_login_for_every_station_follows_the_certificates(store: &dyn Store) {
     assert_eq!(site.holders(), ["a", "b", "late"]);
     assert_eq!(late.open(&name).unwrap().revision, 2);
 
-    // One whose certificate no longer holds is dropped.
-    site.certify("late", &late_key, 2, NOW - 1.0);
+    // One whose certificate no longer holds is dropped, past the difference of clocks a trust allows.
+    let ended = NOW - 2.0 * crate::directorates::q::sealing::DEFAULT_CLOCK_SKEW;
+    site.certify("late", &late_key, 2, ended);
     let notices = reach_every(&a, NOW).unwrap();
     assert!(notices[0].text.contains("no longer"), "{}", notices[0].text);
     assert!(matches!(late.open(&name), Err(VaultError::NotNamed)));
