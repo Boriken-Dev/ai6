@@ -260,11 +260,13 @@ void main() {
       bool obscured() =>
           tester.widget<TextField>(find.byType(TextField).at(1)).obscureText;
       expect(obscured(), isTrue);
-      await tester.tap(find.byTooltip('Show password'));
+      final button = find.byKey(const ValueKey('sign-in-show-password'));
+      expect(find.bySemanticsLabel('Show password'), findsOneWidget);
+      await tester.tap(button);
       await tester.pump();
       expect(obscured(), isFalse);
-      expect(find.byTooltip('Hide password'), findsOneWidget);
-      await tester.tap(find.byTooltip('Hide password'));
+      expect(find.bySemanticsLabel('Hide password'), findsOneWidget);
+      await tester.tap(button);
       await tester.pump();
       expect(obscured(), isTrue);
     },
