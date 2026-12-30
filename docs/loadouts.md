@@ -26,7 +26,8 @@ loadouts = ["read-only", "review-tools"]    # the entries its Agents may be assi
 - **The charge chooses both.** The charge that assigns a Mission picks its Agent and its loadouts
   together: `assess_report` with a `mission` verdict takes `agent` (a codename) and `loadouts` (a
   list of catalog entries, which may be empty). An empty list gives the Run only its harness's own
-  tools. A charge's own Runs are handed `[charge.<scope>] loadouts`, never the secrets of an entry.
+  tools. A charge's own Runs are handed the environment and the secrets of `[charge.<scope>] loadouts`
+  ([Charges](charges.md)).
 - **The creator may ask.** Whoever may create the Mission (`mission.create` on its Operation) may
   name entries [open to that Operation](#which-loadouts-a-person-may-name), or any they may read
   (`config.read` on `config:loadout`):

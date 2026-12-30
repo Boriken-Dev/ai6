@@ -81,7 +81,7 @@ allow `00` as well, or the Agent cannot serve it.
 | `orders` | empty | **Standing orders.** Operator standing orders the charge reads at every wake, after the platform's own duties; they extend its duties, never its tools or area. An edit applies at its next wake. |
 | `orders_chars` | 8,000 | **Longest standing orders.** Characters the standing orders may run to; `none` lifts the bound. |
 | `triage` | none | **Triage Agent.** A second, cheap Agent that takes every wake first, in a Run of its own, with read-only tools over the charge's area and two decisions: it settles the wake, or escalates it to the charge's own Agent. It never acts. Without one, the charge's Agent takes every wake. |
-| `loadouts` | none | **Loadouts.** The catalog loadouts (`[loadout.<id>]`) the charge's own Runs are handed the environment of, combined in the order listed: the tools of a charge are its own, and no Agent's record names any. A loadout's secrets are never leased to a charge, which reads untrusted text. |
+| `loadouts` | none | **Loadouts.** The catalog loadouts (`[loadout.<id>]`) the charge's own Runs are handed, combined in the order listed: their environment, and their secrets, leased as a Mission's Run is given them and renewed while the charge runs. A change of one, or of a secret, opens the charge's harness again. The tools of a charge are its own, so no server, overlay or sandbox of a loadout is applied, and no Agent's record names any. The triage Agent gets the environment alone. |
 | `operation` | none | **Cables in Operation.** For M's or a Station's charge, the Operation its Cables are sent and received in, under that Operation's Cable grants; without one, no Cable wakes it. An Operation's charge is in its own Operation, which this may only repeat. |
 | `wake_every` | 3,600 | **Woken at least every.** Seconds after its last wake that the charge is woken with nothing else to tell it, while its area has open work (a Mission that is not over, a Report not yet assessed, a request waiting); `none` wakes it only on events. |
 | `wake_every_idle` | none | **Woken at least every, when idle.** As `wake_every`, while its area has no open work; `none` takes no timer turn then. Events still wake the charge. |
@@ -195,7 +195,23 @@ another route.
 
 The harness runs on the Station's host, in a directory of its own under the Station's state
 directory (`charges/charge--<scope>`), with its Agent's environment and its route's pool account.
-It is issued no loadout secret: a charge reads untrusted text.
+
+**The secrets of its loadouts** (`[charge.<scope>] loadouts`) are leased to it through the broker a
+Mission's Run uses, in the name of the charge's Run, and are in its environment under each secret's
+variable: a deploy key or an API token that the commands of its harness read by name. Its opening
+names each secret and its variable, never a value.
+
+- The lease is renewed while the charge runs and given back when it stops. It is recorded as a Run's
+  is: on its Operation's timeline, and for M's or a Station's charge as `charge.secrets.leased` in
+  the audit log. Names only.
+- When the loadout, a secret's record or its value changes, the harness is opened again before the
+  next turn and resumes its conversation, and the logbook says why (`reopened`).
+- A secret that cannot be read does not keep the charge from its turns: it runs without it, is told
+  its name and the reason, and the harness is opened again once it can be read. A green ink secret
+  is given for an approved step of a Mission, so a charge is told it goes without.
+- What the charge says or files holds no value: its logbook, ledger, Reports, notices and audit
+  records keep the replacement, as a Run's do ([Credentials](credentials.md)).
+- The triage Agent, which only reads and decides, is given none.
 
 ## Wakes
 
