@@ -6,7 +6,9 @@ import 'attachment.dart';
 /// - a `prompt` is a `person` entry, its `from` in the data (`mine` for the reader's own);
 /// - an `event` that names tools is a `tools` entry, so a turn's calls fold into one row;
 ///   its words are an `agent` entry, or a `notice` when the event only reports an outcome;
-///   `text` events that follow one another with no other frame between are one `agent` entry;
+///   `text` events that follow one another with no other frame between are one `agent` entry,
+///   and a `completed` event, which carries the turn's answer again, draws nothing where the
+///   turn's own `agent` entries say it already, and is the answer where they say nothing;
 /// - a `permission` is a `permission` entry that carries its answer once one came;
 /// - `attached`, `detached`, `interrupted` and `closed` are `notice` entries and `error` an
 ///   `error` one.
@@ -29,6 +31,9 @@ List<AssistantEntry> attachEntries(
   // The pieces of each answer that came in several, by the entry's place, joined once at the end
   // rather than copied again at every piece.
   final pieces = <int, StringBuffer>{};
+  // The agent's entries of the turn so far, and for each turn's end its place and those entries.
+  var said = <int>[];
+  final ends = <(int, List<int>)>[];
   // Whether the frame before this one was a `text` event.
   var lastText = false;
   for (final frame in frames ?? attachment.frames) {
@@ -41,6 +46,7 @@ List<AssistantEntry> attachEntries(
     ]) => AssistantEntry(role: role, text: text, at: frame.at, data: data);
     switch (frame.kind) {
       case 'prompt':
+        said = [];
         final from = frame.text('from');
         if (charge && from == 'station') {
           entries.add(entry('notice', 'It looked at its work by itself'));
@@ -53,6 +59,8 @@ List<AssistantEntry> attachEntries(
             if (next.contains(frame)) 'note': 'Next, after this turn',
           }),
         );
+      case 'turn':
+        if (frame.text('state') == 'begun') said = [];
       case 'event':
         final text = frame.text('text');
         final tools = [
@@ -65,7 +73,7 @@ List<AssistantEntry> attachEntries(
         } else if (kind == 'tool') {
           if (text.isNotEmpty) entries.add(entry('tools', text));
         } else if (text.isNotEmpty) {
-          final said = kind == 'text' || kind == 'plan' || kind.isEmpty;
+          final words = kind == 'text' || kind == 'plan' || kind.isEmpty;
           if (kind == 'text') {
             // A harness may send one answer in pieces, one `text` event each; with no other
             // frame between them they are one entry, as in Moneypenny's chat.
@@ -76,11 +84,17 @@ List<AssistantEntry> attachEntries(
                 entries.last.text,
               )).write(text);
             } else {
+              said.add(entries.length);
               entries.add(entry('agent', text));
             }
             lastText = true;
+          } else if (kind == 'completed') {
+            ends.add((entries.length, said));
+            entries.add(entry(said.isEmpty ? 'agent' : 'notice', text));
+            said = [];
           } else {
-            entries.add(entry(said ? 'agent' : 'notice', text));
+            if (words) said.add(entries.length);
+            entries.add(entry(words ? 'agent' : 'notice', text));
           }
         }
       case 'permission':
@@ -128,5 +142,20 @@ List<AssistantEntry> attachEntries(
       data: first.data,
     );
   }
+  // From the last, so that the places before it stay.
+  for (final (at, own) in ends.reversed) {
+    final text = _letters(entries[at].text);
+    if (own.isNotEmpty &&
+        (_letters(entries[own.last].text) == text ||
+            own
+                .map((place) => _letters(entries[place].text))
+                .join()
+                .endsWith(text))) {
+      entries.removeAt(at);
+    }
+  }
   return entries;
 }
+
+/// [text] without its white space, which differs between an answer's pieces and its repetition.
+String _letters(String text) => text.replaceAll(RegExp(r'\s+'), '');
