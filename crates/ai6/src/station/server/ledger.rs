@@ -898,7 +898,11 @@ impl LedgerBook {
             Owner::Standing(standing) => {
                 super::credentials::masked_values(state, &standing.credentials)
             }
-            Owner::Mission(Some(_)) => Vec::new(),
+            // A Run taken up again after a restart holds secrets its environment here does not.
+            Owner::Mission(Some(environment)) => {
+                let masked = super::credentials::masked_values(state, key);
+                environment.values().cloned().chain(masked).collect()
+            }
             Owner::Mission(None) => {
                 let environment = state.runs.lock().ok().and_then(|runs| {
                     let run = runs.get(key)?;
@@ -913,15 +917,11 @@ impl LedgerBook {
                     .collect()
             }
         };
-        let issued: Vec<&str> = match owner {
-            Owner::Mission(Some(environment)) => {
-                environment.values().map(String::as_str).collect::<Vec<_>>()
-            }
-            _ => remembered.iter().map(String::as_str).collect(),
-        }
-        .into_iter()
-        .filter(|value: &&str| !value.is_empty() && value.len() as u64 >= min)
-        .collect();
+        let issued: Vec<&str> = remembered
+            .iter()
+            .map(String::as_str)
+            .filter(|value| !value.is_empty() && value.len() as u64 >= min)
+            .collect();
         loop {
             let Some(slot) = self
                 .missions
