@@ -336,7 +336,7 @@ impl Hidden {
     }
 
     /// A guard that runs `restore` when it drops: the echo is off until then.
-    #[cfg(windows)]
+    #[cfg(any(windows, test))]
     fn restoring(restore: Box<dyn FnOnce() + Send>) -> Self {
         Self(Some(restore))
     }
