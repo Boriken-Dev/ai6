@@ -327,6 +327,29 @@ pub struct PromptParts {
 }
 
 impl Vault {
+    /// Why this Station carries no Run's secret prompt although it holds a prompt key and a
+    /// certificate that holds at `now`: the certificate names no prompt key. Says the command and
+    /// who can run it; `None` for a Station with nothing to mend, or no certificate at all.
+    pub fn missing_prompt_key(&self, now: f64) -> Option<String> {
+        self.unnamed_prompt_key(&self.own_certificate(now).ok()?)
+    }
+
+    fn unnamed_prompt_key(&self, certificate: &StationCertificate) -> Option<String> {
+        let key = self.identity.as_ref()?.prompt_key()?;
+        certificate.certificate.prompt.is_none().then(|| {
+            format!(
+                "this Station's certificate names no prompt key. Whoever holds the root key, or \
+                 M's key certified to sign Stations, signs a new one with `ai6 secret-trust \
+                 certify-station --station {} --prompt-key {} ...`, the rest as `ai6 secret-trust \
+                 station-keys` prints it here and a higher serial, and `ai6 secret-trust \
+                 rotate-station` takes it up here \
+                 (https://boriken-dev.github.io/ai6/certificate-trust/#step-8)",
+                self.station,
+                key.public_key().to_text()
+            )
+        })
+    }
+
     /// The parts this Station carries a Run's secret prompts with, as they hold at `now`.
     ///
     /// # Errors
@@ -341,11 +364,8 @@ impl Vault {
             .cloned()
             .ok_or("this Station holds no prompt key")?;
         let certificate = self.own_certificate(now)?;
-        if certificate.certificate.prompt.is_none() {
-            return Err("this Station's certificate names no prompt key: run `ai6 \
-                        secret-trust certify-station --prompt-key` \
-                        (https://boriken-dev.github.io/ai6/certificate-trust/#step-6)"
-                .to_owned());
+        if let Some(missing) = self.unnamed_prompt_key(&certificate) {
+            return Err(missing);
         }
         Ok(PromptParts {
             trust: Arc::clone(&self.trust),
