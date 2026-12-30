@@ -26,8 +26,8 @@ mod lines;
 mod meta;
 
 pub use client::{
-    AcpOptions, AcpRun, DEFAULT_MAX_TOOL_KINDS, DEFAULT_TEXT_FLUSH_BYTES, DisconnectDetail,
-    ExtensionHandler, Notifier, RunStartInfo,
+    AcpOptions, AcpRun, DEFAULT_MAX_TOOL_KINDS, DEFAULT_TEXT_FLUSH_BYTES, DEFAULT_TEXT_FLUSH_MS,
+    DisconnectDetail, ExtensionHandler, Notifier, RunStartInfo,
 };
 #[cfg_attr(not(feature = "daemon"), allow(unused_imports))]
 pub(crate) use client::{duration_of, ends_turn};

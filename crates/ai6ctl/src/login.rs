@@ -148,17 +148,31 @@ struct Ask<'a> {
     person_id: &'a str,
 }
 
+/// Where the Station token `--first-start` presents came from, and how to name another install's.
+fn token_source(file: &std::path::Path) -> String {
+    format!(
+        "the Station token was read from {}; for another install's gateway, name its ai6.cfg with \
+         AI6_CONFIG (or --config)",
+        file.display()
+    )
+}
+
 /// What a refusal of the first-start sign-in says: a gateway that is not a first start (it listens
 /// beyond loopback, or names a Station token or its keys) answers 403, and the way in then is the
-/// account's password.
-fn first_start_refusal(status: StatusCode, body: &[u8]) -> String {
+/// account's password. It answers 403 only to a token it accepts, so any other refusal says which
+/// file's token was sent.
+fn first_start_refusal(status: StatusCode, body: &[u8], token_file: &std::path::Path) -> String {
     if status == StatusCode::FORBIDDEN {
         return "this gateway is not a first start (it listens beyond loopback, or its \
                 configuration names its Station token or keys), so it gives no sign-in without \
                 a password: use `ai6ctl login --name NAME`"
             .to_owned();
     }
-    refused(status, body, None)
+    format!(
+        "{}; {}",
+        refused(status, body, None),
+        token_source(token_file)
+    )
 }
 
 /// `login --first-start`: the token of the account that runs the gateway on this host, asked of
@@ -180,7 +194,8 @@ async fn first_start(
             state_dir.display()
         )
     })?;
-    let person = first_start_person(&ai6::bootstrap::local_token::station_token_path(&state_dir))?;
+    let token_file = ai6::bootstrap::local_token::station_token_path(&state_dir);
+    let person = first_start_person(&token_file)?;
     let mut url = server.clone();
     url.set_path("/v1/station/first-start-access-tokens");
     let response = client
@@ -197,7 +212,7 @@ async fn first_start(
         .map(|bytes| bytes.to_vec())
         .unwrap_or_default();
     if status != StatusCode::CREATED {
-        return Err(first_start_refusal(status, &body));
+        return Err(first_start_refusal(status, &body, &token_file));
     }
     serde_json::from_slice(&body).map_err(|_| "the gateway issued no token".to_owned())
 }
@@ -380,10 +395,25 @@ mod tests {
         let said = first_start_refusal(
             StatusCode::FORBIDDEN,
             br#"{"error":"request is not authorized"}"#,
+            std::path::Path::new("station-token"),
         );
         assert!(said.contains("not a first start"), "{said}");
         assert!(said.contains("ai6ctl login --name"), "{said}");
-        assert!(first_start_refusal(StatusCode::UNAUTHORIZED, b"").ends_with("401 Unauthorized"));
+    }
+
+    #[test]
+    fn a_refused_first_start_token_names_its_file_and_how_to_name_another() {
+        let said = first_start_refusal(
+            StatusCode::UNAUTHORIZED,
+            br#"{"error":"authentication is required"}"#,
+            std::path::Path::new("state/station-token"),
+        );
+        assert_eq!(
+            said,
+            "Universal Exports returned HTTP 401 Unauthorized: authentication is required; the \
+             Station token was read from state/station-token; for another install's gateway, name \
+             its ai6.cfg with AI6_CONFIG (or --config)"
+        );
     }
 
     #[test]

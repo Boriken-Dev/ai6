@@ -115,11 +115,16 @@ pub(crate) fn start(registry: Arc<dyn RegistryBackend>, limits: &AssistantGatewa
     Sink { sender, queued }
 }
 
-/// `text` with each of `secrets` (at least 16 bytes long, so that no short word is taken for
-/// one) replaced.
+/// The shortest secret taken out of the log, in bytes, so that no short word is taken for one.
+pub(crate) const SHORTEST_SECRET: usize = 16;
+
+/// `text` with each of `secrets` (at least [`SHORTEST_SECRET`] long) replaced.
 pub(crate) fn redact(text: &str, secrets: &[String]) -> String {
     let mut text = text.to_owned();
-    for secret in secrets.iter().filter(|secret| secret.len() >= 16) {
+    for secret in secrets
+        .iter()
+        .filter(|secret| secret.len() >= SHORTEST_SECRET)
+    {
         if text.contains(secret.as_str()) {
             text = text.replace(secret.as_str(), REDACTED);
         }
@@ -365,6 +370,59 @@ mod tests {
         assert!(!redacted.contains("0123456789abcdef0123"), "{redacted}");
         assert!(redacted.contains("short words stay"));
         assert_eq!(redacted.matches(REDACTED).count(), 3);
+    }
+
+    #[test]
+    fn a_secret_that_lies_across_two_pieces_of_her_answer_is_taken_out_of_the_log() {
+        let (sender, receiver) = mpsc::channel();
+        let mut conversation = Conversation::new(
+            "c-1".to_owned(),
+            "eve".to_owned(),
+            "0123456789abcdef0123".to_owned(),
+            1.0,
+            8,
+        );
+        conversation.log = Some(Sink {
+            sender,
+            queued: Arc::new(AtomicUsize::new(0)),
+        });
+        let bounds = Bounds {
+            entries: usize::MAX,
+            bytes: usize::MAX,
+        };
+        let entry = |role, text: &str| crate::moneypenny::store::Entry {
+            role,
+            text: text.to_owned(),
+            at: 1.0,
+            data: None,
+        };
+        conversation.set_busy(true);
+        conversation.push(entry(Role::Moneypenny, "token 0123456789"), bounds);
+        assert!(conversation.append_to_last("abcdef0123, then 01234567"));
+        assert!(conversation.append_to_last("89abcdef0123 and 01"));
+        conversation.push(entry(Role::Notice, "a tool was called"), bounds);
+        conversation.push(entry(Role::Moneypenny, "last words 012"), bounds);
+        conversation.set_busy(false);
+        let rows: Vec<(String, String)> = receiver
+            .try_iter()
+            .filter_map(|message| match message {
+                Message::Entry(row) => Some((row.kind().to_owned(), row.text.clone())),
+                Message::Flush(_) => None,
+            })
+            .collect();
+        let words = |rows: &[(String, String)]| -> String {
+            rows.iter()
+                .filter(|(kind, _)| kind == "moneypenny")
+                .map(|(_, text)| text.as_str())
+                .collect()
+        };
+        let notice = rows.iter().position(|(kind, _)| kind == "notice").unwrap();
+        // Nothing of an answer is lost or moved past what came after it.
+        assert_eq!(
+            words(&rows[..notice]),
+            format!("token {REDACTED}, then {REDACTED} and 01")
+        );
+        assert_eq!(words(&rows[notice..]), "last words 012");
     }
 
     #[test]

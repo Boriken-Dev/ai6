@@ -4924,6 +4924,9 @@ six bytes are not matched) and credential shapes (`ghp_`/`gho_`/`ghs_`, `github_
 `[redacted]` instead. `Refusal::rule()` names the rule, never a value. Mentions come back in backticks.
 `check_person(text, max_bytes)` is what a person's own text passes: empty, too long, invisible
 characters and credential shapes are refused; links and mentions are theirs.
+`cut_before_secret(text, secrets) -> usize` is for a cleaner that takes secret values out of one piece of a
+text still being written at a time: the length of the start of `text` that holds each of `secrets` whole or not at
+all and does not end with the beginning of one; clean that, and read the rest with what comes next.
 
 On the Station, the issue tools live on the Run's Cable MCP endpoint (`issues`, `issue_read`,
 `issue_comment`, `issue_request_info`, `issue_update`, `issue_link`; `station::server::issues`):
@@ -5602,7 +5605,8 @@ pub struct AcpOptions {          // Default: timeouts 20000 / 30000 / 2000 ms, n
     pub fail_on_disconnect: bool,                     // true: a connection lost mid-turn is `failed`
     pub limit_phrases: Vec<String>,                   // empty: no failure is a limit
     pub disconnect_detail: Option<DisconnectDetail>,  // what became of a lost agent
-    pub text_flush_bytes: usize,                      // DEFAULT_TEXT_FLUSH_BYTES (65536); any value
+    pub text_flush_bytes: usize,                      // DEFAULT_TEXT_FLUSH_BYTES (65536): agent text delivered at this size; any value
+    pub text_flush_ms: u64,                           // DEFAULT_TEXT_FLUSH_MS (500): or this long after the first of it; 0: each piece, UNBOUNDED_MS: never by age; white space alone waits for words
     pub max_tool_kinds: usize,                        // DEFAULT_MAX_TOOL_KINDS (4096); any value
     pub extensions: Option<Arc<dyn ExtensionHandler>> }  // the agent's `_` notifications but `_ai6/event`
 pub type DisconnectDetail = Box<dyn FnOnce() -> Option<String> + Send>;  // asked at most once

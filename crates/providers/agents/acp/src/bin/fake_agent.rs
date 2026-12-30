@@ -5,6 +5,8 @@
 //! `FAKE_ASK=KIND` has it ask leave to use a tool of that kind and report the answer
 //! (`FAKE_ASK_SESSION=ID` asks as that session, `FAKE_ASK_OPTIONS=JSON` offers those options),
 //! `FAKE_ASK_TOKEN=1` puts the MCP server's authorization header in the tool's input,
+//! `FAKE_PIECES=JSON` sends those strings as the reply's chunks, in place of the reply, and with
+//! `FAKE_PIECE_GATE=PATH` none after the first until PATH exists or 20 seconds pass,
 //! `FAKE_ASK_FLOOD=N` sends N requests at once, `FAKE_ASK_TITLE=TEXT` and `FAKE_TOOL_TITLE=TEXT`
 //! name the tool it asks about and the one it runs, `FAKE_COMMAND_PADDING=N` lengthens each
 //! `FAKE_COMMANDS` description by N bytes, `FAKE_IDLE_UPDATES=N` volunteers N message chunks
@@ -758,11 +760,26 @@ fn handle(
                         .collect();
                     reply.push_str(&format!(" asked:{}", chosen.join(",")));
                 }
-                update(
-                    &cx,
-                    json!({"sessionUpdate": "agent_message_chunk",
-                           "content": {"type": "text", "text": reply}}),
-                );
+                let pieces = var("FAKE_PIECES")
+                    .and_then(|pieces| serde_json::from_str::<Vec<String>>(&pieces).ok())
+                    .unwrap_or_else(|| vec![reply]);
+                for (at, piece) in pieces.into_iter().enumerate() {
+                    if at == 1
+                        && let Some(gate) = var("FAKE_PIECE_GATE")
+                    {
+                        let began = std::time::Instant::now();
+                        while !std::path::Path::new(&gate).exists()
+                            && began.elapsed() < std::time::Duration::from_secs(20)
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        }
+                    }
+                    update(
+                        &cx,
+                        json!({"sessionUpdate": "agent_message_chunk",
+                               "content": {"type": "text", "text": piece}}),
+                    );
+                }
                 if let Some(amount) = var("FAKE_COST").and_then(|value| value.parse::<f64>().ok()) {
                     update(
                         &cx,

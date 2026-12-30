@@ -208,6 +208,8 @@ Its records are in `ai6.db` beside that file. Without the `state_dir` of its own
 take up the first one's identity and tokens, and without a `listen` of its own it doesn't start. `ai6ctl`
 reads the first-start token from the state folder too, so point it at both:
 `AI6_CONFIG=/absolute/path/to/second/ai6.cfg UNEX_URL=http://127.0.0.1:7182 ai6ctl login --first-start`.
+With only the address, the gateway refuses the first install's token (`401`), and `ai6ctl` names the
+file it read it from.
 
 Each program keeps in its state folder which bootstrap file it uses the folder for (`made-for.station`,
 `made-for.gateway`). A start that finds another file's there says so and goes on: a bootstrap file that was moved is told
