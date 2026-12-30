@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../shell/oo_notices.dart';
 import 'quartermaster_api.dart';
+import '../widgets/oo_phone.dart';
 
 /// The records of one kind as cards: each with what [details] draws under its key, and, for a
 /// person who may manage the kind, Add, Edit and Remove through the app's one record editor.
@@ -132,117 +133,121 @@ class _QmRecordListState<E> extends State<QmRecordList<E>> {
       for (final record in records ?? const <QmRecord>[])
         if (widget.focus == null || record.key == widget.focus) record,
     ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-          child: Wrap(
-            spacing: 16,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              IconButton(
-                tooltip: 'Refresh the ${widget.plural}',
-                onPressed: () => unawaited(_load()),
-                icon: const Icon(Icons.refresh),
-              ),
-              if (widget.focus != null && widget.onFocus != null)
-                TextButton(
-                  onPressed: () => widget.onFocus!(null),
-                  child: Text('All ${widget.plural}'),
-                ),
-              if (canManage)
-                FilledButton.icon(
-                  onPressed: () => unawaited(_edit(null)),
-                  icon: const Icon(Icons.add),
-                  label: Text('Add ${widget.noun}'),
-                ),
-            ],
-          ),
-        ),
+    return OoToolPage(
+      tools: OoPageTools(
+        count: records == null || shown.isEmpty
+            ? null
+            : '${shown.length} ${shown.length == 1 ? widget.noun : widget.plural}',
+        refresh: ('Refresh the ${widget.plural}', () => unawaited(_load())),
+        tools: [
+          if (widget.focus != null && widget.onFocus != null)
+            TextButton(
+              onPressed: () => widget.onFocus!(null),
+              child: Text('All ${widget.plural}'),
+            ),
+        ],
+        action: canManage
+            ? FilledButton.icon(
+                onPressed: () => unawaited(_edit(null)),
+                icon: const Icon(Icons.add),
+                label: Text('Add ${widget.noun}'),
+              )
+            : null,
+      ),
+      notes: [
         if (_error case final error?)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Text(error),
           ),
-        Expanded(
-          child: records == null
-              ? Center(
-                  child: _loading
-                      ? const CircularProgressIndicator()
-                      : const SizedBox.shrink(),
-                )
-              : shown.isEmpty
-              ? Center(
-                  child: Text(
-                    widget.focus == null
-                        ? 'No ${widget.plural} are recorded.'
-                        : 'No ${widget.noun} is keyed ${widget.focus}.',
-                  ),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                  children: [
-                    for (final record in shown)
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            spacing: 6,
-                            children: [
-                              Wrap(
-                                alignment: WrapAlignment.spaceBetween,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  Semantics(
-                                    header: true,
-                                    child: Text(
-                                      record.key,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .titleMedium,
-                                    ),
-                                  ),
-                                  Wrap(
-                                    crossAxisAlignment:
-                                        WrapCrossAlignment.center,
-                                    children: [
-                                      ...?widget.actions?.call(context, record),
-                                      if (canManage) ...[
-                                        IconButton(
-                                          tooltip: 'Edit ${record.key}',
-                                          onPressed: () => unawaited(
-                                            _edit(
-                                              record.key,
-                                              station: record.station,
-                                            ),
-                                          ),
-                                          icon: const Icon(Icons.edit_outlined),
-                                        ),
-                                        IconButton(
-                                          tooltip: 'Remove ${record.key}',
-                                          onPressed: () =>
-                                              unawaited(_remove(record)),
-                                          icon: const Icon(
-                                            Icons.delete_outline,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ],
-                              ),
-                              widget.details(context, record, _extra),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+      ],
+      body: records == null
+          ? Center(
+              child: _loading
+                  ? const CircularProgressIndicator()
+                  : const SizedBox.shrink(),
+            )
+          : shown.isEmpty
+          ? Center(
+              child: Text(
+                widget.focus == null
+                    ? 'No ${widget.plural} are recorded.'
+                    : 'No ${widget.noun} is keyed ${widget.focus}.',
+              ),
+            )
+          : ListView(
+              padding: ooListPadding(context, wide: 16),
+              children: [
+                for (final record in shown)
+                  _card(context, record, canManage, open: shown.length == 1),
+              ],
+            ),
+    );
+  }
+
+  Widget _card(
+    BuildContext context,
+    QmRecord record,
+    bool canManage, {
+    required bool open,
+  }) {
+    final actions = [
+      ...?widget.actions?.call(context, record),
+      if (canManage) ...[
+        IconButton(
+          tooltip: 'Edit ${record.key}',
+          onPressed: () =>
+              unawaited(_edit(record.key, station: record.station)),
+          icon: const Icon(Icons.edit_outlined),
+        ),
+        IconButton(
+          tooltip: 'Remove ${record.key}',
+          onPressed: () => unawaited(_remove(record)),
+          icon: const Icon(Icons.delete_outline),
         ),
       ],
+    ];
+    final details = widget.details(context, record, _extra);
+    return OoBriefCard(
+      open: open,
+      brief: OoBrief(name: record.key, rest: [qmSummary(record)]),
+      wide: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 6,
+            children: [
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      record.key,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [...actions],
+                  ),
+                ],
+              ),
+              details,
+            ],
+          ),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 6,
+        children: [
+          details,
+          if (actions.isNotEmpty) Wrap(children: actions),
+        ],
+      ),
     );
   }
 }
@@ -273,3 +278,17 @@ class QmLine extends StatelessWidget {
 /// [items] joined, or "none".
 String qmNames(Iterable<String> items) =>
     items.isEmpty ? 'none' : items.join(', ');
+
+/// What a record holds, for the one line a phone has.
+String qmSummary(QmRecord record) => [
+  if (record.station case final station?) 'Station $station',
+  if (record.definition['description'] case final String text
+      when text.isNotEmpty)
+    text
+  else
+    for (final MapEntry(:key, :value) in record.definition.entries)
+      if (value case final String text when text.isNotEmpty)
+        text
+      else if (record.list(key) case final items when items.isNotEmpty)
+        '${key.replaceAll('_', ' ')}: ${items.join(', ')}',
+].join(' · ');

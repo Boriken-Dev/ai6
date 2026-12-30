@@ -14,6 +14,7 @@ import 'missions_board.dart';
 import 'missions_search.dart';
 import 'missions_table.dart';
 import '../widgets/oo_data_table.dart' show OoTablePreferences;
+import '../widgets/oo_phone.dart';
 
 import 'package:caney/shell.dart' show SegmentOption, SegmentedChoice;
 
@@ -23,6 +24,7 @@ import 'oo_freshness.dart';
 import 'oo_shell.dart';
 import '../tasks/demo_tasks.dart';
 import 'operation_names.dart';
+import '../wire/vocabularies.dart';
 
 /// The Mission queue: the Missions a Missions route selects, newest update first unless the
 /// route sorts, each row saying its state, where it runs and when the board last heard of it.
@@ -358,80 +360,85 @@ class _MissionsPageState extends State<MissionsPage> {
           mission,
     ];
     final waiting = _alsoWaiting(context, listRoute);
+    final phone = onPhone(context);
+    final create = _creatable.isEmpty
+        ? null
+        : FilledButton.icon(
+            key: const ValueKey('missions-new'),
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('New Mission'),
+            onPressed: () => _openNewMission(
+              _creatable.contains(listRoute['operation_id'])
+                  ? listRoute['operation_id']!
+                  : _creatable.first,
+            ),
+          );
     Widget boardViewFor(bool table) => CustomScrollView(
       slivers: [
-        SliverToBoxAdapter(
-          child: BoardHeader(
-            missions: board.missionGroups(),
-            selectedStates: listRoute.states,
-            onSelectStates: (states) =>
-                widget.onRoute(listRoute.withField('state', states)),
-            sort: OoSortMenu(
-              route: listRoute,
-              onRoute: widget.onRoute,
-              defaultLabel: 'Last updated, newest first',
-            ),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: OoFilterBar(route: listRoute, onRoute: widget.onRoute),
-        ),
-        SliverToBoxAdapter(child: _throughChips(listRoute)),
-        if (!board.demo && listRoute['compartment'] == null)
+        if (phone)
+          SliverToBoxAdapter(child: _phoneTools(listRoute, missions.length))
+        else ...[
           SliverToBoxAdapter(
-            child: MissionsSearch(
-              board: board,
-              route: listRoute,
-              onRoute: widget.onRoute,
-            ),
-          ),
-        if (_creatable.isNotEmpty && missions.isNotEmpty)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.icon(
-                  key: const ValueKey('missions-new'),
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('New Mission'),
-                  onPressed: () => _openNewMission(
-                    _creatable.contains(listRoute['operation_id'])
-                        ? listRoute['operation_id']!
-                        : _creatable.first,
-                  ),
-                ),
+            child: BoardHeader(
+              missions: board.missionGroups(),
+              selectedStates: listRoute.states,
+              onSelectStates: (states) =>
+                  widget.onRoute(listRoute.withField('state', states)),
+              sort: OoSortMenu(
+                route: listRoute,
+                onRoute: widget.onRoute,
+                defaultLabel: 'Last updated, newest first',
               ),
             ),
           ),
-        if (MediaQuery.sizeOf(context).width >= OoBreakpoints.compact)
           SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: ValueListenableBuilder<bool>(
-                  valueListenable: OoTablePreferences.missionsAsTable,
-                  builder: (context, asTable, _) => InOnePiece(
-                    child: SegmentedChoice<bool>(
-                      key: const ValueKey('missions-view'),
-                      label: 'Show Missions as',
-                      options: const [
-                        SegmentOption(value: false, label: 'Cards'),
-                        SegmentOption(value: true, label: 'Table'),
-                      ],
-                      selected: asTable,
-                      onChanged: (table) => unawaited(
-                        OoTablePreferences.chooseMissionsView(table: table),
+            child: OoFilterBar(route: listRoute, onRoute: widget.onRoute),
+          ),
+          SliverToBoxAdapter(child: _throughChips(listRoute)),
+          if (!board.demo && listRoute['compartment'] == null)
+            SliverToBoxAdapter(
+              child: MissionsSearch(
+                board: board,
+                route: listRoute,
+                onRoute: widget.onRoute,
+              ),
+            ),
+          if (_creatable.isNotEmpty && missions.isNotEmpty)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
+                child: Align(alignment: Alignment.centerLeft, child: create),
+              ),
+            ),
+          if (MediaQuery.sizeOf(context).width >= OoBreakpoints.compact)
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(24, 0, 24, 4),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: OoTablePreferences.missionsAsTable,
+                    builder: (context, asTable, _) => InOnePiece(
+                      child: SegmentedChoice<bool>(
+                        key: const ValueKey('missions-view'),
+                        label: 'Show Missions as',
+                        options: const [
+                          SegmentOption(value: false, label: 'Cards'),
+                          SegmentOption(value: true, label: 'Table'),
+                        ],
+                        selected: asTable,
+                        onChanged: (table) => unawaited(
+                          OoTablePreferences.chooseMissionsView(table: table),
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
+        ],
         if (waiting != null) SliverToBoxAdapter(child: waiting),
-        if (board.demo) const SliverToBoxAdapter(child: DemoBanner()),
+        if (board.demo && !phone) const SliverToBoxAdapter(child: DemoBanner()),
         if (board.error != null)
           SliverToBoxAdapter(
             child: ErrorBanner(
@@ -501,10 +508,12 @@ class _MissionsPageState extends State<MissionsPage> {
           )
         else
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 36),
+            padding: phone
+                ? const EdgeInsets.fromLTRB(8, 4, 8, ooUnderAction)
+                : const EdgeInsets.fromLTRB(24, 8, 24, 36),
             sliver: SliverList.separated(
               itemCount: missions.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 12),
+              separatorBuilder: (_, _) => SizedBox(height: phone ? 6 : 12),
               itemBuilder: (context, index) {
                 final mission = missions[index];
                 return MissionCard(
@@ -531,14 +540,120 @@ class _MissionsPageState extends State<MissionsPage> {
     );
     // A wide queue may be a table; the cards show each Mission's Runs, so they stay the
     // default, and a narrow queue always has them.
-    return LayoutBuilder(
-      builder: (context, box) => ValueListenableBuilder<bool>(
-        valueListenable: OoTablePreferences.missionsAsTable,
-        builder: (context, asTable, _) =>
-            boardViewFor(asTable && box.maxWidth >= OoBreakpoints.compact),
+    return OoThumbAction(
+      // An empty board has the button in its middle.
+      action: phone && missions.isNotEmpty ? create : null,
+      child: LayoutBuilder(
+        builder: (context, box) => ValueListenableBuilder<bool>(
+          valueListenable: OoTablePreferences.missionsAsTable,
+          builder: (context, asTable, _) =>
+              boardViewFor(asTable && box.maxWidth >= OoBreakpoints.compact),
+        ),
       ),
     );
   }
+
+  /// Whether a phone shows the search of the Registry, which its icon opens.
+  bool _registry = false;
+
+  /// The phone's row: the Registry's search, the states with their counts and the doors behind
+  /// the filter, and the sort.
+  Widget _phoneTools(OoRoute listRoute, int count) {
+    final counts = <String, int>{};
+    for (final mission in board.missionGroups()) {
+      counts.update(mission.state, (value) => value + 1, ifAbsent: () => 1);
+    }
+    final states = listRoute.states;
+    final search = !board.demo && listRoute['compartment'] == null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OoToolRow(
+          count: '$count ${count == 1 ? 'Mission' : 'Missions'}',
+          tools: [
+            if (search)
+              IconButton(
+                key: const ValueKey('open-search'),
+                tooltip: 'Search the Registry',
+                isSelected: _registry,
+                onPressed: () => setState(() => _registry = !_registry),
+                icon: const Icon(Icons.search),
+              ),
+            OoFilterMenu(
+              compact: true,
+              menuChildren: [
+                for (final state in Vocabularies.current.boardStates.including(
+                  counts.keys,
+                ))
+                  if ((counts[state] ?? 0) > 0 || states.contains(state))
+                    CheckboxMenuButton(
+                      key: ValueKey('missions-state-$state'),
+                      value: states.contains(state),
+                      onChanged: (on) => widget.onRoute(
+                        listRoute.withField('state', [
+                          for (final held in states)
+                            if (held != state) held,
+                          if (on ?? false) state,
+                        ]),
+                      ),
+                      child: Text('$state ${counts[state] ?? 0}'),
+                    ),
+                const Divider(height: 1),
+                for (final (key, label, field, word) in _doors)
+                  CheckboxMenuButton(
+                    key: ValueKey(key),
+                    value: listRoute[field] == word,
+                    onChanged: (on) => widget.onRoute(
+                      listRoute.withField(field, on ?? false ? word : null),
+                    ),
+                    child: Text(label),
+                  ),
+              ],
+            ),
+            OoSortMenu(
+              route: listRoute,
+              onRoute: widget.onRoute,
+              defaultLabel: 'Last updated, newest first',
+            ),
+          ],
+          chips: [
+            for (final key in listRoute.keys)
+              if (key != 'tab' && key != 'section' && key != 'order')
+                OoSetChip(
+                  key: ValueKey('filter-$key'),
+                  label: _doorLabel(listRoute, key),
+                  onRemove: () => widget.onRoute(
+                    key == 'sort'
+                        ? listRoute.without('sort').without('order')
+                        : listRoute.without(key),
+                  ),
+                ),
+          ],
+        ),
+        if (search && _registry)
+          MissionsSearch(
+            board: board,
+            route: listRoute,
+            onRoute: widget.onRoute,
+            open: true,
+          ),
+      ],
+    );
+  }
+
+  /// A chip's words: a door by its own name, anything else as every page says it.
+  static String _doorLabel(OoRoute route, String key) {
+    for (final (_, label, field, word) in _doors) {
+      if (field == key && route[key] == word) return label;
+    }
+    return routeFieldLabel(route, key);
+  }
+
+  static const _doors = [
+    ('missions-chip-mine', 'Mine', 'mine', 'true'),
+    ('missions-chip-moneypenny', 'Queued by Moneypenny', 'via', 'moneypenny'),
+    ('missions-chip-assistant', 'Queued by an assistant', 'via', 'assistant'),
+  ];
 
   /// "Mine", "Queued by Moneypenny" and "Queued by an assistant": which Missions the person
   /// typed or confirmed, and through which door each came. The gateway answers; the app only
@@ -558,19 +673,8 @@ class _MissionsPageState extends State<MissionsPage> {
         spacing: 8,
         runSpacing: 4,
         children: [
-          chip('missions-chip-mine', 'Mine', 'mine', 'true'),
-          chip(
-            'missions-chip-moneypenny',
-            'Queued by Moneypenny',
-            'via',
-            'moneypenny',
-          ),
-          chip(
-            'missions-chip-assistant',
-            'Queued by an assistant',
-            'via',
-            'assistant',
-          ),
+          for (final (key, label, field, word) in _doors)
+            chip(key, label, field, word),
         ],
       ),
     );

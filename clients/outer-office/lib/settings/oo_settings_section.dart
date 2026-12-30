@@ -1,11 +1,12 @@
 import 'dart:convert';
 
 import 'package:caney/notify.dart' show NotifyLeave;
+import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
-import '../forms/form_host.dart';
+import '../forms/form_model.dart';
 import '../notices/away_notices.dart';
 import 'oo_config.dart';
 import 'oo_schema.dart';
@@ -55,14 +56,14 @@ String _settingsOf(TargetPlatform platform) => switch (platform) {
 };
 
 class _OoSettingsSectionState extends State<OoSettingsSection> {
-  FormModel? _model;
-  Map<String, String> _problems = const {};
+  OoFormModel? _model;
+  // What this device says of a kind of notice, by the field's path.
+  Map<String, String> _device = const {};
   String? _message;
   // What the record held when it was opened or last saved, the notices aside: they follow the
   // record at once, and a save of them alone asks for no new sign-in.
   String? _held;
   bool _loading = false;
-  bool _saving = false;
   bool _stale = false;
 
   Future<void> _open() async {
@@ -71,6 +72,7 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
       _loading = true;
       _message = null;
       _stale = false;
+      _device = const {};
     });
     try {
       final config = OoConfig.fromDocument({
@@ -102,13 +104,16 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
   static String _besideNotices(Map<String, Object?> value) =>
       jsonEncode({...value}..remove('notices'));
 
-  Future<void> _save(FormModel model) async {
-    final problems = <String, String>{};
-    final value = model.value(issues: problems);
-    if (problems.isNotEmpty) {
-      setState(() => _problems = problems);
-      return;
-    }
+  void _reload() {
+    final model = _model;
+    setState(() => _model = null);
+    // The form draws the old draft until the next frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) => model?.close());
+    _open();
+  }
+
+  Future<Map<String, String>?> _save(OoFormModel model) async {
+    final value = model.value();
     // The question to the browser is put here, in the click, before anything is awaited.
     final held = value['notices'];
     final kinds = held is Map
@@ -125,40 +130,49 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
       asked = away.ask();
     }
     setState(() {
-      _problems = const {};
-      _saving = true;
+      _device = const {};
       _message = null;
     });
-    String message;
+    String? message;
+    String? refused;
     var stale = false;
     try {
       await widget.savePreferences(value);
       final now = _besideNotices(value);
-      message = now == _held
-          ? 'Saved.'
-          : 'Saved. Sign in again to apply all settings.';
+      // The form's own notice says that it is saved.
+      message = now == _held ? null : 'Sign in again to apply all settings.';
       _held = now;
     } on FormatException catch (error) {
-      message = 'Not saved: ${error.message}';
+      refused = error.message;
     } on OoPreferencesChanged catch (error) {
       message = 'Not saved: $error';
       stale = true;
     } on Object catch (error) {
-      message = 'Not saved: $error';
+      refused = '$error';
     }
     final leave = await asked ?? away?.leave;
-    if (!mounted) return;
+    if (!mounted) return refused == null ? null : {'': 'Not saved: $refused'};
     setState(() {
-      _saving = false;
       _message = message;
       _stale = stale;
-      if (away != null && !stale && leave != null) {
-        final said = deviceSaid(leave, away.problem);
-        if (said != null) {
-          _problems = {for (final kind in kinds) 'notices.$kind': said};
-        }
-      }
     });
+    if (away != null && !stale && leave != null) {
+      final said = deviceSaid(leave, away.problem);
+      if (said != null) {
+        // After the form has given its own judgement of this save.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            setState(
+              () => _device = {for (final kind in kinds) 'notices.$kind': said},
+            );
+          }
+        });
+      }
+    }
+    if (refused != null) {
+      return {model.fieldNamedIn(refused) ?? '': 'Not saved: $refused'};
+    }
+    return stale ? null : const {};
   }
 
   @override
@@ -174,11 +188,14 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
       children: [
         if (_loading) const LinearProgressIndicator(),
         if (model != null)
-          OoFormView(
+          CaneyForm(
             key: ObjectKey(model),
             model: model,
-            problems: _problems,
-            enabled: !_saving,
+            // Another person's change has to be read before this one can be made.
+            onSave: _stale ? null : (_) => _save(model),
+            saveLabel: 'Save settings',
+            problems: _device,
+            localPathPickers: false,
             unavailable: const {
               'assets.cdn': 'Set by the deployment before sign-in.',
             },
@@ -191,22 +208,7 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
         if (!_loading && model == null && _message != null)
           TextButton(onPressed: _open, child: const Text('Retry')),
         if (_stale)
-          TextButton(
-            onPressed: () {
-              _model?.close();
-              setState(() => _model = null);
-              _open();
-            },
-            child: const Text('Reload settings'),
-          ),
-        if (model != null && !_stale)
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton(
-              onPressed: _saving ? null : () => _save(model),
-              child: const Text('Save settings'),
-            ),
-          ),
+          TextButton(onPressed: _reload, child: const Text('Reload settings')),
       ],
     );
   }

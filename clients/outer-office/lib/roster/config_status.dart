@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../theme/oo_theme.dart';
+import 'roster_page.dart' show StationConfigStatus;
 
 /// Where the Stations stand with a configuration revision: how many run it, which wait for a
 /// restart to take a changed file, and which refused it, with the reason each gave.
@@ -25,32 +26,38 @@ class ConfigStatusBanner extends StatelessWidget {
   /// The one Station asked about; null asks about every Station.
   final String? station;
 
-  @override
-  Widget build(BuildContext context) {
-    final reporting = [
-      for (final summary in stations)
-        if ((station == null || summary.stationId == station) &&
-            summary.config != null)
-          (summary.stationId, summary.config!),
-    ];
+  List<(String, StationConfigStatus)> get _reporting => [
+    for (final summary in stations)
+      if ((station == null || summary.stationId == station) &&
+          summary.config != null)
+        (summary.stationId, summary.config!),
+  ];
+
+  /// Which revision runs where, in one line.
+  String get words {
+    final reporting = _reporting;
     final current = reporting
         .where((entry) => entry.$2.revision == revision)
         .length;
+    return [
+      'Roster revision $revision',
+      if (reporting.isNotEmpty)
+        'running on $current of ${reporting.length} '
+            '${reporting.length == 1 && station != null ? 'Station' : 'Stations'}',
+      if (!writable) 'read-only: edit the configuration files',
+    ].join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reporting = _reporting;
     final small = Theme.of(context).textTheme.bodySmall;
     final tokens = OoTokens.of(context);
     return Column(
       key: const Key('config-status'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          [
-            'Roster revision $revision',
-            if (reporting.isNotEmpty)
-              'running on $current of ${reporting.length} '
-                  '${reporting.length == 1 && station != null ? 'Station' : 'Stations'}',
-            if (!writable) 'read-only: edit the configuration files',
-          ].join(' · '),
-        ),
+        Text(words),
         for (final (id, config) in reporting) ...[
           for (final reason in config.refused)
             Text(

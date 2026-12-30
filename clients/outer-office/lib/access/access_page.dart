@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../forms/form_host.dart';
+import '../forms/form_dialog.dart';
 import '../main.dart';
 import '../routes/oo_route.dart';
 import '../shell/oo_notices.dart';
@@ -12,6 +12,7 @@ import 'accounts_page.dart';
 import 'role_editor.dart';
 import 'rules_editor.dart';
 import '../widgets/oo_inline.dart';
+import '../widgets/oo_phone.dart';
 import '../wire/vocabularies.dart';
 
 /// The actions the signed-in person holds where a policy is edited: on [operationId], the
@@ -141,6 +142,21 @@ class _AccessPageState extends State<AccessPage> {
     }
   }
 
+  /// The role dialog's write: the refusal to show there, else null. A stale revision closes the
+  /// dialog for the page's reload banner.
+  Future<String?> _saveRole(RoleDraft role) async {
+    final view = _view;
+    if (view == null) return null;
+    try {
+      await _api.setRole(view.revision, role.name, role.fields);
+      unawaited(_load());
+    } on AccessRefused catch (error) {
+      if (!error.stale) return error.reason;
+      if (mounted) setState(() => _stale = true);
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final tabs = [
@@ -173,17 +189,18 @@ class _AccessPageState extends State<AccessPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+          padding: onPhone(context)
+              ? const EdgeInsets.fromLTRB(12, 4, 12, 0)
+              : const EdgeInsets.fromLTRB(24, 16, 24, 8),
           child: Wrap(
             spacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(
-                _operation == null
-                    ? 'Access'
-                    : 'Access of Operation $_operation',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
+              if (_operation != null)
+                Text(
+                  'Access of Operation $_operation',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
               for (final id in tabs)
                 ChoiceChip(
                   label: Text(switch (id) {
@@ -252,10 +269,7 @@ class _AccessPageState extends State<AccessPage> {
                     operationId: _operation,
                     board: widget.board,
                     canEdit: _canManage && view.writable,
-                    onSet: (role) => _change(
-                      (revision) =>
-                          _api.setRole(revision, role.name, role.fields),
-                    ),
+                    onSet: _saveRole,
                     onRemove: (name) =>
                         _change((revision) => _api.removeRole(revision, name)),
                     onChief: (subjects) => _change(
@@ -284,7 +298,9 @@ class _RolesTab extends StatelessWidget {
   final String? operationId;
   final MissionBoard board;
   final bool canEdit;
-  final ValueChanged<RoleDraft> onSet;
+
+  /// Saves a role; answers why it was refused, or null once saved.
+  final Future<String?> Function(RoleDraft draft) onSet;
   final ValueChanged<String> onRemove;
   final ValueChanged<List<String>> onChief;
 
@@ -292,7 +308,9 @@ class _RolesTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final held = heldActions(board, operationId);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+      padding: onPhone(context)
+          ? const EdgeInsets.fromLTRB(8, 4, 8, ooUnderAction)
+          : const EdgeInsets.fromLTRB(24, 8, 24, 24),
       children: [
         if (view.managedBy != null)
           Text('Access is managed by authorizer ${view.managedBy}.'),
@@ -312,8 +330,9 @@ class _RolesTab extends StatelessWidget {
                   ],
                 ],
               ),
-              subtitle: Wrap(
+              subtitle: OoBadgeLine(
                 spacing: 6,
+                first: 2,
                 children: [
                   for (final action in role.actions)
                     Chip(
@@ -396,26 +415,23 @@ class _RolesTab extends StatelessWidget {
     BuildContext context,
     AccessRole? role,
     Set<String> held,
-  ) async {
-    final result = await showOoFormEditor<RoleDraft>(
-      context: context,
-      form: AccessApi(board, operationId: operationId).roleForm,
-      title: role == null ? 'New role' : 'Edit ${role.name}',
-      editor: (spec) => RoleEditor(
-        spec: spec,
-        role: role,
-        universe: operationId == null
-            ? view.roles.firstWhere((r) => r.name == 'chief').actions
-            : Vocabularies.current.operationActions.words,
-        held: held,
-        operationScope: operationId != null,
-        cap: view.delegable.toSet(),
-      ),
-    );
-    if (result != null && context.mounted) {
-      onSet(result);
-    }
-  }
+  ) => showSpecFormDialog(
+    context,
+    title: role == null ? 'New role' : 'Edit ${role.name}',
+    form: AccessApi(board, operationId: operationId).roleForm,
+    value: roleValue(role),
+    builder: (context, model) => RoleEditor(
+      model: model,
+      role: role,
+      universe: operationId == null
+          ? view.roles.firstWhere((r) => r.name == 'chief').actions
+          : Vocabularies.current.operationActions.words,
+      held: held,
+      operationScope: operationId != null,
+      cap: view.delegable.toSet(),
+      onSave: onSet,
+    ),
+  );
 }
 
 class _CheckTab extends StatefulWidget {

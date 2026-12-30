@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
-import 'package:outer_office/forms/form_host.dart';
+import 'package:outer_office/forms/form_model.dart';
 
 import 'record_editor_harness.dart';
 
@@ -84,12 +85,12 @@ void main() {
           'settings': {'q': 1},
         };
         final roster = await openRecord(tester, 'pools', {
+          'handler': 'claude',
           'account': {name: account},
         });
         await typeInto(tester, path, 'not a number');
         await tester.tap(find.text('Save'));
         await tester.pumpAndSettle();
-        expect(find.text('Some fields need another look.'), findsOneWidget);
         expect(
           find.descendant(
             of: fieldAt(path),
@@ -102,6 +103,7 @@ void main() {
         await tester.tap(find.text('Save'));
         await tester.pumpAndSettle();
         expect(roster.records['pools/k'], {
+          'handler': 'claude',
           'account': {
             name: {...account, 'priority': 4},
           },
@@ -132,7 +134,7 @@ void main() {
           MaterialApp(
             home: Scaffold(
               body: SingleChildScrollView(
-                child: OoFormView(
+                child: CaneyForm(
                   model: model,
                   unavailable: {keyedPath('env', name): 'Locked by the parent'},
                 ),

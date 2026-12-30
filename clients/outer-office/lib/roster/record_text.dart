@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../forms/form_host.dart' show FieldSchema, OoFormModel;
+import '../forms/form_model.dart' show FieldSchema, OoFormModel;
 import '../settings/oo_config.dart' show ConfigFormat, writeConfig;
 import '../widgets/in_one_piece.dart';
 

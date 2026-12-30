@@ -4,8 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../held/held_briefs_page.dart' show revealInvisible;
-import '../routes/oo_filters.dart';
 import '../widgets/oo_data_table.dart';
+import '../widgets/oo_phone.dart';
 import '../roster/record_editor.dart';
 import '../routes/oo_route.dart';
 import '../routes/oo_scope.dart';
@@ -412,12 +412,20 @@ class AgentsPage extends StatefulWidget {
     required this.board,
     required this.route,
     required this.onRoute,
+    this.tools = const [],
+    this.after = const [],
     super.key,
   });
 
   final MissionBoard board;
   final OoRoute route;
   final ValueChanged<OoRoute> onRoute;
+
+  /// More icons in the page's row, such as the way to the roster's Agents.
+  final List<Widget> tools;
+
+  /// What a phone shows after the list.
+  final List<Widget> after;
 
   @override
   State<AgentsPage> createState() => _AgentsPageState();
@@ -537,145 +545,163 @@ class _AgentsPageState extends State<AgentsPage>
     };
     bool canConfigure(String operation) =>
         !widget.board.demo && widget.board.canConfigureAgentRoles(operation);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-          child: Wrap(
-            spacing: 16,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              OoOperationPicker(
-                scope: _scope,
-                onRoute: widget.onRoute,
-                narrower: const ['agent'],
-              ),
-              IconButton(
-                tooltip: 'Refresh Agents',
-                onPressed: () => unawaited(_load()),
-                icon: const Icon(Icons.refresh),
-              ),
-              if (canChangeRecords)
-                FilledButton.icon(
-                  onPressed: () => unawaited(editRecord()),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add Agent'),
-                ),
+    final scorecards = named != null
+        ? null
+        : ScorecardsArea(
+            board: widget.board,
+            operations: [
+              for (final group in shown)
+                if (widget.board.canReadScorecard(group)) group,
             ],
-          ),
-        ),
+          );
+    return OoToolPage(
+      table: agents.isNotEmpty,
+      tools: OoPageTools(
+        route: widget.route,
+        onRoute: widget.onRoute,
+        scope: _scope,
+        narrower: const ['agent'],
+        own: const ['handler'],
+        tools: widget.tools,
+        refresh: ('Refresh Agents', () => unawaited(_load())),
+        action: canChangeRecords
+            ? FilledButton.icon(
+                onPressed: () => unawaited(editRecord()),
+                icon: const Icon(Icons.add),
+                label: const Text('Add Agent'),
+              )
+            : null,
+      ),
+      notes: [
         if (recordReachNote() case final note?)
           Padding(
             padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
             child: note,
           ),
-        OoFilterBar(
-          route: withoutTableFields(widget.route, const ['handler']),
-          onRoute: widget.onRoute,
-        ),
         if (_failed.isNotEmpty && (shown.length > 1 || agents.isNotEmpty))
           OoReadFailures(failed: _failed, several: shown.length > 1),
-        Expanded(
-          child: _unreadable
-              ? Center(
-                  child: Text(
-                    'Operation ${OperationNames.of(widget.route['operation_id']!)}\'s Agents are '
-                    'not visible to this account.',
-                  ),
-                )
-              : agents.isEmpty && _error != null
-              ? OoEmptyState(
-                  icon: OoIconName.agents,
-                  title: _error!,
-                  body: 'Nothing is shown because it could not be read.',
-                  action: ('Try again', () => unawaited(_load())),
-                )
-              : agents.isEmpty
-              ? Center(
-                  child: _loading
-                      ? const CircularProgressIndicator()
-                      : Text(switch ((named, operation)) {
-                          (null, null) =>
-                            'No Agent is posted to an Operation this account may '
-                                'read. An Agent is a codename with a handler and model; '
-                                'the roster names them.',
-                          (null, _) =>
-                            'No Agent is posted to this Operation. An Agent is a '
-                                'codename with a handler and model; the roster names them.',
-                          (_, null) =>
-                            'Agent $named is not in an Operation this account may read.',
-                          (_, _) =>
-                            'Agent $named is not in Operation ${OperationNames.of(operation!)}.',
-                        }),
-                )
-              : Column(
-                  children: [
-                    if (named == null)
-                      ScorecardsArea(
-                        board: widget.board,
-                        operations: [
-                          for (final group in shown)
-                            if (widget.board.canReadScorecard(group)) group,
+      ],
+      body: _unreadable
+          ? Center(
+              child: Text(
+                'Operation ${OperationNames.of(widget.route['operation_id']!)}\'s Agents are '
+                'not visible to this account.',
+              ),
+            )
+          : agents.isEmpty && _error != null
+          ? OoEmptyState(
+              icon: OoIconName.agents,
+              title: _error!,
+              body: 'Nothing is shown because it could not be read.',
+              action: ('Try again', () => unawaited(_load())),
+            )
+          : agents.isEmpty
+          ? _loading
+                ? const Center(child: CircularProgressIndicator())
+                : OoEmptyState(
+                    icon: OoIconName.agents,
+                    title: switch ((named, operation)) {
+                      (null, null) => 'No Agent is posted to an Operation this account may read.',
+                      (null, _) => 'No Agent is posted to this Operation.',
+                      (_, null) =>
+                        'Agent $named is not in an Operation this account may read.',
+                      (_, _) =>
+                        'Agent $named is not in Operation ${OperationNames.of(operation!)}.',
+                    },
+                    body:
+                        'An Agent is a codename with a handler and model; the '
+                        'roster names them.',
+                  )
+          : Column(
+              children: [
+                if (!onPhone(context)) ?scorecards,
+                Expanded(
+                  child: OoDataTable<OoGrouped<AgentSummary>>(
+                    rows: groupByEntity(agents, (agent) => agent.agent),
+                    rowId: (row) => row.row.agent,
+                    noun: 'agents',
+                    route: widget.route,
+                    fieldChoices: [
+                      (
+                        field: 'agent',
+                        values: [for (final (_, agent) in _agents) agent.agent],
+                      ),
+                      (
+                        field: 'mission_id',
+                        values: [
+                          for (final run in widget.board.runs)
+                            if (run.agent case final agent?
+                                when shownAgents.contains((
+                                  run.operationId,
+                                  agent,
+                                )))
+                              run.missionId,
                         ],
                       ),
-                    Expanded(
-                      child: OoDataTable<OoGrouped<AgentSummary>>(
-                        rows: groupByEntity(agents, (agent) => agent.agent),
-                        rowId: (row) => row.row.agent,
-                        noun: 'agents',
-                        route: widget.route,
-                        fieldChoices: [
-                          (
-                            field: 'agent',
-                            values: [
-                              for (final (_, agent) in _agents) agent.agent,
-                            ],
-                          ),
-                          (
-                            field: 'mission_id',
-                            values: [
-                              for (final run in widget.board.runs)
-                                if (run.agent case final agent?
-                                    when shownAgents.contains((
-                                      run.operationId,
-                                      agent,
-                                    )))
-                                  run.missionId,
-                            ],
-                          ),
-                        ],
-                        onRoute: widget.onRoute,
-                        defaultSort: ('agent', true),
-                        searchText: (row) => [
-                          row.row.agent,
-                          ...row.operations,
-                          ...row.row.modelLabels,
+                    ],
+                    onRoute: widget.onRoute,
+                    defaultSort: ('agent', true),
+                    searchText: (row) => [
+                      row.row.agent,
+                      ...row.operations,
+                      ...row.row.modelLabels,
+                      for (final route in row.row.routes) ?route.handler,
+                      for (final (_, agent) in row.reads) ...[
+                        ?agent.clearance,
+                        for (final hold in agent.holds) hold.label,
+                      ],
+                    ].join(' '),
+                    facets: [
+                      OoFacet(
+                        id: 'handler',
+                        label: 'Handler',
+                        values: (row) => [
                           for (final route in row.row.routes) ?route.handler,
-                          for (final (_, agent) in row.reads) ...[
-                            ?agent.clearance,
-                            for (final hold in agent.holds) hold.label,
-                          ],
-                        ].join(' '),
-                        facets: [
-                          OoFacet(
-                            id: 'handler',
-                            label: 'Handler',
-                            values: (row) => [
-                              for (final route in row.row.routes)
-                                ?route.handler,
-                            ],
-                          ),
                         ],
-                        columns: _columns(
-                          canConfigure: canConfigure,
-                          several: shown.length > 1,
-                        ),
                       ),
+                    ],
+                    columns: _columns(
+                      canConfigure: canConfigure,
+                      several: shown.length > 1,
                     ),
-                  ],
+                    brief: _brief,
+                    footer: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [?scorecards, ...widget.after],
+                    ),
+                  ),
                 ),
-        ),
+              ],
+            ),
+    );
+  }
+
+  OoBrief _brief(BuildContext context, OoGrouped<AgentSummary> row) {
+    final agent = row.row;
+    final held = [
+      for (final (_, read) in row.reads) ...[
+        ?read.retirement?.label,
+        for (final hold in read.holds) hold.label,
+      ],
+    ];
+    return OoBrief(
+      name: agent.agent,
+      sign: Icon(
+        agent.retirement?.status == 'retired'
+            ? Icons.person_off_outlined
+            : Icons.badge_outlined,
+        size: 18,
+      ),
+      wrong: switch (held) {
+        [] => null,
+        [final one] => one,
+        [final first, ...final more] => '$first +${more.length}',
+      },
+      rest: [
+        agent.modelLabels.firstOrNull,
+        agent.clearance,
+        agent.operation.label,
+        operationsInShort(row.operations),
       ],
     );
   }

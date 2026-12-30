@@ -253,7 +253,10 @@ void main() {
         'You do not hold this action, so you cannot give it.',
       );
       final save = find.widgetWithText(FilledButton, 'Save');
-      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.text('Choose at least one action.'), findsOneWidget);
+      expect(requests.where((request) => request.method == 'PUT'), isEmpty);
       await tester.tap(offer('pool.manage'));
       await tester.enterText(_field('name'), '  custom  ');
       await tester.pumpAndSettle();
@@ -408,7 +411,16 @@ void main() {
     await tester.enterText(_field('name'), '  ');
     await tester.tap(find.widgetWithText(FilledButton, 'Create'));
     await tester.pumpAndSettle();
+    expect(find.text('This is needed.'), findsOneWidget);
     expect(requests.where((request) => request.method == 'PUT'), isEmpty);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    // What was typed is dropped only when the person says so.
+    if (find.text('Discard').evaluate().isNotEmpty) {
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.text('Discard'));
+      await tester.pumpAndSettle();
+    }
     await tester.tap(find.text('New account'));
     await tester.pumpAndSettle();
     await tester.enterText(_field('name'), '  second  ');

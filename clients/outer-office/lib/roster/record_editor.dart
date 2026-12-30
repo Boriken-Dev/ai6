@@ -1,8 +1,12 @@
 import 'dart:async';
 
+import 'package:caney/shell.dart' show ShellDialog;
+import 'package:caney_forms/caney_forms.dart'
+    show CaneyForm, showCaneyFormDialog;
 import 'package:material_ui/material_ui.dart';
 
-import '../forms/form_host.dart';
+import '../forms/form_dialog.dart';
+import '../forms/form_model.dart';
 import '../forms/form_tools.dart';
 import '../main.dart';
 import '../operations/operation_tree.dart';
@@ -185,29 +189,39 @@ Future<RosterChange?> showRecordEditor(
   String? recordKey,
   String? station,
   String? initialKey,
-}) {
-  final narrow = MediaQuery.sizeOf(context).width < 600;
-  return showDialog<RosterChange>(
-    context: context,
-    builder: (context) {
-      final editor = _RecordEditor(
-        board: board,
-        kind: kind,
-        recordKey: recordKey,
-        station: station,
-        initialKey: initialKey,
-        narrow: narrow,
+}) async {
+  String title(RecordFormSpec? spec) {
+    final name = Vocabularies.current.recordKinds.label(kind);
+    final where = station == null ? '' : ' on $station';
+    if (spec?.fixedKey != null) return '$name$where';
+    return recordKey == null ? 'Add $name$where' : 'Edit $recordKey$where';
+  }
+
+  // The title of a family with one record is in the gateway's description of it.
+  final spec =
+      board.knownRecordForm(kind) ??
+      await showAwaited(
+        context,
+        title: title(null),
+        load: () => board.loadRecordForm(kind),
       );
-      return narrow
-          ? Dialog.fullscreen(child: editor)
-          : Dialog(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 680),
-                child: editor,
-              ),
-            );
-    },
+  if (spec == null || !context.mounted) return null;
+  RosterChange? saved;
+  await showCaneyFormDialog(
+    context,
+    title: title(spec),
+    maxWidth: 680,
+    builder: (context) => _RecordEditor(
+      board: board,
+      kind: kind,
+      recordKey: recordKey,
+      station: station,
+      initialKey: initialKey,
+      title: title(spec),
+      onSaved: (change) => saved = change,
+    ),
   );
+  return saved;
 }
 
 class _RecordEditor extends StatefulWidget {
@@ -215,7 +229,8 @@ class _RecordEditor extends StatefulWidget {
     required this.board,
     required this.kind,
     required this.recordKey,
-    required this.narrow,
+    required this.title,
+    required this.onSaved,
     this.station,
     this.initialKey,
   });
@@ -229,7 +244,12 @@ class _RecordEditor extends StatefulWidget {
 
   /// The Station whose own record this is; null for the global one.
   final String? station;
-  final bool narrow;
+
+  /// The dialog's title, for what stands in it before the record is read.
+  final String title;
+
+  /// Told of the accepted change, before the dialog closes.
+  final void Function(RosterChange change) onSaved;
 
   @override
   State<_RecordEditor> createState() => _RecordEditorState();
@@ -249,12 +269,6 @@ class _RecordEditorState extends State<_RecordEditor> {
   String _revision = '0';
   String? _failure;
   String? _problem;
-  Map<String, String> _problems = const {};
-  bool _saving = false;
-
-  /// What the gateway held the change back for: the new values outside the policy in force, and
-  /// saving again confirms it.
-  RosterHeld? _held;
 
   /// The values a refusal judged; a refused change cannot be confirmed.
   List<SettingFinding> _refusedFindings = const [];
@@ -346,10 +360,12 @@ class _RecordEditorState extends State<_RecordEditor> {
         )..addListener(_changedModel);
         _changed = false;
         _problem = null;
-        _problems = const {};
         _failure = null;
       });
-      previous?.dispose();
+      // The form draws the old draft until the next frame.
+      if (previous != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+      }
       _changedModel();
     } on StateError catch (error) {
       if (mounted) setState(() => _failure = error.message);
@@ -467,21 +483,23 @@ class _RecordEditorState extends State<_RecordEditor> {
     }
   }
 
-  /// Saves the form; [confirming] is the hold the person read and says yes to.
-  Future<void> _save({RosterHeld? confirming}) async {
-    final model = _model!;
+  /// The dialog's Save, called once the form holds nothing its schema refuses. Answers what the
+  /// server or this page refuses by path, nothing once saved, or null where nothing was saved and
+  /// nothing is refused at a field.
+  Future<Map<String, String>?> _save(OoFormModel model) async {
     final spec = _spec!;
     final key = spec.fixedKey ?? widget.recordKey ?? _key.text.trim();
+    setState(() {
+      _problem = null;
+      _changed = false;
+      _refusedFindings = const [];
+    });
     if (key.isEmpty) {
       setState(() => _problem = '${spec.keyTitle}: this is needed.');
-      return;
+      return null;
     }
     final issues = <String, String>{};
     final definition = _assemble(issues);
-    // A settings form still being asked for is not saved over: nobody has seen it.
-    for (final MapEntry(:key, value: text) in model.check().entries) {
-      if (text == model.words.partPending) issues[key] = text;
-    }
     if (widget.kind == 'operations') {
       final inherits = definition['inherit'] != false;
       for (final ceiling in _ceilings) {
@@ -495,58 +513,71 @@ class _RecordEditorState extends State<_RecordEditor> {
       }
     }
     if (issues.isNotEmpty) {
-      setState(() {
-        _problems = issues;
-        _problem = 'Some fields need another look.';
-      });
-      return;
+      setState(() => _problem = 'Some fields need another look.');
+      return issues;
     }
-    setState(() {
-      _saving = true;
-      _problem = null;
-      _problems = const {};
-      _changed = false;
-      _held = null;
-      _refusedFindings = const [];
-    });
+    final revision = _revision;
+    RosterHeld? confirming;
     try {
-      final change = await widget.board.saveRosterRecord(
-        widget.kind,
-        key,
-        definition,
-        revision: _revision,
-        confirm: confirming != null,
-        approves: confirming?.approves,
-        station: widget.station,
-      );
-      if (mounted) Navigator.of(context).pop(change);
-    } on RosterHeld catch (held) {
-      if (mounted) setState(() => _held = held);
+      while (true) {
+        try {
+          widget.onSaved(
+            await widget.board.saveRosterRecord(
+              widget.kind,
+              key,
+              definition,
+              revision: revision,
+              confirm: confirming != null,
+              approves: confirming?.approves,
+              station: widget.station,
+            ),
+          );
+          return const {};
+        } on RosterHeld catch (held) {
+          if (!mounted || !await _confirm(held)) return null;
+          confirming = held;
+        }
+      }
     } on RosterRefused catch (refused) {
-      if (!mounted) return;
+      if (!mounted) return {'': refused.reason};
       final field = model.fieldNamedIn(refused.reason);
       setState(() {
         _refusedFindings = refused.findings;
-        if (field == null) {
-          _problem = refused.reason;
-        } else {
-          _problems = {field: refused.reason};
+        if (field != null) {
           _problem = 'The roster refused this. See the field marked below.';
         }
       });
+      return {field ?? '': refused.reason};
     } on RosterChanged {
       if (mounted) setState(() => _changed = true);
+      return null;
     } on Object catch (error) {
-      if (mounted) {
-        setState(
-          () =>
-              _problem = error is StateError ? error.message : error.toString(),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
+      return {'': error is StateError ? error.message : error.toString()};
     }
   }
+
+  /// Asks the person to read what the gateway held the change back for; true saves it all the same.
+  Future<bool> _confirm(RosterHeld held) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          content: SizedBox(
+            width: 560,
+            child: _HeldNotice(
+              held: held,
+              onConfirm: () => Navigator.of(context).pop(true),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Cancel'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
 
   void _showConfiguration() {
     final model = _model;
@@ -563,13 +594,6 @@ class _RecordEditorState extends State<_RecordEditor> {
         singleton: _spec?.fixedKey != null,
       ),
     );
-  }
-
-  String get _title {
-    final name = Vocabularies.current.recordKinds.label(widget.kind);
-    final where = widget.station == null ? '' : ' on ${widget.station}';
-    if (_spec?.fixedKey != null) return '$name$where';
-    return _isNew ? 'Add $name$where' : 'Edit ${widget.recordKey}$where';
   }
 
   /// The record as a save would store it, for the review of what changes; null while a field
@@ -636,169 +660,129 @@ class _RecordEditorState extends State<_RecordEditor> {
   Widget build(BuildContext context) {
     final spec = _spec;
     final model = _model;
+    if (spec == null || model == null) {
+      return ShellDialog(
+        title: widget.title,
+        body: _failure != null
+            ? Text(_failure!)
+            : const Center(heightFactor: 1, child: CircularProgressIndicator()),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+        ],
+      );
+    }
     final theme = Theme.of(context);
-    return Column(
-      mainAxisSize: widget.narrow ? MainAxisSize.max : MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
-          child: Semantics(
-            header: true,
-            child: Text(_title, style: theme.textTheme.titleLarge),
-          ),
-        ),
-        Flexible(
-          child: spec == null || model == null
-              ? Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: _failure != null
-                      ? Text(_failure!)
-                      : const Center(child: CircularProgressIndicator()),
-                )
-              : SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (_changed)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _ChangedNotice(
-                            onReload: () => unawaited(_load()),
-                          ),
-                        ),
-                      if (_held case final held?)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _HeldNotice(
-                            held: held,
-                            onConfirm: _saving
-                                ? null
-                                : () => unawaited(_save(confirming: held)),
-                          ),
-                        ),
-                      if (_problem case final problem?)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Text(
-                            problem,
-                            key: const Key('record-form-problem'),
-                            style: TextStyle(color: theme.colorScheme.error),
-                          ),
-                        ),
-                      if (_refusedFindings.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: SettingsFindings(
-                            key: const Key('record-form-refused-findings'),
-                            policy: _refusedFindings.first.policy,
-                            findings: _refusedFindings,
-                          ),
-                        ),
-                      if (widget.station != null)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Text(
-                            'This is the record Station ${widget.station} has of its own; '
-                            'it wins over the global one on that Station only.',
-                            key: const Key('record-form-scope'),
-                            style: theme.textTheme.bodySmall,
-                          ),
-                        ),
-                      if (widget.station != null)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: ConfigStatusBanner(
-                            revision: _revision,
-                            writable: true,
-                            stations: widget.board.stationBoard.stations,
-                            station: widget.station,
-                          ),
-                        ),
-                      if (spec.fixedKey == null && _isNew)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 16),
-                          child: TextField(
-                            key: const Key('record-form-key'),
-                            controller: _key,
-                            enabled: !_saving,
-                            decoration: InputDecoration(
-                              labelText: '${spec.keyTitle} (required)',
-                              helperText: spec.keyDescription,
-                              helperMaxLines: 3,
-                              border: const OutlineInputBorder(),
-                            ),
-                          ),
-                        ),
-                      if (_ceilings.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Column(
-                            key: const Key('record-form-ceilings'),
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              for (final ceiling in _ceilings)
-                                Text(
-                                  ceiling.notice,
-                                  style: theme.textTheme.bodySmall,
-                                ),
-                            ],
-                          ),
-                        ),
-                      FormToolbar(key: ValueKey(model), model: model),
-                      OoFormView(
-                        // A reloaded record starts its boxes over.
-                        key: ObjectKey(model),
-                        model: model,
-                        choicesFor: _choices,
-                        fieldBuilder: _parts.builder,
-                        problems: _problems,
-                        enabled: !_saving,
-                        unavailableChoices: _unavailableChoices(),
-                      ),
-                      ListenableBuilder(
-                        listenable: model,
-                        builder: (context, _) => ChangesPanel(
-                          changes: _changes(),
-                          configuration: _configurationText,
-                          leftOut: recordLeftOut(
-                            definition: _pending() ?? const {},
-                            schema: model.schema,
-                            secret: _isSecret,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-          child: Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              if (model != null)
-                TextButton(
-                  onPressed: _showConfiguration,
-                  child: const Text('As configuration'),
-                ),
-              TextButton(
-                onPressed: _saving ? null : () => Navigator.of(context).pop(),
-                child: const Text('Cancel'),
+    return CaneyForm(
+      model: model,
+      onSave: (_) => _save(model),
+      placeholder: OoFormModel.redacted,
+      localPathPickers: false,
+      choicesFor: _choices,
+      fieldBuilder: _parts.builder,
+      unavailableChoices: _unavailableChoices(),
+      ownChanged: () => _isNew && _key.text != (widget.initialKey ?? ''),
+      above: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_changed)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: _ChangedNotice(onReload: () => unawaited(_load())),
+            ),
+          if (_problem case final problem?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                problem,
+                key: const Key('record-form-problem'),
+                style: TextStyle(color: theme.colorScheme.error),
               ),
-              FilledButton(
-                onPressed: _saving || model == null
-                    ? null
-                    : () => unawaited(_save()),
-                child: Text(_saving ? 'Saving…' : 'Save'),
+            ),
+          if (_refusedFindings.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: SettingsFindings(
+                key: const Key('record-form-refused-findings'),
+                policy: _refusedFindings.first.policy,
+                findings: _refusedFindings,
               ),
-            ],
+            ),
+          if (widget.station != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                'This is the record Station ${widget.station} has of its own; '
+                'it wins over the global one on that Station only.',
+                key: const Key('record-form-scope'),
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          if (widget.station != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: ConfigStatusBanner(
+                revision: _revision,
+                writable: true,
+                stations: widget.board.stationBoard.stations,
+                station: widget.station,
+              ),
+            ),
+          if (spec.fixedKey == null && _isNew)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 16),
+              child: TextField(
+                key: const Key('record-form-key'),
+                controller: _key,
+                decoration: InputDecoration(
+                  labelText: '${spec.keyTitle} (required)',
+                  helperText: spec.keyDescription,
+                  helperMaxLines: 3,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ),
+          if (_ceilings.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Column(
+                key: const Key('record-form-ceilings'),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final ceiling in _ceilings)
+                    Text(ceiling.notice, style: theme.textTheme.bodySmall),
+                ],
+              ),
+            ),
+          FormToolbar(key: ValueKey(model), model: model),
+        ],
+      ),
+      below: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListenableBuilder(
+            listenable: model,
+            builder: (context, _) => ChangesPanel(
+              changes: _changes(),
+              configuration: _configurationText,
+              leftOut: recordLeftOut(
+                definition: _pending() ?? const {},
+                schema: model.schema,
+                secret: _isSecret,
+              ),
+            ),
           ),
-        ),
-      ],
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: _showConfiguration,
+              child: const Text('As configuration'),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

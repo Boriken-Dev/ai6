@@ -9,6 +9,7 @@ import '../shell/operation_names.dart';
 import '../theme/oo_icon.dart';
 import '../timeline/timeline_page.dart';
 import '../widgets/oo_data_table.dart';
+import '../widgets/oo_phone.dart';
 import '../widgets/oo_principals.dart';
 
 /// The actor of a record as a facet value: the person, apart from any key they acted through.
@@ -130,78 +131,97 @@ class _AuditLogPageState extends State<AuditLogPage> {
   }
 
   Widget _body(BuildContext context, OoPrincipals principals) {
-    return Column(
-      children: [
-        Expanded(
-          child: FutureBuilder<List<AuditEntrySummary>>(
-            future: _records,
-            builder: (context, snapshot) {
-              if (snapshot.hasError) {
-                return OoEmptyState(
-                  icon: OoIconName.audit,
-                  title: 'Audit records could not be read.',
-                  body: '${snapshot.error}',
-                  action: ('Try again', _refresh),
-                );
-              }
-              if (!snapshot.hasData) {
-                return const Center(child: CircularProgressIndicator());
-              }
-              final records = snapshot.requireData.where(_selected).toList();
-              if (records.isEmpty) {
-                return Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                      child: Wrap(spacing: 8, children: _scopeChips()),
-                    ),
-                    Expanded(child: _empty()),
-                  ],
-                );
-              }
-              return OoDataTable<AuditEntrySummary>(
-                rows: records,
-                rowId: (record) => record.id,
-                columns: _columns(principals),
-                route: widget.route,
-                onRoute: widget.onRoute,
-                noun: 'records',
-                defaultSort: ('when', false),
-                beside: [principals.revision, OperationNames.known],
-                searchText: (record) =>
-                    '${ooPrincipalText(principals, record.actor)} '
-                    '${record.actor} ${record.action} '
-                    '${timelineSentence(record.action)} '
-                    '${record.operation} ${OperationNames.of(record.operation)} '
-                    '${record.target} '
-                    '${record.resource ?? ''}',
-                facets: [
-                  OoFacet(
-                    id: 'actor',
-                    label: 'Actor',
-                    values: (record) => [auditActor(record)],
-                    valueLabel: (value) => ooPrincipalText(principals, value),
-                  ),
-                  OoFacet(
-                    id: 'action',
-                    label: 'Action',
-                    values: (record) => [record.action],
-                    valueLabel: timelineSentence,
-                  ),
-                ],
-                leading: [
-                  ..._scopeChips(),
-                  IconButton(
-                    tooltip: 'Refresh audit log',
-                    onPressed: _refresh,
-                    icon: const Icon(Icons.refresh),
-                  ),
-                ],
-              );
-            },
+    return FutureBuilder<List<AuditEntrySummary>>(
+      future: _records,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return OoEmptyState(
+            icon: OoIconName.audit,
+            title: 'Audit records could not be read.',
+            body: '${snapshot.error}',
+            action: ('Try again', _refresh),
+          );
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final records = snapshot.requireData.where(_selected).toList();
+        final tools = OoPageTools(
+          route: widget.route,
+          onRoute: widget.onRoute,
+          own: const ['actor', 'action'],
+          refresh: ('Refresh audit log', _refresh),
+        );
+        if (onPhone(context) && records.isEmpty) {
+          return OoToolPage(tools: tools, body: _empty());
+        }
+        if (records.isEmpty) {
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                child: Wrap(spacing: 8, children: _scopeChips()),
+              ),
+              Expanded(child: _empty()),
+            ],
+          );
+        }
+        final wide = !onPhone(context);
+        final table = OoDataTable<AuditEntrySummary>(
+          rows: records,
+          rowId: (record) => record.id,
+          columns: _columns(principals),
+          route: widget.route,
+          onRoute: widget.onRoute,
+          noun: 'records',
+          defaultSort: ('when', false),
+          beside: [principals.revision, OperationNames.known],
+          searchText: (record) =>
+              '${ooPrincipalText(principals, record.actor)} '
+              '${record.actor} ${record.action} '
+              '${timelineSentence(record.action)} '
+              '${record.operation} ${OperationNames.of(record.operation)} '
+              '${record.target} '
+              '${record.resource ?? ''}',
+          facets: [
+            OoFacet(
+              id: 'actor',
+              label: 'Actor',
+              values: (record) => [auditActor(record)],
+              valueLabel: (value) => ooPrincipalText(principals, value),
+            ),
+            OoFacet(
+              id: 'action',
+              label: 'Action',
+              values: (record) => [record.action],
+              valueLabel: timelineSentence,
+            ),
+          ],
+          leading: [
+            if (wide) ...[
+              ..._scopeChips(),
+              IconButton(
+                tooltip: 'Refresh audit log',
+                onPressed: _refresh,
+                icon: const Icon(Icons.refresh),
+              ),
+            ],
+          ],
+          brief: (context, record) => OoBrief(
+            name: timelineSentence(record.action),
+            nameLines: 2,
+            end: ooRelativeTime(record.at),
+            rest: [
+              ooPrincipalText(principals, record.actor),
+              OperationNames.of(record.operation),
+              record.target,
+            ],
           ),
-        ),
-      ],
+        );
+        return wide
+            ? table
+            : OoToolPage(table: true, tools: tools, body: table);
+      },
     );
   }
 }

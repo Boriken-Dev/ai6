@@ -5,15 +5,17 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:caney/shell.dart' show confirmRemoval;
+import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
 
 import '../assistant/assistant_view.dart' show diffLines;
-import '../forms/form_host.dart' show OoFormModel, OoFormView, ooFormModel;
+import '../forms/form_model.dart' show OoFormModel, ooFormModel;
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../main.dart';
 import '../routes/oo_filters.dart';
 import '../routes/oo_route.dart';
 import '../routes/oo_scope.dart';
+import '../widgets/oo_phone.dart';
 import '../shell/oo_freshness.dart';
 import '../shell/oo_empty.dart';
 import '../shell/oo_link.dart';
@@ -482,33 +484,43 @@ class _GreenInkPageState extends State<GreenInkPage> {
         ),
       );
     }
-    final picker = OoOperationPicker(
-      scope: scope,
-      onRoute: widget.onRoute,
-      narrower: const ['request_id'],
-    );
-    final filters = OoFilterBar(
-      route: widget.route,
-      onRoute: widget.onRoute,
-      padding: const EdgeInsets.only(top: 8),
+    final own = widget.heading == null;
+    Widget framed(Widget body, {bool filter = true}) => OoToolPage(
+      tools: OoPageTools(
+        route: widget.route,
+        onRoute: widget.onRoute,
+        scope: scope,
+        narrower: const ['request_id'],
+        refresh: ('Refresh green ink', _reload),
+        tools: [
+          if (filter)
+            FutureBuilder<_Listed<GreenInkRequestSummary>>(
+              future: _requests,
+              builder: (context, read) =>
+                  _narrow(context, read.data?.read.rows ?? const []),
+            ),
+        ],
+      ),
+      notes: [
+        if (widget.board.demo && !onPhone(context))
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 24),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Chip(label: Text('Demo data: decisions are off')),
+            ),
+          ),
+      ],
+      body: body,
     );
     if (scope.unreadable) {
-      return Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            picker,
-            filters,
-            Expanded(
-              child: Center(
-                child: Text(
-                  'Operation ${OperationNames.of('${widget.route['operation_id']}')} does not grant '
-                  'approval.decide to this account.',
-                ),
-              ),
-            ),
-          ],
+      return framed(
+        filter: false,
+        Center(
+          child: Text(
+            'Operation ${OperationNames.of('${widget.route['operation_id']}')} does not grant '
+            'approval.decide to this account.',
+          ),
         ),
       );
     }
@@ -516,22 +528,96 @@ class _GreenInkPageState extends State<GreenInkPage> {
     final embedded = widget.embedded;
     final heading = widget.heading;
     Widget fill(Widget child) => embedded ? child : Expanded(child: child);
+    final list = FutureBuilder<_Listed<GreenInkRequestSummary>>(
+      future: _requests,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Center(child: Text(snapshot.error.toString()));
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        final (:read, :leftOut) = snapshot.data!;
+        final several = scope.shown.length > 1;
+        final agent = widget.route['agent'];
+        final mission = widget.route['mission_id'];
+        final requests = [
+          for (final (_, request) in read.rows)
+            if ((requestId == null || request.id == requestId) &&
+                (agent == null || request.agent == agent) &&
+                (mission == null || request.missionId == mission))
+              request,
+        ];
+        if (requests.isEmpty && read.failed.isNotEmpty && !several) {
+          return Center(child: Text(read.failed.values.single));
+        }
+        final failures = read.failed.isEmpty
+            ? null
+            : OoReadFailures(failed: read.failed, several: several);
+        final omitted = leftOut.isEmpty
+            ? null
+            : OoReadFailures(failed: leftOut, several: several);
+        if (requests.isEmpty) {
+          final empty = OoEmptyState(
+            icon: OoIconName.greenInk,
+            title: switch ((requestId, operationId)) {
+              (null, _) when leftOut.isNotEmpty =>
+                'No step that could be read is waiting for green ink.',
+              (null, _) => 'No steps are waiting for green ink.',
+              (_, null) =>
+                'Request $requestId is not waiting in an Operation '
+                    'you may sign for.',
+              (_, _) =>
+                'Request $requestId is not waiting in Operation '
+                    '$operationId.',
+            },
+            body:
+                'An Agent asks here before an irreversible step, such as a push, '
+                'and waits for your signature.',
+          );
+          return Column(
+            mainAxisSize: embedded ? MainAxisSize.min : MainAxisSize.max,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [?failures, ?omitted, fill(empty)],
+          );
+        }
+        final list = ListView.separated(
+          padding: embedded ? null : ooListPadding(context),
+          shrinkWrap: embedded,
+          physics: embedded ? const NeverScrollableScrollPhysics() : null,
+          itemCount: requests.length,
+          separatorBuilder: (context, index) => const SizedBox(height: 8),
+          itemBuilder: (context, index) {
+            final request = requests[index];
+            return GreenInkRequestView(
+              key: ValueKey('${request.id}@${request.revision}'),
+              board: widget.board,
+              request: request,
+              operationId: operationId,
+              onDone: (_) => _reload(),
+            );
+          },
+        );
+        return Column(
+          mainAxisSize: embedded ? MainAxisSize.min : MainAxisSize.max,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [?failures, ?omitted, fill(list)],
+        );
+      },
+    );
+    if (own && !embedded) return framed(list);
     return Padding(
       padding: EdgeInsets.all(embedded ? 12 : 24),
       child: Column(
         mainAxisSize: embedded ? MainAxisSize.min : MainAxisSize.max,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (heading == null) ...[picker, filters, const SizedBox(height: 16)],
           Row(
             children: [
               Expanded(
                 child: Text(
-                  heading ??
-                      'Irreversible steps wait here for a person to sign.',
-                  style: heading == null
-                      ? Theme.of(context).textTheme.titleMedium
-                      : Theme.of(context).textTheme.titleSmall,
+                  heading ?? '',
+                  style: Theme.of(context).textTheme.titleSmall,
                 ),
               ),
               IconButton(
@@ -541,120 +627,27 @@ class _GreenInkPageState extends State<GreenInkPage> {
               ),
             ],
           ),
-          if (widget.board.demo)
+          if (widget.board.demo && !onPhone(context))
             const Chip(label: Text('Demo data: decisions are off')),
           const SizedBox(height: 8),
-          fill(
-            FutureBuilder<_Listed<GreenInkRequestSummary>>(
-              future: _requests,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Center(child: Text(snapshot.error.toString()));
-                }
-                if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final (:read, :leftOut) = snapshot.data!;
-                final several = scope.shown.length > 1;
-                final agent = widget.route['agent'];
-                final mission = widget.route['mission_id'];
-                final requests = [
-                  for (final (_, request) in read.rows)
-                    if ((requestId == null || request.id == requestId) &&
-                        (agent == null || request.agent == agent) &&
-                        (mission == null || request.missionId == mission))
-                      request,
-                ];
-                final narrow = OoAddFilter(
-                  route: widget.route,
-                  onRoute: widget.onRoute,
-                  choices: [
-                    (
-                      field: 'agent',
-                      values: [for (final (_, r) in read.rows) r.agent],
-                    ),
-                    (
-                      field: 'mission_id',
-                      values: [for (final (_, r) in read.rows) r.missionId],
-                    ),
-                  ],
-                );
-                if (requests.isEmpty && read.failed.isNotEmpty && !several) {
-                  return Center(child: Text(read.failed.values.single));
-                }
-                final failures = read.failed.isEmpty
-                    ? null
-                    : OoReadFailures(failed: read.failed, several: several);
-                final omitted = leftOut.isEmpty
-                    ? null
-                    : OoReadFailures(failed: leftOut, several: several);
-                if (requests.isEmpty) {
-                  final empty = OoEmptyState(
-                    icon: OoIconName.greenInk,
-                    title: switch ((requestId, operationId)) {
-                      (null, _) when leftOut.isNotEmpty =>
-                        'No step that could be read is waiting for green ink.',
-                      (null, _) => 'No steps are waiting for green ink.',
-                      (_, null) =>
-                        'Request $requestId is not waiting in an Operation '
-                            'you may sign for.',
-                      (_, _) =>
-                        'Request $requestId is not waiting in Operation '
-                            '$operationId.',
-                    },
-                    body:
-                        'An Agent asks here before an irreversible step, such as a push, '
-                        'and waits for your signature.',
-                  );
-                  return Column(
-                    mainAxisSize: embedded
-                        ? MainAxisSize.min
-                        : MainAxisSize.max,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (heading == null) narrow,
-                      ?failures,
-                      ?omitted,
-                      fill(empty),
-                    ],
-                  );
-                }
-                final list = ListView.separated(
-                  shrinkWrap: embedded,
-                  physics: embedded
-                      ? const NeverScrollableScrollPhysics()
-                      : null,
-                  itemCount: requests.length,
-                  separatorBuilder: (context, index) =>
-                      const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final request = requests[index];
-                    return GreenInkRequestView(
-                      key: ValueKey('${request.id}@${request.revision}'),
-                      board: widget.board,
-                      request: request,
-                      operationId: operationId,
-                      onDone: (_) => _reload(),
-                    );
-                  },
-                );
-                return Column(
-                  mainAxisSize: embedded ? MainAxisSize.min : MainAxisSize.max,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (heading == null) narrow,
-                    ?failures,
-                    ?omitted,
-                    fill(list),
-                  ],
-                );
-              },
-            ),
-          ),
+          fill(list),
         ],
       ),
     );
   }
+
+  Widget _narrow(
+    BuildContext context,
+    List<(String, GreenInkRequestSummary)> rows,
+  ) => OoAddFilter(
+    compact: onPhone(context),
+    route: widget.route,
+    onRoute: widget.onRoute,
+    choices: [
+      (field: 'agent', values: [for (final (_, r) in rows) r.agent]),
+      (field: 'mission_id', values: [for (final (_, r) in rows) r.missionId]),
+    ],
+  );
 }
 
 /// The requests no one decided before they expired. One can be re-armed: it waits for a decision
@@ -750,130 +743,109 @@ class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
         child: Text('No Operations grant approval.decide to this account.'),
       );
     }
-    final picker = OoOperationPicker(scope: scope, onRoute: widget.onRoute);
+    Widget framed(Widget body) => OoToolPage(
+      tools: OoPageTools(
+        scope: scope,
+        onRoute: widget.onRoute,
+        about: (
+          'expired requests',
+          'Steps no one decided in time. They count as refused until re-armed.',
+        ),
+        refresh: (
+          'Refresh expired green ink',
+          () => _rearming ? null : _reload(),
+        ),
+      ),
+      body: body,
+    );
     if (scope.unreadable) {
-      return Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            picker,
-            Expanded(
-              child: Center(
-                child: Text(
-                  'Operation ${OperationNames.of('${widget.route['operation_id']}')} does not grant '
-                  'approval.decide to this account.',
-                ),
-              ),
-            ),
-          ],
+      return framed(
+        Center(
+          child: Text(
+            'Operation ${OperationNames.of('${widget.route['operation_id']}')} does not grant '
+            'approval.decide to this account.',
+          ),
         ),
       );
     }
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          picker,
-          const SizedBox(height: 16),
-          Row(
+    return framed(
+      FutureBuilder<List<_Listed<ExpiredGreenInkSummary>>>(
+        future: _records,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(child: Text(snapshot.error.toString()));
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final (:read, :leftOut) = snapshot.data![0];
+          final (read: rejected, leftOut: rejectedLeftOut) = snapshot.data![1];
+          final several = scope.shown.length > 1;
+          // The rejected section, where it has anything to say.
+          final rejectedSays =
+              rejected.rows.isNotEmpty ||
+              rejected.failed.isNotEmpty ||
+              rejectedLeftOut.isNotEmpty;
+          if (read.rows.isEmpty &&
+              read.failed.isNotEmpty &&
+              !several &&
+              !rejectedSays) {
+            return Center(child: Text(read.failed.values.single));
+          }
+          if (read.rows.isEmpty &&
+              read.failed.isEmpty &&
+              rejected.rows.isEmpty &&
+              rejected.failed.isEmpty &&
+              leftOut.isEmpty &&
+              rejectedLeftOut.isEmpty) {
+            return const OoEmptyState(
+              icon: OoIconName.greenInk,
+              title: 'No step has expired without a decision.',
+              body:
+                  'A request no one decides before it expires counts as refused '
+                  'and is kept here.',
+            );
+          }
+          return ListView(
+            padding: ooListPadding(context),
             children: [
-              Expanded(
-                child: Text(
-                  'Steps no one decided in time. They count as refused until re-armed.',
-                  style: Theme.of(context).textTheme.titleMedium,
+              if (read.failed.isNotEmpty)
+                OoReadFailures(failed: read.failed, several: several),
+              if (leftOut.isNotEmpty)
+                OoReadFailures(failed: leftOut, several: several),
+              for (final (_, record) in read.rows)
+                _ExpiredCard(
+                  board: widget.board,
+                  record: record,
+                  onRearm: _rearming || widget.board.demo
+                      ? null
+                      : () => _rearm(record.request),
                 ),
-              ),
-              IconButton(
-                tooltip: 'Refresh expired green ink',
-                onPressed: _rearming ? null : _reload,
-                icon: const Icon(Icons.refresh),
-              ),
+              if (rejectedSays)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'Rejected. A rejection stands until it is reopened.',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+              if (rejected.failed.isNotEmpty)
+                OoReadFailures(failed: rejected.failed, several: several),
+              if (rejectedLeftOut.isNotEmpty)
+                OoReadFailures(failed: rejectedLeftOut, several: several),
+              for (final (_, record) in rejected.rows)
+                _ExpiredCard(
+                  board: widget.board,
+                  record: record,
+                  decided: 'rejected ',
+                  action: 'Reopen',
+                  onRearm: _rearming || widget.board.demo
+                      ? null
+                      : () => _rearm(record.request, ask: false),
+                ),
             ],
-          ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: FutureBuilder<List<_Listed<ExpiredGreenInkSummary>>>(
-              future: _records,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Center(child: Text(snapshot.error.toString()));
-                }
-                if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final (:read, :leftOut) = snapshot.data![0];
-                final (read: rejected, leftOut: rejectedLeftOut) =
-                    snapshot.data![1];
-                final several = scope.shown.length > 1;
-                // The rejected section, where it has anything to say.
-                final rejectedSays =
-                    rejected.rows.isNotEmpty ||
-                    rejected.failed.isNotEmpty ||
-                    rejectedLeftOut.isNotEmpty;
-                if (read.rows.isEmpty &&
-                    read.failed.isNotEmpty &&
-                    !several &&
-                    !rejectedSays) {
-                  return Center(child: Text(read.failed.values.single));
-                }
-                if (read.rows.isEmpty &&
-                    read.failed.isEmpty &&
-                    rejected.rows.isEmpty &&
-                    rejected.failed.isEmpty &&
-                    leftOut.isEmpty &&
-                    rejectedLeftOut.isEmpty) {
-                  return const OoEmptyState(
-                    icon: OoIconName.greenInk,
-                    title: 'No step has expired without a decision.',
-                    body:
-                        'A request no one decides before it expires counts as refused '
-                        'and is kept here.',
-                  );
-                }
-                return ListView(
-                  children: [
-                    if (read.failed.isNotEmpty)
-                      OoReadFailures(failed: read.failed, several: several),
-                    if (leftOut.isNotEmpty)
-                      OoReadFailures(failed: leftOut, several: several),
-                    for (final (_, record) in read.rows)
-                      _ExpiredCard(
-                        board: widget.board,
-                        record: record,
-                        onRearm: _rearming || widget.board.demo
-                            ? null
-                            : () => _rearm(record.request),
-                      ),
-                    if (rejectedSays)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Text(
-                          'Rejected. A rejection stands until it is reopened.',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ),
-                    if (rejected.failed.isNotEmpty)
-                      OoReadFailures(failed: rejected.failed, several: several),
-                    if (rejectedLeftOut.isNotEmpty)
-                      OoReadFailures(failed: rejectedLeftOut, several: several),
-                    for (final (_, record) in rejected.rows)
-                      _ExpiredCard(
-                        board: widget.board,
-                        record: record,
-                        decided: 'rejected ',
-                        action: 'Reopen',
-                        onRearm: _rearming || widget.board.demo
-                            ? null
-                            : () => _rearm(record.request, ask: false),
-                      ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
@@ -1354,9 +1326,14 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
       }
     }
     if (issues.isNotEmpty) {
+      // The form takes a judgement by what it holds: it is taken away first, so that the same
+      // one is shown again.
       setState(() {
-        _formProblems = issues;
+        _formProblems = const {};
         _formProblem = 'Some fields need another look.';
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _formProblems = issues);
       });
       return (null, false);
     }
@@ -1746,11 +1723,18 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
                 style: TextStyle(color: theme.colorScheme.error),
               ),
             ),
-          OoFormView(
-            key: ObjectKey(formModel),
-            model: formModel,
-            problems: _formProblems,
-            enabled: !busy,
+          // Nothing is written while the answer is on its way.
+          ExcludeFocus(
+            excluding: busy,
+            child: AbsorbPointer(
+              absorbing: busy,
+              child: CaneyForm(
+                key: ObjectKey(formModel),
+                model: formModel,
+                problems: _formProblems,
+                localPathPickers: false,
+              ),
+            ),
           ),
           if (_formProblem case final problem?)
             Padding(
@@ -2483,115 +2467,91 @@ class _ClassAuthorizationsPageState extends State<ClassAuthorizationsPage> {
         child: Text('No Operations grant approval.class to this account.'),
       );
     }
-    final picker = OoOperationPicker(scope: scope, onRoute: widget.onRoute);
-    final filters = OoFilterBar(
-      route: widget.route,
-      onRoute: widget.onRoute,
-      padding: const EdgeInsets.only(top: 8),
+    Widget framed(Widget body) => OoToolPage(
+      tools: OoPageTools(
+        route: widget.route,
+        scope: scope,
+        onRoute: widget.onRoute,
+        about: (
+          'class authorisations',
+          'Standing approvals: a matching request is signed without asking.',
+        ),
+        refresh: ('Refresh class authorisations', _reload),
+      ),
+      body: body,
     );
     if (scope.unreadable) {
-      return Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            picker,
-            filters,
-            Expanded(
-              child: Center(
-                child: Text(
-                  'Operation ${OperationNames.of('${widget.route['operation_id']}')} does not grant '
-                  'approval.class to this account.',
-                ),
-              ),
-            ),
-          ],
+      return framed(
+        Center(
+          child: Text(
+            'Operation ${OperationNames.of('${widget.route['operation_id']}')} does not grant '
+            'approval.class to this account.',
+          ),
         ),
       );
     }
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          picker,
-          filters,
-          const SizedBox(height: 16),
-          Text(
-            'Standing approvals: a matching request is signed without asking.',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: FutureBuilder<_Read<ClassAuthorizationSummary>>(
-              future: _records,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return Center(child: Text(snapshot.error.toString()));
-                }
-                if (!snapshot.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                final read = snapshot.data!;
-                final several = scope.shown.length > 1;
-                if (read.rows.isEmpty && read.failed.isNotEmpty && !several) {
-                  return Center(child: Text(read.failed.values.single));
-                }
-                if (read.rows.isEmpty && read.failed.isEmpty) {
-                  return Center(
-                    child: Text(
-                      operationId == null
-                          ? 'No class authorisations in an Operation you may '
-                                'manage them in. A class authorisation signs a kind '
-                                'of step in advance.'
-                          : 'No class authorisations in this Operation. A class '
-                                'authorisation signs a kind of step in advance.',
-                      textAlign: TextAlign.center,
-                    ),
-                  );
-                }
-                final now = _now();
-                return ListView(
-                  children: [
-                    if (read.failed.isNotEmpty)
-                      OoReadFailures(failed: read.failed, several: several),
-                    for (final (from, record) in read.rows)
-                      ListTile(
-                        title: Text(
-                          '${record.kinds.join(', ')} · ${revealInvisible(record.targetPattern)}',
-                        ),
-                        subtitle: Text(
-                          [
-                            if (operationId == null) 'Operation $from',
-                            if (record.agents.isNotEmpty)
-                              'Agents ${record.agents.join(', ')}',
-                            if (record.roles.isNotEmpty)
-                              'roles ${record.roles.join(', ')}',
-                            '${record.clearanceMin} and above',
-                            record.maxUses == null
-                                ? '${record.uses} uses'
-                                : '${record.uses}/${record.maxUses} uses',
-                            'expires ${ooRelativeTime(record.expiresAt)}',
-                            'signed by ${record.signer}',
-                          ].join(' · '),
-                        ),
-                        trailing: record.status(now) == 'live'
-                            ? TextButton(
-                                onPressed: _revoking || widget.board.demo
-                                    ? null
-                                    : () => _revoke(from, record),
-                                child: const Text('Revoke'),
-                              )
-                            : Chip(
-                                label: Text(record.status(now).toUpperCase()),
-                              ),
-                      ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ],
+    return framed(
+      FutureBuilder<_Read<ClassAuthorizationSummary>>(
+        future: _records,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return Center(child: Text(snapshot.error.toString()));
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final read = snapshot.data!;
+          final several = scope.shown.length > 1;
+          if (read.rows.isEmpty && read.failed.isNotEmpty && !several) {
+            return Center(child: Text(read.failed.values.single));
+          }
+          if (read.rows.isEmpty && read.failed.isEmpty) {
+            return OoEmptyState(
+              icon: OoIconName.greenInk,
+              title: operationId == null
+                  ? 'No class authorisations in an Operation you may manage them in.'
+                  : 'No class authorisations in this Operation.',
+              body: 'A class authorisation signs a kind of step in advance.',
+            );
+          }
+          final now = _now();
+          return ListView(
+            padding: ooListPadding(context),
+            children: [
+              if (read.failed.isNotEmpty)
+                OoReadFailures(failed: read.failed, several: several),
+              for (final (from, record) in read.rows)
+                ListTile(
+                  title: Text(
+                    '${record.kinds.join(', ')} · ${revealInvisible(record.targetPattern)}',
+                  ),
+                  subtitle: Text(
+                    [
+                      if (operationId == null) 'Operation $from',
+                      if (record.agents.isNotEmpty)
+                        'Agents ${record.agents.join(', ')}',
+                      if (record.roles.isNotEmpty)
+                        'roles ${record.roles.join(', ')}',
+                      '${record.clearanceMin} and above',
+                      record.maxUses == null
+                          ? '${record.uses} uses'
+                          : '${record.uses}/${record.maxUses} uses',
+                      'expires ${ooRelativeTime(record.expiresAt)}',
+                      'signed by ${record.signer}',
+                    ].join(' · '),
+                  ),
+                  trailing: record.status(now) == 'live'
+                      ? TextButton(
+                          onPressed: _revoking || widget.board.demo
+                              ? null
+                              : () => _revoke(from, record),
+                          child: const Text('Revoke'),
+                        )
+                      : Chip(label: Text(record.status(now).toUpperCase())),
+                ),
+            ],
+          );
+        },
       ),
     );
   }

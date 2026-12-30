@@ -20,6 +20,7 @@ import '../widgets/oo_inline.dart';
 import 'agent_changes.dart';
 import 'agents_page.dart';
 import 'scorecard.dart';
+import '../widgets/oo_phone.dart';
 
 /// The codename of Moneypenny's Agent: she belongs to no Operation, so she has no standing, no
 /// scorecard and no Missions of her own, and her routes are read from the roster.
@@ -78,14 +79,11 @@ class AgentsHost extends StatelessWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (listing && board.moneypennyServed)
+          // A phone has her after the list.
+          if (listing && board.moneypennyServed && !onPhone(context))
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: _AgentTile(
-                agent: moneypennyAgent,
-                subtitle: 'The assistant: in no Operation, her routes are hers',
-                onTap: () => onRoute(agentHubRoute(moneypennyAgent)),
-              ),
+              child: MoneypennyTile(onRoute: onRoute),
             ),
           Expanded(child: table),
         ],
@@ -108,6 +106,20 @@ class AgentsHost extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The way to the assistant's own page, among the Agents.
+class MoneypennyTile extends StatelessWidget {
+  const MoneypennyTile({required this.onRoute, super.key});
+
+  final ValueChanged<OoRoute> onRoute;
+
+  @override
+  Widget build(BuildContext context) => _AgentTile(
+    agent: moneypennyAgent,
+    subtitle: 'The assistant: in no Operation, her routes are hers',
+    onTap: () => onRoute(agentHubRoute(moneypennyAgent)),
+  );
 }
 
 class _AgentTile extends StatelessWidget {

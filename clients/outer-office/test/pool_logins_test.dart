@@ -132,6 +132,10 @@ void main() {
       final board = await _board([]);
       addTearDown(board.dispose);
       await openAt(tester, board, '/pools', size: size);
+      if (name == 'phone') {
+        await tester.tap(find.byTooltip(RegExp('^More about')).first);
+        await tester.pumpAndSettle();
+      }
 
       expect(
         find.textContaining('Renewal held by station-a until in 4 min'),
@@ -146,6 +150,16 @@ void main() {
         ),
         findsOneWidget,
       );
+      if (name == 'phone') {
+        final more = find.byTooltip('More about team/beta');
+        await tester.scrollUntilVisible(
+          more,
+          200,
+          scrollable: find.byType(Scrollable).last,
+        );
+        await tester.tap(more);
+        await tester.pumpAndSettle();
+      }
       final command = find.byType(CommandLine);
       if (command.evaluate().isEmpty) {
         await tester.scrollUntilVisible(
@@ -165,7 +179,8 @@ void main() {
       expect(find.textContaining('`', findRichText: true), findsNothing);
       expect(
         find.textContaining('Needs a person: no login is kept'),
-        findsOneWidget,
+        // An unfolded phone row says it in its line and beside what mends it.
+        name == 'phone' ? findsNWidgets(2) : findsOneWidget,
       );
       expect(find.byIcon(Icons.warning_amber), findsWidgets);
       expect(tester.takeException(), isNull);

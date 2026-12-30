@@ -243,7 +243,16 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
             _agentListWithConfiguration(
               OoRecordHome.agent,
               _canReadRoles
-                  ? AgentsPage(board: board, route: route, onRoute: onRoute)
+                  ? AgentsPage(
+                      board: board,
+                      route: route,
+                      onRoute: onRoute,
+                      tools: _configureTools(OoRecordHome.agent),
+                      after: [
+                        if (board.moneypennyServed)
+                          MoneypennyTile(onRoute: onRoute),
+                      ],
+                    )
                   : null,
             ),
           ),
@@ -253,7 +262,12 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
             _agentListWithConfiguration(
               OoRecordHome.role,
               _canReadRoles
-                  ? AgentRolesPage(board: board, route: route, onRoute: onRoute)
+                  ? AgentRolesPage(
+                      board: board,
+                      route: route,
+                      onRoute: onRoute,
+                      tools: _configureTools(OoRecordHome.role),
+                    )
                   : null,
             ),
           ),
@@ -262,19 +276,29 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     );
   }
 
+  static String _configureLabel(OoRecordHome home) => home == OoRecordHome.role
+      ? 'Global role configuration'
+      : 'Global Agent configuration';
+
+  List<Widget> _configureTools(OoRecordHome home) => [
+    if (_onPhone(context) && widget.board.canReadRoster)
+      IconButton(
+        tooltip: _configureLabel(home),
+        onPressed: () => widget.onRoute(home.route()),
+        icon: const Icon(Icons.tune),
+      ),
+  ];
+
   Widget _agentListWithConfiguration(OoRecordHome home, Widget? list) {
     if (list == null) return _recordHome(home.route(), home);
-    if (!widget.board.canReadRoster) return list;
+    // A phone has it as an icon in the page's row.
+    if (!widget.board.canReadRoster || _onPhone(context)) return list;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         TextButton(
           onPressed: () => widget.onRoute(home.route()),
-          child: Text(
-            home == OoRecordHome.role
-                ? 'Global role configuration'
-                : 'Global Agent configuration',
-          ),
+          child: Text(_configureLabel(home)),
         ),
         Expanded(child: list),
       ],

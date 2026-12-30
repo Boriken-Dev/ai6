@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../forms/form_host.dart';
+import '../forms/form_model.dart';
 import '../shell/oo_notices.dart';
 import 'config_status.dart';
 import 'demo_records.dart';
@@ -15,6 +15,8 @@ import 'secret_values.dart';
 import 'record_editor.dart';
 import '../widgets/oo_inline.dart';
 import '../wire/vocabularies.dart';
+import '../widgets/oo_phone.dart';
+import '../theme/oo_icon.dart';
 
 /// The roster revision a Station runs, what it refused and which changed files wait for a
 /// restart, as it reported them at check-in.
@@ -287,6 +289,20 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
     unawaited(_load());
   }
 
+  /// The scopes to choose from. A link may name a Station the board has not listed (yet); it
+  /// stays choosable.
+  List<(String?, String)> get _scopes => [
+    (null, 'Global defaults (all Stations)'),
+    for (final id in {..._stationIds, ?_station})
+      (
+        id,
+        _overrides[id] == null
+            ? 'Station $id'
+            : 'Station $id (${_overrides[id]} '
+                  '${_overrides[id] == 1 ? 'override' : 'overrides'})',
+      ),
+  ];
+
   /// The choice between the global records and one Station's own.
   Widget _scopePicker() => ConstrainedBox(
     constraints: const BoxConstraints(maxWidth: 280),
@@ -295,21 +311,8 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
       isExpanded: true,
       value: _station,
       items: [
-        const DropdownMenuItem<String?>(
-          value: null,
-          child: Text('Global defaults (all Stations)'),
-        ),
-        // A link may name a Station the board has not listed (yet); it stays choosable.
-        for (final id in {..._stationIds, ?_station})
-          DropdownMenuItem<String?>(
-            value: id,
-            child: Text(
-              _overrides[id] == null
-                  ? 'Station $id'
-                  : 'Station $id (${_overrides[id]} '
-                        '${_overrides[id] == 1 ? 'override' : 'overrides'})',
-            ),
-          ),
+        for (final (id, label) in _scopes)
+          DropdownMenuItem<String?>(value: id, child: Text(label)),
       ],
       onChanged: _chooseScope,
     ),
@@ -395,6 +398,58 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
     }
   }
 
+  /// Whether the state of the records needs a person: a Station refused them, waits for a restart,
+  /// or they cannot be changed here.
+  bool _troubled(RosterRecords records) =>
+      !records.writable ||
+      widget.board.stationBoard.stations.any(
+        (station) =>
+            (_station == null || station.stationId == _station) &&
+            ((station.config?.refused.isNotEmpty ?? false) ||
+                (station.config?.needsRestart.isNotEmpty ?? false)),
+      );
+
+  Widget _recordCard(RosterRecord record, bool canEdit) {
+    final actions = Wrap(
+      children: [
+        IconButton(
+          tooltip: 'As configuration: ${record.key}',
+          onPressed: () => unawaited(_showConfiguration(record)),
+          icon: const Icon(Icons.description_outlined),
+        ),
+        if (canEdit) ...[
+          IconButton(
+            tooltip: 'Edit ${record.key}',
+            onPressed: () => unawaited(_edit(record)),
+            icon: const Icon(Icons.edit_outlined),
+          ),
+          IconButton(
+            tooltip: 'Remove ${record.key}',
+            onPressed: () => unawaited(_delete(record)),
+            icon: const Icon(Icons.delete_outline),
+          ),
+        ],
+      ],
+    );
+    final summary = _summary(record);
+    return OoBriefCard(
+      open: widget.recordKey != null,
+      brief: OoBrief(name: record.key, rest: [summary]),
+      onOpen: canEdit ? () => unawaited(_edit(record)) : null,
+      wide: Card(
+        child: ListTile(
+          title: Text(record.key),
+          subtitle: Text(summary, maxLines: 3, overflow: TextOverflow.ellipsis),
+          trailing: actions,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [Text(summary), actions],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final records = _records;
@@ -414,45 +469,71 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
     }
     final canAdd =
         canEdit && (_spec?.fixedKey == null || records!.records.isEmpty);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    final phone = onPhone(context);
+    ConfigStatusBanner banner(RosterRecords records) => ConfigStatusBanner(
+      revision: records.revision,
+      writable: records.writable,
+      stations: widget.board.stationBoard.stations,
+      station: _station,
+    );
+    final untroubled = records != null && !_troubled(records) ? records : null;
+    final panels = [
+      if (widget.kind == 'secrets' &&
+          !widget.board.demo &&
+          widget.board.canReadRecords('secrets'))
+        SecretValuesPanel(board: widget.board),
+      if (settingsDiffer.isNotEmpty)
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-          child: Wrap(
-            spacing: 16,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              if (_scoped) _scopePicker(),
-              if (widget.recordKey != null && widget.onClearKey != null)
-                TextButton(
-                  onPressed: widget.onClearKey,
-                  child: const Text('All records'),
-                ),
-              IconButton(
-                tooltip: 'Refresh the roster',
-                onPressed: () => unawaited(_load()),
-                icon: const Icon(Icons.refresh),
-              ),
-              if (canAdd)
-                FilledButton.icon(
-                  onPressed: () => unawaited(_edit(null)),
-                  icon: const Icon(Icons.add),
-                  label: const Text('Add'),
-                ),
-            ],
-          ),
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
+          child: _SettingsDiffer(settingsDiffer),
         ),
-        if (records != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: ConfigStatusBanner(
-              revision: records.revision,
-              writable: records.writable,
-              stations: widget.board.stationBoard.stations,
-              station: _station,
+    ];
+    return OoToolPage(
+      tools: OoPageTools(
+        count: _station == null ? null : 'Station $_station',
+        about: phone && untroubled != null
+            ? ('these records', banner(untroubled).words)
+            : null,
+        tools: [
+          if (_scoped)
+            if (phone)
+              PopupMenuButton<String>(
+                key: const Key('roster-scope'),
+                tooltip: 'Global or one Station',
+                icon: const OoIcon(OoIconName.stations),
+                onSelected: (value) =>
+                    _chooseScope(value.isEmpty ? null : value),
+                itemBuilder: (context) => [
+                  for (final (id, label) in _scopes)
+                    CheckedPopupMenuItem(
+                      value: id ?? '',
+                      checked: id == _station,
+                      child: Text(label),
+                    ),
+                ],
+              )
+            else
+              _scopePicker(),
+          if (widget.recordKey != null && widget.onClearKey != null)
+            TextButton(
+              onPressed: widget.onClearKey,
+              child: const Text('All records'),
             ),
+        ],
+        refresh: ('Refresh the roster', () => unawaited(_load())),
+        action: canAdd
+            ? FilledButton.icon(
+                onPressed: () => unawaited(_edit(null)),
+                icon: const Icon(Icons.add),
+                label: const Text('Add'),
+              )
+            : null,
+      ),
+      notes: [
+        if (records != null && (!phone || untroubled == null))
+          Padding(
+            padding: EdgeInsets.symmetric(horizontal: phone ? 12 : 24),
+            child: banner(records),
           ),
         if (_error case final error?)
           Padding(
@@ -464,76 +545,39 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
             board: widget.board,
             onApproved: () => unawaited(_load()),
           ),
-        if (widget.kind == 'secrets' &&
-            !widget.board.demo &&
-            widget.board.canReadRecords('secrets'))
-          SecretValuesPanel(board: widget.board),
-        if (settingsDiffer.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-            child: _SettingsDiffer(settingsDiffer),
-          ),
-        Expanded(
-          child: switch (records) {
-            null => Center(
-              child: _loading
-                  ? const CircularProgressIndicator()
-                  : const Text('The roster is unavailable.'),
-            ),
-            RosterRecords(records: []) => Center(
-              child: Text(
-                _station == null
-                    ? 'No records of this kind.'
-                    : 'Station $_station has no records of its own of this kind; '
-                          'it reads the global ones.',
-              ),
-            ),
-            _ when shown.isEmpty => Center(
-              child: Text(
-                'No record in ${widget.label} is keyed ${widget.recordKey}.',
-              ),
-            ),
-            _ => ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-              children: [
-                for (final record in shown)
-                  Card(
-                    child: ListTile(
-                      title: Text(record.key),
-                      subtitle: Text(
-                        _summary(record),
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: Wrap(
-                        children: [
-                          IconButton(
-                            tooltip: 'As configuration: ${record.key}',
-                            onPressed: () =>
-                                unawaited(_showConfiguration(record)),
-                            icon: const Icon(Icons.description_outlined),
-                          ),
-                          if (canEdit) ...[
-                            IconButton(
-                              tooltip: 'Edit ${record.key}',
-                              onPressed: () => unawaited(_edit(record)),
-                              icon: const Icon(Icons.edit_outlined),
-                            ),
-                            IconButton(
-                              tooltip: 'Remove ${record.key}',
-                              onPressed: () => unawaited(_delete(record)),
-                              icon: const Icon(Icons.delete_outline),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          },
-        ),
+        if (!phone) ...panels,
       ],
+      body: switch (records) {
+        null => Center(
+          child: _loading
+              ? const CircularProgressIndicator()
+              : const Text('The roster is unavailable.'),
+        ),
+        RosterRecords(records: []) when phone && panels.isNotEmpty => ListView(
+          padding: ooListPadding(context),
+          children: panels,
+        ),
+        RosterRecords(records: []) => Center(
+          child: Text(
+            _station == null
+                ? 'No records of this kind.'
+                : 'Station $_station has no records of its own of this kind; '
+                      'it reads the global ones.',
+          ),
+        ),
+        _ when shown.isEmpty => Center(
+          child: Text(
+            'No record in ${widget.label} is keyed ${widget.recordKey}.',
+          ),
+        ),
+        _ => ListView(
+          padding: ooListPadding(context, wide: 16),
+          children: [
+            for (final record in shown) _recordCard(record, canEdit),
+            if (phone) ...panels,
+          ],
+        ),
+      },
     );
   }
 }

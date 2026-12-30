@@ -13,6 +13,7 @@ import '../shell/operation_names.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/oo_data_table.dart';
+import '../widgets/oo_phone.dart';
 import '../widgets/oo_principals.dart';
 import 'knowledge_editor.dart';
 import 'report_detail.dart';
@@ -364,6 +365,20 @@ class _ReportsPageState extends State<ReportsPage> {
           icon: const Icon(Icons.refresh),
         ),
       ],
+      brief: (context, report) => OoBrief(
+        name: revealInvisible(
+          report.title ?? 'Marked ${report.classification ?? ''}'.trim(),
+        ),
+        nameLines: 2,
+        wrong: report.state == 'open' ? 'Needs assessment' : null,
+        end: report.priority,
+        rest: [
+          reportKindWords(report.kind ?? ''),
+          if (report.state != 'open') report.state,
+          reportScopeLabel(report.scope),
+          if (report.updated case final at?) ooRelativeTime(at),
+        ],
+      ),
     );
   }
 }

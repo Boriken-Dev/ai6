@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../held/held_briefs_page.dart' show revealInvisible;
-import '../routes/oo_filters.dart';
 import '../routes/oo_route.dart';
 import '../settings/oo_config.dart';
 import '../shell/oo_empty.dart';
@@ -15,6 +14,7 @@ import '../shell/oo_link.dart';
 import '../shell/oo_shell.dart' show OoPage;
 import '../theme/oo_icon.dart';
 import '../widgets/oo_data_table.dart';
+import '../widgets/oo_phone.dart';
 import '../widgets/oo_principals.dart';
 
 /// The width of the scope row below which the Mission filter has a row of its own.
@@ -283,6 +283,13 @@ class _OperationTimelinePageState extends State<OperationTimelinePage> {
     });
   }
 
+  void _pickOperation(String? chosen) {
+    if (chosen == null || chosen == _operation) return;
+    widget.onRoute(
+      widget.route.without('mission_id').withField('operation_id', chosen),
+    );
+  }
+
   void _applyMission() {
     final mission = _missionFilter.text.trim();
     final next = mission.isEmpty ? null : mission;
@@ -291,6 +298,39 @@ class _OperationTimelinePageState extends State<OperationTimelinePage> {
       widget.onRoute(widget.route.withField('mission_id', next));
     } on FormatException catch (error) {
       setState(() => _error = error.message);
+    }
+  }
+
+  /// The Mission field over the page, for a phone, whose row has no room for it. Any Mission may
+  /// be named: the events shown are only the latest.
+  Future<void> _askMission() async {
+    final apply = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Filter by Mission'),
+        content: TextField(
+          controller: _missionFilter,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Mission'),
+          onSubmitted: (_) => Navigator.of(context).pop(true),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Apply'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (apply ?? false) {
+      _applyMission();
+    } else {
+      _missionFilter.text = _mission ?? '';
     }
   }
 
@@ -305,229 +345,247 @@ class _OperationTimelinePageState extends State<OperationTimelinePage> {
       );
     }
     final operation = _operation;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              // Where the Mission filter would get less than its label and its button need, it
-              // has a row of its own.
-              final narrow = constraints.maxWidth < _scopeRowFits;
-              final picker = DropdownButton<String>(
-                isExpanded: true,
-                value: operation,
-                hint: const Text('Operation'),
-                items: [
-                  for (final operation in operations)
-                    DropdownMenuItem(
-                      value: operation,
-                      child: Text(OperationNames.of(operation)),
-                    ),
-                ],
-                onChanged: (chosen) {
-                  if (chosen == null || chosen == operation) return;
-                  widget.onRoute(
-                    widget.route
-                        .without('mission_id')
-                        .withField('operation_id', chosen),
-                  );
-                },
-              );
-              final mission = TextField(
-                controller: _missionFilter,
-                decoration: InputDecoration(
-                  labelText: 'Filter by Mission',
-                  suffixIcon: IconButton(
-                    tooltip: 'Apply Mission filter',
-                    icon: const Icon(Icons.filter_alt_outlined),
-                    onPressed: _applyMission,
-                  ),
+    final phone = onPhone(context);
+    final wideRow = Padding(
+      padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          // Where the Mission filter would get less than its label and its button need, it
+          // has a row of its own.
+          final narrow = constraints.maxWidth < _scopeRowFits;
+          final picker = DropdownButton<String>(
+            isExpanded: true,
+            value: operation,
+            hint: const Text('Operation'),
+            items: [
+              for (final operation in operations)
+                DropdownMenuItem(
+                  value: operation,
+                  child: Text(OperationNames.of(operation)),
                 ),
-                onSubmitted: (_) => _applyMission(),
-              );
-              final refresh = IconButton(
-                tooltip: 'Refresh timeline',
-                onPressed: () => unawaited(_refresh()),
-                icon: const Icon(Icons.refresh),
-              );
-              if (narrow) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+            ],
+            onChanged: _pickOperation,
+          );
+          final mission = TextField(
+            controller: _missionFilter,
+            decoration: InputDecoration(
+              labelText: 'Filter by Mission',
+              suffixIcon: IconButton(
+                tooltip: 'Apply Mission filter',
+                icon: const Icon(Icons.filter_alt_outlined),
+                onPressed: _applyMission,
+              ),
+            ),
+            onSubmitted: (_) => _applyMission(),
+          );
+          final refresh = IconButton(
+            tooltip: 'Refresh timeline',
+            onPressed: () => unawaited(_refresh()),
+            icon: const Icon(Icons.refresh),
+          );
+          if (narrow) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Expanded(child: picker),
-                        const SizedBox(width: 8),
-                        refresh,
-                      ],
-                    ),
-                    mission,
+                    Expanded(child: picker),
+                    const SizedBox(width: 8),
+                    refresh,
                   ],
-                );
-              }
-              return Row(
-                children: [
-                  Flexible(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 240),
-                      child: picker,
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Flexible(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 260),
-                      child: mission,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  refresh,
-                ],
-              );
-            },
-          ),
-        ),
-        OoFilterBar(
-          route: withoutTableFields(widget.route, const ['event']),
-          onRoute: widget.onRoute,
-        ),
+                ),
+                mission,
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 240),
+                  child: picker,
+                ),
+              ),
+              const SizedBox(width: 16),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 260),
+                  child: mission,
+                ),
+              ),
+              const SizedBox(width: 8),
+              refresh,
+            ],
+          );
+        },
+      ),
+    );
+    return OoToolPage(
+      table: _items.isNotEmpty && operation != null,
+      tools: OoPageTools(
+        route: widget.route,
+        onRoute: widget.onRoute,
+        own: [
+          'event',
+          // The timeline is always one Operation's: there is no chip that takes it off.
+          if (operation != null) 'operation_id',
+        ],
+        lead: wideRow,
+        one: (operations, operation, _pickOperation),
+        tools: [
+          if (phone && operation != null)
+            IconButton(
+              tooltip: 'Filter by Mission',
+              onPressed: () => unawaited(_askMission()),
+              icon: const OoIcon(OoIconName.missions),
+            ),
+        ],
+        refresh: phone
+            ? ('Refresh timeline', () => unawaited(_refresh()))
+            : null,
+      ),
+      notes: [
         if (_error case final error? when _items.isNotEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: Text(error),
           ),
-        Expanded(
-          child: operation == null
-              ? Center(
-                  child: Text(
-                    'Operation ${OperationNames.of('${widget.route['operation_id']}')}\'s timeline is '
-                    'not visible to this account.',
-                  ),
-                )
-              : _items.isEmpty && _error != null
-              ? OoEmptyState(
-                  icon: OoIconName.timeline,
-                  title: _error!,
-                  body: 'Nothing is shown because it could not be read.',
-                  action: ('Try again', () => unawaited(_reload())),
-                )
-              : _items.isEmpty && _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _items.isEmpty
-              ? OoEmptyState(
-                  icon: OoIconName.timeline,
-                  title: _mission == null
-                      ? 'No activity recorded yet.'
-                      : 'No activity of Mission $_mission in Operation '
-                            '$operation.',
-                  body: 'What Missions and people do shows here once a Mission runs.',
-                  link: _mission == null
-                      ? const ('Go to Missions', OoRoute(OoPage.missions))
-                      : null,
-                )
-              : Column(
-                  children: [
-                    Expanded(
-                      child: OoDataTable<TimelineItemSummary>(
-                        rows: _items,
-                        rowId: (item) => item.id,
-                        noun: 'events',
-                        route: widget.route,
-                        onRoute: widget.onRoute,
-                        defaultSort: ('when', false),
-                        searchText: (item) =>
-                            '${item.action} ${timelineSentence(item.action)} '
-                            '${item.kind} ${item.operationId} ${item.context} '
-                            '${item.detail.entries.map((e) => '${e.key} ${e.value}').join(' ')}',
-                        facets: [
-                          OoFacet(
-                            id: 'event',
-                            label: 'Event',
-                            values: (item) => [item.kind],
-                          ),
-                        ],
-                        columns: [
-                          OoColumn(
-                            id: 'when',
-                            label: 'When',
-                            width: 140,
-                            sortKey: (item) => item.at,
-                            cell: (context, item) => OoTime(
-                              item.at,
-                              style: Theme.of(context).textTheme.labelMedium,
-                            ),
-                          ),
-                          OoColumn(
-                            id: 'event',
-                            label: 'Event',
-                            flex: 2,
-                            sortKey: (item) => item.kind,
-                            cell: (context, item) => Row(
-                              children: [
-                                Tooltip(
-                                  message: item.kind,
-                                  child: Icon(_kindIcon(item.kind), size: 18),
-                                ),
-                                const SizedBox(width: 6),
-                                Flexible(child: Text(item.kind)),
-                              ],
-                            ),
-                          ),
-                          OoColumn(
-                            id: 'action',
-                            label: 'What happened',
-                            flex: 3,
-                            sortKey: (item) => item.action,
-                            cell: (context, item) => Tooltip(
-                              message: item.action,
-                              child: Text(timelineSentence(item.action)),
-                            ),
-                          ),
-                          OoColumn(
-                            id: 'operation',
-                            label: 'Where',
-                            flex: 4,
-                            sortKey: (item) => item.operationId,
-                            cell: (context, item) => Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                OoLinkLine(item.places),
-                                for (final entry in item.detail.entries)
-                                  Text(
-                                    localTimes(
-                                      revealInvisible(
-                                        '${entry.key}: ${entry.value}',
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                          OoColumn(
-                            id: 'actor',
-                            label: 'By',
-                            flex: 2,
-                            cell: (context, item) => item.actor == null
-                                ? const SizedBox.shrink()
-                                : OoPrincipalBadge(item.actor!),
-                          ),
-                        ],
-                      ),
+      ],
+      body: operation == null
+          ? Center(
+              child: Text(
+                'Operation ${OperationNames.of('${widget.route['operation_id']}')}\'s timeline is '
+                'not visible to this account.',
+              ),
+            )
+          : _items.isEmpty && _error != null
+          ? OoEmptyState(
+              icon: OoIconName.timeline,
+              title: _error!,
+              body: 'Nothing is shown because it could not be read.',
+              action: ('Try again', () => unawaited(_reload())),
+            )
+          : _items.isEmpty && _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _items.isEmpty
+          ? OoEmptyState(
+              icon: OoIconName.timeline,
+              title: _mission == null
+                  ? 'No activity recorded yet.'
+                  : 'No activity of Mission $_mission in Operation '
+                        '$operation.',
+              body:
+                  'What Missions and people do shows here once a Mission runs.',
+              link: _mission == null
+                  ? const ('Go to Missions', OoRoute(OoPage.missions))
+                  : null,
+            )
+          : Column(
+              children: [
+                Expanded(
+                  child: OoDataTable<TimelineItemSummary>(
+                    rows: _items,
+                    rowId: (item) => item.id,
+                    footer: phone && _nextCursor != null ? _older() : null,
+                    brief: (context, item) => OoBrief(
+                      name: timelineSentence(item.action),
+                      nameLines: 2,
+                      sign: Icon(_kindIcon(item.kind), size: 18),
+                      end: ooRelativeTime(item.at),
+                      rest: [for (final (text, _) in item.places) text],
                     ),
-                    if (_nextCursor != null)
-                      Padding(
-                        padding: const EdgeInsets.all(8),
-                        child: TextButton(
-                          onPressed: _loading ? null : _loadOlder,
-                          child: const Text('Load older activity'),
+                    noun: 'events',
+                    route: widget.route,
+                    onRoute: widget.onRoute,
+                    defaultSort: ('when', false),
+                    searchText: (item) =>
+                        '${item.action} ${timelineSentence(item.action)} '
+                        '${item.kind} ${item.operationId} ${item.context} '
+                        '${item.detail.entries.map((e) => '${e.key} ${e.value}').join(' ')}',
+                    facets: [
+                      OoFacet(
+                        id: 'event',
+                        label: 'Event',
+                        values: (item) => [item.kind],
+                      ),
+                    ],
+                    columns: [
+                      OoColumn(
+                        id: 'when',
+                        label: 'When',
+                        width: 140,
+                        sortKey: (item) => item.at,
+                        cell: (context, item) => OoTime(
+                          item.at,
+                          style: Theme.of(context).textTheme.labelMedium,
                         ),
                       ),
-                  ],
+                      OoColumn(
+                        id: 'event',
+                        label: 'Event',
+                        flex: 2,
+                        sortKey: (item) => item.kind,
+                        cell: (context, item) => Row(
+                          children: [
+                            Tooltip(
+                              message: item.kind,
+                              child: Icon(_kindIcon(item.kind), size: 18),
+                            ),
+                            const SizedBox(width: 6),
+                            Flexible(child: Text(item.kind)),
+                          ],
+                        ),
+                      ),
+                      OoColumn(
+                        id: 'action',
+                        label: 'What happened',
+                        flex: 3,
+                        sortKey: (item) => item.action,
+                        cell: (context, item) => Tooltip(
+                          message: item.action,
+                          child: Text(timelineSentence(item.action)),
+                        ),
+                      ),
+                      OoColumn(
+                        id: 'operation',
+                        label: 'Where',
+                        flex: 4,
+                        sortKey: (item) => item.operationId,
+                        cell: (context, item) => Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            OoLinkLine(item.places),
+                            for (final entry in item.detail.entries)
+                              Text(
+                                localTimes(
+                                  revealInvisible(
+                                    '${entry.key}: ${entry.value}',
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      OoColumn(
+                        id: 'actor',
+                        label: 'By',
+                        flex: 2,
+                        cell: (context, item) => item.actor == null
+                            ? const SizedBox.shrink()
+                            : OoPrincipalBadge(item.actor!),
+                      ),
+                    ],
+                  ),
                 ),
-        ),
-      ],
+                if (!phone && _nextCursor != null)
+                  Padding(padding: const EdgeInsets.all(8), child: _older()),
+              ],
+            ),
     );
   }
+
+  Widget _older() => TextButton(
+    onPressed: _loading ? null : _loadOlder,
+    child: const Text('Load older activity'),
+  );
 }

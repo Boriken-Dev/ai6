@@ -10,6 +10,7 @@ import '../shell/oo_link.dart';
 import 'agents_page.dart';
 import '../widgets/oo_inline.dart';
 import '../wire/vocabularies.dart';
+import '../widgets/oo_phone.dart';
 
 /// One run behind a number.
 @immutable
@@ -230,7 +231,7 @@ class ScorecardsArea extends StatelessWidget {
   Widget build(BuildContext context) {
     if (operations.isEmpty) return const SizedBox.shrink();
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.symmetric(horizontal: onPhone(context) ? 0 : 16),
       child: Card(
         child: ExpansionTile(
           title: const Text('Scorecards'),

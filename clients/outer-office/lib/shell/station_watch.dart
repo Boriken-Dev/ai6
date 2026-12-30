@@ -14,6 +14,7 @@ import 'oo_freshness.dart';
 import 'oo_link.dart';
 import 'oo_markdown.dart';
 import 'oo_shell.dart';
+import '../widgets/oo_phone.dart';
 
 /// The Stations as cards. With [detailed], the route named one Station: its card is the
 /// Station Watch, wider, with the Runs running there.
@@ -46,7 +47,9 @@ class StationOverview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 12, 24, 8),
+    padding: onPhone(context)
+        ? const EdgeInsets.fromLTRB(8, 4, 8, 8)
+        : const EdgeInsets.fromLTRB(24, 12, 24, 8),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -61,7 +64,7 @@ class StationOverview extends StatelessWidget {
           LayoutBuilder(
             builder: (context, box) => Wrap(
               spacing: 12,
-              runSpacing: 12,
+              runSpacing: onPhone(context) ? 0 : 12,
               children: [
                 for (final station in stations.stations)
                   SizedBox(
@@ -148,7 +151,7 @@ class StationCard extends StatelessWidget {
     final tokens = OoTokens.of(context);
     final text = Theme.of(context).textTheme;
     final health = StationHealth.of(station);
-    return Card(
+    final whole = Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -364,6 +367,38 @@ class StationCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+    if (detailed || !onPhone(context)) return whole;
+    final silent = _silent;
+    final config = station.config;
+    return OoBriefCard(
+      brief: OoBrief(
+        name: station.stationId,
+        sign: Icon(health.icon, size: 18, color: health.color(tokens)),
+        end: station.headquarters ? 'HQS' : null,
+        wrong: [
+          if (health != StationHealth.online) health.word,
+          if (silent != null && station.stopped == null)
+            'No check-in for $silent s',
+          ?station.stopped?.description,
+          for (final degradation in station.degraded)
+            localTimes(degradation.description),
+          if (config?.refused.isNotEmpty ?? false) 'Refused a configuration',
+          if (config?.needsRestart.isNotEmpty ?? false) 'Needs a restart',
+        ].firstOrNull,
+        wrongColor: health == StationHealth.online
+            ? null
+            : health.color(tokens),
+        rest: [
+          '${station.running} of ${station.capacity} Runs',
+          if (station.theaters.isNotEmpty)
+            '${station.theaters.length} '
+                '${station.theaters.length == 1 ? 'Theater' : 'Theaters'}',
+          operationsInShort(station.operations),
+        ],
+      ),
+      onOpen: OoLinks.opener(context, OoLinkTo.station(station.stationId)),
+      child: whole,
     );
   }
 }

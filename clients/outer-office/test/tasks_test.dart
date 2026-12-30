@@ -211,7 +211,7 @@ void main() {
       findsOneWidget,
       reason: 'the header says it; the page does not say it again',
     );
-    expect(find.byKey(const ValueKey('tasks-refresh')), findsOneWidget);
+    expect(find.byTooltip('Refresh tasks'), findsOneWidget);
   });
 
   testWidgets('a card that is not re-checked at Confirm says so', (
@@ -509,7 +509,7 @@ void main() {
     expect(find.text('Not re-checked at Confirm'), findsOneWidget);
 
     gateway.proposals = [];
-    await tester.tap(find.byKey(const ValueKey('tasks-refresh')));
+    await tester.tap(find.byTooltip('Refresh tasks'));
     await tester.pumpAndSettle();
     expect(
       find.textContaining('some sources could not be read'),

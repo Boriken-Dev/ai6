@@ -167,10 +167,9 @@ void main() {
   });
 
   for (final width in [360.0, 420.0]) {
-    testWidgets('the Mission filter keeps its whole label at $width wide', (
-      tester,
-    ) async {
-      final board = await signedIn(FakeTimeline());
+    testWidgets('a phone $width wide filters by any Mission', (tester) async {
+      final timeline = FakeTimeline();
+      final board = await signedIn(timeline);
       addTearDown(board.dispose);
       tester.view.physicalSize = Size(width, 1600);
       tester.view.devicePixelRatio = 1;
@@ -181,11 +180,15 @@ void main() {
       );
       await openPage(tester, 'Timeline');
       await tester.pumpAndSettle();
-      final field = tester.getRect(
-        find.widgetWithText(TextField, 'Filter by Mission'),
+      await tester.tap(find.byTooltip('Filter by Mission'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Mission'),
+        'mission-1',
       );
-      // The label and the button are 120 and 48 wide: the field has room for both.
-      expect(field.width, greaterThanOrEqualTo(220));
+      await tester.tap(find.text('Apply'));
+      await tester.pumpAndSettle();
+      expect(timeline.asked.last.queryParameters['mission'], 'mission-1');
       expect(
         tester.getRect(find.byTooltip('Refresh timeline')).right,
         lessThanOrEqualTo(width),

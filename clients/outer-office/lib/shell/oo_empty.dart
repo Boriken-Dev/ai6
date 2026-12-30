@@ -11,6 +11,7 @@ import '../theme/oo_tokens.dart';
 import 'oo_freshness.dart';
 import 'oo_link.dart';
 import '../widgets/oo_inline.dart';
+import '../widgets/oo_phone.dart';
 
 /// Why [source] has nothing to show when that is not because it is empty: the person may not
 /// read it, or the read failed. Null while it can be taken at its word.
@@ -100,12 +101,16 @@ class OoEmptyState extends StatelessWidget {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          OoInline(
-            body,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodyMedium
-                ?.copyWith(color: tokens.muted),
-          ),
+          // A failure says why where it stands; what a page is for is one press away on a phone.
+          if (onPhone(context) && !problem && body.isNotEmpty)
+            OoHint(body, about: title)
+          else
+            OoInline(
+              body,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: tokens.muted),
+            ),
           if (controls != null) ...[const SizedBox(height: 16), controls!],
         ],
       ),

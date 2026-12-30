@@ -8,12 +8,13 @@ import 'package:material_ui/material_ui.dart';
 
 import '../assistant/pages.dart' show openLink;
 import '../routes/oo_filters.dart'
-    show OoFilterChoice, addFilterEntries, routeFieldLabel;
+    show OoFilterChoice, OoFilterMenu, addFilterEntries, routeFieldLabel;
 import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoBreakpoints;
 import '../theme/oo_tokens.dart';
 import 'in_one_piece.dart';
 import 'in_terminal.dart';
+import 'oo_phone.dart';
 import 'oo_search_field.dart';
 
 /// How tall a table's rows are.
@@ -85,15 +86,6 @@ abstract final class OoTablePreferences {
     });
   }
 }
-
-/// [route] without what a table shows itself (its sort, search and [facets]), for the chips of
-/// the page's own filters above it.
-OoRoute withoutTableFields(OoRoute route, List<String> facets) => [
-  'text',
-  'sort',
-  'order',
-  ...facets,
-].fold(route, (route, key) => route.without(key));
 
 /// One column of an [OoDataTable]. Its [id] is what the route's `sort` names.
 class OoColumn<T> {
@@ -222,9 +214,7 @@ class OoOperationBadges extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
-    return Wrap(
-      spacing: 4,
-      runSpacing: 2,
+    return OoBadgeLine(
       children: [
         for (final operation in operations)
           Container(
@@ -337,8 +327,17 @@ class OoDataTable<T> extends StatefulWidget {
     this.cardActions,
     this.beside = const [],
     this.address,
+    this.brief,
+    this.footer,
     super.key,
   });
+
+  /// What a row is on a phone: a press opens it ([onOpen]), or unfolds its columns under it where
+  /// a row opens nothing.
+  final OoBrief Function(BuildContext context, T row)? brief;
+
+  /// After the last row on a phone: a part of the page that is not what the person came for.
+  final Widget? footer;
 
   /// The web address a row opens at, for a press with the middle button or with Ctrl (Cmd): the
   /// page opens it in another tab, inside the click. Null for a row that has none.
@@ -413,6 +412,10 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
   final _hidden = <String>{};
   bool? _cards;
 
+  /// The rows a phone shows with their columns under them.
+  final _unfolded = <String>{};
+  final _tools = GlobalKey<OoToolRowState>();
+
   @override
   void initState() {
     super.initState();
@@ -461,7 +464,11 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
       return false;
     }
     if (ModalRoute.of(context)?.isCurrent == false) return false;
-    _searchFocus.requestFocus();
+    if (_tools.currentState case final tools?) {
+      tools.openSearch();
+    } else {
+      _searchFocus.requestFocus();
+    }
     return true;
   }
 
@@ -574,16 +581,176 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _toolbar(context, shown.length, cards),
-            if (widget.presets.isNotEmpty) _presets(),
+            if (onPhone(context))
+              _phoneTools(context, shown.length, cards)
+            else ...[
+              _toolbar(context, shown.length, cards),
+              if (widget.presets.isNotEmpty) _presets(),
+            ],
             if (_selected.isNotEmpty && widget.bulkActions.isNotEmpty)
               _bulkBar(tokens),
-            Expanded(child: _table(context, shown, cards)),
+            Expanded(
+              child: onPhone(context) && widget.footer != null
+                  ? SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _table(context, shown, cards, scrolls: false),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(
+                              8,
+                              8,
+                              8,
+                              ooUnderAction,
+                            ),
+                            child: widget.footer,
+                          ),
+                        ],
+                      ),
+                    )
+                  : _table(context, shown, cards),
+            ),
           ],
         );
       },
     );
   }
+
+  /// The one row a phone has over the rows, with the page's own tools in it.
+  Widget _phoneTools(BuildContext context, int count, bool cards) {
+    final route = widget.route;
+    final page = OoToolPage.toolsOf(context);
+    final sort = route.sort;
+    final total = widget.rows.length;
+    final short = widget.narrowed || count == total
+        ? '$count'
+        : '$count of $total';
+    final noun = total == 1 && widget.noun.endsWith('s')
+        ? widget.noun.substring(0, widget.noun.length - 1)
+        : widget.noun;
+    final chips = [
+      ...?page?.chips(),
+      for (final facet in widget.facets)
+        if (route.listOf(facet.id).isNotEmpty)
+          _facetChip(facet, selected: true),
+      if (sort != null)
+        OoSetChip(
+          key: const ValueKey('filter-sort'),
+          label:
+              'Sorted by ${widget.columns.where((column) => column.id == sort).firstOrNull?.label ?? sort}',
+          onRemove: () =>
+              _route(route.withField('sort', null).withField('order', null)),
+        ),
+    ];
+    final filters = [
+      for (final preset in widget.presets)
+        MenuItemButton(
+          key: ValueKey('preset-${preset.label}'),
+          leadingIcon: Icon(
+            preset.active(route) ? Icons.check : Icons.filter_alt_outlined,
+          ),
+          onPressed: () => _route(preset.apply(route)),
+          child: Text(preset.label),
+        ),
+      for (final facet in widget.facets)
+        SubmenuButton(
+          menuChildren: _checklist(facet),
+          child: Text(facet.label),
+        ),
+      ...addFilterEntries(
+        route: route,
+        onRoute: _route,
+        choices: widget.fieldChoices,
+      ),
+    ];
+    return OoToolRow(
+      key: _tools,
+      count: [?page?.countText, '$short $noun'].join(' · '),
+      countKey: const ValueKey('table-count'),
+      search: OoToolSearch(
+        fieldKey: const ValueKey('table-search'),
+        hint: 'Search ${widget.noun}',
+        controller: _search,
+        focusNode: _searchFocus,
+        onChanged: _typed,
+        onSubmitted: (_) => _applySearch(),
+        onClear: () {
+          _search.clear();
+          _applySearch();
+        },
+      ),
+      tools: [
+        ...?page?.icons(context),
+        if (filters.isNotEmpty)
+          OoFilterMenu(
+            compact: true,
+            buttonKey: const ValueKey('add-filter'),
+            menuChildren: filters,
+          ),
+        // A table sorts by its headers, and has columns to choose.
+        if (!cards)
+          _columnsMenu(density: true)
+        else if (!widget.narrowed)
+          _sortMenu(),
+        _viewMode(cards),
+        ...widget.leading,
+        ?page?.refreshIcon,
+      ],
+      chips: [
+        ...chips,
+        if (chips.length > 1)
+          TextButton(
+            key: const ValueKey('clear-filters'),
+            onPressed: () => _route(route.cleared),
+            child: const Text('Clear filters'),
+          ),
+      ],
+    );
+  }
+
+  Widget _viewMode(bool cards) => IconButton(
+    key: const ValueKey('view-mode'),
+    tooltip: cards ? 'Show as a table' : 'Show as cards',
+    icon: Icon(cards ? Icons.table_rows_outlined : Icons.view_agenda),
+    onPressed: () => setState(() => _cards = !cards),
+  );
+
+  /// Which columns a table shows, and with [density] how tall its rows are, where a phone has no
+  /// room for a control of its own.
+  Widget _columnsMenu({bool density = false}) => MenuAnchor(
+    builder: (context, controller, _) => IconButton(
+      key: const ValueKey('columns'),
+      tooltip: 'Columns',
+      icon: const Icon(Icons.view_column_outlined),
+      onPressed: () =>
+          controller.isOpen ? controller.close() : controller.open(),
+    ),
+    menuChildren: [
+      for (final column in widget.columns)
+        CheckboxMenuButton(
+          closeOnActivate: false,
+          value: !_hidden.contains(column.id),
+          onChanged: (on) => setState(() {
+            if (on ?? false) {
+              _hidden.remove(column.id);
+            } else if (_visible.length > 1) {
+              _hidden.add(column.id);
+            }
+          }),
+          child: Text(column.label),
+        ),
+      if (density)
+        CheckboxMenuButton(
+          value: OoTablePreferences.density.value == OoDensity.compact,
+          onChanged: (on) => unawaited(
+            OoTablePreferences.choose(
+              on ?? false ? OoDensity.compact : OoDensity.comfortable,
+            ),
+          ),
+          child: const Text('Compact rows'),
+        ),
+    ],
+  );
 
   Widget _toolbar(BuildContext context, int count, bool cards) {
     final route = widget.route;
@@ -617,14 +784,8 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
       ),
     );
     final addFilter = idle.isNotEmpty || fields.isNotEmpty
-        ? MenuAnchor(
-            builder: (context, controller, _) => TextButton.icon(
-              key: const ValueKey('add-filter'),
-              onPressed: () =>
-                  controller.isOpen ? controller.close() : controller.open(),
-              icon: const Icon(Icons.filter_list),
-              label: const Text('Add filter'),
-            ),
+        ? OoFilterMenu(
+            buttonKey: const ValueKey('add-filter'),
             menuChildren: [
               for (final facet in idle)
                 SubmenuButton(
@@ -648,12 +809,6 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
           : '$count of ${widget.rows.length} ${widget.noun}',
       key: const ValueKey('table-count'),
       style: Theme.of(context).textTheme.labelMedium,
-    );
-    final viewMode = IconButton(
-      key: const ValueKey('view-mode'),
-      tooltip: cards ? 'Show as a table' : 'Show as cards',
-      icon: Icon(cards ? Icons.table_rows_outlined : Icons.view_agenda),
-      onPressed: () => setState(() => _cards = !cards),
     );
     if (cards) {
       // Cards: the search and Add filter share one row, the facets held and the count with
@@ -694,7 +849,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
                   ),
                 ),
                 if (!widget.narrowed) _sortMenu(),
-                viewMode,
+                _viewMode(cards),
               ],
             ),
           ],
@@ -731,31 +886,8 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
                   unawaited(OoTablePreferences.choose(chosen)),
             ),
           ),
-          viewMode,
-          MenuAnchor(
-            builder: (context, controller, _) => IconButton(
-              key: const ValueKey('columns'),
-              tooltip: 'Columns',
-              icon: const Icon(Icons.view_column_outlined),
-              onPressed: () =>
-                  controller.isOpen ? controller.close() : controller.open(),
-            ),
-            menuChildren: [
-              for (final column in widget.columns)
-                CheckboxMenuButton(
-                  closeOnActivate: false,
-                  value: !_hidden.contains(column.id),
-                  onChanged: (on) => setState(() {
-                    if (on ?? false) {
-                      _hidden.remove(column.id);
-                    } else if (_visible.length > 1) {
-                      _hidden.add(column.id);
-                    }
-                  }),
-                  child: Text(column.label),
-                ),
-            ],
-          ),
+          _viewMode(cards),
+          _columnsMenu(),
         ],
       ),
     );
@@ -892,7 +1024,14 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
 
   /// The rows under their header, or as cards: caney's [ItemTable] draws them, keeps the
   /// keyboard's place by the row's id and builds what is in view. What a cell shows is ours.
-  Widget _table(BuildContext context, List<T> shown, bool cards) {
+  Widget _table(
+    BuildContext context,
+    List<T> shown,
+    bool cards, {
+    bool scrolls = true,
+  }) {
+    final phone = onPhone(context);
+    final brief = phone && cards ? widget.brief : null;
     final route = widget.route;
     final sort = route.sort ?? widget.defaultSort?.$1;
     final ascending = route['order'] != null
@@ -907,22 +1046,24 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
       rowId: widget.rowId,
       rowName: widget.searchText,
       columns: [
+        // A brief row has its actions with the rest, once it is unfolded.
         for (final (at, column) in _visible.indexed)
-          ItemColumn<T>(
-            id: column.id,
-            label: column.label,
-            width: column.width,
-            flex: column.flex,
-            sortable: column.sortable,
-            actions: column.actions,
-            cell: (context, row) => _cell(
-              context,
-              column,
-              row,
-              detail: at == 0 && !cards && !compact,
+          if (brief == null || !column.actions)
+            ItemColumn<T>(
+              id: column.id,
+              label: column.label,
+              width: column.width,
+              flex: column.flex,
+              sortable: column.sortable,
+              actions: column.actions,
+              cell: (context, row) => _cell(
+                context,
+                column,
+                row,
+                detail: at == 0 && !cards && !compact,
+              ),
             ),
-          ),
-        if (cards && widget.cardActions != null)
+        if (cards && brief == null && widget.cardActions != null)
           ItemColumn<T>(
             id: '-actions',
             label: '',
@@ -932,7 +1073,15 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
       ],
       sort: sort == null ? null : (column: sort, ascending: ascending),
       onSort: (id) => _sort(widget.columns.firstWhere((each) => each.id == id)),
-      onOpen: widget.onOpen,
+      onOpen:
+          widget.onOpen ??
+          (brief == null ? null : (row) => _unfold(widget.rowId(row))),
+      below: brief == null
+          ? null
+          : (context, row) => _unfolded.contains(widget.rowId(row))
+                ? _rest(context, row)
+                : null,
+      scrolls: scrolls,
       onOpenAside: address == null
           ? null
           : (row) {
@@ -953,9 +1102,13 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
                 ..addAll(ids);
             })
           : null,
-      card: widget.cardBuilder,
+      card: brief == null
+          ? widget.cardBuilder
+          : (context, row) => _brief(context, row, brief(context, row)),
       cardsBelow: cards ? double.infinity : 0,
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      padding: phone
+          ? EdgeInsets.fromLTRB(8, 0, 8, scrolls ? ooUnderAction : 0)
+          : const EdgeInsets.fromLTRB(16, 0, 16, 24),
       empty: Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -965,6 +1118,59 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
                 : 'No ${widget.noun}.',
           ),
         ),
+      ),
+    );
+  }
+
+  void _unfold(String id) =>
+      setState(() => _unfolded.remove(id) || _unfolded.add(id));
+
+  Widget _brief(BuildContext context, T row, OoBrief brief) {
+    final id = widget.rowId(row);
+    final open = _unfolded.contains(id);
+    return OoBriefLines(
+      brief,
+      trailing: OoUnfold(
+        key: ValueKey('unfold-$id'),
+        open: open,
+        name: brief.name,
+        onPressed: () => _unfold(id),
+      ),
+    );
+  }
+
+  /// Everything a brief row leaves out: each column under its name, then what can be done.
+  Widget _rest(BuildContext context, T row) {
+    final muted = Theme.of(context).textTheme.bodySmall
+        ?.copyWith(color: OoTokens.of(context).muted);
+    final actions = [
+      for (final column in widget.columns)
+        if (column.actions) ?_cell(context, column, row, detail: false),
+      ?widget.cardActions?.call(context, row),
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final (at, column) in widget.columns.indexed)
+            if (!column.actions)
+              if (_cell(context, column, row, detail: at == 0)
+                  case final cell?) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: ExcludeSemantics(
+                    child: Text(column.label, style: muted),
+                  ),
+                ),
+                Semantics(container: true, label: column.label, child: cell),
+              ],
+          if (actions.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Wrap(spacing: 8, runSpacing: 4, children: actions),
+            ),
+        ],
       ),
     );
   }

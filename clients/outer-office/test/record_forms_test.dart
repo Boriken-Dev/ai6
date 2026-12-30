@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:caney/shell.dart' show ChoiceStrip, ShellDialog;
+import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
-import 'package:outer_office/forms/form_host.dart';
+import 'package:outer_office/forms/form_model.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/roster/record_summary.dart';
 import 'package:outer_office/settings/oo_config.dart';
@@ -383,6 +385,13 @@ Future<void> _type(WidgetTester tester, String path, String text) async {
   await tester.pumpAndSettle();
 }
 
+/// How a stored Theater is reached: a record without it is not one the gateway keeps.
+const _reached = <String, Object?>{
+  'access': {
+    'ssh': {'host': 'lab.example'},
+  },
+};
+
 const _kinds = {
   'operations': ('Operations', 'path', '/srv/alpha'),
   'agents': ('Agents', 'description', 'A case officer'),
@@ -658,7 +667,7 @@ void main() {
     });
 
     test('the renderer knows no kind of record', () {
-      for (final name in ['form_host.dart']) {
+      for (final name in ['form_model.dart', 'form_dialog.dart']) {
         final source = File('lib/forms/$name').readAsStringSync();
         expect(
           RegExp(
@@ -698,10 +707,11 @@ void main() {
           MaterialApp(
             theme: theme,
             home: Scaffold(
-              body: SingleChildScrollView(child: OoFormView(model: model)),
+              body: SingleChildScrollView(child: CaneyForm(model: model)),
             ),
           ),
         );
+        await tester.pumpAndSettle();
         final typed = tester.widget<EditableText>(
           find.descendant(
             of: _field('name'),
@@ -742,10 +752,11 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: SingleChildScrollView(child: OoFormView(model: model)),
+            body: SingleChildScrollView(child: CaneyForm(model: model)),
           ),
         ),
       );
+      await tester.pumpAndSettle();
       final box = tester.widget<TextField>(_field('token'));
       expect(box.obscureText, isTrue);
       expect(box.controller!.text, isEmpty);
@@ -798,10 +809,11 @@ void main() {
         await tester.pumpWidget(
           MaterialApp(
             home: Scaffold(
-              body: SingleChildScrollView(child: OoFormView(model: model)),
+              body: SingleChildScrollView(child: CaneyForm(model: model)),
             ),
           ),
         );
+        await tester.pumpAndSettle();
         expect(find.byKey(const Key('form-entry-strategy-0')), findsOneWidget);
         await tester.tap(find.text('Headroom: the most quota left'));
         await tester.pump();
@@ -854,10 +866,11 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: SingleChildScrollView(child: OoFormView(model: model)),
+            body: SingleChildScrollView(child: CaneyForm(model: model)),
           ),
         ),
       );
+      await tester.pumpAndSettle();
       // What holds a value is shown without opening "More settings".
       expect(find.byKey(const Key('form-entry-balance-0')), findsOneWidget);
       expect(find.byKey(const Key('form-entry-balance-1')), findsOneWidget);
@@ -878,10 +891,11 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: SingleChildScrollView(child: OoFormView(model: model)),
+            body: SingleChildScrollView(child: CaneyForm(model: model)),
           ),
         ),
       );
+      await tester.pumpAndSettle();
       expect(
         find.textContaining('None: no web tools, and scripts reach no host'),
         findsOneWidget,
@@ -911,10 +925,11 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: SingleChildScrollView(child: OoFormView(model: model)),
+            body: SingleChildScrollView(child: CaneyForm(model: model)),
           ),
         ),
       );
+      await tester.pumpAndSettle();
       expect(
         find.text('Keep a reading of an account\'s usage for'),
         findsOneWidget,
@@ -937,10 +952,11 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: SingleChildScrollView(child: OoFormView(model: model)),
+            body: SingleChildScrollView(child: CaneyForm(model: model)),
           ),
         ),
       );
+      await tester.pumpAndSettle();
       expect(_field('allowed_hosts'), findsNothing);
       expect(_field('denied_networks'), findsNothing);
       await tester.tap(_field('network'));
@@ -1292,6 +1308,10 @@ void main() {
         }
         await _type(tester, path, text);
         if (kind == 'roles') await _type(tester, 'policy', 'Follow the brief');
+        // A Theater is refused without a way to reach it.
+        if (kind == 'theaters') {
+          await _type(tester, 'access.station', 'station-a');
+        }
         await tester.tap(find.text('Save'));
         await tester.pumpAndSettle();
         final key = fixed ? 'settings' : 'new-one';
@@ -1738,9 +1758,23 @@ void main() {
         OoRecordHome.agent,
         size: const Size(390, 800),
       );
+      // A phone's row unfolds to its buttons.
+      await tester.tap(find.byTooltip('More about 007'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Edit 007'));
       await tester.pumpAndSettle();
-      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.byType(ShellDialog), findsOneWidget);
+      // The sections stand on one line, and a press on one still folds it.
+      final strip = find.byType(ChoiceStrip<String>);
+      expect(tester.getSize(strip).height, lessThanOrEqualTo(60));
+      expect(find.byKey(const Key('form-modified-only')), findsOneWidget);
+      final about = find.descendant(of: strip, matching: find.text('About'));
+      expect(find.byTooltip('Show this section'), findsNothing);
+      await tester.tap(about);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Show this section'), findsWidgets);
+      await tester.tap(about);
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       for (final title in ['About', 'Limits and spending', 'Retirement']) {
         await tester.scrollUntilVisible(
@@ -1911,8 +1945,8 @@ void main() {
     ) async {
       final roster = FakeRoster(
         records: {
-          'theaters/lab': {'workdir': '/global'},
-          'theaters@station-a/lab': {'workdir': '/own'},
+          'theaters/lab': {..._reached, 'workdir': '/global'},
+          'theaters@station-a/lab': {..._reached, 'workdir': '/own'},
         },
       );
       final board = _signedIn(roster);
@@ -1931,8 +1965,14 @@ void main() {
       await _type(tester, 'workdir', '/changed');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
-      expect(roster.records['theaters@station-a/lab'], {'workdir': '/changed'});
-      expect(roster.records['theaters/lab'], {'workdir': '/global'});
+      expect(roster.records['theaters@station-a/lab'], {
+        ..._reached,
+        'workdir': '/changed',
+      });
+      expect(roster.records['theaters/lab'], {
+        ..._reached,
+        'workdir': '/global',
+      });
       expect(roster.lastWrite.url.queryParameters['station'], 'station-a');
 
       await tester.tap(find.byTooltip('Remove lab'));
@@ -1940,7 +1980,10 @@ void main() {
       await tester.tap(find.text('Remove'));
       await tester.pumpAndSettle();
       expect(roster.records.containsKey('theaters@station-a/lab'), isFalse);
-      expect(roster.records['theaters/lab'], {'workdir': '/global'});
+      expect(roster.records['theaters/lab'], {
+        ..._reached,
+        'workdir': '/global',
+      });
     });
 
     testWidgets('a child shows the ceilings its parent locks and refuses a value past them '
@@ -2062,7 +2105,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.descendant(
-          of: find.byType(Dialog),
+          of: find.byType(ShellDialog),
           matching: find.textContaining('refused: theaters: pool main'),
         ),
         findsOneWidget,

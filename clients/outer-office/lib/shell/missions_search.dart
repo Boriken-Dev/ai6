@@ -4,6 +4,7 @@ import '../main.dart';
 import '../routes/oo_route.dart';
 import '../wire/vocabularies.dart';
 import 'oo_shell.dart' show OoPage;
+import '../widgets/oo_phone.dart';
 
 /// Search the Registry, including Missions outside the board's window.
 class MissionsSearch extends StatefulWidget {
@@ -11,10 +12,14 @@ class MissionsSearch extends StatefulWidget {
     required this.board,
     required this.route,
     required this.onRoute,
+    this.open = false,
     super.key,
   });
 
   final MissionBoard board;
+
+  /// Whether its fields show at first.
+  final bool open;
   final OoRoute route;
   final ValueChanged<OoRoute> onRoute;
 
@@ -67,8 +72,9 @@ class _MissionsSearchState extends State<MissionsSearch> {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 24),
+    padding: EdgeInsets.symmetric(horizontal: onPhone(context) ? 12 : 24),
     child: ExpansionTile(
+      initiallyExpanded: widget.open,
       title: const Text('Search the Registry'),
       children: [
         Wrap(

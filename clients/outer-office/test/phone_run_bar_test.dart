@@ -64,7 +64,7 @@ void main() {
     // The address's Operation said where the Run was; the list was filtered by nothing.
     expect(locations(reported).last.$1, '/runs');
     expect(_inBar(find.text('Runs')), findsOneWidget);
-    expect(find.text(OoPage.runs.purpose), findsOneWidget);
+    expect(find.byKey(const Key('page-purpose')), findsOneWidget);
     expect(find.byType(AttentionBell), findsOneWidget);
   });
 

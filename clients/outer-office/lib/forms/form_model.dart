@@ -1,7 +1,9 @@
-import 'package:guatiao_flutter/guatiao_flutter.dart';
-import 'package:material_ui/material_ui.dart';
+/// The draft a `CaneyForm` draws, made over what the gateway sent.
+library;
 
-import '../widgets/oo_inline.dart';
+import 'package:guatiao_flutter/guatiao_flutter.dart';
+import 'package:flutter/foundation.dart' show immutable;
+
 import 'form_tools.dart';
 
 export 'form_tools.dart' show OoFormModel, parentOf;
@@ -9,7 +11,6 @@ export 'form_tools.dart' show OoFormModel, parentOf;
 export 'package:guatiao_flutter/guatiao_flutter.dart'
     show
         ChoicesFor,
-        FieldBuilder,
         FieldChoices,
         FieldSchema,
         FormFieldSlot,
@@ -23,47 +24,10 @@ export 'package:guatiao_flutter/guatiao_flutter.dart'
         keyedPath,
         memberPath;
 
-/// [IntakeFormView] in the app's own theme, on a transparent Material for the fields to draw on.
-/// A help, a note or a reason with `code` in it draws the code as [OoInline] does everywhere.
-class OoFormView extends StatelessWidget {
-  const OoFormView({
-    required this.model,
-    this.choicesFor,
-    this.fieldBuilder,
-    this.problems = const {},
-    this.enabled = true,
-    this.unavailable = const {},
-    this.unavailableChoices = const {},
-    super.key,
-  });
-
-  final FormModel model;
-  final ChoicesFor? choicesFor;
-  final FieldBuilder? fieldBuilder;
-  final Map<String, String> problems;
-  final bool enabled;
-
-  /// A field the person's access does not allow, by path, with the reason shown on it.
-  final Map<String, String> unavailable;
-
-  /// A choice the person's access does not allow: path, then choice, to the reason.
-  final Map<String, Map<String, String>> unavailableChoices;
-
-  @override
-  Widget build(BuildContext context) => Material(
-    type: MaterialType.transparency,
-    child: IntakeFormView(
-      model: model,
-      choicesFor: choicesFor,
-      fieldBuilder: fieldBuilder,
-      prose: (context, text, style) => OoInline(text, style: style),
-      problems: problems,
-      enabled: enabled,
-      unavailable: unavailable,
-      unavailableChoices: unavailableChoices,
-    ),
-  );
-}
+/// A save the server refused with `reason`: at the field the reason names, else on the form.
+Map<String, String> refusedAt(FormModel model, String reason) => {
+  model.fieldNamedIn(reason) ?? '': reason,
+};
 
 /// A [FormModel] over what the gateway sent.
 ///
@@ -188,38 +152,4 @@ class RecordFormSpec {
 
   OoFormModel model([Map<String, Object?> value = const {}]) =>
       ooFormModel(schema: schema, form: form, value: value);
-}
-
-/// Opens an editor once the gateway's form has arrived.
-Future<T?> showOoFormEditor<T>({
-  required BuildContext context,
-  required Future<RecordFormSpec> Function() form,
-  required String title,
-  required Widget Function(RecordFormSpec) editor,
-}) {
-  Future<RecordFormSpec>? pending;
-  return showDialog<T>(
-    context: context,
-    builder: (context) => FutureBuilder<RecordFormSpec>(
-      future: pending ??= form(),
-      builder: (context, snapshot) {
-        if (snapshot.data case final spec?) return editor(spec);
-        return AlertDialog(
-          title: Text(title),
-          content: snapshot.hasError
-              ? Text(snapshot.error.toString())
-              : const Center(
-                  heightFactor: 1,
-                  child: CircularProgressIndicator(),
-                ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-          ],
-        );
-      },
-    ),
-  );
 }

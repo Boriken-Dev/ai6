@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
-import '../routes/oo_filters.dart';
 import '../routes/oo_route.dart';
 import '../routes/oo_scope.dart';
 import '../settings/oo_config.dart';
@@ -15,6 +14,7 @@ import '../shell/operation_names.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/oo_data_table.dart';
+import '../widgets/oo_phone.dart';
 import 'sleeper_summary.dart';
 import '../widgets/oo_inline.dart';
 
@@ -200,93 +200,93 @@ class _SleepersPageState extends State<SleepersPage> {
       for (final row in _rows)
         if (named == null || row.$2.name == named) row,
     ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-          child: Wrap(
-            spacing: 16,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              OoOperationPicker(
-                scope: scope,
-                onRoute: widget.onRoute,
-                narrower: const ['sleeper'],
-              ),
-              IconButton(
-                tooltip: 'Refresh Sleepers',
-                onPressed: () => unawaited(_load()),
-                icon: const Icon(Icons.refresh),
-              ),
-            ],
-          ),
-        ),
-        OoFilterBar(
-          route: withoutTableFields(widget.route, const ['trigger']),
-          onRoute: widget.onRoute,
-        ),
+    return OoToolPage(
+      table: rows.isNotEmpty,
+      tools: OoPageTools(
+        route: widget.route,
+        onRoute: widget.onRoute,
+        scope: scope,
+        narrower: const ['sleeper'],
+        own: const ['trigger'],
+        refresh: ('Refresh Sleepers', () => unawaited(_load())),
+      ),
+      notes: [
         if (_failed.isNotEmpty && (shown.length > 1 || rows.isNotEmpty))
           OoReadFailures(failed: _failed, several: shown.length > 1),
-        Expanded(
-          child: scope.unreadable
-              ? Center(
-                  child: Text(
-                    "Operation ${OperationNames.of('${widget.route['operation_id']}')}'s "
-                    'Sleepers are not visible to this account.',
-                  ),
-                )
-              : rows.isEmpty && _error != null
-              ? OoEmptyState(
-                  icon: OoIconName.sleeper,
-                  title: _error!,
-                  body: 'Nothing is shown because it could not be read.',
-                  action: ('Try again', () => unawaited(_load())),
-                )
-              : rows.isEmpty && _loading
-              ? const Center(child: CircularProgressIndicator())
-              : rows.isEmpty
-              ? OoEmptyState(
-                  icon: OoIconName.sleeper,
-                  title: named == null
-                      ? 'No Sleeper is defined in the Operations shown.'
-                      : 'No Sleeper named $named in the Operations shown.',
-                  body:
-                      'A Sleeper is a recurring task: it starts on a schedule or '
-                      'when a source reports an event, and makes a Mission for '
-                      'each window. It is written in an Operation record.',
-                )
-              : OoDataTable<SleeperRow>(
-                  rows: rows,
-                  rowId: (row) => '${row.$1}/${row.$2.name}',
-                  noun: 'Sleepers',
-                  route: widget.route,
-                  fieldChoices: [
-                    (
-                      field: 'sleeper',
-                      values: [for (final (_, sleeper) in _rows) sleeper.name],
-                    ),
-                  ],
-                  onRoute: widget.onRoute,
-                  defaultSort: ('sleeper', true),
-                  searchText: (row) =>
-                      '${row.$1} ${row.$2.name} ${row.$2.title} '
-                      '${row.$2.triggerWords} ${row.$2.authorization}',
-                  facets: [
-                    OoFacet(
-                      id: 'trigger',
-                      label: 'Starts',
-                      values: (row) => [row.$2.trigger],
-                      valueLabel: (value) =>
-                          value == 'event' ? 'On an event' : 'On a schedule',
-                    ),
-                  ],
-                  columns: _columns(),
-                  cardBuilder: (context, row) => _card(context, row),
-                  cardActions: (context, row) =>
-                      _controls(row.$1) ? _verbs(row) : null,
+      ],
+      body: scope.unreadable
+          ? Center(
+              child: Text(
+                "Operation ${OperationNames.of('${widget.route['operation_id']}')}'s "
+                'Sleepers are not visible to this account.',
+              ),
+            )
+          : rows.isEmpty && _error != null
+          ? OoEmptyState(
+              icon: OoIconName.sleeper,
+              title: _error!,
+              body: 'Nothing is shown because it could not be read.',
+              action: ('Try again', () => unawaited(_load())),
+            )
+          : rows.isEmpty && _loading
+          ? const Center(child: CircularProgressIndicator())
+          : rows.isEmpty
+          ? OoEmptyState(
+              icon: OoIconName.sleeper,
+              title: named == null
+                  ? 'No Sleeper is defined in the Operations shown.'
+                  : 'No Sleeper named $named in the Operations shown.',
+              body:
+                  'A Sleeper is a recurring task: it starts on a schedule or '
+                  'when a source reports an event, and makes a Mission for '
+                  'each window. It is written in an Operation record.',
+            )
+          : OoDataTable<SleeperRow>(
+              rows: rows,
+              rowId: (row) => '${row.$1}/${row.$2.name}',
+              noun: 'Sleepers',
+              route: widget.route,
+              fieldChoices: [
+                (
+                  field: 'sleeper',
+                  values: [for (final (_, sleeper) in _rows) sleeper.name],
                 ),
-        ),
+              ],
+              onRoute: widget.onRoute,
+              defaultSort: ('sleeper', true),
+              searchText: (row) =>
+                  '${row.$1} ${row.$2.name} ${row.$2.title} '
+                  '${row.$2.triggerWords} ${row.$2.authorization}',
+              facets: [
+                OoFacet(
+                  id: 'trigger',
+                  label: 'Starts',
+                  values: (row) => [row.$2.trigger],
+                  valueLabel: (value) =>
+                      value == 'event' ? 'On an event' : 'On a schedule',
+                ),
+              ],
+              columns: _columns(),
+              cardBuilder: (context, row) => _card(context, row),
+              cardActions: (context, row) =>
+                  _controls(row.$1) ? _verbs(row) : null,
+              brief: _brief,
+            ),
+    );
+  }
+
+  OoBrief _brief(BuildContext context, SleeperRow row) {
+    final sleeper = row.$2;
+    return OoBrief(
+      name: sleeper.name,
+      sign: const OoIcon(OoIconName.sleeper),
+      wrong: sleeper.enabled ? null : 'Stopped by an operator',
+      rest: [
+        sleeper.triggerWords,
+        if (sleeper.enabled && sleeper.trigger != 'event')
+          if (sleeper.nextWindow case final next?)
+            'next ${ooRelativeTime(next)}',
+        OperationNames.of(row.$1),
       ],
     );
   }
