@@ -784,7 +784,16 @@ impl RunLogin {
     /// What a Station that restarted kept about `home`; `None` when it kept nothing.
     pub fn recall(home: &Path) -> Option<Self> {
         let bytes = std::fs::read(Self::state_path(home)).ok()?;
-        serde_json::from_slice(&bytes).ok()
+        serde_json::from_slice(&bytes)
+            .inspect_err(|_| {
+                // Not read past: a field this version does not know may say the copy is not to be kept.
+                tracing::warn!(
+                    "what this Station kept about the login in {} cannot be read by this version, so a login renewed \
+                     there is not taken back",
+                    home.display()
+                );
+            })
+            .ok()
     }
 
     /// Removes the home and what is kept beside it.

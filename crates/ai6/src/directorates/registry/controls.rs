@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, invalid_data, validate_registry_key};
 
 /// One control and what became of it, as the gateway keeps it. Times are Unix seconds.
@@ -281,8 +282,7 @@ impl FileRegistry {
         let mut controls = Vec::new();
         for entry in entries {
             let path = entry?.path();
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok((control, revision)) = parse_stored(&bytes)
+            if let Some((control, revision)) = newer::listed(Kind::Control, &path, parse_stored)
                 && path.file_stem().and_then(|stem| stem.to_str())
                     == Some(control.control_id.as_str())
             {

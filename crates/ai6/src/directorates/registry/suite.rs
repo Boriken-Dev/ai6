@@ -63,6 +63,14 @@ pub(crate) trait TestRegistry: RegistryBackend {
     /// Inserts a historical Station row without going through check-in.
     fn drop_station_row(&self, station: &str, record: &str);
 
+    /// Puts what `change` makes of each stored record of `kind`, given its place and its text, in the
+    /// place of it, and says how many there are: none where each field has a column of its own.
+    fn change_stored(
+        &self,
+        kind: super::newer::Kind,
+        change: &mut dyn FnMut(&str, &str) -> String,
+    ) -> usize;
+
     /// Moves the account claims of `missions` back in time by `by`: a claim lapses with no wait,
     /// by the backend's own clock.
     fn age_claims(&self, missions: &[&str], by: Duration);
@@ -141,6 +149,14 @@ macro_rules! clocked_runs {
 
             fn drop_station_row(&self, station: &str, record: &str) {
                 <$registry>::drop_station_row(self, station, record)
+            }
+
+            fn change_stored(
+                &self,
+                kind: super::newer::Kind,
+                change: &mut dyn FnMut(&str, &str) -> String,
+            ) -> usize {
+                <$registry>::change_stored(self, kind, change)
             }
 
             fn age_claims(&self, missions: &[&str], by: Duration) {

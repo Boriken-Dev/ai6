@@ -14,6 +14,7 @@ use coqui_acp_api::{AccountGrant, AccountKindInfo, AccountRef, Credentials};
 use guatiao::{Map, TryAsRef};
 
 use crate::bounds::Limit;
+use crate::directorates::m::provider_secrets::{NOWHERE, SecretBearing};
 use crate::directorates::q::GATEWAY_KIND;
 use crate::directorates::q::harness_accounts::{self, Applying};
 use crate::directorates::q::{
@@ -632,8 +633,9 @@ pub(super) fn host_for(
 }
 
 /// What the pool view shows of `account`: its settings that name no credential (a value the kind marks as a
-/// credential is never among them, whatever the record holds there) and what using its kind brings with it, as the provider
-/// says it. `None` for an account of a kind the harness keeps, and for one whose provider is not loaded here.
+/// credential is never among them, whatever the record holds there; what else is hidden in one is `<redacted>`) and what
+/// using its kind brings with it, as the provider says it. `None` for an account of a kind the harness keeps, and for one
+/// whose provider is not loaded here.
 pub(super) fn view(
     state: &DaemonState,
     account: &Account,
@@ -645,10 +647,14 @@ pub(super) fn view(
         .ok()?;
     let info = provider.offers().ok()?.kind(provided.kind_id()).cloned()?;
     let keys = credential_keys(&info.settings);
+    let mut shown = TryAsRef::<Map>::try_as_ref(provided.chosen_settings().value())
+        .cloned()
+        .unwrap_or_default();
+    hidden_in(&info.settings, |bearing| bearing.redact(&mut shown));
     let mut settings = ChosenSettings::new();
-    for (key, value) in provided.chosen_settings().iter() {
-        if !keys.iter().any(|credential| credential == key) {
-            settings.insert(key, value.clone());
+    for entry in shown.iter() {
+        if !keys.iter().any(|credential| credential == entry.key()) {
+            settings.insert(entry.key(), entry.value().clone());
         }
     }
     Some((settings, info.notices))
@@ -673,7 +679,16 @@ pub(super) fn written_credential_facts(
     found
 }
 
-/// Account names (`<pool>.<account>`) holding an inline credential in their provider settings.
+/// Runs `read` with what `schema`, a kind's settings schema, hides in an account's settings.
+fn hidden_in<T>(schema: &guatiao::Value, read: impl FnOnce(SecretBearing<'_>) -> T) -> T {
+    read(SecretBearing {
+        schemas: &[schema],
+        ..SecretBearing::default()
+    })
+}
+
+/// Account names (`<pool>.<account>`) holding an inline credential in their provider settings, and each of their settings
+/// that is hidden because its declaration leads nowhere (`<pool>.<account>.<setting>`, with why).
 pub(super) fn inline_credential_facts(
     plugins: &crate::station::plugins::Plugins,
     catalog: Option<&crate::directorates::q::LoadoutCatalog>,
@@ -703,6 +718,17 @@ pub(super) fn inline_credential_facts(
                 .any(|key| provided.chosen_settings().contains_key(key))
             {
                 found.push(format!("{}.{}", pool.id(), account.name()));
+            }
+            if let Some(table) = TryAsRef::<Map>::try_as_ref(provided.chosen_settings().value()) {
+                let nowhere = hidden_in(&info.settings, |bearing| bearing.nowhere_paths(table));
+                found.extend(nowhere.iter().map(|path| {
+                    format!(
+                        "{}.{}.{}{NOWHERE}",
+                        pool.id(),
+                        account.name(),
+                        path.join(".")
+                    )
+                }));
             }
         }
     }

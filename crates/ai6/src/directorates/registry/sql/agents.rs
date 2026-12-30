@@ -18,6 +18,7 @@ use crate::directorates::registry::agent_records::{
 };
 use crate::directorates::registry::clearance::{ClearanceGrant, ClearanceStore, GrantReads};
 use crate::directorates::registry::limits::{AgentLimits, ClearanceLimits};
+use crate::directorates::registry::newer::{self, Kind};
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
 
 /// A [`ClearanceGrant`] as the database keeps it.
@@ -313,15 +314,26 @@ pub(super) fn count_in(
     report: &AgentOutcomeReport,
     limits: &AgentLimits,
 ) -> io::Result<AgentRecord> {
-    let mut record = match tx.query_opt(
-        "SELECT record FROM ai6_agent_records WHERE agent = $1",
-        &[report.agent.as_str().into()],
-    )? {
-        Some(row) => parse_record(row.text(0)?.as_bytes(), limits)?,
+    let stored = tx
+        .query_opt(
+            "SELECT record FROM ai6_agent_records WHERE agent = $1",
+            &[report.agent.as_str().into()],
+        )?
+        .map(|row| row.text(0))
+        .transpose()?;
+    let mut record = match &stored {
+        Some(text) => parse_record(&report.agent, text.as_bytes(), limits)?,
         None => AgentRecord::new(report.agent.clone()),
     };
     if record.count(report, limits)? {
         let text = String::from_utf8(record_bytes(&record, limits)?).map_err(io::Error::other)?;
+        let text = newer::over_row(
+            Kind::AgentRecord,
+            &report.agent,
+            stored,
+            text,
+            limits.record_bytes,
+        );
         tx.execute(
             "INSERT INTO ai6_agent_records (agent, record, revision) VALUES ($1, $2, $3) \
              ON CONFLICT (agent) DO UPDATE SET record = excluded.record, \
@@ -343,19 +355,29 @@ impl AgentRecordStore for SqlRegistry {
                 "SELECT record FROM ai6_agent_records WHERE agent = $1",
                 &[agent.into()],
             )?
-            .map(|row| parse_record(row.text(0)?.as_bytes(), &self.current_limits().agents))
+            .map(|row| {
+                parse_record(
+                    agent,
+                    row.text(0)?.as_bytes(),
+                    &self.current_limits().agents,
+                )
+            })
             .transpose()
         })
     }
 
     fn agent_records(&self) -> io::Result<Vec<AgentRecord>> {
-        let rows = self.read_lone(|tx| tx.query("SELECT record FROM ai6_agent_records", &[]))?;
+        let rows =
+            self.read_lone(|tx| tx.query("SELECT record, agent FROM ai6_agent_records", &[]))?;
         let mut records = Vec::with_capacity(rows.len());
         for row in rows {
-            if let Ok(record) = parse_record(row.text(0)?.as_bytes(), &self.current_limits().agents)
-            {
-                records.push(record);
-            }
+            let agent = row.text(1)?;
+            let read = parse_record(
+                &agent,
+                row.text(0)?.as_bytes(),
+                &self.current_limits().agents,
+            );
+            records.extend(newer::listed_as(Kind::AgentRecord, &agent, read));
         }
         records.sort_by(|left, right| left.agent.cmp(&right.agent));
         Ok(records)

@@ -34,6 +34,8 @@ pub(crate) struct Asked {
     pub(crate) base_url: Option<String>,
     /// The settings' keys, in order.
     pub(crate) settings: Vec<String>,
+    /// The `lost` setting of the grant.
+    pub(crate) lost: Option<String>,
     /// The standards the grant said the account provides.
     pub(crate) provides: Vec<String>,
 }
@@ -52,6 +54,17 @@ pub(crate) fn asked_of(id: &str) -> Vec<Asked> {
         .collect()
 }
 
+/// A value of whatever a definition says that no schema holds.
+#[derive(ToValue, FromValue, Debug, Clone, Default)]
+#[map(crate = ::guatiao, transparent)]
+pub(crate) struct Lost(pub(crate) guatiao::Value);
+
+impl Schema for Lost {
+    fn kind(alloc: guatiao::Alloc) -> guatiao::schema::build::KindBuilder {
+        guatiao::schema::build::KindBuilder::any_in(alloc).option("$ref", "#/$defs/Nowhere")
+    }
+}
+
 /// Where the key is sent.
 #[derive(ToValue, FromValue, Schema, Debug, Clone, Default)]
 #[map(crate = ::guatiao, deny_unknown_fields)]
@@ -59,6 +72,10 @@ struct Settings {
     /// The gateway's address.
     #[schema(title = "Address", format = "uri")]
     base_url: Option<String>,
+    /// Declared by a definition the schema does not hold.
+    #[schema(title = "Lost")]
+    #[map(default)]
+    lost: Lost,
 }
 
 /// The settings and the key, as the kind's schema describes them.
@@ -192,10 +209,13 @@ impl AccountProvider for Gateway {
     ) -> Result<AccountUsage, ProviderError> {
         let grant = &query.account;
         let table = guatiao::TryAsRef::<guatiao::Map>::try_as_ref(&grant.settings);
-        let base_url = table
-            .and_then(|table| table.get("base_url"))
-            .and_then(|value| <&str>::try_from(value).ok())
-            .map(str::to_owned);
+        let text = |key: &str| {
+            table
+                .and_then(|table| table.get(key))
+                .and_then(|value| <&str>::try_from(value).ok())
+                .map(str::to_owned)
+        };
+        let base_url = text("base_url");
         ASKED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -208,6 +228,7 @@ impl AccountProvider for Gateway {
                     .map(|(key, value)| (key.clone(), value.clone()))
                     .collect(),
                 base_url,
+                lost: text("lost"),
                 settings: table
                     .into_iter()
                     .flat_map(|table| table.iter())

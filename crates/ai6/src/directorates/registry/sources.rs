@@ -17,6 +17,7 @@ use super::bona_fides::{Origin, Provenance, now_secs};
 use super::brief_data::{BriefData, SourceOrigin};
 use super::limits::SourceLimits;
 use super::mission_ids::MissionEntry;
+use super::newer::{self, Kind};
 use super::outcome::{MissionOutcome, read_outcome};
 use super::store::{
     Brief, FileRegistry, hex_digest, invalid_data, one_line_within, safe_component,
@@ -530,8 +531,8 @@ impl SourceStore for FileRegistry {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let file: CursorFile =
-            serde_json::from_slice(&bytes).map_err(|error| invalid_data(error.to_string()))?;
+        let file: CursorFile = newer::read(Kind::SourceCursor, provider, &bytes)
+            .map_err(|error| invalid_data(error.to_string()))?;
         Ok(Some(file.cursor))
     }
 
@@ -541,8 +542,8 @@ impl SourceStore for FileRegistry {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let file: CursorFile =
-            serde_json::from_slice(&bytes).map_err(|error| invalid_data(error.to_string()))?;
+        let file: CursorFile = newer::read(Kind::SourceCursor, provider, &bytes)
+            .map_err(|error| invalid_data(error.to_string()))?;
         Ok(Some(file.updated))
     }
 

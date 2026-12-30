@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::limits::IssueLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, invalid_data, safe_component, validate_registry_key};
 use crate::wire::{OpaqueJson, Ordered};
 
@@ -1513,7 +1514,8 @@ impl FileTables<'_> {
 impl IssueTables for FileTables<'_> {
     fn links(&mut self, mission: &str) -> io::Result<Vec<IssueLink>> {
         match fs::read(self.links_path(mission)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| invalid_data(e.to_string())),
+            Ok(bytes) => newer::read(Kind::IssueLinks, mission, &bytes)
+                .map_err(|e| invalid_data(e.to_string())),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(error) => Err(error),
         }
@@ -1527,12 +1529,11 @@ impl IssueTables for FileTables<'_> {
             Err(error) => return Err(error),
         };
         for entry in entries {
-            let path = entry?.path();
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok(links) = serde_json::from_slice::<Vec<IssueLink>>(&bytes)
-            {
-                all.extend(links);
-            }
+            all.extend(
+                listed::<Vec<IssueLink>>(Kind::IssueLinks, &entry?.path())
+                    .into_iter()
+                    .flatten(),
+            );
         }
         Ok(all)
     }
@@ -1551,12 +1552,7 @@ impl IssueTables for FileTables<'_> {
             Err(error) => return Err(error),
         };
         for entry in entries {
-            let path = entry?.path();
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok(entry) = serde_json::from_slice::<OutboxEntry>(&bytes)
-            {
-                all.push(entry);
-            }
+            all.extend(listed::<OutboxEntry>(Kind::IssueOutbox, &entry?.path()));
         }
         all.sort_by(|a, b| a.at.total_cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
         Ok(all)
@@ -1580,11 +1576,14 @@ impl IssueTables for FileTables<'_> {
     }
 
     fn questions(&mut self, mission: &str) -> io::Result<Vec<IssueQuestion>> {
-        read_list(&self.mission_file("issue-questions", mission))
+        read_list(
+            Kind::IssueQuestions,
+            &self.mission_file("issue-questions", mission),
+        )
     }
 
     fn all_questions(&mut self) -> io::Result<Vec<IssueQuestion>> {
-        read_all(&self.0.root().join("issue-questions"))
+        read_all(Kind::IssueQuestions, &self.0.root().join("issue-questions"))
     }
 
     fn put_questions(&mut self, mission: &str, questions: &[IssueQuestion]) -> io::Result<()> {
@@ -1592,11 +1591,14 @@ impl IssueTables for FileTables<'_> {
     }
 
     fn replies(&mut self, mission: &str) -> io::Result<Vec<IssueReply>> {
-        read_list(&self.mission_file("issue-replies", mission))
+        read_list(
+            Kind::IssueReplies,
+            &self.mission_file("issue-replies", mission),
+        )
     }
 
     fn all_replies(&mut self) -> io::Result<Vec<IssueReply>> {
-        read_all(&self.0.root().join("issue-replies"))
+        read_all(Kind::IssueReplies, &self.0.root().join("issue-replies"))
     }
 
     fn put_replies(&mut self, mission: &str, replies: &[IssueReply]) -> io::Result<()> {
@@ -1612,11 +1614,7 @@ impl IssueTables for FileTables<'_> {
             Err(error) => return Err(error),
         };
         for entry in entries {
-            if let Ok(bytes) = fs::read(entry?.path())
-                && let Ok(proposal) = serde_json::from_slice::<IssueProposal>(&bytes)
-            {
-                all.push(proposal);
-            }
+            all.extend(listed::<IssueProposal>(Kind::IssueProposal, &entry?.path()));
         }
         all.sort_by(|a, b| a.at.total_cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
         Ok(all)
@@ -1636,14 +1634,20 @@ impl FileRegistry {
     /// the caller holds: its links, the questions and replies, and the issue proposals it made.
     pub(super) fn purge_issues_locked(&self, mission: &str) -> io::Result<IssuesPurged> {
         let tables = FileTables(self);
-        let count = |path: PathBuf| -> io::Result<u64> {
-            let list: Vec<serde::de::IgnoredAny> = read_list(&path)?;
+        let count = |kind: Kind, path: PathBuf| -> io::Result<u64> {
+            let list: Vec<serde::de::IgnoredAny> = read_list(kind, &path)?;
             super::store::remove_existing(&path)?;
             Ok(list.len() as u64)
         };
-        let links = count(tables.links_path(mission))?;
-        let questions = count(tables.mission_file("issue-questions", mission))?;
-        let replies = count(tables.mission_file("issue-replies", mission))?;
+        let links = count(Kind::IssueLinks, tables.links_path(mission))?;
+        let questions = count(
+            Kind::IssueQuestions,
+            tables.mission_file("issue-questions", mission),
+        )?;
+        let replies = count(
+            Kind::IssueReplies,
+            tables.mission_file("issue-replies", mission),
+        )?;
         let mut proposals = 0;
         let directory = self.root().join("issue-proposals");
         let entries = match fs::read_dir(&directory) {
@@ -1653,8 +1657,7 @@ impl FileRegistry {
         };
         for entry in entries {
             let path = entry?.path();
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok(proposal) = serde_json::from_slice::<IssueProposal>(&bytes)
+            if let Some(proposal) = listed::<IssueProposal>(Kind::IssueProposal, &path)
                 && proposal.mission_id == mission
             {
                 proposals += u64::from(super::store::remove_existing(&path)?);
@@ -1699,15 +1702,30 @@ impl FileTables<'_> {
     }
 }
 
-fn read_list<T: for<'de> Deserialize<'de>>(path: &std::path::Path) -> io::Result<Vec<T>> {
+/// The record in one file of a folder, for the list of them all.
+fn listed<T: for<'de> Deserialize<'de>>(kind: Kind, path: &std::path::Path) -> Option<T> {
+    newer::listed(kind, path, |bytes| {
+        Ok(newer::read(kind, &newer::key_of(path), bytes)?)
+    })
+}
+
+fn read_list<T: for<'de> Deserialize<'de>>(
+    kind: Kind,
+    path: &std::path::Path,
+) -> io::Result<Vec<T>> {
     match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| invalid_data(e.to_string())),
+        Ok(bytes) => {
+            newer::read(kind, &newer::key_of(path), &bytes).map_err(|e| invalid_data(e.to_string()))
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     }
 }
 
-fn read_all<T: for<'de> Deserialize<'de>>(directory: &std::path::Path) -> io::Result<Vec<T>> {
+fn read_all<T: for<'de> Deserialize<'de>>(
+    kind: Kind,
+    directory: &std::path::Path,
+) -> io::Result<Vec<T>> {
     let mut all = Vec::new();
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -1715,9 +1733,7 @@ fn read_all<T: for<'de> Deserialize<'de>>(directory: &std::path::Path) -> io::Re
         Err(error) => return Err(error),
     };
     for entry in entries {
-        if let Ok(list) = read_list::<T>(&entry?.path()) {
-            all.extend(list);
-        }
+        all.extend(listed::<Vec<T>>(kind, &entry?.path()).into_iter().flatten());
     }
     Ok(all)
 }

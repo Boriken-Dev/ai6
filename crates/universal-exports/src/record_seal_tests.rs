@@ -770,3 +770,207 @@ async fn a_configuration_of_files_takes_no_typed_credential() {
             .all(|row| !format!("{row:?}").contains(FIRST))
     );
 }
+
+/// What the page of `path`'s family shows of its record: the definition, and what is said of its settings.
+async fn page(rig: &Rig, path: &str) -> (Value, String) {
+    let (family, key) = path.split_once('/').unwrap();
+    let page: Value = reqwest::Client::new()
+        .get(format!("{}/v1/user/roster/{family}", rig.served.base))
+        .bearer_auth(&rig.served.operator)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let records = page["records"].as_array().unwrap();
+    let record = records.iter().find(|record| record["key"] == key).unwrap();
+    (
+        record["definition"].clone(),
+        record["settings_differ"].to_string(),
+    )
+}
+
+/// A record: its family, its key, the record around its provider's settings, and where they stand in it.
+type LostPlace = (ConfigRecord, &'static str, fn(Value) -> Value, &'static str);
+
+/// The records whose provider declares `lost` by a `$ref` that leads nowhere, and where each holds its settings.
+fn lost_places() -> Vec<LostPlace> {
+    let mut places: Vec<_> = PLACES
+        .iter()
+        .map(|place| (place.record, place.key, place.around, place.settings))
+        .collect();
+    places.push((
+        ConfigRecord::SecretProvider,
+        "v",
+        |mut settings| {
+            settings["provider"] = json!("vault");
+            settings["server"] = settings["remote"].take();
+            settings.as_object_mut().unwrap().remove("remote");
+            settings
+        },
+        "",
+    ));
+    places
+}
+
+/// Nothing says what a setting declared by a reference that leads nowhere holds: it is on no page and in no version, what
+/// is said names it with the reason, and a save seals it. Sent back as it was shown it is kept, also beside a changed
+/// address and in a route, as it was while it was shown.
+#[tokio::test]
+async fn a_setting_whose_declaration_leads_nowhere_is_hidden_and_sealed_and_keeps_what_it_holds() {
+    for (rig, _schema) in on_every_store().await {
+        for (record, key, around, settings) in lost_places() {
+            let path = format!("{}/{key}", record.name());
+            let holding = |remote: &str| around(json!({"lost": EARLIER, "remote": remote}));
+            for remote in ["https://older.example", ADDRESS] {
+                rig.seed(record, key, &holding(remote));
+            }
+            let lost = |record: &Value| record.pointer(settings).unwrap()["lost"].clone();
+            let (shown, said) = page(&rig, &path).await;
+            assert_eq!(lost(&shown), "<redacted>", "{path}: {shown}");
+            assert!(
+                said.contains("lost") && said.contains("leads nowhere"),
+                "{path}: {said}"
+            );
+            let answer = reqwest::Client::new()
+                .get(format!(
+                    "{}/v1/user/resources/{path}/history",
+                    rig.served.base
+                ))
+                .bearer_auth(&rig.served.operator)
+                .send()
+                .await
+                .unwrap();
+            let versions = answer.text().await.unwrap();
+            assert!(
+                versions.contains("https://older.example") && versions.contains("<redacted>"),
+                "{path}: {versions}"
+            );
+            for text in [&shown.to_string(), &said, &versions] {
+                assert!(!text.contains(EARLIER), "{path}: {text}");
+            }
+
+            let mut sent = shown.clone();
+            let table = sent.pointer_mut(settings).unwrap();
+            let address = if table.get("server").is_some() {
+                "server"
+            } else {
+                "remote"
+            };
+            table[address] = json!("https://moved.example");
+            let (status, answer) = save(&rig, &path, &sent, true, None).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+            let stored = rig.stored(record, key);
+            assert_eq!(rig.sealed(&lost(&stored)), EARLIER, "{path}");
+            assert_eq!(
+                stored.pointer(settings).unwrap()[address],
+                "https://moved.example"
+            );
+
+            let (shown, said) = page(&rig, &path).await;
+            assert_eq!(shown, stored, "a reference is shown");
+            assert_eq!(said, "null");
+            let before = asked(&rig);
+            let (status, answer) = save(&rig, &path, &shown, true, None).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+            assert_eq!(rig.stored(record, key), stored);
+            assert_eq!(asked(&rig), before);
+
+            // It takes any value, as it did.
+            for typed in [json!(7), json!({"row": [{"name": FIRST}], "on": true})] {
+                let mut sent = stored.clone();
+                sent.pointer_mut(settings).unwrap()["lost"] = typed;
+                let (status, answer) = save(&rig, &path, &sent, true, None).await;
+                assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+            }
+            let stored = rig.stored(record, key);
+            let held = lost(&stored);
+            assert_eq!(rig.sealed(&held["row"][0]["name"]), FIRST, "{path}");
+            assert_eq!(held["on"], true);
+        }
+        assert!(!readable(&rig).contains(FIRST));
+    }
+}
+
+/// With nobody to seal it, what stands in such a setting is stored as it is typed, as it was before; what is known for a
+/// credential beside it is refused.
+#[tokio::test]
+async fn a_setting_whose_declaration_leads_nowhere_is_stored_where_nothing_can_be_sealed() {
+    let rig = rig_over(&roles(), None, false).await;
+    for (record, key, around, settings) in lost_places() {
+        let path = format!("{}/{key}", record.name());
+        let typed = around(json!({"lost": FIRST, "remote": ADDRESS}));
+        let (status, answer) = save(&rig, &path, &typed, true, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+        assert_eq!(rig.stored(record, key), typed);
+        let (shown, _) = page(&rig, &path).await;
+        assert_eq!(shown.pointer(settings).unwrap()["lost"], "<redacted>");
+        let (status, answer) = save(&rig, &path, &shown, true, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+        assert_eq!(rig.stored(record, key), typed);
+
+        let marked = if record == ConfigRecord::SecretProvider {
+            "unlock"
+        } else {
+            "opener"
+        };
+        let mut both = typed.clone();
+        both.pointer_mut(settings).unwrap()[marked] = json!(SECOND);
+        let (status, _) = save(&rig, &path, &both, true, None).await;
+        assert!(!status.is_success(), "{path}");
+        assert_eq!(rig.stored(record, key), typed);
+    }
+}
+
+/// An account's provider reads a credential where its kind marks one and a setting everywhere else, so such a setting stays
+/// one in the record: hidden, said, and kept by a save.
+#[tokio::test]
+async fn an_accounts_setting_whose_declaration_leads_nowhere_stays_in_the_record_and_is_hidden() {
+    for (rig, _schema) in on_every_store().await {
+        let pool = |lost: &str, base: &str| {
+            json!({"handler": "claude", "account": {"a": {
+                "provider": "gateway_accounts", "kind": "test-gateway",
+                "settings": {"base_url": base, "lost": lost, "api_key": {"secret": "team"}}}}})
+        };
+        rig.seed(
+            ConfigRecord::Secret,
+            "team",
+            &json!({"provider": "file", "key": "team"}),
+        );
+        let (status, answer) = save(&rig, "pool/gw", &pool(FIRST, ADDRESS), true, None).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(rig.stored(ConfigRecord::Pool, "gw"), pool(FIRST, ADDRESS));
+        let (shown, said) = page(&rig, "pool/gw").await;
+        assert_eq!(shown, pool("<redacted>", ADDRESS));
+        assert!(
+            said.contains("gw.a.lost") && said.contains("leads nowhere"),
+            "{said}"
+        );
+        assert!(!said.contains(FIRST), "{said}");
+        for base in [ADDRESS, "https://moved.example"] {
+            let sent = pool("<redacted>", base);
+            let (status, answer) = save(&rig, "pool/gw", &sent, true, None).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            assert_eq!(rig.stored(ConfigRecord::Pool, "gw"), pool(FIRST, base));
+        }
+    }
+}
+
+/// AI6's own records declare every field: none is hidden from the history for a reference that leads nowhere.
+#[test]
+fn no_family_of_records_declares_a_field_by_a_reference_that_leads_nowhere() {
+    use ai6::guatiao::{List, Map, TryAsRef, Value};
+    fn left(value: &Value) -> bool {
+        if let Some(table) = TryAsRef::<Map>::try_as_ref(value) {
+            return table.iter().any(|entry| {
+                entry.key() != "$defs" && (entry.key() == "$ref" || left(entry.value()))
+            });
+        }
+        TryAsRef::<List>::try_as_ref(value).is_some_and(|items| items.iter().any(left))
+    }
+    for record in ConfigRecord::ALL {
+        let schema = crate::config_secrets::family_schema(record);
+        assert!(!Option::as_ref(&schema).is_some_and(left), "{record}");
+    }
+}

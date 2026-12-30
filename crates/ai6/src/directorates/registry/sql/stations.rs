@@ -6,6 +6,7 @@ use std::time::Duration;
 use super::db::{HEADQUARTERS_LEASE, Row, Tx};
 use super::{SqlRegistry, row_limit};
 use crate::directorates::m::placement::ResourceLimits;
+use crate::directorates::registry::newer::{self, Kind};
 use crate::directorates::registry::store::{
     HeadquartersLease, StationRecord, StationSettings, StationStore, check_election,
     check_in_record, check_settings, invalid_data, validate_station_id,
@@ -39,6 +40,44 @@ fn headquarters_row(row: &Row) -> io::Result<HeadquartersLease> {
 
 #[cfg(test)]
 impl SqlRegistry {
+    /// Puts what `change` makes of each stored text of `kind` in the place of it, given the row's
+    /// key; how many there are.
+    pub(in crate::directorates::registry) fn change_stored(
+        &self,
+        kind: Kind,
+        change: &mut dyn FnMut(&str, &str) -> String,
+    ) -> usize {
+        let entry = newer::KINDS.iter().find(|entry| entry.kind == kind);
+        let Some(table) = entry.and_then(|entry| entry.tables.first()) else {
+            return 0;
+        };
+        let (key, column) = match kind {
+            Kind::AgentRecord => ("agent", "record"),
+            Kind::IssueLinks => ("mission_id", "links"),
+            Kind::IssueQuestions => ("mission_id", "questions"),
+            Kind::IssueReplies => ("mission_id", "replies"),
+            Kind::MissionReview => ("mission_id", "record"),
+            Kind::Station => ("station", "record"),
+            Kind::OoPreferences => ("person", "record"),
+            Kind::AgentLink => ("link_id", "record"),
+            _ => ("id", "record"),
+        };
+        self.write(|tx, _| {
+            let rows = tx.query(&format!("SELECT {key}, {column} FROM {table}"), &[])?;
+            let count = rows.len();
+            for row in rows {
+                let place = row.text(0)?;
+                let text = change(&place, &row.text(1)?);
+                tx.execute(
+                    &format!("UPDATE {table} SET {column} = $1 WHERE {key} = $2"),
+                    &[text.into(), place.into()],
+                )?;
+            }
+            Ok::<_, io::Error>(count)
+        })
+        .unwrap()
+    }
+
     pub(crate) fn drop_station_row(&self, station: &str, record: &str) {
         self.write(|tx, revision| {
             tx.execute(
@@ -83,7 +122,7 @@ impl StationStore for SqlRegistry {
         // is asked.
         let now = self.db.dialect().now_expr();
         let rows = self.read_one(
-            &format!("SELECT record, {now} FROM ai6_stations ORDER BY station LIMIT $1"),
+            &format!("SELECT record, {now}, station FROM ai6_stations ORDER BY station LIMIT $1"),
             &[row_limit(self.current_limits().stations.records)
                 .saturating_add(1)
                 .into()],
@@ -108,6 +147,7 @@ impl StationStore for SqlRegistry {
                 continue;
             }
             let Ok(record) = serde_json::from_str::<StationRecord>(&text) else {
+                newer::left_out(Kind::Station, &row.text(2)?);
                 continue;
             };
             if now.is_some_and(|now| now - record.seen() <= window) {

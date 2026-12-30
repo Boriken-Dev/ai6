@@ -80,6 +80,10 @@ struct Stored {
     rechecked: bool,
     created_at: f64,
     expires_at: f64,
+    /// A newer version stored it with a field this one does not know: it is listed and can be
+    /// turned down, and is not confirmed here.
+    #[serde(skip)]
+    newer: bool,
 }
 
 impl Stored {
@@ -135,7 +139,9 @@ async fn on_registry<T: Send + 'static>(
 }
 
 fn parse(text: &str) -> Option<Stored> {
-    serde_json::from_str(text).ok()
+    let (mut stored, newer) = ai6::directorates::registry::read_past::<Stored>(text)?;
+    stored.newer = newer;
+    Some(stored)
 }
 
 /// Records `action` for `person_id` on `config:assistant`. Not being able to is not a reason to
@@ -301,7 +307,7 @@ async fn origin_stands(gateway: &Gateway, assistant: &Assistant, stored: &Stored
             on_registry(gateway, move |registry| {
                 Ok(registry
                     .api_key(&id)?
-                    .is_some_and(|key| key.owner == person && !key.expired_at(at)))
+                    .is_some_and(|key| key.owner == person && key.admits_at(at)))
             })
             .await
             .unwrap_or(false)
@@ -602,6 +608,7 @@ impl Assistant {
             rechecked,
             created_at: at,
             expires_at: at + limits.proposal_ttl.0.as_secs_f64(),
+            newer: false,
         };
         let Ok(text) = serde_json::to_string(&stored) else {
             return refused("it could not be kept".to_owned());
@@ -784,6 +791,9 @@ async fn narrowed_to_key(
     let record = on_registry(gateway, move |registry| registry.api_key(&id))
         .await
         .ok()??;
+    if !record.admits_at(now()) {
+        return None;
+    }
     let scopes: Vec<ai6::KeyScope> = record
         .scopes
         .iter()
@@ -823,6 +833,13 @@ pub(crate) async fn confirm(
         return Err(ApiError::refused(
             StatusCode::CONFLICT,
             "the proposal has expired; ask the assistant to propose it again".to_owned(),
+        ));
+    }
+    if stored.newer {
+        return Err(ApiError::refused(
+            StatusCode::CONFLICT,
+            "a newer version of the gateway keeps this proposal; confirm it there, or turn it down"
+                .to_owned(),
         ));
     }
     // The person confirms the card they were shown: another tab, or a Confirm that answered
@@ -926,7 +943,7 @@ pub(crate) async fn confirm(
             if origin.kind == ProposalOriginKind::Key {
                 let stands = registry
                     .api_key(&origin.id)?
-                    .is_some_and(|record| record.owner == owner && !record.expired_at(at));
+                    .is_some_and(|record| record.owner == owner && record.admits_at(at));
                 if !stands {
                     registry.factor_update(FAMILY, &key, &mut |_| Ok(FactorChange::Remove))?;
                     return Ok(Take::OriginGone);

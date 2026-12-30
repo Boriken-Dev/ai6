@@ -20,6 +20,9 @@ is a text; a name that says it names a file, a variable or another secret (`_fil
 `_var`) does not. One counts whatever its name is when the provider's schema marks it a secret, or when it is written with
 the `inline` provider, which a record no longer takes. In a `secret_provider`
 record one marked `x-sensitive` has the Station refuse the provider until the text is moved; any other works meanwhile.
+A setting whose schema declares it by a reference (`$ref`) that leads nowhere is hidden as a credential is, since nothing
+says it is none, and the finding says so after its name. It still reaches the provider. The provider's author mends it by
+declaring what the reference names.
 
 Three layers hold policies. The **install** ships the policies `default` (the lists and refusals AI6
 makes, as rules, with their explanations as their notes), `attended` (the default plus

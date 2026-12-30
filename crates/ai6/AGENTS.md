@@ -1504,7 +1504,9 @@ interpreters may never read; the state and secrets directories always are, sent 
 stored text back at the same place. A caller asks first what else the write changes:
 
 ```rust
-pub fn is_secret(field: &guatiao::schema::read::FieldRef<'_>) -> bool   // guatiao's `FieldRef::is_secret`, but a `$ref` that leads nowhere is one only by a mark beside it
+pub fn is_secret(field: &guatiao::schema::read::FieldRef<'_>) -> bool   // guatiao's `FieldRef::is_secret`: a mark, or a `$ref` that leads nowhere
+pub fn leads_nowhere(field: &guatiao::schema::read::FieldRef<'_>) -> bool   // secret for that alone: hidden and, where it can be, sealed; what is refused or routed is judged as if it were none
+pub const NOWHERE: &str   // what is said after such a setting's name
 pub fn in_place(schema: &guatiao::Value) -> Cow<'_, guatiao::Value>   // each `$ref` to a definition of the schema's own replaced by it: ask `is_secret` of its fields
 pub fn holds_literal(value: &guatiao::Value) -> bool   // a text that is no part of a secret reference, at any depth
 pub fn credential_name(name: &str) -> bool   // its last word says a credential: `bind_password`, `GITHUB_TOKEN`, `apiKey`; not `token_budget`
@@ -1513,7 +1515,9 @@ pub fn declared<'a>(kind: Kind<'a>, key: &str) -> Option<FieldRef<'a>>   // the 
 // (`credential_name`; with no schema nothing is judged by name), the keys in `listed` and their tables, but none in `own`.
 #[derive(Default)] pub struct SecretBearing<'a> { pub schemas: &'a [&'a guatiao::Value], pub listed: &'a [String], pub own: &'a [&'a str] }
     // literals, literal_paths, declared_literal_paths (without those judged by name), literal_places (an `inline` secret as the
-    // setting it is), redact, resolve
+    // setting it is), redact, resolve; those leave out what only leads nowhere, but for redact: redact_known (without it),
+    // nowhere_paths (the texts there), nowhere_fields (the settings), told_places (every place by name, with NOWHERE after such a one)
+pub fn keep_redacted_at(sent: &mut guatiao::Map, stored: &guatiao::Map, paths: &[Vec<String>])   // `<redacted>` at one of `paths` becomes the stored text, whatever else changed
 pub fn is_inline(table: &guatiao::Map) -> bool   // `{ provider = "inline", value }`
 pub fn inline_places(config: &guatiao::Map) -> Vec<String>   // dotted paths, at any depth
 pub fn refuse_inline(record: ConfigRecord, settings: &guatiao::Map) -> Result<(), String>   // names the setting, never the text
@@ -1620,10 +1624,10 @@ pub struct SignInPolicyProvider { provider: String /* default "coqui_signin_rule
 /// that stands, else the latest revoked), `revoke_agent_link(id, at)` (a revoked link keeps its
 /// first time and its record), `touch_agent_link(id, at, within)`. Files `agent-links/ID.json`;
 /// SQL table `ai6_agent_links` (step `017.agent_links`); limits at `[registry.limits.agent_links]`
-/// (`AgentLinkLimits`: record_bytes, links (standing ones), text_bytes, revoked_keep 90 days, pending_ttl 1 day); `AgentLinkRecord::may_use_tools()` (confirmed and not revoked) and `lapsed(now, ttl)` (pending too long: no longer counts, removed by the next bind); files `agent-link-codes/DIGEST.json`, table `ai6_agent_link_codes` (step `018.agent_link_codes`).
+/// (`AgentLinkLimits`: record_bytes, links (standing ones), text_bytes, revoked_keep 90 days, pending_ttl 1 day); `AgentLinkRecord::may_use_tools()` (confirmed, not revoked and not `is_newer()`: a newer version stored it with a field this one does not know, so it is listed and revocable and gives no tools) and `lapsed(now, ttl)` (pending too long: no longer counts, removed by the next bind); files `agent-link-codes/DIGEST.json`, table `ai6_agent_link_codes` (step `018.agent_link_codes`).
 /// Personal API keys. The Registry holds the record (`ApiKeyRecord`: id = the key provider's
 /// account ID, account, owner, owner_name, name, scopes `ACTION@SCOPE`, created_at, expires_at,
-/// last_used_at); the secret and its hash are the key provider's. `ApiKeyStore`: `put_api_key`,
+/// last_used_at; `admits_at(now)`: not ended, and stored with no field this version does not know); the secret and its hash are the key provider's. `ApiKeyStore`: `put_api_key`,
 /// `api_key`, `api_keys(owner?)`, `remove_api_key`, `touch_api_key(id, at, within)`; limits at
 /// `[registry.limits.api_keys]` (`ApiKeyLimits`).
 /// The people seen signing in, for display only. `PrincipalRecord` (id = the directory's person
@@ -4191,7 +4195,7 @@ pub trait AgentRecordStore {
     // FileRegistry: agent-records/<agent>.json under the Registry lock; SQL: ai6_agent_records
     fn record_agent_outcome(&self, report: &AgentOutcomeReport) -> io::Result<AgentRecord>  // a seen key counts nothing
     fn agent_record(&self, agent: &str) -> io::Result<Option<AgentRecord>>
-    fn agent_records(&self) -> io::Result<Vec<AgentRecord>>   // by codename; unreadable ones skipped
+    fn agent_records(&self) -> io::Result<Vec<AgentRecord>>   // by codename; unreadable ones left out and named in the log
 }
 ```
 

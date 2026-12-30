@@ -10,17 +10,29 @@ use crate::directorates::registry::agent_links::{
     AgentLinkBind, AgentLinkRecord, AgentLinkStore, CodeBind, Stored, agent_link_bytes,
     decide_bind, for_peer, parse_agent_link, past_keeping, sort_links, touches,
 };
+use crate::directorates::registry::newer::{self, Kind};
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
 
 impl SqlRegistry {
+    /// The link of a row whose first column is its record.
+    fn agent_link_in(&self, link_id: &str, row: &Row) -> io::Result<AgentLinkRecord> {
+        parse_agent_link(
+            link_id,
+            row.text(0)?.as_bytes(),
+            &self.current_limits().agent_links,
+        )
+    }
+
     fn parse_agent_link_rows(&self, rows: Vec<Row>) -> io::Result<Vec<AgentLinkRecord>> {
         let mut links = Vec::with_capacity(rows.len());
         for row in rows {
-            if let Ok(link) =
-                parse_agent_link(row.text(0)?.as_bytes(), &self.current_limits().agent_links)
-            {
-                links.push(link);
-            }
+            let id = row.text(1)?;
+            let read = parse_agent_link(
+                &id,
+                row.text(0)?.as_bytes(),
+                &self.current_limits().agent_links,
+            );
+            links.extend(newer::listed_as(Kind::AgentLink, &id, read));
         }
         sort_links(&mut links);
         Ok(links)
@@ -28,11 +40,17 @@ impl SqlRegistry {
 
     /// Every stored row: a row that cannot be read is still known by its person and key columns.
     fn stored_agent_links(&self, tx: &mut Tx<'_>) -> io::Result<Vec<Stored>> {
-        let rows = tx.query("SELECT record, person, peer FROM ai6_agent_links", &[])?;
+        let rows = tx.query(
+            "SELECT record, person, peer, link_id FROM ai6_agent_links",
+            &[],
+        )?;
         let mut stored = Vec::with_capacity(rows.len());
         for row in rows {
-            let parsed =
-                parse_agent_link(row.text(0)?.as_bytes(), &self.current_limits().agent_links);
+            let parsed = parse_agent_link(
+                &row.text(3)?,
+                row.text(0)?.as_bytes(),
+                &self.current_limits().agent_links,
+            );
             stored.push(match parsed {
                 Ok(link) => Stored::Link(link),
                 Err(_) => Stored::Unreadable {
@@ -101,6 +119,20 @@ impl SqlRegistry {
         link.validate(&limits.agent_links)?;
         let text = String::from_utf8(agent_link_bytes(link, &limits.agent_links)?)
             .map_err(io::Error::other)?;
+        let stored = tx
+            .query_opt(
+                "SELECT record FROM ai6_agent_links WHERE link_id = $1",
+                &[link.link_id.as_str().into()],
+            )?
+            .map(|row| row.text(0))
+            .transpose()?;
+        let text = newer::over_row(
+            Kind::AgentLink,
+            &link.link_id,
+            stored,
+            text,
+            limits.agent_links.record_bytes,
+        );
         tx.execute(
             "UPDATE ai6_agent_links SET record = $1, revision = $2 WHERE link_id = $3",
             &[text.into(), revision.into(), link.link_id.as_str().into()],
@@ -117,7 +149,7 @@ impl SqlRegistry {
             "SELECT record FROM ai6_agent_links WHERE link_id = $1",
             &[link_id.into()],
         )?
-        .map(|row| parse_agent_link(row.text(0)?.as_bytes(), &self.current_limits().agent_links))
+        .map(|row| self.agent_link_in(link_id, &row))
         .transpose()
     }
 }
@@ -243,17 +275,16 @@ impl AgentLinkStore for SqlRegistry {
                 &[link_id.into()],
             )
         })?;
-        row.map(|row| parse_agent_link(row.text(0)?.as_bytes(), &self.current_limits().agent_links))
-            .transpose()
+        row.map(|row| self.agent_link_in(link_id, &row)).transpose()
     }
 
     fn agent_links(&self, person: Option<&str>) -> io::Result<Vec<AgentLinkRecord>> {
         let rows = self.read(|tx| match person {
             Some(person) => tx.query(
-                "SELECT record FROM ai6_agent_links WHERE person = $1",
+                "SELECT record, link_id FROM ai6_agent_links WHERE person = $1",
                 &[person.into()],
             ),
-            None => tx.query("SELECT record FROM ai6_agent_links", &[]),
+            None => tx.query("SELECT record, link_id FROM ai6_agent_links", &[]),
         })?;
         self.parse_agent_link_rows(rows)
     }
@@ -261,7 +292,7 @@ impl AgentLinkStore for SqlRegistry {
     fn agent_link_for_peer(&self, peer_id: &str) -> io::Result<Option<AgentLinkRecord>> {
         let rows = self.read_lone(|tx| {
             tx.query(
-                "SELECT record FROM ai6_agent_links WHERE peer = $1",
+                "SELECT record, link_id FROM ai6_agent_links WHERE peer = $1",
                 &[peer_id.into()],
             )
         })?;

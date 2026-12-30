@@ -942,6 +942,13 @@ impl Assistant {
             let Some(link) = record.filter(|link| link.person_id == person.id) else {
                 return Err(("not_found", "That agent link was not found.".to_owned()));
             };
+            if link.is_newer() {
+                return Err((
+                    "forbidden",
+                    "A newer version of the gateway keeps that agent link; it cannot be used here."
+                        .to_owned(),
+                ));
+            }
             if !link.may_use_tools() {
                 return Err((
                     "forbidden",

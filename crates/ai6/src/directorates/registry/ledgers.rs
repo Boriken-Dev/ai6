@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::contexts::run_key;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, invalid_data};
 use crate::bounds::Limit;
 
@@ -216,7 +217,7 @@ pub(super) fn cut_point(lines: &[String], limit: Limit) -> usize {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LedgerMeta {
+pub(super) struct LedgerMeta {
     mission: String,
     operation: String,
     header: String,
@@ -241,9 +242,13 @@ impl FileRegistry {
             if path.extension().is_none_or(|extension| extension != "json") {
                 continue;
             }
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok(meta) = serde_json::from_slice::<LedgerMeta>(&bytes)
-            {
+            if let Some(meta) = newer::listed(Kind::Ledger, &path, |bytes| {
+                Ok(newer::read::<LedgerMeta>(
+                    Kind::Ledger,
+                    &newer::key_of(&path),
+                    bytes,
+                )?)
+            }) {
                 found.push((path, meta));
             }
         }
@@ -287,7 +292,7 @@ impl RunLedgerStore for FileRegistry {
         fs::create_dir_all(&root)?;
         let mut cut = match fs::read(&record) {
             Ok(bytes) => {
-                serde_json::from_slice::<LedgerMeta>(&bytes)
+                newer::read::<LedgerMeta>(Kind::Ledger, &newer::key_of(&record), &bytes)
                     .map_err(|error| invalid_data(format!("invalid Run ledger: {error}")))?
                     .cut
             }
@@ -349,7 +354,7 @@ impl RunLedgerStore for FileRegistry {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let meta: LedgerMeta = serde_json::from_slice(&bytes)
+        let meta: LedgerMeta = newer::read(Kind::Ledger, &newer::key_of(&record), &bytes)
             .map_err(|error| invalid_data(format!("invalid Run ledger: {error}")))?;
         if meta.mission != mission {
             return Ok(None);

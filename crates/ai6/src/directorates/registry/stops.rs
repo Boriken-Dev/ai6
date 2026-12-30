@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::limits::StationLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, hex_digest, invalid_data, unix_time, validate_station_id};
 
 /// The mark on one Station: stopped on purpose until `until`.
@@ -162,7 +163,7 @@ impl FileRegistry {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let stop: StationStop = serde_json::from_slice(&bytes)
+        let stop: StationStop = newer::read(Kind::StationStop, station, &bytes)
             .map_err(|error| invalid_data(format!("invalid Station stop: {error}")))?;
         Ok((stop.station == station).then_some(stop))
     }
@@ -243,11 +244,14 @@ impl StationStopStore for FileRegistry {
         let now = unix_time()?;
         let mut stops = Vec::new();
         for entry in entries {
-            let Ok(bytes) = fs::read(entry?.path()) else {
-                continue;
-            };
-            if let Ok(stop) = serde_json::from_slice::<StationStop>(&bytes)
-                && stop.until > now
+            let path = entry?.path();
+            if let Some(stop) = newer::listed(Kind::StationStop, &path, |bytes| {
+                Ok(newer::read::<StationStop>(
+                    Kind::StationStop,
+                    &newer::key_of(&path),
+                    bytes,
+                )?)
+            }) && stop.until > now
             {
                 stops.push(stop);
             }

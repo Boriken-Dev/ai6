@@ -362,6 +362,28 @@ state), which is in `FILE` and nowhere else. A Registry of files does the same w
 with an outcome file; the original's bytes are in `FILE` as hexadecimal. Nothing settles by itself, and one key is asked at a
 time. The build before this one reads the settled row, which is a row like any it writes.
 
+## Records a newer version wrote
+
+Two versions may share a Registry while an install is upgraded, and one version may be put back after a newer one ran. A
+record the newer one stored can hold a field the older one does not know.
+
+- **Most records are read without that field, and it is kept** when the older version writes the record again: people,
+  accounts, Agents' records, a Sleeper's approval, spending, logbooks, linked issues, reviews, preferences. The log names the record and the
+  field once. A record that is only ever written whole (a timeline event, a final report, a Mission's wait, a Source's
+  cursor) holds what its last writer knew.
+- **What says who may do something is not used past such a field**, since the field may be the limit. An API key, an app
+  link, a sign-in and a session token of an assistant are listed and can be ended, and let nobody in at the older version.
+  A hold holds the whole Agent or route it names, and a stopped Station stays stopped.
+- **The rest is refused whole:** clearances, approvals, Agent roles, second factors, quarantines,
+  briefs, Runs, charges, Reports, Cables, sealed values and leases, and the certificates and grants of a node.
+
+One record that cannot be read takes no list with it: the others are shown, and the log names the one left out by its key,
+never by what it holds. Quarantines, Runs and the sum of a day's spending are the exception. They answer with an error that
+names the record, since passing over it would let work start that it stops.
+
+On SQLite and PostgreSQL a newer version may also change the tables. An older one then does not open the database, and says
+so.
+
 ## A Station's page in Outer Office
 
 Outer Office's Stations page lists the Stations (a card each; once one is open, a row each) and opens the

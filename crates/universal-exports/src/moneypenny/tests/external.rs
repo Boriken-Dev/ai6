@@ -3,6 +3,7 @@
 
 use std::sync::Mutex;
 
+use ai6::directorates::registry::factors::{FactorChange, FactorStore};
 use ai6::wire::mcp_tokens::{McpToken, McpTokenKind, McpTokenRequest};
 use ai6::{AccountInfo, AccountPut, Accounts, Description, PutOutcome};
 
@@ -473,6 +474,57 @@ async fn a_session_token_ends_with_the_sign_in_it_was_made_with_and_can_be_withd
     assert_eq!(
         status_of(&served, &second.token).await,
         StatusCode::UNAUTHORIZED
+    );
+}
+
+/// Puts a field no version knows in the document `key` of `family`, as a newer gateway would.
+pub(super) fn as_a_newer_gateway(served: &Served, family: &str, key: &str) {
+    served
+        .registry
+        .factor_update(family, key, &mut |held| {
+            let mut document: Value = serde_json::from_str(held.expect("it is kept"))?;
+            document["of_a_newer_version"] = json!("only with a badge");
+            Ok(FactorChange::Put(document.to_string()))
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_session_token_of_a_newer_gateway_lets_nobody_in_here_and_is_kept_until_it_is_ended() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let mint = || async {
+        let made = mint_session(&served, &served.operator).await;
+        made.json::<McpToken>().await.unwrap()
+    };
+    let newer = mint().await;
+    assert_eq!(status_of(&served, &newer.token).await, StatusCode::OK);
+    let sessions = crate::moneypenny::mcp::external::SESSIONS;
+    as_a_newer_gateway(&served, sessions, &newer.id);
+    assert_eq!(
+        status_of(&served, &newer.token).await,
+        StatusCode::UNAUTHORIZED
+    );
+    // Making another sweeps the ones that ended, and this one has not.
+    let ours = mint().await;
+    assert_eq!(status_of(&served, &ours.token).await, StatusCode::OK);
+    let kept = served.registry.factor_get(sessions, &newer.id).unwrap();
+    assert!(
+        kept.is_some_and(|text| text.contains("only with a badge")),
+        "it still serves at the newer gateway"
+    );
+    let ended = reqwest::Client::new()
+        .delete(format!(
+            "{}/v1/user/assistant/mcp-tokens/{}",
+            served.base, newer.id
+        ))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ended.status(), StatusCode::OK);
+    assert_eq!(
+        served.registry.factor_get(sessions, &newer.id).unwrap(),
+        None
     );
 }
 

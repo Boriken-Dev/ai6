@@ -152,6 +152,10 @@ struct DoorVaultConfig {
     /// Where it is.
     #[schema(title = "Address")]
     address: Option<String>,
+    /// Declared by a definition the schema does not hold.
+    #[schema(title = "Lost")]
+    #[map(default)]
+    lost: crate::station::plugins::account_testing::Lost,
 }
 
 /// A vault whose own credential is marked in the lesser of the two ways: it answers with it.
@@ -167,7 +171,10 @@ struct DoorVault(String);
 
 impl From<DoorVaultConfig> for DoorVault {
     fn from(config: DoorVaultConfig) -> Self {
-        Self(config.way_in)
+        Self(match <&str>::try_from(&config.lost.0) {
+            Ok(lost) => format!("{}+{lost}", config.way_in),
+            Err(_) => config.way_in,
+        })
     }
 }
 
@@ -434,6 +441,84 @@ fn a_credential_marked_only_write_only_works_as_it_is_and_is_a_finding() {
     assert!(line.contains("secret_provider.door.way_in"), "{line}");
     assert!(line.contains("saving the record"), "{line}");
     assert!(!line.contains(PLANTED), "{line}");
+}
+
+/// What a setting declared by a reference that leads nowhere holds reaches its provider as it is written, and from the
+/// secret a save moved it into; a finding names the written one and says why.
+#[test]
+fn a_provider_is_given_a_setting_whose_declaration_leads_nowhere() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("kept"), PLANTED).unwrap();
+    let (desk, catalog) = desk_of(
+        "[loadout.007]\nsecrets = ['typed', 'moved']\n\
+         [secret_provider.door]\nprovider = 'test-door-vault'\nway_in = { secret = 'way' }\n\
+         lost = 'pl4nted-s3cret-value'\n\
+         [secret_provider.shut]\nprovider = 'test-door-vault'\nway_in = { secret = 'way' }\n\
+         lost = { secret = 'kept' }\n\
+         [secret.way]\nprovider = 'file'\nkey = 'kept'\n\
+         [secret.kept]\nprovider = 'file'\nkey = 'kept'\nmoved_from = 'secret_provider:global/shut/lost'\n\
+         [secret.typed]\nprovider = 'door'\nkey = 'x'\n\
+         [secret.moved]\nprovider = 'shut'\nkey = 'x'\n",
+    );
+    let desk = desk.into_builder().secrets_dir(dir.path()).build();
+    let plugins = plugins();
+    assert_eq!(desk.check_providers(&plugins), Vec::<String>::new());
+    let broker = desk.broker(
+        &plugins,
+        &catalog,
+        crate::bounds::TimeLimit::UNBOUNDED,
+        None,
+    );
+    let names = ["typed".to_owned(), "moved".to_owned()];
+    let lease = broker
+        .lease_names(catalog.entry("007").unwrap(), &names, request())
+        .unwrap();
+    for name in ["typed", "moved"] {
+        assert_eq!(
+            lease.expose(name, str::to_owned).unwrap(),
+            format!("{PLANTED}+{PLANTED}"),
+            "{name}"
+        );
+    }
+    let (roster, theaters) = Default::default();
+    let written = super::super::provided::written_credential_facts(
+        &plugins,
+        Some(&catalog),
+        (&roster, &theaters),
+    );
+    let [written] = &written[..] else {
+        panic!("{written:?}");
+    };
+    assert!(
+        written.starts_with("secret_provider.door.lost (") && written.contains("leads nowhere"),
+        "{written}"
+    );
+
+    // A handler and a Source are given one as a secret provider is, a table of settings too.
+    desk.serve_records(&plugins);
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join("operations.toml"),
+        "[operation.G.sources.desk]\nprovider = 'test-door-vault'\nway_in = 'w'\nlost = { rows = [{ name = 'n' }] }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        config.path().join("agents.toml"),
+        "[agent.007]\nhandler = 'test-door-vault'\nhandler_settings = { way_in = 'w', lost = { provider = 'p', key = 'k' } }\n",
+    )
+    .unwrap();
+    let files = crate::FileProvider::new(config.path());
+    let snapshot = crate::directorates::m::config::ConfigProvider::load(&files, "").unwrap();
+    assert!(snapshot.refused.is_empty(), "{:?}", snapshot.refused);
+    let source = &snapshot.roster.operation("G").unwrap().sources["desk"].settings;
+    let handler = &snapshot.roster.agent(None, "007").unwrap().handler_settings;
+    for settings in [source, handler] {
+        let given = plugins
+            .settings_for_runner("test-door-vault", settings)
+            .unwrap()
+            .settings;
+        assert_eq!(given.get("lost"), settings.get("lost"));
+    }
 }
 
 #[test]

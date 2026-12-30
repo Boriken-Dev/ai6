@@ -25,6 +25,7 @@ use super::accounts::AccountRef;
 use super::backend::RegistryBackend;
 use super::limits::RunLimits;
 use super::mission_ids::{new_uid, run_handle};
+use super::newer::{self, Kind};
 use super::products::CUT_MARKER;
 use super::store::{
     AuditRecord, BriefStore, FileRegistry, invalid_data, read_headquarters, unix_time,
@@ -3083,7 +3084,7 @@ impl RunStore for FileRegistry {
         validate_run_id(run_id, &self.current_limits().runs)?;
         let _lock = self.lock()?;
         match fs::read(self.final_report_path(run_id)) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
+            Ok(bytes) => newer::read(Kind::FinalReport, run_id, &bytes)
                 .map(Some)
                 .map_err(|error| invalid_data(format!("invalid final report: {error}"))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
