@@ -32,6 +32,7 @@ backend_tests!(
     a_question_a_person_wrote_on_waits_for_an_answer,
     a_question_asked_after_a_rejection_waits_until_a_person_opens_the_report,
     a_question_a_person_rejected_and_asks_again_waits_for_a_person,
+    a_rejection_counts_after_its_question_was_asked_again,
     two_questions_of_one_report_in_the_same_second_are_two,
     a_question_whose_report_was_opened_again_is_over,
     a_charge_answers_what_a_person_wrote_on_its_question,
@@ -1141,6 +1142,64 @@ fn a_question_a_person_rejected_and_asks_again_waits_for_a_person(store: &dyn St
     assert_eq!(why, "person-1 rejected it before");
     let referral = store.referral("G", &request).unwrap().unwrap();
     assert_eq!(referral.rejected.unwrap().by, "person-1");
+}
+
+/// The question of `id` a person rejected at 1010 and another asked again at 1020, to expire at 1080.
+fn rejected_and_asked_again(store: &dyn RegistryBackend, id: &str) -> String {
+    let request = referred(store, id, Some(Recommended::Approve), Some(ENACTS));
+    let reject = Ruling::reject("person-1", 1, 1_010.0, None);
+    store.decide_approval("G", &request, &reject).unwrap();
+    asked_again_after_rejection(store, &decided(store, &request, 1_011.0)).unwrap();
+    let again = Rearming::new("person-2", 1_020.0, None);
+    store
+        .rearm_approval("G", &request, &again, 1_080.0)
+        .unwrap();
+    request
+}
+
+fn a_rejection_counts_after_its_question_was_asked_again(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let approve = Some(Recommended::Approve);
+    let allow = |_: &str| Some(rules(None));
+    let enacts = || Referring::new(approve, Some("nobody calls it"), Some(ENACTS), ENACTS).unwrap();
+
+    // A person writes on it, and the charge asks for its recommendation in the next revision.
+    let request = rejected_and_asked_again(store, "r-1");
+    let asked = store.pending_approvals("G", 1_021.0).unwrap().remove(0);
+    let said = Amendment::Say {
+        by: "person-2".to_owned(),
+        revision: asked.revision,
+        text: "who still calls it?".to_owned(),
+        at: 1_025.0,
+    };
+    store.amend_approval("G", &request, &said, 1_025.0).unwrap();
+    let mut answer = answering(&request);
+    answer.at = 1_030.0;
+    answer.text = Some("nobody");
+    answer.again = Some(AskedAgain {
+        question: None,
+        referring: enacts(),
+    });
+    answer_question(store, "G", &answer).unwrap();
+    assert_eq!(pass(store, 1_091.0, &allow), Swept::default());
+    let why = parked(store, &request, 1_092.0).unwrap();
+    assert!(why.contains("person-1 rejected"), "{why}");
+
+    // The charge opens the Report and asks another question.
+    rejected_and_asked_again(store, "r-2");
+    reopen(store, "r-2", CHARGE, "asking in other words", 1_100.0).unwrap();
+    let another = asks(store, "r-2", approve, Some(ENACTS), 1_110.0);
+    assert_eq!(pass(store, 1_171.0, &allow), Swept::default());
+    let why = parked(store, &another, 1_172.0).unwrap();
+    assert!(why.contains("person-1 rejected"), "{why}");
+    assert_eq!(audits(store, ENACTED_ACTION), 0);
+
+    // A person opens it: what was rejected before that stands in the way of nothing.
+    reopen_by_person(store, "r-2", "person-2", "look again", 1_200.0).unwrap();
+    asks(store, "r-2", approve, Some(ENACTS), 1_210.0);
+    assert_eq!(pass(store, 1_271.0, &allow).closed.len(), 1);
+    assert_eq!(audits(store, ENACTED_ACTION), 1);
 }
 
 fn two_questions_of_one_report_in_the_same_second_are_two(store: &dyn Store) {

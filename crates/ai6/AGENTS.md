@@ -7430,7 +7430,7 @@ pub fn assess(store: &dyn RegistryBackend, &Assessment, &Context) -> io::Result<
     // `Context::agent`) and links it. Errors: NotFound, InvalidInput (message "only an open report" when not open)
 pub fn reopen(store, id, by, why, at) -> io::Result<Report>;      // Assessed or Closed -> Open, audited `report.reopen`; a question it still waited for is withdrawn (expired and parked)
 pub fn reopen_by_person(store, id, by, why, at) -> io::Result<Report>;   // reopen, kept as an `Opening`: a charge's next question may again do what it asks of its expiry
-pub fn last_rejection(store, &Report, now) -> io::Result<Option<Rejection>>;   // the last question about it a person rejected
+pub fn last_rejection(store, &Report, now) -> io::Result<Option<Rejection>>;   // the last question about it a person rejected, also one asked again since (`Referral::rejected`)
 pub fn show_questions(store, &mut ReportView, &Report, now);      // fills `referred` and `rejected` of one Report's content
 pub fn question_over(store, &ApprovalRequest) -> io::Result<Option<&'static str>>;   // why nothing waits for it any more
 pub fn words_refused(store, &ApprovalRequest) -> io::Result<Option<&'static str>>;   // why it takes no rework and no message: nobody answers it
