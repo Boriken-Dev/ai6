@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../shell/oo_notices.dart';
 import '../theme/oo_code.dart';
 import 'export.dart' as exporting;
+import '../platform/oo_platform.dart';
 
 /// What the app reads of what was said and done in a Run: a Mission's Run context,
 /// Moneypenny's conversation log and her harnesses' contexts. Universal Exports refuses what
@@ -209,11 +210,12 @@ class ContextView extends StatelessWidget {
                 ],
               ),
             ),
-            TextButton.icon(
-              onPressed: () => unawaited(_download(context)),
-              icon: const Icon(Icons.download_outlined),
-              label: const Text('Download'),
-            ),
+            if (OoPlatform.current.savesFiles)
+              TextButton.icon(
+                onPressed: () => unawaited(_download(context)),
+                icon: const Icon(Icons.download_outlined),
+                label: const Text('Download'),
+              ),
           ],
         ),
         const SizedBox(height: 8),

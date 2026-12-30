@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Office look's light ground, as the web page's splash has it. -->
+    <color name="oo_splash">#F1F3F1</color>
+    <!-- Behind the launcher icon's mark, the tile of every other icon. -->
+    <color name="ic_launcher_background">#10224A</color>
+</resources>

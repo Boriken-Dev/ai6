@@ -24,7 +24,7 @@ from typing import NamedTuple
 import crates
 
 ROOT = Path(__file__).resolve().parents[2]
-GROUPS = {"core", "app", "api", "docs", "test", "system"}
+GROUPS = {"core", "app", "android", "api", "docs", "test", "system"}
 PLATFORMS = {"windows-x64", "windows-arm64", "linux-x64", "linux-arm64", "macos-arm64", "macos-x64"}
 # A name that means "whatever is newest" is not a pin.
 FLOATING = re.compile(r"^(stable|beta|nightly|latest|lts|main|master|head|dev)$", re.IGNORECASE)

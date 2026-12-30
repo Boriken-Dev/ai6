@@ -3,6 +3,7 @@ import 'package:caney/sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
+import '../settings/gateway_address.dart';
 import '../theme/oo_backdrop.dart';
 import '../theme/oo_looks.dart';
 import '../theme/oo_tokens.dart';
@@ -79,6 +80,26 @@ class _SignInPageState extends State<SignInPage> {
         null => null,
       },
       passkeys: _passkeys,
+      frame: switch (widget.board.changeGateway) {
+        null => null,
+        final change => (context, panel) => Stack(
+          children: [
+            panel,
+            SafeArea(
+              child: Align(
+                alignment: Alignment.bottomCenter,
+                child: TextButton(
+                  key: const ValueKey('change-gateway'),
+                  onPressed: change,
+                  child: Text(
+                    '${widget.board.apiOrigin.authority} · Change gateway',
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      },
     );
   }
 }
@@ -149,6 +170,9 @@ String _reasonText(String reason, SignInMethodKind? method) {
           'check its public origin and reverse proxy.',
     'unavailable' => 'Universal Exports could not check the sign-in. Try again, or ask an administrator.',
     'unreachable' => 'Could not connect to Universal Exports.',
+    _ when reason.startsWith('certificate:') => certificateRefusedWords(
+      reason.substring('certificate:'.length),
+    ),
     'ticket_refused' =>
       "Universal Exports did not accept this computer's account. Sign in another way, or ask "
           'an administrator.',

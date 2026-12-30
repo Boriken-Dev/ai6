@@ -301,8 +301,8 @@ and on desktop the libraries the two build hooks bundle.
 
 ## Toolchain
 
-The app builds for Linux, Windows and the web; a checkout has no macOS runner, so on macOS it runs
-`flutter test` and the web build.
+The app builds for Linux, Windows, Android and the web; a checkout has no macOS runner, so on macOS
+it runs `flutter test` and the web build.
 
 Native desktop Run windows use Flutter's first-party Desktop Windowing API, which is
 experimental and only on Flutter `main`, so the app builds with the Flutter commit
@@ -356,6 +356,33 @@ An image with all of this in it, on any base and any Flutter, is one `podman bui
 The Windows runner uses the Skia renderer until Impeller with native windowing is verified
 across Windows GPUs.
 
+## Android
+
+The application ID is `dev.boriken.outeroffice`, the only permission asked for is the network, and
+the app supports Android 7 (API 24) and later. With the `android` group of the SDK installed
+(`--groups core,app,android`), from this directory:
+
+```sh
+flutter build apk --release --target-platform android-arm64
+```
+
+Only arm64 is built: without `--target-platform` the build hooks of the native libraries compile for
+every ABI. Gradle and Maven artifacts are fetched from the network. A release is signed with the key
+`android/key.local.properties` names (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`; the
+file is ignored by git), and with the debug key without it; `flutter build apk --debug` needs none.
+
+The first start asks for the gateway's address (a name alone is taken for `https`), tries it and
+keeps it; a build with `--dart-define=OO_API=...` asks nothing. The sign-in page changes it. The
+token is kept encrypted under a key of Android's keystore and renewed at the next start; signing out
+deletes it. The app trusts what Android does, the authorities a person added in Android's
+settings included, read at start and again on the way back to the app. A certificate the device does
+not trust is refused, and the page names its issuer and says where to add that authority.
+
+Sign-in is by password and second code. Passkeys, a browser sign-in that returns to the app,
+saving a document as a file, pasting a picture from the clipboard, notices while away and windows of
+their own are not there on Android. The system's Back closes a dialog, a sheet or the chat, then
+returns to the page before, then leaves the app.
+
 ## Quick start
 
 A demo board with sample data and no network connection. Moneypenny answers there from a
@@ -383,7 +410,7 @@ straight from the Flutter dev server cannot sign in. [Access and
 sign-in](https://boriken-dev.github.io/ai6/access/#signing-in-from-a-browser) lists what the proxy must
 pass. The sign-in page asks `GET /v1/auth/methods` what the gateway accepts and shows, through caney's `SignInFlow` over `lib/shell/sign_in_backend.dart` (one tab per method, a picker on a narrow window), its name and
 password form, the button of an organization proxy that vouches for the person, or both, on web
-and desktop alike; a gateway that cannot be reached shows **Try again**. The bearer token is kept in memory only, and signing out revokes it. On the web
+and desktop alike; a gateway that cannot be reached shows **Try again**. The bearer token is kept in memory only (Android also keeps it in the keystore, see above), and signing out revokes it. On the web
 a sign-in also gets an HttpOnly session cookie that this code cannot read, nothing else is kept, and
 a reload asks `POST /v1/auth/resume` for a new token and goes back to the page the URL names and the
 last conversation. So someone with the browser open on that machine stays signed in while it is used and up to `[gateway]

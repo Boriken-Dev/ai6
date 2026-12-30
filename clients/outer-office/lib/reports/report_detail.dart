@@ -20,6 +20,7 @@ import 'assess_report.dart';
 import 'knowledge_editor.dart';
 import 'reports_model.dart';
 import '../wire/vocabularies.dart';
+import '../platform/oo_platform.dart';
 
 /// The place a scope is, as a person reads it: the Operation's name, `Station ID`, `M`, or
 /// whose knowledge it is.
@@ -475,7 +476,8 @@ class _Facts extends StatelessWidget {
                 if (changed != null) onChanged(changed);
               },
             ),
-          if (report.sight != 'markings' &&
+          if (OoPlatform.current.savesFiles &&
+              report.sight != 'markings' &&
               !(report.isKnowledge && report.whole))
             Align(alignment: Alignment.centerLeft, child: _download(context)),
         ],
@@ -576,7 +578,7 @@ class _Facts extends StatelessWidget {
             child: const Text('Forget'),
           ),
         ],
-        _download(context),
+        if (OoPlatform.current.savesFiles) _download(context),
       ],
     ),
   ];

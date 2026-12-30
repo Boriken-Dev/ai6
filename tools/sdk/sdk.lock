@@ -39,6 +39,11 @@ app dart 3.15.0-293.0.dev any - -
 app flutter-web-sdk 3.52-1 any 5ca540a95ca825c86b1a551b950c93247267599edf11f5ad56f6ff7d6df27f4c https://github.com/Boriken-Dev/flutter/releases/download/web-sdk-3.52-1/flutter-web-sdk.zip
 app deps 25dbfe6998dc2a594c0e49c2c8fac1fe988e9881 any - https://github.com/Boriken-Dev/ai6.git
 
+# Android, for Outer Office's APK. The Rust target is added to the default toolchain for the build
+# hooks of the app's native libraries. The SDK and the JDK are the vendor's: the system lines below
+# look for them under ANDROID_HOME and JAVA_HOME. Gradle and Maven artifacts are fetched by the build.
+android rust-target aarch64-linux-android any - -
+
 # Public API snapshots.
 api rust nightly-2026-09-21 any - -
 api cargo-public-api 0.52.0 any - -
@@ -99,3 +104,7 @@ system xcodebuild core macos-x64 - -
 system python3 docs any - -
 system docker-or-podman test any - -
 system openssl test any - -
+system android-platform-36 android any - -
+system android-build-tools-36.0.0 android any - -
+system android-ndk-28.2.13676358 android any - -
+system jdk-21 android any - -

@@ -84,6 +84,29 @@ class OoRouterDelegate extends RouterDelegate<OoRoute>
   OoRoute _behind = const OoRoute(OoPage.overview);
   String? _notice;
 
+  /// The routes a new history entry left behind, for a system's Back where no browser keeps
+  /// them; the latest last.
+  final _history = <OoRoute>[];
+  static const _historyLimit = 50;
+
+  void _remember() {
+    _history.add(_route);
+    if (_history.length > _historyLimit) _history.removeAt(0);
+  }
+
+  /// Drops what Back would return to, as at sign-out.
+  void forgetHistory() => _history.clear();
+
+  /// A dialog, a sheet or a page above closes first; then the page before; then the app.
+  @override
+  Future<bool> popRoute() async {
+    if (await super.popRoute()) return true;
+    if (_history.isEmpty) return false;
+    _notice = null;
+    _set(_history.removeLast());
+    return true;
+  }
+
   /// The current route.
   OoRoute get route => _route;
 
@@ -131,6 +154,7 @@ class OoRouterDelegate extends RouterDelegate<OoRoute>
         ? Router.neglect
         : Router.navigate;
     report(context, () {
+      if (report == Router.navigate) _remember();
       _notice = null;
       _set(route);
     });
@@ -155,6 +179,7 @@ class OoRouterDelegate extends RouterDelegate<OoRoute>
       return;
     }
     Router.navigate(context, () {
+      _remember();
       _notice = null;
       _set(route, byMoneypenny: true);
     });

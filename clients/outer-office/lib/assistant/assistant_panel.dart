@@ -58,6 +58,7 @@ import 'navigation_card.dart';
 import 'own_agent_chat.dart';
 import 'turns.dart' show SourcesChecked;
 import 'waiting_messages.dart';
+import '../platform/oo_platform.dart';
 
 /// The chat with Moneypenny: her answers, the tools she used, her views and the changes she
 /// proposes, with Confirm and Cancel, and Stop while she answers. Each message carries
@@ -1114,7 +1115,8 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                         onPressed: now.connected ? _pick : null,
                                         child: const Text('Add an image'),
                                       ),
-                                    if (widget.takesImages)
+                                    if (widget.takesImages &&
+                                        OoPlatform.current.pastesPictures)
                                       MenuItemButton(
                                         leadingIcon: const Icon(
                                           Icons.content_paste,

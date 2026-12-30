@@ -113,8 +113,8 @@ if ($mode -eq 'print-dotenv') {
 if ($env:OS -ne 'Windows_NT') { Die 'use bootstrap.sh on Linux and macOS' }
 if (-not $prefix) { $prefix = if ($env:AI6_SDK_HOME) { $env:AI6_SDK_HOME } else { Join-Path $HOME '.ai6-sdk' } }
 foreach ($group in $groups) {
-    if ($group -notin 'core', 'app', 'offline', 'api', 'docs', 'test') {
-        Die "unknown group: $group (core, app, offline, api, docs, test)"
+    if ($group -notin 'core', 'app', 'android', 'offline', 'api', 'docs', 'test') {
+        Die "unknown group: $group (core, app, android, offline, api, docs, test)"
     }
 }
 if ($prefix.Contains("'")) { Die "a prefix containing a single quote cannot be written to env.ps1: $prefix" }
@@ -330,6 +330,21 @@ function GroupCore {
         Run $rustup default "$($versions[0])-$triple"
     }
     InstallLlvm
+}
+
+function GroupAndroid {
+    $stable = (LockItems core rust)[0].Version
+    $components = @(LockItems core rust-component | ForEach-Object Version)
+    $targets = @(LockItems android rust-target | ForEach-Object Version)
+    if ($mode -eq 'check') {
+        if (ToolchainReady $stable $components $targets) { Report "rust $stable for Android" 'ok' }
+        else { Need "rust $stable for Android" "missing, rustup would fetch $($targets -join ' ')" }
+        return
+    }
+    InstallRustup
+    InstallToolchain $stable $components $targets
+    $flutter = Join-Path (FlutterRoot) 'bin\flutter.bat'
+    if (Test-Path -LiteralPath $flutter) { Run $flutter precache --android }
 }
 
 function GroupApi {
@@ -649,6 +664,13 @@ function SystemItemFound([string] $name) {
         'windows-sdk' { return (WindowsSdkFound) }
         'docker-or-podman' { return [bool] ((Get-Command docker -ErrorAction SilentlyContinue) -or (Get-Command podman -ErrorAction SilentlyContinue)) }
         'python3' { return [bool] (FindPython) }
+        'android-platform-*' { return [bool] ($env:ANDROID_HOME -and (Test-Path -LiteralPath (Join-Path $env:ANDROID_HOME "platforms\android-$($name -replace '^android-platform-')\android.jar"))) }
+        'android-build-tools-*' { return [bool] ($env:ANDROID_HOME -and (Test-Path -LiteralPath (Join-Path $env:ANDROID_HOME "build-tools\$($name -replace '^android-build-tools-')"))) }
+        'android-ndk-*' { return [bool] ($env:ANDROID_HOME -and (Test-Path -LiteralPath (Join-Path $env:ANDROID_HOME "ndk\$($name -replace '^android-ndk-')"))) }
+        'jdk-*' {
+            $javac = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin\javac.exe' }
+            return [bool] ($javac -and (Test-Path -LiteralPath $javac) -and "$(& $javac -version 2>&1)" -like "javac $($name -replace '^jdk-').*")
+        }
         default { return [bool] (Get-Command $name -ErrorAction SilentlyContinue) }
     }
 }
@@ -663,6 +685,8 @@ function PrintSystem {
     Write-Host '# Python, for the docs group'
     Write-Host 'winget install --id Python.Python.3.14 --exact'
     Write-Host '# Docker or Podman, for the test group, as its own installer says'
+    Write-Host '# For the android group: the Android SDK (ANDROID_HOME) with sdkmanager "platforms;android-36"'
+    Write-Host '# "build-tools;36.0.0" "ndk;28.2.13676358", and a JDK 21 (JAVA_HOME)'
 }
 
 function CheckSystem {
@@ -749,6 +773,7 @@ try {
     Report 'platform' $platform
     if ($groups -contains 'core') { GroupCore }
     if ($groups -contains 'app') { GroupApp }
+    if ($groups -contains 'android') { GroupAndroid }
     if ($groups -contains 'app' -or $groups -contains 'offline') { GroupOffline }
     if ($groups -contains 'api') { GroupApi }
     if ($groups -contains 'docs') { GroupDocs }

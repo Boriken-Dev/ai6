@@ -35,6 +35,17 @@ const icoSizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
 /// The sizes of the Linux icon theme files.
 const hicolorSizes = [16, 24, 32, 48, 64, 128, 256, 512];
 
+/// Android's screen densities and their pixels per dp.
+const androidDensities = {
+  'mdpi': 1.0,
+  'hdpi': 1.5,
+  'xhdpi': 2.0,
+  'xxhdpi': 3.0,
+  'xxxhdpi': 4.0,
+};
+
+const _androidRes = 'android/app/src/main/res';
+
 /// The `viewBox` of every master.
 const _drawing = 1024.0;
 
@@ -207,6 +218,30 @@ Future<Uint8List> _bitmap(ui.Image image) async {
   return out;
 }
 
+/// Android's launcher icons: the tile for Android 7, and the layers an adaptive icon takes,
+/// 108 dp each, with the mark inside the 66 dp circle no launcher's shape cuts into.
+List<Export> _androidIcons() => [
+  for (final MapEntry(key: density, value: scale)
+      in androidDensities.entries) ...[
+    Png(
+      '$_androidRes/mipmap-$density/ic_launcher.png',
+      _icon(48),
+      (48 * scale).round(),
+    ),
+    Png(
+      '$_androidRes/mipmap-$density/ic_launcher_foreground.png',
+      Art(master('outer-office', 72, 'dark'), scale: 0.66),
+      (108 * scale).round(),
+    ),
+    // A themed icon takes its colour from the launcher, and only the shape from this.
+    Png(
+      '$_androidRes/mipmap-$density/ic_launcher_monochrome.png',
+      Art(master('outer-office', 72, 'mono'), scale: 0.66),
+      (108 * scale).round(),
+    ),
+  ],
+];
+
 /// Outer Office's icon on its tile: the taskbar, the browser tab, the launcher.
 Art _icon(int shown, {double scale = 0.9, double corner = 0.18}) => Art(
   master('outer-office', shown, 'dark'),
@@ -273,6 +308,8 @@ List<Export> exports() {
       'web/index.html',
       () => withSplashMark(File('web/index.html').readAsStringSync()),
     ),
+
+    ..._androidIcons(),
 
     // Windows and Linux.
     const Ico('windows/runner/resources/app_icon.ico', icoSizes, _icon),
