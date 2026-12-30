@@ -11,26 +11,24 @@ use super::*;
 const PLANTED: &str = "planted-secret-0451";
 
 fn item(id: &str, title: &str, kind: &str, fields: &[(&str, &str)]) -> SeedItem {
-    let mut item = SeedItem::default();
-    item.id = id.to_owned();
-    item.title = Some(title.to_owned());
-    item.kind = kind.to_owned();
-    item.fields = fields
-        .iter()
-        .map(|(name, value)| {
-            let mut field = SeedField::default();
-            field.name = (*name).to_owned();
-            field.value = (*value).to_owned().into();
-            field
-        })
-        .collect();
-    item
+    SeedItem {
+        id: id.to_owned(),
+        title: Some(title.to_owned()),
+        kind: kind.to_owned(),
+        fields: fields
+            .iter()
+            .map(|(name, value)| SeedField {
+                name: (*name).to_owned(),
+                value: (*value).to_owned().into(),
+                ..SeedField::default()
+            })
+            .collect(),
+        ..SeedItem::default()
+    }
 }
 
 fn vault(password: Option<&str>) -> SecretKeeper {
-    let mut settings = MemorySettings::default();
-    settings.password = password.map(|password| password.to_owned().into());
-    settings.items = vec![
+    let items = vec![
         item(
             "i1",
             "forge",
@@ -43,6 +41,11 @@ fn vault(password: Option<&str>) -> SecretKeeper {
         // Its title is the ID of another.
         item("i5", "i1", "login", &[("password", "wrong")]),
     ];
+    let settings = MemorySettings {
+        password: password.map(|password| password.to_owned().into()),
+        items,
+        ..MemorySettings::default()
+    };
     keeper(Memory::try_from(settings).expect("a vault"))
 }
 
