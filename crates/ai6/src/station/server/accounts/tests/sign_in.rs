@@ -11,7 +11,7 @@ use coqui_acp_litellm::standin::Proxy;
 use coqui_acp_openwebui::standin::{KEY, OpenWebUi, Switches};
 
 use super::*;
-use crate::directorates::q::login_admin::{self as admin, SignInTo};
+use crate::directorates::q::login_admin::{self as admin, Holders, SignInTo};
 use crate::directorates::q::logins::{
     LoginRenewer, RenewEnd, assign_renewals, login_accounts, run_leases, sealed_name,
 };
@@ -80,10 +80,10 @@ pub(super) fn seal(state: &DaemonState, vault: &Vault, signed: &SignedIn, replac
         account,
         signed,
         SignInTo {
-            stations: &[
+            holders: Holders::Named(&[
                 Recipient::named(state.station_id.as_str()),
                 Recipient::named("other"),
-            ],
+            ]),
             replace,
         },
         START as f64,
@@ -550,7 +550,7 @@ fn only_an_account_that_signs_in_takes_a_sign_in_and_one_it_holds_is_replaced_on
     let signed = SignedIn::new([("api_key".to_owned(), "sk-one".to_owned())], None);
     let stations = [Recipient::named(state.station_id.as_str())];
     let to = |replace| SignInTo {
-        stations: &stations,
+        holders: Holders::Named(&stations),
         replace,
     };
     let added = |signed: &SignedIn, replace, at: i64| {
@@ -779,7 +779,7 @@ fn a_replacement_made_during_a_renewal_survives_it() {
                 account,
                 &fresh,
                 SignInTo {
-                    stations: &stations,
+                    holders: Holders::Named(&stations),
                     replace: true,
                 },
                 START as f64,
@@ -981,7 +981,7 @@ fn credentials_are_sealed_to_nobody_already_holding_them_unless_asked_and_replac
         account,
         &two,
         SignInTo {
-            stations: &[],
+            holders: Holders::AsNow,
             replace: true,
         },
         START as f64,
@@ -992,21 +992,24 @@ fn credentials_are_sealed_to_nobody_already_holding_them_unless_asked_and_replac
     let mut expected = vec![state.station_id.clone(), "other".to_owned()];
     expected.sort();
     assert_eq!(holders, expected);
-    // With nothing held and nothing named there is nobody to seal to.
-    let none = admin::add_sign_in(
+    // With nothing held and nobody named it is for every Station.
+    let unheld = AccountRef::new("gw", "unheld");
+    admin::add_sign_in(
         &own,
         "tester",
-        &AccountRef::new("gw", "unheld"),
+        &unheld,
         account,
         &two,
         SignInTo {
-            stations: &[],
+            holders: Holders::AsNow,
             replace: true,
         },
         START as f64,
     )
-    .expect_err("no holder, no Station named");
-    assert!(matches!(none, admin::AdminError::NoHolders), "{none}");
+    .unwrap();
+    let every = state.intake.logins_of_every_station().unwrap();
+    assert!(every.contains(&unheld), "{every:?}");
+    assert!(!every.contains(&reference()), "{every:?}");
 }
 
 #[test]
@@ -1024,7 +1027,7 @@ fn add_login_refuses_an_account_that_signs_in_and_points_to_sign_in() {
         account,
         admin::Source {
             from: from.path(),
-            stations: &stations,
+            holders: Holders::Named(&stations),
             replace: false,
         },
         START as f64,

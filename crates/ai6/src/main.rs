@@ -924,7 +924,8 @@ enum PoolsCommand {
         /// The home directory holding the files (default: this user's home).
         #[arg(long, value_name = "DIR")]
         from: Option<PathBuf>,
-        /// A Station that may hold the login; repeat for several (default: this Station).
+        /// A Station that may hold the login; repeat for several (default: every Station with a certificate, now or
+        /// later, or with --replace whoever may hold it now).
         #[arg(long = "station", value_name = "STATION")]
         stations: Vec<String>,
         /// Replace the login the account already holds.
@@ -948,12 +949,12 @@ enum PoolsCommand {
         /// secret is typed at the prompt.
         #[arg(long = "input", value_name = "NAME=VALUE")]
         inputs: Vec<String>,
-        /// A Station that may hold the credentials; repeat for several (default: this Station, or with --replace the
-        /// Stations that hold them now).
+        /// A Station that may hold the credentials; repeat for several (default: every Station with a certificate, now
+        /// or later, or with --replace whoever may hold them now).
         #[arg(long = "station", value_name = "STATION")]
         stations: Vec<String>,
-        /// Replace the credentials the account already holds, sealing them to the Stations that hold them now unless
-        /// `--station` names others.
+        /// Replace the credentials the account already holds, for whoever may hold them now unless `--station` names
+        /// others.
         #[arg(long)]
         replace: bool,
         /// Sign in at an address that is plain `http` to a host that is not this computer (refused otherwise): what is
@@ -961,7 +962,7 @@ enum PoolsCommand {
         #[arg(long)]
         allow_plain_http: bool,
     },
-    /// Let one more Station hold the login. Run on a host whose Station already holds it.
+    /// Let one more Station hold the login, or every one. Run on a host whose Station already holds it.
     AddStation {
         /// The pool ID.
         pool: String,
@@ -969,7 +970,11 @@ enum PoolsCommand {
         account: String,
         /// The Station to seal the login to; it must hold a Station certificate (or
         /// `uncertified_stations` in `sealing.trust`).
-        station: String,
+        #[arg(required_unless_present = "every", conflicts_with = "every")]
+        station: Option<String>,
+        /// Every Station with a certificate, also one certified later.
+        #[arg(long)]
+        every: bool,
     },
     /// Stop sealing the login to a Station, dropping its copy. Run on a host whose Station holds
     /// it. What that Station already opened stays with it, so replace the login if it is not
@@ -4528,12 +4533,20 @@ fn pools_command(
         .map_or(0.0, |elapsed| elapsed.as_secs_f64());
     if matches!(command, PoolsCommand::List) {
         let states = opened.registry.accounts().map_err(|e| e.to_string())?;
+        let every = opened
+            .registry
+            .logins_of_every_station()
+            .map_err(|e| e.to_string())?;
         let mut output = String::new();
         for state in states.iter().filter(|state| {
             state.login.is_some() || state.profile().is_some_and(|profile| profile.sealed_login)
         }) {
             let standing = match &state.login {
-                Some(login) => ai6::directorates::q::login_standing::standing(login, now),
+                Some(login) => ai6::directorates::q::login_standing::standing(
+                    login,
+                    every.contains(&state.account),
+                    now,
+                ),
                 None => "NEEDS A PERSON: no login was added".to_owned(),
             };
             output.push_str(&format!("{}\t{standing}\n", state.account));
@@ -4602,12 +4615,7 @@ fn pools_command(
                     .map(PathBuf::from)
                     .ok_or("no home directory: pass --from")?,
             };
-            let named = if stations.is_empty() {
-                vec![station.clone()]
-            } else {
-                stations
-            };
-            let recipients: Vec<Recipient> = named.iter().map(Recipient::named).collect();
+            let recipients: Vec<Recipient> = stations.iter().map(Recipient::named).collect();
             admin::add_login(
                 &vault,
                 &actor,
@@ -4615,7 +4623,7 @@ fn pools_command(
                 declared,
                 admin::Source {
                     from: &from,
-                    stations: &recipients,
+                    holders: holders(&recipients),
                     replace,
                 },
                 now,
@@ -4623,7 +4631,7 @@ fn pools_command(
             .map_err(refused)?;
             Ok(format!(
                 "Sealed {reference}'s login to {}\n",
-                named.join(", ")
+                held_by(opened.registry.as_ref(), &reference)?
             ))
         }
         PoolsCommand::SignIn {
@@ -4642,13 +4650,7 @@ fn pools_command(
                     .ok_or_else(|| format!("--input {input:?} is not NAME=VALUE"))?;
                 asked.push((name.to_owned(), value.to_owned()));
             }
-            // Replacing without naming Stations seals to whoever holds the sign-in now; adding, to this one.
-            let named = if stations.is_empty() && !replace {
-                vec![station.clone()]
-            } else {
-                stations
-            };
-            let recipients: Vec<Recipient> = named.iter().map(Recipient::named).collect();
+            let recipients: Vec<Recipient> = stations.iter().map(Recipient::named).collect();
             let plugins = ai6::station::plugins::PluginPolicy::default()
                 .into_builder()
                 .policy_handle(policy.clone())
@@ -4694,22 +4696,16 @@ fn pools_command(
                 declared,
                 &signed.credentials,
                 admin::SignInTo {
-                    stations: &recipients,
+                    holders: holders(&recipients),
                     replace,
                 },
                 now,
             )
             .map_err(refused)?;
-            let mut done = if named.is_empty() {
-                format!(
-                    "Signed {reference} in and sealed its credentials to the Stations that held them\n"
-                )
-            } else {
-                format!(
-                    "Signed {reference} in and sealed its credentials to {}\n",
-                    named.join(", ")
-                )
-            };
+            let mut done = format!(
+                "Signed {reference} in and sealed its credentials to {}\n",
+                held_by(opened.registry.as_ref(), &reference)?
+            );
             for (key, kept, written) in signed.differing(declared) {
                 done.push_str(&format!(
                     "Note: the provider keeps `{key}` as {kept:?} and the record says {written:?}; Claude Code and Codex are given the record's, so write it as {kept:?}\n"
@@ -4717,7 +4713,17 @@ fn pools_command(
             }
             Ok(done)
         }
-        PoolsCommand::AddStation { station: other, .. } => {
+        PoolsCommand::AddStation { station: None, .. } => {
+            admin::add_every_station(&vault, &actor, &reference, now).map_err(refused)?;
+            Ok(format!(
+                "{reference}'s login is now sealed to {}\n",
+                held_by(opened.registry.as_ref(), &reference)?
+            ))
+        }
+        PoolsCommand::AddStation {
+            station: Some(other),
+            ..
+        } => {
             admin::add_station(&vault, &actor, &reference, &Recipient::named(&other), now)
                 .map_err(refused)?;
             Ok(format!("{reference}'s login is now sealed to {other}\n"))
@@ -4756,6 +4762,42 @@ fn pools_command(
             }
         }
     }
+}
+
+/// Who `named` Stations are: none is whoever may hold the login now.
+fn holders(
+    named: &[ai6::directorates::q::sealing::Recipient],
+) -> ai6::directorates::q::login_admin::Holders<'_> {
+    use ai6::directorates::q::login_admin::Holders;
+    if named.is_empty() {
+        Holders::AsNow
+    } else {
+        Holders::Named(named)
+    }
+}
+
+/// Who holds `account`'s login, as a person reads it.
+fn held_by(
+    registry: &dyn ai6::RegistryBackend,
+    account: &ai6::AccountRef,
+) -> Result<String, String> {
+    let stations = registry
+        .accounts()
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .find(|state| state.account == *account)
+        .and_then(|state| state.login)
+        .map(|login| login.stations.join(", "))
+        .unwrap_or_default();
+    let every = registry
+        .logins_of_every_station()
+        .map_err(|error| error.to_string())?
+        .contains(account);
+    Ok(if every {
+        format!("every Station with a certificate: {stations}")
+    } else {
+        stations
+    })
 }
 
 fn quarantine_command(

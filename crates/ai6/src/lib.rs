@@ -269,8 +269,8 @@ pub use directorates::registry::assistant_log::{
 pub use directorates::registry::backend::{
     AccessTokenStore, AccountStore, AgentRecordStore, AgentRoleStore, ApprovalStore,
     AssistantLogStore, AuditStore, BriefStore, CableStore, ClearanceStore, Limited, LogbookStore,
-    QuarantineStore, RegistryBackend, RunContextStore, RunStore, SealedStore, SleeperStore,
-    SourceStore, StationStore, TimelineStore, UsageStore, VettingStore,
+    LoginReachStore, QuarantineStore, RegistryBackend, RunContextStore, RunStore, SealedStore,
+    SleeperStore, SourceStore, StationStore, TimelineStore, UsageStore, VettingStore,
 };
 pub use directorates::registry::bona_fides::{
     LibraryPin, Origin, PinCheck, PinSet, PluginProfile, Provenance, PublisherKey, Require,

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use crate::directorates::q::login_admin::{Commands, apply_requests};
+use crate::directorates::q::login_admin::{Commands, apply_requests, reach_every};
 use crate::directorates::q::logins::{
     LoginNotice, NoAccountReader, NoticeKind, RunLogin, Synced, assign_renewals, login_accounts,
     round_clock, run_leases, sealed_name,
@@ -598,6 +598,12 @@ pub(super) fn run_renewals(state: &DaemonState) {
     match apply_requests(vault, &logins, commands, round_now(state)) {
         Ok(notices) => notices.iter().for_each(|notice| tell(state, notice)),
         Err(error) => tracing::warn!(%error, "requested login changes did not run"),
+    }
+    match reach_every(vault, round_now(state)) {
+        Ok(notices) => notices.iter().for_each(|notice| tell(state, notice)),
+        Err(error) => {
+            tracing::warn!(%error, "logins for every Station were not sealed to those certified since");
+        }
     }
 }
 

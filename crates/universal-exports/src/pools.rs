@@ -4,7 +4,7 @@
 //! It is read from the accounts Stations record in the Registry. It never carries a
 //! credential, the secret holding one, or the directory of a login.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub use ai6::wire::pools::{AddStation, BoardClaim, BoardLoginRequest};
 use ai6::{AccountRef, AccountState, AuditRecord};
@@ -56,6 +56,9 @@ pub struct BoardUsageRead {
 pub struct BoardLogin {
     /// The Stations it is sealed to.
     pub stations: Vec<String>,
+    /// Whether it is for every Station with a certificate, also one certified later, and `stations` only who holds it
+    /// today.
+    pub every_station: bool,
     /// When it ends, as Unix seconds, when its files say.
     pub expires_at: Option<f64>,
     /// When a renewed copy last reached the Registry, as Unix seconds.
@@ -82,6 +85,7 @@ pub struct BoardLogin {
 fn board_login(
     login: Option<&ai6::LoginState>,
     sealed: bool,
+    every_station: bool,
     account: &AccountRef,
     handler: &str,
     kind: &str,
@@ -98,6 +102,7 @@ fn board_login(
     let Some(login) = login else {
         return sealed.then(|| BoardLogin {
             stations: Vec::new(),
+            every_station,
             expires_at: None,
             renewed_at: None,
             renewal_held_by: None,
@@ -113,6 +118,7 @@ fn board_login(
     let lease = login.leased_at(now);
     Some(BoardLogin {
         stations: login.stations.clone(),
+        every_station,
         expires_at: login.expires_at,
         renewed_at: login.renewed_at,
         renewal_held_by: lease.map(|lease| lease.station.clone()),
@@ -209,18 +215,27 @@ pub struct PoolBoard {
 }
 
 /// The board entry for `state` at `now`, if a Station declared the account for `operation`.
-fn board_account(state: AccountState, operation: &str, now: f64) -> Option<BoardAccount> {
+fn board_account(
+    state: AccountState,
+    every: &BTreeSet<AccountRef>,
+    operation: &str,
+    now: f64,
+) -> Option<BoardAccount> {
     let profile = state.profile()?;
     if !profile.operations.iter().any(|id| id == operation) {
         return None;
     }
-    Some(entry(state, Some(profile), Some(operation), now))
+    Some(entry(state, every, Some(profile), Some(operation), now))
 }
 
 /// The entry for an account no Operation draws from, which only Moneypenny's routes (and
 /// anything else that belongs to no Operation) use: shown while it is limited or has a quota
 /// window to show.
-fn assistant_account(state: AccountState, now: f64) -> Option<BoardAccount> {
+fn assistant_account(
+    state: AccountState,
+    every: &BTreeSet<AccountRef>,
+    now: f64,
+) -> Option<BoardAccount> {
     let profile = state.profile();
     if profile.as_ref().is_some_and(|p| !p.operations.is_empty()) {
         return None;
@@ -229,12 +244,14 @@ fn assistant_account(state: AccountState, now: f64) -> Option<BoardAccount> {
     if !limited && state.sign_in_needed.is_none() && state.windows.is_empty() {
         return None;
     }
-    Some(entry(state, profile, None, now))
+    Some(entry(state, every, profile, None, now))
 }
 
-/// `state` as an entry, its own Runs being those of `operation` (none: of no Operation).
+/// `state` as an entry, its own Runs being those of `operation` (none: of no Operation). `every` are the accounts whose
+/// login is for every Station.
 fn entry(
     state: AccountState,
+    every: &BTreeSet<AccountRef>,
     profile: Option<ai6::AccountProfile>,
     operation: Option<&str>,
     now: f64,
@@ -255,6 +272,7 @@ fn entry(
     let login = board_login(
         state.login.as_ref(),
         sealed,
+        every.contains(&state.account),
         &state.account,
         &handler,
         &kind,
@@ -324,15 +342,20 @@ pub(crate) async fn assistant_pools(
     .await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let now = unix_timestamp()?;
-    let book = tokio::task::spawn_blocking(move || registry.account_book(now))
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(|_| ApiError::internal())?;
+    let (book, every) = tokio::task::spawn_blocking(move || {
+        std::io::Result::Ok((
+            registry.account_book(now)?,
+            registry.logins_of_every_station()?,
+        ))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::internal())?;
     Ok(Json(PoolBoard {
         accounts: book
             .accounts
             .into_iter()
-            .filter_map(|state| assistant_account(state, book.now))
+            .filter_map(|state| assistant_account(state, &every, book.now))
             .collect(),
         operation_id: String::new(),
     }))
@@ -403,15 +426,20 @@ pub(crate) async fn operation_pools(
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let now = unix_timestamp()?;
     let operation = operation.to_string();
-    let book = tokio::task::spawn_blocking(move || registry.account_book(now))
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(|_| ApiError::internal())?;
+    let (book, every) = tokio::task::spawn_blocking(move || {
+        std::io::Result::Ok((
+            registry.account_book(now)?,
+            registry.logins_of_every_station()?,
+        ))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::internal())?;
     Ok(Json(PoolBoard {
         accounts: book
             .accounts
             .into_iter()
-            .filter_map(|state| board_account(state, &operation, book.now))
+            .filter_map(|state| board_account(state, &every, &operation, book.now))
             .collect(),
         operation_id: operation,
     }))
@@ -462,10 +490,12 @@ pub(crate) async fn read_usage(
     let deadline = std::time::Instant::now() + gateway.config.unex().gateway.usage_wait.0;
     loop {
         let (looking, target) = (registry.clone(), account.clone());
-        let states = tokio::task::spawn_blocking(move || looking.accounts())
-            .await
-            .map_err(|_| ApiError::internal())?
-            .map_err(|_| ApiError::internal())?;
+        let (states, every) = tokio::task::spawn_blocking(move || {
+            std::io::Result::Ok((looking.accounts()?, looking.logins_of_every_station()?))
+        })
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?;
         let state = states
             .into_iter()
             .find(|state| state.account == target)
@@ -482,7 +512,7 @@ pub(crate) async fn read_usage(
             } else {
                 StatusCode::ACCEPTED
             };
-            let entry = board_account(state, &operation.to_string(), unix_timestamp()?)
+            let entry = board_account(state, &every, &operation.to_string(), unix_timestamp()?)
                 .ok_or_else(|| ApiError::from(GatewayError::NotFound))?;
             return Ok((status, Json(entry)));
         }

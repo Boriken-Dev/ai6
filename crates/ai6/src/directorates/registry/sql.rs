@@ -76,6 +76,7 @@ mod lifetimes;
 mod logbook;
 #[cfg(test)]
 mod logbook_tests;
+mod login_reach;
 mod mend;
 #[cfg(test)]
 mod mend_tests;
@@ -439,6 +440,15 @@ fn records_lifetimes() -> io::Result<RecordSchema> {
 fn records_account_logins() -> io::Result<RecordSchema> {
     Ok(RecordSchema::builder("ai6_records_account_logins", 1)
         .table(&account_logins::TABLE)
+        .require_hold()
+        .build()?)
+}
+
+/// The logins every certified Station may hold: as [`records_stops`], a table a later build added
+/// without moving a row, which an earlier build leaves alone.
+fn records_login_reach() -> io::Result<RecordSchema> {
+    Ok(RecordSchema::builder("ai6_records_login_reach", 1)
+        .table(&login_reach::TABLE)
         .require_hold()
         .build()?)
 }

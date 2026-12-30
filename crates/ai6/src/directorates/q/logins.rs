@@ -941,8 +941,10 @@ impl RunLogin {
                 "it ends sooner than the Registry's",
             ));
         }
-        // A copy made from a revision since replaced is kept only if it plainly ends later.
+        // A copy made from a revision since replaced is kept only if it plainly ends later, or if the newer
+        // revision only changed who holds the login.
         let newest = held.revision == self.revision
+            || current.digest() == self.digest
             || matches!((ours, theirs), (Some(ours), Some(theirs)) if ours > theirs);
         if !newest {
             self.rewrite(&held)?;
