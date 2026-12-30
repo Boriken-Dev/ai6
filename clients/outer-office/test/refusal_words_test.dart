@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:guatiao_flutter/guatiao_flutter.dart';
-import 'package:outer_office/forms/form_host.dart';
+import 'package:outer_office/forms/form_model.dart';
 import 'package:outer_office/forms/refusal_words.dart';
 
 /// A refusal is worded from its keyword and limit, for every keyword the record forms use and

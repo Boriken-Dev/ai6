@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
-import 'package:outer_office/forms/form_host.dart';
+import 'package:outer_office/forms/form_model.dart';
 
 const _held = 'Set; type to replace it';
 
@@ -64,7 +65,7 @@ void main() {
       addTearDown(model.dispose);
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(body: OoFormView(model: model)),
+          home: Scaffold(body: CaneyForm(model: model)),
         ),
       );
       await tester.pumpAndSettle();

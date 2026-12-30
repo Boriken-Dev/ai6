@@ -189,6 +189,9 @@ extension MissionBoardBoardRoster on MissionBoard {
     );
   }
 
+  /// What [loadRecordForm] has already read for `kind`; null before that.
+  RecordFormSpec? knownRecordForm(String kind) => _recordForms[kind];
+
   /// How records of one kind are shown, from the type that declares them; read once.
   Future<RecordFormSpec> loadRecordForm(String kind, {String? path}) async {
     final cacheKey = path ?? kind;

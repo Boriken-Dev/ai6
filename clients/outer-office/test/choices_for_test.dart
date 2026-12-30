@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
-import 'package:outer_office/forms/form_host.dart';
+import 'package:outer_office/forms/form_model.dart';
 import 'package:outer_office/roster/provider_parts.dart';
 
 /// What a field offers may depend on its neighbours: the slot says which.
@@ -41,7 +42,7 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: SingleChildScrollView(
-              child: OoFormView(
+              child: CaneyForm(
                 model: model,
                 choicesFor: (slot) {
                   if (slot.format == 'used:model') {

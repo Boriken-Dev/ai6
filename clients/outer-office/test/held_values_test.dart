@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:outer_office/forms/form_host.dart';
+import 'package:outer_office/forms/form_model.dart';
 import 'package:outer_office/roster/provider_parts.dart';
 import 'package:outer_office/roster/reported_providers.dart';
 
@@ -175,6 +175,7 @@ void main() {
   testWidgets('a pool whose account of an unknown kind has every text held '
       'is saved as it was when another account is changed', (tester) async {
     final record = <String, Object?>{
+      'handler': 'claude',
       'account': {
         'three': {'kind': 'ghost-kind', 'settings': _allHeld},
         'four': {
@@ -189,6 +190,7 @@ void main() {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(roster.records['pools/k'], {
+      'handler': 'claude',
       'account': {
         'three': {'kind': 'ghost-kind', 'settings': _allHeld},
         'four': {

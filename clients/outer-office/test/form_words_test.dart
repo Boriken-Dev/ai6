@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
-import 'package:outer_office/forms/form_host.dart';
+import 'package:outer_office/forms/form_model.dart';
 
 /// A number the gateway's schema gives a unit by its `format` shows that unit, with no hint from
 /// the form: the app writes none.
@@ -20,7 +21,7 @@ void main() {
     addTearDown(model.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        home: Scaffold(body: OoFormView(model: model)),
+        home: Scaffold(body: CaneyForm(model: model)),
       ),
     );
     expect(find.text('seconds'), findsOneWidget);
