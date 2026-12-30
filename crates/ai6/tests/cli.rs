@@ -1469,6 +1469,33 @@ fn identity_and_peers_work_on_a_state_directory_with_the_source_address_shown() 
     assert!(!run(&["peer", "accept", &stranger.fingerprint().to_string()]).0);
 }
 
+/// A mistyped path would otherwise pass for a host whose policy is the default one.
+#[test]
+fn a_peer_command_says_that_its_database_does_not_exist() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = bootstrap(dir.path(), "[provider]\nlocation = \"sqlite:absent.db\"\n");
+    let waiting = || {
+        let output = ai6()
+            .args(["peer", "waiting", "--config"])
+            .arg(&file)
+            .output()
+            .expect("the AI6 command should start");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{error}");
+        error
+    };
+    let error = waiting();
+    assert!(
+        error.contains("no database at") && error.contains("absent.db"),
+        "{error}"
+    );
+    assert!(!dir.path().join("absent.db").exists());
+    let location = format!("sqlite:{}", dir.path().join("absent.db").display());
+    drop(ai6::SqlProvider::open(&location).unwrap());
+    let error = waiting();
+    assert!(!error.contains("no database at"), "{error}");
+}
+
 #[test]
 fn agents_are_quarantined_listed_and_released() {
     let dir = tempfile::tempdir().unwrap();
