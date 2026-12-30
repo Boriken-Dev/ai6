@@ -517,13 +517,14 @@ impl RunnerLink {
 
     /// Launches a harness on the runner under `key`, and answers what it reports with the
     /// Run that drives it. With `cables`, the runner gives the harness a Cable endpoint and
-    /// `cables` answers what it relays.
+    /// `cables` answers what it relays. `told` makes of the runner's refusal what may be said of it.
     pub(crate) fn launch(
         &self,
         key: &str,
         handler: &HandlerSpec,
         launch: Launch,
         cables: Option<Arc<dyn ExtensionHandler>>,
+        told: &dyn Fn(String) -> String,
     ) -> Result<(RunReport, AcpRun), String> {
         let connection = self.connect().map_err(|Unreachable(why)| why)?;
         let relayed = cables.is_some();
@@ -564,7 +565,7 @@ impl RunnerLink {
             }
         }
         let run = AcpRun::connect(connection.lines, options, connection.on_close)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| told(error.to_string()))?;
         let info = run.start_info().unwrap_or_default();
         let report = RunReport {
             key: key.to_owned(),

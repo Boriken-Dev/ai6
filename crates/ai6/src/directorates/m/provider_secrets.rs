@@ -6,7 +6,8 @@
 //! token): which fields hold one, what they may hold, and what a read of the record shows.
 //!
 //! A field is secret-bearing when the provider's own schema marks it a secret ([`is_secret`]) or the record's
-//! `secret_fields` names it; no name is assumed. Such a field holds a **reference**,
+//! `secret_fields` names it. Of a key the schema declares no field for (one of an open table, as an environment), the
+//! name decides ([`credential_name`]). Such a field holds a **reference**,
 //! `{ provider = "file", key = "..." }` or `{ secret = "name" }`, read when the provider is
 //! built and used in memory only. A literal there still works and is listed by name.
 //! Anything that shows the record shows a reference as it is and a literal as [`REDACTED`], and a
@@ -22,6 +23,7 @@ use guatiao::{List, Map, TryAsMut, TryAsRef, Value};
 pub use zeroize::Zeroizing;
 
 use crate::bootstrap::SecretRef;
+use crate::directorates::m::config::ConfigRecord;
 
 /// What a secret-bearing literal is shown as.
 pub const REDACTED: &str = "<redacted>";
@@ -75,13 +77,114 @@ pub fn in_place(schema: &Value) -> Cow<'_, Value> {
     Cow::Borrowed(schema)
 }
 
+/// Whether a setting called `name` says it holds a credential: its last word does (`bind_password`,
+/// `GITHUB_TOKEN`, `apiKey`), so what only speaks of one (`context_tokens`, `token_budget`,
+/// `password_file`) does not.
+#[must_use]
+pub fn credential_name(name: &str) -> bool {
+    let mut words = vec![String::new()];
+    let mut lower = false;
+    for letter in name.chars() {
+        if !letter.is_alphanumeric() || (lower && letter.is_uppercase()) {
+            words.push(String::new());
+        }
+        lower = letter.is_lowercase();
+        if letter.is_alphanumeric()
+            && let Some(word) = words.last_mut()
+        {
+            word.extend(letter.to_lowercase());
+        }
+    }
+    // `TOKEN_2` is a token as `TOKEN` is.
+    words.retain(|word| !word.is_empty() && !word.chars().all(|letter| letter.is_ascii_digit()));
+    let Some((last, before)) = words.split_last() else {
+        return false;
+    };
+    let ends = |endings: &[&str]| endings.iter().any(|ending| last.ends_with(ending));
+    ends(&[
+        "password",
+        "passwd",
+        "passphrase",
+        "secret",
+        "token",
+        "credential",
+        "credentials",
+        "authorization",
+        "apikey",
+        "privatekey",
+        "secretkey",
+    ]) || (last == "key"
+        && before.last().is_some_and(|word| {
+            ["api", "private", "secret", "access", "session"].contains(&word.as_str())
+        }))
+        || (last == "session" && before.is_empty())
+}
+
+/// The field `kind` declares under `key`; of a value that may have several shapes, one that says it is a
+/// secret wins.
+#[must_use]
+pub fn declared<'a>(kind: Kind<'a>, key: &str) -> Option<FieldRef<'a>> {
+    let mut found = None;
+    let mut take = |field: Option<FieldRef<'a>>| {
+        if let Some(field) = field
+            && (found.is_none() || is_secret(&field))
+        {
+            found = Some(field);
+        }
+    };
+    match kind {
+        // The key that tells the arms apart is declared as well.
+        Kind::Variant { .. } => kind
+            .arms()
+            .for_each(|arm| take(SchemaRef::new(arm.as_value()).and_then(|arm| arm.find(key)))),
+        Kind::Union(_) => kind
+            .alternatives()
+            .for_each(|kind| take(declared(kind, key))),
+        _ => take(kind.fields().find(|field| field.key() == key)),
+    }
+    found
+}
+
+/// The kinds `field` describes a value by: its own, and that of a table where it declares fields without saying that
+/// it is one, as a schema with no `type` does.
+fn kinds_of<'a>(field: &FieldRef<'a>) -> impl Iterator<Item = Kind<'a>> + use<'a> {
+    let kind = field.kind();
+    let schema = field.as_value();
+    let untold = !matches!(kind, Kind::Map(_))
+        && TryAsRef::<Map>::try_as_ref(schema)
+            .is_some_and(|schema| schema.get(vocab::PROPERTIES).is_some());
+    std::iter::once(kind).chain(untold.then_some(Kind::Map(schema)))
+}
+
+/// The schemas `kind` gives for what a list holds (`listed`), or for what a table holds under a key it declares no
+/// field for.
+fn within<'a>(kind: Kind<'a>, listed: bool, found: &mut Vec<FieldRef<'a>>) {
+    let inner = match kind {
+        Kind::Union(_) => {
+            kind.alternatives()
+                .for_each(|kind| within(kind, listed, found));
+            return;
+        }
+        Kind::List { items, .. } if listed => Some(items),
+        Kind::Map(table) | Kind::MapOf(table) if !listed => TryAsRef::<Map>::try_as_ref(table)
+            .and_then(|table| table.get(vocab::ADDITIONAL_PROPERTIES)),
+        _ => None,
+    };
+    found.extend(inner.and_then(|schema| FieldRef::new("", schema)));
+}
+
 /// Which fields of a provider's configuration hold a credential.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct SecretBearing<'a> {
-    /// The provider's configuration schema, when one is known.
-    pub schema: Option<&'a guatiao::Value>,
-    /// The record's `secret_fields`.
+    /// The configuration schema of each provider that may take the configuration, of those that are known. A field one
+    /// of them marks is a secret; the name of a key decides only where none of them declares it, and with no schema
+    /// it decides nothing.
+    pub schemas: &'a [&'a Value],
+    /// The fields named as secrets beside them: the record's `secret_fields`.
     pub listed: &'a [String],
+    /// The keys of the configuration that are the record's own, where it holds the settings beside them: no name
+    /// of these, or in them, is judged.
+    pub own: &'a [&'a str],
 }
 
 /// One step to a value inside a configuration: a key of a table, or the position in a list.
@@ -189,6 +292,86 @@ fn leaves(value: &Value, path: &mut Path, found: &mut Vec<Path>) {
     }
 }
 
+/// Where the tables in `config` that write a secret with the `inline` provider stand, at any depth.
+fn inline_paths(config: &Map) -> Vec<Path> {
+    fn look(value: &Value, path: &mut Path, found: &mut Vec<Path>) {
+        if let Some(entries) = TryAsRef::<List>::try_as_ref(value) {
+            for (at, entry) in entries.iter().enumerate() {
+                path.push(Step::Index(at));
+                look(entry, path, found);
+                path.pop();
+            }
+        } else if let Some(table) = TryAsRef::<Map>::try_as_ref(value) {
+            if is_inline(table) {
+                found.push(path.clone());
+                return;
+            }
+            for entry in table.iter() {
+                path.push(Step::Key(entry.key().to_owned()));
+                look(entry.value(), path, found);
+                path.pop();
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for entry in config.iter() {
+        let mut path = vec![Step::Key(entry.key().to_owned())];
+        look(entry.value(), &mut path, &mut found);
+    }
+    found
+}
+
+/// Whether `table` is a secret written with the `inline` provider: `{ provider = "inline", value = "..." }`.
+#[must_use]
+pub fn is_inline(table: &Map) -> bool {
+    table
+        .get("provider")
+        .and_then(TryAsRef::<str>::try_as_ref)
+        .is_some_and(|provider| provider == "inline")
+        && table.get("value").is_some()
+}
+
+/// Where `config` writes a secret with the `inline` provider, as dotted paths (a list's entry by its position).
+#[must_use]
+pub fn inline_places(config: &Map) -> Vec<String> {
+    inline_paths(config)
+        .iter()
+        .map(|path| path.iter().map(Step::text).collect::<Vec<_>>().join("."))
+        .collect()
+}
+
+/// Refuses `settings`, a record of `record`, when they write a secret with the `inline` provider, which keeps its text
+/// in the record.
+///
+/// # Errors
+///
+/// The setting and what to write in its place, never the text.
+pub fn refuse_inline(record: ConfigRecord, settings: &Map) -> Result<(), String> {
+    let Some(at) = inline_places(settings).into_iter().next() else {
+        return Ok(());
+    };
+    let sealed = match record {
+        ConfigRecord::SecretProvider
+        | ConfigRecord::Operation
+        | ConfigRecord::Theater
+        | ConfigRecord::Agent => ", which is sealed when the record is saved",
+        _ => "",
+    };
+    Err(format!(
+        "{at}: a record takes no `inline` secret. Type the text itself{sealed}, or name a stored secret as {{ secret = \"<name>\" }}"
+    ))
+}
+
+/// Whether what stands under a credential's name can be the credential: a text, a reference to one, or a list of
+/// those. A table of settings is looked into instead.
+fn may_be_credential(value: &Value) -> bool {
+    if let Some(entries) = TryAsRef::<List>::try_as_ref(value) {
+        return entries.iter().any(may_be_credential);
+    }
+    TryAsRef::<str>::try_as_ref(value).is_some()
+        || <SecretRef as guatiao::FromValue>::from_value(value).is_ok()
+}
+
 /// Whether `value` holds a reference to a secret, at any depth.
 pub(crate) fn names_a_secret(value: &Value) -> bool {
     let mut found = Vec::new();
@@ -250,85 +433,125 @@ impl SecretBearing<'_> {
     /// (an entry of a list whose items the schema marks, or a field of the tables a list holds). Redaction, the
     /// move into a sealed secret and the read of a reference all go where this says, so they cannot disagree.
     fn marked(&self, config: &Map) -> Vec<Path> {
-        let schema = self.schema.map(in_place);
-        let declared: Vec<FieldRef<'_>> = schema
-            .as_deref()
-            .and_then(SchemaRef::new)
-            .map(|schema| schema.fields().collect())
-            .unwrap_or_default();
+        self.walked(config, true)
+    }
+
+    /// [`marked`](Self::marked), the keys no schema declares judged by their name only when `named` says so.
+    fn walked(&self, config: &Map, named: bool) -> Vec<Path> {
+        let schemas: Vec<Cow<'_, Value>> =
+            self.schemas.iter().map(|schema| in_place(schema)).collect();
+        let kinds: Vec<Kind<'_>> = schemas
+            .iter()
+            .filter_map(|schema| FieldRef::new("", schema))
+            .flat_map(|schema| kinds_of(&schema))
+            .collect();
         let mut found = Vec::new();
-        self.look(config, &declared, &mut Vec::new(), &mut found);
+        for entry in config.iter() {
+            let named = named && !kinds.is_empty() && !self.own.contains(&entry.key());
+            let mut path = vec![Step::Key(entry.key().to_owned())];
+            self.look(entry.value(), &kinds, named, &mut path, &mut found);
+        }
         found
     }
 
+    /// The walk of `value`, which stands under the last key of `path` in a table that `kinds` describe.
     fn look(
         &self,
-        config: &Map,
-        declared: &[FieldRef<'_>],
+        value: &Value,
+        kinds: &[Kind<'_>],
+        named: bool,
         path: &mut Path,
         found: &mut Vec<Path>,
     ) {
-        for entry in config.iter() {
-            let field: &str = entry.key();
-            let property = declared.iter().find(|property| property.key() == field);
-            let marked = property.is_some_and(is_secret);
-            path.push(Step::Key(field.to_owned()));
-            if marked || self.listed.iter().any(|name| name == field) {
-                found.push(path.clone());
-            } else {
-                self.look_into(field, entry.value(), property.copied(), path, found);
-            }
-            path.pop();
+        let field = field_of(path);
+        let mut fields: Vec<FieldRef<'_>> = kinds
+            .iter()
+            .filter_map(|kind| declared(*kind, field))
+            .collect();
+        let undeclared = fields.is_empty();
+        if undeclared {
+            kinds
+                .iter()
+                .for_each(|kind| within(*kind, false, &mut fields));
+        }
+        if fields.iter().any(is_secret)
+            || self.listed.iter().any(|name| name == field)
+            || (named && undeclared && credential_name(field) && may_be_credential(value))
+        {
+            found.push(path.clone());
+        } else {
+            self.look_into(value, &fields, named, path, found);
         }
     }
 
-    /// [`marked`](Self::marked) of what an unmarked `field` holds: a table's fields, and each entry of a list by
+    /// The walk of what an unmarked field that `fields` describe holds: a table's keys, and each entry of a list by
     /// the schema of its items.
     fn look_into(
         &self,
-        field: &str,
         value: &Value,
-        property: Option<FieldRef<'_>>,
+        fields: &[FieldRef<'_>],
+        named: bool,
         path: &mut Path,
         found: &mut Vec<Path>,
     ) {
+        let kinds: Vec<Kind<'_>> = fields.iter().flat_map(kinds_of).collect();
         if let Some(inner) = TryAsRef::<Map>::try_as_ref(value) {
-            let nested: Vec<FieldRef<'_>> = property
-                .map(|property| property.kind().fields().collect())
-                .unwrap_or_default();
-            self.look(inner, &nested, path, found);
+            // The name of a stored secret, as `{ secret = "name" }` holds it, is no credential.
+            let named = named
+                && !matches!(
+                    <SecretRef as guatiao::FromValue>::from_value(value),
+                    Ok(SecretRef::Named(_))
+                );
+            for entry in inner.iter() {
+                path.push(Step::Key(entry.key().to_owned()));
+                self.look(entry.value(), &kinds, named, path, found);
+                path.pop();
+            }
         } else if let Some(entries) = TryAsRef::<List>::try_as_ref(value) {
-            let item = property
-                .and_then(|property| TryAsRef::<Map>::try_as_ref(property.as_value()))
-                .and_then(|schema| schema.get("items"))
-                .and_then(|items| FieldRef::new(field, items));
+            let mut items = Vec::new();
+            kinds
+                .iter()
+                .for_each(|kind| within(*kind, true, &mut items));
             for (at, entry) in entries.iter().enumerate() {
                 path.push(Step::Index(at));
-                if item.as_ref().is_some_and(is_secret) {
+                if items.iter().any(is_secret) {
                     found.push(path.clone());
                 } else {
-                    self.look_into(field, entry, item, path, found);
+                    self.look_into(entry, &items, named, path, found);
                 }
                 path.pop();
             }
         }
     }
 
-    /// Where each text a secret-bearing value holds stands: [`marked`](Self::marked), then the texts in what it holds.
-    fn texts(&self, config: &Map) -> Vec<Path> {
+    /// Where each text a secret-bearing value holds stands: [`walked`](Self::walked), then the texts in what it
+    /// holds, and those of each `inline` secret whatever setting it is in.
+    fn texts(&self, config: &Map, named: bool) -> Vec<Path> {
         let mut found = Vec::new();
-        for mut path in self.marked(config) {
+        for mut path in self.walked(config, named) {
             if let Some(value) = value_at(config, &path) {
                 leaves(value, &mut path, &mut found);
             }
         }
+        for mut path in inline_paths(config) {
+            let table = value_at(config, &path).and_then(TryAsRef::<Map>::try_as_ref);
+            for entry in table.into_iter().flat_map(|table| table.iter()) {
+                if entry.key() != "provider" {
+                    path.push(Step::Key(entry.key().to_owned()));
+                    leaves(entry.value(), &mut path, &mut found);
+                    path.pop();
+                }
+            }
+        }
+        let mut seen = BTreeSet::new();
+        found.retain(|path| seen.insert(path.iter().map(Step::text).collect::<Vec<_>>()));
         found
     }
 
     /// `config` with each secret-bearing literal replaced by [`REDACTED`], in lists and tables too; a reference
     /// stays.
     pub fn redact(&self, config: &mut Map) {
-        for path in self.texts(config) {
+        for path in self.texts(config, true) {
             if let Some(value) = value_at_mut(config, &path) {
                 *value = Value::from(REDACTED);
             }
@@ -383,7 +606,32 @@ impl SecretBearing<'_> {
     /// table, or the position in a list as digits) and the text: the places [`SecretBearing::redact`] hides, read-only
     /// so no copy of a value is made. [`set_at`] takes such a path.
     pub fn literal_paths(&self, config: &Map) -> Vec<(Vec<String>, Zeroizing<String>)> {
-        self.texts(config)
+        self.paths(config, true)
+    }
+
+    /// [`literal_paths`](Self::literal_paths) without the texts under a key that only its name says is a credential's.
+    pub fn declared_literal_paths(&self, config: &Map) -> Vec<(Vec<String>, Zeroizing<String>)> {
+        self.paths(config, false)
+    }
+
+    /// The settings of `config` that hold a credential written in it, by the steps that lead to each: the places of
+    /// [`literal_paths`](Self::literal_paths), and of an `inline` secret the setting it is.
+    pub fn literal_places(&self, config: &Map) -> Vec<Vec<String>> {
+        let mut inline: Vec<Path> = inline_paths(config);
+        let mut found: Vec<Path> = self
+            .texts(config, true)
+            .into_iter()
+            .filter(|path| !inline.iter().any(|inline| path.starts_with(inline)))
+            .collect();
+        found.append(&mut inline);
+        found
+            .iter()
+            .map(|path| path.iter().map(Step::text).collect())
+            .collect()
+    }
+
+    fn paths(&self, config: &Map, named: bool) -> Vec<(Vec<String>, Zeroizing<String>)> {
+        self.texts(config, named)
             .into_iter()
             .filter_map(|path| {
                 let text = value_at(config, &path).and_then(TryAsRef::<str>::try_as_ref)?;
@@ -397,7 +645,7 @@ impl SecretBearing<'_> {
 
     /// The credential fields of `config` written as a literal, by name, so the report can list them.
     pub fn literals(&self, config: &Map) -> BTreeSet<String> {
-        self.texts(config)
+        self.texts(config, true)
             .iter()
             .map(|path| field_of(path).to_owned())
             .collect()
@@ -451,8 +699,8 @@ pub fn changed_beside_credentials(
 ) -> Vec<String> {
     let (mut sent, mut stored) = blank(credentials, sent, stored);
     let held = SecretBearing {
-        schema: None,
         listed: held,
+        ..SecretBearing::default()
     };
     for path in held.marked(&sent) {
         if value_at(&sent, &path).is_some_and(holds_typed) {
@@ -795,20 +1043,12 @@ mod tests {
             .to_vec()
     }
 
-    fn schema() -> guatiao::Value {
-        guatiao_serde::from_serde(
-            json!({"type": "object", "properties": {"inner": {"type": "object",
-                "properties": {"name": {"type": "string", "x-sensitive": true}}}}}),
-        )
-        .unwrap()
-    }
-
     #[test]
     fn a_literal_is_shown_redacted_and_a_reference_as_it_is_at_any_depth() {
         let list = listed();
         let bearing = SecretBearing {
-            schema: None,
             listed: &list,
+            ..SecretBearing::default()
         };
         let mut shown = config();
         bearing.redact(&mut shown);
@@ -821,20 +1061,184 @@ mod tests {
     }
 
     #[test]
-    fn the_schema_marks_fields_with_no_list_and_no_name_is_assumed() {
-        let marked = schema();
+    fn the_schema_marks_its_fields_and_the_name_decides_for_a_key_it_does_not_declare() {
+        let marked: Value = guatiao_serde::from_serde(json!({"type": "object", "properties": {
+            "url": {"type": "string"},
+            "bind_password": {"type": "string"},
+            "inner": {"type": "object", "properties": {
+                "name": {"type": "string", "x-sensitive": true}}}}}))
+        .unwrap();
         let bearing = SecretBearing {
-            schema: Some(&marked),
-            listed: &[],
+            schemas: &[&marked],
+            ..SecretBearing::default()
         };
         let mut shown = config();
         bearing.redact(&mut shown);
         assert_eq!(text(&shown, "inner.name"), Some(REDACTED));
-        // `bind_password` is named by neither: shown as written.
+        // `bind_password` is declared and not marked: shown as written. `token` is not declared.
         assert_eq!(text(&shown, "bind_password"), Some(PLANTED));
+        assert_eq!(text(&shown, "inner.token"), Some(REDACTED));
+        assert_eq!(text(&shown, "url"), Some("ldaps://dc"));
         assert_eq!(
             bearing.literals(&config()).into_iter().collect::<Vec<_>>(),
-            ["name"]
+            ["name", "token"]
+        );
+        // The caller that reads no such key back asks for the marked ones alone.
+        assert_eq!(
+            bearing
+                .declared_literal_paths(&config())
+                .into_iter()
+                .map(|(path, _)| path.join("."))
+                .collect::<Vec<_>>(),
+            ["inner.name"]
+        );
+        // With no schema a name decides nothing, and what is the record's own is not judged.
+        let mut shown = config();
+        SecretBearing::default().redact(&mut shown);
+        assert_eq!(Value::from(shown), Value::from(config()));
+        let own = SecretBearing {
+            own: &["inner"],
+            ..bearing
+        };
+        let mut shown = config();
+        own.redact(&mut shown);
+        assert_eq!(text(&shown, "inner.token"), Some(PLANTED));
+    }
+
+    /// The schema of an open table says what its values are and names none of its keys, whatever the table is under:
+    /// a choice, a list or another open table.
+    #[test]
+    fn a_key_of_an_open_table_is_a_credential_by_its_name() {
+        let schema: Value = guatiao_serde::from_serde(json!({"type": "object", "properties": {
+            "env": {"type": "object", "additionalProperties": {"type": "string"}},
+            "meta": {"type": "object"},
+            "maybe": {"anyOf": [{"type": "object", "additionalProperties": {"type": "string"}},
+                {"type": "null"}]},
+            "ways": {"type": "object", "additionalProperties": {"type": "object", "properties": {
+                "api_token": {"type": "string"},
+                "door": {"type": "string", "writeOnly": true}}}},
+            "pins": {"type": "object", "additionalProperties": {"type": "string", "x-sensitive": true}},
+            "session": {"type": "string"}}}))
+        .unwrap();
+        let bearing = SecretBearing {
+            schemas: &[&schema],
+            ..SecretBearing::default()
+        };
+        let config = map_of(json!({
+            "env": {"OPENAI_API_KEY": PLANTED, "GITHUB_TOKEN": {"secret": "named"}, "LANG": "C",
+                "TOKEN_BUDGET": "12"},
+            "meta": {"deep": [{"password": PLANTED, "user": "ada"}], "credentials": {"user": "ada"},
+                "ACCESS_TOKEN": [PLANTED, "second"]},
+            "maybe": {"client_secret": PLANTED},
+            "ways": {"one": {"api_token": "shown", "door": PLANTED, "passphrase": PLANTED}},
+            "pins": {"front": PLANTED},
+            "session": "shown",
+        }));
+        let mut paths: Vec<String> = bearing
+            .literal_paths(&config)
+            .into_iter()
+            .map(|(path, _)| path.join("."))
+            .collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "env.OPENAI_API_KEY",
+                "maybe.client_secret",
+                "meta.ACCESS_TOKEN.0",
+                "meta.ACCESS_TOKEN.1",
+                "meta.deep.0.password",
+                "pins.front",
+                "ways.one.door",
+                "ways.one.passphrase",
+            ]
+        );
+        // What the move leaves is read, beside a reference a person wrote; a check judges the text it will be.
+        let given = bearing.as_given(&config);
+        assert_eq!(text(&given, "env.GITHUB_TOKEN"), Some("reference"));
+        let mut built = config.clone();
+        for (path, _) in bearing.literal_paths(&config) {
+            let named = map_of(json!({"secret": path.join("-")}));
+            assert!(set_at(&mut built, &path, named.into()));
+        }
+        bearing
+            .resolve(&mut built, &|reference| match reference {
+                SecretRef::Named(name) => Ok(Zeroizing::new(format!("read-{name}"))),
+                SecretRef::Provider(_) => Err("no".to_owned()),
+            })
+            .unwrap();
+        assert_eq!(
+            text(&built, "env.OPENAI_API_KEY"),
+            Some("read-env-OPENAI_API_KEY")
+        );
+        assert_eq!(text(&built, "env.GITHUB_TOKEN"), Some("read-named"));
+        assert_eq!(text(&built, "env.LANG"), Some("C"));
+        assert_eq!(text(&built, "meta.credentials.user"), Some("ada"));
+    }
+
+    /// Of several providers that may take the settings, one that declares a key speaks for it where another does not.
+    #[test]
+    fn a_key_any_of_several_schemas_declares_goes_by_their_marks() {
+        let of = |properties: serde_json::Value| -> Value {
+            guatiao_serde::from_serde(json!({"type": "object", "properties": properties})).unwrap()
+        };
+        let one = of(json!({"api_token": {"type": "string"}, "door": {"type": "string"}}));
+        let other = of(json!({"door": {"type": "string", "x-sensitive": true}}));
+        let bearing = SecretBearing {
+            schemas: &[&one, &other],
+            ..SecretBearing::default()
+        };
+        let found = bearing.literals(&map_of(
+            json!({"api_token": "shown", "door": PLANTED, "password": PLANTED}),
+        ));
+        assert_eq!(found.into_iter().collect::<Vec<_>>(), ["door", "password"]);
+    }
+
+    /// The text of an `inline` secret is hidden wherever it stands, marked or not, and still read where it was.
+    #[test]
+    fn the_text_of_an_inline_secret_is_a_literal_in_any_setting() {
+        let inline = json!({"provider": "inline", "value": PLANTED});
+        let config = map_of(json!({
+            "door": inline, "note": inline, "deep": [{"way": inline}],
+            "kept": {"provider": "file", "key": "a", "field": "b"}, "plain": {"provider": "inline"},
+        }));
+        let door = ["door".to_owned()];
+        let bearing = SecretBearing {
+            listed: &door,
+            ..SecretBearing::default()
+        };
+        assert_eq!(inline_places(&config), ["door", "note", "deep.0.way"]);
+        let places = bearing.literal_places(&config);
+        assert_eq!(
+            places.iter().map(|path| path.join(".")).collect::<Vec<_>>(),
+            ["door", "note", "deep.0.way"]
+        );
+        let mut shown = config.clone();
+        bearing.redact(&mut shown);
+        assert!(!format!("{:?}", Value::from(shown.clone())).contains(PLANTED));
+        assert_eq!(text(&shown, "door.provider"), Some("inline"));
+        assert_eq!(text(&shown, "note.value"), Some(REDACTED));
+        assert_eq!(text(&shown, "kept.field"), Some("b"));
+        let mut built = config.clone();
+        bearing
+            .resolve(&mut built, &|_| Ok(Zeroizing::new("read".to_owned())))
+            .unwrap();
+        assert_eq!(text(&built, "door"), Some("read"));
+
+        let refused = refuse_inline(ConfigRecord::Agent, &config).unwrap_err();
+        assert!(
+            refused.starts_with("door: ") && !refused.contains(PLANTED),
+            "{refused}"
+        );
+        assert!(refused.contains("is sealed when the record is saved"));
+        let gateways = refuse_inline(ConfigRecord::Unex, &shown).unwrap_err();
+        assert!(!gateways.contains("sealed"), "{gateways}");
+        assert!(
+            refuse_inline(
+                ConfigRecord::Agent,
+                &map_of(json!({"door": "typed", "way": {"secret": "a"}}))
+            )
+            .is_ok()
         );
     }
 
@@ -842,8 +1246,8 @@ mod tests {
     fn a_redacted_value_written_back_keeps_the_stored_literal() {
         let list = listed();
         let bearing = SecretBearing {
-            schema: None,
             listed: &list,
+            ..SecretBearing::default()
         };
         let mut sent = config();
         bearing.redact(&mut sent);
@@ -863,8 +1267,8 @@ mod tests {
     fn a_reference_is_read_into_memory_and_a_bad_one_is_refused_naming_the_field() {
         let list = listed();
         let bearing = SecretBearing {
-            schema: None,
             listed: &list,
+            ..SecretBearing::default()
         };
         let mut built = config();
         built.set(
@@ -905,8 +1309,8 @@ mod tests {
     fn literals_are_named_for_the_report_and_never_shown() {
         let list = listed();
         let bearing = SecretBearing {
-            schema: None,
             listed: &list,
+            ..SecretBearing::default()
         };
         let found = bearing.literals(&config());
         assert_eq!(
@@ -940,8 +1344,8 @@ mod tests {
             assert_eq!(is_secret(&fields.find(key).unwrap()), secret, "{key}");
         }
         let bearing = SecretBearing {
-            schema: Some(&schema),
-            listed: &[],
+            schemas: &[&schema],
+            ..SecretBearing::default()
         };
         let config = map_of(
             json!({"once": PLANTED, "maybe": {"pin": PLANTED}, "both": PLANTED,
@@ -1008,8 +1412,8 @@ mod tests {
         assert!(matches!(in_place(&lists_schema()), Cow::Borrowed(_)));
 
         let bearing = SecretBearing {
-            schema: Some(&schema),
-            listed: &[],
+            schemas: &[&schema],
+            ..SecretBearing::default()
         };
         let mut shown = map_of(json!({"pass": PLANTED, "again": PLANTED, "maybe": PLANTED,
             "login": {"user": "ada", "pin": PLANTED}, "logins": [{"user": "bob", "pin": PLANTED}],
@@ -1074,8 +1478,8 @@ mod tests {
     fn redaction_and_the_move_go_to_the_same_places_in_a_list_a_table_in_a_list_and_a_nested_one() {
         let marked = lists_schema();
         let bearing = SecretBearing {
-            schema: Some(&marked),
-            listed: &[],
+            schemas: &[&marked],
+            ..SecretBearing::default()
         };
         let config = map_of(json!({
             "url": "ldaps://dc",
@@ -1191,8 +1595,8 @@ mod tests {
     fn an_entry_that_is_gone_or_moved_keeps_no_credential_of_a_list() {
         let marked = lists_schema();
         let bearing = SecretBearing {
-            schema: Some(&marked),
-            listed: &[],
+            schemas: &[&marked],
+            ..SecretBearing::default()
         };
         let servers = |entries: &[(&str, &str)]| {
             let entries: Vec<_> = entries
@@ -1271,8 +1675,8 @@ mod tests {
     fn what_a_kept_credential_is_beside_is_answered_alike_whatever_a_typed_one_holds() {
         let marked = lists_schema();
         let bearing = SecretBearing {
-            schema: Some(&marked),
-            listed: &[],
+            schemas: &[&marked],
+            ..SecretBearing::default()
         };
         let stored = map_of(json!({
             "url": "ldaps://dc",

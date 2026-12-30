@@ -1168,16 +1168,18 @@ pub(super) async fn start_mission(
             let (worker_state, worker_mission) = (state.clone(), mission_id.clone());
             let worker_reach = reach.clone();
             tokio::task::spawn_blocking(move || {
-                let settings = worker_state
+                let (settings, told) = worker_state
                     .plugins
-                    .settings_for_runner(&provider, &settings)?;
+                    .settings_for_runner(&provider, &settings)?
+                    .split();
                 let handler = HandlerSpec::new(provider, settings);
                 link.ensure()?;
                 verify_runner(&worker_state, &link)?;
                 if let Some(stale) = stale_runner_run {
                     let _ = link.close_run(&stale);
                 }
-                let (report, started) = link.launch(&key, &handler, launch, cables.clone())?;
+                let (report, started) =
+                    link.launch(&key, &handler, launch, cables.clone(), &told)?;
                 record_runner_run(&worker_state, &worker_mission, &report);
                 Ok(runner_run(
                     link,

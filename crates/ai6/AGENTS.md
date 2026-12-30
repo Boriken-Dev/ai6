@@ -1507,6 +1507,16 @@ stored text back at the same place. A caller asks first what else the write chan
 pub fn is_secret(field: &guatiao::schema::read::FieldRef<'_>) -> bool   // guatiao's `FieldRef::is_secret`, but a `$ref` that leads nowhere is one only by a mark beside it
 pub fn in_place(schema: &guatiao::Value) -> Cow<'_, guatiao::Value>   // each `$ref` to a definition of the schema's own replaced by it: ask `is_secret` of its fields
 pub fn holds_literal(value: &guatiao::Value) -> bool   // a text that is no part of a secret reference, at any depth
+pub fn credential_name(name: &str) -> bool   // its last word says a credential: `bind_password`, `GITHUB_TOKEN`, `apiKey`; not `token_budget`
+pub fn declared<'a>(kind: Kind<'a>, key: &str) -> Option<FieldRef<'a>>   // the field a schema declares under `key`; of several shapes, one that is a secret wins
+// What of a provider's settings is a credential: what any of `schemas` marks, a key none of them declares whose name says so
+// (`credential_name`; with no schema nothing is judged by name), the keys in `listed` and their tables, but none in `own`.
+#[derive(Default)] pub struct SecretBearing<'a> { pub schemas: &'a [&'a guatiao::Value], pub listed: &'a [String], pub own: &'a [&'a str] }
+    // literals, literal_paths, declared_literal_paths (without those judged by name), literal_places (an `inline` secret as the
+    // setting it is), redact, resolve
+pub fn is_inline(table: &guatiao::Map) -> bool   // `{ provider = "inline", value }`
+pub fn inline_places(config: &guatiao::Map) -> Vec<String>   // dotted paths, at any depth
+pub fn refuse_inline(record: ConfigRecord, settings: &guatiao::Map) -> Result<(), String>   // names the setting, never the text
 pub fn held_paths(sent: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_destinations(sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_beside_credentials(credentials: &[SecretBearing<'_>], held: &[String], sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
@@ -8531,7 +8541,8 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   rule (`station::config_check::check_charge_coverage`): an `error charge: M has no charge`, and an `error charge:
   Station ID has no charge` when the Station checked has neither `station:ID` nor `station:*`; a `note charge:` when
   the Agent of M's charge (on a `control` Station) or of this Station's needs a handler no provider library
-  found is named for (`ai6_agent_<handler>`). A record whose absence would drop
+  found is named for (`ai6_agent_<handler>`). A record that writes a secret with the `inline` provider is an `error` that
+  names it (`station::config_check::inline_secrets(provider, station) -> Vec<String>`). A record whose absence would drop
   a check (`tls`, `access`, `plugin`, `station`, `registry`, `roster`, and an `unex` record that sets `authorizer`,
   `sign_in_policy` or `proxy_user_header`) is never left out: the load fails and says `the FAMILY record is not
   left out: why`. A loadout that is left out takes its Agent.

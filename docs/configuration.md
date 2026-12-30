@@ -74,7 +74,8 @@ password = { provider = "inline", value = "the value" }   # inline
 `file`, `env` and `inline` are built in, and they are the only providers this file can name: it is
 read before any provider library loads, and before the configuration provider that holds
 `[secret.<name>]` and `[secret_provider.<name>]` records. A relative `file` key is relative to this
-file.
+file. `inline` is for this file and a host's other files: a setting of a record takes none
+([A credential typed into a provider's settings](access.md#a-credential-typed-into-a-providers-settings)).
 
 A file is the strongest form. A variable is inherited by every process the reader starts, and an
 inline value is copied and committed with the file, so both are outside the shipped `default` policy

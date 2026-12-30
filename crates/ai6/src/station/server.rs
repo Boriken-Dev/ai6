@@ -89,6 +89,8 @@ mod review;
 mod routes;
 #[cfg(test)]
 mod runner_build_tests;
+#[cfg(test)]
+mod runner_refusal_tests;
 mod scheduler;
 #[cfg(test)]
 mod secret_prompt_tests;

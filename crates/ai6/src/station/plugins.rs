@@ -15,12 +15,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ai6_api::account::{Ai6AccountProvider, NativeAccountProvider};
+use ai6_api::source::SourceSlot;
 use coqui_access_kit::{CacheOptions, Cached};
 use coqui_acp_api::AccountProvider;
 use coqui_peer::PeerId;
 use guatiao::library::{
-    Checked, Declared, Instance, Kind, KindMismatch, LoadError, Order, Placement, Registry, Role,
-    SearchPath, Verify, bundle_binary, probe, scan_path_with,
+    Checked, Declared, Instance, Kind, KindMismatch, LoadError, Order, Placement, ProviderError,
+    Registry, Role, SearchPath, Verify, bundle_binary, probe, scan_path_with,
 };
 use guatiao::schema::read::{Kind as SchemaKind, SchemaRef};
 use guatiao::{FromValue as _, Status, ToValue as _, Value};
@@ -57,13 +58,14 @@ use crate::directorates::q::host::bohio::BohioReach;
 #[cfg(feature = "host-providers")]
 use crate::directorates::q::host::ssh::SshReach;
 use crate::directorates::q::host::{HostTransport, Reach, Sources, TheaterEnvironment};
+use crate::directorates::q::outbound::SecretSet;
 use crate::directorates::q::safehouse::SafeHouseProvider;
 use crate::directorates::q::secret_kind::SecretProvider;
 use crate::directorates::q::terminal::{
     HarnessStdio, Terminal, TerminalOffer, TerminalRefusal, choose_terminal,
 };
 use crate::directorates::q::transport::TransportClient;
-use crate::directorates::registry::sources::Source;
+use crate::directorates::registry::sources::{Source, SourceBatch, SourceFacts, SourcePoll};
 use crate::directorates::registry::tracker::Tracker;
 use crate::directorates::section_00::agent::AgentHandler;
 #[cfg(feature = "host-node")]
@@ -462,20 +464,82 @@ pub(crate) trait RecordSecrets: Send + Sync {
     fn moved_out_of(&self, name: &str, record: (ConfigRecord, &str)) -> bool;
 }
 
+/// What stands for the words of who was given a secret, where they could quote it.
+const WITHHELD: &str =
+    "its settings name a secret; the reason is withheld, since it may quote the credential";
+
 /// A record's settings as its provider is given them.
 struct Given {
     config: Value,
     /// Whether a secret was read into them.
     secret: bool,
+    /// The secrets that were read into them.
+    read: SecretSet,
+}
+
+/// A record's `handler_settings` as a field runner is given them.
+#[derive(Debug)]
+pub(crate) struct RunnerSettings {
+    pub(crate) settings: ChosenSettings,
+    /// Whether a secret was read into them.
+    secret: bool,
+}
+
+impl RunnerSettings {
+    /// The settings for the runner, and what makes of its refusal the words that may be told: its own, unless they
+    /// could quote a secret.
+    pub(crate) fn split(self) -> (ChosenSettings, impl Fn(String) -> String) {
+        let secret = self.secret;
+        (self.settings, move |error| {
+            if secret {
+                format!("the runner refused the Run: {WITHHELD}")
+            } else {
+                error
+            }
+        })
+    }
+}
+
+/// A Source whose settings hold a credential a Station read: its value is replaced in what the Source says went
+/// wrong.
+struct Discreet {
+    source: Box<dyn Source>,
+    read: SecretSet,
+}
+
+impl Discreet {
+    fn told<T>(&self, answer: Result<T, ProviderError>) -> Result<T, ProviderError> {
+        answer.map_err(|error| ProviderError::new(error.status, &self.read.redact(error.message())))
+    }
+}
+
+impl Source for Discreet {
+    // What the provider was built with, not what this type has.
+    fn has_slot(&self, slot: SourceSlot) -> bool {
+        self.source.has_slot(slot)
+    }
+
+    fn facts(&self) -> Result<SourceFacts, ProviderError> {
+        self.told(self.source.facts())
+    }
+
+    fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError> {
+        self.told(self.source.poll(request))
+    }
+
+    fn board_url(&self) -> Result<Option<String>, ProviderError> {
+        self.told(self.source.board_url())
+    }
+
+    fn issue_templates(&self) -> Result<Vec<String>, ProviderError> {
+        self.told(self.source.issue_templates())
+    }
 }
 
 impl Given {
     /// `error` of the provider these settings went to, without its own words where they could quote a secret.
     fn told(&self, error: PluginBuildError) -> PluginBuildError {
-        let withheld = || {
-            "its settings name a secret; the reason is withheld, since it may quote the credential"
-                .to_owned()
-        };
+        let withheld = || WITHHELD.to_owned();
         match error {
             PluginBuildError::InvalidConfiguration { provider, .. } if self.secret => {
                 PluginBuildError::InvalidConfiguration {
@@ -723,8 +787,9 @@ impl Plugins {
     }
 
     /// `settings` as `provider` is given them: each secret their record names in a field `provider`'s schema marks a
-    /// secret is read, and one that was moved out of that record is read wherever it stands. Blocks on the secret's
-    /// provider when they name one. Settings that are no record's are given as they are written.
+    /// secret, or under a key it does not declare whose name says a credential, is read, and one that was moved out of
+    /// that record is read wherever it stands. Blocks on the secret's provider when they name one. Settings that are
+    /// no record's are given as they are written.
     fn given(&self, provider: &str, settings: &ChosenSettings) -> Result<Given, String> {
         let written = settings.value();
         let (Some(record), Ok(table)) = (settings.holder(), <&guatiao::Map>::try_from(written))
@@ -732,6 +797,7 @@ impl Plugins {
             return Ok(Given {
                 config: written.clone(),
                 secret: false,
+                read: SecretSet::default(),
             });
         };
         let secrets = self
@@ -743,10 +809,15 @@ impl Plugins {
         let mut table = table
             .clone_in(guatiao::Alloc::wiping())
             .map_err(|_| "its settings cannot be held".to_owned())?;
-        let read = |reference: &SecretRef| secrets.read(reference, record);
+        let values = std::cell::RefCell::new(Vec::new());
+        let read = |reference: &SecretRef| {
+            let value = secrets.read(reference, record)?;
+            values.borrow_mut().push(value.as_str().to_owned());
+            Ok(value)
+        };
         SecretBearing {
-            schema: self.config_schema(provider),
-            listed: &[],
+            schemas: self.config_schema(provider).as_slice(),
+            ..SecretBearing::default()
         }
         .resolve(&mut table, &read)
         .and_then(|()| {
@@ -760,6 +831,7 @@ impl Plugins {
         Ok(Given {
             config: table.into(),
             secret: true,
+            read: SecretSet::new(values.into_inner(), 1),
         })
     }
 
@@ -769,13 +841,20 @@ impl Plugins {
         &self,
         provider: &str,
         settings: &ChosenSettings,
-    ) -> Result<ChosenSettings, String> {
+    ) -> Result<RunnerSettings, String> {
         let invalid = |why| format!("provider {provider:?}: handler_settings: {why}");
         if settings.holder().is_none() {
-            return Ok(settings.clone());
+            return Ok(RunnerSettings {
+                settings: settings.clone(),
+                secret: false,
+            });
         }
         let given = self.given(provider, settings).map_err(invalid)?;
-        ChosenSettings::from_value(&given.config).map_err(|error| invalid(error.to_string()))
+        Ok(RunnerSettings {
+            settings: ChosenSettings::from_value(&given.config)
+                .map_err(|error| invalid(error.to_string()))?,
+            secret: given.secret,
+        })
     }
 
     fn build<K>(&self, provider: &str, config: Option<&Value>) -> Result<Box<K>, PluginBuildError>
@@ -1625,8 +1704,16 @@ impl Plugins {
         settings: &crate::station::sources::SourceSettings,
     ) -> Result<Box<dyn Source>, PluginBuildError> {
         let given = self.source_config(provider, settings)?;
-        self.source(provider, Some(&given.config))
-            .map_err(|error| given.told(error))
+        let source = self
+            .source(provider, Some(&given.config))
+            .map_err(|error| given.told(error))?;
+        if !given.secret {
+            return Ok(source);
+        }
+        Ok(Box::new(Discreet {
+            source,
+            read: given.read,
+        }))
     }
 
     /// Constructs a Tracker from its provider ID and the same settings table the Source takes.
@@ -2944,6 +3031,7 @@ mod tests {
             let given = Given {
                 config: Value::from(guatiao::Map::new()),
                 secret,
+                read: SecretSet::default(),
             };
             for refusal in refusals() {
                 let told = given.told(refusal).to_string();

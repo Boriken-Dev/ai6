@@ -519,6 +519,42 @@ fn a_request_the_requester_signed_is_served_and_one_unsigned_is_refused() {
     assert!(c.read_value("forge").is_ok());
 }
 
+/// Gateways that share a Registry share one key and its certificate: a second key certified as `gateway` is refused by
+/// a Station that took the first, and one with a higher serial ends the first.
+#[test]
+fn a_station_takes_one_gateway_key_and_every_gateway_that_holds_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = Authority::new();
+    let (registry, a, _b, _c) = fleet(dir.path(), &authority);
+    let served = |id: &str, signer: &Signer| {
+        ask(
+            registry.as_ref(),
+            &authority.trust(),
+            id,
+            &grant("operation:alpha", "c"),
+            &named(&["a"]),
+            Some((signer, 600.0)),
+            NOW,
+        )
+        .unwrap();
+        a.serve_requests(NOW).unwrap();
+        matches!(
+            status(registry.as_ref(), &authority.trust(), id, NOW).unwrap(),
+            RequestStatus::Done(_)
+        )
+    };
+    let first = gateway(&authority, &frontends(), 1);
+    let copied = Signer::new(first.key.clone(), first.certificate().clone());
+    assert!(served("first", &first));
+    assert!(served("copied", &copied), "the other gateway's copy");
+    let second = gateway(&authority, &frontends(), 1);
+    assert!(!served("second", &second), "another key at the same serial");
+    assert!(served("first-again", &first));
+    let later = gateway(&authority, &frontends(), 2);
+    assert!(served("later", &later));
+    assert!(!served("first-ended", &first), "the later key replaced it");
+}
+
 #[test]
 fn a_request_signed_by_an_uncertified_key_or_expired_or_altered_is_refused() {
     let dir = tempfile::tempdir().unwrap();

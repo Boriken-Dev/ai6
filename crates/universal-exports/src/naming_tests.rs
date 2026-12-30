@@ -434,6 +434,82 @@ fn what_is_no_reference_names_nothing() {
     }
 }
 
+/// Within a provider's settings whatever a Station reads as a secret reference names one: also with no key, by a key of
+/// another provider and under a name of the provider's own.
+#[test]
+fn a_reference_is_what_a_station_reads_as_one() {
+    let named = |reference: Value| {
+        let agent = json!({"handler": "acp", "handler_settings": {"env": {"API_KEY": reference}}});
+        names_in(ConfigRecord::Agent, &crate::rec(agent))
+    };
+    let secret_of = |reference: Value| {
+        let found = named(reference);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].steps, ["handler_settings", "env", "API_KEY"]);
+        found[0].secret.clone().unwrap()
+    };
+    assert_eq!(secret_of(json!({"secret": "team"})), "team");
+    assert_eq!(
+        secret_of(json!({"provider": "file", "key": "team"})),
+        "team"
+    );
+    assert_eq!(secret_of(json!({"provider": "door"})), "door");
+    assert_eq!(
+        secret_of(json!({"provider": "door", "mount": "team"})),
+        "door"
+    );
+    assert_eq!(
+        named(json!({"provider": "inline", "value": "typed"})),
+        [],
+        "it names nothing"
+    );
+    assert_eq!(named(json!("typed")), []);
+    // The same key at another provider, or with another of its fields, is another secret.
+    let one = |reference: Value| named(reference).remove(0);
+    let file = one(json!({"provider": "file", "key": "team"}));
+    assert!(file.is_like(&one(json!({"key": "team", "provider": "file"}))));
+    for other in [
+        json!({"provider": "registry", "key": "team"}),
+        json!({"provider": "file", "key": "team", "field": "other"}),
+        json!({"secret": "team"}),
+    ] {
+        assert!(!file.is_like(&one(other.clone())), "{other}");
+    }
+}
+
+#[tokio::test]
+async fn a_reference_with_no_key_or_at_another_provider_needs_the_right() {
+    let rig = rig().await;
+    let agent = |reference: Value| {
+        json!({"handler": "marked", "handler_settings": {
+            "remote": "https://a.example", "opener": reference}})
+    };
+    let at = (ConfigRecord::Agent, "007");
+    for (reference, secret) in [
+        (json!({"provider": "door"}), "door"),
+        (json!({"provider": "file", "key": "team"}), "team"),
+    ] {
+        rig.needs_right(at, &agent(reference), ("handler_settings.opener", secret))
+            .await;
+    }
+    rig.with_right(
+        "agent/007",
+        &agent(json!({"provider": "file", "key": "team"})),
+    )
+    .await;
+    rig.without_right(
+        "agent/007",
+        &agent(json!({"provider": "file", "key": "team"})),
+    )
+    .await;
+    rig.needs_right(
+        at,
+        &agent(json!({"provider": "registry", "key": "team"})),
+        ("handler_settings.opener", "team"),
+    )
+    .await;
+}
+
 #[test]
 fn a_loadouts_environment_and_servers_are_where_its_secrets_go() {
     let held = json!({"secrets": ["team"], "env": {"A": "b"}, "mcp": ["files"], "accept": []});

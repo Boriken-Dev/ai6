@@ -175,8 +175,14 @@ pool is not. The gateway asks a Station that holds the `global` scope's key to p
 - The write needs `config.manage` on `config:secrets` and on `config:secret`, besides the right to the record: `403` names
   the one missing. With no Station to ask it is `422`. Nothing is stored either way; a reference typed in the credential's
   place needs no Station.
-- What the provider's schema marks a secret is one. Of a provider no host reports, only a setting whose name says so is
-  (`password`, `token`, `api_key`), and the rest is stored as typed: name a stored secret for any other.
+- What the provider's schema marks a secret is one, and a key the schema declares and does not mark is none. A key it does
+  not declare, as in an open table (`handler_settings.env.OPENAI_API_KEY` of an `acp` Agent), is one when its name says so
+  (`password`, `token`, `api_key`), and so is any setting of a provider no host reports. The rest is stored as typed: name
+  a stored secret for any other.
+- No setting of a record takes a secret of the `inline` provider (`{ provider = "inline", value = "…" }`), which would keep
+  its text in the record: the save is refused, and so are an apply and an assistant's proposal, and `ai6 config check` calls
+  it an error. Type the text itself, or name a stored secret. A record that holds one from before works as it did; its text
+  is shown as `<redacted>`, and the policy's finding names the setting. `ai6.cfg` and the other files of a host still take it.
 - A credential stored in the record by an earlier build moves with the next write of the record. The versions the
   history keeps then show `<redacted>` in its place too, and the store holds no copy of it.
 - When a write replaces the credential or the record is removed, the secret is retired, and its value is removed once no

@@ -1342,6 +1342,7 @@ async fn a_proposal_that_types_a_credential_is_not_made() {
     };
     for (token, refused) in [
         (json!(planted), true),
+        (json!({"provider": "inline", "value": planted}), true),
         (json!({"secret": "team-0451"}), false),
     ] {
         for (tool, input) in [
