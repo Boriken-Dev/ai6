@@ -71,4 +71,48 @@ void main() {
       ],
     );
   });
+
+  test('an answer that the end of the turn repeats is drawn once', () {
+    const answer = 'Recovered both:\n\n- `one`\n- `two`';
+    List<(String, String)> read(List<AttachFrame> frames) => [
+      for (final e in attachEntries(_attachment(frames))) (e.role, e.text),
+    ];
+    expect(
+      read([
+        _text(1, 'Let me look.'),
+        _frame(2, 'event', {
+          'kind': 'tool',
+          'tools': ['list_charges'],
+        }),
+        _text(3, 'Recovered both:\n'),
+        _text(4, '\n- `one`\n- `two`'),
+        _text(5, '$answer\n', 'completed'),
+        _frame(6, 'turn', {'state': 'ended', 'by': 'm'}),
+        _frame(7, 'turn', {'state': 'begun', 'by': 'm'}),
+        _text(8, answer, 'completed'),
+      ]),
+      [
+        ('agent', 'Let me look.'),
+        ('tools', 'list_charges'),
+        ('agent', answer),
+        ('agent', answer),
+      ],
+      reason: 'the second turn said nothing else, so its end is its answer',
+    );
+    expect(
+      read([
+        _text(1, 'First.'),
+        _text(2, 'Second.', 'plan'),
+        _text(3, 'First. Second.', 'completed'),
+        _text(4, 'Third.'),
+        _text(5, 'Something else', 'completed'),
+      ]),
+      [
+        ('agent', 'First.'),
+        ('agent', 'Second.'),
+        ('agent', 'Third.'),
+        ('notice', 'Something else'),
+      ],
+    );
+  });
 }
