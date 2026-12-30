@@ -27,6 +27,8 @@
 use std::fmt;
 
 pub mod act;
+#[cfg(feature = "cables-mcp")]
+pub(crate) mod add;
 pub mod audit;
 mod carried;
 pub mod dial;

@@ -1533,6 +1533,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
         .protected_path(&opened.config_dir)
         .key_file_notices(kept.weakenings())
         .bootstrap_refusals(bootstrap_refusals(&located))
+        .bootstrap(located.clone())
         .config_poll(located.value.provider.poll())
         .headquarters_lease(opened.lease)
         .build();

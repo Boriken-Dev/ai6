@@ -302,6 +302,9 @@ fn station_scope(state: &DaemonState) -> String {
     crate::directorates::m::charges::ChargeScope::Station(state.station_id.clone()).to_string()
 }
 
+#[cfg(all(test, unix, feature = "cables-mcp", feature = "host-providers"))]
+mod add_tests;
+
 #[cfg(all(test, feature = "cables-mcp"))]
 mod host_tests;
 

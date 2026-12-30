@@ -2716,6 +2716,11 @@ pub struct NodeLimits {
     /// Default: none, which is the platform's usual name, `ai6-theater.service` or `AI6 Node`.
     #[schema(title = "Node service")]
     pub node_unit: Option<String>,
+    /// Whether those units are the account's own (`systemctl --user`), as for a Station that an
+    /// account without root runs on a Linux host. Default: no, they are the system's.
+    #[schema(title = "Units of the account")]
+    #[map(default = NodeLimits::default().user_units)]
+    pub user_units: bool,
     /// The file the node makes, empty, to have the Station's service restarted, on a Linux host
     /// where the node's account may not ask the service manager: a unit of the host's
     /// administrator watches for it, removes it and restarts the Station's service. The node's own
@@ -2835,6 +2840,7 @@ impl Default for NodeLimits {
             dial: vec!["gateway".to_owned()],
             station_unit: None,
             node_unit: None,
+            user_units: false,
             restart_request: None,
             restart_request_wait: Seconds::new(100),
             install_dir: None,

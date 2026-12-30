@@ -302,7 +302,9 @@ fn keeping(scope: &ChargeScope) -> String {
              command, `station_host_read`, `station_host_write` and `station_host_list` work on \
              its files and `station_host_terminal` drives a terminal (each takes `theater` to act \
              on a Theater that Station manages instead), `station_repair` restarts, \
-             config-checks, rolls back or installs. The \
+             config-checks, rolls back or installs. `station_add` puts a new Station on a host you \
+             reach over ssh or as a Theater and waits for it to check in (`dry_run` first lists \
+             the steps; when it answers `adding` or stops at a step, call it again). The \
              repair profile in force says per verb whether it runs, waits for a person's \
              decision or is refused; a verb that waits files a request, and you do nothing \
              about it until you are woken `repair_decided:<id>`, then ask again with that \

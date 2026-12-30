@@ -34,11 +34,11 @@ const BEGIN: &str = "station.heal.begin";
 /// The audit action of a heal ending, with how.
 const END: &str = "station.heal.end";
 
-/// Where a heal running on its own thread sends its outcome.
+/// Where work running on its own thread sends its outcome.
 type HealAnswer = Receiver<Result<String, String>>;
 
-/// The heals that outlasted the call that started them, by the Station each heals: the next
-/// `station_heal` for that Station reads its answer instead of starting another.
+/// The heals, and the additions of a Station, that outlasted the call that started them, by the Station of each: the next
+/// call for that Station reads its answer instead of starting another.
 #[derive(Clone, Default)]
 pub(in crate::station::server) struct Heals(Arc<Mutex<HashMap<String, HealAnswer>>>);
 
@@ -50,6 +50,35 @@ impl Heals {
     fn keep(&self, station: &str, answer: HealAnswer) {
         if let Ok(mut running) = self.0.lock() {
             running.insert(station.to_owned(), answer);
+        }
+    }
+
+    /// What `work` comes to when it ends within `within`; else `still`, and the work goes on under `key`. Work already
+    /// going on under `key` is waited for instead of being started again.
+    pub(super) fn answering<S: Serialize>(
+        &self,
+        key: &str,
+        within: Duration,
+        work: impl FnOnce() -> Result<String, String> + Send + 'static,
+        still: impl FnOnce() -> S,
+    ) -> Result<String, String> {
+        let answer = self.take(key).unwrap_or_else(|| {
+            let (sender, answer) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = sender.send(work());
+            });
+            answer
+        });
+        match answer.recv_timeout(within) {
+            Ok(outcome) => outcome,
+            Err(RecvTimeoutError::Timeout) => {
+                self.keep(key, answer);
+                Ok(crate::directorates::m::knowledge::fenced(
+                    "still_running",
+                    &still(),
+                ))
+            }
+            Err(RecvTimeoutError::Disconnected) => Err("it stopped without an outcome".to_owned()),
         }
     }
 }
@@ -113,32 +142,16 @@ impl AreaDesk {
         pace: (Duration, Duration),
         within: Duration,
     ) -> Result<String, String> {
-        let answer = self.heals.take(station).unwrap_or_else(|| {
-            let (sender, answer) = mpsc::channel();
+        let work = {
             let desk = self.clone();
             let (station, reason) = (station.to_owned(), reason.to_owned());
-            std::thread::spawn(move || {
-                let _ = sender.send(desk.heal_station_within(&station, &reason, pace));
-            });
-            answer
-        });
-        match answer.recv_timeout(within) {
-            Ok(outcome) => outcome,
-            Err(RecvTimeoutError::Timeout) => {
-                self.heals.keep(station, answer);
-                Ok(crate::directorates::m::knowledge::fenced(
-                    "station_heal",
-                    &StillHealing {
-                        station: station.to_owned(),
-                        result: "healing",
-                        next: "the heal goes on: call station_heal for this Station again to read how it ended",
-                    },
-                ))
-            }
-            Err(RecvTimeoutError::Disconnected) => {
-                Err("the heal stopped without an outcome".to_owned())
-            }
-        }
+            move || desk.heal_station_within(&station, &reason, pace)
+        };
+        self.heals.answering(station, within, work, || StillHealing {
+            station: station.to_owned(),
+            result: "healing",
+            next: "the heal goes on: call station_heal for this Station again to read how it ended",
+        })
     }
 
     /// [`heal_station`](Self::heal_station) waiting `wait` for a check-in after each step, looking
@@ -209,7 +222,7 @@ impl AreaDesk {
     }
 
     /// The Registry's newest check-in of `station`, as Unix seconds, when it has one.
-    fn last_seen(&self, station: &str) -> Result<Option<f64>, String> {
+    pub(super) fn last_seen(&self, station: &str) -> Result<Option<f64>, String> {
         Ok(self
             .state
             .intake
@@ -224,7 +237,7 @@ impl AreaDesk {
     }
 
     /// Waits up to `wait` for a check-in of `station` after `before`.
-    fn checks_in_after(
+    pub(super) fn checks_in_after(
         &self,
         station: &str,
         before: f64,

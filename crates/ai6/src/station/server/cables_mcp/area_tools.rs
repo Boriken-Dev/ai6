@@ -15,7 +15,7 @@ use super::decision_tools::AssessArgs;
 use super::refusal::Refusal;
 use crate::directorates::m::reports::ReportFiling;
 use crate::station::node::host::Ask;
-use crate::station::server::charges::keep::AreaDesk;
+use crate::station::server::charges::keep::{AreaDesk, NewStation};
 use crate::station::server::charges::notice::Notice;
 use crate::station::server::head_of_station::{HostAct, TerminalAsk};
 
@@ -592,6 +592,14 @@ impl CableTools {
             )
         })
         .await
+    }
+
+    /// Add a Station on a new host.
+    #[tool(
+        description = "Add a Station: on `host` (over ssh from this Headquarters) or on a `theater` (with the `station` that manages it), look the host over, store its `station` record, copy the release this Headquarters runs, write its bootstrap file with the database and Universal Exports this Headquarters uses, certify its keys with M's key, install and start it as a systemd service, and wait for it to check in. dry_run lists the steps and changes nothing. What is there already is kept: after a failure the same call goes on, and for a Station that checks in it does nothing. Linux hosts with systemd; the Station runs as the account the way in signs in as. Judged once by the repair profile in force (as exec, write and install); each act on the host is audited first as station.host.act. An added Station is filed as a Report. Answers within [charges] heal_answer_wait: one still going answers result adding, and calling station_add again for that Station reads how it ended. Inside <ai6-data>."
+    )]
+    async fn station_add(&self, Parameters(new): Parameters<NewStation>) -> String {
+        self.with_area(move |desk| desk.add_station(new)).await
     }
 
     /// Heal a dark Station.

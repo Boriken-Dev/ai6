@@ -1483,9 +1483,11 @@ impl SystemService {
     }
 
     /// Asks for the Station's restart by making `limits.restart_request`, when it names a file, and
-    /// has the node restart by ending its own process. Nothing changes on Windows.
+    /// has the node restart by ending its own process; asks the account's own manager when
+    /// `limits.user_units` says the units are there. Nothing changes on Windows.
     #[must_use]
     pub fn by(mut self, limits: &NodeLimits) -> Self {
+        self.user |= limits.user_units;
         self.request = limits.restart_request.as_ref().map(|file| Request {
             file: PathBuf::from(file),
             wait: limits.restart_request_wait.0,
@@ -1507,6 +1509,11 @@ impl SystemService {
         let mut command = std::process::Command::new(program);
         if self.user {
             command.arg("--user");
+            // A command that arrives over ssh may have no variable that says where the manager is.
+            if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+                let account = rustix::process::geteuid().as_raw();
+                command.env("XDG_RUNTIME_DIR", format!("/run/user/{account}"));
+            }
         }
         command
     }

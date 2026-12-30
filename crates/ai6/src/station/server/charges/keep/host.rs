@@ -10,7 +10,8 @@
 use std::sync::Arc;
 
 use crate::directorates::m::knowledge::fenced;
-use crate::directorates::m::theaters::LOCAL_THEATER;
+use crate::directorates::m::theaters::{LOCAL_THEATER, Theater, TheaterAccess};
+use crate::directorates::q::transport::TransportClient;
 use crate::station::node::host::{Ask, HostService, Outcome};
 use crate::station::server::head_of_station::{self, HostAct, Judged, Place};
 
@@ -42,6 +43,21 @@ impl AreaDesk {
     ) -> Result<String, String> {
         if !self.is_m() {
             return Err("only M's charge reaches another Station's host".to_owned());
+        }
+        // A command on this Station's own host needs no node.
+        if let Ask::Exec {
+            argv,
+            cwd,
+            timeout_ms,
+        } = ask
+            && station == self.state.station_id
+        {
+            let act = HostAct::Exec {
+                argv: argv.clone(),
+                cwd: cwd.clone(),
+                timeout_ms: (*timeout_ms > 0).then_some(*timeout_ms),
+            };
+            return self.host_act((station, None), &act, reason, approved);
         }
         self.admit()?;
         let outcome = self
@@ -80,37 +96,11 @@ impl AreaDesk {
         if theater.is_some_and(|id| id.is_empty() || id.chars().any(char::is_control)) {
             return Err("a Theater ID is not empty and has no control characters".to_owned());
         }
-        let known = station == self.state.station_id
-            || self
-                .state
-                .intake
-                .stations(std::time::Duration::MAX)
-                .map_err(|error| error.to_string())?
-                .iter()
-                .any(|known| known.station() == station);
-        if !known {
-            return Err(format!(
-                "unknown Station {station:?}: board lists the Stations this Registry knows"
-            ));
-        }
-        let declared = match theater {
-            Some(id) => Some(
-                self.state
-                    .config
-                    .theater_of(station, id)?
-                    .ok_or_else(|| format!("unknown Theater {id:?} of Station {station:?}"))?,
-            ),
-            None => None,
-        };
-        let client = self
-            .state
-            .plugins
-            .host_run()
-            .client(station, declared.as_ref())?;
+        let (_, client) = self.way_to(station, theater)?;
         let place = Place {
             station,
             theater,
-            client: Arc::new(client),
+            client,
         };
         let acted = head_of_station::perform(
             &self.state,
@@ -120,5 +110,54 @@ impl AreaDesk {
             (act, reason, approved),
         )?;
         Ok(fenced("station_host", &acted))
+    }
+
+    /// The way to `station`'s host, or to `theater`, a Theater it manages, with that Theater's record: this Station's own
+    /// transports for its own host and Theaters, the Station's node or what the Theater's record says for another's.
+    pub(super) fn way_to(
+        &self,
+        station: &str,
+        theater: Option<&str>,
+    ) -> Result<(Option<Theater>, Arc<TransportClient>), String> {
+        if station == self.state.station_id {
+            let id = theater.unwrap_or(LOCAL_THEATER);
+            let found = self.state.transports.theater(id);
+            return match (theater, found) {
+                (Some(id), None) => Err(format!("unknown Theater {id:?} of Station {station:?}")),
+                (_, found) => Ok((found, self.state.transports.client(id)?)),
+            };
+        }
+        let known = self
+            .state
+            .intake
+            .stations(std::time::Duration::MAX)
+            .map_err(|error| error.to_string())?
+            .iter()
+            .any(|known| known.station() == station);
+        if !known {
+            return Err(format!(
+                "unknown Station {station:?}: board lists the Stations this Registry knows"
+            ));
+        }
+        let Some(id) = theater else {
+            let client = self.state.plugins.host_run().client(station, None)?;
+            return Ok((None, Arc::new(client)));
+        };
+        let theaters = self.state.config.theaters_of(station)?;
+        let theater = theaters
+            .find(id)
+            .ok_or_else(|| format!("unknown Theater {id:?} of Station {station:?}"))?;
+        // A node may be reached through another of that Station's Theaters.
+        let client = if matches!(theater.access, TheaterAccess::Node(_)) {
+            self.state
+                .plugins
+                .theater_transport_among(&theater, &theaters)?
+        } else {
+            self.state
+                .plugins
+                .host_run()
+                .client(station, Some(&theater))?
+        };
+        Ok((Some(theater), Arc::new(client)))
     }
 }

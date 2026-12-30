@@ -42,6 +42,28 @@ impl StationRole {
     }
 }
 
+/// The bootstrap file a Station started from. Two are the same when they are one reading of it.
+#[derive(Debug, Clone)]
+pub(super) struct StartedFrom(
+    pub(super) Arc<crate::bootstrap::Located<crate::bootstrap::Bootstrap>>,
+);
+
+impl PartialEq for StartedFrom {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for StartedFrom {}
+
+impl std::ops::Deref for StartedFrom {
+    type Target = crate::bootstrap::Located<crate::bootstrap::Bootstrap>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 /// Role and placement labels advertised by one daemon Station.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +102,9 @@ pub struct StationConfig {
     pub(super) node_handoff: crate::station::node::shared_port::Handoff,
     /// What the bootstrap file holds that this release does not declare, and left out.
     pub(super) bootstrap_refused: Vec<Degradation>,
+    /// The bootstrap file the program was started with, from which M writes that of a Station it adds.
+    #[cfg_attr(not(feature = "cables-mcp"), allow(dead_code))]
+    pub(super) bootstrap: Option<StartedFrom>,
     /// The Station's own directories an assistant's interpreters may never read.
     pub(super) protected_paths: Vec<PathBuf>,
     /// The pins and profile a runner the Station starts on its own host checks against.
@@ -202,6 +227,16 @@ impl StationConfigBuilder {
     /// check-in under `degraded`.
     pub fn bootstrap_refusals(mut self, refused: Vec<Degradation>) -> Self {
         self.0.bootstrap_refused = refused;
+        self
+    }
+
+    /// Remembers the bootstrap file the program was started with, with the command line over it:
+    /// what M writes into the bootstrap file of a Station it adds comes from there.
+    pub fn bootstrap(
+        mut self,
+        located: crate::bootstrap::Located<crate::bootstrap::Bootstrap>,
+    ) -> Self {
+        self.0.bootstrap = Some(StartedFrom(Arc::new(located)));
         self
     }
 
@@ -370,6 +405,7 @@ impl Default for StationConfig {
             node_links: Default::default(),
             node_handoff: Default::default(),
             bootstrap_refused: Vec::new(),
+            bootstrap: None,
             protected_paths: Vec::new(),
             runner_pins: None,
             limits: Arc::default(),

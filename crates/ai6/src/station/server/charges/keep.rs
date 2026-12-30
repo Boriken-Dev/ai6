@@ -31,6 +31,8 @@ use crate::directorates::registry::store::{AuditRecord, LeaseRecovery, recorded_
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::station::server::reports::AssessCall;
 
+mod add;
+pub(in crate::station::server) use add::NewStation;
 mod heal;
 pub(in crate::station::server) use heal::close_healed;
 mod host;
