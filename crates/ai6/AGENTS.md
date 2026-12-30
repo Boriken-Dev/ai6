@@ -1520,7 +1520,9 @@ pub fn declared<'a>(kind: Kind<'a>, key: &str) -> Option<FieldRef<'a>>   // the 
 pub fn keep_redacted_at(sent: &mut guatiao::Map, stored: &guatiao::Map, paths: &[Vec<String>])   // `<redacted>` at one of `paths` becomes the stored text, whatever else changed
 pub fn is_inline(table: &guatiao::Map) -> bool   // `{ provider = "inline", value }`
 pub fn inline_places(config: &guatiao::Map) -> Vec<String>   // dotted paths, at any depth
-pub fn refuse_inline(record: ConfigRecord, settings: &guatiao::Map) -> Result<(), String>   // names the setting, never the text
+pub fn value_places(config: &guatiao::Map) -> Vec<String>   // those, and every reference to another provider with a text as its `value`; `redact` and `redact_known` hide these texts
+pub fn hide_value(reference: &mut guatiao::Map)   // `value` becomes `<redacted>` where `reference` names a provider
+pub fn refuse_inline(record: ConfigRecord, settings: &guatiao::Map) -> Result<(), String>   // names the setting, never the text; refuses a SecretProvider record that is an instance of `inline` too
 pub fn held_paths(sent: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_destinations(sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_beside_credentials(credentials: &[SecretBearing<'_>], held: &[String], sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>

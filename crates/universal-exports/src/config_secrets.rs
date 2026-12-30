@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use ai6::StoredRecord;
 use ai6::directorates::m::provider_secrets::{
     NOWHERE, REDACTED, SecretBearing, Zeroizing, changed_beside_credentials, credential_name,
-    declared, held_paths, inline_places, is_inline, is_secret, keep_redacted_at,
-    keep_redacted_beside,
+    declared, held_paths, hide_value, is_inline, is_secret, keep_redacted_at, keep_redacted_beside,
+    value_places,
 };
 use ai6::directorates::q::inline_seal::moved_secrets;
 use ai6::guatiao::schema::read::{FieldRef, Kind, SchemaRef};
@@ -124,14 +124,18 @@ pub(crate) fn redact_pool(definition: &mut StoredRecord, reports: &ai6::provider
         }
         .redact(settings);
     }
-    hide_inline(definition);
+    hide_values(ai6::ConfigRecord::Pool, definition);
 }
 
-/// Replaces the text of every `inline` secret `definition` holds by `<redacted>`, whatever setting it is in. A record
-/// takes none now; one written before may hold it.
-fn hide_inline(definition: &mut StoredRecord) {
-    if let Some(record) = TryAsMut::<Map>::try_as_mut(definition.value_mut()) {
-        SecretBearing::default().redact(record);
+/// Replaces the text that any reference of `definition`, a record of `record`, holds as its `value` by `<redacted>`,
+/// whatever setting it is in and whichever provider it names: that one may be an instance of `inline`. A `[secret]`
+/// record is such a reference itself.
+fn hide_values(record: ai6::ConfigRecord, definition: &mut StoredRecord) {
+    if let Some(held) = TryAsMut::<Map>::try_as_mut(definition.value_mut()) {
+        SecretBearing::default().redact(held);
+        if record == ai6::ConfigRecord::Secret {
+            hide_value(held);
+        }
     }
 }
 
@@ -529,10 +533,10 @@ pub(crate) fn inline_refusal(
     ai6::directorates::m::provider_secrets::refuse_inline(record, settings).err()
 }
 
-/// Where `definition` writes a secret with the `inline` provider.
+/// Where a reference in `definition` holds a text as its `value`: the `inline` provider's, or any other's.
 pub(crate) fn inline_secrets(definition: &StoredRecord) -> Vec<String> {
     TryAsRef::<Map>::try_as_ref(definition.value())
-        .map(inline_places)
+        .map(value_places)
         .unwrap_or_default()
 }
 
@@ -546,7 +550,7 @@ pub(crate) fn redact_settings(
     each_bearing(record, definition, reports, &mut |held, bearing| {
         bearing.redact(held.settings);
     });
-    hide_inline(definition);
+    hide_values(record, definition);
 }
 
 /// `definition` with every credential its providers' settings hold as a text `<redacted>`: as [`redact_settings`], but
@@ -563,7 +567,7 @@ pub(crate) fn hide_credentials(
         }
         .redact(held.settings);
     });
-    hide_inline(definition);
+    hide_values(record, definition);
 }
 
 /// [`hide_credentials`] but of a setting whose declaration leads nowhere, which stays: for a judgement of whose
@@ -580,7 +584,7 @@ pub(crate) fn hide_known_credentials(
         }
         .redact_known(held.settings);
     });
-    hide_inline(definition);
+    hide_values(record, definition);
 }
 
 /// The credentials written as a text in the settings of the providers `definition` holds, each by the keys and list
@@ -692,7 +696,7 @@ pub(crate) fn redact_reported(
         }
         .redact(held.settings);
     });
-    hide_inline(definition);
+    hide_values(record, definition);
 }
 
 /// Puts the text, or the reference to a secret, that `stored` holds back wherever `definition` sends `<redacted>` in the
@@ -1129,7 +1133,7 @@ pub(crate) fn redact_unex_as(definition: &mut StoredRecord, live: Option<&Stored
     for (_, config) in configs(definition.value_mut()) {
         bearing.redact(config);
     }
-    hide_inline(definition);
+    hide_values(ai6::ConfigRecord::Unex, definition);
 }
 
 /// The schema of a family's record with its references inlined, read once; none for a family that has no
@@ -1232,6 +1236,8 @@ pub(crate) fn placeholders(definition: &StoredRecord) -> Vec<Vec<String>> {
             }
         } else if TryAsRef::<str>::try_as_ref(value) == Some(REDACTED) {
             found.push(path.clone());
+                    // What an instance of `inline` reads is the text itself.
+                    None if reference && &**name == "value" => walk(inner, None, true),
         }
     }
     let mut found = Vec::new();
