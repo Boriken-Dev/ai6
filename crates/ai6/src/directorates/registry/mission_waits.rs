@@ -42,6 +42,7 @@ impl MissionWaitKind {
         }
     }
 
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
     pub(super) fn named(name: &str) -> io::Result<Self> {
         Self::ALL
             .into_iter()
