@@ -70,6 +70,8 @@ pub struct SecretFacts {
     /// Secrets read from the environment, which every process started from the Station inherits,
     /// or written inline in a configuration file.
     pub from_environment_or_inline: Vec<String>,
+    /// Secret providers that ask the Guácara on the Station's own machine when they name no address.
+    pub providers_asking_this_machine: Vec<String>,
     /// Secrets that list no `operations`, so a Run of any Operation may be leased them.
     pub served_to_every_operation: Vec<String>,
     /// Green ink secrets any approval target unlocks.
@@ -90,6 +92,9 @@ impl SecretFacts {
                 && secrets_dir.is_none_or(|own| Path::new(dir) != own)
             {
                 facts.providers_outside_secrets_dir.push(name.clone());
+            }
+            if instance.asks_this_machine() {
+                facts.providers_asking_this_machine.push(name.clone());
             }
         }
         for definition in catalog.secrets() {

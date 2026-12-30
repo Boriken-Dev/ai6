@@ -157,6 +157,7 @@ facts secrets.from_environment_or_inline
 facts secrets.green_ink_from_station_files
 facts secrets.green_ink_unlocked_by_any_target
 facts secrets.outside_secrets_dir
+facts secrets.providers_asking_this_machine
 facts secrets.providers_outside_secrets_dir
 facts secrets.served_to_every_operation
 facts unex.inline_credentials

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **Secret providers of Guácara.** A Station and the gateway load a library of its kind `guacara_secrets` as a secret provider: `[secret_provider.<name>]` names it, a secret's `key` is the item's ID or exact title, and `field` its field. One that asks another machine is refused without its address.
+- **Secret providers of Guácara.** A Station and the gateway load a library of its kind `guacara_secrets` as a secret provider: `[secret_provider.<name>]` names it, a secret's `key` is the item's ID or exact title, and `field` its field. One that asks another machine needs its address, or `ask_this_machine = true` to ask the Guácara on the Station's own machine: off by default, reported by the policy (`facts.secrets.providers_asking_this_machine`), and turned on only with `config.manage` on `config:secret`.
 
 ### Changed
 

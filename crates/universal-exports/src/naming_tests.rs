@@ -231,6 +231,44 @@ async fn naming_a_secret_needs_the_right_to_it_in_every_family_that_can_name_one
     }
 }
 
+/// With the switch on, who answers for every secret of the record is another one: that is as much as a new address.
+#[tokio::test]
+async fn letting_a_secret_provider_ask_this_machine_needs_the_right_to_the_secrets() {
+    let rig = rig().await;
+    let at = (ConfigRecord::SecretProvider, "v");
+    let place = ("ask_this_machine", "the Station's own machine");
+    let off = json!({"provider": "vault", "server": "https://old.example", "tries": 5});
+    let on = |settings: Value| {
+        let mut record = settings;
+        record["ask_this_machine"] = json!(true);
+        record
+    };
+    // A new record, and one that stood there without it.
+    rig.needs_right(at, &on(json!({"provider": "vault"})), place)
+        .await;
+    rig.without_right("secret_provider/v", &off).await;
+    rig.needs_right(at, &on(off.clone()), place).await;
+    rig.with_right("secret_provider/v", &on(off.clone())).await;
+    // It stands: what says nothing of who is asked is the operator's, and so is turning it off.
+    rig.without_right("secret_provider/v", &on(off.clone()))
+        .await;
+    for (key, value) in [
+        ("provider", Some("other")),
+        ("server", Some("https://new.example")),
+        ("server", None),
+    ] {
+        let mut sent = on(off.clone());
+        match value {
+            Some(value) => sent[key] = json!(value),
+            None => {
+                sent.as_object_mut().unwrap().remove(key);
+            }
+        }
+        rig.needs_right(at, &sent, ("ask_this_machine", key)).await;
+    }
+    rig.without_right("secret_provider/v", &off).await;
+}
+
 #[tokio::test]
 async fn the_answer_is_the_same_whether_or_not_the_secret_exists() {
     let rig = rig().await;

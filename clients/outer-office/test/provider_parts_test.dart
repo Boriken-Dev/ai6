@@ -62,6 +62,37 @@ OoFormModel _model(
 }
 
 void main() {
+  test(
+    'a provider of Guácara is offered where one of AI6 is, once and by its ID',
+    () {
+      final report = ProvidersReport.fromJson({
+        'providers': [
+          _provider('vault', 'address'),
+          {
+            'id': 'bitwarden',
+            'kinds': ['guacara_secrets'],
+          },
+          {
+            'id': 'both',
+            'kinds': ['ai6_secret', 'guacara_secrets'],
+          },
+          {
+            'id': 'site',
+            'kinds': ['ai6_source'],
+          },
+        ],
+      });
+      List<String> ids(String kind) => [
+        for (final provider in report.serving(kind)) provider.id,
+      ];
+      expect(ids('ai6_secret'), ['bitwarden', 'both', 'vault']);
+      // It is no provider of any other kind.
+      expect(ids('ai6_source'), ['site']);
+      expect(report.find('ai6_secret', 'bitwarden')?.id, 'bitwarden');
+      expect(report.find('ai6_secret', 'site'), isNull);
+    },
+  );
+
   for (final flat in [true, false]) {
     final where = flat ? 'beside its name' : 'under its own field';
     Map<String, Object?> stored(String provider, Map<String, Object?> own) =>

@@ -56,6 +56,8 @@ pub(super) fn each_secret_fact_is_a_list_of_names() {
         crate::bootstrap::format::Format::Toml,
         "[loadout.007]\nsecrets = ['absolute', 'env', 'open', 'ink', 'fine']\n\
          [secret_provider.elsewhere]\nprovider = 'file'\ndir = '/somewhere/else'\n\
+         [secret_provider.here]\nprovider = 'remote'\nask_this_machine = true\n\
+         [secret_provider.there]\nprovider = 'remote'\naddress = 'vaults.example:7'\n\
          [secret.absolute]\nprovider = 'file'\nkey = '/etc/token'\noperations = ['G']\n\
          [secret.env]\nprovider = 'env'\nkey = 'TOKEN'\noperations = ['G']\n\
          [secret.open]\nprovider = 'file'\nkey = 'open'\n\
@@ -65,6 +67,7 @@ pub(super) fn each_secret_fact_is_a_list_of_names() {
     .unwrap();
     let facts = SecretFacts::of(&catalog, Some(std::path::Path::new("/var/secrets")));
     assert_eq!(facts.providers_outside_secrets_dir, ["elsewhere"]);
+    assert_eq!(facts.providers_asking_this_machine, ["here"]);
     assert_eq!(facts.outside_secrets_dir, ["absolute"]);
     assert_eq!(facts.from_environment_or_inline, ["env"]);
     assert_eq!(facts.served_to_every_operation, ["open"]);
@@ -82,6 +85,7 @@ pub(super) fn each_secret_fact_is_a_list_of_names() {
             "secrets.green_ink_from_station_files",
             "secrets.green_ink_unlocked_by_any_target",
             "secrets.outside_secrets_dir",
+            "secrets.providers_asking_this_machine",
             "secrets.providers_outside_secrets_dir",
             "secrets.served_to_every_operation",
         ]

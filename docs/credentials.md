@@ -486,12 +486,50 @@ A provider library of [Guácara](https://github.com/Boriken-Dev/guacara) (kind `
 an instance like any other. A secret's `key` is the item, by its ID or its exact title, and `field` its field; without `field`
 the item's main one is read, a login's password. An item or a field that is not there, a title two items have, a locked vault
 and an item that holds a browser's session are refused. Nobody is asked at the Station: a vault that needs opening says in its
-settings what opens it. Each read ends after 60 seconds. One that asks another machine needs that machine's address in its
-record. Its programs get the Station's `PATH` and folders and no other variable of the Station's.
+settings what opens it. Each read ends after 60 seconds. Its programs get the Station's `PATH` and folders and no other variable
+of the Station's.
+
+A provider that asks another machine (Guácara's `remote`) needs that machine's address in its record. To have it ask the
+Guácara on the Station's own machine instead, leave the address out and say so:
+
+```toml
+[secret_provider.here]
+provider = "remote"
+ask_this_machine = true
+```
+
+`ask_this_machine` is off by default. The secrets then come from whatever answers at that Guácara's usual socket for the user the
+Station runs as, or at the one `GUACARA_SOCK` in the Station's environment names. So turning it on needs `config.manage` on
+`config:secret`, as a new address does, and the policy reports it (`facts.secrets.providers_asking_this_machine`).
+
+Guácara has providers of its own with the IDs `system` and `bitwarden`, which are not the two above. **Its `system` cannot read
+what `ai6-secret-system` wrote, nor the other way round, with the same `service` either: every value has to be stored again.**
+A record moves from one to the other by hand. Load one library for each ID: of two, the first that loads is used.
+
+| | `ai6-secret-bitwarden` | Guácara's `bitwarden` |
+| --- | --- | --- |
+| Reads through | the `bw` program | the server itself; no program is needed |
+| Settings only it has | `program`, `data_dir`, `session` | `email` (needed to unlock), `identity_url`, `api_url`, `device_id`, `ttl_secs` |
+| `field = "totp"` | the seed | the code of the moment; the seed is `totp_seed` |
+| A custom field | `custom:NAME` | `NAME`; one named like a field of the item itself is not reached |
+| No `field` | the password | the password, else the notes |
+| `username`, `notes`, `uri` (the first) | the same | the same |
+
+A server sees each start of Guácara's provider as a new device unless `device_id` holds a UUID of the Station's own.
+
+| | `ai6-secret-system` | Guácara's `system` |
+| --- | --- | --- |
+| `service` when not set | `ai6` | `guacara` |
+| Settings only it has | `program`, `timeout_secs` | none |
+| An entry | one value under `<service>/<key>` | an item of several fields, in a form of its own |
+| Systems | Windows, Linux | Windows, macOS, Linux |
+
+Take the library of a provider that asks another machine's Guácara, such as its `remote`, from the release that machine runs,
+and replace it when that Guácara is updated: two releases may speak differently on the link, and then they cannot connect.
 
 `[secret_provider.<name>]` is an **instance**: a loaded provider (`provider`) and its settings,
-flat, written once and named by many secrets. It is global, or one Station's own when that
-Station's path or address differs. An instance may not take the name of a built-in or a loaded
+flat (but for `ask_this_machine`, above, which is the record's own), written once and named by many
+secrets. It is global, or one Station's own when that Station's path or address differs. An instance may not take the name of a built-in or a loaded
 provider, and its `provider` is a loaded provider, never another instance. A setting its provider
 marks sensitive (a run, a password) is itself a secret reference, `{ provider = "file", key =
 "…" }` or `{ secret = "name" }`, read when the instance is built; one that leads back to the instance
