@@ -19,7 +19,8 @@ use crate::directorates::m::config::SqlProvider;
 use crate::directorates::q::login_admin::{Source, add_login};
 use crate::directorates::q::login_standing::sealed_name;
 use crate::directorates::q::sealing::{
-    Certificate, SealingKey, SigningKey, StationCertificate, Trust, publish_station_certificate,
+    Certificate, Purpose, SealingKey, Signer, SigningKey, StationCertificate, Trust,
+    publish_station_certificate,
 };
 use crate::directorates::registry::sealed::StationSealingKey;
 use crate::directorates::registry::store::AuditRecord;
@@ -162,6 +163,12 @@ fn rig(limits: StationLimits) -> Rig {
     let root = tempfile::tempdir().unwrap();
     let (mut state, _now) = limited_state(root.path(), "", AGENTS, START);
     let signer = SigningKey::generate();
+    // M's key, which signs the record of the key a typed secret is sealed under.
+    let m = Arc::new(SigningKey::generate());
+    let at = START as f64;
+    let days = (at - 86_400.0, at + 86_400.0);
+    let purposes = [Purpose::ScopeKeyRecords].into();
+    let certificate_of_m = Certificate::issue(&signer, "m", &m.public_key(), purposes, 1, days);
     let vault = |name: &str, serial: u64| {
         let key = Arc::new(SealingKey::generate());
         let public = key.public_key().to_text();
@@ -169,7 +176,6 @@ fn rig(limits: StationLimits) -> Rig {
             .intake
             .publish_sealing_key(&StationSealingKey::new(name, public.clone()))
             .unwrap();
-        let at = START as f64;
         let certificate = StationCertificate {
             certificate: Certificate::issue_station(
                 &signer,
@@ -178,7 +184,7 @@ fn rig(limits: StationLimits) -> Rig {
                 &SigningKey::generate().public_key(),
                 false,
                 serial,
-                (at - 86_400.0, at + 86_400.0),
+                days,
             ),
             issuer: None,
         };
@@ -186,6 +192,7 @@ fn rig(limits: StationLimits) -> Rig {
         Arc::new(
             Vault::builder(state.intake.clone(), name, key)
                 .trust(Trust::strict(vec![signer.public_key()]))
+                .signer(Signer::new(m.clone(), certificate_of_m.clone()))
                 .clock(move || at)
                 .build(),
         )

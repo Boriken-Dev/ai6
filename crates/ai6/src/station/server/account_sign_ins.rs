@@ -718,7 +718,6 @@ impl Run<'_> {
         inputs: &ChosenSettings,
         home: &Path,
     ) -> Result<Signed, String> {
-        let started = Instant::now();
         let signed = sign_in(
             SignIn {
                 plugins: &self.state.plugins,
@@ -741,7 +740,7 @@ impl Run<'_> {
             Over::Finished => "it was over already".to_owned(),
         })?;
         signed.map_err(|error| {
-            if started.elapsed() >= self.timeout {
+            if Instant::now() >= self.screen.until {
                 format!(
                     "it was not finished within {} seconds",
                     self.timeout.as_secs()
