@@ -560,7 +560,9 @@ needs), a missing item or a rejected or expired control, `2` for invalid argumen
   Station channel bearer or a terminal-attachment token. `login --first-start` reads the Station token file of a
   first-start gateway itself (owner-only, never printed or taken from a flag) and asks `POST
   /v1/station/first-start-access-tokens` for the sign-in of the account that owns the file; a gateway that is not a
-  first start refuses it (403) and the way in is the password.
+  first start refuses it (403) and the way in is the password. Any other refusal, such as the `401` of a second
+  install's gateway, names the token file that was read and `AI6_CONFIG` (or `--config`) as the way to name that
+  install's `ai6.cfg`.
 - `mission <ID>` and `run <ID>` still show; a Mission or Run literally named
   `cancel`, `retry`, `resume` or `interrupt` is shown with `ai6ctl missions` or
   `ai6ctl runs` instead.
