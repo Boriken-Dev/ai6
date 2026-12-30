@@ -10,6 +10,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use ai6::directorates::q::safehouse::{
@@ -146,6 +147,60 @@ fn look(source: &Path, address: &Path, base: &str) -> Seen {
         house.exports().unwrap(),
         house.finish().unwrap(),
     )
+}
+
+/// How many cases run at once, over all the tests of this program. A case runs one Git command
+/// after another, each with helpers of its own, so a quarter of the cores leaves room for those.
+fn room() -> usize {
+    std::thread::available_parallelism().map_or(2, |cores| (cores.get() / 4).max(2))
+}
+
+/// One of the [`room`] turns, held until it is dropped.
+struct Turn;
+
+static TAKEN: (Mutex<usize>, Condvar) = (Mutex::new(0), Condvar::new());
+
+impl Turn {
+    fn take() -> Self {
+        let taken = TAKEN.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut taken = TAKEN
+            .1
+            .wait_while(taken, |taken| *taken >= room())
+            .unwrap_or_else(PoisonError::into_inner);
+        *taken += 1;
+        Self
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *TAKEN.0.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        TAKEN.1.notify_one();
+    }
+}
+
+/// Runs `case` for each of `cases`, side by side as far as [`room`] goes, and answers in their
+/// order. Each case has a thread of its own, so what it sets in [`ACT`] and [`STOP`] is its own.
+pub(crate) fn side_by_side<T: Sync, R: Send>(cases: &[T], case: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    std::thread::scope(|scope| {
+        let hands: Vec<_> = cases
+            .iter()
+            .map(|one| {
+                let case = &case;
+                scope.spawn(move || {
+                    let _turn = Turn::take();
+                    case(one)
+                })
+            })
+            .collect();
+        hands
+            .into_iter()
+            .map(|hand| {
+                hand.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    })
 }
 
 /// A checkout with work of every state in it, and its remote.
@@ -420,58 +475,61 @@ pub(crate) const PLANTS: [Plant; 19] = [
     },
 ];
 
-/// Plants each program, before the Station looks or as each of its commands starts, and has the
-/// Station ask everything.
-fn nothing_planted_runs(late: bool) {
-    let mut ran = Vec::new();
-    for plant in &PLANTS {
-        let ground = Ground::new();
-        let seen = look(&ground.repo, &ground.remote, &ground.base);
-        assert!(seen.0.text.contains("+more"), "{}", seen.0.text);
-        assert!(seen.2.dirty && seen.2.unexported.len() == 1, "{:?}", seen.2);
-        let marker = ground.at("ran");
-        let line = format!("touch '{}'", text(&marker));
-        let beside = ground.at("beside");
-        fs::create_dir_all(&beside).unwrap();
-        let kept = ground.kept();
-        if late {
-            let (repo, beside, line) = (ground.repo.clone(), beside.clone(), line.clone());
-            let write = plant.write;
-            let configs = [&repo, &repo.join("sub")].map(|of| {
-                let file = of.join(".git").join("config");
-                let clean = fs::read(&file).unwrap();
-                (file, clean)
-            });
-            // The Station always reads a configuration that names nothing, and the program is
-            // there again when the command starts.
-            ACT.set(Some(Box::new(move |command| {
-                if command == "config" {
-                    for (file, clean) in &configs {
-                        fs::write(file, clean).unwrap();
-                    }
-                } else {
-                    write(&repo, &beside, &line);
+/// Plants `plant` in a checkout of its own, before the Station looks or, when `late`, as each of
+/// its commands starts, has the Station ask everything, and answers whether the Station started it.
+fn started(plant: &Plant, late: bool) -> bool {
+    let ground = Ground::new();
+    let seen = look(&ground.repo, &ground.remote, &ground.base);
+    assert!(seen.0.text.contains("+more"), "{}", seen.0.text);
+    assert!(seen.2.dirty && seen.2.unexported.len() == 1, "{:?}", seen.2);
+    let marker = ground.at("ran");
+    let line = format!("touch '{}'", text(&marker));
+    let beside = ground.at("beside");
+    fs::create_dir_all(&beside).unwrap();
+    let kept = ground.kept();
+    if late {
+        let (repo, beside, line) = (ground.repo.clone(), beside.clone(), line.clone());
+        let write = plant.write;
+        let configs = [&repo, &repo.join("sub")].map(|of| {
+            let file = of.join(".git").join("config");
+            let clean = fs::read(&file).unwrap();
+            (file, clean)
+        });
+        // The Station always reads a configuration that names nothing, and the program is there
+        // again when the command starts.
+        ACT.set(Some(Box::new(move |command| {
+            if command == "config" {
+                for (file, clean) in &configs {
+                    fs::write(file, clean).unwrap();
                 }
-            })));
-        } else {
-            (plant.write)(&ground.repo, &beside, &line);
-        }
-        let again = look(&ground.repo, &ground.remote, &ground.base);
-        ACT.set(None);
+            } else {
+                write(&repo, &beside, &line);
+            }
+        })));
+    } else {
         (plant.write)(&ground.repo, &beside, &line);
-        if marker.exists() {
-            ran.push(plant.name);
-            continue;
-        }
-        assert_eq!(again, seen, "{}: a person sees the same", plant.name);
-        assert_eq!(ground.kept(), kept, "{}: refs, stash, index", plant.name);
-        assert!(!marker.exists(), "{}: nothing here starts it", plant.name);
-        // The Run's own Git goes by the checkout, so what was planted is a program that runs.
-        if let Some((args, input)) = plant.starts {
-            try_git(&ground.repo, args, input);
-            assert!(marker.exists(), "{}: `git {args:?}` runs it", plant.name);
-        }
     }
+    let again = look(&ground.repo, &ground.remote, &ground.base);
+    ACT.set(None);
+    (plant.write)(&ground.repo, &beside, &line);
+    if marker.exists() {
+        return true;
+    }
+    assert_eq!(again, seen, "{}: a person sees the same", plant.name);
+    assert_eq!(ground.kept(), kept, "{}: refs, stash, index", plant.name);
+    assert!(!marker.exists(), "{}: nothing here starts it", plant.name);
+    // The Run's own Git goes by the checkout, so what was planted is a program that runs.
+    if let Some((args, input)) = plant.starts {
+        try_git(&ground.repo, args, input);
+        assert!(marker.exists(), "{}: `git {args:?}` runs it", plant.name);
+    }
+    false
+}
+
+/// [`started`] for every plant.
+fn nothing_planted_runs(late: bool) {
+    let ran = side_by_side(&PLANTS, |plant| started(plant, late).then_some(plant.name));
+    let ran: Vec<&str> = ran.into_iter().flatten().collect();
     assert!(ran.is_empty(), "the Station started: {ran:?}");
 }
 

@@ -29,29 +29,12 @@ enum Seen {
     Answered(usize, String),
 }
 
-/// The scripted agent: built once with Cargo, which finds the target directory this test runs
-/// from, then found by `test_binaries::built`, which does not depend on where Cargo put the test
-/// binary.
+/// The scripted agent, which another package builds.
 fn fake_agent() -> PathBuf {
-    static BUILT: std::sync::Once = std::sync::Once::new();
-    const BUILD: &str = "cargo build -p ai6-agent-acp --bin ai6-acp-fake-agent";
-    BUILT.call_once(|| {
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let status = Command::new(cargo)
-            .args([
-                "build",
-                "-p",
-                "ai6-agent-acp",
-                "--bin",
-                "ai6-acp-fake-agent",
-            ])
-            .status()
-            .unwrap_or_else(|error| panic!("`{BUILD}` could not start: {error}"));
-        assert!(status.success(), "`{BUILD}` failed");
-    });
-    test_binaries::built("ai6-acp-fake-agent", "").unwrap_or_else(|| {
-        panic!("ai6-acp-fake-agent is not built; build the stand-in first: `{BUILD}`")
-    })
+    test_binaries::beside(
+        "ai6-acp-fake-agent",
+        "cargo build -p ai6-agent-acp --bin ai6-acp-fake-agent",
+    )
 }
 
 /// Sends one request over the stream and returns the agent's answer and the text of any

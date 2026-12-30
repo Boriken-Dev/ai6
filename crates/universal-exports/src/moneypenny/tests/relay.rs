@@ -10,24 +10,6 @@ use super::*;
 
 const WAIT: Duration = Duration::from_secs(15);
 
-/// A binary of the workspace, built once with Cargo (which finds the target directory this test
-/// runs from) and looked for where Cargo put it.
-fn built(package: &str, bin: &str, features: &[&str]) -> PathBuf {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let mut build = Command::new(cargo);
-    build.args(["build", "-p", package, "--bin", bin]);
-    if !features.is_empty() {
-        build.args(["--features", &features.join(",")]);
-    }
-    let status = build
-        .status()
-        .unwrap_or_else(|error| panic!("building {bin} could not start: {error}"));
-    assert!(status.success(), "building {bin} failed");
-    super::links::built_binary(bin).unwrap_or_else(|| {
-        panic!("{bin} is not built; build the stand-in first: cargo build -p {package} --bin {bin}")
-    })
-}
-
 /// Stops the relay however the test ends.
 struct Running(Child, PathBuf);
 
@@ -71,8 +53,8 @@ async fn speak(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_real_relay_binds_is_confirmed_speaks_acp_and_dials_again_with_its_key() {
-    let ai6 = built("ai6", "ai6", &["cli"]);
-    let agent = built("ai6-agent-acp", "ai6-acp-fake-agent", &[]);
+    let ai6 = crate::test_programs::program("ai6");
+    let agent = super::links::fake_agent_bin();
     let served = served(AssistantConfig::default()).await;
     let (code, gateway) = new_code(&served, &served.operator).await;
     let keys = crate::controls::tests::CaseDir::new();

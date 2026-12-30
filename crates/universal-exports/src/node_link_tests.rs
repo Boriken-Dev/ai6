@@ -798,7 +798,8 @@ mod processes {
     use serde_json::Value;
 
     use super::*;
-    use crate::station_link_e2e_tests::{build, profile_directory, until};
+    use crate::station_link_e2e_tests::until;
+    use crate::test_programs::program;
 
     /// A process of this test, ended however the test ends; its log is shown when the test failed.
     struct Process {
@@ -949,8 +950,7 @@ mod processes {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn node_link_a_node_answers_through_the_gateway_with_its_station_up_and_stopped() {
-        build(&["-p", "ai6", "--features", "ai6/cli"]);
-        let ai6 = profile_directory().join(format!("ai6{}", std::env::consts::EXE_SUFFIX));
+        let ai6 = program("ai6");
         let root = SigningKey::generate();
         let keys = CaseDir::new();
         let key = keys.path().join("link-key");
