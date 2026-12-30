@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:caney/shell.dart' show ShellDialog;
+import 'package:caney/shell.dart' show ChoiceStrip, ShellDialog;
 import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/forms/form_model.dart';
@@ -1758,9 +1758,23 @@ void main() {
         OoRecordHome.agent,
         size: const Size(390, 800),
       );
+      // A phone's row unfolds to its buttons.
+      await tester.tap(find.byTooltip('More about 007'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Edit 007'));
       await tester.pumpAndSettle();
       expect(find.byType(ShellDialog), findsOneWidget);
+      // The sections stand on one line, and a press on one still folds it.
+      final strip = find.byType(ChoiceStrip<String>);
+      expect(tester.getSize(strip).height, lessThanOrEqualTo(60));
+      expect(find.byKey(const Key('form-modified-only')), findsOneWidget);
+      final about = find.descendant(of: strip, matching: find.text('About'));
+      expect(find.byTooltip('Show this section'), findsNothing);
+      await tester.tap(about);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Show this section'), findsWidgets);
+      await tester.tap(about);
+      await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       for (final title in ['About', 'Limits and spending', 'Retirement']) {
         await tester.scrollUntilVisible(

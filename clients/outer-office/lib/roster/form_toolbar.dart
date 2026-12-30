@@ -1,7 +1,9 @@
+import 'package:caney/shell.dart' show ChoiceStrip, SegmentOption;
 import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_model.dart';
 import '../forms/form_tools.dart';
+import '../widgets/oo_phone.dart';
 import '../widgets/oo_search_field.dart';
 
 /// What narrows a record's form: a box for words in a setting's name or help, a switch for the
@@ -35,6 +37,14 @@ class _FormToolbarState extends State<FormToolbar> {
     _ => '$value',
   };
 
+  String _section(OoFormModel model, String id, String title) => [
+    title.isEmpty ? 'General' : title,
+    if (model.modifiedIn(id) case final n when n > 0) '$n modified',
+  ].join(' · ');
+
+  String _fold(OoFormModel model, String id) =>
+      model.isFolded(id) ? 'Show this section' : 'Fold this section away';
+
   @override
   Widget build(BuildContext context) {
     final model = widget.model;
@@ -47,53 +57,98 @@ class _FormToolbarState extends State<FormToolbar> {
           for (final group in model.layout())
             if (group.title.isNotEmpty || model.layout().length > 1) group,
         ];
+        final phone = onPhone(context);
+        final search = OoSearchField(
+          fieldKey: const Key('form-filter'),
+          controller: _query,
+          hint: 'Search settings',
+          border: const OutlineInputBorder(),
+          onClear: () {
+            _query.clear();
+            model.query = '';
+            setState(() {});
+          },
+          onChanged: (text) {
+            model.query = text;
+            setState(() {});
+          },
+        );
         return Padding(
           padding: const EdgeInsets.only(bottom: 12),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 8,
             children: [
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minWidth: 200,
-                      maxWidth: 320,
+              if (phone)
+                Row(
+                  children: [
+                    Expanded(child: search),
+                    IconButton(
+                      key: const Key('form-modified-only'),
+                      tooltip: 'Modified only (${modified.length})',
+                      isSelected: model.modifiedOnly,
+                      onPressed: () => model.modifiedOnly = !model.modifiedOnly,
+                      icon: Badge.count(
+                        count: modified.length,
+                        isLabelVisible: modified.isNotEmpty,
+                        child: const Icon(Icons.edit_note),
+                      ),
                     ),
-                    child: OoSearchField(
-                      fieldKey: const Key('form-filter'),
-                      controller: _query,
-                      hint: 'Search settings',
-                      border: const OutlineInputBorder(),
-                      onClear: () {
-                        _query.clear();
-                        model.query = '';
-                        setState(() {});
-                      },
-                      onChanged: (text) {
-                        model.query = text;
-                        setState(() {});
-                      },
+                    if (modified.isNotEmpty)
+                      IconButton(
+                        key: const Key('form-reset-all'),
+                        tooltip: 'Reset all to defaults',
+                        onPressed: model.resetAll,
+                        icon: const Icon(Icons.restart_alt),
+                      ),
+                  ],
+                )
+              else
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: 200,
+                        maxWidth: 320,
+                      ),
+                      child: search,
                     ),
-                  ),
-                  FilterChip(
-                    key: const Key('form-modified-only'),
-                    label: Text('Modified only (${modified.length})'),
-                    selected: model.modifiedOnly,
-                    onSelected: (on) => model.modifiedOnly = on,
-                  ),
-                  if (modified.isNotEmpty)
-                    TextButton(
-                      key: const Key('form-reset-all'),
-                      onPressed: model.resetAll,
-                      child: const Text('Reset all to defaults'),
+                    FilterChip(
+                      key: const Key('form-modified-only'),
+                      label: Text('Modified only (${modified.length})'),
+                      selected: model.modifiedOnly,
+                      onSelected: (on) => model.modifiedOnly = on,
                     ),
-                ],
-              ),
-              if (groups.length > 1)
+                    if (modified.isNotEmpty)
+                      TextButton(
+                        key: const Key('form-reset-all'),
+                        onPressed: model.resetAll,
+                        child: const Text('Reset all to defaults'),
+                      ),
+                  ],
+                ),
+              if (groups.length > 1 && phone)
+                // A press folds or shows a section, so none is the chosen one.
+                ChoiceStrip<String>(
+                  label: 'Sections',
+                  selected: null,
+                  onChanged: model.toggleFolded,
+                  options: [
+                    for (final group in groups)
+                      SegmentOption(
+                        value: group.id,
+                        label: _section(model, group.id, group.title),
+                        icon: model.isFolded(group.id)
+                            ? Icons.chevron_right
+                            : Icons.expand_more,
+                        tooltip: _fold(model, group.id),
+                      ),
+                  ],
+                )
+              else if (groups.length > 1)
                 Wrap(
                   spacing: 6,
                   runSpacing: 4,
@@ -107,17 +162,8 @@ class _FormToolbarState extends State<FormToolbar> {
                               : Icons.expand_more,
                           size: 16,
                         ),
-                        label: Text(
-                          [
-                            group.title.isEmpty ? 'General' : group.title,
-                            if (model.modifiedIn(group.id) case final n
-                                when n > 0)
-                              '$n modified',
-                          ].join(' · '),
-                        ),
-                        tooltip: model.isFolded(group.id)
-                            ? 'Show this section'
-                            : 'Fold this section away',
+                        label: Text(_section(model, group.id, group.title)),
+                        tooltip: _fold(model, group.id),
                         onPressed: () => model.toggleFolded(group.id),
                         visualDensity: VisualDensity.compact,
                       ),
