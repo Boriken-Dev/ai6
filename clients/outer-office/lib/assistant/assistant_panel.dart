@@ -45,6 +45,7 @@ import 'chat_entries.dart';
 import 'chat_look.dart';
 import 'chat_menu.dart';
 import 'chat_parts.dart';
+import 'chat_talk.dart' show ChatDoing, ChatMark;
 import 'entry_kind.dart';
 import 'images.dart';
 import 'export.dart' as exporting;
@@ -113,9 +114,10 @@ class AssistantPanel extends StatefulWidget {
     this.imageLoader,
     this.commands,
     this.onCommandMenu,
-    this.talkPicker,
+    this.who,
+    this.wholeName = true,
     this.attached,
-    this.talkingTo,
+    this.talking = false,
     this.ownAgents,
     super.key,
   });
@@ -212,16 +214,20 @@ class AssistantPanel extends StatefulWidget {
   /// Told whether the `/` menu is open, so Escape closes it before it leaves the chat.
   final ValueChanged<bool>? onCommandMenu;
 
-  /// The "Talking to" picker under the header; without it the chat is only with Moneypenny.
-  final Widget? talkPicker;
+  /// Draws who the chat is with in the header, with a picture of the given side (0 for none);
+  /// without it the header has her name and what she does.
+  final Widget Function(double picture)? who;
+
+  /// Whether [who] has nothing beside the name to press, which is then drawn whole.
+  final bool wholeName;
 
   /// A Run's view that takes the conversation's place while the person talks to it. Her
   /// conversation stays mounted under it, so her draft, scroll and scope are as they were.
   final Widget? attached;
 
-  /// Names who the header is about while [attached] is shown, in place of Moneypenny. Her
-  /// New conversation and menu are hidden then, as they act on her conversation.
-  final ({String title, Widget avatar})? talkingTo;
+  /// Whether the chat is with somebody else, or shows the list of them. New conversation and her
+  /// menu's entries are hidden then, as they act on her conversation.
+  final bool talking;
 
   /// The person's own-agent links, for choosing where a conversation runs and for the labels
   /// of those that run on one; without it the chat is Pool only.
@@ -711,7 +717,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
           onPressed: entry.onTap,
         ),
     ],
-    talking: widget.talkingTo != null,
+    talking: widget.talking,
     startOver: startOver,
     transcripts: widget.transcripts,
     onMemory: widget.onMemory,
@@ -721,50 +727,23 @@ class _AssistantPanelState extends State<AssistantPanel> {
     onFollowAtOnce: widget.onFollowAtOnce,
   );
 
-  /// Her name and what she is doing. In the frame ([AssistantPanel.framed]) the frame's bar
-  /// above already has the name, the menu, the work area and the close; this is the line under
-  /// it, with the Run's name while the person talks to one. Elsewhere (her floating chat and her
-  /// window) it is her own bar, drawn with caney's tool buttons and menu.
+  /// Who the chat is with, and the menu and buttons, drawn with caney's tool buttons and menu. In
+  /// the frame ([AssistantPanel.framed]) the frame's own bar is this, and the panel has none.
   Widget _header(
     BuildContext context,
     AssistantController controller,
     _Chrome now,
     ThemeData theme,
   ) {
-    final talking = widget.talkingTo;
-    if (widget.framed) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
-        child: Row(
-          spacing: 10,
-          children: [
-            if (talking != null) ExcludeSemantics(child: talking.avatar),
-            Expanded(
-              child: talking != null
-                  ? Text(
-                      talking.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleSmall,
-                    )
-                  : Text(
-                      _status(now),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall,
-                    ),
-            ),
-          ],
-        ),
-      );
-    }
+    final talking = widget.talking;
+    final who = widget.who;
     return LayoutBuilder(
       // Her name comes first: a panel too narrow for all of it puts New conversation in the
       // menu, then leaves the portrait out.
       builder: (context, constraints) {
         final (:portrait, :startOver) = panelHeaderFits(
           constraints.maxWidth,
-          actions: widget.actions.length,
+          actions: widget.actions.length + (widget.wholeName ? 0 : 1),
           back: widget.onClose != null,
         );
         return Padding(
@@ -777,44 +756,43 @@ class _AssistantPanelState extends State<AssistantPanel> {
                   tooltip: widget.closeTooltip,
                   onPressed: widget.onClose,
                 )
-              else if (portrait)
+              else if (portrait && who == null)
                 // The title names her; the portrait beside it is decoration.
-                ExcludeSemantics(
-                  child: talking?.avatar ?? const MoneypennyAvatar(size: 40),
-                ),
-              const SizedBox(width: 12),
+                const ExcludeSemantics(child: MoneypennyAvatar(size: 40)),
+              if (who == null || !portrait) const SizedBox(width: 12),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      talking?.title ?? 'Moneypenny',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontFamily: ooDisplayFamily,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.4,
-                        color: OoTokens.of(context).accent,
+                child: who != null
+                    ? who(portrait ? 40 : 0)
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Moneypenny',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontFamily: ooDisplayFamily,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.4,
+                              color: OoTokens.of(context).accent,
+                            ),
+                          ),
+                          Text(
+                            _status(now),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ],
                       ),
-                    ),
-                    if (talking == null)
-                      Text(
-                        _status(now),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall,
-                      ),
-                  ],
-                ),
               ),
-              if (talking == null && startOver)
+              if (!talking && startOver)
                 ToolButton(
                   icon: Icons.add_comment_outlined,
                   tooltip: 'New conversation',
                   onPressed: now.connected ? controller.startOver : null,
                 ),
-              if (talking == null || widget.menuEntries.isNotEmpty)
+              if (!talking || widget.menuEntries.isNotEmpty)
                 ToolMenu(
                   icon: Icons.more_vert,
                   tooltip: 'Moneypenny menu',
@@ -898,8 +876,10 @@ class _AssistantPanelState extends State<AssistantPanel> {
     final panel = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _header(context, controller, now, theme),
-        const Divider(height: 1),
+        if (!widget.framed) ...[
+          _header(context, controller, now, theme),
+          const Divider(height: 1),
+        ],
         if (widget.label case final label?)
           Material(
             color: OoTokens.of(context).selectedFill,
@@ -920,7 +900,6 @@ class _AssistantPanelState extends State<AssistantPanel> {
               ),
             ),
           ),
-        ?widget.talkPicker,
         Expanded(
           child: Stack(
             fit: StackFit.expand,
@@ -1191,6 +1170,24 @@ class _AssistantPanelState extends State<AssistantPanel> {
   if (portrait) room -= 40;
   return (portrait: portrait, startOver: portrait && room >= 40);
 }
+
+/// What Moneypenny does now, for the mark in the chat's head.
+ChatDoing moneypennyDoing(AssistantController controller) =>
+    controller.stopping || controller.busy
+    ? (
+        words: controller.stopping ? 'Stopping…' : 'Answering…',
+        mark: ChatMark.working,
+      )
+    : controller.connected
+    ? (words: 'Ready', mark: ChatMark.ready)
+    : (
+        words: controller.reconnecting
+            ? 'Reconnecting…'
+            : controller.connecting
+            ? 'Connecting…'
+            : 'Not connected',
+        mark: ChatMark.away,
+      );
 
 /// The quick questions offered under her greeting on Overview and in an empty chat.
 const moneypennyPrompts = [

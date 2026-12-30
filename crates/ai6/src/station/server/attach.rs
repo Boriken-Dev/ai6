@@ -75,7 +75,13 @@ impl Room {
     fn new(limits: AttachLimits) -> Self {
         Self {
             limits,
-            inner: Mutex::new(Inner::default()),
+            // Frames are numbered from the time, so a room opened after a Station restarts numbers
+            // its own past every one of the room before: a client that comes back with the last it
+            // saw misses none and is shown none twice.
+            inner: Mutex::new(Inner {
+                next_seq: (unix_now() * 1_000.0) as u64,
+                ..Inner::default()
+            }),
             answered: Condvar::new(),
             port: Mutex::new(None),
         }

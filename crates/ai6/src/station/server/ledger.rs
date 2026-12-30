@@ -28,7 +28,7 @@ use serde::Serialize;
 
 use super::{DaemonState, unix_now};
 use crate::directorates::q::outbound::cut_before_secret;
-use crate::directorates::registry::ledgers::{LedgerWrite, RunLedgerStore};
+use crate::directorates::registry::ledgers::{LedgerWrite, RunLedgerStore, standing_ledger};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::section_00::agent::StartLedger;
 use crate::directorates::section_00::session_command::{COMPACTED_EVENT, SessionChange};
@@ -50,9 +50,23 @@ struct LineMeta<'a> {
     /// The Run the line belongs to.
     #[serde(rename = "dev.coqui.ai6/run", skip_serializing_if = "Option::is_none")]
     run: Option<&'a str>,
+    /// On a prompt a person typed, their ID; absent on one of the Station's own.
+    #[serde(rename = "dev.coqui.ai6/from", skip_serializing_if = "Option::is_none")]
+    from: Option<&'a str>,
     /// On the line that ends a turn, what the harness said of it, as a turn record.
     #[serde(rename = "dev.coqui.ai6/turn", skip_serializing_if = "Option::is_none")]
     turn: Option<&'a coqui_acp_history::TurnRecord>,
+}
+
+impl<'a> LineMeta<'a> {
+    /// The `_meta` of a line that says only its Run.
+    fn of(run: Option<&'a str>) -> Self {
+        Self {
+            run,
+            from: None,
+            turn: None,
+        }
+    }
 }
 
 /// The harness name a Station's ledger header carries.
@@ -230,12 +244,26 @@ impl MissionLedger {
 
     /// A prompt sent to the Run `run`.
     pub(super) fn prompt(&mut self, run: Option<&str>, text: &str, at: f64) {
+        self.prompt_of(run, None, text, at);
+    }
+
+    /// A prompt sent to the Run `run`, typed by the person `from` when one did.
+    fn prompt_of(&mut self, run: Option<&str>, from: Option<&str>, text: &str, at: f64) {
         // What a harness said after its turn ended is no fact of the turn this prompt starts.
         self.facts = None;
         if self.open {
             self.push(run, Line::turn_end(Stop::Acp(StopReason::Cancelled)), at);
         }
-        self.push(run, Line::text_prompt(text), at);
+        self.write_split();
+        self.write_line(
+            LineMeta {
+                run,
+                from,
+                turn: None,
+            },
+            Line::text_prompt(text),
+            at,
+        );
     }
 
     /// An event the Run `run` reported.
@@ -328,7 +356,7 @@ impl MissionLedger {
         let cut = cut_before_secret(&said, self.secrets.iter().map(String::as_str));
         let rest = said.split_off(cut);
         if !said.is_empty() {
-            self.write_line(run, message_chunk(&said), None, at);
+            self.write_line(LineMeta::of(run), message_chunk(&said), at);
         }
         if !rest.is_empty() {
             self.split = Some((run.map(str::to_owned), rest, at));
@@ -338,7 +366,7 @@ impl MissionLedger {
     /// Queues what [`MissionLedger::say`] kept back: nothing of the agent's text follows it.
     fn write_split(&mut self) {
         if let Some((run, text, at)) = self.split.take() {
-            self.write_line(run.as_deref(), message_chunk(&text), None, at);
+            self.write_line(LineMeta::of(run.as_deref()), message_chunk(&text), at);
         }
     }
 
@@ -373,23 +401,24 @@ impl MissionLedger {
         at: f64,
     ) {
         self.write_split();
-        self.write_line(run, line, turn, at);
+        self.write_line(
+            LineMeta {
+                turn,
+                ..LineMeta::of(run)
+            },
+            line,
+            at,
+        );
     }
 
     /// [`MissionLedger::push_with`], leaving what was kept back of the agent's text where it is.
-    fn write_line(
-        &mut self,
-        run: Option<&str>,
-        mut line: Line,
-        turn: Option<&coqui_acp_history::TurnRecord>,
-        at: f64,
-    ) {
+    fn write_line(&mut self, meta: LineMeta<'_>, mut line: Line, at: f64) {
         if self.broken {
             return;
         }
         line.at = Some(stamp(at));
-        if run.is_some() || turn.is_some() {
-            line.meta = serde_json::to_value(LineMeta { run, turn }).ok();
+        if meta.run.is_some() || meta.from.is_some() || meta.turn.is_some() {
+            line.meta = serde_json::to_value(meta).ok();
         }
         self.lines_seen += 1;
         if let Some(redactor) = &mut self.redactor
@@ -760,12 +789,6 @@ fn seed_of(
     }
 }
 
-/// What starts the key of a charge's ledger. A Mission's key is [`Brief::key`]'s, which holds
-/// only letters, digits, `_`, `.` and `-`, so no Mission's ledger can be named like a charge's.
-///
-/// [`Brief::key`]: crate::directorates::registry::store::Brief::key
-const STANDING_PREFIX: &str = "charge:";
-
 /// A charge's standing Run, as the ledger book knows it. Only an Operation's charge keeps a
 /// ledger: a Station's or M's has no Operation to own it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -782,7 +805,7 @@ impl Standing {
     /// The charge Run issued credentials under `credentials`, of `operation` when it serves one.
     pub(super) fn of(credentials: &str, operation: Option<&str>) -> Option<Self> {
         Some(Self {
-            ledger: format!("{STANDING_PREFIX}{credentials}"),
+            ledger: standing_ledger(credentials),
             operation: operation
                 .filter(|operation| !operation.is_empty())?
                 .to_owned(),
@@ -972,12 +995,18 @@ impl LedgerBook {
         });
     }
 
-    /// A prompt sent to the standing Run of a charge.
-    pub(super) fn standing_prompt(&self, state: &DaemonState, standing: &Standing, text: &str) {
+    /// A prompt sent to the standing Run of a charge, typed by the person `from` when one did.
+    pub(super) fn standing_prompt(
+        &self,
+        state: &DaemonState,
+        standing: &Standing,
+        from: Option<&str>,
+        text: &str,
+    ) {
         let store = state.intake.as_ref();
         let owner = Owner::Standing(standing);
         self.record(state, store, &standing.ledger, owner, |ledger| {
-            ledger.prompt(None, text, unix_now());
+            ledger.prompt_of(None, from, text, unix_now());
         });
     }
 

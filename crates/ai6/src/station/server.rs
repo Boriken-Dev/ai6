@@ -64,6 +64,8 @@ mod missions;
 mod model_checks;
 mod models;
 mod moved_requests;
+#[cfg(all(test, unix, feature = "cables-mcp", feature = "host-node"))]
+mod node_theater_tests;
 mod observations;
 mod overlay_desk;
 #[cfg(test)]

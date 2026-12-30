@@ -171,6 +171,7 @@ build; the values above are their defaults, which a test holds them to.
 | `layout` | `collapsed` | **Chat layout.** Where the chat is shown when the person signs in. |
 | `follow_at_once` | `false` | **Open Moneypenny's links at once.** Whether pages Moneypenny offers open without a click. |
 | `last_conversation` | none | **Last conversation.** The conversation the person last opened. |
+| `read` | none | **Read up to.** How far the person has read what each charge said to them, each a charge's scope, a space and a Unix time in seconds; the app writes it. Default: none. |
 | `min_width` | 320 | **Narrowest docked chat.** How narrow the docked chat may be dragged. |
 | `max_width` | 720 | **Widest docked chat.** How wide the docked chat may be dragged. |
 | `side` | `right` | **Side of the docked chat.** Which side of the window the docked chat sits on. |

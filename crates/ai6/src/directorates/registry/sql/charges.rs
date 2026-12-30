@@ -20,7 +20,7 @@ use super::{SqlRegistry, to_json};
 use crate::directorates::registry::charges::{
     ChargeApproval, ChargeControl, ChargeError, ChargeFailing, ChargeLimits, ChargeLogEntry,
     ChargeRecord, ChargeStore, ChargeTriage, ChargeUpdate, ChargeWake, NoticesUnchanged,
-    acknowledge, add_control, apply, claim, restart_now, validate_scope, wake_now,
+    acknowledge, add_control, add_message, apply, claim, restart_now, validate_scope, wake_now,
 };
 use crate::directorates::registry::store::invalid_data;
 
@@ -342,6 +342,19 @@ impl ChargeStore for SqlRegistry {
         let limits = self.current_limits().charges.clone();
         self.change_charge(scope, |record, now| {
             add_control(record, by, note, now, &limits)
+        })
+        .map(|(control, _)| control)
+    }
+
+    fn send_charge_message(
+        &self,
+        scope: &str,
+        by: &str,
+        text: &str,
+    ) -> Result<ChargeControl, ChargeError> {
+        let limits = self.current_limits().charges.clone();
+        self.change_charge(scope, |record, now| {
+            add_message(record, by, text, now, &limits)
         })
         .map(|(control, _)| control)
     }

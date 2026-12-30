@@ -8059,6 +8059,84 @@
               ],
               "title": "Bohio node",
               "description": "A machine reached through a Bohio node that is no Station's."
+            },
+            "sources": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "source": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string",
+                        "format": "provider:bohio_source",
+                        "title": "Provider",
+                        "description": "The provider that reaches it, from those the Stations report."
+                      },
+                      "settings": {
+                        "type": "object",
+                        "additionalProperties": {},
+                        "format": "flat-settings-of:provider",
+                        "title": "Provider settings",
+                        "description": "That provider's settings, written beside the provider.",
+                        "default": {}
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "provider"
+                    ]
+                  },
+                  "title": "Sources",
+                  "description": "The sources, each a provider with its settings, by the name the lists below give it."
+                },
+                "terminal": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Terminals from",
+                  "description": "The sources that open terminals, the first by default; none when empty.",
+                  "default": []
+                },
+                "exec": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Commands from",
+                  "description": "The sources that run commands, the first by default; none when empty.",
+                  "default": []
+                },
+                "fs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Files from",
+                  "description": "The sources that hold files, the first by default; none when empty.",
+                  "default": []
+                },
+                "desktop": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Screen from",
+                  "description": "The sources that show a screen, the first by default; none when empty.",
+                  "default": []
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "source"
+              ],
+              "title": "Bohio sources",
+              "description": "What the loaded providers of Bohio's kinds reach, through a node the Station makes for this Theater."
             }
           },
           "additionalProperties": false,
@@ -10755,6 +10833,27 @@
               "description": "Seconds a detach waits for the Station to answer the prompts the person made just before it, so a prompt followed at once by a detach is not lost; one still unanswered when it ends is told as an error. `none` waits until the Station answers.",
               "default": 30.0,
               "x-null-reads-as": "none"
+            },
+            "conversation_turns": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Turns on a page of a charge's chat",
+              "description": "Turns one page of a person's conversation with a charge holds.",
+              "default": 20,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -10771,7 +10870,8 @@
             "max_wait": 25.0,
             "poll_wait": 1.0,
             "recheck_every": 30.0,
-            "detach_wait": 30.0
+            "detach_wait": 30.0,
+            "conversation_turns": 20
           }
         },
         "login": {
@@ -11862,6 +11962,103 @@
             "sweep_every": 30.0,
             "remove_attempts": 5,
             "mark_tries": 5
+          }
+        },
+        "account_sign_ins": {
+          "type": "object",
+          "properties": {
+            "away": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "seconds",
+              "title": "A sign-in waits for its person",
+              "description": "Seconds a sign-in goes on with no screen of its person connected, before it is ended and leaves nothing; `none` leaves it to the Station's own time limit (`[accounts] sign_in_timeout`).",
+              "default": 300.0,
+              "x-null-reads-as": "none"
+            },
+            "kept": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "How a sign-in ended is kept",
+              "description": "Seconds the end of a sign-in can still be read by the person who started it, so that a screen that comes back learns how it went.",
+              "default": 120.0
+            },
+            "per_person": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Sign-ins of one person",
+              "description": "Sign-ins one person may have under way at once, at least 1.",
+              "default": 4,
+              "x-null-reads-as": "none"
+            },
+            "take_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A Station takes a sign-in up within",
+              "description": "Seconds a sign-in waits for its Station to take it up, more than 0; past it it never starts.",
+              "default": 30.0
+            },
+            "message_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Largest message of a sign-in",
+              "description": "Bytes of one message of a person's connection, which holds a filled form at most.",
+              "default": 65536,
+              "x-null-reads-as": "none"
+            }
+          },
+          "additionalProperties": false,
+          "title": "Signing in to pool accounts",
+          "description": "`[account_sign_ins]`: sign-ins to pool accounts that people run from their screen.",
+          "default": {
+            "away": 300.0,
+            "kept": 120.0,
+            "per_person": 4,
+            "take_wait": 30.0,
+            "message_bytes": 65536
           }
         },
         "negotiate": {
@@ -13193,6 +13390,38 @@
               "title": "Longest wait for a node's offers",
               "description": "Seconds a Bohío node is given to say what it offers this Station, more than 0. Read as the Station starts.",
               "default": 10.0
+            },
+            "sources_idle": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Keep an unused Theater's own node",
+              "description": "Seconds after which the node this Station made for a Theater with `sources` ends when nothing was asked of it and nothing runs there, more than 0; the next use makes it again. Read as the Station starts.",
+              "default": 120.0
+            },
+            "sources_opens_per_minute": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Uses of a Theater's own node in a minute",
+              "description": "How many commands, terminals and transfers the Station may begin in a minute on a Theater with `sources`, at least 1. Read as the Station starts.",
+              "default": 60000
+            },
+            "sources_at_once": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Uses of a Theater's own node at once",
+              "description": "How many commands, terminals and transfers may be open at once on a Theater with `sources`, at least 1. Read as the Station starts.",
+              "default": 256
+            },
+            "sources_secret_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest wait for a source's secret",
+              "description": "Seconds the reading of a secret that a Theater's `sources` name may take, more than 0: it is read whenever something is opened there, which fails when it takes longer. Read as the Station starts.",
+              "default": 10.0
             }
           },
           "additionalProperties": false,
@@ -13203,7 +13432,11 @@
             "reprobe_max": 600.0,
             "report_every": 300.0,
             "host_probe_wait": 10.0,
-            "node_offers_wait": 10.0
+            "node_offers_wait": 10.0,
+            "sources_idle": 120.0,
+            "sources_opens_per_minute": 60000,
+            "sources_at_once": 256,
+            "sources_secret_wait": 10.0
           }
         },
         "recovery": {
@@ -13725,6 +13958,14 @@
               "description": "Seconds a pool account's login command may take.",
               "default": 60.0
             },
+            "sign_in_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest sign-in of a person",
+              "description": "Seconds a person's sign-in to an account may take from its start to its end, more than 0; past them it ends and nothing is kept. A one-time code is good for 15 minutes at Codex.",
+              "default": 900.0
+            },
             "models_every": {
               "type": "number",
               "minimum": 0,
@@ -14099,6 +14340,7 @@
             "claim_ttl": 60.0,
             "limit_horizon": 691200.0,
             "login_timeout": 60.0,
+            "sign_in_timeout": 900.0,
             "models_every": 3600.0,
             "model_probes": 4,
             "model_probe_timeout": 20.0,
@@ -21969,6 +22211,28 @@
                   "description": "Controls waiting for a charge's Station; past it a control is refused.",
                   "default": 32,
                   "x-null-reads-as": "none"
+                },
+                "message_bytes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "bytes",
+                  "title": "Longest message to a charge",
+                  "description": "Bytes of one message a person sends a charge, kept until its turn; past it the message is refused.",
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -21980,7 +22244,8 @@
                 "logbook": 100,
                 "entry_bytes": 2048,
                 "seen": 1024,
-                "controls": 32
+                "controls": 32,
+                "message_bytes": 16384
               }
             }
           },
@@ -22220,7 +22485,8 @@
               "logbook": 100,
               "entry_bytes": 2048,
               "seen": 1024,
-              "controls": 32
+              "controls": 32,
+              "message_bytes": 16384
             }
           }
         },

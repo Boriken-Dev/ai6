@@ -550,7 +550,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
       widget.board.demo || widget.chat == null
       ? null
       : (operationId) {
-          widget.chat?.open();
+          widget.chat?.askHer();
           widget.chat?.controller.ask(
             'I want to start a new Mission in Operation $operationId. '
             'Draft it for me: ask only for what you cannot find out, '
@@ -585,8 +585,16 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
   MoneypennyChat? _watched;
   ChatSide? _side;
 
+  /// Whether the chat's bar is Moneypenny's: another title stands over the other chats.
+  static bool _hers(MoneypennyChat? chat) =>
+      chat?.talking == null && !(chat?.listing ?? false);
+  bool _drawnHers = true;
+
   void _sideChanged() {
-    if (mounted && _watched?.side != _side) setState(() {});
+    final chat = _watched;
+    if (mounted && (chat?.side, _hers(chat)) != (_side, _drawnHers)) {
+      setState(() {});
+    }
   }
 
   @override
@@ -674,6 +682,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     _lastRoutes[route.page] = route;
     final chat = widget.chat;
     _side = chat?.side;
+    _drawnHers = _hers(chat);
     final width = MediaQuery.sizeOf(context).width;
     final phone = width < OoBreakpoints.phone;
     final notice = widget.notice;
@@ -745,7 +754,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
                 ],
                 open: _openRoute,
                 previewPlacement: _previewPlacement,
-                askMoneypenny: widget.chat?.open,
+                askMoneypenny: widget.chat?.askHer,
               ),
               changes: widget.board,
               limit: widget.board.limits.pages.search,

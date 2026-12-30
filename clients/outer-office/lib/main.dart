@@ -72,6 +72,7 @@ import 'wire/station.g.dart';
 import 'reviews/mission_reviews.dart';
 import 'charges/attachment.dart';
 import 'charges/board_talk.dart';
+import 'charges/charge_talk.dart';
 import 'charges/charges_model.dart';
 import 'charges/charges_page.dart';
 import 'reports/reports_model.dart';

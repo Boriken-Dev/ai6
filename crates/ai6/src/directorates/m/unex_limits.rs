@@ -516,6 +516,11 @@ pub struct UnexAttachLimits {
     #[map(default = UnexAttachLimits::default().detach_wait)]
     #[builder(rank = "descending")]
     pub detach_wait: TimeLimit,
+    /// Turns one page of a person's conversation with a charge holds.
+    #[schema(title = "Turns on a page of a charge's chat")]
+    #[map(default = UnexAttachLimits::default().conversation_turns)]
+    #[builder(rank = "descending")]
+    pub conversation_turns: Limit,
 }
 
 impl Default for UnexAttachLimits {
@@ -532,6 +537,7 @@ impl Default for UnexAttachLimits {
             poll_wait: Seconds::new(1),
             recheck_every: Seconds::new(30),
             detach_wait: TimeLimit::secs(30),
+            conversation_turns: Limit::at(20),
         }
     }
 }

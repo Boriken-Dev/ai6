@@ -712,6 +712,11 @@ impl Gateway {
                 post(charges::acknowledge),
             )
             .route("/v1/user/charges/{scope}/wake", post(charges::wake))
+            .route("/v1/user/charges/{scope}/messages", post(charges::send))
+            .route(
+                "/v1/user/charges/{scope}/conversation",
+                get(charges::conversation),
+            )
             .route("/v1/user/charges/{scope}/restart", post(charges::restart))
             .route("/v1/socket/attach", get(run_attach::socket))
             .route("/v1/socket/sign-in", get(account_sign_in::socket))

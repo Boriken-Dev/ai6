@@ -72,6 +72,7 @@ use crate::directorates::registry::charges::{
     ChargeApproval, ChargeError, ChargeFailing, ChargeLogEntry, ChargeRecord, ChargeUpdate,
     NoticesUnchanged, TURN_WINDOW_SECS,
 };
+use crate::directorates::registry::ledgers::charge_run_key;
 use crate::directorates::registry::logbook::Severity;
 use crate::directorates::registry::reports::{ReportCondition, ReportFiler};
 use crate::directorates::registry::runs::{RunQuery, RunRecord};
@@ -654,18 +655,7 @@ impl Live {
 /// The name a charge's Run and credentials go under: `charge--` and its scope, made safe for a
 /// file name.
 pub(super) fn run_key(scope: &ChargeScope) -> String {
-    let safe: String = scope
-        .to_string()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    format!("charge--{safe}")
+    charge_run_key(&scope.to_string())
 }
 
 /// Whether this Station may run `charge`: M's on the Headquarters Station, an Operation's on an
@@ -970,6 +960,7 @@ async fn post(state: &DaemonState, charge: Charge) {
     if record.running_since.is_some() && !live.busy.load(Ordering::Acquire) {
         let _ = write(state, &live, ChargeUpdate::default().idle()).await;
     }
+    take_messages(state, &live, &record);
     let record_approvals = record.approvals.clone();
     let (looking, live_for_scan) = (state.clone(), live.clone());
     let events = tokio::task::spawn_blocking(move || scan(&looking, &live_for_scan, &record))
@@ -1818,11 +1809,9 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
         .lock()
         .map(|ids| ids.clone())
         .unwrap_or_default();
-    for control in record
-        .controls
-        .iter()
-        .filter(|control| !control.is_taken() && !in_memory.contains(&control.id))
-    {
+    for control in record.controls.iter().filter(|control| {
+        !control.is_taken() && !control.message && !in_memory.contains(&control.id)
+    }) {
         // A request or an answer made through the tools is told as what it is; any other control
         // is a person's word.
         let mut event = match super::resources::classify(state, &live.scope, control) {
@@ -2506,7 +2495,7 @@ async fn run_turn(
             &taking,
             &live_for_turn,
             &charge,
-            &prompt,
+            turn::Told::wake(&prompt),
             &previous,
             turn::Seat::Charge,
         )
@@ -2931,7 +2920,7 @@ impl RunPort for ChargePort {
             let control = self
                 .state
                 .intake
-                .request_charge_wake(&live.scope.to_string(), person, text)
+                .send_charge_message(&live.scope.to_string(), person, text)
                 .map_err(|error| {
                     HubError::Failed(format!("the prompt could not be kept: {error}"))
                 })?;
@@ -2967,6 +2956,42 @@ impl RunPort for ChargePort {
             live.interrupt.store(true, Ordering::Release);
         }
         Ok(running)
+    }
+}
+
+/// Queues the messages the Registry kept for `live` while no Station could take them (sent through
+/// the gateway, or left by a Station that stopped): each is its person's own turn, shown in the room
+/// as one typed there.
+fn take_messages(state: &DaemonState, live: &Arc<Live>, record: &ChargeRecord) {
+    let queued = {
+        let (Ok(mut prompts), Ok(mut ids)) = (live.prompts.lock(), live.prompt_controls.lock())
+        else {
+            return;
+        };
+        let mut queued = false;
+        for control in record
+            .controls
+            .iter()
+            .filter(|control| control.message && !control.is_taken())
+        {
+            if !ids.insert(control.id.clone()) {
+                continue;
+            }
+            live.room.publish_prompt(&control.by, &control.note);
+            prompts.push_back(PersonPrompt {
+                person: control.by.clone(),
+                text: control.note.clone(),
+                control: Some(control.id.clone()),
+            });
+            queued = true;
+        }
+        queued
+    };
+    if queued {
+        let (state, live) = (state.clone(), live.clone());
+        tokio::spawn(async move {
+            drain_prompts(&state, &live).await;
+        });
     }
 }
 
@@ -3020,31 +3045,39 @@ async fn person_turn(state: &DaemonState, live: &Arc<Live>, prompt: PersonPrompt
             .publish_error("the charge's record is not readable, so its Run was not prompted");
         return;
     };
+    // Taken in the write that records the turn running, as a wake is: a Station that finds it begun
+    // and never ended runs it once more and no oftener.
+    let started = prompt.control.iter().cloned().collect();
+    let _ = write(
+        state,
+        live,
+        ChargeUpdate::default().started(unix_now(), started),
+    )
+    .await;
     live.room.turn(true, &prompt.person);
     let (taking, live_for_turn, charge) = (state.clone(), live.clone(), live.settings());
-    let (text, previous) = (prompt.text.clone(), record.clone());
+    let (person, text, previous) = (prompt.person.clone(), prompt.text.clone(), record.clone());
     let outcome = tokio::task::spawn_blocking(move || {
         turn::take(
             &taking,
             &live_for_turn,
             &charge,
-            &text,
+            turn::Told::by(&person, &text),
             &previous,
             turn::Seat::Charge,
         )
     })
     .await
     .unwrap_or_else(|_| turn::Outcome::refused("the turn's thread failed".to_owned()));
-    live.room.turn(false, &prompt.person);
+    // Read before the frame that ends the turn, so the log's time is never later than the last frame
+    // a person saw.
     let now = unix_now();
-    let mut update = ChargeUpdate::default();
+    live.room.turn(false, &prompt.person);
+    let mut update = ChargeUpdate::default().idle();
     // Its turn came to an end, whichever way: the prompt is answered or refused to its person, and
-    // the Registry no longer holds it for a wake.
+    // the Registry no longer holds it for another.
     if let Some(control) = &prompt.control {
         update = update.took_controls(vec![control.clone()]);
-        if let Ok(mut ids) = live.prompt_controls.lock() {
-            ids.remove(control);
-        }
     }
     for entry in outcome.log.iter().cloned() {
         update = update.log(entry);
@@ -3054,23 +3087,38 @@ async fn person_turn(state: &DaemonState, live: &Arc<Live>, prompt: PersonPrompt
             "the Run took no turn for {}: {}",
             prompt.person, outcome.ended
         ));
-        update = update.log(ChargeLogEntry::new(
-            "prompt",
-            format!(
-                "{} prompted it but no harness took the turn: {}",
-                prompt.person, outcome.ended
-            ),
-            now,
-        ));
+        update = update.log(
+            ChargeLogEntry::new(
+                "prompt",
+                format!(
+                    "{} prompted it but no harness took the turn: {}",
+                    prompt.person, outcome.ended
+                ),
+                now,
+            )
+            .answering(&prompt.person),
+        );
     } else {
-        update = update.log(ChargeLogEntry::new(
-            "prompt",
+        let said = if outcome.said.is_empty() {
+            String::new()
+        } else {
             format!(
-                "{} prompted it; the turn ended {}",
-                prompt.person, outcome.ended
-            ),
-            now,
-        ));
+                ". It said: {}{}",
+                outcome.said,
+                said_cut_note(outcome.said_cut)
+            )
+        };
+        update = update.log(
+            ChargeLogEntry::new(
+                "prompt",
+                format!(
+                    "{} prompted it; the turn ended {}{said}",
+                    prompt.person, outcome.ended
+                ),
+                now,
+            )
+            .answering(&prompt.person),
+        );
         if let Some((handler, run)) = outcome.run {
             update = update.run(handler, run);
         }
@@ -3079,6 +3127,12 @@ async fn person_turn(state: &DaemonState, live: &Arc<Live>, prompt: PersonPrompt
         }
     }
     let _ = write(state, live, update).await;
+    // Only once the record no longer holds it: a look in between would queue it again.
+    if let Some(control) = &prompt.control
+        && let Ok(mut ids) = live.prompt_controls.lock()
+    {
+        ids.remove(control);
+    }
 }
 
 /// The Missions a quarantine holds on this Station, each with the sleeper whose standing Mission

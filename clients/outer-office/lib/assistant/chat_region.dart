@@ -16,8 +16,7 @@ import 'chat_layout.dart';
 import 'chat_menu.dart';
 import 'export.dart' as exporting;
 import 'chat_scope.dart';
-import 'chat_talk.dart';
-import 'chat_parts.dart' show ChatAvatar;
+import 'chat_people.dart';
 import 'entry_kind.dart' show holdsMarks;
 import 'navigation_card.dart';
 
@@ -266,22 +265,13 @@ class ChatPanel extends StatelessWidget {
             textWidth: placement == ChatPlacement.centre
                 ? chat.settings.textWidth
                 : null,
-            talkPicker: chat.talk == null
-                ? null
-                : TalkingToPicker(
-                    source: chat.talk!,
-                    talking: chat.talking,
-                    onPick: chat.talkTo,
-                  ),
+            who: (picture) => ChatWho(chat: chat, size: picture),
+            wholeName: chat.talk?.token == null || !chat.mayList,
             ownAgents: chat.ownAgents,
             attached: _attached(),
-            talkingTo: switch (chat.talking) {
-              final run? when chat.talk?.token != null => (
-                title: run.label,
-                avatar: ChatAvatar(label: run.agent ?? 'Agent', size: 40),
-              ),
-              _ => null,
-            },
+            talking:
+                chat.listing ||
+                (chat.talking != null && chat.talk?.token != null),
           ),
         ),
       ),
@@ -324,6 +314,7 @@ class ChatPanel extends StatelessWidget {
 
   /// The Run's view while the chat talks to one, else null.
   Widget? _attached() {
+    if (chat.listing) return ChatPeople(chat: chat);
     final run = chat.talking;
     final source = chat.talk;
     final token = source?.token;
@@ -337,6 +328,13 @@ class ChatPanel extends StatelessWidget {
       canInterrupt: run.canInterrupt,
       agent: run.agent,
       me: source.me,
+      name: run.label,
+      conversation: source.conversation(run),
+      retryDelay: chat.settings.retryDelay,
+      retryMaxDelay: chat.settings.retryMaxDelay,
+      onSeen: (at) => chat.markRead(run, at),
+      onOpen: (link) => chat.onLink?.call(link),
+      onDoing: (doing) => chat.doing.value = doing,
       textWidth: placement == ChatPlacement.centre
           ? chat.settings.textWidth
           : null,
@@ -446,7 +444,7 @@ List<ShellMenuItem> chatFrameMenu(MoneypennyChat chat, BuildContext? context) {
           onPressed: chat.togglePopOut,
         ),
     ],
-    talking: chat.talking != null && chat.talk?.token != null,
+    talking: chat.listing || (chat.talking != null && chat.talk?.token != null),
     transcripts: chat.transcripts,
     onMemory: chat.onMemory == null
         ? null
@@ -525,6 +523,7 @@ class _FocusWhenConnectedState extends State<_FocusWhenConnected> {
   void initState() {
     super.initState();
     widget.chat.controller.addListener(_connected);
+    unawaited(widget.chat.readPeople());
   }
 
   @override
@@ -599,18 +598,22 @@ class MoneypennyButton extends StatelessWidget {
     listenable: chat,
     builder: (context, _) {
       final (String tooltip, VoidCallback onPressed) = switch (chat.layout) {
-        ChatLayout.collapsed => ('Ask Moneypenny', chat.open),
+        ChatLayout.collapsed => ('Ask Moneypenny', chat.openFromBar),
         ChatLayout.popped => ('Go to Moneypenny\'s window', chat.focusComposer),
         _ => ('Hide Moneypenny', chat.collapse),
       };
       return Semantics(
-        value: chat.unseen ? 'She has something new' : null,
+        value: chat.unseen
+            ? 'She has something new'
+            : chat.news
+            ? 'A charge has something new'
+            : null,
         child: IconButton(
           tooltip: withShortcut(tooltip, ChatShortcut.toggle),
           isSelected: chat.layout != ChatLayout.collapsed,
           onPressed: onPressed,
           icon: Badge(
-            isLabelVisible: chat.unseen,
+            isLabelVisible: chat.layout == ChatLayout.collapsed && chat.news,
             smallSize: 9,
             child: const OoIcon(OoIconName.moneypenny),
           ),

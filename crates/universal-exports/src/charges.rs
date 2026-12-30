@@ -13,12 +13,16 @@ use ai6::directorates::m::charges::{
     ChargeDefinition, ChargeScope, EVERY_STATION_SCOPE, coverage_gaps,
 };
 use ai6::directorates::registry::charges::{ChargeLogEntry, ChargeRecord, TURN_WINDOW_SECS};
+use ai6::directorates::registry::ledgers::{ConversationPage, charge_ledger};
 use ai6::directorates::registry::runs::RanOn;
-use ai6::wire::charges::{WakeAnswer, WakeBlocked, WakeStage, WakeState, WakeView};
+use ai6::wire::charges::{
+    ChargeConversation, ChargeMessage, LastMessage, WaitingMessage, WakeAnswer, WakeBlocked,
+    WakeStage, WakeState, WakeView,
+};
 use ai6::{ConfigRecord, ConfigScope, Person, StoredRecord};
 use axum::Json;
-use axum::extract::{Path, State};
-use axum::http::HeaderMap;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 
 /// How a charge's Agent reaches its model, from the roster.
@@ -71,6 +75,12 @@ pub(crate) struct ChargeView {
     /// What the last turn recorded: what woke it and the start of what it said.
     #[serde(skip_serializing_if = "Option::is_none")]
     last_turn: Option<String>,
+    /// The last thing it answered this person, for one who may talk to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    last_message: Option<LastMessage>,
+    /// Why a message sent now would wait; absent when nothing stops its turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    blocked: Option<WakeBlocked>,
     /// How the last turn ended (`completed`, `failed: why`, `limit`, `timed out`...), read from
     /// what it recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -186,6 +196,7 @@ fn wakes_of(record: Option<&ChargeRecord>, blocked: Option<&WakeBlocked>) -> Vec
         .taken
         .iter()
         .chain(record.controls.iter())
+        .filter(|control| !control.message)
         .map(|control| WakeView {
             id: control.id.clone(),
             by: control.by.clone(),
@@ -343,6 +354,23 @@ fn last_turn(record: &ChargeRecord) -> Option<String> {
         .rev()
         .find(|entry| entry.kind == "turn")
         .map(|entry| entry.text.clone())
+}
+
+/// The last thing `record`'s charge answered `person`, as its logbook keeps it.
+fn last_message(record: &ChargeRecord, person: &str) -> Option<LastMessage> {
+    let entry = record
+        .logbook
+        .iter()
+        .rev()
+        .find(|entry| entry.kind == "prompt" && entry.person.as_deref() == Some(person))?;
+    let text = match entry.text.split_once(". It said: ") {
+        Some((_, said)) => said.to_owned(),
+        None => match turn_ended(&entry.text) {
+            Some(ended) => format!("The turn ended {ended}"),
+            None => "It could not answer".to_owned(),
+        },
+    };
+    Some(LastMessage { at: entry.at, text })
 }
 
 /// How a turn ended, from the line the Station logs for it: `woke for X; the turn ended Y. It
@@ -600,6 +628,11 @@ async fn view(
             .as_deref()
             .and_then(turn_ended),
         last_turn: record.as_ref().and_then(last_turn),
+        last_message: record
+            .as_ref()
+            .filter(|_| can_converse)
+            .and_then(|record| last_message(record, &person.id)),
+        blocked: message_blocked(blocked.clone()),
         running: held
             && record
                 .as_ref()
@@ -807,6 +840,150 @@ pub(crate) async fn wake(
         running_since,
         held,
         blocked,
+    }))
+}
+
+/// `POST /v1/user/charges/{scope}/messages`: keeps what the person says for the Station that runs
+/// the charge now or next, which takes it as a turn of its own, as it does a prompt typed on the
+/// attach socket. It needs what that prompt needs, `charge.converse`, and is audited as one before
+/// it is kept; the audit never holds what was said. `409` for a charge no Station ever took up,
+/// which has nowhere to keep it.
+pub(crate) async fn send(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(scope): Path<String>,
+    Json(ChargeMessage { text }): Json<ChargeMessage>,
+) -> Result<Json<WakeAnswer>, ApiError> {
+    use ai6::directorates::registry::charges::ChargeError;
+
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let current = sources(&gateway).await?;
+    let Some((own, record)) = view(&gateway, &person, &current, &scope).await else {
+        return Err(ApiError::not_found());
+    };
+    if !own.can_converse {
+        return Err(ApiError::forbidden());
+    }
+    let limits = &gateway.config.unex().attach;
+    if text.trim().is_empty() || !limits.prompt_bytes.allows(text.len()) {
+        return Err(ApiError::refused(
+            StatusCode::BAD_REQUEST,
+            "A message is not blank and fits the limit.".to_owned(),
+        ));
+    }
+    let unkept = || {
+        ApiError::refused(
+            StatusCode::CONFLICT,
+            "No Station has taken this charge up yet, so nothing can hold a message for it."
+                .to_owned(),
+        )
+    };
+    if record.is_none() {
+        return Err(unkept());
+    }
+    crate::run_attach::audit_message(&gateway, &person, &scope).await?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let (by, target) = (person.id.clone(), scope.clone());
+    let control =
+        tokio::task::spawn_blocking(move || registry.send_charge_message(&target, &by, &text))
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map_err(|error| match error {
+                ChargeError::NotFound => unkept(),
+                ChargeError::Io(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
+                    ApiError::refused(StatusCode::BAD_REQUEST, error.to_string())
+                }
+                _ => ApiError::unavailable(),
+            })?;
+    Ok(Json(WakeAnswer {
+        scope,
+        state: WakeState::Requested,
+        control: Some(control.id),
+        running_since: None,
+        held: own.held,
+        blocked: own.blocked,
+    }))
+}
+
+/// Why a message waits: an hour whose turns are used, and the wait after a failed turn, hold back
+/// the charge's own wakes only.
+fn message_blocked(blocked: Option<WakeBlocked>) -> Option<WakeBlocked> {
+    blocked.filter(|blocked| {
+        !matches!(
+            blocked,
+            WakeBlocked::TurnsUsed { .. }
+                | WakeBlocked::AgentCannotStart {
+                    retry_after: Some(_),
+                    ..
+                }
+        )
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ConversationQuery {
+    /// The `before` of the page after the one asked for; the newest page when absent.
+    before: Option<u64>,
+}
+
+/// `GET /v1/user/charges/{scope}/conversation[?before=LINE]`: one page of the turns this person
+/// began in the charge's Runs, from the Run ledger of its Operation, with their messages that wait.
+/// It needs `charge.converse`, as attaching does, and never holds another person's turn or a wake.
+/// A charge of M or of a Station keeps no ledger, so its pages hold only what waits.
+pub(crate) async fn conversation(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(scope): Path<String>,
+    Query(ConversationQuery { before }): Query<ConversationQuery>,
+) -> Result<Json<ChargeConversation>, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let current = sources(&gateway).await?;
+    let Some((own, record)) = view(&gateway, &person, &current, &scope).await else {
+        return Err(ApiError::not_found());
+    };
+    if !own.can_converse {
+        return Err(ApiError::forbidden());
+    }
+    let page = match scope.parse::<ChargeScope>() {
+        Ok(ChargeScope::Operation(operation)) => {
+            let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+            let turns = gateway.config.unex().attach.conversation_turns;
+            let (key, who) = (charge_ledger(&scope), person.id.clone());
+            tokio::task::spawn_blocking(move || {
+                registry
+                    .run_ledger(&key)
+                    .ok()?
+                    .filter(|ledger| ledger.operation == operation)
+                    .map_or_else(
+                        || Some(ConversationPage::default()),
+                        |ledger| ledger.conversation(&who, before, turns).ok(),
+                    )
+            })
+            .await
+            .map_err(|_| ApiError::internal())?
+            .ok_or_else(ApiError::internal)?
+        }
+        _ => ConversationPage::default(),
+    };
+    let waiting = record
+        .filter(|_| before.is_none())
+        .map(|record| record.controls)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|control| control.message && !control.is_taken() && control.by == person.id)
+        .map(|control| WaitingMessage {
+            id: control.id,
+            at: control.at,
+            text: control.note,
+        })
+        .collect();
+    Ok(Json(ChargeConversation {
+        scope,
+        frames: page.frames,
+        before: page.before,
+        waiting,
+        blocked: own.blocked,
     }))
 }
 

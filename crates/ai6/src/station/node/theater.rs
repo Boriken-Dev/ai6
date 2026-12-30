@@ -11,6 +11,8 @@
 //! `access = { node = { … } }` is the same for a node that is no Station's: the Theater's record
 //! names where it listens and the id it must prove, and may name the Theater whose node carries the
 //! link. An id that is a Station's is refused, naming the Station: its host has one form.
+//!
+//! `access = { sources = { … } }` is the same for a node made in this process ([`super::made`]).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -35,6 +37,7 @@ use super::audit::AuditSink;
 use super::carried;
 use super::gateway::{self, ThroughGateway, Unlinked};
 use super::local::unix_now;
+use super::made::MadeNode;
 use crate::directorates::m::theaters::NodeAccess;
 use crate::directorates::q::host::bohio::{BohioReach, Way};
 use crate::directorates::q::transport::unsupported;
@@ -420,6 +423,12 @@ enum Whose {
         access: NodeAccess,
         carrier: Option<Box<Carrier>>,
     },
+    /// The Theater `id`'s, reached by its own sources: the node is made in this process.
+    Sources {
+        id: String,
+        made: Arc<MadeNode>,
+        node: Arc<Node>,
+    },
 }
 
 /// The Theater whose node carries the link, and the link to that node.
@@ -432,7 +441,7 @@ impl Whose {
     fn named(&self) -> String {
         match self {
             Self::Station(station) => format!("Station {station:?}"),
-            Self::Theater { id, .. } => format!("Theater {id:?}"),
+            Self::Theater { id, .. } | Self::Sources { id, .. } => format!("Theater {id:?}"),
         }
     }
 }
@@ -469,6 +478,27 @@ impl StationHost {
             carrier: None,
         };
         Self::of(whose, nodes, life)
+    }
+
+    /// The machine of Theater `id`, which the node `made` for it reaches by the sources its record names.
+    ///
+    /// # Errors
+    ///
+    /// The environment refuses the settings it is given over the node.
+    pub(crate) fn of_sources(
+        id: impl Into<String>,
+        made: Arc<MadeNode>,
+        nodes: Arc<dyn StationNodes>,
+    ) -> Result<Self, String> {
+        let id = id.into();
+        let mut settings = NodeSettings::default();
+        settings.title = Some(format!("Theater {id}"));
+        settings.server = Some(made.id().to_string());
+        let link = Arc::clone(&made) as Arc<dyn Open>;
+        let node = Node::over(link, settings).map_err(|error| error.message().to_owned())?;
+        let node = Arc::new(node);
+        let life = nodes.life();
+        Ok(Self::of(Whose::Sources { id, made, node }, nodes, life))
     }
 
     fn of(whose: Whose, nodes: Arc<dyn StationNodes>, life: Duration) -> Self {
@@ -512,7 +542,7 @@ impl StationHost {
     fn title(&self) -> String {
         match &self.whose {
             Whose::Station(station) => format!("Station {station}"),
-            Whose::Theater { id, .. } => format!("Theater {id}"),
+            Whose::Theater { id, .. } | Whose::Sources { id, .. } => format!("Theater {id}"),
         }
     }
 
@@ -529,6 +559,12 @@ impl StationHost {
                     config: None,
                 })
             }
+            Whose::Sources { made, .. } => Ok(NodeAddress {
+                endpoint: None,
+                node_id: made.id().to_string(),
+                program: None,
+                config: None,
+            }),
         }
     }
 
@@ -564,6 +600,12 @@ impl StationHost {
     ///
     /// Why the node cannot be found.
     pub fn way(&self) -> Result<Way, String> {
+        if matches!(self.whose, Whose::Sources { .. }) {
+            return Err(format!(
+                "the node of {} is made for that Theater alone: no other link goes through it",
+                self.whose.named()
+            ));
+        }
         let Resolved { address, held, .. } = self.resolve().map_err(|why| why.text)?;
         let server = self.peer(&address)?;
         match (held, address.endpoint) {
@@ -590,6 +632,13 @@ impl StationHost {
     /// built over them; built again when the address changed, the held link ended or the node did not
     /// answer.
     fn resolve(&self) -> Result<Resolved, Unreached> {
+        if let Whose::Sources { node, .. } = &self.whose {
+            return Ok(Resolved {
+                address: self.address()?,
+                held: None,
+                node: Arc::clone(node),
+            });
+        }
         let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(held) = &*current
             && held.taken.elapsed() < self.life
@@ -617,7 +666,7 @@ impl StationHost {
         settings.identity = Some(path_text(&identity));
         let carrier = match &self.whose {
             Whose::Theater { carrier, .. } => carrier.as_deref(),
-            Whose::Station(_) => None,
+            Whose::Station(_) | Whose::Sources { .. } => None,
         };
         let (node, held) = match (&address.endpoint, carrier) {
             (Some(endpoint), Some(carrier)) => {
@@ -729,6 +778,7 @@ impl StationHost {
             .unwrap_or_default();
         let (own, allow) = (self.nodes.own(), NEEDS.join(","));
         match &self.whose {
+            Whose::Sources { .. } => said.trim_end_matches(". ").to_owned(),
             Whose::Station(station) => format!(
                 "{said}Station {station}'s node does not grant Station {own} what a Theater needs: on that host run `ai6 theater grant {id} --allow {allow}`, or have a person with `station.host.grant` on station:{station} grant subject station:{own} {needs} through the gateway",
                 needs = NEEDS.join(", "),
@@ -754,7 +804,9 @@ impl StationHost {
         // A machine that is no Station's is filed under the Station that reaches it, by its Theater.
         let (station, theater) = match &self.whose {
             Whose::Station(station) => (station.as_str(), None),
-            Whose::Theater { id, .. } => (self.nodes.own(), Some(id.as_str())),
+            Whose::Theater { id, .. } | Whose::Sources { id, .. } => {
+                (self.nodes.own(), Some(id.as_str()))
+            }
         };
         let act = Act::new(&actor, station, verb, argv)
             .target(theater)
@@ -767,8 +819,18 @@ impl StationHost {
                 Status::GUATIAO_ERR_REFUSED,
                 &format!("the act was refused: its audit record could not be written ({error})"),
             ),
-            ActError::Failed(error) => error,
+            ActError::Failed(error) => self.told(error),
         })
+    }
+
+    /// `error` without the secrets a source was given, which its provider may quote.
+    fn told(&self, error: ProviderError) -> ProviderError {
+        match &self.whose {
+            Whose::Sources { made, .. } => {
+                ProviderError::new(error.status, &made.redact(error.message()))
+            }
+            _ => error,
+        }
     }
 }
 
@@ -806,6 +868,9 @@ impl Environment for StationHost {
                             info.detail.take().unwrap_or_default()
                         ));
                     }
+                    (State::Down, Whose::Sources { made, .. }) => {
+                        info.detail = info.detail.map(|detail| made.redact(&detail));
+                    }
                     _ => {}
                 }
                 Ok(info)
@@ -842,7 +907,9 @@ impl Environment for StationHost {
     }
 
     fn open_dir(&self, path: &str) -> Result<Object<dyn Directory>, ProviderError> {
-        self.node()?.open_dir(path)
+        self.node()?
+            .open_dir(path)
+            .map_err(|error| self.told(error))
     }
 
     fn open_terminal(&self, request: TerminalOpen) -> Result<Object<dyn Terminal>, ProviderError> {

@@ -2,7 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use guacara_api::{EnvVar, ProviderInfo, Ran};
+use std::sync::atomic::AtomicBool;
+
+use guacara_api::{EnvVar, Ran, SecretProvider as _};
 use guacara_secrets_memory::{Memory, MemorySettings, SeedField, SeedItem};
 
 use super::super::secret_kind::{SecretFields, SecretKeeper, SecretStoreError};
@@ -116,6 +118,174 @@ fn a_store_replaces_only_the_revision_it_names() {
     );
     let refused = vault.store("forge", &none, "older", held.as_deref());
     assert!(matches!(refused, Err(SecretStoreError::Conflict)));
+}
+
+/// A vault that lends `shared`, seen from outside too, whose check out answers only once it is not `slow`.
+#[derive(Clone)]
+struct Lends {
+    vault: Arc<Memory>,
+    slow: Arc<AtomicBool>,
+}
+
+impl Lends {
+    fn new() -> Self {
+        let lent = SeedItem {
+            lendable: true,
+            ..item("l1", "shared", "login", &[("password", PLANTED)])
+        };
+        let settings = MemorySettings {
+            items: vec![lent, item("i1", "forge", "login", &[("password", "own")])],
+            ..MemorySettings::default()
+        };
+        Self {
+            vault: Arc::new(Memory::try_from(settings).expect("a vault")),
+            slow: Arc::default(),
+        }
+    }
+
+    /// What somebody else who wants the item is answered. Whoever gets it gives it back.
+    fn for_another(&self) -> Outcome {
+        let act = |action: &str| {
+            let mut acting = Acting::default();
+            acting.item = Some("l1".to_owned());
+            action.clone_into(&mut acting.action);
+            acting.caller = Caller::new("another");
+            Acted::from_answer(&self.vault.act(acting, &StationHost).unwrap())
+                .unwrap()
+                .outcome
+        };
+        let outcome = act(CHECK_OUT);
+        if outcome.is_done() {
+            assert!(act(CHECK_IN).is_done());
+        }
+        outcome
+    }
+}
+
+impl guacara_api::SecretProvider for Lends {
+    fn describe(&self) -> Result<ProviderInfo, ProviderError> {
+        self.vault.describe()
+    }
+
+    fn read(&self, request: Reading, host: &dyn Host) -> Result<Value, ProviderError> {
+        self.vault.read(request, host)
+    }
+
+    fn look(
+        &self,
+        request: Looking,
+        host: &dyn Host,
+    ) -> Result<guacara_api::Looked, ProviderError> {
+        self.vault.look(request, host)
+    }
+
+    fn list(
+        &self,
+        request: Listing,
+        host: &dyn Host,
+    ) -> Result<guacara_api::Listed, ProviderError> {
+        self.vault.list(request, host)
+    }
+
+    fn act(&self, request: Acting, host: &dyn Host) -> Result<Value, ProviderError> {
+        let late = request.action == CHECK_OUT;
+        let acted = self.vault.act(request, host);
+        while late && self.slow.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        acted
+    }
+}
+
+fn leased(keeper: &SecretKeeper, key: &str, seconds: f64) -> SecretLeased {
+    keeper
+        .lease(key, &SecretFields::default(), seconds, "s1", "m1")
+        .unwrap()
+        .expect("a lease")
+}
+
+#[test]
+fn a_lent_item_is_checked_out_for_the_lease_and_given_back_with_it() {
+    let lends = Lends::new();
+    let keeper = keeper(lends.clone());
+    let held = leased(&keeper, "shared", 60.0);
+    assert_eq!(held.value.expose(), PLANTED);
+    assert_eq!(lends.for_another(), Outcome::Waiting);
+    keeper.revoke(&held.lease).unwrap();
+    assert_eq!(lends.for_another(), Outcome::Done);
+    keeper.revoke(&held.lease).expect("it has ended already");
+}
+
+#[test]
+fn an_item_that_is_not_lent_is_read_and_one_somebody_has_is_refused() {
+    let lends = Lends::new();
+    let keeper = keeper(lends.clone());
+    let none = SecretFields::default();
+    assert!(
+        keeper
+            .lease("forge", &none, 60.0, "s1", "m1")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        vault(None)
+            .lease("forge", &none, 60.0, "s1", "m1")
+            .unwrap()
+            .is_none()
+    );
+    let mut acting = Acting::default();
+    acting.item = Some("l1".to_owned());
+    CHECK_OUT.clone_into(&mut acting.action);
+    acting.caller = Caller::new("another");
+    lends.vault.act(acting, &StationHost).unwrap();
+    let refused = keeper.lease("shared", &none, 60.0, "s1", "m1");
+    assert_eq!(
+        refused.err().map(|error| error.status),
+        Some(Status::GUATIAO_ERR_REFUSED)
+    );
+}
+
+#[test]
+fn two_leases_of_one_check_out_end_it_with_the_last_and_last_as_long_as_the_longer() {
+    let lends = Lends::new();
+    let keeper = keeper(lends.clone());
+    let long = leased(&keeper, "shared", 60.0);
+    let short = leased(&keeper, "l1", 1.0);
+    assert_ne!(long.lease, short.lease);
+    keeper.revoke(&short.lease).unwrap();
+    std::thread::sleep(Duration::from_millis(1200));
+    assert_eq!(lends.for_another(), Outcome::Waiting);
+    keeper.revoke(&long.lease).unwrap();
+    assert_eq!(lends.for_another(), Outcome::Done);
+}
+
+#[test]
+fn a_check_out_nobody_gets_the_value_of_is_given_back() {
+    let lends = Lends::new();
+    let unread = keeper(lends.clone()).lease("shared", &field("pin"), 60.0, "s1", "m1");
+    assert_eq!(
+        unread.err().map(|error| error.status),
+        Some(Status::GUATIAO_ERR_NOT_FOUND)
+    );
+    assert_eq!(lends.for_another(), Outcome::Done);
+
+    lends.slow.store(true, Ordering::Release);
+    let late = GuacaraSecrets::new(Box::new(lends.clone())).deadline(Duration::from_secs(2));
+    let running = late.running.clone();
+    let late = SecretKeeper::new(Box::new(late)).unwrap();
+    let refused = late.lease("shared", &SecretFields::default(), 60.0, "s1", "m1");
+    assert_eq!(
+        refused.err().map(|error| error.status),
+        Some(Status::GUATIAO_ERR_BUSY)
+    );
+    assert_eq!(lends.for_another(), Outcome::Waiting);
+    lends.slow.store(false, Ordering::Release);
+    let until = Instant::now() + Duration::from_secs(20);
+    while running.load(Ordering::Acquire) != 0 {
+        assert!(Instant::now() < until, "the late call does not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(lends.for_another(), Outcome::Done);
 }
 
 /// Answers nothing until it is let go.

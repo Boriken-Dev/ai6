@@ -8,23 +8,27 @@
 //! the item's main field is read. A field that is not there is an error, never an empty value. Nobody is asked anything: a
 //! provider that is locked, or that needs a person, is an error that says so.
 //!
+//! An item its provider lends is checked out for as long as the lease lasts, read under that lease and checked in when the
+//! lease is revoked. Any other item is read.
+//!
 //! Every call ends at a deadline, on a thread of its own. A provider that never returns keeps its thread, so an instance
 //! has at most [`RUNNING`] of them and refuses the next call.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use guacara_api::{
-    Answer as _, Caller, Field, Host, ItemInfo, Listing, Looking, Outcome, Read, Reading, Run,
-    Writing, Written,
+    Acted, Acting, Answer as _, Caller, Field, Host, ItemInfo, Listing, Looking, Outcome,
+    ProviderInfo, Read, Reading, Run, Writing, Written,
 };
 use guatiao::library::ProviderError;
-use guatiao::{Alloc, FromValue, Map, Schema, Status, ToValue, Value};
+use guatiao::{Alloc, FromValue, Map, Schema, Secret, Status, ToValue, Value};
 
 use super::secret_kind::{
-    SecretAsk, SecretProvider, SecretProviderOffers, SecretRead, SecretStore, SecretStored,
+    SecretAsk, SecretLeaseAsk, SecretLeased, SecretProvider, SecretProviderOffers, SecretRead,
+    SecretStore, SecretStored,
 };
 
 /// How long one read or store may take, the search for the item included.
@@ -35,6 +39,10 @@ const RUNNING: usize = 8;
 const PAGES: usize = 100;
 /// What kind an item is that holds a browser's session, which is no secret to hand out.
 const SESSION: &str = "session";
+/// The action that lends an item.
+const CHECK_OUT: &str = "check_out";
+/// The action that gives a lent item back.
+const CHECK_IN: &str = "check_in";
 
 /// What one secret names besides its key.
 #[derive(ToValue, FromValue, Schema, Default)]
@@ -47,11 +55,30 @@ struct ItemFields {
 
 type Provider = Box<dyn guacara_api::SecretProvider>;
 
+/// An item checked out for one lease.
+struct Held {
+    item: String,
+    /// What the provider calls the check out, when it gave it a name.
+    lease: Option<Secret<String>>,
+    until: Instant,
+}
+
+impl Held {
+    /// Whether both stand on one check out: a provider that lends an item once answers the same lease again.
+    fn same(&self, other: &Self) -> bool {
+        self.item == other.item && self.lease == other.lease
+    }
+}
+
+/// What is checked out, by the lease's ID. Held over a check out or a check in, so that one never ends the other.
+type Leases = Mutex<BTreeMap<String, Held>>;
+
 /// A `guacara_secrets` provider as one of AI6's.
 pub(crate) struct GuacaraSecrets {
     provider: Arc<Provider>,
     host: Arc<dyn Host>,
     running: Arc<AtomicUsize>,
+    leases: Arc<Leases>,
     deadline: Duration,
 }
 
@@ -61,6 +88,7 @@ impl GuacaraSecrets {
             provider: Arc::new(provider),
             host: Arc::new(StationHost),
             running: Arc::default(),
+            leases: Arc::default(),
             deadline: DEADLINE,
         }
     }
@@ -76,21 +104,34 @@ impl GuacaraSecrets {
         &self,
         work: impl FnOnce(&Call) -> Result<T, ProviderError> + Send + 'static,
     ) -> Result<T, ProviderError> {
+        self.timed_or(work, |_, _| ())
+    }
+
+    /// [`timed`](Self::timed), with what undoes `work` when it was done after the deadline.
+    fn timed_or<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Call) -> Result<T, ProviderError> + Send + 'static,
+        undo: impl FnOnce(&Call, T) + Send + 'static,
+    ) -> Result<T, ProviderError> {
         let slot = Slot::take(&self.running).ok_or_else(|| {
             busy("the secret provider still works on earlier calls that did not end")
         })?;
         let call = Call {
             provider: self.provider.clone(),
             host: self.host.clone(),
+            time: self.deadline,
             until: Instant::now() + self.deadline,
         };
-        let (tell, told) = mpsc::sync_channel(1);
+        // With no room in it, what is sent was received.
+        let (tell, told) = mpsc::sync_channel(0);
         std::thread::Builder::new()
             .name("secret-provider".to_owned())
             .spawn(move || {
                 let _slot = slot;
                 // Nobody listens any more once the deadline has passed.
-                let _ = tell.send(work(&call));
+                if let Err(mpsc::SendError(Ok(unheard))) = tell.send(work(&call)) {
+                    undo(&call.anew(), unheard);
+                }
             })
             .map_err(|_| internal("no thread could be started for the secret provider"))?;
         match told.recv_timeout(self.deadline) {
@@ -126,10 +167,21 @@ impl Drop for Slot {
 struct Call {
     provider: Arc<Provider>,
     host: Arc<dyn Host>,
+    time: Duration,
     until: Instant,
 }
 
 impl Call {
+    /// The same with its whole time again, for giving back what a call that ran late has taken.
+    fn anew(&self) -> Self {
+        Self {
+            provider: self.provider.clone(),
+            host: self.host.clone(),
+            time: self.time,
+            until: Instant::now() + self.time,
+        }
+    }
+
     /// Who asks: a program nobody sits at, and how long it still waits.
     fn caller(&self) -> Result<Caller, ProviderError> {
         let left = self.until.saturating_duration_since(Instant::now());
@@ -141,9 +193,8 @@ impl Call {
         Ok(caller)
     }
 
-    /// The ID of the item `key` names. An ID wins over a title, and a title two items have is refused.
-    fn item(&self, key: &str) -> Result<String, ProviderError> {
-        let can = self.provider.describe()?;
+    /// The item `key` names. An ID wins over a title, and a title two items have is refused.
+    fn item(&self, key: &str, can: &ProviderInfo) -> Result<Found, ProviderError> {
         if can.can_look {
             let mut looking = Looking::default();
             key.clone_into(&mut looking.item);
@@ -156,7 +207,10 @@ impl Call {
             }
         }
         if !can.can_list {
-            return Ok(key.to_owned());
+            return Ok(Found {
+                id: key.to_owned(),
+                lent: false,
+            });
         }
         let mut found: Option<ItemInfo> = None;
         let mut after = None;
@@ -197,9 +251,20 @@ impl Call {
     }
 
     fn read(&self, key: &str, field: Option<String>) -> Result<(Field, Read), ProviderError> {
+        let item = self.item(key, &self.provider.describe()?)?;
+        self.read_item(item.id, field, None)
+    }
+
+    fn read_item(
+        &self,
+        item: String,
+        field: Option<String>,
+        lease: Option<Secret<String>>,
+    ) -> Result<(Field, Read), ProviderError> {
         let mut reading = Reading::default();
-        reading.item = self.item(key)?;
+        reading.item = item;
         reading.fields = field.iter().cloned().collect();
+        reading.lease = lease;
         reading.caller = self.caller()?;
         let mut read = Read::from_answer(&self.provider.read(reading, &*self.host)?)?;
         if !read.outcome.is_done() {
@@ -219,6 +284,100 @@ impl Call {
         Ok((held, read))
     }
 
+    /// Checks the item `key` names out for `holder`, for `time`, and reads it. One that is not lent is unsupported.
+    fn lease(
+        &self,
+        key: &str,
+        holder: &str,
+        field: Option<String>,
+        time: Duration,
+        leases: &Leases,
+    ) -> Result<SecretLeased, ProviderError> {
+        let can = self.provider.describe()?;
+        let not_lent = || {
+            ProviderError::new(
+                Status::GUATIAO_ERR_UNSUPPORTED,
+                "this secret provider does not lend the item",
+            )
+        };
+        if !can.can_act {
+            return Err(not_lent());
+        }
+        let item = self.item(key, &can)?;
+        if !item.lent {
+            return Err(not_lent());
+        }
+        let mut leases = leases.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = Instant::now();
+        // The same check out may serve a lease that lasts longer.
+        let until = leases
+            .values()
+            .filter(|other| other.item == item.id)
+            .map(|other| other.until)
+            .fold(now + time, Instant::max);
+        let left = until - now;
+        let mut acting = Acting::default();
+        acting.item = Some(item.id.clone());
+        CHECK_OUT.clone_into(&mut acting.action);
+        acting.caller = self.caller()?;
+        acting.caller.on_behalf = Some(holder.to_owned());
+        acting.caller.seconds = Some(left.as_secs() + u64::from(left.subsec_nanos() > 0));
+        let acted = Acted::from_answer(&self.provider.act(acting, &*self.host)?)?;
+        if !acted.outcome.is_done() {
+            return Err(not_done(&acted.outcome, "the item"));
+        }
+        let held = Held {
+            item: item.id,
+            lease: acted.lease,
+            until: now + time,
+        };
+        match self.read_item(held.item.clone(), field, held.lease.clone()) {
+            Ok((field, _)) => {
+                let lease = uuid::Uuid::new_v4().to_string();
+                leases.insert(lease.clone(), held);
+                Ok(SecretLeased {
+                    lease,
+                    value: field.value,
+                })
+            }
+            Err(error) => {
+                // What could not be read is the answer; a check in that fails as well ends by its time.
+                let _ = self.anew().check_in(&held, &leases);
+                Err(error)
+            }
+        }
+    }
+
+    /// Ends the lease `lease`, and keeps it for another try when that fails. One that is not there has ended.
+    fn revoke(&self, lease: &str, leases: &Leases) -> Result<(), ProviderError> {
+        let mut leases = leases.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(held) = leases.remove(lease) else {
+            return Ok(());
+        };
+        let ended = self.check_in(&held, &leases);
+        if ended.is_err() {
+            leases.insert(lease.to_owned(), held);
+        }
+        ended
+    }
+
+    /// Gives `held` back, unless one of `others` stands on the same check out.
+    fn check_in(&self, held: &Held, others: &BTreeMap<String, Held>) -> Result<(), ProviderError> {
+        if others.values().any(|other| other.same(held)) {
+            return Ok(());
+        }
+        let mut acting = Acting::default();
+        acting.item = Some(held.item.clone());
+        CHECK_IN.clone_into(&mut acting.action);
+        acting.lease = held.lease.clone();
+        acting.caller = self.caller()?;
+        let acted = Acted::from_answer(&self.provider.act(acting, &*self.host)?)?;
+        match acted.outcome {
+            Outcome::Done | Outcome::Missing => Ok(()),
+            outcome => Err(not_done(&outcome, "the item")),
+        }
+    }
+
     fn write(&self, store: SecretStore, field: Option<String>) -> Result<Written, ProviderError> {
         let can = self.provider.describe()?;
         if !can.can_write {
@@ -228,8 +387,8 @@ impl Call {
             ));
         }
         let mut writing = Writing::default();
-        match self.item(&store.key) {
-            Ok(item) => writing.item = Some(item),
+        match self.item(&store.key, &can) {
+            Ok(item) => writing.item = Some(item.id),
             Err(error) if error.status == Status::GUATIAO_ERR_NOT_FOUND => {
                 if store.expect.is_some() {
                     return Err(busy("the item is not there any more"));
@@ -252,15 +411,28 @@ impl Call {
     }
 }
 
-/// The ID of `item` when its secrets may be handed out: not one that holds a browser's session or does not say what it is.
-fn allowed(item: &ItemInfo) -> Result<String, ProviderError> {
+/// An item whose secrets may be handed out.
+struct Found {
+    id: String,
+    /// Whether its provider lends it. One that is checked out offers to be checked in.
+    lent: bool,
+}
+
+/// `item` when its secrets may be handed out: not one that holds a browser's session or does not say what it is.
+fn allowed(item: &ItemInfo) -> Result<Found, ProviderError> {
     if item.kind.is_empty() || item.kind == SESSION {
         return Err(ProviderError::new(
             Status::GUATIAO_ERR_REFUSED,
             "an item of this kind is not given out as a secret",
         ));
     }
-    Ok(item.id.clone())
+    Ok(Found {
+        id: item.id.clone(),
+        lent: item
+            .actions
+            .iter()
+            .any(|action| action.name == CHECK_OUT || action.name == CHECK_IN),
+    })
 }
 
 /// What an outcome that is not done is as an error. The provider's own words are left out.
@@ -279,6 +451,10 @@ fn not_done(outcome: &Outcome, what: &str) -> ProviderError {
         Outcome::Waiting => (
             Status::GUATIAO_ERR_REFUSED,
             "waits for somebody to allow it",
+        ),
+        Outcome::NeedsInput => (
+            Status::GUATIAO_ERR_REFUSED,
+            "asks for something only a person can give",
         ),
         Outcome::Conflict => (Status::GUATIAO_ERR_BUSY, "changed since it was read"),
         Outcome::Ambiguous => (
@@ -336,6 +512,34 @@ impl SecretProvider for GuacaraSecrets {
 
     fn fields(&self) -> Result<Value, ProviderError> {
         ItemFields::schema().map_err(|error| internal(&error.to_string()))
+    }
+
+    fn lease(&self, ask: &Value) -> Result<Value, ProviderError> {
+        self.lease_in(ask, Alloc::wiping())
+    }
+
+    fn lease_in(&self, ask: &Value, alloc: Alloc) -> Result<Value, ProviderError> {
+        let ask = SecretLeaseAsk::from_value(ask)
+            .map_err(|_| bad_value("not a request for a lease of a secret"))?;
+        key_of(&ask.key)?;
+        let field = field_of(&ask.fields)?;
+        let time = Duration::try_from_secs_f64(ask.ttl_secs)
+            .ok()
+            .filter(|time| Instant::now().checked_add(*time).is_some())
+            .ok_or_else(|| bad_value("the lease has no time that can be kept"))?;
+        let (leases, undone) = (self.leases.clone(), self.leases.clone());
+        self.timed_or(
+            move |call| call.lease(&ask.key, &ask.holder, field, time, &leases),
+            // Nobody has the lease; what cannot be given back ends by its time.
+            move |call, leased| drop(call.revoke(&leased.lease, &undone)),
+        )?
+        .to_value_in(alloc)
+        .map_err(|_| internal("the secret could not be handed over"))
+    }
+
+    fn revoke(&self, lease: &str) -> Result<(), ProviderError> {
+        let (lease, leases) = (lease.to_owned(), self.leases.clone());
+        self.timed(move |call| call.revoke(&lease, &leases))
     }
 
     fn store(&self, request: &Value) -> Result<Value, ProviderError> {

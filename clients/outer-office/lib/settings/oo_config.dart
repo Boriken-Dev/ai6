@@ -417,6 +417,7 @@ class OoConfig {
       layout: held.layout ?? defaults.layout,
       followAtOnce: held.followAtOnce ?? defaults.followAtOnce,
       lastConversation: held.lastConversation,
+      read: held.read,
       minWidth: held.minWidth ?? defaults.minWidth,
       maxWidth: held.maxWidth ?? defaults.maxWidth,
       side: held.side ?? defaults.side,
@@ -799,6 +800,7 @@ class ChatSettings {
     this.layout = OoDefaults.chatLayout,
     this.followAtOnce = OoDefaults.chatFollowAtOnce,
     this.lastConversation,
+    this.read = const [],
     this.minWidth = OoDefaults.chatMinWidth,
     this.maxWidth = OoDefaults.chatMaxWidth,
     this.side = OoDefaults.chatSide,
@@ -826,6 +828,9 @@ class ChatSettings {
   final String layout;
   final bool followAtOnce;
   final String? lastConversation;
+
+  /// `read`: how far the person has read what each charge said, each `SCOPE TIME`.
+  final List<String> read;
 
   /// `retry_delay`: the wait before her socket's first reconnect; each next one doubles, up to
   /// [retryMaxDelay].

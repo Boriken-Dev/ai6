@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "clients/outer-office/wasm",
     "crates/ai6",
+    "crates/ai6/tests/plugins/*",
     "crates/ai6ctl",
     "crates/universal-exports",
     "crates/ai6-diptel",
@@ -200,6 +201,8 @@ agentic-host-wsl = { git = "https://github.com/Boriken-Dev/agentic-host", rev = 
 # revision agentic-host-bohio builds with.
 bohio-ssh = { git = "https://github.com/Boriken-Dev/bohio", rev = "1aa6bdbe2d7cb8ad6e87aef0984525d5f15329f7" }
 bohio = { git = "https://github.com/Boriken-Dev/bohio", rev = "1aa6bdbe2d7cb8ad6e87aef0984525d5f15329f7", default-features = false, features = ["node"] }
+# The source kinds a Theater's own node serves.
+bohio-api = { git = "https://github.com/Boriken-Dev/bohio", rev = "1aa6bdbe2d7cb8ad6e87aef0984525d5f15329f7" }
 # The client side of the same revision: the tests read a node's `info` over a loopback link.
 bohio-client = { git = "https://github.com/Boriken-Dev/bohio", rev = "1aa6bdbe2d7cb8ad6e87aef0984525d5f15329f7" }
 # The wire types of the same revision: the tests start a program over a loopback link.

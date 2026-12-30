@@ -1630,10 +1630,16 @@ mod tests {
                 reported("vault", "ai6_secret"),
                 reported("tracker", "ai6_source"),
                 reported("link", "host_exec"),
+                reported("gate", "bohio_source"),
                 reported("cli", "ai6_agent_handler"),
             ],
         )];
         for (family, record, place) in [
+            (
+                Family::Theater,
+                json!({"access": {"sources": {"source": {"gw": beside("gate")}, "exec": ["gw"]}}}),
+                "/access/sources/source/gw",
+            ),
             (Family::SecretProvider, beside("vault"), ""),
             (
                 Family::Operation,

@@ -26,7 +26,7 @@ struct Place {
     listed: bool,
 }
 
-const PLACES: [Place; 4] = [
+const PLACES: [Place; 5] = [
     Place {
         record: ConfigRecord::Operation,
         key: "G",
@@ -60,6 +60,16 @@ const PLACES: [Place; 4] = [
         },
         settings: "/route/1/handler_settings",
         listed: true,
+    },
+    Place {
+        record: ConfigRecord::Theater,
+        key: "lab",
+        around: |mut settings| {
+            settings["provider"] = json!("gate");
+            json!({"access": {"sources": {"source": {"gw": settings}, "exec": ["gw"]}}})
+        },
+        settings: "/access/sources/source/gw",
+        listed: false,
     },
 ];
 
@@ -96,7 +106,7 @@ type Holding = (
     fn(Value) -> (Value, &'static str),
 );
 
-const INLINE: [Holding; 9] = [
+const INLINE: [Holding; 10] = [
     (ConfigRecord::SecretProvider, "v", |value| {
         (json!({"provider": "vault", "unlock": value}), "unlock")
     }),
@@ -124,6 +134,13 @@ const INLINE: [Holding; 9] = [
         (
             json!({"access": {"transport": {"provider": "link", "config": {"opener": value}}}}),
             "access.transport.config.opener",
+        )
+    }),
+    (ConfigRecord::Theater, "lab", |value| {
+        (
+            json!({"access": {"sources": {"exec": ["gw"],
+                "source": {"gw": {"provider": "gate", "opener": value}}}}}),
+            "access.sources.source.gw.opener",
         )
     }),
     (ConfigRecord::Agent, "007", |value| {

@@ -41,7 +41,7 @@ use crate::station::reach::ReachWatch;
 #[cfg(feature = "cables-mcp")]
 use crate::station::runner::client::RunnerLink;
 use crate::{MissionId, RunId};
-use coqui_acp_provider::{AgentEvent, AgentSession};
+use coqui_acp_provider::{AgentEvent, AgentSession, COMPLETED_EVENT, TEXT_EVENT};
 
 /// How long a lease this Station gives up is renewed for: it lapses at once, so the
 /// Registry treats the Run or brief like one whose Station stopped renewing it.
@@ -1669,6 +1669,8 @@ pub(super) fn record_launch(state: &DaemonState, mission_id: &str) {
 #[derive(Default)]
 pub(super) struct Notes {
     lines: VecDeque<String>,
+    /// What the agent says in the last line, which its next piece continues.
+    saying: Option<String>,
     changed: bool,
     written: Option<Instant>,
     limits: RunLimits,
@@ -1683,14 +1685,56 @@ impl Notes {
         }
     }
 
-    /// Notes what `event` said or did, one line each; a line that repeats the last one is not
-    /// noted again.
+    /// Notes what `event` said or did, one line each. The pieces of one answer are one line, and
+    /// what repeats the last line, as the end of a turn repeats its answer, is not noted again.
     pub(super) fn record(&mut self, event: &AgentEvent) {
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let shown = self.limits.recent_event_chars.or_max();
+        if event.kind == TEXT_EVENT {
+            let Some(piece) = event.text.as_deref().filter(|text| !text.is_empty()) else {
+                return;
+            };
+            let continued = self.saying.is_some();
+            let mut said = self.saying.take().unwrap_or_default();
+            let room = shown.saturating_sub(said.chars().count());
+            said.extend(piece.chars().take(room));
+            let line = words(&said);
+            self.saying = Some(said);
+            if line.is_empty() {
+                return;
+            }
+            let line = format!("{TEXT_EVENT}: {line}");
+            if continued
+                && let Some(last) = self
+                    .lines
+                    .back_mut()
+                    .filter(|last| last.starts_with(TEXT_EVENT))
+            {
+                let line: String = line.chars().take(shown).collect();
+                self.changed |= *last != line;
+                *last = line;
+                return;
+            }
+            self.note(line);
+            return;
+        }
         let text = event
             .text
             .as_deref()
-            .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
+            .map(words)
             .filter(|text| !text.is_empty());
+        if event.kind == COMPLETED_EVENT
+            && let (Some(text), Some(last)) = (&text, self.lines.back())
+        {
+            let said: String = format!("{TEXT_EVENT}: {text}")
+                .chars()
+                .take(shown)
+                .collect();
+            if *last == said {
+                self.saying = None;
+                return;
+            }
+        }
         let line = match (text, event.tools.is_empty()) {
             (Some(text), _) => format!("{}: {text}", event.kind),
             (None, false) => format!("{}: {}", event.kind, event.tools.join(", ")),
@@ -1700,17 +1744,23 @@ impl Notes {
             }
             (None, true) => return,
         };
+        self.saying = None;
+        self.note(line);
+    }
+
+    /// Adds `line`, unless it is the last one again.
+    fn note(&mut self, line: String) {
+        let line: String = line
+            .chars()
+            .take(self.limits.recent_event_chars.or_max())
+            .collect();
         if self.lines.back() == Some(&line) {
             return;
         }
         while self.lines.len() >= self.limits.recent_events.or_max()
             && self.lines.pop_front().is_some()
         {}
-        self.lines.push_back(
-            line.chars()
-                .take(self.limits.recent_event_chars.or_max())
-                .collect(),
-        );
+        self.lines.push_back(line);
         self.changed = true;
     }
 
@@ -3196,8 +3246,9 @@ mod tests {
             report: None,
         };
         let mut notes = Notes::default();
-        notes.record(&event("text", Some("  editing\n the   parser "), &[]));
-        notes.record(&event("text", Some("editing the parser"), &[]));
+        notes.record(&event("text", Some("  editing\n the   par"), &[]));
+        notes.record(&event("text", Some("ser "), &[]));
+        notes.record(&event("completed", Some("editing the parser"), &[]));
         notes.record(&event("tool", None, &["Edit", "Bash"]));
         notes.record(&event("blocked", None, &[]));
         notes.record(&event("system", None, &[]));
@@ -3206,19 +3257,28 @@ mod tests {
             ["text: editing the parser", "tool: Edit, Bash", "blocked"]
         );
         for index in 0..20 {
-            notes.record(&event("text", Some(&format!("line {index}")), &[]));
+            notes.record(&event("notice", Some(&format!("line {index}")), &[]));
         }
         assert_eq!(notes.lines.len(), 20);
-        assert_eq!(notes.lines[0], "text: line 0");
+        assert_eq!(notes.lines[0], "notice: line 0");
         let limits = RunLimits {
             recent_events: crate::bounds::Limit::at(2),
             ..RunLimits::default()
         };
         let mut short = Notes::new(&limits);
         for index in 0..5 {
-            short.record(&event("text", Some(&format!("line {index}")), &[]));
+            short.record(&event("notice", Some(&format!("line {index}")), &[]));
         }
-        assert_eq!(short.lines, ["text: line 3", "text: line 4"]);
+        assert_eq!(short.lines, ["notice: line 3", "notice: line 4"]);
+        let mut cut = Notes::new(&RunLimits {
+            recent_event_chars: crate::bounds::Limit::at(12),
+            ..RunLimits::default()
+        });
+        for piece in ["A long ", "answer ", "that goes on"] {
+            cut.record(&event("text", Some(piece), &[]));
+        }
+        cut.record(&event("completed", Some("A long answer that goes on"), &[]));
+        assert_eq!(cut.lines, ["text: A long"]);
     }
 
     #[tokio::test]

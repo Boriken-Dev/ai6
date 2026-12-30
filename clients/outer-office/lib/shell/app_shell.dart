@@ -154,6 +154,7 @@ class _AccessGateState extends State<_AccessGate> {
       case ConversationTarget(:final id):
         final chat = _chat;
         if (chat == null || chat.controller.conversationId != id) return;
+        chat.talkTo(null);
         if (chat.layout == ChatLayout.collapsed) chat.open(focus: false);
     }
   }

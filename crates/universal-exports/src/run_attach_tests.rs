@@ -786,3 +786,121 @@ async fn a_detach_that_the_station_never_answers_ends_in_an_error_not_silence() 
     assert_eq!(told["code"], "unacknowledged");
     assert_eq!(receive(&mut socket).await["type"], "closed");
 }
+
+fn charge_url(served: &Served, scope: &str, rest: &str) -> String {
+    format!("{}/v1/user/charges/{scope}/{rest}", served.base)
+}
+
+async fn say(served: &Served, token: &str, scope: &str, text: &str) -> (StatusCode, Value) {
+    let response = reqwest::Client::new()
+        .post(charge_url(served, scope, "messages"))
+        .bearer_auth(token)
+        .json(&json!({"text": text}))
+        .send()
+        .await
+        .unwrap();
+    (response.status(), response.json().await.unwrap_or_default())
+}
+
+async fn read_conversation(
+    served: &Served,
+    token: &str,
+    scope: &str,
+    query: &str,
+) -> (StatusCode, Value) {
+    let response = reqwest::Client::new()
+        .get(charge_url(served, scope, &format!("conversation{query}")))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap();
+    (response.status(), response.json().await.unwrap_or_default())
+}
+
+#[tokio::test]
+async fn a_message_to_a_charge_needs_converse_and_is_audited_without_its_words() {
+    let served = served_charge(CONVERSE).await;
+    let (status, _) = say(&served, &served.viewer, "operation:G", "hello").await;
+    assert!(
+        matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+        "{status}"
+    );
+    let (status, _) = say(&served, &served.operator, "station:worker", "hello").await;
+    assert!(
+        matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+        "{status}"
+    );
+    assert!(audits(&served, "charge.prompt").is_empty());
+
+    let (status, answer) = say(&served, &served.operator, "operation:G", "what of G-1?").await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let kept = served.registry.charge("operation:G").unwrap().unwrap();
+    assert_eq!(kept.controls.len(), 1);
+    let message = &kept.controls[0];
+    assert!(message.message);
+    assert_eq!(
+        (message.by.as_str(), message.note.as_str()),
+        ("operator-007", "what of G-1?")
+    );
+    assert_eq!(answer["control"], message.id.as_str());
+
+    let audited = audits(&served, "charge.prompt");
+    assert_eq!(audited.len(), 1);
+    assert_eq!(
+        (audited[0].actor.as_str(), audited[0].target.as_str()),
+        ("operator-007", "charge:operation:G")
+    );
+    assert!(!format!("{:?}", audited[0]).contains("what of"));
+
+    // It waits in their conversation until its turn takes it.
+    let (status, page) = read_conversation(&served, &served.operator, "operation:G", "").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["waiting"][0]["text"], "what of G-1?");
+    let (_, older) = read_conversation(&served, &served.operator, "operation:G", "?before=1").await;
+    assert!(older.get("waiting").is_none(), "{older}");
+
+    let (status, _) = say(&served, &served.operator, "operation:G", "  ").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_message_to_a_charge_no_station_took_up_is_refused() {
+    let served = served_with(CONVERSE).await;
+    let (status, _) = say(&served, &served.operator, "operation:G", "hello").await;
+    assert!(
+        matches!(status, StatusCode::CONFLICT | StatusCode::NOT_FOUND),
+        "{status}"
+    );
+    assert!(audits(&served, "charge.prompt").is_empty());
+}
+
+#[tokio::test]
+async fn a_conversation_holds_the_readers_own_turns_only() {
+    use ai6::directorates::registry::ledgers::{LedgerWrite, charge_ledger};
+
+    let served = served_charge(CONVERSE).await;
+    let header = r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"ai6"}}"#;
+    let mut lines = Vec::new();
+    for (who, text) in [("operator-007", "mine"), ("somebody-else", "theirs")] {
+        // The method comes first, as the format spells a line that opens a turn.
+        lines.push(format!(
+            r#"{{"method":"session/prompt","params":{{"prompt":[{{"text":"{text}","type":"text"}}]}},"_meta":{{"dev.coqui.ai6/from":"{who}"}}}}"#
+        ));
+        lines
+            .push(r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#.to_owned());
+    }
+    let key = charge_ledger("operation:G");
+    served
+        .registry
+        .append_run_ledger(&LedgerWrite::new(&key, "G", header, &lines, 1.0))
+        .unwrap();
+    let (status, page) = read_conversation(&served, &served.operator, "operation:G", "").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    assert_eq!(page["frames"][0]["data"]["text"], "mine");
+    assert!(!page.to_string().contains("theirs"), "{page}");
+    let (status, _) = read_conversation(&served, &served.viewer, "operation:G", "").await;
+    assert!(
+        matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND),
+        "{status}"
+    );
+}

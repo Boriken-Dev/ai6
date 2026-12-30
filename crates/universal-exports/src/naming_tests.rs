@@ -1988,6 +1988,44 @@ async fn a_place_that_differs_from_what_was_approved_says_so_and_waits() {
     }
 }
 
+/// A Theater's sources are where it goes: another address, another provider or another source of a capability is a
+/// place nobody approved. A secret they name is said by no address.
+#[tokio::test]
+async fn another_address_of_a_theaters_source_waits_for_who_may_say_so() {
+    let rig = rig().await;
+    let theater = |provider: &str, remote: &str, exec: &str| {
+        json!({"access": {"sources": {
+            "source": {
+                "gw": {"provider": provider, "remote": remote, "opener": {"secret": "lab-door"}},
+                "spare": {"provider": "gate", "remote": "spare.example"},
+            },
+            "exec": [exec],
+        }}})
+    };
+    let approved = theater("gate", "old.example", "gw");
+    rig.seed(ConfigRecord::Theater, "lab", &approved);
+    let held = first_save(&rig, "theater/lab", &approved).await;
+    assert!(
+        held["changes"].to_string().contains("old.example"),
+        "{held}"
+    );
+    rig.with_right("theater/lab", &approved).await;
+    assert_eq!(rig.approvals(), ["theater lab: access"]);
+    assert!(listed(&rig, Waits::Nothing).is_empty());
+    for changed in [
+        theater("gate", "new.example", "gw"),
+        theater("link", "old.example", "gw"),
+        theater("gate", "old.example", "spare"),
+    ] {
+        rig.seed(ConfigRecord::Theater, "lab", &changed);
+        assert_eq!(
+            listed(&rig, Waits::Nothing),
+            [("theater lab".to_owned(), vec!["access".to_owned()])],
+            "{changed}"
+        );
+    }
+}
+
 /// A digest kept of the texts alone says of its record what it said when it was kept.
 #[tokio::test]
 async fn a_place_kept_by_its_texts_alone_stays_approved_until_a_text_changes() {

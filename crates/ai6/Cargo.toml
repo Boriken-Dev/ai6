@@ -17,7 +17,7 @@ daemon = ["dep:guacara", "gate", "acp", "host-providers", "host-node", "dep:coqu
 # The providers a Theater's way in is made from: this machine, ssh, adb, a container, a QEMU guest and WSL (Windows).
 host-providers = ["dep:agentic-host-bohio", "dep:bohio-ssh", "dep:agentic-host-adb", "dep:agentic-host-container", "dep:agentic-host-qemu", "dep:agentic-host-wsl"]
 # The Bohío node a Station serves with its own key and grants (`ai6 theater serve`).
-host-node = ["daemon", "host-providers", "link-key", "station-tls", "dep:bohio", "dep:bohio-client", "dep:bohio-proto"]
+host-node = ["daemon", "host-providers", "link-key", "station-tls", "dep:bohio", "dep:bohio-api", "dep:bohio-client", "dep:bohio-proto"]
 # The Agent Client Protocol wire (`ai6::directorates::section_00::acp`): the client a Station
 # and the `acp` handler drive agents with, and the agent side serving any AgentHandler.
 acp = ["dep:agent-client-protocol", "dep:coqui-acp", "dep:futures"]
@@ -131,6 +131,7 @@ coqui-peer-webcrypto = { workspace = true, optional = true }
 agentic-host.workspace = true
 agentic-host-child.workspace = true
 agentic-host-bohio = { workspace = true, optional = true }
+bohio-api = { workspace = true, optional = true }
 bohio-client = { workspace = true, optional = true }
 bohio-proto = { workspace = true, optional = true }
 bohio-ssh = { workspace = true, optional = true }
@@ -187,7 +188,7 @@ coqui-db = { workspace = true, features = ["records"] }
 # The Runs on each pool account, as seats in the SQL Registry.
 coqui-acp-seats = { workspace = true, optional = true }
 crypto_box = { workspace = true, optional = true }
-time = { workspace = true, features = ["formatting"] }
+time = { workspace = true, features = ["formatting", "parsing"] }
 rustls = { workspace = true, optional = true }
 globset.workspace = true
 lru.workspace = true
@@ -265,6 +266,9 @@ coqui-access-password-plugin = { git = "https://github.com/Boriken-Dev/coqui-acc
 coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "0b5a8d1f158f5b12e287941f40c72b8e8a90eb39" }
 coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "0b5a8d1f158f5b12e287941f40c72b8e8a90eb39" }
 coqui-roles-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "0b5a8d1f158f5b12e287941f40c72b8e8a90eb39" }
+# Bohío's ssh provider and a stand-in with a screen, as libraries: what a Theater's `sources` are reached with.
+ai6-test-bohio-ssh = { path = "tests/plugins/bohio-ssh" }
+ai6-test-bohio-bench = { path = "tests/plugins/bohio-bench" }
 # Built beside the test binaries for the same reason: the assistant desk's tests load it to
 # clone and commit real repositories.
 ai6-safehouse-git = { path = "../providers/safehouses/git" }
