@@ -435,11 +435,30 @@ once. Attaching, detaching, every prompt, answer and interrupt are audited befor
 (`charge.attach`, `charge.detach`, `charge.prompt`, `charge.answer`, `charge.interrupt`, naming the
 person, never the text of a prompt).
 
-A message sent to a charge's Agent as a Cable before the charge has taken a turn (it has no Run yet)
-is stored, queued, for the charge's Agent in the Operation its Cables go in, and handed to it as a
-`cable` event at its first wake. `GET /v1/user/charges` shows how many wait (`pending_messages`, and
-`pending_messages_more` when the count stopped at the Registry's Cable page), and the Charges page says
-so.
+### A message while no Run is live
+
+A person writes to a charge the same way whether it runs or not. With a live Run the message is a prompt typed
+into it. With none, `POST /v1/user/charges/{scope}/messages` (`{"text"}`) keeps it on the charge's record, and the Station that runs the
+charge now or next takes it as a turn of its own that answers that person, as a prompt is: it does not use up
+the hour's turns and is not told as a note of a wake. It needs `charge.converse` and nothing more, is audited as
+`charge.prompt` without its words, and may be as long as the smaller of the `unex` record's `[attach] prompt_bytes` and
+`[registry.limits.charges] message_bytes`; at most `controls` messages and wakes wait. The answer says why it
+waits (`blocked`: no Station holds the charge, the lease lapsed, or its Agent cannot start), and has none where the message starts
+the turn. A charge no Station has ever taken up has nowhere to keep one, and the gateway answers `409`. The words leave the
+charge's record when their turn has ended.
+
+`GET /v1/user/charges/{scope}/conversation` is what this person and the charge said to each other, newest page first
+(`conversation_turns` turns a page, `?before=` for the one before), as the frames attaching shows, with their messages
+that wait. It is read from the Run ledger of the charge's Operation, so it is there after the Station restarts and on another
+device, is sealed as that ledger is and ends by `[registry.limits.ledgers]`. It needs `charge.converse`, and holds the turns this person
+began: never another person's, and no wake. M's charge and a Station's belong to no Operation and keep no ledger; their
+conversation is what the Station's memory holds.
+
+Cables to a charge's Agent, from other Agents, are apart from this: one that comes before the charge has a Run is handed to it as a
+`cable` event at its first wake, and `GET /v1/user/charges` shows how many wait (`pending_messages`, and
+`pending_messages_more` when the count stopped at the Registry's Cable page).
+
+### A prompt in the Run
 
 A prompt is one turn of the Run's own provider session: no new Run starts and no Mission is made, and
 the Station's logbook names who prompted it. If a wake's turn is running, the prompt waits behind it
@@ -488,7 +507,7 @@ of Station keeps Station X", "M has no charge") with an **Add charge** action th
 form with the scope filled in; the bell's list carries the same gap as `charge_missing`. A card has its Run's state (running while a Station holds its lease, stopped while none does),
 the Agent and its route, the Station it runs on, when it last woke and what that turn recorded. Its detail
 has a Live tab (an **Open in chat** button that opens the chat panel talking to the charge's Run; the
-panel also lists every charge one may converse with under **Talking to**. The attachment above is drawn as
+panel's list of chats has every charge one may converse with ([Assistant](assistant.md#talking-to-a-charge)). The attachment above is drawn as
 Moneypenny's chat is, with the same message bubbles, tool folding, notices and box: the history, other
 people's messages named and one's own as "You", the Agent's messages under its codename, a turn's tool calls
 folded into one "Tools used" row, a permission request as a card answered in place with the first
@@ -497,7 +516,8 @@ while a permission request waits answers nothing: the app keeps it above the box
 and sends it when the turn has ended, one a turn (a Mission's Run tells no turns, so there it goes once the request is
 answered); after an interrupt or a refusal it stays until **Send next**, and leaving the Run hands what still waits to
 the Station, which runs it after the turn. Closing the browser page loses it. Talking to
-Moneypenny again detaches, and a dropped socket offers Reconnect from the last frame), Decisions (what the charge said at each
+Moneypenny again detaches. A charge's chat attaches again by itself from the last frame, and takes messages meanwhile; a
+Mission's Run offers Reconnect), Decisions (what the charge said at each
 wake and, for an Operation's, the Reports it assessed) and Logbook; a person who holds the scope's control also has **Run now** above them ([run now](#run-now)). A Mission's detail has a Live Run row with the same **Open in chat**
 under `mission.control`. The list reads `GET /v1/user/charges`, which also says which controls the person
 holds; the logbook needs `charge.converse`. A charge whose last turn ended failed, or whose lease lapsed so
@@ -522,7 +542,7 @@ queues what people ask for each Station, which takes it with its next poll
 | Setting | Where | Default |
 | --- | --- | --- |
 | `history_frames`, `clients`, `client_backlog`, `waiting_prompts`, `permission_wait`, `delivery_frames`, `delivery_attempts`, `command_wait`, `retry_delay`, `call_margin`, `poll_slice`, `pause_slice` | the `station` record's `[attach]` | see [Configuration](records.md#station-runtime-limits) |
-| `clients`, `queue`, `backlog`, `prompt_bytes`, `frame_slack`, `socket_bytes`, `hello_timeout`, `max_wait`, `poll_wait`, `recheck_every` | the `unex` record's `[attach]` | see [Configuration](records.md#universal-exports-limits) |
+| `clients`, `queue`, `backlog`, `prompt_bytes`, `frame_slack`, `socket_bytes`, `hello_timeout`, `max_wait`, `poll_wait`, `recheck_every`, `conversation_turns` | the `unex` record's `[attach]` | see [Configuration](records.md#universal-exports-limits) |
 
 None has a floor; `none` lifts each bound that is a count or a time limit.
 

@@ -2144,20 +2144,29 @@ reviewed and saved; "Why did this Station refuse its configuration?" is answered
 `config_refusals` tool with the refusal, its revision and the Station, and she offers that editor and
 changes nothing herself.
 
-### Talking to a Run instead of her
+### Talking to a charge
 
-The chat panel has a **Talking to** picker under its header: Moneypenny first, then each charge the
-person holds `charge.converse` on (listed as the Charges page names them) and each Mission with a live
-Run under `mission.control` (as the Missions board names them). It lists nothing the person lacks the
-action for, and is absent when there is nothing to choose. Choosing a Run attaches to it in the panel,
-drawn as her chat is (the same transcript and bubbles, the tool calls of a turn folded into one row,
-quiet notices, the same box with Stop, which interrupts the turn for a person who holds the action;
-a permission request is the shared card, answered in place, and says who answered once someone did); the
-header names the Run and its Agent's codename stands in for her portrait. Her conversation stays under
-it, so choosing Moneypenny again detaches from the Run, which goes on, and returns to her conversation
-with the draft, the scroll and the scope as they were. A refusal from the gateway shows under the
-conversation. The Charges page's Live tab and a Mission's Live Run each have **Open in chat**, which opens
-the panel on that Run; the Run is read and answered nowhere else.
+The top bar's button opens the list of **Chats**: Moneypenny first, then each Operation's charge, then M's and the
+Stations'. Each row says who it is, what it does now ("Ready", "Working now", "Away" and why), the last thing it said to
+you and whether you have read it; a tap opens the chat with the box ready to write in, so any charge is two taps from any
+page, on a phone as on a desktop. A charge you may see and not talk to is listed and says so. With nobody else to talk to the button opens Moneypenny at once, and
+once you have picked somebody it opens the chat you had; **Chats** in the chat's header goes back to the list. What you have
+read is kept with your settings (`[oo.chat] read`), so it is the same on every device.
+
+You can always write. While the charge has a Run, your message goes into it. While it has none the line above the box says
+which of the two holds: "It has no Run now. Your message starts one.", or why no Run may start and that the message
+is kept for the next one. The chat looks for the Run by itself (`retry_delay`, up to `retry_max_delay`) and has no Reconnect. A
+message sent during a turn is marked "Next, after this turn" until its own begins. What the gateway would not take, or a lost
+connection kept from arriving, goes back in the box with the reason.
+
+What you said before is there when you open the chat, on any device and after the Station restarted, a page at a time with
+**Show earlier messages**: [the conversation](charges.md#a-message-while-no-run-is-live) is yours, and holds nobody else's turns. A turn
+the charge took by itself is one quiet line. When a Mission it proposed ends, one line says how and opens the Mission. What it
+asks leave for is a card, answered in place, and says who answered.
+
+It is drawn as her chat is, with the same box and Stop, which interrupts the turn for a person who holds the action. Her
+conversation stays under it, with its draft, scroll and scope. The Charges page's Live tab has **Open in chat** for that charge, and a Mission's Live Run has
+it for the Mission's Run, which is talked to from there and is not in the list.
 
 ### Floating, docked and in a window of her own
 
