@@ -84,10 +84,12 @@ the token from there. The tests check these facts on Unix only.
 Passwords are checked by the host's own accounts, through the `coqui_access_system` library, which the
 gateway loads from `lib/ai6` beside its program (the package above holds it). A password the host
 does not accept is refused as wrong (401). On Linux the host also needs a PAM service file for it,
-`coqui-access` in `/etc/pam.d`: without one PAM refuses every password, and the start says so before
-anybody tries. Where the host has a `login` or `system-auth` service of its own, the gateway checks under
-it instead and says so (make `coqui-access` for a service of its own); where it has none, the start prints
-the one command the host's administrator runs as root. That service's own rules hold (under `login`, for
+`coqui-access` in `/etc/pam.d`, with an `auth` and an `account` line
+([the host's own accounts](access.md#the-hosts-own-accounts)). Without it the gateway serves and signs
+nobody in with these accounts, and the start says so before anybody tries. Where the host has a `login`
+or `system-auth` service of its own, the gateway checks under it instead and says so (make `coqui-access`
+for a service of its own); where it has none, the start prints the one command the host's administrator
+runs as root. That service's own rules hold (under `login`, for
 one, `/etc/nologin` and what `pam_access` allows), so an account can sign in here with its password only if
 it could log in at the host; what it may do then is what the access rules give it, and they name nobody but
 the account that runs the gateway. The next steps need no password.

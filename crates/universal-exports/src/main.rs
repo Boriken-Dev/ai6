@@ -476,8 +476,10 @@ async fn run(cli: Cli) -> Result<(), String> {
     // gateway is chief: the first screen is a sign-in that works.
     let mut host_chiefs = settings.located.value.unex.access.chief.clone();
     let mut sign_in_default = false;
+    let mut pam = HostPam::default();
     if on_loopback(listen) && !user_access_configured(&snapshot.settings.unex) {
-        match first_sign_in(&settings, &snapshot) {
+        pam = host_pam();
+        match first_sign_in(&settings, &snapshot, &pam) {
             FirstSignIn::Chief(subject) => {
                 eprintln!(
                     "universal-exports: sign-in is the host's own accounts, and {subject} \
@@ -495,6 +497,8 @@ async fn run(cli: Cli) -> Result<(), String> {
                 );
                 sign_in_default = true;
             }
+            // The library is there: what it refuses is said where the providers are built.
+            FirstSignIn::Refused => sign_in_default = true,
             FirstSignIn::NoLibrary(why) => eprintln!(
                 "universal-exports: no sign-in: the library of the host's own accounts \
                  ({SYSTEM_PROVIDER}) was not found beside the program or in <program>/../lib/ai6 \
@@ -502,11 +506,6 @@ async fn run(cli: Cli) -> Result<(), String> {
             ),
         }
     }
-    let pam = if sign_in_default {
-        host_pam()
-    } else {
-        HostPam::default()
-    };
     if sign_in_default {
         if let Some(notice) = &pam.notice {
             eprintln!("universal-exports: {notice}");
@@ -1873,9 +1872,11 @@ fn configured_access(
     } = sign_in_providers(&plugins, record, &config, registry, &sealer, left_out)?;
     let passkeys = passkey_provider(settings, record, registry, &sealer)?;
     let cache = access_cache(record)?;
-    let directory: Arc<dyn Directory> = plugins
-        .cached_directory(directory_id, directory_config.as_ref(), cache)
-        .map_err(|error| error.to_string())?;
+    let built = plugins.cached_directory(directory_id, directory_config.as_ref(), cache);
+    let directory: Arc<dyn Directory> = match or_left_out("unex.directory", built, left_out)? {
+        Some(directory) => directory,
+        None => Arc::new(NoDirectory),
+    };
     // A certificate's claims are tied to an account through the Registry's pins, never cached.
     let directory: Arc<dyn Directory> = Arc::new(
         ai6::directorates::m::access::CertificateDirectory::new(directory, registry.clone()),
@@ -2078,6 +2079,19 @@ fn or_left_out<T>(
             Ok(None)
         }
         Err(error) => Err(error.to_string()),
+    }
+}
+
+/// The directory in place of one that is left out: it knows nobody, so nothing that needs a person
+/// is admitted until the record or the host is put right.
+struct NoDirectory;
+
+impl Directory for NoDirectory {
+    fn lookup(
+        &self,
+        _: ai6::Lookup,
+    ) -> Result<Option<ai6::Person>, ai6::guatiao::library::ProviderError> {
+        Ok(None)
     }
 }
 
@@ -2523,9 +2537,9 @@ fn pam_fallback<'a>(
 }
 
 /// What a start says, before anybody signs in, when `directories` hold no file for `service`
-/// and no service of the host can stand in for it: PAM then checks every password under `other`,
-/// which refuses everyone on most hosts. `None` when the service has a file in one of them. The
-/// notice is one command for the host's administrator.
+/// and no service of the host can stand in for it: the host's accounts then sign nobody in.
+/// `None` when the service has a file in one of them. The notice is one command for the host's
+/// administrator.
 #[cfg_attr(
     not(unix),
     allow(dead_code, reason = "only a Unix host checks through PAM")
@@ -2556,9 +2570,8 @@ fn pam_service_notice(service: &str, directories: &[std::path::PathBuf]) -> Opti
         ("auth include system-auth", "account include system-auth")
     };
     Some(format!(
-        "the host has no PAM service `{service}` (looked in {}), so PAM checks passwords under \
-         `other`, which refuses every account on most hosts and nobody can sign in with a password. \
-         As root, run: printf '{auth}\\n{account}\\n' > {}/{service}",
+        "the host has no PAM service `{service}` (looked in {}), so its own accounts can sign \
+         nobody in. As root, run: printf '{auth}\\n{account}\\n' > {}/{service}",
         looked.join(", "),
         first.display()
     ))
@@ -2625,14 +2638,22 @@ fn default_sign_in_on(record: &mut UnexRecord, listen: std::net::SocketAddr, pam
     }
 }
 
-/// Has the host's accounts check passwords under `service`, the one setting of that provider the
-/// gateway chooses for itself.
-fn use_pam_service(record: &mut UnexRecord, service: &str) {
+/// The settings of the host's accounts that name `service`.
+fn pam_settings(service: &str) -> Value {
     let mut settings = ai6::guatiao::Map::new();
     settings.set("pam_service", service.to_owned());
-    let Ok(config) = ai6::ProviderConfig::from_value(&settings.into()) else {
+    settings.into()
+}
+
+/// Has the host's accounts check passwords and accounts under `service`, the one setting of that
+/// provider the gateway chooses for itself.
+fn use_pam_service(record: &mut UnexRecord, service: &str) {
+    let Ok(config) = ai6::ProviderConfig::from_value(&pam_settings(service)) else {
         return;
     };
+    if record.directory.as_deref() == Some(SYSTEM_PROVIDER) && record.directory_config.is_none() {
+        record.directory_config = Some(config.clone());
+    }
     for provider in &mut record.authenticators {
         if provider.provider == SYSTEM_PROVIDER && provider.config.is_none() {
             provider.config = Some(config.clone());
@@ -2666,16 +2687,27 @@ enum FirstSignIn {
     /// Sign-in is the host's accounts, and nobody is chief: no account name, or the directory
     /// does not know it.
     NoChief(String),
+    /// The host's accounts refuse to be built on this host, as with no PAM service to check
+    /// them by: nobody is looked up.
+    Refused,
     /// The library of the host's accounts was not found: no sign-in.
     NoLibrary(String),
 }
 
 /// Loads the provider libraries and finds the subject of the OS account running the gateway.
-fn first_sign_in(settings: &Settings, snapshot: &ai6::ConfigSnapshot) -> FirstSignIn {
+fn first_sign_in(
+    settings: &Settings,
+    snapshot: &ai6::ConfigSnapshot,
+    pam: &HostPam,
+) -> FirstSignIn {
     let plugins =
         plugin_policy(settings, snapshot).scan(&settings.located.value.unex.plugins.scan_paths());
-    let directory = match plugins.directory(SYSTEM_PROVIDER, None) {
+    let config = pam.service.as_deref().map(pam_settings);
+    let directory = match plugins.directory(SYSTEM_PROVIDER, config.as_ref()) {
         Ok(directory) => directory,
+        Err(ai6::station::plugins::PluginBuildError::InvalidConfiguration { .. }) => {
+            return FirstSignIn::Refused;
+        }
         Err(error) => return FirstSignIn::NoLibrary(error.to_string()),
     };
     let Some(name) = os_account() else {
@@ -2785,7 +2817,7 @@ mod tests {
         let directories = vec![pam.path().to_path_buf()];
         let notice = pam_service_notice("coqui-access", &directories).expect("no file, a notice");
         assert!(notice.contains("coqui-access"), "{notice}");
-        assert!(notice.contains("other"), "{notice}");
+        assert!(notice.contains("nobody"), "{notice}");
         assert!(notice.contains("system-auth"), "what to do: {notice}");
         std::fs::write(
             pam.path().join("coqui-access"),
@@ -2821,6 +2853,9 @@ mod tests {
         use_pam_service(&mut record, "login");
         let config = record.authenticators[0].config.as_ref().expect("a setting");
         let value = serde_json::to_string(config).unwrap();
+        assert!(value == r#"{"pam_service":"login"}"#, "{value}");
+        // A lookup asks PAM too, under the same service.
+        let value = serde_json::to_string(&record.directory_config).unwrap();
         assert!(value == r#"{"pam_service":"login"}"#, "{value}");
         // The service's own file wins, and says nothing.
         std::fs::write(

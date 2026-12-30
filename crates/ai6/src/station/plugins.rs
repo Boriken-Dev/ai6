@@ -21,8 +21,8 @@ use coqui_acp_api::AccountProvider;
 use coqui_peer::PeerId;
 use coqui_peer::storage::{Access, Folder, Storage as _};
 use guatiao::library::{
-    Checked, Declared, Instance, Kind, KindMismatch, LoadError, Order, Placement, ProviderError,
-    Registry, Role, SearchPath, Verify, bundle_binary, probe, scan_path_with,
+    Checked, Declared, Instance, InstantiateError, Kind, KindMismatch, LoadError, Order, Placement,
+    ProviderError, Registry, Role, SearchPath, Verify, bundle_binary, probe, scan_path_with,
 };
 use guatiao::schema::read::{Kind as SchemaKind, SchemaRef};
 use guatiao::{FromValue as _, Status, ToValue as _, Value};
@@ -2978,40 +2978,47 @@ where
             reason: reason.to_string(),
         });
     }
+    let refused = |error: InstantiateError| {
+        let reason = error.to_string();
+        if error.status() == Status::GUATIAO_ERR_BAD_VALUE {
+            PluginBuildError::InvalidConfiguration {
+                provider: provider.to_owned(),
+                reason,
+            }
+        } else {
+            PluginBuildError::Refused {
+                provider: provider.to_owned(),
+                reason,
+            }
+        }
+    };
     match config {
         Some(config) => offer
             .instantiate(config)
             .map(Box::<K>::from)
-            .map_err(|error| {
-                let reason = error.to_string();
-                if error.status() == Status::GUATIAO_ERR_BAD_VALUE {
-                    PluginBuildError::InvalidConfiguration {
-                        provider: provider.to_owned(),
-                        reason,
-                    }
-                } else {
-                    PluginBuildError::Refused {
-                        provider: provider.to_owned(),
-                        reason,
-                    }
-                }
-            }),
+            .map_err(refused),
         None => {
             if let Some(instance) = offer.boxed() {
                 return Ok(instance);
             }
-            // A provider whose settings all have defaults is built with them.
+            // A provider whose settings all have defaults is built with them. What it says of
+            // those, on this host, is passed on.
+            let required = || PluginBuildError::ConfigurationRequired {
+                provider: provider.to_owned(),
+            };
             let defaults =
-                guatiao::ToValue::to_value(&std::collections::BTreeMap::<String, String>::new());
-            defaults
-                .ok()
-                .and_then(|defaults| {
-                    let offer = registry.offer::<K>(provider)?.ok()?;
-                    offer.instantiate(&defaults).ok()
-                })
+                guatiao::ToValue::to_value(&std::collections::BTreeMap::<String, String>::new())
+                    .map_err(|_| required())?;
+            let offer = registry
+                .offer::<K>(provider)
+                .and_then(Result::ok)
+                .ok_or_else(required)?;
+            offer
+                .instantiate(&defaults)
                 .map(Box::<K>::from)
-                .ok_or_else(|| PluginBuildError::ConfigurationRequired {
-                    provider: provider.to_owned(),
+                .map_err(|error| match error {
+                    InstantiateError::Invalid(_) => required(),
+                    error => refused(error),
                 })
         }
     }
@@ -3420,6 +3427,19 @@ tty = false
         assert!(ids(plugins.authorizers()).contains(&"coqui_roles".to_owned()));
         assert!(ids(plugins.account_managers()).contains(&"coqui_access_password".to_owned()));
         assert!(plugins.scan_summary().failed.is_empty());
+    }
+
+    /// Whether this host lets the provider be built with its defaults or not, the answer is the
+    /// provider's own, never that it has to be configured.
+    #[test]
+    fn a_provider_that_refuses_its_defaults_on_this_host_says_why() {
+        match shared_plugins().directory("coqui_access_system", None) {
+            Ok(_) => {}
+            Err(PluginBuildError::InvalidConfiguration { reason, .. }) => {
+                assert!(reason.contains("account_check"), "{reason}");
+            }
+            Err(other) => panic!("{other}"),
+        }
     }
 
     #[test]

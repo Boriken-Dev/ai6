@@ -185,7 +185,8 @@ printed). A Station of the same user on the same host, with no `station_token` o
 and publishes to `[unex] url`, else to `http://<listen>`; one that finds the file open to other users
 does not read it. On that first start the gateway also takes `http://<listen>` as its public origin when
 `public_origin` is unset, makes the link and page keys it would otherwise stop for, and signs the
-host's own accounts in (`coqui_access_system`) with the account that runs it as chief, when the `unex`
+host's own accounts in (`coqui_access_system`, which on Linux needs a
+[PAM service](access.md#the-hosts-own-accounts)) with the account that runs it as chief, when the `unex`
 record names no way to sign in and the library is found. A listener beyond loopback gets none of this:
 `public_origin` and `station_token` are required, the keys must exist (`config make-keys`), and
 `config check` fails for each one missing. `config check` changes nothing: it says which of these a start

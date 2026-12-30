@@ -1690,7 +1690,9 @@ The optional `cli` feature builds the service command:
   otherwise stop for, and, when its `unex` record names no way to sign in, signs the host's own accounts in
   (`coqui_access_system`, found by the plugin scan) with the OS account that runs it (`USER`/`USERNAME`, resolved
   through that directory to `person:<id>`) as a host chief held in memory, never stored. A library not found is
-  said at start and leaves the gateway with no sign-in. It opens the configuration provider and
+  said at start and leaves the gateway with no sign-in. A provider that refuses to be built (a PAM service
+  with no file or no `account` line, or a refused setting) is left out, the `directory` too, which then knows
+  nobody: the gateway serves and records a degradation `access-provider`. It opens the configuration provider and
   reads its `unex` record (`ai6::UnexRecord`: `authenticators` (ordered `{provider, config}`, each
   config checked against the provider's schema; the one that takes keys is the key provider),
   `directory`, `authorizer`, their `*_config` JSON objects, `key_ttl`, `proxy_user_header`, `proxy_lookup_by` (default `name`),

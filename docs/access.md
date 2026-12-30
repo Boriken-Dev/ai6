@@ -235,6 +235,40 @@ key provider away and keys stop working at the next start, while people go on si
 `accounts`, when unset, is the first listed provider that offers accounts, so the account
 routes work on the key provider when the people's provider (`coqui_access_system`) keeps none.
 
+## The host's own accounts
+
+`coqui_access_system` signs people in with the accounts of the machine the gateway runs on. It is
+what a loopback gateway with no way in named uses. On Linux and macOS it asks PAM, under the service
+`pam_service` names (`coqui-access`), which needs a file in `/etc/pam.d` with two kinds of line:
+
+```text
+# /etc/pam.d/coqui-access on Fedora
+auth     include  system-auth
+account  include  system-auth
+```
+
+On Debian and Ubuntu the lines are `@include common-auth` and `@include common-account`. The `auth`
+line checks a password. The `account` line says whether the account may sign in at all, and every
+lookup of a person asks it, whatever way they signed in: an expired account, or one the service's
+rules do not admit, is not found.
+
+- **Without the file, or without an `account` line in it,** the provider is left out: the gateway
+  serves, its start and its `degraded` list say which file lacks what, and nobody is looked up in the
+  host's accounts. Put the file right and start the gateway again.
+- **A first start on a host with no `coqui-access` file** checks under the host's `login` or
+  `system-auth` service where it has one, and says so.
+- **A gateway that is not root** is told by `pam_unix` about its own account only, so to sign in
+  other accounts it runs as root. `pam_sss` answers it about any account.
+- **With SSSD,** a disabled account of the directory is refused when the domain's `access_provider`
+  is `ad`, with the service listed in `ad_gpo_map_permit`, and not by `simple` or `permit`.
+- **`account_check = "off"`**, in the provider's settings for both the authenticator and the
+  directory (`directory_config`), looks accounts up without asking PAM: it finds expired and
+  disabled ones too.
+
+The [provider's own page](https://github.com/Boriken-Dev/coqui-access/tree/main/providers/access/system)
+has its other settings, and what Linux-PAM before 1.7.2 does with `pam_faillock` on an `account`
+line.
+
 ## API keys
 
 A key lets automation act without a password and without the hour a sign-in lasts. Two kinds

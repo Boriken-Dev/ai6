@@ -945,6 +945,46 @@ fn a_gateway_whose_only_sign_in_provider_refuses_its_stored_value_serves_and_say
     assert!(!said.contains(left_out), "{said}");
 }
 
+/// A host whose PAM has no account rules for the accounts provider still gets a gateway: it
+/// serves, and says that the provider is left out and what to do.
+#[cfg(unix)]
+#[test]
+fn a_gateway_on_a_host_with_no_pam_service_for_its_accounts_serves_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugins = dir.path().join("libraries");
+    std::fs::create_dir_all(&plugins).unwrap();
+    let library = built_library("coqui_access_system_plugin")
+        .expect("a dev-dependency built beside this test");
+    std::fs::copy(&library, plugins.join(library.file_name().unwrap())).unwrap();
+    let port = free_port();
+    let config = keyed_gateway(dir.path(), port, KEYS);
+    make_keys(&config);
+    std::fs::write(
+        dir.path().join("unex.toml"),
+        "assistant = false\ndirectory = \"coqui_access_system\"\n[directory_config]\n\
+         pam_service = \"ai6-test-no-such-service\"\n[[authenticators]]\n\
+         provider = \"coqui_access_system\"\n[authenticators.config]\n\
+         pam_service = \"ai6-test-no-such-service\"\n",
+    )
+    .unwrap();
+    let mut command = gateway();
+    command
+        .arg("--config")
+        .arg(&config)
+        .arg("--plugin-path")
+        .arg(&plugins);
+    let (listening, said) = listens_on(&mut command, port);
+    assert!(listening, "{said}");
+    for place in ["unex.authenticators[0]", "unex.directory"] {
+        let left_out = format!("{place} (coqui_access_system) is left out");
+        assert!(said.contains(&left_out), "{said}");
+    }
+    assert!(
+        said.contains("ai6-test-no-such-service") && said.contains("account_check"),
+        "the service and the setting are named: {said}"
+    );
+}
+
 /// As the Station's: a second gateway that shares the first one's state folder is told so, two
 /// gateways of one Registry are not, and an address in use is named with its setting.
 #[test]
