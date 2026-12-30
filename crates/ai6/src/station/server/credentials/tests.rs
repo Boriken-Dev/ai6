@@ -952,6 +952,62 @@ fn a_records_settings_are_given_the_secrets_they_name() {
     assert_eq!(given(&loose).unwrap(), loose);
 }
 
+/// A Theater's sources are given a secret by the judgement every record has: one that was typed into another Theater and
+/// moved out of it is that Theater's alone.
+#[cfg(unix)]
+#[test]
+fn a_theaters_sources_are_given_a_secret_only_where_its_record_may_have_it() {
+    use crate::directorates::m::config::{ConfigProvider as _, FileProvider};
+    use crate::directorates::registry::store::FileRegistry;
+    use crate::station::node::theater::RegistryNodes;
+    use agentic_host::model::ExecStart;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("typed"), PLANTED).unwrap();
+    let config = tempfile::tempdir().unwrap();
+    let theater = |id: &str| {
+        format!(
+            "[theater.{id}.access.sources]\nexec = ['desk']\n[theater.{id}.access.sources.source.desk]\n\
+             provider = 'bench'\ntoken = {{ secret = 'of-lab' }}\nlog = '{}'\n",
+            dir.path().join(format!("{id}.log")).display()
+        )
+    };
+    std::fs::write(
+        config.path().join("theaters.toml"),
+        theater("lab") + &theater("other"),
+    )
+    .unwrap();
+    let snapshot = FileProvider::new(config.path()).load("").unwrap();
+    assert!(snapshot.refused.is_empty(), "{:?}", snapshot.refused);
+    let (desk, _) = desk_of(
+        "[secret.of-lab]\nprovider = 'file'\nkey = 'typed'\n\
+         moved_from = 'theater:global/lab/access/sources/source/desk/token'\n",
+    );
+    let desk = desk.into_builder().secrets_dir(dir.path()).build();
+    let library = crate::test_binaries::built_library("ai6_test_bohio_bench").expect("the bench");
+    let nodes = RegistryNodes::new(
+        Arc::new(FileRegistry::open(dir.path().join("registry"))),
+        "a",
+        dir.path(),
+    );
+    let plugins = Arc::new(Plugins::scan(&[library]).station_nodes(Arc::new(nodes)));
+    desk.serve_records(&plugins);
+    let enters = |id: &str| {
+        let theater = snapshot.settings.theaters.find(id).unwrap();
+        let client = plugins.theater_transport(id, &theater.access).unwrap();
+        let host = client.environment().unwrap();
+        host.start(ExecStart::argv(["true"]))
+            .map(drop)
+            .map_err(|error| error.message().to_owned())
+    };
+    enters("lab").unwrap();
+    let given = std::fs::read_to_string(dir.path().join("lab.log")).unwrap();
+    assert_eq!(given.trim(), PLANTED);
+    let why = enters("other").expect_err("the secret of another Theater");
+    assert!(why.contains("token") && !why.contains(PLANTED), "{why}");
+    assert!(!dir.path().join("other.log").exists());
+}
+
 /// What a Source says of a poll that failed has the secrets read for it replaced before it is cut to the desk's
 /// limit, so no part of one is kept either.
 #[test]

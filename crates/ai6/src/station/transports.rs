@@ -555,6 +555,8 @@ impl Entry {
         // What a node offers is a grant, which its operator changes while the link stays up: a whole
         // answer is asked for again too, and the last one stands until the next is there.
         let node = self.theater.access.is_node();
+        // The node made for a Theater's sources offers what they answer, or why they do not.
+        let sources = matches!(self.theater.access, TheaterAccess::Sources(_));
         if let Some(known) = &probe.capabilities
             && !degraded
             && !node
@@ -572,7 +574,7 @@ impl Entry {
                 .name("ai6-transport-probe".to_owned())
                 .spawn(move || {
                     let outcome = client.probe().map_err(|error| describe(&error));
-                    let outcome = outcome.and_then(|capabilities| match node {
+                    let outcome = outcome.and_then(|capabilities| match node || sources {
                         true => offered(capabilities),
                         false => Ok(capabilities),
                     });
@@ -824,6 +826,26 @@ mod tests {
             Some("unreachable: run `bohio peer approve`")
         );
         assert!(summary.capabilities.is_none());
+    }
+
+    #[test]
+    fn a_theater_whose_sources_answer_nothing_is_unreachable_saying_why() {
+        let sources = crate::SourcesAccess::new(
+            crate::ChosenSettings::from_serde(&serde_json::json!({
+                "source": {"gw": {"provider": "ssh"}}, "exec": ["gw"],
+            }))
+            .unwrap(),
+        );
+        let transports = Transports::none().limits(quick_limits(50, 100)).transport(
+            Theater::new("box", TheaterAccess::Sources(sources)),
+            // Its first answer is that it offers nothing.
+            Box::new(Revoked(std::sync::atomic::AtomicUsize::new(1))),
+        );
+        let summary = wait_for(&transports, |s| s.unavailable.is_some());
+        assert!(
+            summary.unavailable.unwrap().contains("bohio peer approve"),
+            "the reason the node gave"
+        );
     }
 
     #[cfg(feature = "host-node")]

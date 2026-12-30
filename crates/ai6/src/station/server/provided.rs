@@ -706,7 +706,11 @@ pub(super) fn written_credential_facts(
     let mut found = catalog.map_or_else(Vec::new, |catalog| {
         RecordFacts::written_in_secret_providers(catalog, schema_of)
     });
-    found.extend(RecordFacts::written_in_records(roster, theaters, schema_of));
+    found.extend(RecordFacts::written_in_records(
+        roster,
+        theaters,
+        |kind, id| plugins.config_schema_of(kind, id),
+    ));
     found
 }
 

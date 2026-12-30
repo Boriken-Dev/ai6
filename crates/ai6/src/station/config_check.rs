@@ -106,7 +106,7 @@ pub fn check_station(
             found.extend(RecordFacts::written_in_records(
                 &snapshot.roster,
                 &snapshot.settings.theaters,
-                schema_of,
+                |kind, id| loaded.config_schema_of(kind, id),
             ));
             found
         },

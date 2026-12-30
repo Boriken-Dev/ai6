@@ -8059,6 +8059,84 @@
               ],
               "title": "Bohio node",
               "description": "A machine reached through a Bohio node that is no Station's."
+            },
+            "sources": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "source": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "provider": {
+                        "type": "string",
+                        "format": "provider:bohio_source",
+                        "title": "Provider",
+                        "description": "The provider that reaches it, from those the Stations report."
+                      },
+                      "settings": {
+                        "type": "object",
+                        "additionalProperties": {},
+                        "format": "flat-settings-of:provider",
+                        "title": "Provider settings",
+                        "description": "That provider's settings, written beside the provider.",
+                        "default": {}
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "provider"
+                    ]
+                  },
+                  "title": "Sources",
+                  "description": "The sources, each a provider with its settings, by the name the lists below give it."
+                },
+                "terminal": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Terminals from",
+                  "description": "The sources that open terminals, the first by default; none when empty.",
+                  "default": []
+                },
+                "exec": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Commands from",
+                  "description": "The sources that run commands, the first by default; none when empty.",
+                  "default": []
+                },
+                "fs": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Files from",
+                  "description": "The sources that hold files, the first by default; none when empty.",
+                  "default": []
+                },
+                "desktop": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Screen from",
+                  "description": "The sources that show a screen, the first by default; none when empty.",
+                  "default": []
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "source"
+              ],
+              "title": "Bohio sources",
+              "description": "What the loaded providers of Bohio's kinds reach, through a node the Station makes for this Theater."
             }
           },
           "additionalProperties": false,
@@ -13290,6 +13368,38 @@
               "title": "Longest wait for a node's offers",
               "description": "Seconds a Bohío node is given to say what it offers this Station, more than 0. Read as the Station starts.",
               "default": 10.0
+            },
+            "sources_idle": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Keep an unused Theater's own node",
+              "description": "Seconds after which the node this Station made for a Theater with `sources` ends when nothing was asked of it and nothing runs there, more than 0; the next use makes it again. Read as the Station starts.",
+              "default": 120.0
+            },
+            "sources_opens_per_minute": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Uses of a Theater's own node in a minute",
+              "description": "How many commands, terminals and transfers the Station may begin in a minute on a Theater with `sources`, at least 1. Read as the Station starts.",
+              "default": 60000
+            },
+            "sources_at_once": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Uses of a Theater's own node at once",
+              "description": "How many commands, terminals and transfers may be open at once on a Theater with `sources`, at least 1. Read as the Station starts.",
+              "default": 256
+            },
+            "sources_secret_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest wait for a source's secret",
+              "description": "Seconds the reading of a secret that a Theater's `sources` name may take, more than 0: it is read whenever something is opened there, which fails when it takes longer. Read as the Station starts.",
+              "default": 10.0
             }
           },
           "additionalProperties": false,
@@ -13300,7 +13410,11 @@
             "reprobe_max": 600.0,
             "report_every": 300.0,
             "host_probe_wait": 10.0,
-            "node_offers_wait": 10.0
+            "node_offers_wait": 10.0,
+            "sources_idle": 120.0,
+            "sources_opens_per_minute": 60000,
+            "sources_at_once": 256,
+            "sources_secret_wait": 10.0
           }
         },
         "recovery": {

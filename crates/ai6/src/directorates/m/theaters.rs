@@ -23,6 +23,8 @@
 //! Bohío node that Station serves, with the grants that node holds for this Station.
 //! `{ node = { endpoint = "…", server = "sha256:…", through = "…" } }` is a machine whose Bohío
 //! node is no Station's (see [`NodeAccess`]).
+//! `{ sources = { source = { gw = { provider = "ssh", … } }, exec = ["gw"], fs = ["gw"] } }` is
+//! what the loaded providers of Bohío's source kinds reach (see [`SourcesAccess`]).
 //! The transport reports what it can do (see
 //! [`Capabilities`]). The other keys state
 //! facts a transport cannot probe: `agents` says where the harness may run, `egress` how the
@@ -63,6 +65,8 @@ pub enum TheaterAccess {
     Station(String),
     /// A machine reached through a Bohio node that is no Station's.
     Node(NodeAccess),
+    /// What the loaded providers of Bohio's source kinds reach, through a node made in the Station.
+    Sources(SourcesAccess),
 }
 
 /// A machine whose Bohío node is no Station's:
@@ -81,6 +85,164 @@ pub struct NodeAccess {
     /// The Theater whose node carries the link; none to dial the endpoint from this Station.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub through: Option<String>,
+}
+
+/// Bohío's own `[source.<name>]` tables and `[access]` lists, for the node a Station makes for this Theater alone:
+///
+/// ```toml
+/// [theater.lab.access.sources]
+/// source = { gw = { provider = "ssh", host = "lab.example", password = { secret = "lab" } } }
+/// terminal = ["gw"]
+/// exec = ["gw"]
+/// fs = ["gw"]
+/// ```
+///
+/// Each source names a loaded provider of Bohío's kinds, with that provider's settings beside the name, and each list
+/// says which sources serve a capability, the first by default. A capability whose list is absent is not offered: the
+/// Station's own machine, which is what an absent list means to a node of its own, is never one of these sources.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SourcesAccess(ChosenSettings);
+
+/// One source of a [`SourcesAccess`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct TheaterSource {
+    /// The name the lists give it.
+    pub name: String,
+    /// The provider ID.
+    pub provider: String,
+    /// The provider's settings.
+    pub settings: guatiao::Map,
+}
+
+/// The capabilities a Theater offers, by the names of Bohío's `[access]` lists.
+const SERVED: [&str; 4] = ["terminal", "exec", "fs", "desktop"];
+/// Bohío's words for the machine its node runs on, as a source and as a provider.
+const THIS_MACHINE: [&str; 2] = ["native", "bohio-native"];
+
+impl SourcesAccess {
+    /// The tables as they are written: `source`, and the lists beside it.
+    pub fn new(tables: ChosenSettings) -> Self {
+        Self(tables)
+    }
+
+    /// The tables as they are written.
+    pub fn tables(&self) -> &ChosenSettings {
+        &self.0
+    }
+
+    /// The sources, in the order of their record; one that is no table with a provider is left out, which no record
+    /// that was read has.
+    #[must_use]
+    pub fn each(&self) -> Vec<TheaterSource> {
+        let table = |value| guatiao::TryAsRef::<guatiao::Map>::try_as_ref(value);
+        let mut sources = Vec::new();
+        for entry in self.0.get("source").and_then(table).into_iter().flatten() {
+            let Some(written) = table(entry.value()) else {
+                continue;
+            };
+            let Some(Ok(provider)) = written.get("provider").map(<&str>::try_from) else {
+                continue;
+            };
+            let mut settings = guatiao::Map::new();
+            for setting in written.iter().filter(|setting| setting.key() != "provider") {
+                settings.set(setting.key(), setting.value().clone());
+            }
+            sources.push(TheaterSource {
+                name: entry.key().to_owned(),
+                provider: provider.to_owned(),
+                settings,
+            });
+        }
+        sources
+    }
+
+    /// The names each capability's list holds.
+    fn listed(&self) -> Result<Vec<(&'static str, Vec<String>)>, String> {
+        let mut lists = Vec::new();
+        for capability in SERVED {
+            let Some(written) = self.0.get(capability) else {
+                continue;
+            };
+            let names = <Vec<String> as guatiao::FromValue>::from_value(written).map_err(|_| {
+                format!("sources.{capability} must be a list of the names under sources.source")
+            })?;
+            lists.push((capability, names));
+        }
+        Ok(lists)
+    }
+
+    /// The lists as Bohío takes them, each absent one empty.
+    #[cfg(feature = "host-node")]
+    pub(crate) fn lists(&self) -> Result<bohio::config::AccessConfig, String> {
+        let mut access = bohio::config::AccessConfig::default();
+        let mut lists: BTreeMap<_, _> = self.listed()?.into_iter().collect();
+        let mut names = |capability| Some(lists.remove(capability).unwrap_or_default());
+        access.terminal = names("terminal");
+        access.exec = names("exec");
+        access.fs = names("fs");
+        access.desktop = names("desktop");
+        Ok(access)
+    }
+
+    /// Refuses tables a node cannot be made from.
+    fn check(&self) -> Result<(), String> {
+        let tables = <&guatiao::Map>::try_from(self.0.value())
+            .map_err(|_| "sources must be a table".to_owned())?;
+        if let Some(other) = tables
+            .iter()
+            .map(guatiao::Entry::key)
+            .find(|key| *key != "source" && !SERVED.contains(key))
+        {
+            return Err(format!(
+                "sources has no {other:?}: a Theater offers {}",
+                SERVED.join(", ")
+            ));
+        }
+        let written = tables
+            .get("source")
+            .and_then(|source| <&guatiao::Map>::try_from(source).ok())
+            .filter(|source| !source.is_empty())
+            .ok_or("sources.source must be a table with at least one source")?;
+        let sources = self.each();
+        for entry in written.iter() {
+            let name = entry.key();
+            let Some(source) = sources.iter().find(|source| source.name == name) else {
+                return Err(format!(
+                    "sources.source.{name} must be a table that names a provider"
+                ));
+            };
+            if THIS_MACHINE.contains(&name) || THIS_MACHINE.contains(&source.provider.as_str()) {
+                return Err(format!(
+                    "sources.source.{name}: this Station's own machine is the Theater `local`, never a source"
+                ));
+            }
+            if source.provider.is_empty() {
+                return Err(format!(
+                    "sources.source.{name}.provider must name a provider"
+                ));
+            }
+        }
+        let lists = self.listed()?;
+        for (capability, names) in &lists {
+            if let Some(unknown) = names
+                .iter()
+                .find(|name| sources.iter().all(|source| source.name != **name))
+            {
+                return Err(format!(
+                    "sources.{capability} names {unknown:?}, which sources.source does not hold"
+                ));
+            }
+        }
+        if lists.iter().all(|(_, names)| names.is_empty()) {
+            return Err(format!(
+                "sources offers nothing: name a source in one of {}",
+                SERVED.join(", ")
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The endpoints a Theater's node may listen at. `stdio://` and `serial://` are not: the Station
@@ -188,6 +350,10 @@ impl TheaterAccess {
             )),
             Self::Node(_) => Err(TheaterError(
                 "a node's machine is reached over a link to that node, not by a transport provider"
+                    .to_owned(),
+            )),
+            Self::Sources(_) => Err(TheaterError(
+                "a Theater's sources are reached through the node a Station makes for it, not by a transport provider"
                     .to_owned(),
             )),
         }
@@ -779,6 +945,8 @@ impl Theater {
                 endpoint_host(&node.endpoint).map(str::to_owned),
                 Some("bohio".to_owned()),
             ),
+            // As a node's machine; no host, since AI6 does not know which setting of a provider names one.
+            TheaterAccess::Sources(_) => (TheaterKind::Transport, None, Some("bohio".to_owned())),
         };
         TheaterSummary {
             id: self.id.clone(),
@@ -882,6 +1050,17 @@ impl Theater {
                     return Err(TheaterError(format!(
                         "Theater {id:?}: a Theater is not reached through itself"
                     )));
+                }
+            }
+            TheaterAccess::Sources(sources) => {
+                sources
+                    .check()
+                    .map_err(|why| TheaterError(format!("Theater {id:?}: {why}")))?;
+                if id == LOCAL_THEATER {
+                    return Err(TheaterError(
+                        "the Theater `local` is the Station's own host and has no sources"
+                            .to_owned(),
+                    ));
                 }
             }
             TheaterAccess::Station(station) => {
@@ -1178,10 +1357,13 @@ impl Theaters {
         let mut theaters = Self::default();
         for (id, definition) in document.theater {
             let mut access = definition.access;
-            if let TheaterAccess::Transport(transport) = &mut access {
-                transport
-                    .config
-                    .held_by(crate::directorates::m::config::ConfigRecord::Theater, &id);
+            let settings = match &mut access {
+                TheaterAccess::Transport(transport) => Some(&mut transport.config),
+                TheaterAccess::Sources(SourcesAccess(tables)) => Some(tables),
+                _ => None,
+            };
+            if let Some(settings) = settings {
+                settings.held_by(crate::directorates::m::config::ConfigRecord::Theater, &id);
             }
             theaters.insert(Theater {
                 id,

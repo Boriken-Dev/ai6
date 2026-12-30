@@ -244,10 +244,13 @@ dependencies = [
  "ai6-api",
  "ai6-diptel",
  "ai6-safehouse-git",
+ "ai6-test-bohio-bench",
+ "ai6-test-bohio-ssh",
  "anycfg",
  "axum",
  "base64 0.22.1",
  "bohio",
+ "bohio-api",
  "bohio-client",
  "bohio-proto",
  "bohio-ssh",
@@ -538,6 +541,22 @@ dependencies = [
  "portable-pty",
  "tracing",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ai6-test-bohio-bench"
+version = "0.1.0"
+dependencies = [
+ "bohio",
+ "bohio-api",
+]
+
+[[package]]
+name = "ai6-test-bohio-ssh"
+version = "0.1.0"
+dependencies = [
+ "bohio-api",
+ "bohio-ssh",
 ]
 
 [[package]]

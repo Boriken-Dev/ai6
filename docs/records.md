@@ -1177,6 +1177,10 @@ provider applied before it was a key; the provider's API header lists them with 
 | `report_every` | 300 | **Look a Theater over every.** Seconds between looks over a Theater for its requirements and ambient credentials. |
 | `host_probe_wait` | 10 | **Longest look at a host's system.** Seconds the `uname` that names a Theater's system may take, more than 0. A Theater that does not answer in time has no known system for now. Read as the Station starts. |
 | `node_offers_wait` | 10 | **Longest wait for a node's offers.** Seconds a Bohío node is given to say what it offers this Station, more than 0. Read as the Station starts. |
+| `sources_idle` | 120 | **Keep an unused Theater's own node.** Seconds after which the node this Station made for a Theater with `sources` ends when nothing was asked of it and nothing runs there, more than 0; the next use makes it again. Read as the Station starts. |
+| `sources_opens_per_minute` | 60,000 | **Uses of a Theater's own node in a minute.** How many commands, terminals and transfers the Station may begin in a minute on a Theater with `sources`, at least 1. Read as the Station starts. |
+| `sources_at_once` | 256 | **Uses of a Theater's own node at once.** How many commands, terminals and transfers may be open at once on a Theater with `sources`, at least 1. Read as the Station starts. |
+| `sources_secret_wait` | 10 | **Longest wait for a source's secret.** Seconds the reading of a secret that a Theater's `sources` name may take, more than 0: it is read whenever something is opened there, which fails when it takes longer. Read as the Station starts. |
 <!-- schema:record.station.transports:end -->
 
 `[recovery]`
