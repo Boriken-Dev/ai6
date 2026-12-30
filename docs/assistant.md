@@ -2150,7 +2150,8 @@ The top bar's button opens the list of **Chats**: Moneypenny first, then each Op
 Stations'. Each row says who it is, what it does now ("Ready", "Working now", "Away" and why), the last thing it said to
 you and whether you have read it; a tap opens the chat with the box ready to write in, so any charge is two taps from any
 page, on a phone as on a desktop. A charge you may see and not talk to is listed and says so. With nobody else to talk to the button opens Moneypenny at once, and
-once you have picked somebody it opens the chat you had; **Chats** in the chat's header goes back to the list. What you have
+once you have picked somebody it opens the chat you had. The one row over the messages has who you talk to, which a press
+turns back into the list, and a mark for what they do now: a dot when ready, three dots at work, a ring when away; its words are in the tooltip. What you have
 read is kept with your settings (`[oo.chat] read`), so it is the same on every device.
 
 You can always write. While the charge has a Run, your message goes into it. While it has none the line above the box says
