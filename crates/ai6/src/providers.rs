@@ -247,22 +247,30 @@ pub const GUACARA_KIND: &str = "guacara_secrets";
 /// this one where its settings name no address.
 pub const ASK_THIS_MACHINE: &str = "ask_this_machine";
 
-/// Why `settings` cannot be used by a Station or a gateway: their provider asks another machine and they do not say where.
-/// Left out, the Guácara of this machine is asked, or the one a variable of the program's environment names, which the
-/// record has to say it wants ([`ASK_THIS_MACHINE`]).
+mod asked;
+
+pub use asked::{AskedAt, asked_at};
+
+/// Why `settings` cannot be used by a Station or a gateway: their provider asks another machine and they do not say
+/// which. Left out, the Guácara of this machine is asked, or the one a variable of the program's environment names, and
+/// a pipe, a socket or a loopback address is one of this machine too: the record has to say it wants that
+/// ([`ASK_THIS_MACHINE`]).
 pub(crate) fn lacks_an_address(schema: Option<&Value>, settings: Option<&Map>) -> Option<String> {
     let name = guacara_api::SettingUse::MachineAddress.find(schema?)?;
     let given: Option<&str> = settings
         .and_then(|settings| settings.get(&name))
         .and_then(|held| held.try_as_ref());
-    given
-        .is_none_or(|address| address.trim().is_empty())
-        .then(|| {
-            format!(
-                "the setting {name:?} is needed: it says which machine is asked. To ask the Guácara on this machine \
-                 instead, turn {ASK_THIS_MACHINE} on"
-            )
-        })
+    match given.map(str::trim) {
+        None | Some("") => Some(format!(
+            "the setting {name:?} is needed: it says which machine is asked. To ask the Guácara on this machine \
+             instead, turn {ASK_THIS_MACHINE} on"
+        )),
+        Some(address) if asked::is_this_machine(address) => Some(format!(
+            "the setting {name:?} is an address of this machine. To ask the Guácara on this machine, turn \
+             {ASK_THIS_MACHINE} on"
+        )),
+        Some(_) => None,
+    }
 }
 
 /// The sibling field and the section a `settings-of:` format names.
@@ -1211,12 +1219,21 @@ mod tests {
             json!({"provider": "other-machine", "id": "sha256:00"}),
             json!({"provider": "other-machine", "where": " "}),
             json!({"provider": "other-machine", "ask_this_machine": false}),
+            json!({"provider": "other-machine", "where": "unix:/run/vaults.sock"}),
+            json!({"provider": "other-machine", "where": "pipe://vaults", "id": "sha256:00"}),
+            json!({"provider": "other-machine", "where": "tcp://127.0.0.1:7", "id": "sha256:00"}),
         ] {
             let refused = check(wrong.clone()).expect_err("no address");
             for said in ["\"where\"", "ask_this_machine"] {
                 assert!(refused.contains(said), "{wrong}: {refused}");
             }
         }
+        assert_eq!(
+            check(
+                json!({"provider": "other-machine", "ask_this_machine": true, "where": "pipe:vaults"})
+            ),
+            Ok(())
+        );
         // Nothing but the switch lets the address be left out, and it is no setting of the provider's.
         assert_eq!(
             check(

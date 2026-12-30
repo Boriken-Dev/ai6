@@ -876,15 +876,19 @@ impl LedgerBook {
                 super::credentials::masked_values(state, &standing.credentials)
             }
             Owner::Mission(Some(_)) => Vec::new(),
-            Owner::Mission(None) => state
-                .runs
-                .lock()
-                .ok()
-                .and_then(|runs| {
-                    runs.get(key)
-                        .map(|run| run.environment.values().cloned().collect())
-                })
-                .unwrap_or_default(),
+            Owner::Mission(None) => {
+                let environment = state.runs.lock().ok().and_then(|runs| {
+                    let run = runs.get(key)?;
+                    Some(run.environment.values().cloned().collect::<Vec<_>>())
+                });
+                // A Run taken up from a runner holds secrets its environment here does not.
+                let masked = super::credentials::masked_values(state, key);
+                environment
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(masked)
+                    .collect()
+            }
         };
         let issued: Vec<&str> = match owner {
             Owner::Mission(Some(environment)) => {

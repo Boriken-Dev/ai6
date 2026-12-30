@@ -113,6 +113,10 @@ Roster page, `ai6ctl` (`apply`, `edit`, `set`, `restore`), Moneypenny's proposal
   or any other setting but a number or a duration, the pool's `handler`, a route's handler or `env`, a loadout's `env`,
   `mcp`, `overlays`, `sandbox` and `operation`, an overlay's `source`, `path` and `hooks`, and its `pin` where a loadout names it. An Agent that `extends` another is judged with
   what it takes from it, an Operation with what it takes from the ones above it.
+- Where a secret provider asks needs the right as well, whether or not its record names a secret: its `provider`, its
+  address, whom it expects there, its paths and accounts, and `ask_this_machine`
+  ([which settings](credentials.md#secret-providers)). A new one needs it, and so does taking away a Station's own record
+  where the global one asks elsewhere. Its numbers and switches do not.
 - Where a secret goes may be said by another record than the one that names it. So a write or a removal of that one needs
   the right too when it changes the answer: an Agent (or its aliases) for every Agent that extends it, at any depth; the
   `handler`, `login_command` and accounts' addresses of a pool for the Agents that draw from it; an Operation's
@@ -183,6 +187,11 @@ pool is not. The gateway asks a Station that holds the `global` scope's key to p
   its text in the record: the save is refused, and so are an apply and an assistant's proposal, and `ai6 config check` calls
   it an error. Type the text itself, or name a stored secret. A record that holds one from before works as it did; its text
   is shown as `<redacted>`, and the policy's finding names the setting. `ai6.cfg` and the other files of a host still take it.
+- No `[secret_provider.<name>]` record is an instance of `inline` either. One stored before works as it did, and the text a
+  reference holds as its `value` is shown as `<redacted>` whichever provider the reference names.
+- `<redacted>` sent back keeps the text that is stored. A setting that is hidden because its schema's reference leads nowhere
+  has to be typed again when the same write changes a setting the schema marks as a destination, or the provider: that text
+  may be a credential.
 - A credential stored in the record by an earlier build moves with the next write of the record. The versions the
   history keeps then show `<redacted>` in its place too, and the store holds no copy of it.
 - When a write replaces the credential or the record is removed, the secret is retired, and its value is removed once no

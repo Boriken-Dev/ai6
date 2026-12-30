@@ -949,6 +949,13 @@ fn evaluate_revision(
         effective_theaters,
         catalog,
         secrets_dir: state.config.secrets_dir.as_deref(),
+        secrets: catalog.map(|catalog| {
+            super::provided::secret_facts(
+                &state.plugins,
+                catalog,
+                state.config.secrets_dir.as_deref(),
+            )
+        }),
         elevated,
         sealing,
         inline_pool_credentials,

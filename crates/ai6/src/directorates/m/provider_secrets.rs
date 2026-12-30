@@ -351,6 +351,66 @@ fn inline_paths(config: &Map) -> Vec<Path> {
     found
 }
 
+/// Where the text stands that a reference of `config` holds as its `value`, at any depth: what the `inline` provider
+/// reads, and so does an instance of it under a name of its own. A Source, which holds its settings beside its
+/// provider, is no reference.
+fn value_paths(config: &Map) -> Vec<Path> {
+    fn look(value: &Value, path: &mut Path, found: &mut Vec<Path>) {
+        if let Some(entries) = TryAsRef::<List>::try_as_ref(value) {
+            for (at, entry) in entries.iter().enumerate() {
+                path.push(Step::Index(at));
+                look(entry, path, found);
+                path.pop();
+            }
+            return;
+        }
+        let Some(table) = TryAsRef::<Map>::try_as_ref(value) else {
+            return;
+        };
+        let source =
+            path.len() == 2 && matches!(&path[0], Step::Key(key) if key.as_str() == "sources");
+        let reads_value = !source && holds_value(table);
+        for entry in table.iter() {
+            path.push(Step::Key(entry.key().to_owned()));
+            if reads_value && entry.key() == "value" {
+                found.push(path.clone());
+            } else {
+                look(entry.value(), path, found);
+            }
+            path.pop();
+        }
+    }
+    let mut found = Vec::new();
+    for entry in config.iter() {
+        let mut path = vec![Step::Key(entry.key().to_owned())];
+        look(entry.value(), &mut path, &mut found);
+    }
+    found
+}
+
+/// Whether `table` names a provider and holds a text as its `value`.
+fn holds_value(table: &Map) -> bool {
+    let text = |key: &str| table.get(key).and_then(TryAsRef::<str>::try_as_ref);
+    text("provider").is_some_and(|provider| !provider.is_empty()) && text("value").is_some()
+}
+
+/// Where the references of `config` that hold a text as their `value` stand, as dotted paths (a list's entry by its
+/// position): the places of [`inline_places`], and those of any other provider.
+#[must_use]
+pub fn value_places(config: &Map) -> Vec<String> {
+    value_paths(config)
+        .iter()
+        .map(|path| steps_of(&path[..path.len() - 1]).join("."))
+        .collect()
+}
+
+/// Puts [`REDACTED`] in the place of the text `reference` holds as its `value`, when it names a provider.
+pub fn hide_value(reference: &mut Map) {
+    if holds_value(reference) {
+        reference.set("value", REDACTED);
+    }
+}
+
 /// Whether `table` is a secret written with the `inline` provider: `{ provider = "inline", value = "..." }`.
 #[must_use]
 pub fn is_inline(table: &Map) -> bool {
@@ -371,12 +431,25 @@ pub fn inline_places(config: &Map) -> Vec<String> {
 }
 
 /// Refuses `settings`, a record of `record`, when they write a secret with the `inline` provider, which keeps its text
-/// in the record.
+/// in the record, or are a secret provider that is an instance of it, which would keep the text of each secret where it
+/// is named.
 ///
 /// # Errors
 ///
 /// The setting and what to write in its place, never the text.
 pub fn refuse_inline(record: ConfigRecord, settings: &Map) -> Result<(), String> {
+    if record == ConfigRecord::SecretProvider
+        && settings
+            .get("provider")
+            .and_then(TryAsRef::<str>::try_as_ref)
+            == Some("inline")
+    {
+        return Err(
+            "provider: a record takes no instance of `inline`, which would keep the text of a secret in each record that \
+             names it. Store the secret, and name it as { secret = \"<name>\" }"
+                .to_owned(),
+        );
+    }
     let Some(at) = inline_places(settings).into_iter().next() else {
         return Ok(());
     };
@@ -590,15 +663,17 @@ impl SecretBearing<'_> {
     }
 
     /// `config` with each secret-bearing literal replaced by [`REDACTED`], in lists and tables too; a reference
-    /// stays.
+    /// stays, but for the text it holds as its `value`.
     pub fn redact(&self, config: &mut Map) {
         hide(config, self.texts(config, true, |_| true));
+        hide(config, value_paths(config));
     }
 
     /// [`redact`](Self::redact), but of a setting that [`leads_nowhere`], which stays: for a judgement of what is known
     /// for a credential, never for showing.
     pub fn redact_known(&self, config: &mut Map) {
         hide(config, self.texts(config, true, |place| !place.nowhere));
+        hide(config, value_paths(config));
     }
 
     /// The texts of `config` that [`redact`](Self::redact) hides only because their field [`leads_nowhere`], each by the
@@ -1225,6 +1300,34 @@ mod tests {
         let mut shown = config();
         own.redact(&mut shown);
         assert_eq!(text(&shown, "inner.token"), Some(PLANTED));
+    }
+
+    #[test]
+    fn the_text_a_reference_holds_as_its_value_is_hidden_whichever_provider_it_names() {
+        let mut config = map_of(json!({
+            "unlock": {"provider": "texts", "value": PLANTED},
+            "list": [{"provider": "texts", "key": "k", "value": PLANTED}],
+            "named": {"provider": "vault", "key": "shown"},
+            "plain": {"value": "shown"},
+            "sources": {"board": {"provider": "forge", "value": "shown"}},
+        }));
+        assert_eq!(value_places(&config), ["unlock", "list.0"]);
+        SecretBearing::default().redact(&mut config);
+        let shown = format!("{:?}", Value::from(config));
+        assert!(!shown.contains(PLANTED), "{shown}");
+        assert_eq!(shown.matches("shown").count(), 3, "{shown}");
+        assert_eq!(shown.matches(REDACTED).count(), 2, "{shown}");
+    }
+
+    #[test]
+    fn an_instance_of_inline_is_no_record() {
+        let refused = |record, settings| refuse_inline(record, &map_of(settings));
+        let instance = json!({"provider": "inline"});
+        let why = refused(ConfigRecord::SecretProvider, instance.clone()).unwrap_err();
+        assert!(why.starts_with("provider: "), "{why}");
+        assert_eq!(refused(ConfigRecord::Operation, instance), Ok(()));
+        let files = json!({"provider": "file", "dir": "/run/keys"});
+        assert_eq!(refused(ConfigRecord::SecretProvider, files), Ok(()));
     }
 
     /// The schema of an open table says what its values are and names none of its keys, whatever the table is under:

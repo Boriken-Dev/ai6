@@ -434,6 +434,26 @@ pub(super) fn hand_over(
     }
 }
 
+/// The credential the harness of `pool` is given of `account`, for the masks of a Run that holds it already; `read`
+/// answers a secret a loadout declares. `None` when it cannot be told or read.
+pub(super) fn held_value(
+    state: &DaemonState,
+    pool: &AccountPool,
+    account: &Account,
+    read: &dyn Fn(&Loadout, &str) -> Option<String>,
+) -> Option<String> {
+    let resolved = resolve(state, pool, account).ok()?;
+    let applying = resolved.applying(pool.handler()).ok()?;
+    let held = applying.held_key();
+    match resolved.sources.get(held)? {
+        Source::Secret(secret) => {
+            let loadout = Loadout::for_secrets(pool, account, vec![secret.clone()]);
+            read(&loadout, secret)
+        }
+        source => with_value(account, source, held, None, str::to_owned).ok(),
+    }
+}
+
 /// The plan usage of `account`, read by the account provider that keeps its kind with every credential it holds and
 /// its settings: a request to the account's own address, no program started and no model turn. The credentials are
 /// leased for the read alone.
@@ -658,6 +678,17 @@ pub(super) fn view(
         }
     }
     Some((settings, info.notices))
+}
+
+/// The facts about the secrets of `catalog`, with the settings of its providers as `plugins` have them described.
+pub(super) fn secret_facts(
+    plugins: &crate::station::plugins::Plugins,
+    catalog: &crate::directorates::q::LoadoutCatalog,
+    secrets_dir: Option<&std::path::Path>,
+) -> crate::directorates::m::policies::facts::SecretFacts {
+    crate::directorates::m::policies::facts::SecretFacts::described(catalog, secrets_dir, |id| {
+        plugins.config_schema(id)
+    })
 }
 
 /// The credentials written in the settings of `catalog`'s secret providers and of the providers that `roster` and

@@ -31,6 +31,12 @@ impl SecretSet {
         )
     }
 
+    /// Adds the values of `other`.
+    #[cfg_attr(not(feature = "daemon"), allow(dead_code))]
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.0.extend(other.0);
+    }
+
     /// The values in the set.
     #[cfg_attr(not(feature = "daemon"), allow(dead_code))]
     pub(crate) fn values(&self) -> impl Iterator<Item = &str> {

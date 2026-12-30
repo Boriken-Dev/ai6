@@ -153,6 +153,15 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
             "lost": {"$ref": "#/$defs/Nowhere"}
         }}})
     };
+    // A provider that asks another machine: only the uses of its settings say so, not their names.
+    let far = json!({"id": "far", "name": "far", "version": "0", "digest": "", "kinds": ["guacara_secrets"],
+        "schema": {"type": "object", "properties": {
+            "place": {"type": "string", "x-guacara-use": "machine_address"},
+            "id": {"type": "string", "x-guacara-use": "machine_id"},
+            "own": {"type": "string", "x-guacara-use": "machine_identity"},
+            "tries": {"type": "integer"},
+            "eager": {"type": "boolean"}
+    }}});
     // A safe house and a handler made for these tests: no provider of this repository marks a secret in an
     // Operation's or an Agent's settings.
     let marked = |id: &str, kind: &str, section: &str| {
@@ -175,6 +184,14 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
             "x-section": "operation"},
         "page": {"type": "integer", "default": 50, "x-section": "operation"}
     }}});
+    // It says as much of where its settings go, and of one setting nothing.
+    let sender = json!({"id": "sender", "name": "sender", "version": "0", "digest": "",
+    "kinds": ["ai6_source"], "schema": {"type": "object", "properties": {
+        "address": {"type": "string", "x-destination": true, "default": "https://forge.example",
+            "x-section": "operation"},
+        "folder": {"type": "string", "x-section": "operation"},
+        "lost": {"$ref": "#/$defs/Nowhere", "x-section": "operation"}
+    }}});
     // A handler as `acp` is: its environment is an open table, whose keys no schema declares.
     let acp = json!({"id": "acp", "name": "acp", "version": "0", "digest": "",
         "kinds": ["ai6_agent_handler"], "schema": {"type": "object", "properties": {
@@ -189,9 +206,10 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
         .check_in(
             "worker",
             serde_json::from_value(json!({"operations": ["G"],
-                "providers": [account, secret("vault"), secret("other"), handler,
+                "providers": [account, secret("vault"), secret("other"), far, handler,
                     marked("vaulted", "ai6_safehouse", "operation"),
                     marked("tracker", "ai6_source", "operation"),
+                    sender,
                     marked("link", "host_exec", "theater"),
                     forge, acp,
                     marked("marked", "ai6_agent_handler", "agent")]}))

@@ -237,36 +237,161 @@ async fn letting_a_secret_provider_ask_this_machine_needs_the_right_to_the_secre
     let rig = rig().await;
     let at = (ConfigRecord::SecretProvider, "v");
     let place = ("ask_this_machine", "the Station's own machine");
-    let off = json!({"provider": "vault", "server": "https://old.example", "tries": 5});
+    let off =
+        json!({"provider": "far", "place": "vaults.example:7", "id": "sha256:00", "tries": 5});
     let on = |settings: Value| {
         let mut record = settings;
         record["ask_this_machine"] = json!(true);
         record
     };
     // A new record, and one that stood there without it.
-    rig.needs_right(at, &on(json!({"provider": "vault"})), place)
+    rig.needs_right(at, &on(json!({"provider": "far"})), place)
         .await;
-    rig.without_right("secret_provider/v", &off).await;
+    rig.with_right("secret_provider/v", &off).await;
     rig.needs_right(at, &on(off.clone()), place).await;
     rig.with_right("secret_provider/v", &on(off.clone())).await;
     // It stands: what says nothing of who is asked is the operator's, and so is turning it off.
     rig.without_right("secret_provider/v", &on(off.clone()))
         .await;
-    for (key, value) in [
-        ("provider", Some("other")),
-        ("server", Some("https://new.example")),
-        ("server", None),
-    ] {
-        let mut sent = on(off.clone());
-        match value {
-            Some(value) => sent[key] = json!(value),
-            None => {
-                sent.as_object_mut().unwrap().remove(key);
-            }
-        }
-        rig.needs_right(at, &sent, ("ask_this_machine", key)).await;
-    }
+    // Without its address the one on this machine is asked.
+    let mut sent = on(off.clone());
+    sent.as_object_mut().unwrap().remove("place");
+    rig.needs_right(at, &sent, ("provider", "place")).await;
     rig.without_right("secret_provider/v", &off).await;
+}
+
+const AT_FAR: (ConfigRecord, &str) = (ConfigRecord::SecretProvider, "v");
+
+fn far() -> Value {
+    json!({"provider": "far", "place": "vaults.example:7", "id": "sha256:00", "own": "/keys/id", "tries": 5})
+}
+
+/// `definition` with `key` at `value`, or without it.
+fn with(definition: &Value, key: &str, value: Option<Value>) -> Value {
+    let mut sent = definition.clone();
+    match value {
+        Some(value) => sent[key] = value,
+        None => {
+            sent.as_object_mut().unwrap().remove(key);
+        }
+    }
+    sent
+}
+
+/// Whoever answers there says what every secret read through the record is, whether or not the record names one.
+#[tokio::test]
+async fn where_a_secret_provider_asks_needs_the_right_to_the_secrets_and_the_rest_of_it_does_not() {
+    let rig = rig().await;
+    rig.needs_right(AT_FAR, &far(), ("provider", "who is asked"))
+        .await;
+    rig.with_right("secret_provider/v", &far()).await;
+    for (key, value) in [
+        ("place", Some(json!("vaults.example:8"))),
+        ("id", Some(json!("sha256:01"))),
+        ("own", Some(json!("/keys/other"))),
+        ("own", None),
+    ] {
+        let answer = rig
+            .needs_right(AT_FAR, &with(&far(), key, value), ("provider", key))
+            .await;
+        assert!(!answer.contains("vaults.example"), "{answer}");
+    }
+    let mut edited = with(&far(), "tries", Some(json!(6)));
+    rig.without_right("secret_provider/v", &edited).await;
+    edited = with(&edited, "eager", Some(json!(true)));
+    rig.without_right("secret_provider/v", &edited).await;
+    // Another provider with the same settings.
+    let vault = json!({"provider": "vault", "server": "https://old.example", "tries": 5});
+    rig.with_right("secret_provider/w", &vault).await;
+    let at = (ConfigRecord::SecretProvider, "w");
+    let other = with(&vault, "provider", Some(json!("other")));
+    rig.needs_right(at, &other, ("provider", "changing provider"))
+        .await;
+    let moved = with(&vault, "server", Some(json!("https://new.example")));
+    rig.needs_right(at, &moved, ("provider", "server")).await;
+    rig.without_right("secret_provider/w", &with(&vault, "tries", Some(json!(6))))
+        .await;
+    // Of a provider no Station describes, any setting may say it.
+    let named = |settings: Value| {
+        needed_of_provider(
+            json!({"provider": "unheard", "folder": "/a", "tries": 1}),
+            settings,
+        )
+    };
+    let sent = json!({"provider": "unheard", "folder": "/b", "tries": 1});
+    assert_eq!(named(sent), ["folder"]);
+    let sent = json!({"provider": "unheard", "folder": "/a", "tries": 2});
+    assert_eq!(named(sent), Vec::<String>::new());
+}
+
+/// What `sent` changes of where the secret provider `stored` asks, with no Station that describes it.
+fn needed_of_provider(stored: Value, sent: Value) -> Vec<String> {
+    let view = |settings: Value| {
+        let record = crate::rec(settings);
+        let named = named_by_settings(ConfigRecord::SecretProvider, &record, &Vec::new());
+        (View::alone(&record), named)
+    };
+    let ((sent, named), stored) = (view(sent), view(stored));
+    asked(ConfigRecord::SecretProvider, (&sent, &named), &[stored])
+        .into_iter()
+        .flat_map(|asked| asked.changed)
+        .collect()
+}
+
+/// An apply is how several records, and a version of before, are written.
+#[tokio::test]
+async fn an_apply_of_where_a_secret_provider_asks_needs_the_right_to_the_secrets() {
+    let rig = rig().await;
+    rig.seed(AT_FAR.0, AT_FAR.1, &far());
+    let moved = with(&far(), "place", Some(json!("vaults.example:8")));
+    let tried = with(&far(), "tries", Some(json!(6)));
+    for (token, definition, status) in [
+        (&rig.served.operator, &moved, StatusCode::FORBIDDEN),
+        (&rig.served.operator, &tried, StatusCode::OK),
+        (&rig.served.viewer, &moved, StatusCode::OK),
+        // Back to where it was.
+        (&rig.served.operator, &far(), StatusCode::FORBIDDEN),
+    ] {
+        let answer = reqwest::Client::new()
+            .post(format!("{}/v1/user/resources/apply", rig.served.base))
+            .bearer_auth(token)
+            .json(&json!({"confirm": true, "records": [
+                {"kind": "secret_provider", "key": "v", "definition": definition}]}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), status, "{definition}");
+        let answer = answer.text().await.unwrap();
+        if status == StatusCode::FORBIDDEN {
+            assert!(answer.contains("place"), "{answer}");
+        }
+    }
+    assert_eq!(rig.held(AT_FAR.0, AT_FAR.1), Some(moved));
+}
+
+/// A Station's own record stands in place of the global one, and that one counts again without it.
+#[tokio::test]
+async fn a_stations_own_secret_provider_is_judged_beside_the_global_one() {
+    let rig = rig().await;
+    let own = "secret_provider/v?station=worker";
+    rig.with_right("secret_provider/v", &far()).await;
+    rig.without_right(own, &with(&far(), "tries", Some(json!(6))))
+        .await;
+    let moved = with(&far(), "place", Some(json!("vaults.example:8")));
+    let (status, answer) = rig.put(own, &moved).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    // One that asks the same may go; one that asks elsewhere may not.
+    let (status, answer) = rig.removes(&rig.served.operator, own).await;
+    assert!(status.is_success(), "{answer}");
+    rig.with_right(own, &moved).await;
+    let (status, answer) = rig.removes(&rig.served.operator, own).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert!(answer.contains("place"), "{answer}");
+    let (status, answer) = rig.removes(&rig.served.viewer, own).await;
+    assert!(status.is_success(), "{answer}");
+    // With none left nobody is asked.
+    let (status, answer) = rig.removes(&rig.served.operator, "secret_provider/v").await;
+    assert!(status.is_success(), "{answer}");
 }
 
 #[tokio::test]

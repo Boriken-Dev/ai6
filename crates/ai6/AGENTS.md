@@ -1523,7 +1523,9 @@ pub fn declared<'a>(kind: Kind<'a>, key: &str) -> Option<FieldRef<'a>>   // the 
 pub fn keep_redacted_at(sent: &mut guatiao::Map, stored: &guatiao::Map, paths: &[Vec<String>])   // `<redacted>` at one of `paths` becomes the stored text, whatever else changed
 pub fn is_inline(table: &guatiao::Map) -> bool   // `{ provider = "inline", value }`
 pub fn inline_places(config: &guatiao::Map) -> Vec<String>   // dotted paths, at any depth
-pub fn refuse_inline(record: ConfigRecord, settings: &guatiao::Map) -> Result<(), String>   // names the setting, never the text
+pub fn value_places(config: &guatiao::Map) -> Vec<String>   // those, and every reference to another provider with a text as its `value`; `redact` and `redact_known` hide these texts
+pub fn hide_value(reference: &mut guatiao::Map)   // `value` becomes `<redacted>` where `reference` names a provider
+pub fn refuse_inline(record: ConfigRecord, settings: &guatiao::Map) -> Result<(), String>   // names the setting, never the text; refuses a SecretProvider record that is an instance of `inline` too
 pub fn held_paths(sent: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_destinations(sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_beside_credentials(credentials: &[SecretBearing<'_>], held: &[String], sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
@@ -6217,7 +6219,11 @@ The Station builds one provider per `[secret_provider.<name>]` instance, or per 
 directly with its default settings (the `file` provider's `dir` is the Station's secrets directory),
 and keeps it while its definition is unchanged. An instance's setting its provider's config schema
 marks `x-sensitive` is a `SecretRef`, read before the instance is built; one leading back to itself
-is refused. An instance may not take a loaded provider's ID. A provider's own error text is never
+is refused. `providers::asked_at(provider, asks_here, settings, schemas) -> AskedAt { says, may_say, this_machine, paths }`
+is the one reading of where an instance asks: the right to change it, the `ask_this_machine` refusal and the policy facts go
+by it (`AskedAt::leaves(dir)`: a path outside `dir`). `SecretFacts::described(catalog, secrets_dir, schema_of)` judges with the
+loaded providers' schemas, `SecretFacts::of` by how the settings are written; `StationEvalInput::secrets` and
+`StationFacts::with_secrets` take the result. An instance may not take a loaded provider's ID. A provider's own error text is never
 shown: the broker answers `SecretError::Backend`, and a build refusal says only which provider.
 
 Loadouts use strict `[loadout.<id>]`, `[sandbox.<name>]`, `[mcp.<name>]`,
@@ -7439,7 +7445,7 @@ pub fn assess(store: &dyn RegistryBackend, &Assessment, &Context) -> io::Result<
     // `Context::agent`) and links it. Errors: NotFound, InvalidInput (message "only an open report" when not open)
 pub fn reopen(store, id, by, why, at) -> io::Result<Report>;      // Assessed or Closed -> Open, audited `report.reopen`; a question it still waited for is withdrawn (expired and parked)
 pub fn reopen_by_person(store, id, by, why, at) -> io::Result<Report>;   // reopen, kept as an `Opening`: a charge's next question may again do what it asks of its expiry
-pub fn last_rejection(store, &Report, now) -> io::Result<Option<Rejection>>;   // the last question about it a person rejected
+pub fn last_rejection(store, &Report, now) -> io::Result<Option<Rejection>>;   // the last question about it a person rejected, also one asked again since (`Referral::rejected`)
 pub fn show_questions(store, &mut ReportView, &Report, now);      // fills `referred` and `rejected` of one Report's content
 pub fn question_over(store, &ApprovalRequest) -> io::Result<Option<&'static str>>;   // why nothing waits for it any more
 pub fn words_refused(store, &ApprovalRequest) -> io::Result<Option<&'static str>>;   // why it takes no rework and no message: nobody answers it

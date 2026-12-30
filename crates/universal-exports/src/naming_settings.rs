@@ -3,7 +3,7 @@
 
 use ai6::guatiao::schema::read::{FieldRef, Kind, SchemaRef};
 use ai6::guatiao::{List, Map, TryAsRef, Value};
-use ai6::providers::ASK_THIS_MACHINE;
+use ai6::providers::{ASK_THIS_MACHINE, asked_at};
 use ai6::{ConfigRecord, StoredRecord};
 
 use super::{Goes, Naming, Told, Why, addresses, table, text};
@@ -48,6 +48,9 @@ pub(super) fn named_by_settings(
                 .flat_map(|schema| names(schema, &settings))
                 .collect();
             let at = |steps: &[String]| [&place[..], steps].concat();
+            if record == ConfigRecord::SecretProvider {
+                found.push(asks(described, &settings));
+            }
             if !described.all && held.kind == SOURCE {
                 let goes = goes(described, &settings, true);
                 if !settings.is_empty() {
@@ -92,21 +95,41 @@ pub(super) fn named_by_settings(
     found
 }
 
-/// The place of a secret provider's record that lets the Guácara on the Station's machine be asked, if it is on: with what
-/// it says beside it, which decides whether that one is asked or another.
+/// Where a secret provider with `settings` asks, whether or not one of them names a secret: whoever answers there says
+/// what every secret read through the record is.
+fn asks(described: &Described<'_>, settings: &Map) -> Naming {
+    let asked = asked_at(
+        &described.named.join(", "),
+        false,
+        settings,
+        &described.schemas,
+    );
+    let goes = Goes {
+        marked: addresses_of(&asked.says),
+        beside: addresses_of(&asked.may_say),
+    };
+    Naming {
+        secret: None,
+        written: None,
+        steps: vec!["provider".to_owned()],
+        told: Some(Told {
+            chosen: goes.clone(),
+            goes,
+            why: Why::Asks,
+            by_default: false,
+        }),
+    }
+}
+
+/// The place of a secret provider's record that lets the Guácara on the Station's machine be asked, if it is on. Who that
+/// is beside another address is [`asks`]'.
 fn asks_here(definition: &StoredRecord) -> Option<Naming> {
     let on = definition.get(ASK_THIS_MACHINE)?;
     if !bool::try_from(on).unwrap_or(false) {
         return None;
     }
     let mut goes = Goes::default();
-    for entry in addresses_of(table(definition.value())?).iter() {
-        let held = match entry.key() {
-            ASK_THIS_MACHINE | "provider" => &mut goes.marked,
-            _ => &mut goes.beside,
-        };
-        held.set(entry.key(), entry.value().clone());
-    }
+    goes.marked.set(ASK_THIS_MACHINE, true);
     Some(Naming {
         secret: None,
         written: None,
@@ -238,7 +261,7 @@ fn texts(value: &Value, steps: &mut Vec<String>, found: &mut Vec<(Vec<String>, S
 }
 
 /// Whether `field`, or a field inside it, is marked as one that decides who receives a secret.
-fn says_where(field: &FieldRef<'_>, depth: usize) -> bool {
+pub(crate) fn says_where(field: &FieldRef<'_>, depth: usize) -> bool {
     fn kind_says(kind: Kind<'_>, depth: usize) -> bool {
         let below = |value: &Value| {
             FieldRef::new("", value).is_some_and(|field| says_where(&field, depth + 1))

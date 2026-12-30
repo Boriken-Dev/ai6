@@ -144,6 +144,15 @@ fn an_apply_takes_the_kinds_a_roster_edit_takes_and_no_other() {
         let input = json!({"records": [{"kind": kind, "key": "k", "definition": {}}]});
         assert!(apply.draft(&input, "p", None).is_ok(), "{kind}");
     }
+    // No proposal reaches where a secret comes from, whoever would confirm it.
+    for kind in ["secret_providers", "secret_provider", "secrets"] {
+        let edit = json!({"kind": kind, "key": "k", "definition": {}});
+        let edit = write_tool("propose_roster_edit").draft(&edit, "p", None);
+        assert!(edit.is_err(), "{kind}");
+        let removal = json!({"kind": kind, "key": "k"});
+        let removal = write_tool("propose_roster_removal").draft(&removal, "p", None);
+        assert!(removal.is_err(), "{kind}");
+    }
 }
 
 #[test]

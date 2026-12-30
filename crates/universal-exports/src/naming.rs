@@ -42,6 +42,7 @@ mod shown;
 mod held;
 
 pub(crate) use held::{Waits, unsaved};
+pub(crate) use settings::says_where;
 pub(crate) use shown::Asks;
 
 use settings::named_by_settings;
@@ -89,6 +90,8 @@ enum Why {
     /// It lets a secret provider without an address ask the Guácara on the Station's machine, so that every secret read
     /// through the record may come from there.
     AsksHere,
+    /// It says where a secret provider asks, so that every secret read through the record comes from there.
+    Asks,
 }
 
 /// Where the value of a secret goes, as the place itself tells.
@@ -639,13 +642,19 @@ fn read(
         named: Named::default(),
     };
     let mut named_at: Vec<Vec<(String, SecretPlace)>> = Vec::new();
-    for (record, key, definition) in changes {
-        let Some(definition) = definition else {
-            continue;
-        };
+    for (record, key, changed) in changes {
         if is_judged_with_others(*record) {
             continue;
         }
+        // Where a Station has no secret provider of its own, the global one of that name is asked.
+        let beneath = if *record == ConfigRecord::SecretProvider && *scope != ConfigScope::Global {
+            stored_record(source, *record, &ConfigScope::Global, key)?
+        } else {
+            None
+        };
+        let Some(definition) = changed.as_ref().or(beneath.as_ref()) else {
+            continue;
+        };
         let names = |definition: &StoredRecord| {
             let mut named = names_in(*record, definition);
             named.extend(named_by_settings(*record, definition, reports));
@@ -657,12 +666,17 @@ fn read(
         }
         let stored = stored_record(source, *record, scope, key)?;
         let known: Vec<(View, Vec<Naming>)> = stored
-            .iter()
+            .as_ref()
+            .or(beneath.as_ref())
+            .into_iter()
             .map(|stored| (View::alone(stored), names(stored)))
             .collect();
         let asked = asked(*record, (&View::alone(definition), &named), &known);
         found.named.kept.push((*record, key.clone(), stored));
-        named_at.push(places((*record, scope, key), &named));
+        // A removal leaves no name at this scope to mark a secret with.
+        if changed.is_some() {
+            named_at.push(places((*record, scope, key), &named));
+        }
         if !asked.is_empty() {
             found.asked.push(Refused {
                 record: *record,
@@ -1123,10 +1137,13 @@ fn refusal(refused: &Refused, readable: &BTreeSet<ConfigRecord>) -> String {
                 Some(Why::Moves) => {
                     return format!("{place}: setting what may say where a Run's credentials are sent");
                 }
-                Some(Why::AsksHere) if changed.is_empty() => {
+                Some(Why::AsksHere) => {
                     return format!("{place}: letting the Station's own machine say what these secrets are");
                 }
-                Some(Why::AsksHere) => {
+                Some(Why::Asks) if changed.is_empty() => {
+                    return format!("{place}: saying who is asked for these secrets");
+                }
+                Some(Why::Asks) => {
                     return format!("{place}: changing {changed}, which may say who is asked for these secrets,");
                 }
                 Some(Why::Setting) | None => {}

@@ -1636,7 +1636,8 @@ pub(super) const DRIP_INTERVAL: Duration = Duration::from_millis(50);
 pub(super) static DRIP_HOLDS: Mutex<BTreeMap<String, u32>> = Mutex::new(BTreeMap::new());
 
 /// A harness that says `tick N` for N in 1 through [`DRIP_TICKS`] at a steady pace and
-/// then completes, whoever is listening.
+/// then completes, whoever is listening. Started with `AI6_DRIP_SAYS`, the name of a variable, it
+/// says that one's value after each tick.
 #[derive(Default, Provider)]
 #[provider(AgentHandler, id = "mock-drip", name = "Mock Drip", crate = crate::guatiao)]
 struct MockDripHandler;
@@ -1648,6 +1649,11 @@ impl AgentHandler for MockDripHandler {
         _terminal: Object<dyn crate::directorates::q::terminal::AgentTerminal>,
     ) -> Result<Object<dyn AgentSession>, ProviderError> {
         let hold = request.environment.get("AI6_DRIP_HOLD").cloned();
+        let says = request
+            .environment
+            .get("AI6_DRIP_SAYS")
+            .and_then(|name| request.environment.get(name))
+            .cloned();
         RECORDED_STARTS.lock().unwrap().push(request);
         // Each start is a new Run, so a later run can be told apart.
         static STARTS: AtomicUsize = AtomicUsize::new(0);
@@ -1656,6 +1662,7 @@ impl AgentHandler for MockDripHandler {
             RunId::try_new(format!("provider-id-drip-{start}"))
                 .map_err(|error| test_provider_error(&error.to_string()))?,
             hold,
+            says,
         )
         .into_object())
     }
@@ -1665,7 +1672,7 @@ impl AgentHandler for MockDripHandler {
         request: AgentResume,
         _terminal: Object<dyn crate::directorates::q::terminal::AgentTerminal>,
     ) -> Result<Object<dyn AgentSession>, ProviderError> {
-        Ok(DripRun::new(request.run_id, None).into_object())
+        Ok(DripRun::new(request.run_id, None, None).into_object())
     }
 }
 
@@ -1675,13 +1682,15 @@ struct DripRun {
     run_id: RunId,
     next: Mutex<(u32, std::time::Instant)>,
     hold: Option<String>,
+    says: Option<String>,
 }
 
 impl DripRun {
-    fn new(run_id: RunId, hold: Option<String>) -> Self {
+    fn new(run_id: RunId, hold: Option<String>, says: Option<String>) -> Self {
         Self {
             run_id,
             hold,
+            says,
             next: Mutex::new((1, std::time::Instant::now() + DRIP_INTERVAL)),
         }
     }
@@ -1728,7 +1737,11 @@ impl AgentSession for DripRun {
         let (kind, text) = if tick > DRIP_TICKS {
             ("completed", "all ticks said".to_owned())
         } else {
-            ("text", format!("tick {tick}"))
+            let said = match &self.says {
+                Some(says) => format!("tick {tick} {says}\n"),
+                None => format!("tick {tick}"),
+            };
+            ("text", said)
         };
         Ok(Some(AgentEvent {
             kind: kind.to_owned(),
@@ -1813,7 +1826,10 @@ pub(super) fn runner_station_of(root: &Path, runner_dir: &Path, agents: &str) ->
 pub(super) fn ticks(events: &[AgentEvent]) -> (Vec<u32>, bool) {
     let ticks = events
         .iter()
-        .filter_map(|event| event.text.as_deref()?.strip_prefix("tick ")?.parse().ok())
+        .filter_map(|event| {
+            let said = event.text.as_deref()?.strip_prefix("tick ")?;
+            said.split_whitespace().next()?.parse().ok()
+        })
         .collect();
     (ticks, events.iter().any(|event| event.kind == "completed"))
 }

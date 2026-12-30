@@ -5051,7 +5051,13 @@ async fn peer_command(
     let provider = match open_provider(&location, &located.value, opens) {
         Ok(provider) => Some(provider),
         // Two hosts may pair before a Station first starts on them: no record says anything yet.
-        Err(failure) if failure.unmade && is_sql_location(&location) => None,
+        Err(failure) if failure.unmade && is_sql_location(&location) => {
+            eprintln!(
+                "ai6: there is no database at {} yet: the default settings and policy are used",
+                coqui_db::location::redact(&location)
+            );
+            None
+        }
         Err(failure) => return Err(failure.message),
     };
     let settings = match &provider {

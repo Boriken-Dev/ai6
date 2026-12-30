@@ -1113,7 +1113,9 @@ fn questions_of(report: &Report) -> impl Iterator<Item = &str> {
         .map(|link| link.id.as_str())
 }
 
-/// The last rejection by a person of a question asked of `report`: who, when and their note.
+/// The last rejection by a person of a question asked of `report`: who, when and their note. One
+/// that was asked again since stands on its referral ([`asked_again_after_rejection`]) and counts
+/// as well.
 ///
 /// # Errors
 ///
@@ -1128,11 +1130,17 @@ pub fn last_rejection(
     };
     let mut last: Option<Rejection> = None;
     for question in questions_of(report) {
-        if let Some(ApprovalStatus::Decided(approval)) = store.approval(operation, question, now)?
-            && let Some(rejection) = Rejection::of(&approval)
-            && last.as_ref().is_none_or(|last| last.at < rejection.at)
-        {
-            last = Some(rejection);
+        let decided = match store.approval(operation, question, now)? {
+            Some(ApprovalStatus::Decided(approval)) => Rejection::of(&approval),
+            _ => None,
+        };
+        let kept = store
+            .referral(operation, question)?
+            .and_then(|referral| referral.rejected);
+        for rejection in decided.into_iter().chain(kept) {
+            if last.as_ref().is_none_or(|last| last.at < rejection.at) {
+                last = Some(rejection);
+            }
         }
     }
     Ok(last)

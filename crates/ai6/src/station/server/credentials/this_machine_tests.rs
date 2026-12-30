@@ -78,7 +78,14 @@ fn the_guacara_of_this_machine_is_asked_only_by_a_record_that_says_so() {
         .register_local("ai6-test-far", library::library)
         .expect("the provider registers");
     let plugins = Arc::new(Plugins::from_registry(registry));
-    for wrong in ["", "place = ' '", "ask_this_machine = false"] {
+    for wrong in [
+        "",
+        "place = ' '",
+        "ask_this_machine = false",
+        "place = 'unix:/run/vaults.sock'",
+        "place = 'pipe://vaults'",
+        "place = 'tcp://localhost:7'",
+    ] {
         let said = refused(&plugins, wrong);
         assert!(
             matches!(said.as_slice(), [why] if why.contains("\"v\"")),
@@ -87,6 +94,7 @@ fn the_guacara_of_this_machine_is_asked_only_by_a_record_that_says_so() {
     }
     for right in [
         "ask_this_machine = true",
+        "place = 'pipe://vaults'\nask_this_machine = true",
         "place = 'vaults.example:7'",
         "place = 'vaults.example:7'\nask_this_machine = true",
     ] {

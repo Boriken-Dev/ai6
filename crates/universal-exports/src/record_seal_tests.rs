@@ -646,6 +646,69 @@ async fn no_record_takes_an_inline_secret_and_nothing_keeps_its_text() {
     }
 }
 
+/// An instance of `inline` under a name of its own would keep the text wherever that name is used.
+#[tokio::test]
+async fn no_record_is_an_instance_of_inline_and_a_text_given_to_one_is_shown_nowhere() {
+    for (rig, _schema) in on_every_store().await {
+        let instance = json!({"provider": "inline"});
+        let (status, answer) = save(&rig, "secret_provider/texts", &instance, true, None).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert!(answer.contains("no instance of `inline`"), "{answer}");
+        let answer = reqwest::Client::new()
+            .post(format!("{}/v1/user/resources/apply", rig.served.base))
+            .bearer_auth(&rig.served.operator)
+            .json(&json!({"confirm": true, "records": [
+                {"kind": "secret_provider", "key": "texts", "definition": instance}]}))
+            .send()
+            .await
+            .unwrap();
+        let answer = answer.text().await.unwrap();
+        assert!(answer.contains("no instance of `inline`"), "{answer}");
+        let held = rig
+            .source
+            .definitions(ConfigRecord::SecretProvider, &ConfigScope::Global);
+        assert!(held.unwrap().records.is_empty());
+
+        // One stored before, or in a file of the Station's host.
+        let record = |value: &str, server: &str| {
+            json!({"provider": "vault", "server": server, "tries": 1,
+                "unlock": {"provider": "texts", "value": value}})
+        };
+        rig.seed(ConfigRecord::SecretProvider, "v", &record(EARLIER, ADDRESS));
+        let secret = json!({"provider": "texts", "value": EARLIER});
+        rig.seed(ConfigRecord::Secret, "team", &secret);
+        for path in [
+            "roster/secret_provider",
+            "resources/secret_provider/v/history",
+            "roster/secret",
+            "resources/secret/team/history",
+        ] {
+            let answer = reqwest::Client::new()
+                .get(format!("{}/v1/user/{path}", rig.served.base))
+                .bearer_auth(&rig.served.operator)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(answer.status(), StatusCode::OK, "{path}");
+            let shown = answer.text().await.unwrap();
+            assert!(!shown.contains(EARLIER), "{path}: {shown}");
+            assert!(shown.contains("texts"), "{path}: {shown}");
+        }
+        // Sent back as it was shown it is kept, though not beside another address.
+        let mut sent = record("<redacted>", ADDRESS);
+        sent["tries"] = json!(2);
+        let (status, answer) = save(&rig, "secret_provider/v", &sent, true, None).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let stored = rig.stored(ConfigRecord::SecretProvider, "v");
+        assert_eq!(stored["unlock"]["value"], EARLIER);
+        assert_eq!(stored["tries"], 2);
+        let moved = record("<redacted>", "https://moved.example");
+        let (status, answer) = save(&rig, "secret_provider/v", &moved, true, None).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert!(!answer.contains(EARLIER), "{answer}");
+    }
+}
+
 /// A record that holds an `inline` secret from before is read without its text, on its page, in its history and in what
 /// the Station's policy says of it.
 #[tokio::test]
@@ -902,6 +965,38 @@ async fn a_setting_whose_declaration_leads_nowhere_is_hidden_and_sealed_and_keep
         }
         assert!(!readable(&rig).contains(FIRST));
     }
+}
+
+/// Where the provider's schema says which setting is an address, a write that changes it asks for the hidden text again.
+#[tokio::test]
+async fn a_setting_whose_declaration_leads_nowhere_does_not_follow_a_changed_destination() {
+    let rig = rig_over(&roles(), None, false).await;
+    let source = |lost: &str, address: Option<&str>, folder: &str| {
+        let mut source = json!({"provider": "sender", "lost": lost, "folder": folder});
+        if let Some(address) = address {
+            source["address"] = json!(address);
+        }
+        json!({"path": "/srv/g", "sources": {"issues": source}})
+    };
+    rig.seed(ConfigRecord::Operation, "G", &source(EARLIER, None, "a"));
+    // The default written out is the same address.
+    let kept = source("<redacted>", Some("https://forge.example"), "b");
+    let (status, answer) = save(&rig, "operation/G", &kept, true, None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let stored = rig.stored(ConfigRecord::Operation, "G");
+    assert_eq!(stored["sources"]["issues"]["lost"], EARLIER);
+    let moved = |lost: &str| source(lost, Some("https://moved.example"), "b");
+    let (status, answer) = save(&rig, "operation/G", &moved("<redacted>"), true, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    for said in ["sources.issues.lost", "sources.issues.address"] {
+        assert!(answer.contains(said), "{answer}");
+    }
+    assert!(!answer.contains(EARLIER), "{answer}");
+    assert_eq!(rig.stored(ConfigRecord::Operation, "G"), stored);
+    let (status, answer) = save(&rig, "operation/G", &moved(FIRST), true, None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let stored = rig.stored(ConfigRecord::Operation, "G");
+    assert_eq!(stored["sources"]["issues"]["lost"], FIRST);
 }
 
 /// With nobody to seal it, what stands in such a setting is stored as it is typed, as it was before; what is known for a
