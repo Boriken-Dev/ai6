@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::*;
+use crate::bounds::TimeLimit;
 use crate::directorates::registry::approvals::Ruling;
+use crate::directorates::registry::limits::{RegistryLimits, ReportLimits};
 use crate::directorates::registry::logbook::Severity;
 use crate::directorates::registry::reports::ReportFiler;
 use crate::directorates::registry::sources::SourceItem;
@@ -27,6 +29,15 @@ backend_tests!(
     two_sweeps_at_once_settle_a_question_once,
     a_person_who_acts_in_the_same_moment_is_not_overruled,
     a_restart_between_settling_and_closing_closes_the_report,
+    a_question_a_person_wrote_on_waits_for_an_answer,
+    a_question_asked_after_a_rejection_waits_until_a_person_opens_the_report,
+    a_question_a_person_rejected_and_asks_again_waits_for_a_person,
+    two_questions_of_one_report_in_the_same_second_are_two,
+    a_question_whose_report_was_opened_again_is_over,
+    a_charge_answers_what_a_person_wrote_on_its_question,
+    only_an_operations_charge_answers_a_question,
+    what_the_expiry_does_is_not_done_where_its_entry_cannot_be_written,
+    what_was_said_of_a_question_goes_with_its_report,
 );
 
 const CHARGE: &str = "charge:operation:G";
@@ -944,6 +955,17 @@ fn referred(
     asked: Option<OnExpiry>,
 ) -> String {
     filed(store, id);
+    asks(store, id, recommended, asked, 1_000.0)
+}
+
+/// [`referred`] of the open Report `id` at `at`, to expire a minute later.
+fn asks(
+    store: &dyn RegistryBackend,
+    id: &str,
+    recommended: Option<Recommended>,
+    asked: Option<OnExpiry>,
+    at: f64,
+) -> String {
     let settings = ReportSettings::default();
     let mut context = Context::within(&settings, &reads_g);
     context.request_ttl = Duration::from_secs(60);
@@ -953,19 +975,363 @@ fn referred(
         Verdict::Decision { question },
         "it needs a person",
         CHARGE,
-        1_000.0,
+        at,
     );
     let why = recommended.map(|_| "nobody calls it");
     let referring = Referring::new(recommended, why, asked, ENACTS).unwrap();
     let report = assess(store, &decision.referring(referring), &context).unwrap();
     assert_eq!(report.state, ReportState::Assessed);
-    report
-        .links
-        .iter()
-        .find(|link| link.kind == ReportLinkKind::Decision)
-        .unwrap()
-        .id
-        .clone()
+    questions_of(&report).next().unwrap().to_owned()
+}
+
+/// A person's words on revision 1 of `request` at `at`.
+fn says(store: &dyn RegistryBackend, request: &str, at: f64) {
+    let said = Amendment::Say {
+        by: "person-1".to_owned(),
+        revision: 1,
+        text: "who still calls it?".to_owned(),
+        at,
+    };
+    store.amend_approval("G", request, &said, at).unwrap();
+}
+
+/// The charge's answer to `request` at 1010, with nothing in it yet.
+fn answering(request: &str) -> QuestionAnswer<'_> {
+    QuestionAnswer {
+        request,
+        by: CHARGE,
+        text: None,
+        again: None,
+        at: 1_010.0,
+        request_ttl: Duration::from_secs(60),
+    }
+}
+
+/// Why `request`, which expired, is parked.
+fn parked(store: &dyn RegistryBackend, request: &str, now: f64) -> Option<String> {
+    let referral = store.referral("G", request).unwrap().unwrap();
+    let expired = decided(store, request, now);
+    referral.parked_since(&expired).map(str::to_owned)
+}
+
+fn a_question_a_person_wrote_on_waits_for_an_answer(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let approve = Some(Recommended::Approve);
+    let asked = [
+        referred(store, "r-1", approve, Some(ENACTS)),
+        referred(store, "r-2", Some(Recommended::Reject), Some(ENACTS)),
+        referred(store, "r-3", approve, Some(OnExpiry::ReAsk)),
+        referred(store, "r-4", approve, Some(OnExpiry::Park)),
+    ];
+    for request in &asked {
+        says(store, request, 1_005.0);
+    }
+    let answered = referred(store, "r-5", approve, Some(ENACTS));
+    says(store, &answered, 1_005.0);
+    let mut answer = answering(&answered);
+    answer.text = Some("nobody");
+    answer_question(store, "G", &answer).unwrap();
+
+    let allow = |_: &str| Some(rules(None));
+    let swept = pass(store, 1_061.0, &allow);
+    assert_eq!(swept.closed.len(), 1, "the one that was answered");
+    assert_eq!(swept.closed[0].id, "r-5");
+    for (request, id) in asked.iter().zip(["r-1", "r-2", "r-3", "r-4"]) {
+        let why = parked(store, request, 1_062.0).unwrap();
+        assert_eq!(why, "person-1 wrote on it and nobody answered");
+        assert_eq!(state_of(store, id), ReportState::Assessed);
+    }
+    assert_eq!(audits(store, PARKED_ACTION), 4);
+    assert_eq!(audits(store, RE_ASKED_ACTION), 0);
+
+    // Asked again, it waits for the person, and the words still wait for an answer.
+    let again = Rearming::new("person-1", 1_100.0, None);
+    let request = store
+        .rearm_approval("G", &asked[0], &again, 1_200.0)
+        .unwrap();
+    assert_eq!(request.awaiting, crate::Awaiting::Person);
+    assert_eq!(pass(store, 1_201.0, &allow), Swept::default());
+    assert!(parked(store, &asked[0], 1_202.0).is_some());
+}
+
+fn a_question_asked_after_a_rejection_waits_until_a_person_opens_the_report(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let approve = Some(Recommended::Approve);
+    let allow = |_: &str| Some(rules(None));
+    let first = referred(store, "r-1", approve, Some(ENACTS));
+    let note = Some("clients still call it".to_owned());
+    let reject = Ruling::reject("person-1", 1, 1_010.0, note);
+    store.decide_approval("G", &first, &reject).unwrap();
+    // Opened by its charge between two sweeps: what was rejected is on the Report all the same.
+    let opened = reopen(store, "r-1", CHARGE, "asking in other words", 1_020.0).unwrap();
+    let rejection = last_rejection(store, &opened, 1_020.0).unwrap().unwrap();
+    assert_eq!(
+        (
+            rejection.request.as_str(),
+            rejection.by.as_str(),
+            rejection.at,
+            rejection.note.as_deref()
+        ),
+        (
+            first.as_str(),
+            "person-1",
+            1_010.0,
+            Some("clients still call it")
+        )
+    );
+
+    for (n, asked) in [ENACTS, OnExpiry::ReAsk, OnExpiry::Park]
+        .into_iter()
+        .enumerate()
+    {
+        let at = 1_100.0 + 100.0 * n as f64;
+        let question = asks(store, "r-1", approve, Some(asked), at);
+        let referral = store.referral("G", &question).unwrap().unwrap();
+        assert_eq!(referral.rejected.as_ref(), Some(&rejection));
+        assert_eq!(pass(store, at + 61.0, &allow), Swept::default());
+        let why = parked(store, &question, at + 62.0).unwrap();
+        assert!(why.contains("person-1 rejected"), "{why}");
+        assert_eq!(state_of(store, "r-1"), ReportState::Assessed);
+        let report = store.report("r-1").unwrap().unwrap();
+        let sight = crate::directorates::m::reports::ReportSight::Content;
+        let mut view = crate::directorates::m::reports::report_view(&report, sight, None);
+        show_questions(store, &mut view, &report, at + 62.0);
+        let ReportView::Content(content) = view else {
+            panic!("its content is shown");
+        };
+        assert_eq!(content.rejected.as_ref(), Some(&rejection));
+        assert_eq!(content.referred.unwrap().request, question);
+        reopen(store, "r-1", CHARGE, "asking in other words", at + 70.0).unwrap();
+    }
+    assert_eq!(audits(store, ENACTED_ACTION), 0);
+    assert_eq!(audits(store, RE_ASKED_ACTION), 0);
+
+    // A person opens the Report: its next question may do what its charge asks.
+    let question = asks(store, "r-1", approve, Some(ENACTS), 1_500.0);
+    reopen_by_person(store, "r-1", "person-1", "look again", 1_510.0).unwrap();
+    assert!(parked(store, &question, 1_511.0).is_some());
+    let question = asks(store, "r-1", approve, Some(ENACTS), 1_600.0);
+    let referral = store.referral("G", &question).unwrap().unwrap();
+    assert_eq!(
+        (referral.on_expiry, referral.rejected),
+        (ENACTS, Some(rejection)),
+        "and it still shows what was rejected"
+    );
+    assert_eq!(pass(store, 1_661.0, &allow).closed.len(), 1);
+    assert_eq!(audits(store, ENACTED_ACTION), 1);
+}
+
+fn a_question_a_person_rejected_and_asks_again_waits_for_a_person(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let request = referred(store, "r-1", Some(Recommended::Approve), Some(ENACTS));
+    let reject = Ruling::reject("person-1", 1, 1_010.0, None);
+    store.decide_approval("G", &request, &reject).unwrap();
+    let rejected = decided(store, &request, 1_011.0);
+    asked_again_after_rejection(store, &rejected).unwrap();
+    let again = Rearming::new("person-2", 1_020.0, None);
+    store
+        .rearm_approval("G", &request, &again, 1_080.0)
+        .unwrap();
+    let allow = |_: &str| Some(rules(None));
+    assert_eq!(pass(store, 1_081.0, &allow), Swept::default());
+    let why = parked(store, &request, 1_082.0).unwrap();
+    assert_eq!(why, "person-1 rejected it before");
+    let referral = store.referral("G", &request).unwrap().unwrap();
+    assert_eq!(referral.rejected.unwrap().by, "person-1");
+}
+
+fn two_questions_of_one_report_in_the_same_second_are_two(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let first = referred(store, "r-1", None, None);
+    reopen(store, "r-1", CHARGE, "asking in other words", 1_000.0).unwrap();
+    let second = asks(store, "r-1", None, None, 1_000.0);
+    assert_ne!(first, second);
+    let waiting = store.pending_approvals("G", 1_001.0).unwrap();
+    assert_eq!(waiting.len(), 1, "the first was taken back");
+    assert_eq!(waiting[0].id, second);
+}
+
+fn a_question_whose_report_was_opened_again_is_over(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let request = referred(store, "r-1", Some(Recommended::Approve), Some(ENACTS));
+    let asked = store.pending_approvals("G", 1_001.0).unwrap().remove(0);
+    assert_eq!(question_over(store, &asked).unwrap(), None);
+    reopen_by_person(store, "r-1", "person-1", "look again", 1_010.0).unwrap();
+    assert_eq!(store.pending_approvals("G", 1_011.0).unwrap(), []);
+    let withdrawn = decided(store, &request, 1_011.0);
+    assert_eq!(withdrawn.decision, Decision::Expired);
+    assert_eq!(
+        parked(store, &request, 1_011.0).as_deref(),
+        Some(OPENED_AGAIN)
+    );
+    assert_eq!(question_over(store, &asked).unwrap(), Some(OPENED_AGAIN));
+    assert_eq!(audits(store, WITHDRAWN_ACTION), 1);
+    let allow = |_: &str| Some(rules(None));
+    assert_eq!(pass(store, 1_061.0, &allow), Swept::default());
+    assert_eq!(audits(store, ENACTED_ACTION), 0);
+
+    // One a person had decided stands as it is.
+    let request = asks(store, "r-1", None, None, 1_100.0);
+    let reject = Ruling::reject("person-1", 1, 1_110.0, None);
+    store.decide_approval("G", &request, &reject).unwrap();
+    reopen(store, "r-1", CHARGE, "asking in other words", 1_120.0).unwrap();
+    assert_eq!(
+        decided(store, &request, 1_121.0).decision,
+        Decision::Rejected
+    );
+    assert_eq!(audits(store, WITHDRAWN_ACTION), 1);
+}
+
+fn a_charge_answers_what_a_person_wrote_on_its_question(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let request = referred(store, "r-1", Some(Recommended::Approve), Some(ENACTS));
+    let refused = |answer: &QuestionAnswer<'_>| answer_question(store, "G", answer).unwrap_err();
+    let mut answer = answering(&request);
+    answer.text = Some("nobody");
+    let error = refused(&answer);
+    assert!(error.to_string().contains("nobody wrote on"), "{error}");
+    says(store, &request, 1_005.0);
+    assert!(
+        refused(&answering(&request))
+            .to_string()
+            .contains("say something")
+    );
+    let mut other = answer.clone();
+    other.by = "charge:operation:H";
+    assert_eq!(refused(&other).kind(), io::ErrorKind::NotFound);
+    assert_eq!(
+        answer_question(store, "H", &answer).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
+    assert_eq!(audits(store, REPLIED_ACTION), 0, "nothing was done");
+
+    // It answers and asks in other words, as the next revision.
+    let why = Some("two clients call it");
+    answer.again = Some(AskedAgain {
+        question: Some("May we drop it in May?"),
+        referring: Referring::new(Some(Recommended::Reject), why, None, OnExpiry::Park).unwrap(),
+    });
+    let asked = answer_question(store, "G", &answer).unwrap();
+    assert_eq!(
+        (asked.id.as_str(), asked.revision, asked.awaiting),
+        (request.as_str(), 2, crate::Awaiting::Person)
+    );
+    assert_eq!(asked.reason, "May we drop it in May?");
+    assert_eq!(asked.expires_at, 1_070.0);
+    let said = asked.thread.last().unwrap();
+    assert_eq!((said.by.as_str(), said.text.as_str()), (CHARGE, "nobody"));
+    let referral = store.referral("G", &request).unwrap().unwrap();
+    assert_eq!(
+        (referral.recommended, referral.reason.as_deref()),
+        (Some(Recommended::Reject), why)
+    );
+    let report = store.report("r-1").unwrap().unwrap();
+    assert_eq!(
+        report.assessment.unwrap().waits_for.as_deref(),
+        Some("May we drop it in May?")
+    );
+    assert_eq!(audits(store, REPLIED_ACTION), 1);
+    assert_eq!(audits(store, REVISED_ACTION), 1);
+    // The person's signature on what they read before is not one of what it asks now.
+    let stale = Ruling::approve("person-1", 1, 1_020.0, 9_000.0);
+    assert!(store.decide_approval("G", &request, &stale).is_err());
+}
+
+fn only_an_operations_charge_answers_a_question(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let referred = referred(store, "r-1", None, None);
+    filed(store, "r-2");
+    let settings = ReportSettings::default();
+    let question = "May we drop it?".to_owned();
+    let decision = Verdict::Decision { question };
+    let by_person = Assessment::new("r-2", decision, "ask", "person-1", 1_000.0);
+    assess(store, &by_person, &Context::within(&settings, &reads_g)).unwrap();
+    let waiting = store.pending_approvals("G", 1_001.0).unwrap();
+    assert_eq!(waiting.len(), 2);
+    for request in &waiting {
+        let refused = words_refused(store, request).unwrap();
+        assert_eq!(refused.is_none(), request.id == referred, "{refused:?}");
+    }
+}
+
+fn what_the_expiry_does_is_not_done_where_its_entry_cannot_be_written(store: &dyn Store) {
+    let registry = store.handle();
+    let store = registry.as_ref();
+    let request = referred(store, "r-1", Some(Recommended::Approve), Some(ENACTS));
+    let entry = |action: &str| {
+        AuditRecord::of_expiry(action, "G", &request, 1_060.0, "q".to_owned(), 1_061.0)
+    };
+    let ruling = Ruling::approve(EXPIRY_SIGNER, 1, 1_061.0, 2_000.0);
+    let rearming = Rearming::new(EXPIRY_SIGNER, 1_061.0, None);
+    let mut bad = entry(ENACTED_ACTION);
+    bad.actor = String::new();
+    // It expires first, which is what the Registry reads of the clock.
+    let expired = decided(store, &request, 1_061.0);
+    assert!(
+        store
+            .settle_expired_approval("G", &request, &ruling, &bad)
+            .is_err()
+    );
+    assert!(
+        store
+            .rearm_approval_said("G", &request, &rearming, 1_200.0, Some(&bad))
+            .is_err()
+    );
+    assert_eq!(decided(store, &request, 1_061.0), expired);
+    assert_eq!(audits(store, ENACTED_ACTION), 0);
+
+    let said = entry(ENACTED_ACTION);
+    let settle = || store.settle_expired_approval("G", &request, &ruling, &said);
+    assert!(settle().unwrap().is_some());
+    assert_eq!(settle().unwrap(), None);
+    assert_eq!(audits(store, ENACTED_ACTION), 1, "one act, one entry");
+}
+
+fn what_was_said_of_a_question_goes_with_its_report(store: &dyn Store) {
+    let registry = store.handle_with(RegistryLimits {
+        reports: ReportLimits {
+            keep_closed: TimeLimit::secs(1_000),
+            ..ReportLimits::default()
+        },
+        ..RegistryLimits::default()
+    });
+    let store = registry.as_ref();
+    let allow = |_: &str| Some(rules(None));
+    referred(store, "r-1", None, None);
+    reopen_by_person(store, "r-1", "person-1", "look again", 1_010.0).unwrap();
+    let old = asks(
+        store,
+        "r-1",
+        Some(Recommended::Approve),
+        Some(ENACTS),
+        1_020.0,
+    );
+    let stays = referred(store, "r-2", None, None);
+    assert_eq!(pass(store, 1_081.0, &allow).closed.len(), 1);
+    assert!(store.opening("r-1").unwrap().is_some());
+    // Filed long after, the closed Report is dropped.
+    let next = Report::new(
+        "r-3",
+        operation("G"),
+        "finding",
+        Severity::Info,
+        "Later",
+        "What was seen.",
+        agent(),
+        9_000.0,
+    );
+    store.file_report(&next).unwrap();
+    assert_eq!(store.report("r-1").unwrap(), None);
+    assert_eq!(store.referral("G", &old).unwrap(), None);
+    assert_eq!(store.opening("r-1").unwrap(), None);
+    assert!(store.referral("G", &stays).unwrap().is_some());
 }
 
 fn pass(store: &dyn RegistryBackend, now: f64, rules: RulesOf<'_>) -> Swept {
@@ -1181,7 +1547,8 @@ fn a_restart_between_settling_and_closing_closes_the_report(store: &dyn Store) {
     let before = store.handle();
     let request = referred(before.as_ref(), "r-1", Some(Recommended::Approve), None);
     let ruling = Ruling::approve(EXPIRY_SIGNER, 1, 1_061.0, 2_000.0);
-    let settle = |ruling: &Ruling| before.settle_expired_approval("G", &request, ruling);
+    let said = AuditRecord::of_expiry(ENACTED_ACTION, "G", &request, 1_060.0, "q".into(), 1_061.0);
+    let settle = |ruling: &Ruling| before.settle_expired_approval("G", &request, ruling, &said);
     let person = Ruling::approve("person-1", 1, 1_061.0, 2_000.0);
     assert_eq!(
         settle(&person).unwrap_err().kind(),

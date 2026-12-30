@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 
 use super::super::compartments::Reader;
-use super::super::reports::{AssessCall, ReportDesk};
+use super::super::reports::{AnswerCall, AssessCall, ReportDesk};
 use super::super::{DaemonState, agents, leases, verification};
 use super::detail::reply;
 use super::unowned;
@@ -859,25 +859,56 @@ impl DecisionDesk {
                 DEFAULT_REQUEST_TTL,
             );
         }
+        self.above_desk("your clearance is desk, so a person assesses a report")?;
+        let ttl = self.question_ttl();
+        ReportDesk::new(self.state.clone()).assess(&self.reader(), &call, &self.by(), ttl)
+    }
+
+    /// Refuses, as `refusal`, a charge whose Agent works at `desk` clearance.
+    fn above_desk(&self, refusal: &str) -> Result<(), String> {
         let clearance = agents::effective(&self.state, Some(&self.operation), &self.agent)
             .map_err(|error| error.to_string())?
             .clearance;
         if clearance == "desk" {
-            return Err("your clearance is desk, so a person assesses a report".to_owned());
+            return Err(refusal.to_owned());
         }
-        let ttl = self
-            .state
+        Ok(())
+    }
+
+    /// How long a question to those who sign waits for them.
+    fn question_ttl(&self) -> std::time::Duration {
+        self.state
             .roster
             .operation(&self.operation)
             .map_or(DEFAULT_REQUEST_TTL, |operation| {
                 operation.green_ink.request_ttl()
-            });
-        ReportDesk::new(self.state.clone()).assess(&self.reader(), &call, &self.by(), ttl)
+            })
+    }
+
+    /// Answers what a person wrote on a question the charge referred, or asks it again in other
+    /// words. At `desk` clearance it only answers.
+    pub(in crate::station::server) fn answer_question(
+        &self,
+        call: &AnswerCall,
+    ) -> Result<String, String> {
+        self.operation_only()?;
+        if call.asks_again() {
+            self.above_desk(
+                "your clearance is desk, so you answer with text and a person asks the question",
+            )?;
+        }
+        ReportDesk::new(self.state.clone()).answer_question(
+            &self.reader(),
+            call,
+            &self.by(),
+            self.question_ttl(),
+        )
     }
 
     /// Opens an assessed or closed Report of the Operation again, for the reason given.
     pub(in crate::station::server) fn reopen(&self, id: &str, why: &str) -> Result<String, String> {
         self.operation_only()?;
+        self.above_desk("your clearance is desk, so a person opens a report again")?;
         ReportDesk::new(self.state.clone()).reopen(&self.reader(), id, why, &self.by())
     }
 

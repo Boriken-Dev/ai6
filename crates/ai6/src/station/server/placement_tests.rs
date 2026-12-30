@@ -415,24 +415,10 @@ fn an_account_hold_is_noted_again_when_its_reason_changes() {
     accounts::note_waiting(&state, ("k", ""), "G", "frees at 200");
     assert_eq!(waits_for(&state, "k"), ["frees at 100", "frees at 200"]);
     // A placement reason whose figures alone changed is the same reason.
-    accounts::note_unplaced(
-        &state,
-        ("p", ""),
-        "G",
-        "Station \"a\": silent for 10 seconds",
-    );
-    accounts::note_unplaced(
-        &state,
-        ("p", ""),
-        "G",
-        "Station \"a\": silent for 12 seconds",
-    );
-    accounts::note_unplaced(
-        &state,
-        ("p", ""),
-        "G",
-        "Station \"b\": silent for 12 seconds",
-    );
+    let unplaced = |why: &str| accounts::note_unplaced(&state, ("p", ""), "G", why, why);
+    unplaced("Station \"a\": silent for 10 seconds");
+    unplaced("Station \"a\": silent for 12 seconds");
+    unplaced("Station \"b\": silent for 12 seconds");
     assert_eq!(waits_for(&state, "p").len(), 2);
 }
 

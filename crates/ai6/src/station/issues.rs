@@ -386,7 +386,7 @@ pub(crate) fn poll_replies(
                     };
                     // A decision is not for the Agent to read, whoever wrote it.
                     if !reply.permitted || command.is_some() {
-                        record.state = ReplyState::Ignored;
+                        record.state = ReplyState::Withheld;
                         record.body = String::new();
                     }
                     if let Some(command) = &command {

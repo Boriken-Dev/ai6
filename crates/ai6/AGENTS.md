@@ -4550,12 +4550,14 @@ pub trait ApprovalStore {
     fn rearm_approval(&self, operation, id, rearming: &Rearming, expires_at: f64) -> io::Result<ApprovalRequest>;
         // only an expired or rejected request (a rejection stands until this reopens it);
         // AlreadyExists otherwise
-    fn enact_expired_approval(&self, operation, id, at: f64, expires_at: f64) -> io::Result<Approval>;
-        // an expired request that asked for OnExpiry::EnactRecommendation becomes an approval of its
+    fn rearm_approval_said(&self, operation, id, rearming: &Rearming, expires_at: f64, said: Option<&AuditRecord>) -> io::Result<ApprovalRequest>;
+        // rearm_approval, with `said` written in the same change; the request waits for a person again (`awaiting`)
+    fn enact_expired_approval(&self, operation, id, at: f64, expires_at: f64, said: &AuditRecord) -> io::Result<Approval>;
+        // `said` (`AuditRecord::of_expiry`) is written in the same change. InvalidInput while a person's words on it are unanswered. An expired request that asked for OnExpiry::EnactRecommendation becomes an approval of its
         // `recommended` option signed "expiry" until expires_at (the Agent is still to be told); again returns it;
         // AlreadyExists while waiting or decided otherwise, InvalidInput when it did not ask for it.
         // The caller decides whether it may: the Registry only checks the request asked
-    fn settle_expired_approval(&self, operation, id, ruling: &Ruling) -> io::Result<Option<Approval>>;
+    fn settle_expired_approval(&self, operation, id, ruling: &Ruling, said: &AuditRecord) -> io::Result<Option<Approval>>;
         // a request that stands expired at the ruling's revision is settled as it says; the signer must be EXPIRY_SIGNER
         // (InvalidInput). None when it does not stand expired any more (re-armed, decided, or settled by another call)
     fn rejected_approvals(&self, operation, since: f64) -> io::Result<Vec<Approval>>;   // rejected at since or later, newest first, at most expired_listed
@@ -7421,7 +7423,14 @@ pub fn assess(store: &dyn RegistryBackend, &Assessment, &Context) -> io::Result<
     // handling mark of `compartments` on both (audited `report.cross`); `awaiting.via` must be reachable from the
     // Report's mark. A `decision` files a green ink request (kind `decision`, target `report:ID`, filed under
     // `Context::agent`) and links it. Errors: NotFound, InvalidInput (message "only an open report" when not open)
-pub fn reopen(store, id, by, why, at) -> io::Result<Report>;      // Assessed or Closed -> Open, audited `report.reopen`
+pub fn reopen(store, id, by, why, at) -> io::Result<Report>;      // Assessed or Closed -> Open, audited `report.reopen`; a question it still waited for is withdrawn (expired and parked)
+pub fn reopen_by_person(store, id, by, why, at) -> io::Result<Report>;   // reopen, kept as an `Opening`: a charge's next question may again do what it asks of its expiry
+pub fn last_rejection(store, &Report, now) -> io::Result<Option<Rejection>>;   // the last question about it a person rejected
+pub fn show_questions(store, &mut ReportView, &Report, now);      // fills `referred` and `rejected` of one Report's content
+pub fn question_over(store, &ApprovalRequest) -> io::Result<Option<&'static str>>;   // why nothing waits for it any more
+pub fn words_refused(store, &ApprovalRequest) -> io::Result<Option<&'static str>>;   // why it takes no rework and no message: nobody answers it
+pub fn answer_question(store, operation, &QuestionAnswer { request, by, text, again: Option<AskedAgain>, at, request_ttl }) -> io::Result<ApprovalRequest>;
+    // the charge's answer to a person's words, or the question's next revision, or both; audited first
 pub fn reopen_due(store, ReportFilter, now) -> io::Result<Vec<Report>>;  // awaiting deadlines and later times that came
 pub fn sweep(store, now, &ReportSettings) -> io::Result<Swept { closed, reopened }>; // every scope
 pub fn sweep_matching(store, ReportFilter, now, &ReportSettings) -> io::Result<Swept>;
@@ -7452,10 +7461,16 @@ impl Referring<'_> { pub fn new(recommended: Option<Recommended>, reason: Option
     // `switch` = the charge's `default_on_expiry`: the mode when `asked` is None, and the only thing that lets EnactRecommendation stand
 pub fn not_enacted_under(switch: OnExpiry) -> Option<String>;   // why a recommendation is not enacted under it
 #[non_exhaustive] pub struct Referral { pub request, operation, report, by: String, pub recommended: Option<Recommended>, pub reason: Option<String>,
-    pub on_expiry: OnExpiry, pub parks_because: Option<String>, pub parked_at: Option<f64>, pub parked_because: Option<String> }
+    pub on_expiry: OnExpiry, pub parks_because: Option<String>, pub parked_at: Option<f64>, pub parked_because: Option<String>,
+    pub rejected: Option<Rejection> /* the last question about the Report a person rejected */ }
+#[non_exhaustive] pub struct Rejection { pub request: String, pub by: String, pub at: f64, pub note: Option<String> }   // Default; of(&Approval)
+#[non_exhaustive] pub struct Opening { pub report: String, pub by: String, pub at: f64 }   // new(report, by, at): when a person last opened a Report
 pub trait ReferralStore { fn keep_referral(&self, &Referral) -> io::Result<()>;   // reason within [registry.limits.approvals] note_bytes
     fn referral(&self, operation, request) -> io::Result<Option<Referral>>;
-    fn park_referral(&self, operation, request, expired_at: f64, at: f64, why: &str) -> io::Result<bool>; }   // true for the one call that parked it since that expiry
+    fn park_referral(&self, operation, request, expired_at: f64, at: f64, why: &str, said: Option<&AuditRecord>) -> io::Result<bool>;
+        // true for the one call that parked it since that expiry, which writes `said` in the same change
+    fn keep_opening(&self, &Opening) -> io::Result<()>;   fn opening(&self, report) -> io::Result<Option<Opening>>; }   // the last one
+    // both go with their Report when it is removed
 pub fn referral_of<R: ReferralStore + ?Sized>(registry: &R, status: &ApprovalStatus) -> io::Result<Option<Referral>>;
     // for showing: the parking only while the question still stands expired since then
 ```
@@ -7463,7 +7478,7 @@ pub fn referral_of<R: ReferralStore + ?Sized>(registry: &R, status: &ApprovalSta
 The Station runs `sweep_under` on every scheduler beat and `mission_settled` whenever a Mission's brief is
 finished (`station::server::assessing`), telling the charge of a Report that is open again by Cable from
 `report:clock` (ID, kind and former assessment only). The Operation's charge assesses with
-`assess_report` and `reopen_report` (and reads with `reports` and `read_report`, opened for it); both go
+`assess_report` and `reopen_report`, answers a person with `answer_question` (and reads with `reports` and `read_report`, opened for it); both go
 through the same sight check as a reader of the Report's content.
 
 ## Source items (`ai6::directorates::registry::source_items`)

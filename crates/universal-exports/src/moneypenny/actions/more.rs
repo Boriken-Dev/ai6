@@ -1003,6 +1003,8 @@ pub(super) static MORE: &[WriteTool] = &[
                       reject (with a reason), rework (a note back to the Agent), say (a message \
                       to the Agent, the request stays pending), answer (answers to a request's \
                       form), rearm (open an expired or rejected one again) or revoke an approval. \
+                      A request that carries words_refused takes neither rework nor say: \
+                      approve or reject it, with a note. \
                       Only the person signs: their Confirm is the signature, as theirs; you never do. body holds \
                       what the route takes (approve: note, option, answers, expires_in_secs; \
                       answer: answers; reject and revoke: reason; rework: note; say: text; \

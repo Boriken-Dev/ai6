@@ -542,6 +542,7 @@ impl KnowledgeStore for FileRegistry {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
             _ => {}
         }
+        self.remove_referrals_locked(&report);
         fs::remove_file(path)?;
         Ok(report)
     }

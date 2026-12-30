@@ -914,6 +914,8 @@ authorisation's `ID KINDS PATTERN`), never the Agent's reason or form answers:
 | `green_ink.expired` | `expiry` | The Station tells the Agent a request expired undecided |
 | `approval.expired.park`, `approval.expired.re_ask`, `approval.expired.enacted` | `expiry` | A request that expired undecided is parked (told as expired), asked again, or has its recommended option approved |
 | `green_ink.rearmed` | the person | A request that expired undecided waits for a decision again |
+| `green_ink.replied`, `green_ink.revised` | `charge:operation:<id>` | A charge answers a person's words on a question it referred, or asks it again in other words |
+| `approval.withdrawn` | `station:resolution` | The Report a question was asked of is opened again, and the question is taken back |
 | `class_authorization.created`, `class_authorization.revoked` | the person | A class authorisation is granted or withdrawn |
 | `class_authorization.used` | `class:<id>` | A class authorisation approves a request |
 
@@ -955,6 +957,10 @@ is refused when it asks for `enact_recommendation`), and `open` accepts it. The 
 request is filed and again at expiry; where it does not accept, the request stays parked. A step that needs no
 green ink (a referral held for a person) is enacted without that check. An approval the expiry signed is never
 read as a person's green ink: clearance changes, stewardship and promotion steps, which need a person, ignore it.
+
+A request a person wrote on (rework or a message) and nobody answered is neither enacted nor asked again at its
+expiry: it is parked, and the reason says who wrote on it. A person who re-arms it has it back in the inbox, and
+its Agent may still answer.
 
 A request that expires while its Mission is stalled is not judged then: no Station delivers a decision to
 a stalled Mission. The Mission shows that a request of it expired and waits for it (`waiting`, and an
@@ -2019,7 +2025,9 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
   run ran on the same handler, did not fail, and its provider gave it an ID, and starts a new
   Run otherwise, as it does when the provider refuses the resume; the timeline says which
   (`sleeper`, `resumed` or `started`, with the window). `resume` without `standing` is refused when
-  the roster loads.
+  the roster loads. A window is told the comments its source issue gained since the last window that
+  ended done, as untrusted text, oldest first; one that was stored without its text is not told and
+  takes no place among them. A window told of any starts exposed.
 - **A deleted standing Mission.** Deleting a standing Sleeper's Mission stops the Sleeper: a deleted
   Mission is never started again. The Operation's retention passes over it while the Sleeper is not
   disabled, so only a person deletes it. The list names it

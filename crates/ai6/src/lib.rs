@@ -324,7 +324,7 @@ pub use directorates::registry::principals::{PrincipalRecord, PrincipalStore};
 pub use directorates::registry::quarantine::Quarantine;
 pub use directorates::registry::ready::{NotReady, NotReadyKind, Readiness, SchemaMove};
 pub use directorates::registry::referrals::{
-    Recommended, Referral, ReferralStore, Referring, referral_of,
+    Opening, Recommended, Referral, ReferralStore, Referring, Rejection, referral_of,
 };
 pub use directorates::registry::runs::{
     Collected, Evidence, EvidenceFlag, FinalReport, Freshness, Judging, MissionVerdict, NewRun,

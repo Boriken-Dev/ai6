@@ -870,11 +870,22 @@ mod tests {
 
     /// [`standing_state`], the Sleeper's prompt saying how [`testing::MockStandingHandler`] goes.
     fn order_state(root: &std::path::Path, prompt: &str, resume: bool) -> DaemonState {
+        equipped_state(root, prompt, resume, "[]")
+    }
+
+    /// [`order_state`], whose Sleeper names `loadouts`, a TOML list.
+    fn equipped_state(
+        root: &std::path::Path,
+        prompt: &str,
+        resume: bool,
+        loadouts: &str,
+    ) -> DaemonState {
         let mut state = test_state(
             root,
             &format!(
                 "[operation.G.sleepers.nightly]\nschedule = \"0 3 * * *\"\ntitle = \"Tidy\"\n\
-                 prompt = \"{prompt}\"\nagent = \"007\"\nstanding = true\nresume = {resume}\n"
+                 prompt = \"{prompt}\"\nagent = \"007\"\nstanding = true\nresume = {resume}\n\
+                 loadouts = {loadouts}\n"
             ),
             "[agent.007]\nhandler = \"mock-standing\"\n",
         );
@@ -914,18 +925,16 @@ mod tests {
 
     /// Fires the window at `window` and runs its run to its end; the standing Mission.
     async fn run_window(state: &DaemonState, window: i64, warned: &mut BTreeSet<String>) -> String {
-        assert_eq!(
-            fire_due_sleepers(
-                state.intake.as_ref(),
-                &state.roster,
-                "test",
-                window + 60,
-                warned
-            ),
-            1,
-            "window {}",
-            window_label(window)
+        let none = Default::default();
+        let catalog = state.station.credentials.catalog().unwrap_or(&none);
+        let fired = crate::station::sources::fire_due_sleepers_with(
+            state.intake.as_ref(),
+            (&state.roster, catalog),
+            "test",
+            window + 60,
+            warned,
         );
+        assert_eq!(fired, 1, "window {}", window_label(window));
         run_attempt(state).await
     }
 
@@ -1774,6 +1783,66 @@ mod tests {
             gate.is_exposed(),
             "a source a Run read itself stays: {sources:?}"
         );
+        stop(&state);
+    }
+
+    /// A window told of other people's comments starts exposed, so what an exposed Run may not hold
+    /// is not issued to it.
+    #[cfg(feature = "cables-mcp")]
+    #[tokio::test]
+    async fn a_window_told_of_comments_is_exposed_before_its_credentials_are_issued() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = equipped_state(root.path(), "Tidy the tree.", false, "[\"007\"]");
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .loadouts(
+                crate::directorates::q::LoadoutCatalog::from_text(
+                    crate::bootstrap::format::Format::Toml,
+                    "[loadout.007]\nsecrets = [\"forge-token\"]\n",
+                )
+                .unwrap()
+                .into_builder()
+                .default_secret_provider("fake-secrets")
+                .build(),
+            )
+            .build();
+        let mut warned = BTreeSet::new();
+        let mission = run_window(&state, FIRST, &mut warned).await;
+        let comment = crate::directorates::registry::mission_issues::IssueReply {
+            id: "c-1".to_owned(),
+            mission_id: mission.clone(),
+            tracker: "gh".to_owned(),
+            item: "o/r#1".to_owned(),
+            author_id: "1".to_owned(),
+            author: "ann".to_owned(),
+            body: "please also fix the docs".to_owned(),
+            created: "2026-10-26T00:00:00Z".to_owned(),
+            state: crate::directorates::registry::mission_issues::ReplyState::Ignored,
+            operator: false,
+        };
+        assert!(state.intake.store_issue_reply(&comment).unwrap());
+        run_window(&state, FIRST + DAY, &mut warned).await;
+
+        let briefed: Vec<String> = testing::BRIEFS
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(of, _)| *of == mission)
+            .map(|(_, context)| context.join("\n"))
+            .collect();
+        let withheld = "withheld these secrets from its environment: forge-token";
+        assert!(!briefed[0].contains(withheld), "{}", briefed[0]);
+        assert!(briefed[1].contains("please also fix the docs"));
+        assert!(briefed[1].contains(withheld), "{}", briefed[1]);
+        let ran = runs(&state, &mission);
+        let sources = |run: &RunRecord| -> Vec<String> {
+            let exposures = run.exposure.iter();
+            exposures.map(|each| each.source.clone()).collect()
+        };
+        assert_eq!(sources(&ran[0]), [""; 0]);
+        assert_eq!(sources(&ran[1]), ["issue:gh"]);
         stop(&state);
     }
 

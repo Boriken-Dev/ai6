@@ -483,6 +483,8 @@ struct Seen {
     options: Vec<(String, String, String)>,
     /// The revision she read; a decision proposed on it names it.
     revision: u32,
+    /// Why it takes no words of the person's, when it takes none.
+    words_refused: Option<String>,
     digest: String,
 }
 
@@ -503,6 +505,7 @@ struct Waiting {
     options: Vec<WaitingOption>,
     /// Left out of a request's record while it is the first.
     revision: Option<u32>,
+    words_refused: Option<String>,
 }
 
 /// The step a request asks for and what it is on.
@@ -626,6 +629,7 @@ async fn read_request(
             expires_at: seen.expires_at,
             options,
             revision: seen.revision.unwrap_or(1),
+            words_refused: seen.words_refused,
             digest: crate::moneypenny::digest(
                 &serde_json::to_string(&found).map_err(|error| error.to_string())?,
             ),
@@ -644,6 +648,7 @@ async fn read_request(
         expires_at: front.expires_at,
         options: Vec::new(),
         revision: front.revision.unwrap_or(1),
+        words_refused: None,
         digest: crate::moneypenny::digest(&markdown),
     })
 }
@@ -663,6 +668,11 @@ async fn green_ink(
     let seen = read_request(gateway, bearer, operation, request)
         .await
         .map_err(refused)?;
+    if matches!(change, GreenInkDecision::Rework | GreenInkDecision::Say)
+        && let Some(why) = &seen.words_refused
+    {
+        return Err(refused(why));
+    }
     let body = draft.call.body.clone().unwrap_or_default();
     let target = match decision.option.as_deref() {
         Some(option) => {

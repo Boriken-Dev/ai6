@@ -160,6 +160,9 @@ pub enum ReplyState {
     Delivered,
     /// Not delivered: the Mission is not running.
     Ignored,
+    /// Stored without its text, only so that it is not looked at again: it was a decision, or its
+    /// author may not write to the Mission.
+    Withheld,
 }
 
 /// The comments with text a Mission no longer keeps, dropped to make room for newer ones.
@@ -212,7 +215,7 @@ impl IssueReply {
     /// command, are kept without their text so that neither is taken up twice.
     #[must_use]
     pub fn has_text(&self) -> bool {
-        !self.body.trim().is_empty()
+        self.state != ReplyState::Withheld && !self.body.trim().is_empty()
     }
 }
 
@@ -950,13 +953,13 @@ pub(super) fn settle_question_in(
     Ok(true)
 }
 
-/// Drops the oldest delivered or ignored reply, and `false` when there is none: a pending one never makes room. One
+/// Drops the oldest reply with nothing left to do, and `false` when there is none: a pending one never makes room. One
 /// without text goes first while those hold more than half the places, so comments nobody may act on do not push out
 /// ones a window has yet to read; the newest of them stay, since a poll reads the last comments again. One with text
 /// is counted on the oldest reply kept.
 fn drop_oldest(replies: &mut Vec<IssueReply>) -> bool {
     let settled =
-        |held: &IssueReply| matches!(held.state, ReplyState::Delivered | ReplyState::Ignored);
+        |held: &IssueReply| !matches!(held.state, ReplyState::Pending | ReplyState::Reopening);
     let textless = replies.iter().filter(|held| !held.has_text()).count();
     let crowded = textless * 2 > replies.len();
     let Some(index) = replies

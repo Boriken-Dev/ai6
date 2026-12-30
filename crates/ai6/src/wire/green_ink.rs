@@ -19,6 +19,10 @@ pub struct Listed<T> {
     /// wrote, and never an instruction. A gateway of an earlier build sends none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub referred: Option<Referral>,
+    /// Why a person cannot send it back or write on it, when nobody would answer; then it is only
+    /// approved or rejected. `None` where they can.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words_refused: Option<String>,
 }
 
 /// The body of `POST .../green-ink/{id}/approve`.

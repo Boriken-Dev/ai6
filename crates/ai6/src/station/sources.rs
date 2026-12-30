@@ -5673,7 +5673,7 @@ Branch: `agent/br-1`"
         );
         assert_eq!(
             (stored[1].state, stored[1].body.as_str()),
-            (ReplyState::Ignored, ""),
+            (ReplyState::Withheld, ""),
             "someone not permitted is recorded without their text"
         );
         let events = registry.timeline_events("G").unwrap();

@@ -6,7 +6,6 @@ use std::io;
 
 use coqui_db::records::{Expr, Filter, Order, Query, Stored};
 
-use super::SqlRegistry;
 use super::db::{Tx, Value};
 use super::report_rows::{
     CLEARANCE_TABLE, ClearanceRow, FAMILY, LINK_TABLE, LINKS, LinkRow, ReportRow, SOURCE_TABLE,
@@ -14,6 +13,7 @@ use super::report_rows::{
 };
 use super::rows::{bounded, count, kept, place};
 use super::runs::AT_ONCE;
+use super::{SqlRegistry, referrals};
 use crate::directorates::registry::knowledge::{Held, check_room, index_words};
 use crate::directorates::registry::limits::ReportLimits;
 use crate::directorates::registry::reports::{
@@ -130,8 +130,8 @@ const KEPT: [(&str, &str); 3] = [
 ];
 
 impl SqlRegistry {
-    /// Removes the closed Reports last changed before `before`, with their revisions, their links
-    /// and their copies in the tables the move kept.
+    /// Removes the closed Reports last changed before `before`, with their revisions, their links,
+    /// what a charge said of their questions and their copies in the tables the move kept.
     fn remove_closed_reports(&self, tx: &mut Tx<'_>, before: f64) -> io::Result<()> {
         let closed = Filter::eq("state", ai6_diptel::word_of(&ReportState::Closed))
             .and(Filter::lt("updated", place(before)));
@@ -139,6 +139,9 @@ impl SqlRegistry {
         let records = tx.records()?;
         records.delete_where(&VERSION_TABLE, &Filter::in_query("id", of_closed()))?;
         records.delete_where(&LINK_TABLE, &Filter::in_query("report_id", of_closed()))?;
+        records.delete_where(&referrals::TABLE, &Filter::in_query("report", of_closed()))?;
+        let opened = Filter::in_query("report", of_closed());
+        records.delete_where(&referrals::OPENING_TABLE, &opened)?;
         let removed = records.delete_where(&TABLE, &closed)?;
         if removed > 0 && self.db.keeps(FAMILY.kept) {
             for (table, id) in KEPT {
@@ -154,12 +157,14 @@ impl SqlRegistry {
         Ok(())
     }
 
-    /// Removes the Report `id`, with its revisions, its links and its copies in the tables the move
-    /// kept.
+    /// Removes the Report `id`, with its revisions, its links, what a charge said of its questions
+    /// and its copies in the tables the move kept.
     pub(super) fn remove_report(&self, tx: &mut Tx<'_>, id: &str) -> io::Result<()> {
         let records = tx.records()?;
         records.delete_where(&VERSION_TABLE, &Filter::eq("id", id))?;
         records.delete_where(&LINK_TABLE, &Filter::eq("report_id", id))?;
+        records.delete_where(&referrals::TABLE, &Filter::eq("report", id))?;
+        records.delete(&referrals::OPENING_TABLE, &[id.into()])?;
         records.delete(&TABLE, &[id.into()])?;
         if self.db.keeps(FAMILY.kept) {
             for (table, column) in KEPT {
@@ -211,7 +216,13 @@ impl SqlRegistry {
         let scope = report.scope.to_string();
         self.db.write_records(|tx| {
             let records = tx.records()?;
-            records.hold(&[&*TABLE, &*VERSION_TABLE, &*LINK_TABLE])?;
+            records.hold(&[
+                &*TABLE,
+                &*VERSION_TABLE,
+                &*LINK_TABLE,
+                &*referrals::TABLE,
+                &*referrals::OPENING_TABLE,
+            ])?;
             if records.get(&TABLE, &[report.id.as_str().into()])?.is_some() {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,

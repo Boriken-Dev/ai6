@@ -338,7 +338,7 @@ pub(crate) async fn list(
             match reply.state {
                 ReplyState::Delivered => counts.delivered += 1,
                 ReplyState::Pending | ReplyState::Reopening => counts.pending += 1,
-                ReplyState::Ignored => counts.ignored += 1,
+                ReplyState::Ignored | ReplyState::Withheld => counts.ignored += 1,
             }
         }
         Ok(MissionIssues {
