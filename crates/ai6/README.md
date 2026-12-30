@@ -80,7 +80,8 @@ ai6 sleeper [--config PATH] renew OPERATION NAME
 ai6 quarantine [--config PATH] list|add|release ...
 ai6 pools [--config PATH] list
 ai6 pools [--config PATH] add-login POOL ACCOUNT --handler HANDLER [--from DIR] [--station STATION]... [--replace]
-ai6 pools [--config PATH] add-station|remove-station POOL ACCOUNT STATION
+ai6 pools [--config PATH] add-station POOL ACCOUNT STATION|--every
+ai6 pools [--config PATH] remove-station POOL ACCOUNT STATION
 ai6 pools [--config PATH] remove-login POOL ACCOUNT [--sign-out]
 ai6 config path [--config PATH]
 ai6 config public [--output PATH] [--config PATH]

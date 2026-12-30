@@ -5,6 +5,7 @@
 
 mod access_admin;
 mod account_pins;
+mod account_sign_in;
 mod accounts;
 mod agents;
 mod api_error;
@@ -437,6 +438,8 @@ pub struct Gateway {
     relay: Option<Arc<relay::Relay>>,
     /// Where each Station's link is up, as the other gateways noted it.
     station_notes: Option<relay::Mirror<station_link::LinkUp>>,
+    /// Tells this gateway's connections that a sign-in to an account moved on.
+    account_sign_ins: Arc<account_sign_in::Moved>,
     /// What this gateway last read of the Stations' check-ins.
     check_ins: Arc<std::sync::Mutex<station_link::CheckIns>>,
     /// What the gateways sharing the Registry know of each other's Runs; none without a Registry.

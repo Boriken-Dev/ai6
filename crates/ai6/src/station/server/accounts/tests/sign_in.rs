@@ -78,7 +78,7 @@ pub(super) fn seal(state: &DaemonState, vault: &Vault, signed: &SignedIn, replac
         "tester",
         &reference(),
         account,
-        signed,
+        &signed.to_login(),
         SignInTo {
             holders: Holders::Named(&[
                 Recipient::named(state.station_id.as_str()),
@@ -559,7 +559,7 @@ fn only_an_account_that_signs_in_takes_a_sign_in_and_one_it_holds_is_replaced_on
             "tester",
             &reference(),
             account,
-            signed,
+            &signed.to_login(),
             to(replace),
             at as f64,
         )
@@ -602,7 +602,7 @@ fn only_an_account_that_signs_in_takes_a_sign_in_and_one_it_holds_is_replaced_on
         "tester",
         &AccountRef::new("gw", "k"),
         keyed.pool("gw").unwrap().get("k").unwrap(),
-        &signed,
+        &signed.to_login(),
         to(false),
         START as f64,
     )
@@ -777,7 +777,7 @@ fn a_replacement_made_during_a_renewal_survives_it() {
                 "person",
                 &reference(),
                 account,
-                &fresh,
+                &fresh.to_login(),
                 SignInTo {
                     holders: Holders::Named(&stations),
                     replace: true,
@@ -979,7 +979,7 @@ fn credentials_are_sealed_to_nobody_already_holding_them_unless_asked_and_replac
         "tester",
         &reference(),
         account,
-        &two,
+        &two.to_login(),
         SignInTo {
             holders: Holders::AsNow,
             replace: true,
@@ -999,7 +999,7 @@ fn credentials_are_sealed_to_nobody_already_holding_them_unless_asked_and_replac
         "tester",
         &unheld,
         account,
-        &two,
+        &two.to_login(),
         SignInTo {
             holders: Holders::AsNow,
             replace: true,

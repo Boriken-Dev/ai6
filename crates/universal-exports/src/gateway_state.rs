@@ -144,6 +144,7 @@ impl Gateway {
             waits: Arc::default(),
             relay: None,
             station_notes: None,
+            account_sign_ins: Arc::default(),
             check_ins: Arc::default(),
             shared: None,
         }

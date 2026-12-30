@@ -20,8 +20,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use coqui_acp_api::guatiao::Status;
-use coqui_acp_api::guatiao::library::ProviderError;
-use coqui_acp_api::{AccountGrant, AccountProvider, Credentials, ProcessSpawner, RenewRequest};
+use coqui_acp_api::guatiao::library::{Object, ProviderError};
+use coqui_acp_api::{
+    AccountGrant, AccountProvider, Credentials, LoginMethodInfo, LoginOutcome, LoginPrompter,
+    LoginRequest, ProcessSpawner, RenewRequest,
+};
 use coqui_acp_claude::{AccountSettings as ClaudeSettings, ClaudeAccounts};
 use coqui_acp_codex::{AccountSettings as CodexSettings, CodexAccounts};
 use coqui_acp_harness::LocalSpawner;
@@ -31,16 +34,72 @@ use crate::directorates::q::sign_in::{ADDRESS_CHANGED, SignedIn};
 use crate::directorates::q::{Account, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE, SIGN_IN_FILE};
 use crate::station::plugins::Plugins;
 
+/// The programs of the harnesses whose logins AI6 makes and renews; the one named like its handler, on the `PATH`, for
+/// each that is not set.
+#[derive(Debug, Clone, Default)]
+pub struct HarnessPrograms {
+    claude: Option<String>,
+    codex: Option<String>,
+}
+
+impl HarnessPrograms {
+    /// `claude` and `codex`, found on the `PATH`.
+    pub const DEFAULT: Self = Self {
+        claude: None,
+        codex: None,
+    };
+
+    /// Runs `executable` for Claude Code.
+    #[must_use]
+    pub fn claude(mut self, executable: impl Into<String>) -> Self {
+        self.claude = Some(executable.into());
+        self
+    }
+
+    /// Runs `executable` for Codex.
+    #[must_use]
+    pub fn codex(mut self, executable: impl Into<String>) -> Self {
+        self.codex = Some(executable.into());
+        self
+    }
+
+    /// The program set for `harness`.
+    pub(crate) fn chosen(&self, harness: Harness) -> Option<&str> {
+        match harness {
+            Harness::Claude => self.claude.as_deref(),
+            Harness::Codex => self.codex.as_deref(),
+        }
+    }
+
+    /// `harness`'s account provider over its program, whose commands take `timeout` at the longest.
+    fn provider(&self, harness: Harness, timeout: Duration) -> Box<dyn AccountProvider> {
+        let limit = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
+        let executable = self.chosen(harness).unwrap_or(harness.program()).to_owned();
+        match harness {
+            Harness::Claude => Box::new(ClaudeAccounts::new(ClaudeSettings {
+                executable,
+                command_timeout_ms: limit,
+                ..ClaudeSettings::default()
+            })),
+            Harness::Codex => Box::new(CodexAccounts::new(CodexSettings {
+                executable,
+                command_timeout_ms: limit,
+                ..CodexSettings::default()
+            })),
+        }
+    }
+}
+
 /// The harness a login belongs to.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Harness {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Harness {
     Claude,
     Codex,
 }
 
 impl Harness {
     /// The harness whose own login file `account` keeps, and that file, when it keeps one.
-    fn of(account: &Account) -> Option<(Self, &'static str)> {
+    pub(crate) fn of(account: &Account) -> Option<(Self, &'static str)> {
         let files = account.login_files();
         if files.iter().any(|file| file == CLAUDE_LOGIN_FILE) {
             Some((Self::Claude, CLAUDE_LOGIN_FILE))
@@ -51,8 +110,58 @@ impl Harness {
         }
     }
 
+    /// The harness the handler `id` runs, when its login is one a pool keeps.
+    pub(crate) fn named(id: &str) -> Option<Self> {
+        match id {
+            "claude" => Some(Self::Claude),
+            "codex" => Some(Self::Codex),
+            _ => None,
+        }
+    }
+
+    /// The program it is, by the name its handler starts it with.
+    pub(crate) fn program(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+        }
+    }
+
+    /// The file its login is kept in, relative to a home.
+    pub(crate) fn file(self) -> &'static str {
+        match self {
+            Self::Claude => CLAUDE_LOGIN_FILE,
+            Self::Codex => CODEX_LOGIN_FILE,
+        }
+    }
+
+    /// The ways to sign in that make the login a pool of it keeps, as its provider lists them. Those that make another
+    /// kind (a key of the console, a token) are left out: no login file comes of them.
+    pub(crate) fn methods(self) -> Vec<LoginMethodInfo> {
+        let mut logins = match self {
+            Self::Claude => coqui_acp_claude::accounts::offer().logins,
+            Self::Codex => coqui_acp_codex::accounts::offer().logins,
+        };
+        logins.retain(|login| login.produces == self.kind().0);
+        logins
+    }
+
+    /// Runs the sign-in `request` asks for with its program, and answers what it made.
+    pub(crate) fn login(
+        self,
+        programs: &HarnessPrograms,
+        request: LoginRequest,
+        spawner: Object<dyn ProcessSpawner>,
+        prompter: Object<dyn LoginPrompter>,
+    ) -> Result<LoginOutcome, ProviderError> {
+        let limit = Duration::from_millis(request.timeout_ms);
+        programs
+            .provider(self, limit)
+            .login(request, spawner, prompter)
+    }
+
     /// The kind of account the provider keeps this login as, and the credential key holding its file.
-    fn kind(self) -> (&'static str, &'static str) {
+    pub(crate) fn kind(self) -> (&'static str, &'static str) {
         match self {
             Self::Claude => (
                 coqui_acp_claude::accounts::LOGIN,
@@ -80,18 +189,23 @@ impl fmt::Debug for Providers {
 /// sign-in made through that provider, and every other login, and every sign-out, by the account's own commands.
 #[derive(Debug, Clone, Default)]
 pub struct ProviderRenewer {
-    claude: Option<String>,
-    codex: Option<String>,
+    programs: HarnessPrograms,
     providers: Option<Providers>,
 }
 
 impl ProviderRenewer {
     /// The providers' own programs: `claude` and `codex`, found on the `PATH`.
     pub const DEFAULT: Self = Self {
-        claude: None,
-        codex: None,
+        programs: HarnessPrograms::DEFAULT,
         providers: None,
     };
+
+    /// Renews the harnesses' logins with `programs`.
+    #[must_use]
+    pub fn programs(mut self, programs: HarnessPrograms) -> Self {
+        self.programs = programs;
+        self
+    }
 
     /// Renews the credentials a provider's sign-in made through the account providers `plugins` has loaded. Without
     /// them such an account is not renewed, and the round says so.
@@ -104,14 +218,14 @@ impl ProviderRenewer {
     /// Renews a Claude Code login with the program `executable` instead of `claude`.
     #[must_use]
     pub fn claude_program(mut self, executable: impl Into<String>) -> Self {
-        self.claude = Some(executable.into());
+        self.programs = self.programs.claude(executable);
         self
     }
 
     /// Renews a Codex login with the program `executable` instead of `codex`.
     #[must_use]
     pub fn codex_program(mut self, executable: impl Into<String>) -> Self {
-        self.codex = Some(executable.into());
+        self.programs = self.programs.codex(executable);
         self
     }
 
@@ -142,28 +256,11 @@ impl ProviderRenewer {
             .credentials(credentials)
             .state_dir(dir.to_string_lossy());
         let spawner = LocalSpawner::new().files(dir).into_object();
-        let limit = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
-        let request = RenewRequest::new(grant);
         // Renewed or not, the files decide: a login the harness left as it was is `Unchanged`
         // to the round, and one it lost is a refusal here.
-        match harness {
-            Harness::Claude => {
-                let settings = ClaudeSettings {
-                    executable: self.claude.clone().unwrap_or_else(|| "claude".to_owned()),
-                    command_timeout_ms: limit,
-                    ..ClaudeSettings::default()
-                };
-                ClaudeAccounts::new(settings).renew(request, spawner)?;
-            }
-            Harness::Codex => {
-                let settings = CodexSettings {
-                    executable: self.codex.clone().unwrap_or_else(|| "codex".to_owned()),
-                    command_timeout_ms: limit,
-                    ..CodexSettings::default()
-                };
-                CodexAccounts::new(settings).renew(request, spawner)?;
-            }
-        }
+        self.programs
+            .provider(harness, timeout)
+            .renew(RenewRequest::new(grant), spawner)?;
         Ok(())
     }
 }

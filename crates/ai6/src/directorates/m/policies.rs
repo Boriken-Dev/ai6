@@ -2040,6 +2040,7 @@ impl EffectivePolicy {
             secret_prompts: limits.secret_prompts.clone(),
             relay: limits.relay.clone(),
             moved_credentials: limits.moved_credentials.clone(),
+            account_sign_ins: limits.account_sign_ins.clone(),
             negotiate: limits.negotiate.clone(),
             ..Default::default()
         };

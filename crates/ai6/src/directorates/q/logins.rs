@@ -141,7 +141,7 @@ impl LoginFiles {
         Zeroizing::new(serde_json::to_string(&files).expect("filenames and base64 serialize"))
     }
 
-    pub(super) fn from_value(value: &str) -> Option<Self> {
+    pub(crate) fn from_value(value: &str) -> Option<Self> {
         let base64 = base64::engine::general_purpose::STANDARD;
         let files: BTreeMap<String, EncodedLoginFile> = serde_json::from_str(value).ok()?;
         let mut login = Self(BTreeMap::new());

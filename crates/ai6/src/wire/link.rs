@@ -19,6 +19,7 @@ use guatiao::{Bytes, FromValue, FromWalk, Schema, ToValue, Walk};
 use serde::{Deserialize, Serialize};
 
 use super::RunRegistration;
+use crate::directorates::registry::accounts::AccountRef;
 
 /// The link stream token a Station opens to publish Runs.
 pub const DIPTEL: &str = "diptel/1";
@@ -183,6 +184,10 @@ pub enum Publish {
         /// Its height, in lines.
         rows: u16,
     },
+    /// The Station sealed a newer revision of an account's login: the gateway tells the other Stations that hold it
+    /// ([`Order::LoginMoved`]). There is no HTTP route for it: a Station without a link leaves it to their polls. A
+    /// gateway that does not know it answers 400 and keeps the link.
+    LoginMoved(AccountRef),
 }
 
 /// The gateway's answer to one [`Publish`]. `status` is the status the HTTP route answers, so a
@@ -212,6 +217,9 @@ pub enum Order {
         /// The Run.
         run_id: String,
     },
+    /// Another Station sealed a newer revision of this account's login; the frame is empty. A Station that keeps homes
+    /// of it takes the revision now and not at its next poll.
+    LoginMoved(AccountRef),
 }
 
 /// One message of an `orders/1` stream: an [`Order`] and the guatiao frame it carries.
@@ -235,6 +243,8 @@ pub enum Done {
         /// Whether a terminal of the Station took it.
         taken: bool,
     },
+    /// The Station looked at its homes for the login that moved.
+    LoginMoved,
 }
 
 /// A message in guatiao's wire form, which is what every message of the link is sent as.
@@ -325,6 +335,12 @@ mod tests {
             Some("not now".to_owned()),
         )));
         round(&Done::Input { taken: true });
+        round(&Publish::LoginMoved(AccountRef::new("claude", "work")));
+        round(&Handed {
+            order: Order::LoginMoved(AccountRef::new("claude", "work")),
+            frame: Bytes(Vec::new()),
+        });
+        round(&Done::LoginMoved);
         round(&LinkDocument {
             transports: vec![Transport::WebTransport { port: 4433 }, Transport::WebSocket],
         });

@@ -20,7 +20,6 @@ use super::logins::{
 };
 use super::pools::Account;
 use super::sealing::{Recipient, Vault, VaultError};
-use super::sign_in::SignedIn;
 use crate::directorates::registry::accounts::{AccountRef, LoginRequest, LoginRequestAction};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::SealedExpect;
@@ -38,7 +37,7 @@ pub enum AdminError {
     NoLogin,
     /// This Station is not one the login is sealed to, so it cannot open it.
     NotHolder,
-    /// The account's credentials are not the ones a provider's sign-in makes (`credentials = "sign-in"`).
+    /// What a sign-in made is not what the account keeps as its login.
     NotSignIn,
     /// The account's credentials are a provider's sign-in, which holds no login files to add.
     SignInAccount,
@@ -63,7 +62,7 @@ impl fmt::Display for AdminError {
             Self::NoLogin => f.write_str("the account holds no login"),
             Self::SignInAccount => f.write_str("the account takes its credentials from its provider's sign-in and keeps no login files: run `ai6 pools sign-in POOL ACCOUNT`, which adds the sign-in"),
             Self::NoneCertified => f.write_str("the login is for every Station with a certificate, and no Station holds one: certify them (https://boriken-dev.github.io/ai6/certificate-trust/#step-6), or name the Stations"),
-            Self::NotSignIn => f.write_str("the account's credentials are not a provider's sign-in: set `credentials = \"sign-in\"` on it"),
+            Self::NotSignIn => f.write_str("the account does not keep what this sign-in made: set `credentials = \"sign-in\"` on it, or for a Claude or Codex login name its file in `files`"),
             Self::NotHolder => f.write_str("this Station is not one the login is sealed to"),
             Self::NoSignOut => f.write_str("the account declares no `logout_command`, so it cannot be signed out at its provider; nothing was changed"),
             Self::SignOut(why) => write!(f, "signing out failed ({why}); the login was kept"),
@@ -298,12 +297,13 @@ pub struct SignInTo<'a> {
     pub replace: bool,
 }
 
-/// Seals the credentials a provider's sign-in made as `account`'s, to `to.holders`. The act is audited first, with the Stations it seals to; nothing is printed or
-/// returned of the credentials.
+/// Seals `made`, the login a sign-in of a person made, as `account`'s, to `to.holders`: the credentials of an account
+/// that signs in, or the files of a harness's own login. The act is audited first, with the Stations it seals to;
+/// nothing is printed or returned of the login.
 ///
 /// # Errors
 ///
-/// [`AdminError::NotSignIn`] when `declared` does not take its credentials from a sign-in, [`AdminError::Exists`]
+/// [`AdminError::NotSignIn`] when `made` is not the login `declared` keeps, [`AdminError::Exists`]
 /// without `replace` when the account already holds one (also when one was sealed since it was looked at),
 /// [`AdminError::NoneCertified`], the audit, or a named Station that is uncertified or has no usable key.
 pub fn add_sign_in(
@@ -311,11 +311,13 @@ pub fn add_sign_in(
     actor: &str,
     account: &AccountRef,
     declared: &Account,
-    signed: &SignedIn,
+    made: &LoginFiles,
     to: SignInTo<'_>,
     now: f64,
 ) -> Result<u64, AdminError> {
-    if !declared.signs_in() {
+    let mut files: Vec<&str> = declared.login_files().iter().map(String::as_str).collect();
+    files.sort_unstable();
+    if files.is_empty() || !made.files().eq(files) {
         return Err(AdminError::NotSignIn);
     }
     let registry = vault.registry();
@@ -326,10 +328,11 @@ pub fn add_sign_in(
     audit_first(
         registry,
         actor,
-        if to.replace {
-            "pool.sign_in.replace"
-        } else {
-            "pool.sign_in.add"
+        match (declared.signs_in(), to.replace) {
+            (true, true) => "pool.sign_in.replace",
+            (true, false) => "pool.sign_in.add",
+            (false, true) => "pool.login.replace",
+            (false, false) => "pool.login.add",
         },
         "",
         &format!("{account} stations={}", named(&stations, every)),
@@ -343,11 +346,9 @@ pub fn add_sign_in(
         SealedExpect::Absent
     };
     sealing_for(vault, account, every, || {
-        seal_login(vault, account, &signed.to_login(), &stations, expect, now).map_err(|error| {
-            match error {
-                LoginError::Vault(VaultError::Conflict { .. }) => AdminError::Exists,
-                other => other.into(),
-            }
+        seal_login(vault, account, made, &stations, expect, now).map_err(|error| match error {
+            LoginError::Vault(VaultError::Conflict { .. }) => AdminError::Exists,
+            other => other.into(),
         })
     })
 }

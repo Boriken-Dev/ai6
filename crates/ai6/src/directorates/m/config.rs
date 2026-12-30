@@ -1344,6 +1344,10 @@ pub struct UnexRecord {
     #[schema(title = "Moved credentials")]
     #[map(default)]
     pub moved_credentials: super::unex_limits::UnexMovedCredentialLimits,
+    /// `[account_sign_ins]`: sign-ins to pool accounts that people run from their screen.
+    #[schema(title = "Signing in to pool accounts")]
+    #[map(default)]
+    pub account_sign_ins: super::unex_limits::UnexAccountSignInLimits,
     /// `[negotiate]`: signing in with the Kerberos ticket the client's machine already holds.
     #[schema(title = "Single sign-on")]
     #[map(default)]
@@ -1471,6 +1475,7 @@ impl Default for UnexRecord {
             secret_prompts: Default::default(),
             relay: Default::default(),
             moved_credentials: Default::default(),
+            account_sign_ins: Default::default(),
             negotiate: Default::default(),
             passkey: Default::default(),
         }
@@ -1509,6 +1514,7 @@ impl UnexRecord {
         running.secret_prompts = latest.secret_prompts.clone();
         running.relay = latest.relay.clone();
         running.moved_credentials = latest.moved_credentials.clone();
+        running.account_sign_ins = latest.account_sign_ins.clone();
         running.negotiate = super::unex_limits::UnexNegotiate {
             binding_certificate: self.negotiate.binding_certificate.clone(),
             ..latest.negotiate.clone()
@@ -1552,6 +1558,7 @@ impl UnexRecord {
             secret_prompts: self.secret_prompts.clone(),
             relay: self.relay.clone(),
             moved_credentials: self.moved_credentials.clone(),
+            account_sign_ins: self.account_sign_ins.clone(),
             negotiate: self.negotiate.clone(),
         }
     }

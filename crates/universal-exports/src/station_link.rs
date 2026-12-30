@@ -56,10 +56,12 @@ use coqui_transport_web::Channel;
 use tokio::runtime::Handle;
 
 use super::*;
+use crate::account_sign_in::{self, Said};
 use crate::browser_link::{message_bytes, mux_record_bytes, record_bytes, spawn_link};
 use crate::moneypenny::links::socket::SocketChannel;
 use crate::moneypenny::mcp::shown_name;
 use crate::node_link::{self, Opener};
+use crate::relay::MailBody;
 use crate::station_auth::StationCaller;
 
 /// The least a pump waits for work, so a setting of zero cannot make it spin.
@@ -915,7 +917,7 @@ fn publishing(
 
 /// Runs `future` on the gateway's runtime and waits for it on this thread; `None` once the runtime
 /// is gone, which ends whatever loop asked.
-fn on_runtime<T: Send + 'static>(
+pub(crate) fn on_runtime<T: Send + 'static>(
     runtime: &Handle,
     future: impl std::future::Future<Output = T> + Send + 'static,
 ) -> Option<T> {
@@ -987,12 +989,51 @@ fn publish_one(
                 columns,
                 rows,
             } => status(size_for_station(&gateway, &caller, &token, run_id, (columns, rows)).await),
+            Publish::LoginMoved(account) => status(login_moved(&gateway, &station, account).await),
         }
     });
     answered.unwrap_or(Reply {
         status: StatusCode::SERVICE_UNAVAILABLE.as_u16(),
         registered: None,
     })
+}
+
+/// Tells the other Stations that hold `account`'s login, and whose link is up, that `station` wrote it anew. One that
+/// is not told finds it at its next look at the Registry.
+async fn login_moved(
+    gateway: &Gateway,
+    station: &str,
+    account: ai6::AccountRef,
+) -> Result<(), ApiError> {
+    let (Some(registry), Some(relay)) = (gateway.registry.clone(), gateway.relay.clone()) else {
+        return Err(ApiError::unavailable());
+    };
+    let named = account.clone();
+    let holders = tokio::task::spawn_blocking(move || registry.accounts())
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::unavailable())?
+        .into_iter()
+        .find(|state| state.account == named)
+        .and_then(|state| state.login)
+        .map(|login| login.stations)
+        .unwrap_or_default();
+    // A Station speaks for the logins it holds and no others.
+    if !holders.iter().any(|holder| holder == station) {
+        return Err(ApiError::forbidden());
+    }
+    for holder in holders.iter().filter(|holder| *holder != station) {
+        if !gateway.station_linked(holder) {
+            continue;
+        }
+        let body = MailBody::LoginMoved {
+            account: account.clone(),
+        };
+        if let Err(error) = relay.send(&account_sign_in::post(holder), &body).await {
+            tracing::debug!("Station {holder} was not told of a login that moved: {error}");
+        }
+    }
+    Ok(())
 }
 
 /// Whether orders may still go to the Station on this link.
@@ -1024,22 +1065,26 @@ pub(crate) struct CheckIns {
 }
 
 impl Gateway {
-    /// Whether anything could take input typed for `station` now: its link is up at a gateway that
-    /// is up, or it has checked in within `[stations] gone_dark_after`.
-    pub(crate) async fn station_reachable(&self, station: &str) -> bool {
-        let (Some(registry), Some(relay)) = (self.registry.clone(), self.relay.clone()) else {
-            return true;
-        };
+    /// Whether `station`'s link is up at a gateway that is up.
+    pub(crate) fn station_linked(&self, station: &str) -> bool {
         let up = self
             .station_notes
             .as_ref()
             .and_then(|notes| notes.get(station));
-        if let Some(up) = up
-            && relay
-                .gateways()
-                .iter()
-                .any(|gateway| gateway.instance == up.gateway)
-        {
+        up.is_some_and(|up| {
+            self.relay
+                .as_ref()
+                .is_some_and(|relay| relay.is_up(&up.gateway))
+        })
+    }
+
+    /// Whether anything could take input typed for `station` now: its link is up at a gateway that
+    /// is up, or it has checked in within `[stations] gone_dark_after`.
+    pub(crate) async fn station_reachable(&self, station: &str) -> bool {
+        let Some(registry) = self.registry.clone() else {
+            return true;
+        };
+        if self.station_linked(station) {
             return true;
         }
         let stale = self.check_ins.lock().is_ok_and(|held| {
@@ -1117,7 +1162,7 @@ impl Gateway {
 }
 
 /// Carries what the gateway holds for the Station to it on `orders/1` until the link ends: its
-/// controls, and the input people type at its Runs.
+/// controls, the input people type at its Runs, and what concerns its accounts.
 fn orders<C: Channel>(
     mux: &Mux<'_, C>,
     gateway: &Gateway,
@@ -1130,6 +1175,7 @@ fn orders<C: Channel>(
     std::thread::scope(|scope| {
         scope.spawn(|| controls(mux, gateway, runtime, station, fresh, place));
         scope.spawn(|| inputs(mux, gateway, runtime, station, place));
+        scope.spawn(|| accounts(mux, gateway, runtime, station, place));
     });
     gateway.note_link_down(station, &link);
 }
@@ -1257,6 +1303,72 @@ fn inputs<C: Channel>(
             frame: guatiao::Bytes(input.frame),
         });
     }
+}
+
+/// Carries the sign-ins people run at the Station, each on a stream and a thread of its own, and the word that a login it
+/// holds moved.
+fn accounts<C: Channel>(
+    mux: &Mux<'_, C>,
+    gateway: &Gateway,
+    runtime: &Handle,
+    station: &str,
+    place: &Place,
+) {
+    let Some(relay) = gateway.relay.clone() else {
+        return;
+    };
+    let mut asker = Asker::new(mux, gateway);
+    let post = account_sign_in::post(station);
+    let mut said: HashMap<String, std::sync::mpsc::Sender<Said>> = HashMap::new();
+    std::thread::scope(|scope| {
+        while up(mux, place) {
+            let wait = poll_wait(gateway);
+            let taken = on_runtime(runtime, {
+                let (relay, post) = (relay.clone(), post.clone());
+                async move { relay.take(&post, account_sign_in::KINDS, wait).await }
+            });
+            let mail = match taken {
+                None => break,
+                Some(Ok(Some(mail))) => mail,
+                Some(Ok(None)) => continue,
+                Some(Err(error)) => {
+                    tracing::debug!(
+                        "the accounts' mail of Station {station} cannot be taken: {error}"
+                    );
+                    std::thread::sleep(wait);
+                    continue;
+                }
+            };
+            match mail.body {
+                MailBody::LoginMoved { account } => {
+                    let _ = asker.ask(&Handed {
+                        order: Order::LoginMoved(account),
+                        frame: guatiao::Bytes(Vec::new()),
+                    });
+                }
+                MailBody::SignInStart { id, order } => {
+                    let (tell, words) = std::sync::mpsc::channel();
+                    said.insert(id.clone(), tell.clone());
+                    scope.spawn(move || {
+                        account_sign_in::hold(mux, gateway, runtime, &id, &order, (tell, words));
+                    });
+                }
+                MailBody::SignInWord { id, word } => {
+                    let over = match (said.get(&id), decode(word.bytes())) {
+                        (Some(tell), Some(word)) => tell.send(Said::Word(word)).is_err(),
+                        _ => false,
+                    };
+                    if over {
+                        said.remove(&id);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for tell in said.values() {
+            let _ = tell.send(Said::Stop);
+        }
+    });
 }
 
 /// The family each gateway records its link key under, one document per host.

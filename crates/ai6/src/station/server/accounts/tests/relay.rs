@@ -10,7 +10,9 @@ use super::sign_in::{declared, pool, reference, seal, station};
 use super::*;
 use crate::directorates::q::logins::sealed_name;
 use crate::directorates::q::sign_in::SignedIn;
-use crate::station::sign_in::{Hidden, SignIn, Signed, Terminal, sign_in as sign_in_through};
+use crate::provider_settings::ChosenSettings;
+use crate::station::renewer::HarnessPrograms;
+use crate::station::sign_in::{Hidden, Made, SignIn, Signed, Terminal, sign_in as sign_in_through};
 
 /// What a person at the terminal sees: the prompter writes it, a test reads it.
 #[derive(Clone, Default)]
@@ -69,11 +71,14 @@ fn sign_in_as(
     let signed = sign_in_through(
         SignIn {
             plugins: &state.plugins,
+            programs: &HarnessPrograms::DEFAULT,
             account,
             method,
-            inputs: &[],
+            inputs: &ChosenSettings::new(),
             timeout: std::time::Duration::from_secs(30),
             allow_plain_http: false,
+            home: None,
+            keys: false,
         },
         prompter,
     )
@@ -85,11 +90,19 @@ fn sign_in_as(
 
 fn sso(state: &DaemonState, proxy: &Arc<Proxy>) -> SignedIn {
     let proxy = proxy.clone();
-    sign_in_as(state, None, "", move |url| {
+    let signed = sign_in_as(state, None, "", move |url| {
         proxy.browse(&url);
     })
-    .expect("the proxy signed the person in")
-    .credentials
+    .expect("the proxy signed the person in");
+    made(signed)
+}
+
+/// The credentials of an account that signs in, out of what its sign-in made.
+fn made(signed: Signed) -> SignedIn {
+    match signed.made {
+        Made::SignIn(made) => made,
+        other => panic!("another login than a provider's: {other:?}"),
+    }
 }
 
 #[test]
@@ -180,21 +193,21 @@ fn an_open_webui_account_signs_in_with_a_password_and_its_key_reaches_claude_and
         let (state, own, _other) =
             station(root.path(), &pool(handler, "openwebui", &server.address));
         let typed = format!("{EMAIL}\n{PASSWORD}\n");
-        let made = sign_in_as(&state, Some("openwebui-password"), &typed, |_| ())
+        let signed_in = sign_in_as(&state, Some("openwebui-password"), &typed, |_| ())
             .expect("the server signed the person in");
-        let signed = &made.credentials;
-        assert!(signed.get("api_key").is_some(), "{signed:?}");
         // The record writes the server's address; the provider keeps it as its `/api`, and a harness is given the record's.
         let (_, account) = declared(&state);
         assert_eq!(
-            made.differing(account),
+            signed_in.differing(account),
             [(
                 "base_url".to_owned(),
                 format!("{}/api", server.address),
                 server.address.clone()
             )]
         );
-        seal(&state, &own, signed, false);
+        let signed = made(signed_in);
+        assert!(signed.get("api_key").is_some(), "{signed:?}");
+        seal(&state, &own, &signed, false);
         let environment = handed_over(&state, "a").unwrap_or_else(|why| panic!("{handler}: {why}"));
         assert!(
             environment.contains_key(variable),
@@ -244,11 +257,14 @@ fn a_method_the_provider_does_not_offer_and_an_account_that_does_not_sign_in_are
     let refused = sign_in_through(
         SignIn {
             plugins: &state.plugins,
+            programs: &HarnessPrograms::DEFAULT,
             account: keyed.pool("gw").unwrap().get("k").unwrap(),
             method: None,
-            inputs: &[],
+            inputs: &ChosenSettings::new(),
             timeout: std::time::Duration::from_secs(5),
             allow_plain_http: false,
+            home: None,
+            keys: false,
         },
         Terminal::new(Cursor::new(Vec::new()), Screen::default(), Hidden::shown).into_prompter(),
     )
@@ -289,18 +305,21 @@ fn a_typed_secret_is_answered_as_a_secret_and_a_closed_input_cancels() {
 /// Signs the account in as a person typing nothing, with these options.
 fn sign_in_options(
     state: &DaemonState,
-    inputs: &[(String, String)],
+    inputs: &ChosenSettings,
     allow_plain_http: bool,
 ) -> Result<Signed, crate::station::sign_in::SignInError> {
     let (_, account) = declared(state);
     sign_in_through(
         SignIn {
             plugins: &state.plugins,
+            programs: &HarnessPrograms::DEFAULT,
             account,
             method: None,
             inputs,
             timeout: std::time::Duration::from_secs(5),
             allow_plain_http,
+            home: None,
+            keys: false,
         },
         Terminal::new(Cursor::new(Vec::new()), Screen::default(), Hidden::shown).into_prompter(),
     )
@@ -313,7 +332,7 @@ fn an_address_that_is_plain_http_beyond_this_computer_is_refused_before_anything
         root.path(),
         &pool("claude", "litellm", "http://llm.example"),
     );
-    let why = sign_in_options(&state, &[], false)
+    let why = sign_in_options(&state, &ChosenSettings::new(), false)
         .expect_err("nothing crosses the network in the clear unasked");
     let why = why.to_string();
     assert!(
@@ -322,16 +341,16 @@ fn an_address_that_is_plain_http_beyond_this_computer_is_refused_before_anything
     );
     let (_, account) = declared(&state);
     assert_eq!(
-        crate::station::sign_in::plain_http_address(account, &[]),
+        crate::station::sign_in::plain_http_address(account, &ChosenSettings::new()),
         Some("http://llm.example".to_owned())
     );
     // An address the person names with `--input` is the one judged, and this computer is no exception.
-    let loopback = [("base_url".to_owned(), "http://127.0.0.1:1".to_owned())];
+    let loopback = ChosenSettings::new().with("base_url", "http://127.0.0.1:1");
     assert_eq!(
         crate::station::sign_in::plain_http_address(account, &loopback),
         None
     );
-    let beyond = [("base_url".to_owned(), "http://192.0.2.7".to_owned())];
+    let beyond = ChosenSettings::new().with("base_url", "http://192.0.2.7");
     assert!(crate::station::sign_in::plain_http_address(account, &beyond).is_some());
 }
 
@@ -341,7 +360,7 @@ fn an_input_the_method_does_not_ask_for_is_refused_before_anything_runs() {
     let proxy = Arc::new(Proxy::start());
     let (state, _own, _other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
     for name in ["nonsense", "api_key", "refresh_token"] {
-        let given = [(name.to_owned(), "sk-typed-canary".to_owned())];
+        let given = ChosenSettings::new().with(name, "sk-typed-canary");
         let why = sign_in_options(&state, &given, false)
             .expect_err(name)
             .to_string();
@@ -361,7 +380,7 @@ fn a_script_provider_is_never_signed_in_at() {
     let proxy = Arc::new(Proxy::start());
     let (state, _own, _other) = station(root.path(), &pool("claude", "litellm", &proxy.address));
     state.plugins.pretend_script("litellm_accounts");
-    let why = sign_in_options(&state, &[], false)
+    let why = sign_in_options(&state, &ChosenSettings::new(), false)
         .expect_err("a script is no sign-in's provider")
         .to_string();
     assert!(why.contains("script"), "{why}");

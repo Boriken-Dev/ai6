@@ -11,6 +11,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use ai6::wire::link::BOHIO_NODE;
+use ai6::wire::sign_in::SIGN_IN;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
@@ -460,6 +461,7 @@ impl PeerStore for Binding {
                 .granting(DIPTEL)
                 .granting(MONEYPENNY)
                 .granting(BOHIO_NODE)
+                .granting(SIGN_IN)
         }))
     }
 
@@ -500,6 +502,7 @@ pub(crate) fn message_bytes(gateway: &Gateway) -> usize {
         attach_bytes(gateway),
         run_bytes(gateway),
         moneypenny::socket_limit(gateway),
+        account_sign_in::message_limit(gateway),
     ]
     .into_iter()
     .max()
@@ -632,6 +635,8 @@ fn run<C: Channel>(
     let (terminal_gateway, terminal_binding, terminal_runtime) =
         (gateway.clone(), Arc::clone(&binding), runtime.clone());
     let (chat_binding, chat_runtime) = (Arc::clone(&binding), runtime.clone());
+    let (account_gateway, account_binding, account_runtime) =
+        (gateway.clone(), Arc::clone(&binding), runtime.clone());
     let (node_gateway, node_binding, node_runtime) =
         (gateway.clone(), Arc::clone(&binding), runtime.clone());
     let services = Services::default()
@@ -685,6 +690,19 @@ fn run<C: Channel>(
                         socket,
                         gateway.clone(),
                         Some(&chat_binding),
+                    ))
+                });
+            }),
+        )
+        .with(
+            SIGN_IN,
+            Box::new(move |stream, _| {
+                let most = account_sign_in::message_limit(&account_gateway);
+                with_stream(stream, most, false, |socket| {
+                    account_runtime.block_on(account_sign_in::converse(
+                        socket,
+                        account_gateway.clone(),
+                        Some(&account_binding),
                     ))
                 });
             }),

@@ -932,8 +932,9 @@ enum PoolsCommand {
         #[arg(long)]
         replace: bool,
     },
-    /// Sign in through the account's provider (LiteLLM's SSO, an Open WebUI password) and seal what it made as the
-    /// account's credentials, for an account that says `credentials = "sign-in"`. The provider's steps are shown here
+    /// Sign in to the account through its provider (Claude's or Codex's page, LiteLLM's SSO, an Open WebUI password) and
+    /// seal what it made, for an account that keeps a Claude or Codex login file or says `credentials = "sign-in"`. The
+    /// provider's steps are shown here
     /// and its questions asked here, one line each on standard input; a secret is read with the echo off where the
     /// terminal can. Nothing it made is printed.
     SignIn {
@@ -4642,13 +4643,13 @@ fn pools_command(
             allow_plain_http,
             ..
         } => {
-            let mut asked = Vec::new();
+            let mut asked = ai6::provider_settings::ChosenSettings::new();
             for input in inputs {
                 let (name, value) = input
                     .split_once('=')
                     .filter(|(name, _)| !name.is_empty())
                     .ok_or_else(|| format!("--input {input:?} is not NAME=VALUE"))?;
-                asked.push((name.to_owned(), value.to_owned()));
+                asked.insert(name, value);
             }
             let recipients: Vec<Recipient> = stations.iter().map(Recipient::named).collect();
             let plugins = ai6::station::plugins::PluginPolicy::default()
@@ -4680,21 +4681,28 @@ fn pools_command(
             let signed = ai6::station::sign_in::sign_in(
                 ai6::station::sign_in::SignIn {
                     plugins: &plugins,
+                    programs: &ai6::station::renewer::HarnessPrograms::DEFAULT,
                     account: declared,
                     method: method.as_deref(),
                     inputs: &asked,
-                    timeout: settings.station.accounts.login_timeout.0,
+                    timeout: settings.station.accounts.sign_in_timeout.0,
                     allow_plain_http,
+                    home: None,
+                    keys: false,
                 },
                 prompter,
             )
             .map_err(|error| error.to_string())?;
+            let login = signed
+                .made
+                .login()
+                .ok_or("the sign-in made keys, which are kept as secrets")?;
             admin::add_sign_in(
                 &vault,
                 &actor,
                 &reference,
                 declared,
-                &signed.credentials,
+                &login,
                 admin::SignInTo {
                     holders: holders(&recipients),
                     replace,

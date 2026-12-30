@@ -681,7 +681,14 @@ impl Publisher {
                 let carry: Carry = {
                     let station = config.station.clone();
                     let (targets, slot) = (input_targets.clone(), control_slot.clone());
+                    let link = link.clone();
                     Arc::new(move |order, frame| {
+                        if let Order::LoginMoved(account) = &order {
+                            if let Some(desk) = link.accounts() {
+                                desk.login_moved(account);
+                            }
+                            return Done::LoginMoved;
+                        }
                         carry_out(&station, &targets, &slot, order, &frame)
                     })
                 };
@@ -879,6 +886,7 @@ impl Publisher {
 impl Drop for Publisher {
     fn drop(&mut self) {
         self.running.store(false, Ordering::Release);
+        self.link.set_accounts(None);
         self.outbox.ready.notify_all();
         if let Ok(worker) = self.worker.get_mut()
             && let Some(worker) = worker.take()
@@ -1483,6 +1491,8 @@ fn carry_out(
             .unwrap_or(false);
             Done::Input { taken }
         }
+        // Answered before the frame is looked at: it holds none.
+        Order::LoginMoved(_) => Done::LoginMoved,
     }
 }
 

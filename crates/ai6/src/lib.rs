@@ -175,9 +175,10 @@ pub use directorates::m::theaters::{
     is_sha256_pin,
 };
 pub use directorates::m::unex_limits::{
-    ControlLimits, LoginTable, TextLimits, UnexAttachLimits, UnexGatewayLimits, UnexLiaisonLimits,
-    UnexLimits, UnexMovedCredentialLimits, UnexNegotiate, UnexPairingLimits, UnexRelayLimits,
-    UnexSearchLimits, UnexSecretPromptLimits, UnexTimelineLimits,
+    ControlLimits, LoginTable, TextLimits, UnexAccountSignInLimits, UnexAttachLimits,
+    UnexGatewayLimits, UnexLiaisonLimits, UnexLimits, UnexMovedCredentialLimits, UnexNegotiate,
+    UnexPairingLimits, UnexRelayLimits, UnexSearchLimits, UnexSecretPromptLimits,
+    UnexTimelineLimits,
 };
 pub use directorates::m::vetting::{
     CHIEF_OF_STAFF_ROLE, DEFAULT_MAX_BRIEF_BYTES, DEFAULT_MAX_PER_HOUR,
