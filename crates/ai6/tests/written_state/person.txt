@@ -1,0 +1,21 @@
+== agent
+-----BEGIN {key}-----
+MC4CAQAwBQYDK2VuBCIEIMLNBvN9/mwJa+BRouvDAN0yGUtngJLyLaOKh6ANluyg
+-----END {key}-----
+== identity-noise
+-----BEGIN {key}-----
+MC4CAQAwBQYDK2VuBCIEIL8WlPQLFd41IskaCMEHIbrvIH3ks0kuNtTO/cRgMpuw
+-----END {key}-----
+== peers/peers/accepted/ad5fdf1c9bf14bbeabc78990cfcbf7369a9880805c7c7dda627ac924e7dff2ba.pem
+Method: noise
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VuAyEAS77BppxwAbGKXA8GX4fhZs+Kjp8swCyNh2FxdKYeaVk=
+-----END PUBLIC KEY-----
+== removed-agent
+-----BEGIN {key}-----
+MC4CAQAwBQYDK2VuBCIEIJwZBz00TU45h3pz1p9D0oi62xonaSm0UhRfPdujOyfk
+-----END {key}-----
+== ids
+identity-noise sha256:982d5f4a047d402e55f5ca9e33306cdc156508b920d7b6946fb300c956ad8888
+accepted sha256:ad5fdf1c9bf14bbeabc78990cfcbf7369a9880805c7c7dda627ac924e7dff2ba
+removed sha256:1acf0236b82d8166930264faed8ec67c570a48d8247cab58befca67789bb95b3

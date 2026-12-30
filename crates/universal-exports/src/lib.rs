@@ -172,6 +172,8 @@ mod validation;
 mod verdicts;
 mod vocabularies;
 mod waiting;
+#[cfg(test)]
+mod written_state_tests;
 
 use ai6::TimelineDetailKey;
 use ai6::wire::login::{IssuedAccessToken, LoginRequest};

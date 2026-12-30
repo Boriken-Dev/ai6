@@ -16,6 +16,7 @@ use ai6::directorates::registry::cables::{
 };
 use ai6::directorates::registry::store::FileRegistry;
 use ai6::guatiao::library::ProviderError;
+use ai6::private_file::open_link_key;
 use ai6::{
     Attempt, Authenticator, Directory, Lookup, MemoryProvider, NewRun, Operation, Person, Roster,
     RunStatus, RunUpdate, Verdict, access_from_text,
@@ -35,7 +36,8 @@ use coqui_transport_web::{Channel as _, Dialer as _, Kind, Limits as TransportLi
 use serde_json::{Value, json};
 
 use super::{Addressee, Liaison, LiaisonConfig, LiaisonPeer, LinkListener};
-use crate::{AccessProviders, Gateway, GatewayConfig, GatewayLimits, older_links};
+use crate::older_links::{self, Proven};
+use crate::{AccessProviders, Gateway, GatewayConfig, GatewayLimits};
 use ai6::ConfigProvider as _;
 
 const WAIT: Duration = Duration::from_secs(60);
@@ -145,7 +147,7 @@ struct World {
 }
 
 fn identity(dir: &Path, name: &str) -> Identity {
-    Identity::open_or_create(&dir.join(name), Method::DEFAULT).unwrap()
+    open_link_key(&dir.join(name), Method::DEFAULT).unwrap()
 }
 
 fn cable_config() -> CableConfig {
@@ -271,7 +273,7 @@ impl World {
     fn over_link<R>(
         &self,
         client: &Identity,
-        body: impl FnOnce(&Mux<'_, Sealed<'_, WsChannel>>) -> R,
+        body: impl FnOnce(&Mux<'_, Proven<'_, WsChannel>>) -> R,
     ) -> Result<R, String> {
         over_link(&self.url(), self.listener.peer_id(), client, body)
     }
@@ -334,19 +336,21 @@ fn over_link<R>(
     url: &url::Url,
     server: impl Into<String>,
     client: &Identity,
-    body: impl FnOnce(&Mux<'_, Sealed<'_, WsChannel>>) -> R,
+    body: impl FnOnce(&Mux<'_, Proven<'_, WsChannel>>) -> R,
 ) -> Result<R, String> {
-    over_channel(url, server, client, |sealed| {
+    over_channel(false, url, server, client, |sealed| {
         Mux::run(sealed, Side::Dialed, Limits::default(), None, body)
     })
 }
 
 /// Dials `url`, proves `client` to `server` and runs `body` on the proven channel.
+/// `older`: the dialer proves as one that was not replaced yet.
 fn over_channel<R>(
+    older: bool,
     url: &url::Url,
     server: impl Into<String>,
     client: &Identity,
-    body: impl FnOnce(&Sealed<'_, WsChannel>) -> R,
+    body: impl FnOnce(&Proven<'_, WsChannel>) -> R,
 ) -> Result<R, String> {
     let server: String = server.into();
     let proof = Proof::builder(client.clone())
@@ -359,14 +363,14 @@ fn over_channel<R>(
         .unwrap()
         .dial(Kind::WebSocket, url, WAIT)
         .map_err(|error| error.to_string())?;
-    let established = prove_out(
+    let (_, sealed) = Proven::prove(
+        older,
+        Side::Dialed,
         &proof,
         &channel,
         WAIT,
         proof.method().record_length(Limits::default().max_message),
-    )
-    .map_err(|error| error.to_string())?;
-    let sealed = Sealed::new(&channel, established.session);
+    )?;
     let result = body(&sealed);
     sealed.close();
     channel.close();
@@ -613,6 +617,7 @@ fn an_older_peer_s_message_reaches_the_agent_and_its_reply_comes_back() {
     // Near what a Cable may hold (16 KiB), so it spends the stream's credit both ways.
     let text = ["status of the build?"; 700].join(" ");
     let ((name, reply), streams) = over_channel(
+        true,
         &world.url(),
         world.listener.peer_id(),
         &world.acme,
@@ -1222,14 +1227,15 @@ fn serve_peer_for(
             };
             accepted.fetch_add(1, Ordering::SeqCst);
             let options = Options::default();
-            if let Ok(established) = auth::prove(
+            if let Ok((peer, sealed)) = Proven::prove(
+                older,
+                Side::Answered,
                 &proof,
                 &channel,
                 WAIT,
                 proof.method().record_length(options.limits.max_message),
             ) {
-                let peer = established.peer.to_string();
-                let sealed = Sealed::new(&channel, established.session);
+                let peer = peer.to_string();
                 let host = Host {
                     store: &store,
                     services: &services,

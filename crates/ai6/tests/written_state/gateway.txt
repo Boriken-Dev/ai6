@@ -1,0 +1,25 @@
+== browser-link-identity
+-----BEGIN {key}-----
+MC4CAQAwBQYDK2VuBCIEIOD5AbY/PMWqOjaCblHKgimOjnIC1QRiW1y7YW85sYc/
+-----END {key}-----
+== liaison/identity
+-----BEGIN {key}-----
+MC4CAQAwBQYDK2VuBCIEIGd4C1Ym73IN/Y0zUzW6bV+nJJg3B2R6P/4AaplsSTxZ
+-----END {key}-----
+== moneypenny/agent-link-identity
+-----BEGIN {key}-----
+MC4CAQAwBQYDK2VuBCIEIOLrA5KSRFbj9goxrj6VD+ZB2O1VSEpfHHVHWlvBM/XN
+-----END {key}-----
+== relay-key
+GR8U-_MAIT1oVnIFZSTzDcL8rV0wGIiwJmemejqJGjo
+== webcrypto-identity
+-----BEGIN {key}-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg9qjHupfkUjgiK1Wo
+lB7yE+yIfP5jOmb1WDFSYwW+VPahRANCAAS7WJgVwvCCNkEFRl5JQIsSOkxtRR1W
+Rj8B5mRX1yO/UOMuJ03iRnw7CYlvu+y3G9torNinJXlgVF7lyteLa6bN
+-----END {key}-----
+== ids
+liaison/identity sha256:06f00630d2380f37f9caa67f7ec801d3c258ec01357884b2786d5461e20b594b
+moneypenny/agent-link-identity sha256:f61fed29b395a3037a06834206bee169c1ae83e3a2f1e1e4df4c667bce482350
+browser-link-identity sha256:73539ccfe8a714bbb4bb9c3d9b989462f0db0c5bd23d3ac58cc4eaa7016d7105
+webcrypto-identity sha256:4542ebc48f14bc4077ccf56b7f1335b864504cf83c514b5c552475af24afea01
