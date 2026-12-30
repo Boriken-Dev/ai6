@@ -28,7 +28,8 @@ loadouts = ["read-only", "review-tools"]    # the entries its Agents may be assi
   list of catalog entries, which may be empty). An empty list gives the Run only its harness's own
   tools. A charge's own Runs are handed `[charge.<scope>] loadouts`, never the secrets of an entry.
 - **The creator may ask.** Whoever may create the Mission (`mission.create` on its Operation) may
-  name entries they may read (`config.read` on `config:loadout`):
+  name entries [open to that Operation](#which-loadouts-a-person-may-name), or any they may read
+  (`config.read` on `config:loadout`):
   `POST /v1/user/operations/{operation_id}/missions` takes `loadouts`, and `ai6ctl missions create
   --loadout ID` sends it, once for each entry. It is a request: the brief carries it, and it stands
   when no charge decides. A choice that differs from the request is written on the Mission's
@@ -65,6 +66,25 @@ loadouts = ["read-only", "review-tools"]    # the entries its Agents may be assi
   values) and `env` the Run was given. `ai6ctl missions show` prints a `LOADOUT` line for each beside
   the roster revision, and a later change to an entry does not rewrite it. A harness started again
   records the entries it was handed then.
+
+### Which loadouts a person may name
+
+An entry says what it is for and which Operations it is open to:
+
+```toml
+[loadout.review-tools]
+description = "Reads the repository and its reviews"
+operations = ["guatiao"]        # and the Operations under it; unset opens it to none
+mcp = ["files"]
+```
+
+Whoever holds `mission.create` on an Operation may name the entries open to it in a Mission they file there,
+and may read their IDs and descriptions, nothing of what they hold: `ai6ctl loadouts open --operation ID`, or
+`GET /v1/user/operations/{operation_id}/loadouts`. An entry that is not open, and one that names a secret
+(itself, or for an overlay it issues), takes `config.read` on `config:loadout` as well; the refusal says which
+of the two it is and who can change it. An ID that a Station's scope also declares is open only when each of
+its entries is, since which Station takes the Mission is not known when it is filed. Opening an entry is a change
+of its record (`config.manage` on `config:loadout`). A Sleeper's order names only what its author may read.
 
 `ai6ctl loadouts list` reads the catalog, including entries in a Station scope. Use
 `ai6ctl loadouts show ID` to see its MCP grants, sandbox profile, overlays, secret reference names

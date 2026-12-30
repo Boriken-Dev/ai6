@@ -149,8 +149,9 @@ or former, ever had it, compared without case; it takes no number from the Opera
 cannot be asked for beside `issue` or `create_issue`, which number the Mission by its item.
 
 `"loadouts": ["review-tools", "read-only"]` asks for catalog loadouts (the tools of the work: MCP servers,
-sandbox profile, overlays, secrets) in the order they combine, each one the person may read (`config.read` on
-`config:loadout`); `ai6ctl missions create --loadout review-tools --loadout read-only` sends it. It is a
+sandbox profile, overlays, secrets) in the order they combine, each one [open to the
+Operation](loadouts.md#which-loadouts-a-person-may-name) or one the person may read (`config.read` on
+`config:loadout`); `ai6ctl loadouts open --operation G` lists the open ones and `ai6ctl missions create --loadout review-tools --loadout read-only` sends it. It is a
 request: the charge that assigns the Mission chooses its Agent and its loadouts together, a choice that differs
 from the request is written on the Mission's timeline (`loadouts-assigned`), and with no charge deciding the
 request stands. Two loadouts that conflict (a different sandbox profile, a different value of one variable) are
@@ -169,14 +170,18 @@ brief and reason, in its log and on the Operation's timeline (`account`, `waitin
 about the Stations it names, and about each that never checked in. Reasons that differ only in their
 figures (seconds silent, Missions held) are one reason.
 
-A Mission whose harness its Agent's environment cannot find waits instead of failing: the Station
-looks the handler's program (`AgentHandler::program`) up on that environment's own `PATH`, never
-its own, and the Mission stays queued with the reason "Agent X has no PATH in its environment (no
-`[loadout.X] env`)" or "... is not on its PATH", tried again until an operator fixes the setup. The
-same holds for a secret the loadout cannot lease (the reason names the secret) and, at placement,
-for an MCP server of the loadout whose command the Agent's `PATH` does not reach, a secret no
-`[secret.<name>]` defines and a loadout the Station has not loaded: the brief stays queued with the
-reason on the Operation's timeline.
+A Station finds the harness of a Run on its own host where it finds the Theater's harnesses: on the
+`PATH` the Run is given (the Agent's or a loadout's, else the Station's), on the Station's own `PATH`, then in
+`.local/bin` of the home of the user the Station runs as, where Claude Code's installer puts it. One that is
+not on the Run's own `PATH` is started by its whole path, and the Station's log says from where; the Run's
+environment is given no other directory for it. A Mission whose harness is in none of these waits and **needs a
+person**: the reason says where was looked and whether anything gives the Run a `PATH`. It is not tried on a
+timer. The Station looks again each scheduler round and starts the Mission by itself once the harness is there;
+until then the board, `ai6ctl describe` and Outer Office say that it needs a person, and one Report of kind
+`start_blocked` tells the charge and a person at once. A secret the loadout cannot lease (the reason names the
+secret) is tried again, as is, at placement, an MCP server of the loadout whose command the Agent's `PATH` does
+not reach, a secret no `[secret.<name>]` defines and a loadout the Station has not loaded: the brief stays
+queued with the reason on the Operation's timeline.
 
 ## Deleting Missions and Runs
 
@@ -508,11 +513,11 @@ the next try waits for that, and `[accounts] reset_grace` after a reset, unless 
 route or account to be tried on. A restart of the Station keeps how often a start failed, why, and when
 it is tried again. A failed
 start leaves no Run record. A start that fails `[scheduler] start_report_after` times in a row (8,
-which takes ten to sixteen minutes at the default waits), each time for the same reason (no harness on the
-`PATH`, a loadout that cannot be applied), is put in front of the Operation's charge and a person in one
+which takes ten to sixteen minutes at the default waits), each time for the same reason (a loadout that cannot
+be applied, a safe house that cannot be made), is put in front of the Operation's charge and a person in one
 Report of kind `start_blocked`, whichever Stations tried it. It names the Mission, the reason and what to
 do; the tries go on, and the Report closes by itself when the Mission starts or leaves the queue. One a
-person closed stays closed. A Mission that only waits its turn (its Operation or Agent runs as many as it
+person closed stays closed. One whose harness is nowhere to be found is reported at its first failure. A Mission that only waits its turn (its Operation or Agent runs as many as it
 may, every account it could use is at a limit or in use, its Agent is quarantined) is not reported. `0`
 files none.
 

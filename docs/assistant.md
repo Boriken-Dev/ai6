@@ -160,8 +160,9 @@ takes the message again; she tells the person which. Only a harness that can do 
 with the recap; `[harness] compaction` chooses where that order begins. Of its Agent's environment it keeps only what reaches the model, as a
 [Chief of Staff review](agents.md#chief-of-staff) does.
 
-Her harness's program (`claude`, `codex`) is found on the `PATH` of that environment, not the
-Station's: set it in her Agent's `[agent.moneypenny.env]`, or as [non-secret values on a
+Her harness's program (`claude`, `codex`) is found as [a Mission's is](missions.md): on the `PATH` of
+that environment, on the Station's, then in `~/.local/bin` of the Station's user. The `PATH` of her tools is
+set in her Agent's `[agent.moneypenny.env]`, or as [non-secret values on a
 loadout](credentials.md#values-that-are-no-secret) her `[assistant] loadouts` names (`loadouts =
 ["moneypenny"]`, with `[loadout.moneypenny] env = { PATH = "..." }`). She is a persona and the
 operator picks her tools, so an entry that is merely named for her codename reaches nothing of hers;
