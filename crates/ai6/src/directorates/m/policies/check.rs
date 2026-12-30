@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use super::facts::{SealingFacts, StationFacts};
+use super::facts::{SealingFacts, SecretFacts, StationFacts};
 use super::views::{BootstrapKeys, PluginScanKeys};
 use super::{EffectivePolicy, Findings, Install, LimitsFile, PolicyLayers};
 use crate::directorates::m::config::ConfigSnapshot;
@@ -25,6 +25,9 @@ pub struct StationEvalInput<'a> {
     pub catalog: Option<&'a LoadoutCatalog>,
     /// Where the secret files are kept.
     pub secrets_dir: Option<&'a Path>,
+    /// The facts about the secrets of `catalog` as the loaded providers describe their settings
+    /// ([`SecretFacts::described`]); without them the settings are judged by how they are written.
+    pub secrets: Option<SecretFacts>,
     /// Whether the process runs elevated.
     pub elevated: bool,
     /// The sealing trust.
@@ -96,7 +99,7 @@ pub fn evaluate_with_notices(input: &StationEvalInput<'_>) -> Result<Evaluation,
     if let Some(scan) = input.plugin_scan {
         found.extend(effective.judge_plugin_scan(scan)?.found);
     }
-    let facts = StationFacts::of(
+    let mut facts = StationFacts::of(
         &input.snapshot.roster,
         input.catalog,
         input.snapshot.settings.pins.as_ref(),
@@ -114,6 +117,9 @@ pub fn evaluate_with_notices(input: &StationEvalInput<'_>) -> Result<Evaluation,
     .with_written_credentials(input.written_credentials.clone())
     .with_sealing(input.sealing.clone())
     .with_inline_pool_credentials(input.inline_pool_credentials.clone());
+    if let Some(secrets) = &input.secrets {
+        facts = facts.with_secrets(secrets.clone());
+    }
     found.extend(effective.judge_facts(&facts)?.found);
     Ok(Evaluation {
         effective,

@@ -6208,7 +6208,11 @@ The Station builds one provider per `[secret_provider.<name>]` instance, or per 
 directly with its default settings (the `file` provider's `dir` is the Station's secrets directory),
 and keeps it while its definition is unchanged. An instance's setting its provider's config schema
 marks `x-sensitive` is a `SecretRef`, read before the instance is built; one leading back to itself
-is refused. An instance may not take a loaded provider's ID. A provider's own error text is never
+is refused. `providers::asked_at(provider, asks_here, settings, schemas) -> AskedAt { says, may_say, this_machine, paths }`
+is the one reading of where an instance asks: the right to change it, the `ask_this_machine` refusal and the policy facts go
+by it (`AskedAt::leaves(dir)`: a path outside `dir`). `SecretFacts::described(catalog, secrets_dir, schema_of)` judges with the
+loaded providers' schemas, `SecretFacts::of` by how the settings are written; `StationEvalInput::secrets` and
+`StationFacts::with_secrets` take the result. An instance may not take a loaded provider's ID. A provider's own error text is never
 shown: the broker answers `SecretError::Backend`, and a build refusal says only which provider.
 
 Loadouts use strict `[loadout.<id>]`, `[sandbox.<name>]`, `[mcp.<name>]`,

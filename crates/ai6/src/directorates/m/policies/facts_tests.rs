@@ -58,6 +58,12 @@ pub(super) fn each_secret_fact_is_a_list_of_names() {
          [secret_provider.elsewhere]\nprovider = 'file'\ndir = '/somewhere/else'\n\
          [secret_provider.here]\nprovider = 'remote'\nask_this_machine = true\n\
          [secret_provider.there]\nprovider = 'remote'\naddress = 'vaults.example:7'\n\
+         [secret_provider.door]\nprovider = 'remote'\naddress = 'unix:/run/vaults.sock'\n\
+         [secret_provider.loop]\nprovider = 'remote'\naddress = 'tcp://127.0.0.1:7'\npeer = 'sha256:00'\n\
+         [secret_provider.known]\nprovider = 'remote'\naddress = 'vaults.example:7'\nidentity = '/keys/id'\n\
+         [secret_provider.own]\nprovider = 'remote'\naddress = 'vaults.example:7'\n\
+         identity = '/var/secrets/vaults/id'\n\
+         [secret_provider.vault]\nprovider = 'vault-file'\npath = '../vault'\n\
          [secret.absolute]\nprovider = 'file'\nkey = '/etc/token'\noperations = ['G']\n\
          [secret.env]\nprovider = 'env'\nkey = 'TOKEN'\noperations = ['G']\n\
          [secret.open]\nprovider = 'file'\nkey = 'open'\n\
@@ -66,8 +72,14 @@ pub(super) fn each_secret_fact_is_a_list_of_names() {
     )
     .unwrap();
     let facts = SecretFacts::of(&catalog, Some(std::path::Path::new("/var/secrets")));
-    assert_eq!(facts.providers_outside_secrets_dir, ["elsewhere"]);
-    assert_eq!(facts.providers_asking_this_machine, ["here"]);
+    assert_eq!(
+        facts.providers_outside_secrets_dir,
+        ["elsewhere", "known", "vault"]
+    );
+    assert_eq!(
+        facts.providers_asking_this_machine,
+        ["door", "here", "loop"]
+    );
     assert_eq!(facts.outside_secrets_dir, ["absolute"]);
     assert_eq!(facts.from_environment_or_inline, ["env"]);
     assert_eq!(facts.served_to_every_operation, ["open"]);

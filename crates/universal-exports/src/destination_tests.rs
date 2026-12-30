@@ -153,6 +153,15 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
             "lost": {"$ref": "#/$defs/Nowhere"}
         }}})
     };
+    // A provider that asks another machine: only the uses of its settings say so, not their names.
+    let far = json!({"id": "far", "name": "far", "version": "0", "digest": "", "kinds": ["guacara_secrets"],
+        "schema": {"type": "object", "properties": {
+            "place": {"type": "string", "x-guacara-use": "machine_address"},
+            "id": {"type": "string", "x-guacara-use": "machine_id"},
+            "own": {"type": "string", "x-guacara-use": "machine_identity"},
+            "tries": {"type": "integer"},
+            "eager": {"type": "boolean"}
+    }}});
     // A safe house and a handler made for these tests: no provider of this repository marks a secret in an
     // Operation's or an Agent's settings.
     let marked = |id: &str, kind: &str, section: &str| {
@@ -189,7 +198,7 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
         .check_in(
             "worker",
             serde_json::from_value(json!({"operations": ["G"],
-                "providers": [account, secret("vault"), secret("other"), handler,
+                "providers": [account, secret("vault"), secret("other"), far, handler,
                     marked("vaulted", "ai6_safehouse", "operation"),
                     marked("tracker", "ai6_source", "operation"),
                     marked("link", "host_exec", "theater"),

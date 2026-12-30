@@ -646,7 +646,7 @@ pub mod builtin {
     pub struct FileSecretsConfig {
         /// The directory a relative key is read from. Default: the Station's secrets directory
         /// (`[station.secrets] dir`); the working directory where there is none.
-        #[schema(title = "Directory")]
+        #[schema(title = "Directory", format = "path")]
         pub dir: Option<PathBuf>,
     }
 

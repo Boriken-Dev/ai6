@@ -680,6 +680,17 @@ pub(super) fn view(
     Some((settings, info.notices))
 }
 
+/// The facts about the secrets of `catalog`, with the settings of its providers as `plugins` have them described.
+pub(super) fn secret_facts(
+    plugins: &crate::station::plugins::Plugins,
+    catalog: &crate::directorates::q::LoadoutCatalog,
+    secrets_dir: Option<&std::path::Path>,
+) -> crate::directorates::m::policies::facts::SecretFacts {
+    crate::directorates::m::policies::facts::SecretFacts::described(catalog, secrets_dir, |id| {
+        plugins.config_schema(id)
+    })
+}
+
 /// The credentials written in the settings of `catalog`'s secret providers and of the providers that `roster` and
 /// `theaters` chose, by what `plugins` have loaded.
 pub(super) fn written_credential_facts(

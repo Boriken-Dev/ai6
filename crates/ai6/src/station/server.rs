@@ -807,6 +807,8 @@ where
             effective_theaters: Some(&config.station.theaters),
             catalog,
             secrets_dir: Some(&secrets_dir),
+            secrets: catalog
+                .map(|catalog| provided::secret_facts(&plugins, catalog, Some(&secrets_dir))),
             elevated,
             sealing,
             inline_pool_credentials,

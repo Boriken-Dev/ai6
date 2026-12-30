@@ -8,7 +8,7 @@ use crate::bootstrap::{Bootstrap, Located};
 use crate::directorates::m::charges::{ChargeScope, EVERY_STATION_SCOPE, M_SCOPE, coverage_gaps};
 use crate::directorates::m::config::{ConfigProvider, ConfigRecord, ConfigScope, ConfigSnapshot};
 use crate::directorates::m::policies::check::{PolicyCheck, StationEvalInput, evaluate_candidate};
-use crate::directorates::m::policies::facts::RecordFacts;
+use crate::directorates::m::policies::facts::{RecordFacts, SecretFacts};
 use crate::directorates::m::policies::{BootstrapKeys, SystemFile};
 use crate::directorates::m::provider_secrets::refuse_inline;
 use crate::directorates::q::LoadoutCatalog;
@@ -90,6 +90,11 @@ pub fn check_station(
         effective_theaters: None,
         catalog,
         secrets_dir: secrets_dir.as_deref(),
+        secrets: catalog.map(|catalog| {
+            SecretFacts::described(catalog, secrets_dir.as_deref(), |id| {
+                loaded.config_schema(id)
+            })
+        }),
         elevated: elevation::is_elevated().unwrap_or(true),
         sealing: Default::default(),
         inline_pool_credentials: Vec::new(),

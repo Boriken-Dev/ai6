@@ -55,7 +55,7 @@ pub struct BitwardenConfig {
     /// The directory the CLI keeps its state in (`BITWARDENCLI_APPDATA_DIR`). Set a directory of
     /// its own, so this provider never logs out or locks a CLI a person uses; the CLI's own
     /// directory when unset.
-    #[schema(title = "CLI state directory")]
+    #[schema(title = "CLI state directory", format = "path")]
     pub data_dir: Option<PathBuf>,
     /// A session key of an unlocked vault (`bw unlock --raw`), a secret reference. Set this or
     /// `password`.

@@ -21,11 +21,13 @@ use crate::directorates::m::web;
 use crate::directorates::q::plain_http_beyond_loopback;
 #[cfg(feature = "daemon")]
 use crate::directorates::q::sealing::{DEFAULT_DEVICE_LIFETIME_MAX, Trust};
+use crate::directorates::q::secret_kind::builtin::FileSecretsConfig;
 use crate::directorates::q::secret_kind::{BUILT_IN, REGISTRY_PROVIDER};
 use crate::directorates::q::{AccountKind, AccountPool, LoadoutCatalog};
 use crate::directorates::registry::bona_fides::{PinSet, Require};
 use crate::directorates::section_00::gate::GATE_PROGRAM_ENV;
 use crate::provider_settings::ChosenSettings;
+use crate::providers::asked_at;
 
 /// What an assistant's network setting reaches, `limited` with no host reaching nothing.
 #[non_exhaustive]
@@ -62,15 +64,16 @@ impl NetworkReach {
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
 pub struct SecretFacts {
-    /// Secret providers that read files from a directory other than the Station's secrets
-    /// directory.
+    /// Secret providers whose settings name a file or a folder outside the Station's secrets directory
+    /// ([`asked_at`]).
     pub providers_outside_secrets_dir: Vec<String>,
     /// Secrets read from a file outside the Station's secrets directory.
     pub outside_secrets_dir: Vec<String>,
     /// Secrets read from the environment, which every process started from the Station inherits,
     /// or written inline in a configuration file.
     pub from_environment_or_inline: Vec<String>,
-    /// Secret providers that ask the Guácara on the Station's own machine when they name no address.
+    /// Secret providers that ask the Station's own machine: `ask_this_machine` is on, or a setting is a pipe, a socket or a
+    /// loopback address ([`asked_at`]).
     pub providers_asking_this_machine: Vec<String>,
     /// Secrets that list no `operations`, so a Run of any Operation may be leased them.
     pub served_to_every_operation: Vec<String>,
@@ -82,18 +85,38 @@ pub struct SecretFacts {
 }
 
 impl SecretFacts {
-    /// The facts of `catalog`, read against the Station's `secrets_dir`.
+    /// [`described`](Self::described) where no provider is at hand to describe its settings: each is judged by how it is
+    /// written.
     #[must_use]
     pub fn of(catalog: &LoadoutCatalog, secrets_dir: Option<&Path>) -> Self {
+        Self::described(catalog, secrets_dir, |_| None)
+    }
+
+    /// The facts of `catalog`, read against the Station's `secrets_dir`, with the schema `schema_of` gives of a
+    /// provider's settings by its ID.
+    #[must_use]
+    pub fn described<'s>(
+        catalog: &LoadoutCatalog,
+        secrets_dir: Option<&Path>,
+        schema_of: impl Fn(&str) -> Option<&'s Value>,
+    ) -> Self {
         let mut facts = Self::default();
+        let files = FileSecretsConfig::schema();
         for (name, instance) in catalog.secret_providers() {
-            if instance.provider() == "file"
-                && let Some(dir) = instance.settings().get_str("dir")
-                && secrets_dir.is_none_or(|own| Path::new(dir) != own)
-            {
+            let schema = match instance.provider() {
+                "file" => files.as_ref().ok(),
+                provider => schema_of(provider),
+            };
+            let asked = asked_at(
+                instance.provider(),
+                instance.asks_this_machine(),
+                instance.settings().as_map(),
+                schema.as_slice(),
+            );
+            if asked.leaves(secrets_dir) {
                 facts.providers_outside_secrets_dir.push(name.clone());
             }
-            if instance.asks_this_machine() {
+            if asked.this_machine {
                 facts.providers_asking_this_machine.push(name.clone());
             }
         }
@@ -1071,6 +1094,13 @@ impl StationFacts {
             repair: RepairFacts::default(),
             host: HostFacts::default(),
         }
+    }
+
+    /// Sets the `secrets` facts, as [`SecretFacts::described`] reads them.
+    #[must_use]
+    pub fn with_secrets(mut self, secrets: SecretFacts) -> Self {
+        self.secrets = secrets;
+        self
     }
 
     /// Sets the `unex` inline-credential facts from `unex`.
