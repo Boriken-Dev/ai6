@@ -17,7 +17,4 @@ description = "House style."
 trailers = ["Assisted-by"]
 ### operations.toml
 [operation.G]
-roster = [
-    "007",
-    "008",
-]
+roster = ["007", "008"]
