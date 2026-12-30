@@ -272,7 +272,10 @@ comma separated, or `-`. A Run state is free text from the board and includes
 Mission lists include only Missions with a Run registered at the gateway.
 
 - `ai6ctl missions --compartment <ID>` keeps what that compartment covers;
-  `ai6ctl missions products <MISSION_ID>` prints a Mission's outcome, CX report and refs.
+  `ai6ctl missions products <MISSION_ID>` prints a Mission's outcome, CX report and refs, and to who may read the
+  Mission what its Run waits for and its final report.
+- `ai6ctl mission <ID>` prints `WAITS` (a check, by whom and since when, or why it is parked and when it goes on) and
+  `FINAL REPORT`, `no final report` when its Agent left none; a start's `WORKSPACE old-base` says a base could not be fetched.
 
 ### Records
 
@@ -351,7 +354,7 @@ control's status route every `--poll-interval` (0.5 s) until the Station reports
   it now.
 - `ai6ctl events --operation OP [--mission ID|--station ID|--sleeper NAME|--charge SCOPE|--run ID] [--since T] [--follow] [--interval S] [--limit N] [--cursor C] [-o text|json]` reads `GET .../operations/OP/timeline` (needs `audit.read`): the newest page (printed oldest first, with `older --cursor C` on standard error), or forward from `--since` (Unix seconds or `90s`, `15m`, `2h`, `3d`) until caught up; `--follow` goes on from the cursor of the newest item it was given, from `--since` or from now, polling every `--interval` seconds (default 5). While the gateway is away (not reached, or 502-504) it says `AWAY` once on standard error and asks again from the same cursor, so a restart of the gateway loses and repeats nothing; any other refusal ends it. An item recorded late with a time before the cursor is not seen. Text is `TIME KIND.ACTION STATION MISSION RUN ACTOR TARGET detail` per item; a page the gateway could not read in full prints `PARTIAL READ` with the sources on standard error; `-o json` prints the gateway's page, one per line. Every text shown, the JSON's too, has anything shaped like a credential masked.
 - A time inside a reason is printed in this machine's zone with how far off it is (`2026-12-30 14:05, in 2 h 5 min`), as are the times `describe` and `stations` say in words; `-o json` and the `_UNIX` columns keep the number.
-- `ai6ctl describe station|operation|sleeper|charge|mission|run ID [--operation OP] [-o text|json]` joins the Station board, the Mission list and detail, a charge and an Operation's Sleepers into `STATE`, `BLOCKED`, `REVISION`, `LEASE`, `TURN`, `START`, `VERDICT` and `DELIVERY` lines; a Station-side cause (no hosting Station, none healthy, all full) is told apart from a Mission's own, and a leg it could not read is `PARTIAL READ` first. `-o json` prints the answers read (`stations`, `missions`, `sleepers`, `charge`) and `not_read`.
+- `ai6ctl describe station|operation|sleeper|charge|mission|run ID [--operation OP] [-o text|json]` joins the Station board, the Mission list and detail, a charge and an Operation's Sleepers into `STATE`, `BLOCKED`, `REVISION`, `LEASE`, `TURN`, `START`, `BASE`, `WAITS`, `REPORT`, `VERDICT` and `DELIVERY` lines; a Station-side cause (no hosting Station, none healthy, all full) is told apart from a Mission's own, and a leg it could not read is `PARTIAL READ` first. `-o json` prints the answers read (`stations`, `missions`, `sleepers`, `charge`) and `not_read`.
 - `ai6ctl sources follow-up --operation OP REPORT` posts `.../source-items/REPORT/follow-up` (needs `mission.create`) and prints the new Mission's key.
 - `ai6ctl mission retake <MISSION_ID>` posts the `retake` control (needs `mission.create` on the
   Operation, not `mission.control`): the failed Mission of a Source's item is queued again, once

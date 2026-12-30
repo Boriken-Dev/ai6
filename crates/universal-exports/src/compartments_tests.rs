@@ -712,6 +712,51 @@ async fn products_are_read_through_product_read_and_anything_else_is_not_found()
     );
 }
 
+/// Who may read the Mission is told what its Run waits for and what its Agent said last; who only
+/// reaches the product through a compartment is not.
+#[tokio::test]
+async fn products_say_what_the_run_waits_for_to_who_may_read_the_mission() {
+    use ai6::directorates::m::mission::MissionState;
+
+    let fixture = fixture(ROLES).await;
+    let registry = &fixture.served.registry;
+    registry
+        .submit_brief(
+            &serde_json::from_value(
+                json!({"title": "T", "body": "B", "id": "G-1", "operation": "G"}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let run = registry
+        .open_run(
+            ai6::NewRun::builder("run-g", "G-1", "worker")
+                .operation("G")
+                .build(),
+            std::time::Duration::from_secs(600),
+        )
+        .unwrap();
+    registry
+        .update_run(
+            "run-g",
+            "worker",
+            run.fence,
+            ai6::RunUpdate::default().result(ai6::RunResult::new(MissionState::Verifying)),
+        )
+        .unwrap();
+    let reader = fixture.served.viewer.clone();
+    let path = "/v1/missions/G-1/products";
+    let product: Value = fixture
+        .request(&reader, Method::GET, path, None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(product["run"]["wait"]["kind"], "check", "{product}");
+    assert_eq!(product["run"]["wait"]["by"], "person", "{product}");
+    assert_eq!(product["run"].get("final_report_untrusted"), None);
+}
+
 #[tokio::test]
 async fn the_mission_list_filters_by_a_compartment_the_person_may_see() {
     let fixture = fixture(ROLES).await;

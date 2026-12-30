@@ -60,6 +60,7 @@ pub mod referrals;
 pub mod repair_requests;
 pub mod reports;
 pub mod reviews;
+pub mod run_waits;
 pub mod runs;
 pub mod sealed;
 pub mod sleepers;

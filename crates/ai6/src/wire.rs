@@ -68,6 +68,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::directorates::registry::run_waits::RunWait;
 use crate::{
     AccountRef, Capabilities, ConfigStatus, Degradation, Evidence, EvidenceFlag, ExecutionMode,
     MissionUsage, MissionVerdict, OutcomeVerdict, ProbeReport, Provenance, RanLoadout,
@@ -171,6 +172,10 @@ pub struct BoardMission {
     /// `restrictions` stay what that Run ran under.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_exposure: Option<NextExposure>,
+    /// What its Run waits for once its harness has stopped: a check of its result, by a charge or
+    /// a person, or the end of a usage limit; absent for one that works or is settled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<RunWait>,
 }
 
 /// What a standing Mission's next Run will be held to if it starts now: its Operation's

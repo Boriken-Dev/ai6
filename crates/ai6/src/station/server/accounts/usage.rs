@@ -171,7 +171,8 @@ pub(in super::super) fn on_limit(
             .as_ref()
             .filter(|agent| !agent.is_routed())
             .and_then(|agent| agent.model.clone()),
-    );
+    )
+    .sign_in(sign_in.is_some());
     let (any_room, carrying_room) = match agent.as_ref().filter(|agent| agent.is_routed()) {
         Some(agent) => {
             let handler = state

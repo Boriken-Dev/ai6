@@ -447,7 +447,9 @@ false`; nothing reaches upward. Union across compartments; first match inside on
 `directorates::registry::products`: `mission_status(&dyn RegistryBackend, &FiledBrief) -> MissionStatus`, the fields
 any holder of `mission.status` sees and nothing else, and `mission_product(.., limit) -> MissionProduct`, with the
 outcome's `state`, `reason`, `branch` and `summary` (`OutcomeProduct`), the CX report and the refs (`ProductRefs`),
-each text cut with `CUT_MARKER`. Both serialize to the JSON they always answered with, keys in order. An
+each text cut with `CUT_MARKER`. `MissionProduct.run` (`ProductRun { wait, final_report_untrusted }`, from
+`product_run(registry, mission, now)`) is filled only for a reader who may read the Mission; `blocked` is `held`,
+`parked`, `lost` or `verifying`. Both serialize to the JSON they always answered with, keys in order. An
 outcome's other keys (Run IDs, who recovered it) are not part of a product.
 
 ## Settings (`ai6::settings`)
@@ -3457,10 +3459,17 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     pub history: RunHistory, pub prompt: PromptRecord, pub workspace: Option<WorkspaceNotes> }
     // new(at, handler, station, history, prompt); workspace(notes) keeps the notes unless they are empty. Added at a Run's first
     // start (NewRun::start) and at each resume (RunUpdate::started); a Station records it once the harness is up.
-#[non_exhaustive] pub struct WorkspaceNotes { pub detached: bool, pub rolled_over: Option<WorkspaceRollover> }
+#[non_exhaustive] pub struct WorkspaceNotes { pub detached: bool, pub rolled_over: Option<WorkspaceRollover>, pub stale_base: Option<StaleBase> }
     // What was unusual about the Run's working area: the source checkout was on a detached HEAD, or a standing
-    // Mission's kept safe house could not be re-attached. new(detached), rolled_over(Option<WorkspaceRollover>), is_empty().
-    // The Station also tells the Mission's timeline: `safe-house.detached`, `safe-house.rolled-over`, `safe-house.not-checkpointed`.
+    // Mission's kept safe house could not be re-attached, or its base could not be fetched. new(detached),
+    // rolled_over(Option<WorkspaceRollover>), stale_base(Option<StaleBase>), old_base() (that in words), is_empty().
+    // The Station also tells the Mission's timeline: `safe-house.detached`, `safe-house.rolled-over`, `safe-house.old-base`,
+    // `safe-house.not-checkpointed`.
+#[non_exhaustive] pub struct RunWait { pub run_id: String, pub kind: RunWaitKind /* check | parked */, pub by: Option<RunChecker> /* charge | person */,
+    pub since: Option<u64>, pub until: Option<f64>, pub words: String }
+    // What a Mission's Run waits for once its harness stopped. RunWaits::new(&dyn RegistryBackend, now).of(&[RunRecord]) -> Option<RunWait>;
+    // `words` is the whole of it in a sentence, which every view shows, a time in it as `N (Unix seconds)`. A person checks when no
+    // charge can: none is run, it is out of quota, its turns fail, it advised only, or it sent the Mission up.
 #[non_exhaustive] pub struct WorkspaceRollover { pub cause: RolloverCause, pub reason: String /* the provider's words */,
     pub abandoned: String /* path */, pub changes: u32 /* it had reported */, pub kept: bool /* still on disk */, pub now: String }
 #[non_exhaustive] pub enum RolloverCause { Missing, Refused }   // lowercase. Missing: the directory is gone
@@ -8298,7 +8307,9 @@ pub struct SafeHouseInfo {
     pub supports_history: bool, // false: cover is "not checkable"
     pub isolated: bool,
     pub detached: bool,  // the source checkout's HEAD was on no branch when it opened (default false)
+    pub stale_base: Option<StaleBase>, // a base on a remote that could not be asked for, so the last fetch was used
 }
+pub struct StaleBase { pub base: String, pub committed_at: u64 /* Unix seconds */, pub reason: String }
 pub struct Change { pub id: String, pub author: String, pub committer: String, pub message: String }
 pub struct ChangeLog { pub changes: Vec<Change> }
 pub struct SafeHouseReport { pub path: String, pub branch: Option<String>, pub base: Option<String>, pub kept: bool, pub changes: Vec<String> }
@@ -8310,7 +8321,7 @@ grows by optional fields only. Providers: `git` (`ai6-safehouse-git`) and `copy`
 
 `station::safehouse::SafeHouse::open(&dyn SafeHouseProvider, &SafeHouseSpec)` wraps a
 run: `path()`, `branch()`, `base()`, `supports_history()`, `is_isolated()`, `is_detached()`,
-`rollover()` (the `WorkspaceRollover` that gave a standing Mission this safe house; set by `rolled_over(&report, refusal, was_there)`),
+`stale_base()`, `stale_base_said(words)` (rewrites its reason, to mask it), `rollover()` (the `WorkspaceRollover` that gave a standing Mission this safe house; set by `rolled_over(&report, refusal, was_there)`),
 `changes()`, `finish()`, `checkpoint(&CheckpointSpec)`, `exports() -> Result<Option<SafeHouseExports>, _>`
 (`None` when the provider cannot tell), `discard()` and `active_report()`.
 `SafeHouseHygiene` (`Default`: `DEFAULT_CACHE_DIRS` = `target`, `node_modules`, `.dart_tool`
@@ -8674,6 +8685,8 @@ has rolled.
   scope; the reason names a Report and each cause), on the Headquarters Station until the notice goes through.
 - `directorates::m::placement::Degradation.kind` `charge-limit`: a charge whose every route is out at a limit that names its end; the subject
   is the charge's scope.
+- `directorates::m::placement::Degradation.kind` `prompt-key`: a Station whose certificate names no prompt key (`Vault::missing_prompt_key(now)`);
+  the reason gives the command and who can run it.
 - `directorates::m::policies::facts::RecordFacts` (`StationFacts.records`, `StationFacts::with_record_credentials`, and `with_written_credentials` with what `RecordFacts::written_in_secret_providers` and `RecordFacts::written_in_records(roster, theaters, schema_of)` find by the loaded providers' schemas): `records.inline_credentials`,
   the settings of a `secret_provider`, an Operation's Source, a Theater's transport and an Agent's (or route's) handler that hold a credential
   as a text, each `family.record.setting`, never the text.

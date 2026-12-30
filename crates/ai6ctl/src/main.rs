@@ -68,6 +68,7 @@ use ai6::wire::sleepers::{
 };
 use ai6::wire::trials::{QueueTrial, QueuedTrial};
 use ai6::wire::{BoardMission, BoardRun, BoardSourcePoll, BoardStation, MissionRun, StationBoard};
+use ai6::{RunWait, RunWaitKind};
 use clap::{Args, Parser, Subcommand};
 use reqwest::{Client, Method, StatusCode, Url};
 use serde::Deserialize;
@@ -3918,9 +3919,17 @@ async fn print_final_report(
         "Mission",
     )
     .await;
+    let Ok(detail) = detail else {
+        return;
+    };
+    let wait = detail.wait;
+    // The Run that waits, though a later one was lost.
+    let shown = wait.as_ref().map(|wait| wait.run_id.as_str());
     let latest = detail
-        .ok()
-        .and_then(|detail| detail.history.into_iter().last());
+        .history
+        .iter()
+        .rfind(|run| shown.is_none_or(|shown| run.run_id == shown))
+        .cloned();
     let report = latest
         .as_ref()
         .and_then(|attempt| attempt.final_report.clone());
@@ -3929,6 +3938,11 @@ async fn print_final_report(
         for line in report.lines() {
             println!("{}", plain(line));
         }
+    } else if latest
+        .as_ref()
+        .is_some_and(|run| run_ended(run, wait.as_ref()))
+    {
+        println!("FINAL REPORT\t{NO_FINAL_REPORT}");
     }
     if let Some(attempt) = latest {
         print_verification(&attempt, None);
@@ -7139,6 +7153,9 @@ fn print_workspace(workspace: &WorkspaceNotes) {
              branch to be compared with or published to"
         );
     }
+    if let Some(words) = workspace.old_base() {
+        println!("WORKSPACE\told-base\t{}", plain(&words));
+    }
 }
 
 /// Why a lost run was lost, how its harness was seen to end and when it was last active, as one
@@ -7162,6 +7179,25 @@ fn print_lost(run: &MissionRun) {
     }
 }
 
+/// What is said of a Run that ended and whose Agent left no last message.
+pub(crate) const NO_FINAL_REPORT: &str = "no final report";
+
+/// How `run` stands: one that ended and waits for a check is still leased, so the Registry calls it
+/// `active`.
+pub(crate) fn run_status<'a>(run: &'a MissionRun, wait: Option<&RunWait>) -> &'a str {
+    match wait {
+        Some(wait) if wait.run_id == run.run_id && wait.kind == RunWaitKind::Check => {
+            "ended, waits for a check"
+        }
+        _ => &run.status,
+    }
+}
+
+/// Whether `run` has stopped for good, so that what its Agent said last is its report.
+pub(crate) fn run_ended(run: &MissionRun, wait: Option<&RunWait>) -> bool {
+    matches!(run.status.as_str(), "ended" | "lost") || run_status(run, wait) != run.status
+}
+
 fn print_mission(mission: &BoardMission) {
     println!("OPERATION\tMISSION\tRUNS\tNAME\tUID");
     println!(
@@ -7178,13 +7214,16 @@ fn print_mission(mission: &BoardMission) {
     if let Some(line) = next_line(mission) {
         println!("{line}");
     }
+    if let Some(wait) = &mission.wait {
+        println!("WAITS\t{}", plain(&wait.words));
+    }
     if !mission.history.is_empty() {
         println!("RUN\tSTATUS\tROUTE");
         for run in &mission.history {
             println!(
                 "{}\t{}\t{}",
                 plain(run.handle.as_deref().unwrap_or(&run.run_id)),
-                plain(&run.status),
+                plain(run_status(run, mission.wait.as_ref())),
                 route_column(run)
             );
             print_ran(run);

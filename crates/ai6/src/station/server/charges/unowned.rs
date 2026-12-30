@@ -14,29 +14,10 @@ use super::area;
 use crate::directorates::m::charges::{ChargeScope, M_SCOPE};
 use crate::directorates::registry::logbook::Severity;
 use crate::directorates::registry::reports::ReportFiler;
+pub(in crate::station::server) use crate::directorates::registry::run_waits::Handoff;
+use crate::directorates::registry::run_waits::{HANDOFF, HANDOFFS_READ};
 use crate::directorates::registry::runs::{OutcomeVerdict, RunRecord};
 use crate::directorates::registry::store::AuditRecord;
-
-/// The audit action of a Mission sent up from the charge that had it.
-const HANDOFF: &str = "mission.handoff";
-
-/// Who a Mission is sent up to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::station::server) enum Handoff {
-    /// M's charge.
-    M,
-    /// A person.
-    Person,
-}
-
-impl Handoff {
-    fn word(self) -> &'static str {
-        match self {
-            Self::M => "m",
-            Self::Person => "person",
-        }
-    }
-}
 
 /// How the Missions of `operation` are covered, when they are not: it has no charge, or its
 /// charge's Agent cannot be started here.
@@ -57,20 +38,16 @@ pub(in crate::station::server) fn gap(state: &DaemonState, operation: &str) -> O
     }
 }
 
-fn target(run: &RunRecord, to: Handoff) -> String {
-    format!("{} {} {}", run.mission_id, run.id, to.word())
-}
-
 /// Whether the run `run` was sent up to `to`.
 pub(in crate::station::server) fn handed_to(
     state: &DaemonState,
     run: &RunRecord,
     to: Handoff,
 ) -> bool {
-    let wanted = target(run, to);
+    let wanted = to.target(run);
     state
         .intake
-        .list_audit_by_action(HANDOFF, 500)
+        .list_audit_by_action(HANDOFF, HANDOFFS_READ)
         .is_ok_and(|records| records.iter().any(|record| record.target == wanted))
 }
 
@@ -92,7 +69,7 @@ pub(in crate::station::server) fn hand_off(
         action: HANDOFF.to_owned(),
         operation: run.operation.clone().unwrap_or_default(),
         resource: Some(format!("mission:{}", run.mission_id)),
-        target: target(run, to),
+        target: to.target(run),
         at: state.clock.now() as f64,
     };
     state

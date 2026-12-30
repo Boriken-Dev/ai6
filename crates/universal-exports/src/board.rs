@@ -500,8 +500,9 @@ pub(super) async fn mission_detail(
         .cloned();
     if let Some(registry) = gateway.registry.clone() {
         let (operation, mission_id) = (mission.operation_id.clone(), mission.mission_id.clone());
-        let (usage, mut attempts) = tokio::task::spawn_blocking(move || {
-            let records = registry
+        let now = unix_timestamp()?;
+        let (usage, wait, mut attempts) = tokio::task::spawn_blocking(move || {
+            let records: Vec<_> = registry
                 .mission_runs(&mission_id)?
                 .into_iter()
                 .filter(|record| {
@@ -511,6 +512,7 @@ pub(super) async fn mission_detail(
                         .is_none_or(|scope| scope == operation)
                 })
                 .collect();
+            let wait = ai6::RunWaits::new(registry.as_ref(), now).of(&records);
             let mut attempts = runs_by_mission(records);
             for attempt in attempts.get_mut(&mission_id).into_iter().flatten() {
                 attempt.final_report = registry
@@ -519,6 +521,7 @@ pub(super) async fn mission_detail(
             }
             Ok::<_, std::io::Error>((
                 registry.mission_usage(Some(&operation), &mission_id)?,
+                wait,
                 attempts,
             ))
         })
@@ -526,6 +529,7 @@ pub(super) async fn mission_detail(
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?;
         mission.usage = usage;
+        mission.wait = wait;
         let (registry, operation, uid) = (
             gateway.registry.clone(),
             mission.operation_id.clone(),
@@ -855,6 +859,7 @@ pub(super) fn group_missions(runs: Vec<BoardRun>) -> Vec<BoardMission> {
             revision: None,
             disposition: None,
             next_exposure: None,
+            wait: None,
         })
         .collect()
 }

@@ -123,6 +123,9 @@ pub struct ParkedOn {
     /// at the limit, so any bucket of the account may hold it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The provider refused the account's login: it needs a sign-in, not only time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sign_in: bool,
 }
 
 impl ParkedOn {
@@ -131,6 +134,23 @@ impl ParkedOn {
         Self {
             account: account.into(),
             model,
+            sign_in: false,
+        }
+    }
+
+    /// Waiting on a person's sign-in of the account, when `needed`.
+    #[must_use]
+    pub fn sign_in(mut self, needed: bool) -> Self {
+        self.sign_in = needed;
+        self
+    }
+
+    /// Why the Mission is parked, for a person.
+    pub fn reason(&self) -> String {
+        if self.sign_in {
+            format!("the account {} needs a sign-in", self.account)
+        } else {
+            format!("the usage limit of account {} is reached", self.account)
         }
     }
 }

@@ -815,15 +815,18 @@ pub(crate) async fn mission_products(
     let policy = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
     let access = gateway.authorizer()?;
     let tree = operation_tree(&gateway).await?;
+    let now = crate::unix_timestamp()?;
     let product = tokio::task::spawn_blocking(move || {
         let filed = registry.filed_brief(&mission).unwrap_or(None)?;
         let operation = filed.brief.operation.clone()?;
-        let by_policy = ["product.read", "mission.read"].into_iter().any(|action| {
+        let may = |action: &str| {
             policy
                 .authorizer()
                 .authorize(operation_request(person.clone(), action, &operation, &tree))
                 .is_ok_and(|decision| decision.allowed)
-        });
+        };
+        let reads_mission = may("mission.read");
+        let by_policy = reads_mission || may("product.read");
         let limit = if by_policy {
             ai6::Limit::UNBOUNDED
         } else {
@@ -837,11 +840,24 @@ pub(crate) async fn mission_products(
                 .get(&through)
                 .map(|compartment| compartment.limits.max_product_bytes)?
         };
-        Some(ai6::directorates::registry::products::mission_product(
+        let mut product = ai6::directorates::registry::products::mission_product(
             registry.as_ref(),
             &filed,
             limit,
-        ))
+        );
+        // A Run's words name its Station's charge and account: a compartment gives neither.
+        if reads_mission {
+            product.run = ai6::directorates::registry::products::product_run(
+                registry.as_ref(),
+                &mission,
+                now,
+            )
+            .unwrap_or_else(|error| {
+                tracing::warn!("the Run of Mission {mission:?} was not read: {error}");
+                None
+            });
+        }
+        Some(product)
     })
     .await
     .map_err(|_| ApiError::internal())?;

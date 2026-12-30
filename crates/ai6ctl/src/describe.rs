@@ -7,6 +7,7 @@
 //!
 //! `-o json` prints the answers themselves, the gateway's own types, and what could not be read.
 
+use ai6::RunWaitKind;
 use ai6::wire::sleepers::{SleeperAuthorization, SleeperList, SleeperView};
 use ai6::wire::{BoardMission, BoardStation};
 use clap::{Args, ValueEnum};
@@ -363,12 +364,27 @@ fn mission(id: &str, now: f64, reads: &Reads, lines: &mut Vec<Line>) {
         lines.push(("STATE", "not among the Missions you may read".to_owned()));
         return;
     };
-    mission_lines(found, None, now, lines);
+    mission_lines(found, None, (now, reads.not_read.is_empty()), lines);
 }
 
 /// A Mission's lines, for the Run `run` of it when one is asked about.
-fn mission_lines(found: &BoardMission, run: Option<&str>, now: f64, lines: &mut Vec<Line>) {
+/// `detailed` when the Mission's detail was read, which alone has a Run's final report.
+fn mission_lines(
+    found: &BoardMission,
+    run: Option<&str>,
+    (now, detailed): (f64, bool),
+    lines: &mut Vec<Line>,
+) {
+    let wait = found
+        .wait
+        .as_ref()
+        .filter(|wait| run.is_none_or(|run| wait.run_id == run));
     let state = match (&found.pending, &found.disposition) {
+        // The brief stays `claimed` until the check is given, or the limit is over.
+        _ if wait.is_some_and(|wait| wait.kind == RunWaitKind::Check) => {
+            "ended, waits for a check".to_owned()
+        }
+        _ if wait.is_some_and(|wait| wait.kind == RunWaitKind::Parked) => "parked".to_owned(),
         (Some(pending), _) => format!("{} ({})", pending.state, kind_words(&pending.kind)),
         (None, Some(disposition)) => format!(
             "{}{}",
@@ -385,6 +401,9 @@ fn mission_lines(found: &BoardMission, run: Option<&str>, now: f64, lines: &mut 
     if let Some(line) = pending_line(found, now) {
         lines.push(("BLOCKED", line));
     }
+    if let Some(wait) = wait {
+        lines.push(("WAITS", wait.words.clone()));
+    }
     if let Some(revision) = found.revision {
         lines.push(("REVISION", format!("Mission at revision {revision}")));
     }
@@ -396,17 +415,19 @@ fn mission_lines(found: &BoardMission, run: Option<&str>, now: f64, lines: &mut 
             lines.push(("VERDICT", ai6_diptel::word_of(verdict).to_string()));
         }
     }
-    let mut runs = found
-        .history
-        .iter()
-        .filter(|attempt| run.is_none_or(|run| attempt.run_id == run));
+    let mut runs = found.history.iter().filter(|attempt| {
+        match run.or(wait.map(|wait| wait.run_id.as_str())) {
+            Some(run) => attempt.run_id == run,
+            None => true,
+        }
+    });
     if let Some(attempt) = runs.next_back() {
         lines.push((
             "STATE",
             format!(
                 "run {} {} on Station {}{}",
                 attempt.run_id,
-                attempt.status,
+                crate::run_status(attempt, wait),
                 attempt.station,
                 attempt
                     .lost
@@ -425,6 +446,9 @@ fn mission_lines(found: &BoardMission, run: Option<&str>, now: f64, lines: &mut 
             lines.push(("REVISION", format!("run {} route {route}", attempt.run_id)));
         }
         if let Some(start) = attempt.starts.last() {
+            if let Some(old) = start.workspace.as_ref().and_then(|notes| notes.old_base()) {
+                lines.push(("BASE", old));
+            }
             lines.push((
                 "START",
                 format!(
@@ -450,6 +474,13 @@ fn mission_lines(found: &BoardMission, run: Option<&str>, now: f64, lines: &mut 
                 ),
             ));
         }
+        match &attempt.final_report {
+            Some(report) => lines.extend(report.lines().map(|line| ("REPORT", line.to_owned()))),
+            None if detailed && crate::run_ended(attempt, wait) => {
+                lines.push(("REPORT", crate::NO_FINAL_REPORT.to_owned()));
+            }
+            None => {}
+        }
         lines.push((
             "DELIVERY",
             if attempt.deliverables.is_empty() {
@@ -470,14 +501,16 @@ fn mission_lines(found: &BoardMission, run: Option<&str>, now: f64, lines: &mut 
     }
 }
 
+fn holds_run(mission: &BoardMission, id: &str) -> bool {
+    mission.runs.iter().any(|run| run.run_id == id)
+        || mission.history.iter().any(|attempt| attempt.run_id == id)
+}
+
 fn run_of(id: &str, now: f64, reads: &Reads, lines: &mut Vec<Line>) {
     let Some(missions) = &reads.missions else {
         return;
     };
-    let found = missions.iter().find(|mission| {
-        mission.runs.iter().any(|run| run.run_id == id)
-            || mission.history.iter().any(|attempt| attempt.run_id == id)
-    });
+    let found = missions.iter().find(|mission| holds_run(mission, id));
     match found {
         Some(found) => {
             if let Some(live) = found.runs.iter().find(|run| run.run_id == id) {
@@ -496,7 +529,7 @@ fn run_of(id: &str, now: f64, reads: &Reads, lines: &mut Vec<Line>) {
                     lines.push(("BLOCKED", reason.clone()));
                 }
             }
-            mission_lines(found, Some(id), now, lines);
+            mission_lines(found, Some(id), (now, reads.not_read.is_empty()), lines);
         }
         None => lines.push(("STATE", "not among the Runs you may read".to_owned())),
     }
@@ -719,7 +752,11 @@ async fn gather(
             Err(error) => reads_note(&mut reads.not_read, "missions", error),
         },
         Kind::Run => match crate::missions(client, server, token, None).await {
-            Ok(missions) => reads.missions = Some(missions),
+            Ok(mut missions) => {
+                missions.retain(|mission| holds_run(mission, &args.id));
+                reads.missions =
+                    Some(detailed(client, server, token, missions, &mut reads.not_read).await);
+            }
             Err(error) => reads_note(&mut reads.not_read, "missions", error),
         },
         Kind::Sleeper => {
@@ -846,6 +883,7 @@ mod tests {
             revision: None,
             disposition: None,
             next_exposure: None,
+            wait: None,
         }
     }
 
@@ -882,6 +920,55 @@ mod tests {
         );
         let other = said(&explain(Kind::Operation, "L", 2000.0, &reads));
         assert!(!other.contains("REPOSITORY"), "{other}");
+    }
+
+    /// A Mission that ended says so, and who checks it, though its Run is still leased and its
+    /// brief claimed; its Agent's last message, or that there is none, follows.
+    #[test]
+    fn describe_says_a_mission_ended_who_checks_it_and_its_final_report() {
+        let wait: ai6::RunWait = serde_json::from_value(serde_json::json!({
+            "run_id": "run-1", "kind": "check", "by": "person", "since": 1_789_999_000,
+            "words": "run 1 ended and waits for a check since 1789999000 (Unix seconds) by a person: why",
+        }))
+        .unwrap();
+        let run = |report: Option<&str>| -> ai6::wire::MissionRun {
+            serde_json::from_value(serde_json::json!({
+                "number": 1, "run_id": "run-1", "station": "a", "status": "active",
+                "state": "verifying", "final_report": report,
+            }))
+            .unwrap()
+        };
+        let mut ended = queued("G", "G-9", "", "");
+        ended.pending = None;
+        ended.wait = Some(wait);
+        ended.history = vec![run(Some("Did it.\nAll of it."))];
+        let mut reads = Reads {
+            missions: Some(vec![ended]),
+            ..Reads::default()
+        };
+        let text = said(&explain(Kind::Mission, "G-9", 1_790_000_000.0, &reads));
+        assert!(
+            text.contains("STATE\tG-9 ended, waits for a check"),
+            "{text}"
+        );
+        assert!(
+            text.contains("run run-1 ended, waits for a check"),
+            "{text}"
+        );
+        assert!(text.contains("WAITS\trun 1 ended and waits"), "{text}");
+        assert!(
+            text.contains("REPORT\tDid it.\nREPORT\tAll of it."),
+            "{text}"
+        );
+        assert!(!text.contains("active"), "{text}");
+
+        reads.missions.as_mut().unwrap()[0].history = vec![run(None)];
+        let none = said(&explain(Kind::Mission, "G-9", 1_790_000_000.0, &reads));
+        assert!(none.contains("REPORT\tno final report"), "{none}");
+        // Without the detail, whether there is one is not known.
+        reads.not_read.push("mission detail: HTTP 502".to_owned());
+        let unread = said(&explain(Kind::Mission, "G-9", 1_790_000_000.0, &reads));
+        assert!(!unread.contains("final report"), "{unread}");
     }
 
     #[test]

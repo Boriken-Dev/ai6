@@ -437,6 +437,57 @@ async fn what_the_person_may_not_read_is_named_and_the_rest_is_still_answered() 
     assert!(headline.contains("Green ink requests"), "{headline}");
 }
 
+/// A Mission that ended is put before a person when no charge can check it, and not while one can.
+#[tokio::test]
+async fn a_mission_no_charge_can_check_waits_for_a_person() {
+    use ai6::directorates::m::mission::MissionState;
+
+    let fixture = fixture().await;
+    fixture.report(json!({"revision": "79"}));
+    fixture.lifecycle("G", "mission-g", "run-g", "budget").await;
+    let registry = &fixture.served.registry;
+    let run = registry
+        .open_run(
+            ai6::NewRun::builder("run-g", "mission-g", "worker")
+                .operation("G")
+                .build(),
+            Duration::from_secs(600),
+        )
+        .unwrap();
+    registry
+        .update_run(
+            "run-g",
+            "worker",
+            run.fence,
+            ai6::RunUpdate::default().result(ai6::RunResult::new(MissionState::Verifying)),
+        )
+        .unwrap();
+
+    let summary = fixture.summary(&fixture.served.viewer).await;
+    let waits = items(&summary, "check_waits");
+    assert_eq!(waits.len(), 1, "{summary}");
+    assert_eq!(waits[0]["attention"], "needs_person");
+    assert_eq!(waits[0]["entity"]["id"], "mission-g");
+    assert!(
+        waits[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("no Station runs the charge `operation:G`"),
+        "{summary}"
+    );
+    let (_, detail) = fixture
+        .get(
+            &fixture.served.viewer,
+            "/v1/operations/G/missions/mission-g",
+        )
+        .await;
+    assert_eq!(detail["wait"]["words"], waits[0]["detail"], "{detail}");
+
+    fixture.charge("operation:G", Duration::from_secs(600), "kept");
+    let kept = fixture.summary(&fixture.served.viewer).await;
+    assert!(items(&kept, "check_waits").is_empty(), "{kept}");
+}
+
 #[tokio::test]
 async fn a_request_for_green_ink_is_one_item_with_its_blocked_run() {
     let fixture = fixture().await;

@@ -326,6 +326,7 @@ pub use directorates::registry::ready::{NotReady, NotReadyKind, Readiness, Schem
 pub use directorates::registry::referrals::{
     Opening, Recommended, Referral, ReferralStore, Referring, Rejection, referral_of,
 };
+pub use directorates::registry::run_waits::{RunChecker, RunWait, RunWaitKind, RunWaits};
 pub use directorates::registry::runs::{
     Collected, Evidence, EvidenceFlag, FinalReport, Freshness, Judging, MissionVerdict, NewRun,
     NewRunBuilder, OutcomeVerdict, ProbeResult, PromptRecord, RanLoadout, RanOn, ResultState,
