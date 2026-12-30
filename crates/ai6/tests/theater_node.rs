@@ -20,7 +20,7 @@ use ai6::station::node::key;
 use ai6::station::node::theater::RegistryNodes;
 use ai6::station::plugins::Plugins;
 use bohio::config::{ListenConfig, NodeConfig, Span};
-use bohio::listen::Listening;
+use bohio::listen;
 use bohio::node::{MemoryGrants, MemoryKeys, Node};
 use bohio::policy::{Grant, Permission};
 use cabuya::auth::Method;
@@ -71,8 +71,8 @@ impl Machine {
             endpoint: self.endpoint.clone(),
             ..ListenConfig::default()
         };
-        let (listening, endpoint) = Listening::bind(&entry, &settings).unwrap();
-        self.endpoint = endpoint.to_string();
+        let listening = listen::bind(&entry, &settings, None).unwrap();
+        self.endpoint = listening.address().to_string();
         let node = Node::new(config, identity, self.keys.clone(), self.grants.clone())
             .unwrap()
             .with_path(std::env::var_os("PATH").unwrap_or_default());

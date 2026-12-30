@@ -13,14 +13,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use bohio_client::Open;
 use bohio_client::connect::Connection;
-use bohio_client::dial::{Endpoint, ServerTrust};
+use bohio_client::dial::Address;
 use bohio_client::forward::{Bind, ForwardSettings, RemoteForward, Target};
 use bohio_client::link::Settings as LinkSettings;
+use bohio_client::{Error, Open};
 use bohio_proto::protocol::LISTEN;
 use cabuya::auth::{Method, Proof, Trust};
 use coqui_peer::PeerId;
+use coqui_transport::Failure;
 use guatiao::Status;
 use guatiao::library::ProviderError;
 
@@ -38,7 +39,7 @@ pub enum Way {
         server: PeerId,
         /// The file that holds this Station's node key.
         identity: PathBuf,
-        /// How long dialing and proving take.
+        /// How long dialing takes.
         timeout: Duration,
     },
     /// A link a node of this process already holds, to a node that dials in: no forward goes over it.
@@ -129,17 +130,15 @@ impl BohioReach {
             .responders(Trust::pinned([server]))
             .build()
             .map_err(|error| refused(format!("the proof cannot be built: {error}")))?;
-        let parsed = Endpoint::parse(&endpoint)
-            .map_err(|error| refused(format!("`{endpoint}` is not an endpoint: {error}")))?;
+        let address = Address::parse(&endpoint)
+            .map_err(|error| refused(format!("the node's endpoint is not an address: {error}")))?;
+        let settings = LinkSettings::default();
+        // The address is out of a record, so it must reach no device and start no program.
+        let mut opening = settings.opening();
+        opening.within = timeout;
         let connection = Arc::new(
-            Connection::connect_with(
-                &parsed,
-                timeout,
-                &proof,
-                &LinkSettings::default(),
-                &ServerTrust::default(),
-            )
-            .map_err(|error| refused(format!("{endpoint} does not take this Station: {error}")))?,
+            Connection::connect(&address, &opening, &proof, &settings)
+                .map_err(|error| refused(not_linked(&address, server, &error)))?,
         );
         *held = Some(Held {
             key: (endpoint, server),
@@ -228,6 +227,18 @@ impl ForwardHandle for Closing {
         if let Some(forward) = self.0.lock().unwrap_or_else(PoisonError::into_inner).take() {
             std::thread::spawn(move || forward.close());
         }
+    }
+}
+
+/// Why there is no link: the node is not reached, ends the link as it does for a key it does not
+/// take, or does not prove its id.
+fn not_linked(address: &Address, server: PeerId, error: &Error) -> String {
+    match error {
+        Error::Unreached(_) | Error::Transport(Failure::Timeout) => {
+            format!("{address} does not answer: {error}")
+        }
+        Error::Transport(_) => format!("{address} does not take this Station: {error}"),
+        _ => format!("{address} does not prove the id {server}: {error}"),
     }
 }
 

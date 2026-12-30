@@ -6,6 +6,7 @@ use axum::Router;
 use axum::routing::get;
 use bohio_client::connect::Connection;
 use bohio_client::control::Control;
+use bohio_client::dial::Address;
 use bohio_client::link::Settings;
 use cabuya::auth::{Identity, Method, Proof, Trust};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -59,7 +60,11 @@ impl Fixture {
             .build()
             .expect("a proof");
         tokio::task::spawn_blocking(move || {
-            let link = Connection::connect_tcp(address, WAIT, &proof, &Settings::default())?;
+            let settings = Settings::default();
+            let mut opening = settings.opening();
+            opening.within = WAIT;
+            let address = Address::parse(&format!("tcp://{address}")).expect("an address");
+            let link = Connection::connect(&address, &opening, &proof, &settings)?;
             Control::open(&link)?.info(Some(WAIT))
         })
         .await

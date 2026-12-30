@@ -19,6 +19,7 @@ use ai6::{RegistryBackend, bounds::Seconds};
 use bohio::config::{NodeConfig, Span};
 use bohio_client::Error;
 use bohio_client::connect::Connection;
+use bohio_client::dial::Address;
 use bohio_client::exec::{Event, Exec};
 use bohio_client::link::Settings;
 use bohio_proto::exec::Request;
@@ -108,13 +109,12 @@ fn a_deleted_grant_ends_a_running_stream_and_the_process_at_recheck() {
         .responders(Pinned::pinned([node.id()]))
         .build()
         .unwrap();
-    let link = Connection::connect_tcp(
-        node.tcp_address().unwrap(),
-        WAIT,
-        &proof,
-        &Settings::default(),
-    )
-    .expect("the Station's node key is accepted");
+    let settings = Settings::default();
+    let mut opening = settings.opening();
+    opening.within = WAIT;
+    let address = Address::parse(&format!("tcp://{}", node.tcp_address().unwrap())).unwrap();
+    let link = Connection::connect(&address, &opening, &proof, &settings)
+        .expect("the Station's node key is accepted");
     // The command writes its own process ID, so what became of the process can be asked.
     let pid_file = scratch.path().join("pid");
     let script = format!("echo $$ > {}; exec sleep 120", pid_file.display());

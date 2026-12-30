@@ -7,8 +7,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 use bohio::config::ListenConfig;
-use bohio::listen::Listening;
+use bohio::listen;
 use bohio::node::{Grants, Keys, Node, NodeConfig, NodeEvents};
+use bohio_client::dial::Address;
 use coqui_peer::PeerId;
 
 use super::NodeError;
@@ -187,9 +188,19 @@ pub fn start(parts: NodeParts) -> Result<Running, NodeError> {
             endpoint: endpoint.clone(),
             ..ListenConfig::default()
         };
-        let (bound, endpoint) = Listening::bind(&entry, &settings)
-            .map_err(|error| NodeError::new(format!("{endpoint}: {error}")))?;
-        endpoints.push(endpoint.to_string());
+        let bound = listen::bind(&entry, &settings, None).map_err(|error| {
+            // Named as `Address` prints it, which hides a query.
+            let at = Address::parse(endpoint).map_or_else(
+                |_| "a listen address".to_owned(),
+                |address| address.to_string(),
+            );
+            let why = match error {
+                bohio::node::NodeError::Listen { reason, .. } => reason,
+                other => other.to_string(),
+            };
+            NodeError::new(format!("cannot listen on {at}: {why}"))
+        })?;
+        endpoints.push(bound.address().to_string());
         listening.push(bound);
     }
     let stop = Arc::new(AtomicBool::new(false));

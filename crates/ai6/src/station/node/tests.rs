@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use bohio_client::connect::Connection;
 use bohio_client::control::Control;
+use bohio_client::dial::Address;
 use bohio_client::link::Settings;
 use cabuya::auth::{Identity, Method, Proof, Trust};
 
@@ -36,12 +37,12 @@ fn connect(node: &Running, identity: Identity) -> Result<Connection, bohio_clien
         .responders(Trust::pinned([node.id()]))
         .build()
         .expect("a proof");
-    Connection::connect_tcp(
-        node.tcp_address().expect("a tcp listener"),
-        WAIT,
-        &proof,
-        &Settings::default(),
-    )
+    let settings = Settings::default();
+    let mut opening = settings.opening();
+    opening.within = WAIT;
+    let address = node.tcp_address().expect("a tcp listener");
+    let address = Address::parse(&format!("tcp://{address}")).expect("an address");
+    Connection::connect(&address, &opening, &proof, &settings)
 }
 
 #[test]

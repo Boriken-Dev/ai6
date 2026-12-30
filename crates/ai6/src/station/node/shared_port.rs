@@ -134,6 +134,8 @@ impl Handoff {
         let settings = serving.settings;
         let stream = match stream.into_std().and_then(|stream| {
             stream.set_nonblocking(false)?;
+            // A link's frames are small and answered: none waits to be joined with the next.
+            stream.set_nodelay(true)?;
             Ok(stream)
         }) {
             Ok(stream) => stream,
@@ -143,7 +145,7 @@ impl Handoff {
             }
         };
         tokio::task::spawn_blocking(
-            move || match bohio_client::link::socket(stream, &settings) {
+            move || match bohio_client::link::stream(stream, &settings) {
                 Ok(channel) => {
                     node.serve_channel(&channel, source);
                     channel.close();
