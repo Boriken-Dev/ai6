@@ -105,6 +105,7 @@ SignInStrings _strings({
   submit: 'Continue',
   waitMessage: 'Too many sign-in tries.',
   certificateNote: certificate ? _ticketNote : _organizationNote,
+  certificateButton: certificate ? _ticketButton : _organizationButton,
   certificateRetry: certificate ? _ticketButton : _organizationButton,
   proxyNote: proxy ? _ticketNote : _organizationNote,
   proxyButton: proxy ? _ticketButton : _organizationButton,

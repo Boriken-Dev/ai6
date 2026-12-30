@@ -160,13 +160,7 @@ class _ChatShellState extends State<ChatShell> {
   void _changed() {
     if (!mounted) return;
     setState(() {});
-    // After the frame, never in it: Windows draws one while it opens a window, and the frame
-    // around that one would lose the rest of its work.
-    unawaited(
-      WidgetsBinding.instance.endOfFrame.then((_) {
-        if (mounted) widget.chat?.syncWindow(context);
-      }),
-    );
+    widget.chat?.syncWindow(context);
   }
 
   bool _key(KeyEvent event) {

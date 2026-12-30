@@ -175,7 +175,10 @@ class OoSignInBackend extends SignInBackend {
       challenge = body['challenge'] as String;
       final options = jsonDecode(body['options'] as String);
       assertion = await authenticator.get(
-        PasskeyRequest.fromJson(options as Map<String, Object?>),
+        PasskeyRequest.fromJson(
+          options as Map<String, Object?>,
+          origin: board.apiOrigin.origin,
+        ),
       );
     } on PasskeyOriginRefused {
       return const SignInDenied('passkey_origin');

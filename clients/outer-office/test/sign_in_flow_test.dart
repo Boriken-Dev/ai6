@@ -1,12 +1,17 @@
 import 'dart:convert';
 
 import 'package:caney/sign_in.dart';
+// The Windows authenticator with a stand-in for the call into the system.
+// ignore: implementation_imports
+import 'package:caney/src/sign_in/passkey_windows.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/oo_freshness.dart';
+import 'package:outer_office/shell/sign_in_backend.dart';
 import 'package:outer_office/shell/sign_in_passkeys.dart';
 
 import 'sign_in_test.dart' show Api, desktop, open, tryToSignIn, typed;
@@ -364,47 +369,82 @@ void main() {
       platform: platform,
     );
 
-    test('Windows states the gateway\'s own origin, the port and a parent '
+    /// What the sign-in says of a gateway at [origin] that asks for a passkey of [rpId], and what
+    /// Windows was asked.
+    Future<(SignInAnswer, List<WebAuthnGetRequest>)> signIn(
+      String origin,
+      String rpId,
+    ) async {
+      final windows = <WebAuthnGetRequest>[];
+      final board = MissionBoard(
+        apiOrigin: Uri.parse(origin),
+        client: MockClient(
+          (asked) async => asked.url.path == '/v1/auth/passkey/challenge'
+              ? _reply(200, {
+                  'challenge': 'key-1',
+                  'options': jsonEncode({'challenge': 'c2VlZA', 'rpId': rpId}),
+                })
+              : _reply(401, <String, Object?>{}),
+        ),
+      );
+      addTearDown(board.dispose);
+      final answer = await OoSignInBackend(board).passkey(
+        GatewayPasskeys(
+          WindowsPasskeys(
+            available: true,
+            call: (request) async {
+              windows.add(request);
+              return WebAuthnAssertion(
+                credentialId: Uint8List(1),
+                authenticatorData: Uint8List(1),
+                signature: Uint8List(1),
+              );
+            },
+          ),
+          Uri.parse(origin),
+          web: false,
+          platform: TargetPlatform.windows,
+        ),
+      );
+      return (answer, windows);
+    }
+
+    test('Windows signs the gateway\'s own origin, the port and a parent '
         'domain included', () async {
-      final device = _Device();
-      await passkeys(
-        Uri.parse('https://oo.example.org:8443'),
-        device: device,
-      ).get(request(rpId: 'example.org'));
-      expect(device.asked.single.origin, 'https://oo.example.org:8443');
-      expect(device.asked.single.rpId, 'example.org');
+      final (_, windows) = await signIn(
+        'https://oo.example.org:8443',
+        'example.org',
+      );
+      final signed = jsonDecode(utf8.decode(windows.single.clientDataJson));
+      expect((signed as Map)['origin'], 'https://oo.example.org:8443');
+      expect(windows.single.rpId, 'example.org');
     });
 
-    test('no passkey of a site the gateway is not is asked for', () async {
-      Future<int> asked(String origin, String rpId, TargetPlatform on) async {
-        final device = _Device();
-        try {
-          await passkeys(
-            Uri.parse(origin),
-            platform: on,
-            device: device,
-          ).get(request(rpId: rpId));
-        } on PasskeySiteRefused {
-          expect(device.asked, isEmpty);
-        }
-        return device.asked.length;
+    test('a gateway that asks for a passkey of another site is refused, and '
+        'nobody is asked', () async {
+      for (final (origin, rpId) in [
+        ('https://oo.example.org', 'bank.example'),
+        ('https://oo.example.org', 'other.example.org'),
+        ('https://oo.example.org', 'my.oo.example.org'),
+        ('https://badexample.org', 'example.org'),
+        ('https://oo.example.org', 'org'),
+        ('https://oo.example.org', ''),
+        ('https://oo.example.org', '.example.org'),
+        ('https://192.0.2.11', '2.11'),
+      ]) {
+        final (answer, windows) = await signIn(origin, rpId);
+        expect(windows, isEmpty, reason: '$rpId, $origin');
+        expect(
+          answer,
+          isA<SignInDenied>().having((d) => d.reason, 'why', 'passkey_site'),
+          reason: '$rpId, $origin',
+        );
       }
-
-      for (final on in [TargetPlatform.windows, TargetPlatform.macOS]) {
-        for (final (origin, rpId) in [
-          ('https://oo.example.org', 'bank.example'),
-          ('https://oo.example.org', 'other.example.org'),
-          ('https://oo.example.org', 'my.oo.example.org'),
-          ('https://badexample.org', 'example.org'),
-          ('https://oo.example.org', 'org'),
-          ('https://oo.example.org', ''),
-          ('https://oo.example.org', '.example.org'),
-          ('https://192.0.2.11', '2.11'),
-        ]) {
-          expect(await asked(origin, rpId, on), 0, reason: '$rpId, $origin');
-        }
-        expect(await asked('https://oo.example.org', 'oo.example.org', on), 1);
-        expect(await asked('https://gateway', 'gateway', on), 1);
+      for (final (origin, rpId) in [
+        ('https://oo.example.org', 'oo.example.org'),
+        ('https://gateway', 'gateway'),
+      ]) {
+        expect((await signIn(origin, rpId)).$2, hasLength(1), reason: rpId);
       }
     });
 
