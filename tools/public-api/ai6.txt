@@ -14681,6 +14681,7 @@ pub ai6::directorates::section_00::acp::AcpOptions::restricted: bool
 pub ai6::directorates::section_00::acp::AcpOptions::resume: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::acp::AcpOptions::start_timeout_ms: u64
 pub ai6::directorates::section_00::acp::AcpOptions::text_flush_bytes: usize
+pub ai6::directorates::section_00::acp::AcpOptions::text_flush_ms: u64
 impl core::default::Default for ai6::directorates::section_00::acp::AcpOptions
 pub fn ai6::directorates::section_00::acp::AcpOptions::default() -> Self
 pub struct ai6::directorates::section_00::acp::AcpRun
@@ -14800,6 +14801,7 @@ pub fn ai6::directorates::section_00::acp::TerminalIo::flush(&mut self) -> core:
 pub fn ai6::directorates::section_00::acp::TerminalIo::write(&mut self, &[u8]) -> core::io::error::Result<usize>
 pub const ai6::directorates::section_00::acp::DEFAULT_MAX_TOOL_KINDS: usize
 pub const ai6::directorates::section_00::acp::DEFAULT_TEXT_FLUSH_BYTES: usize
+pub const ai6::directorates::section_00::acp::DEFAULT_TEXT_FLUSH_MS: u64
 pub const ai6::directorates::section_00::acp::EVENTS_CAPABILITY: &str
 pub const ai6::directorates::section_00::acp::EVENT_NOTIFICATION: &str
 pub const ai6::directorates::section_00::acp::LAUNCH_META_KEY: &str

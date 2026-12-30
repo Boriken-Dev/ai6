@@ -5592,7 +5592,8 @@ pub struct AcpOptions {          // Default: timeouts 20000 / 30000 / 2000 ms, n
     pub fail_on_disconnect: bool,                     // true: a connection lost mid-turn is `failed`
     pub limit_phrases: Vec<String>,                   // empty: no failure is a limit
     pub disconnect_detail: Option<DisconnectDetail>,  // what became of a lost agent
-    pub text_flush_bytes: usize,                      // DEFAULT_TEXT_FLUSH_BYTES (65536); any value
+    pub text_flush_bytes: usize,                      // DEFAULT_TEXT_FLUSH_BYTES (65536): agent text delivered at this size; any value
+    pub text_flush_ms: u64,                           // DEFAULT_TEXT_FLUSH_MS (500): or this long after the first of it; 0: each piece, UNBOUNDED_MS: never by age; white space alone waits for words
     pub max_tool_kinds: usize,                        // DEFAULT_MAX_TOOL_KINDS (4096); any value
     pub extensions: Option<Arc<dyn ExtensionHandler>> }  // the agent's `_` notifications but `_ai6/event`
 pub type DisconnectDetail = Box<dyn FnOnce() -> Option<String> + Send>;  // asked at most once

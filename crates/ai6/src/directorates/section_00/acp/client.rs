@@ -103,6 +103,11 @@ pub struct AcpOptions {
     pub disconnect_detail: Option<DisconnectDetail>,
     /// UTF-8 bytes of agent text gathered before they are delivered mid-message.
     pub text_flush_bytes: usize,
+    /// Milliseconds agent text waits for more before it is delivered mid-message, counted from the
+    /// first of it held: the earlier of this and [`Self::text_flush_bytes`] delivers it. 0 delivers
+    /// each piece as it arrives, [`UNBOUNDED_MS`] none by its age. White space alone is never
+    /// delivered by either: it goes with the words after it.
+    pub text_flush_ms: u64,
     /// The tool calls whose kind is kept, by which a later message about one that does not say
     /// its kind is judged; past it the oldest is forgotten, and such a message is of unknown kind.
     pub max_tool_kinds: usize,
@@ -154,6 +159,9 @@ impl Notifier {
 /// The default of [`AcpOptions::text_flush_bytes`]: 64 KiB.
 pub const DEFAULT_TEXT_FLUSH_BYTES: usize = 64 * 1024;
 
+/// The default of [`AcpOptions::text_flush_ms`].
+pub const DEFAULT_TEXT_FLUSH_MS: u64 = 500;
+
 /// The default of [`AcpOptions::max_tool_kinds`].
 pub const DEFAULT_MAX_TOOL_KINDS: usize = 4096;
 
@@ -186,6 +194,7 @@ impl Default for AcpOptions {
             disconnect_detail: None,
             limit_phrases: Vec::new(),
             text_flush_bytes: DEFAULT_TEXT_FLUSH_BYTES,
+            text_flush_ms: DEFAULT_TEXT_FLUSH_MS,
             max_tool_kinds: DEFAULT_MAX_TOOL_KINDS,
             extensions: None,
         }
@@ -405,6 +414,10 @@ struct State {
     compacting: bool,
     /// A prompt was sent and no event has ended its turn yet.
     turn_open: bool,
+    /// The agent's text not yet handed out.
+    held: String,
+    /// When the first of `held` came that is more than white space; `None` when none is.
+    held_since: Option<Instant>,
 }
 
 /// A command the agent advertises, by the name it is typed with.
@@ -416,12 +429,43 @@ struct Advertised {
 }
 
 impl State {
+    /// Queues `event`, after the text the agent said before it.
     fn push(&mut self, seq: Option<u64>, event: AgentEvent) {
         if ends_turn(&event) {
             self.finished = true;
             self.turn_open = false;
+            self.hand_over();
+        } else {
+            self.release();
         }
         self.queue.push_back((seq, event));
+    }
+
+    /// Keeps the agent's text for more to join it, up to `most` bytes.
+    fn hold(&mut self, text: &str, most: usize) {
+        self.held.push_str(text);
+        if self.held_since.is_none() && !text.trim().is_empty() {
+            self.held_since = Some(Instant::now());
+        }
+        if self.held.len() >= most {
+            self.release();
+        }
+    }
+
+    /// Hands over the held text if it says anything: the Station and the gateway drop a piece
+    /// of white space alone, which would join the words around it.
+    fn release(&mut self) {
+        if self.held_since.is_some() {
+            self.hand_over();
+        }
+    }
+
+    fn hand_over(&mut self) {
+        self.held_since = None;
+        if !self.held.is_empty() {
+            let text = std::mem::take(&mut self.held);
+            self.queue.push_back((None, event("text", Some(text))));
+        }
     }
 
     /// What a façade's `_ai6/event` notification says.
@@ -465,6 +509,10 @@ pub struct AcpRun {
     events_capability: bool,
     limit_phrases: Vec<String>,
     extensions: Option<Arc<dyn ExtensionHandler>>,
+    /// [`AcpOptions::text_flush_bytes`].
+    text_flush_bytes: usize,
+    /// [`AcpOptions::text_flush_ms`]; `None` when text is not delivered by its age.
+    text_flush_age: Option<Duration>,
     /// How long a clear waits for a running turn to end after its cancel.
     interrupt_wait: Duration,
 }
@@ -508,6 +556,8 @@ impl AcpRun {
             events_capability,
             limit_phrases: options.limit_phrases,
             extensions: options.extensions,
+            text_flush_bytes: options.text_flush_bytes,
+            text_flush_age: duration_of(options.text_flush_ms),
             interrupt_wait: duration_of(options.abort_wait_ms).unwrap_or(Duration::from_secs(5)),
         };
         if events_capability && waits {
@@ -537,7 +587,8 @@ impl AcpRun {
             .abort_wait(Duration::from_millis(options.abort_wait_ms))
             // The reader is the Station, which keeps up; no bound on what waits for it.
             .max_pending_events(usize::MAX)
-            .text_flush(options.text_flush_bytes)
+            // Each piece is handed over: this side holds them, by size and by age.
+            .text_flush(0)
             .max_tool_kinds(options.max_tool_kinds)
             .close_on_drop(options.close_on_drop)
             .fail_on_disconnect(options.fail_on_disconnect);
@@ -706,7 +757,7 @@ impl AcpRun {
             return;
         };
         match incoming {
-            Event::Text(text) => state.push(None, event("text", Some(text))),
+            Event::Text(text) => state.hold(&text, self.text_flush_bytes),
             Event::Tool { title, name, .. } => {
                 let mut tool = event("tool", Some(title.clone()));
                 tool.tools.push(name.unwrap_or(title));
@@ -860,6 +911,24 @@ impl AcpRun {
             }
             event
         }))
+    }
+
+    /// How long until the held text is as old as it may be, once handed over when it is that
+    /// already; `None` when none waits on its age.
+    fn text_due(&self) -> Result<Option<Duration>, ProviderError> {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| provider_error("ACP state lock was poisoned"))?;
+        let (Some(since), Some(age)) = (state.held_since, self.text_flush_age) else {
+            return Ok(None);
+        };
+        let left = age.saturating_sub(since.elapsed());
+        if left.is_zero() {
+            state.release();
+            return Ok(None);
+        }
+        Ok(Some(left))
     }
 
     /// Acknowledges the event last handed out, if it has not been: asking for another says
@@ -1029,14 +1098,24 @@ impl AgentSession for AcpRun {
         let wait = Duration::from_millis(timeout_ms.max(0).unsigned_abs());
         let deadline = Instant::now().checked_add(wait);
         loop {
+            let due = self.text_due()?;
             if let Some(event) = self.take()? {
                 return Ok(Some(event));
             }
             let left = deadline.map_or(wait, |deadline| {
                 deadline.saturating_duration_since(Instant::now())
             });
-            if !self.pump(left) {
-                return self.take();
+            let step = due.map_or(left, |due| due.min(left));
+            let began = Instant::now();
+            if !self.pump(step) {
+                if due.is_some() && began.elapsed() < step {
+                    // Back before its time: the connection has nothing more to say.
+                    if let Ok(mut state) = self.state.lock() {
+                        state.release();
+                    }
+                } else if step >= left {
+                    return self.take();
+                }
             }
         }
     }

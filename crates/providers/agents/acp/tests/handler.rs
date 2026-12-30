@@ -139,6 +139,29 @@ fn settings_alone_supply_what_the_run_leaves_out() {
 }
 
 #[test]
+fn a_short_answer_is_read_as_it_is_written_once_text_flush_ms_passes() {
+    let gate = std::env::temp_dir().join(format!("ai6-acp-pieces-{}", std::process::id()));
+    let _ = std::fs::remove_file(&gate);
+    let run = handler("text_flush_ms = 50\n")
+        .start(
+            start(environment(&[
+                ("FAKE_PIECES", r#"["Reading the file. ", "Done."]"#),
+                ("FAKE_PIECE_GATE", &gate.to_string_lossy()),
+            ])),
+            terminal(),
+        )
+        .expect("the agent starts");
+    let first = until(&run, &["text"]);
+    // The agent has written no other piece: it waits for this file.
+    assert_eq!(text(&first), "Reading the file. ");
+    assert!(!gate.exists());
+    std::fs::write(&gate, "").unwrap();
+    assert_eq!(text(&until(&run, &["completed"])), "Done.");
+    let _ = std::fs::remove_file(&gate);
+    run.close().unwrap();
+}
+
+#[test]
 fn a_reported_cost_becomes_usage() {
     let (_, events) = run(&[("FAKE_COST", "0.5")], "");
     let cost = events

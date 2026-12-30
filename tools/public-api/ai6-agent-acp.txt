@@ -45,6 +45,7 @@ pub ai6_agent_acp::AcpSettings::protocol: alloc::string::String
 pub ai6_agent_acp::AcpSettings::request_timeout_ms: u64
 pub ai6_agent_acp::AcpSettings::start_timeout_ms: u64
 pub ai6_agent_acp::AcpSettings::text_flush_bytes: usize
+pub ai6_agent_acp::AcpSettings::text_flush_ms: u64
 pub ai6_agent_acp::AcpSettings::tool_profile_commands: alloc::vec::Vec<alloc::string::String>
 pub ai6_agent_acp::AcpSettings::tool_profile_files: alloc::vec::Vec<alloc::string::String>
 pub ai6_agent_acp::AcpSettings::tool_profile_flag: core::option::Option<alloc::string::String>
