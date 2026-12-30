@@ -1,0 +1,207 @@
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:outer_office/pools/add_account.dart';
+
+import 'account_sign_in_fake.dart';
+import 'pools_test.dart' show account;
+import 'work_views_test.dart' show openAt;
+
+Finder _key(String key) => find.byKey(Key(key));
+
+void main() {
+  Future<FakeAccounts> open(
+    WidgetTester tester, {
+    FakeAccounts? gateway,
+    String at = '/pools',
+    Size size = const Size(1280, 900),
+  }) async {
+    final fake = gateway ?? FakeAccounts();
+    final board = await fake.signedIn();
+    addTearDown(board.dispose);
+    await openAt(tester, board, at, size: size);
+    return fake;
+  }
+
+  Future<void> press(WidgetTester tester, Finder what) async {
+    // A dialog that waits turns a ring: nothing settles there.
+    await tester.ensureVisible(what);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(what);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+
+  for (final (name, size) in [
+    ('desktop', const Size(1280, 900)),
+    ('phone', const Size(360, 740)),
+  ]) {
+    testWidgets('an account is added from the page at $name width', (
+      tester,
+    ) async {
+      final gateway = await open(tester, size: size);
+      expect(find.text('claude/claude'), findsNothing);
+      await press(tester, find.text('Add account'));
+      await tester.pumpAndSettle();
+      await press(tester, _key('login-method subscription'));
+      await press(tester, _key('account-start'));
+
+      final stream = gateway.streams.single;
+      expect(stream.ask, {
+        'ask': 'start',
+        'service': 'claude',
+        'method': 'subscription',
+        'inputs': <String, Object?>{},
+        'account': 'claude',
+      });
+      stream.stands(
+        1,
+        page: true,
+        form: (number: 1, title: 'Paste the code', schema: codeForm),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text(signInUrl), findsOneWidget);
+      expect(find.textContaining('goes to the AI6 server'), findsOneWidget);
+      await tester.enterText(_key('secret-code'), 'typed-0451');
+      await tester.pump();
+      stream.stands(
+        2,
+        said: ['Waiting for the code'],
+        page: true,
+        form: (number: 1, title: 'Paste the code', schema: codeForm),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Waiting for the code'), findsOneWidget);
+      await press(tester, _key('sign-in-form-send'));
+      expect(stream.heard.last['secrets'], {'code': 'typed-0451'});
+
+      gateway.accounts.add({...account('claude'), 'pool': 'claude'});
+      stream.stands(3, stage: 'done');
+      await tester.pumpAndSettle();
+      await press(tester, _key('account-done'));
+      await tester.pumpAndSettle();
+      expect(find.text('claude/claude'), findsOneWidget);
+      expect(find.textContaining('0451'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('More sends what was chosen, from the Operation shown', (
+    tester,
+  ) async {
+    final gateway = await open(tester, at: '/pools?operation_id=G');
+    await press(tester, find.text('Add account'));
+    await tester.pumpAndSettle();
+    await press(tester, _key('login-method subscription'));
+    await press(tester, find.text('More'));
+    await tester.pumpAndSettle();
+    await press(tester, find.text('L'));
+    await press(tester, find.text('station-a').last);
+    await tester.ensureVisible(_key('account-runs'));
+    await tester.enterText(_key('account-runs'), '2');
+    await tester.pump();
+    await press(tester, _key('account-start'));
+    expect(gateway.streams.single.ask, {
+      'ask': 'start',
+      'service': 'claude',
+      'method': 'subscription',
+      'inputs': <String, Object?>{},
+      'account': 'claude',
+      'operation': 'G',
+      'operations': ['G', 'L'],
+      'stations': ['station-a'],
+      'station': 'station-a',
+      'runs': 2,
+    });
+  });
+
+  testWidgets('an account that needs a person is signed in again', (
+    tester,
+  ) async {
+    final gateway = await open(tester);
+    expect(find.textContaining('Run this on a host'), findsNothing);
+    await press(tester, find.text('Sign in again'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in to beta'), findsOneWidget);
+    expect(find.text('More'), findsNothing);
+    await press(tester, _key('account-start'));
+    expect(gateway.streams.single.ask, {
+      'ask': 'start',
+      'service': 'claude',
+      'method': 'subscription',
+      'inputs': <String, Object?>{},
+      'account': 'beta',
+      'pool': 'team',
+      'again': true,
+    });
+    gateway.accounts
+      ..removeLast()
+      ..add(account('beta'));
+    gateway.streams.single.stands(
+      1,
+      pool: 'team',
+      account: 'beta',
+      stage: 'done',
+    );
+    await tester.pumpAndSettle();
+    await press(tester, _key('account-done'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in again'), findsNothing);
+    expect(find.textContaining('Needs a person'), findsNothing);
+  });
+
+  testWidgets('a provider\'s refusal of an account needs a person too', (
+    tester,
+  ) async {
+    final gateway = FakeAccounts();
+    gateway.accounts
+      ..clear()
+      ..add({
+        ...account('alpha'),
+        'kind': 'anthropic-api-key',
+        'provider': 'anthropic',
+        'sign_in_needed': 'the key was refused',
+      });
+    await open(tester, gateway: gateway);
+    expect(
+      find.textContaining('Needs a person: the key was refused'),
+      findsOneWidget,
+    );
+    expect(find.text('Sign in again'), findsOneWidget);
+  });
+
+  testWidgets('one whose pool is open to more than the person manages is not '
+      'offered', (tester) async {
+    await open(tester, gateway: FakeAccounts(offers: offered(mayAdd: false)));
+    expect(find.text('Sign in again'), findsNothing);
+    expect(find.textContaining('Run this on a host'), findsOneWidget);
+    expect(find.text('Add account'), findsOneWidget);
+  });
+
+  testWidgets('there is no button without pool.manage', (tester) async {
+    final gateway = await open(
+      tester,
+      gateway: FakeAccounts(actions: const ['mission.read', 'pool.read']),
+    );
+    expect(find.byType(AccountDialogButton), findsNothing);
+    expect(gateway.offersRead, 0);
+  });
+
+  testWidgets('one left for later is found again under way', (tester) async {
+    final gateway = await open(tester);
+    await press(tester, find.text('Add account'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await press(tester, _key('login-method subscription'));
+    await press(tester, _key('account-start'));
+    gateway.streams.single.stands(1, page: true);
+    await tester.pump();
+    await press(tester, _key('account-later'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(gateway.streams.single.closed, isFalse);
+    await press(tester, find.text('Add account'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(_key('under-way claude'), findsOneWidget);
+    expect(gateway.streams, hasLength(1));
+  });
+}

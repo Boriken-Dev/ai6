@@ -574,7 +574,7 @@ String poolAccountLine(PoolAccountSummary account) => [
   account.runs,
   for (final window in account.windows) window.label,
   ?account.limitedLabel,
-  ?account.login?.needsPersonLabel,
+  ?account.needsPersonLabel,
 ].join(' · ');
 
 /// Each route of the Agent, the hold on it and, when it draws from a pool, the limit and

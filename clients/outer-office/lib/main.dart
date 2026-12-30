@@ -18,6 +18,7 @@ import 'package:caney/windows.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 import 'package:guatiao/guatiao.dart' as guatiao;
 import 'package:guatiao_serde/guatiao_serde.dart' as serde;
 
@@ -54,7 +55,9 @@ import 'green_ink/green_ink_moved.dart';
 import 'green_ink/green_ink_page.dart';
 import 'held/held_briefs_page.dart';
 import 'issues/linked_issues.dart';
+import 'pools/account_sign_ins.dart';
 import 'pools/pools_page.dart';
+import 'pools/sign_in_messages.dart' show AccountOffers;
 import 'quartermaster/board_quartermaster.dart';
 import 'quartermaster/loadouts_page.dart';
 import 'quartermaster/mcp_servers_page.dart';
@@ -89,6 +92,7 @@ import 'routes/oo_route.dart';
 import 'routes/oo_record_home.dart';
 import 'settings/system_settings_page.dart';
 import 'routes/oo_router.dart';
+import 'routes/socket_uri.dart';
 import 'stations/station_host.dart';
 import 'stations/station_hub.dart';
 import 'settings/oo_config.dart';
@@ -441,6 +445,7 @@ class MissionBoard extends ChangeNotifier
     this.assistantChannel,
     this.chatPreferences,
     this.attachChannel,
+    this.signInSocket,
     http.Client? client,
     Duration? pollInterval = RefreshSettings.defaultRuns,
     OoLimits limits = const OoLimits(),
@@ -883,12 +888,25 @@ class MissionBoard extends ChangeNotifier
 
   /// Opens the attach socket to a Run; without one, the gateway's. Tests give a fake one.
   final AttachChannel Function()? attachChannel;
+
+  /// Opens the plain socket of a sign-in to a pool account; without one, the gateway's. Tests
+  /// give a fake one.
+  final Future<BrowserStream> Function()? signInSocket;
   final http.Client _client;
   late final browserLinks = BrowserLinks.forBoard(
     apiOrigin,
     _client,
     () => accessToken,
     () => limits.terminal.connectTimeout,
+  );
+
+  /// This person's sign-ins to pool accounts.
+  late final accountSignIns = AccountSignIns(
+    read: loadAccountOffers,
+    open: _openAccountSignIn,
+    token: () => accessToken,
+    retryDelay: () => limits.terminal.retryDelay,
+    retryMaxDelay: () => limits.terminal.retryMaxDelay,
   );
   Timer? _poll;
 
@@ -2965,6 +2983,7 @@ class MissionBoard extends ChangeNotifier
       unawaited(forgetAgentsOf(person));
     }
     _personId = null;
+    accountSignIns.reset();
     browserLinks.reset();
     Vocabularies.current = Vocabularies.bundled;
     ViewsCatalog.use(ViewsCatalog.bundled);
@@ -3171,6 +3190,7 @@ class MissionBoard extends ChangeNotifier
     OoTablePreferences.release(this);
     openRuns.dispose();
     _poll?.cancel();
+    accountSignIns.dispose();
     browserLinks.reset();
     _tokenTimer?.cancel();
     _idleTimer?.cancel();

@@ -3,3 +3,4 @@
 # two revisions agree, so each line is a fact about the tree and not a standing exemption.
 #
 #   <repository> <revision of the Dart package> <revision of the Rust crates>
+Boriken-Dev/coqui-acp 546def1e3b421420ab49cc7b38e7f660afad91cc c674c443ea15be70efd6130dc8794fd5add1985d

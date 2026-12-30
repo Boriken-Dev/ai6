@@ -1098,7 +1098,7 @@ ai6 pools sign-in fleet proxy --replace                    # sign in again
 ### Adding an account from your screen
 
 A person who holds `pool.manage` can add an account without a shell on any host. The sign-in runs on a Station, and
-its steps come to the person's screen:
+its steps come to the person's screen. In Outer Office it is **Add account** on the Account Pools page:
 
 1. Choose the service and the way to sign in, among those the Stations you may use offer now.
 2. Open the page it shows and confirm the code there, or paste the code or key it asks for.
@@ -1106,7 +1106,8 @@ its steps come to the person's screen:
 
 Everything else has a default: the account's name and pool (made from the service), the Operations a new pool is open to (the
 one you started from, else those you manage the pools of), the Stations that may hold the login (every certified one) and
-how many Runs may use it at once (no limit of its own).
+how many Runs may use it at once (no limit of its own). Outer Office keeps these under **More**, and offers there only the
+pools you may add to.
 
 - **What it takes.** `pool.manage` on every Operation the pool is open to, for a new account and for signing in
   again; a pool open to all of them takes it everywhere. A key you type is kept as a secret, so it also takes
@@ -1133,14 +1134,14 @@ Clients read `GET /v1/user/sign-in/services` and hold `GET /v1/socket/sign-in`
 A login that cannot be renewed any more is marked as needing a person: `renew_attempts` renewals
 failed in a row, or the account is declared to keep a login and none was ever added or it was forgotten.
 Its Runs go to the next account or route. Nothing renews it; a person signs in again
-[from their screen](#adding-an-account-from-your-screen), or signs the CLI in again on a host and runs
+[from their screen](#adding-an-account-from-your-screen) (**Sign in again** beside the account), or signs the CLI in again on a host and runs
 
 ```bash
 ai6 pools add-login POOL ACCOUNT --handler H --replace
 ```
 
-which clears the mark. The state is shown, with that command, on the Account Pools page of Outer
-Office and in `ai6ctl pools`, and it is an item (`login_needs_person`) of the summary of what needs a person
+which clears the mark. The state is shown on the Account Pools page of Outer Office, with **Sign in again** where you may
+and that command where you may not, and in `ai6ctl pools`, and it is an item (`login_needs_person`) of the summary of what needs a person
 (`GET /v1/user/attention`, the Overview page, and Moneypenny's `attention` tool), read per Operation with
 `pool.read`, once per account however many Operations may draw it.
 

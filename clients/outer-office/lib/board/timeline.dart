@@ -195,6 +195,35 @@ extension MissionBoardBoardTimeline on MissionBoard {
     };
   }
 
+  /// What this person can sign in to, and the pools they may add an account to (`pool.manage` on
+  /// some Operation).
+  Future<AccountOffers> loadAccountOffers() async {
+    if (demo) return AccountOffers.none;
+    final response = await _userRequest('GET', '/v1/user/sign-in/services');
+    if (response.statusCode != 200) {
+      throw _readRefused(response.statusCode, 'the services to sign in to');
+    }
+    return AccountOffers.read(response.bodyBytes);
+  }
+
+  Future<BrowserStream> _openAccountSignIn() async {
+    if (signInSocket case final open?) return open();
+    if (await browserLinks.open(signInProtocol, '') case final stream?) {
+      return stream;
+    }
+    final socket = WebSocketChannel.connect(
+      socketUri(apiOrigin, '/v1/socket/sign-in'),
+    );
+    final stream = PlainStream(socket);
+    try {
+      await socket.ready.timeout(limits.terminal.connectTimeout);
+      return stream;
+    } on Object {
+      unawaited(stream.close());
+      rethrow;
+    }
+  }
+
   /// Asks the gateway to read an account's usage from its provider now, and says what came of it.
   /// A reading made a moment ago is reused. Only the status of a refusal is reported, never a body.
   Future<String> readPoolUsage(

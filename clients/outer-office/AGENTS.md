@@ -150,6 +150,20 @@ for forms. The app must carry `flutterMaterialLocalizations` (a test that pumps 
 composer's field is Flutter's `TextField`, not `material_ui`'s: tests find it as `flutter.TextField`.
 The package's Copied note goes through `ShellNotices`, like every message of the app (`OoNotice.of(context)`, `lib/shell/oo_notices.dart`): each window (the main one, a Run's, Moneypenny's) has its own queue; one asked for before an `await` and shown after it finds that queue again, or the main window's when its window has closed. An error stays until dismissed.
 
+## Adding a pool account
+
+The dialog of **Add account** and **Sign in again** is `coqui_acp_chat_ui`'s (`accounts.dart`); the app gives it the host and
+what stands under **More** (`lib/pools/add_account.dart`) and the words, English and Spanish (`account_words.dart`).
+`AccountSignIns` (`account_sign_ins.dart`, `MissionBoard.accountSignIns`) holds the sign-ins, so one goes on when its dialog is
+closed or the page is left; it tells its listeners when an account was made and the page reads its list again.
+
+- The messages are Guatiao's wire form in plain Dart (`sign_in_messages.dart`, no native module), on the link's stream
+  `sign-in/1`, else on `/v1/socket/sign-in`. The server's side is in `crates/universal-exports/AGENTS.md`.
+- A start is sent once. When its connection drops before an answer, the sign-in is looked for in the offers'
+  `under_way`; it is never sent again, since it may have begun.
+- A form's ask is the same object while its number stands: the dialog keeps what was typed by the ask's identity.
+- Nothing here logs, and no `toString`, label or error holds a page address, a code or what was typed.
+
 ## The sign-in page
 
 `lib/shell/sign_in_page.dart` is caney's `SignInFlow` with this app's words (`SignInStrings`, "nothing is set up here"), the wallpaper,
