@@ -316,8 +316,7 @@ class _AttachViewState extends State<AttachView> {
               copy: entry.text,
               child: SurfaceText(
                 entry.text,
-                words: (words) =>
-                    OoMarkdown(words, webLinks: false, selectable: false),
+                words: (words) => OoMarkdown(words, webLinks: false),
               ),
             ),
           ),

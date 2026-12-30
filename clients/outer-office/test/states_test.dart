@@ -292,14 +292,18 @@ void main() {
     final gateway = Gateway();
     final board = await signedIn(gateway);
     await openAt(tester, board, '/missions');
-    expect(find.text('run-1'), findsOneWidget);
+    expect(find.text('run-1', findRichText: true), findsOneWidget);
     expect(find.byType(GatewayStrip), findsOneWidget);
     expect(find.textContaining('unreachable'), findsNothing);
     final at = ooClockTime(board.lastUpdated(BoardSource.board)!);
 
     gateway.down = true;
     await refresh(tester, board);
-    expect(find.text('run-1'), findsOneWidget, reason: 'the data stays');
+    expect(
+      find.text('run-1', findRichText: true),
+      findsOneWidget,
+      reason: 'the data stays',
+    );
     expect(board.freshness(BoardSource.board), OoFreshness.stale);
     expect(find.textContaining('Runs: Last updated $at'), findsOneWidget);
     expect(
@@ -321,7 +325,10 @@ void main() {
     final gateway = Gateway()..greenInk = [];
     final board = await signedIn(gateway);
     await openAt(tester, board, '/');
-    expect(find.textContaining('Fix the login page'), findsWidgets);
+    expect(
+      find.textContaining('Fix the login page', findRichText: true),
+      findsWidgets,
+    );
 
     gateway
       ..heldStatus = 403
@@ -329,7 +336,10 @@ void main() {
     await refresh(tester, board);
     expect(board.heldBriefs, isEmpty);
     expect(board.freshness(BoardSource.heldBriefs), OoFreshness.noAccess);
-    expect(find.textContaining('Fix the login page'), findsNothing);
+    expect(
+      find.textContaining('Fix the login page', findRichText: true),
+      findsNothing,
+    );
     // Not the person's to see is said, and is not a gap.
     expect(find.text('Nothing needs a person or a look.'), findsOneWidget);
     expect(
@@ -381,7 +391,7 @@ void main() {
       board,
       '/missions?operation_id=operation-alpha&mission_id=mission-007',
     );
-    expect(find.text('run-1'), findsWidgets);
+    expect(find.text('run-1', findRichText: true), findsWidgets);
 
     gateway.boardStatus = 401;
     await refresh(tester, board);
@@ -391,9 +401,15 @@ void main() {
     expect(board.greenInkRequests, isEmpty);
     expect(board.userSession, isNull);
     expect(find.text('Continue'), findsOneWidget, reason: 'the sign-in page');
-    expect(find.textContaining('run-1'), findsNothing);
-    expect(find.textContaining('mission-007'), findsNothing);
-    expect(find.textContaining('Fix the login page'), findsNothing);
+    expect(find.textContaining('run-1', findRichText: true), findsNothing);
+    expect(
+      find.textContaining('mission-007', findRichText: true),
+      findsNothing,
+    );
+    expect(
+      find.textContaining('Fix the login page', findRichText: true),
+      findsNothing,
+    );
     expect(find.text('Your sign-in ended. Sign in again.'), findsOneWidget);
   });
 

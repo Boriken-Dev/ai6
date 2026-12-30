@@ -594,7 +594,6 @@ class _AssistantPanelState extends State<AssistantPanel> {
                 entry.text,
                 onOpen: widget.onOpen,
                 webLinks: false,
-                selectable: false,
               ),
             ),
           ),

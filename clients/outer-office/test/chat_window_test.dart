@@ -30,7 +30,7 @@ class FakeHandle implements AppWindowHandle {
   @override
   WindowPlacement get placement => WindowPlacement.window;
   @override
-  String get title => request.title;
+  late String title = request.title;
   @override
   Size get size => isClosed ? Size.zero : request.size;
   @override
@@ -38,7 +38,7 @@ class FakeHandle implements AppWindowHandle {
   @override
   Future<void> get closed => _closed.future;
   @override
-  void setTitle(String title) {}
+  void setTitle(String title) => this.title = title;
   @override
   void setSize(Size size) {}
   @override

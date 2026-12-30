@@ -154,7 +154,10 @@ void main() {
       final semantics = tester.ensureSemantics();
       await openChat(tester, FakeChannel(), turn(14), size: size);
       expect(
-        find.textContaining('Nothing needs a person or a look now'),
+        find.textContaining(
+          'Nothing needs a person or a look now',
+          findRichText: true,
+        ),
         findsOneWidget,
       );
       expect(find.text('Sources checked (14)'), findsOneWidget);
@@ -169,7 +172,10 @@ void main() {
       expect(
         tester
             .getTopLeft(
-              find.textContaining('Nothing needs a person or a look now'),
+              find.textContaining(
+                'Nothing needs a person or a look now',
+                findRichText: true,
+              ),
             )
             .dy,
         lessThan(tester.getTopLeft(find.text('Sources checked (14)')).dy),
@@ -221,7 +227,10 @@ void main() {
       ]);
       expect(find.textContaining('Refused: you may not read'), findsOneWidget);
       expect(
-        find.textContaining('Which Operation did you mean?'),
+        find.textContaining(
+          'Which Operation did you mean?',
+          findRichText: true,
+        ),
         findsOneWidget,
       );
       expect(find.text('Sources checked (1)'), findsOneWidget);

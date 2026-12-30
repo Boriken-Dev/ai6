@@ -113,7 +113,7 @@ void main() {
       )..answers['status'] = const FeedData(<String, Object?>{'running': 3}, 1);
       await open(tester, reports);
       expect(find.text('Station load'), findsOneWidget);
-      expect(find.text('Running: 3'), findsOneWidget);
+      expect(find.text('Running: 3', findRichText: true), findsOneWidget);
 
       // The feed's data changes; the next refresh draws it with no new surface and no turn.
       reports.answers['status'] = const FeedData(<String, Object?>{
@@ -121,8 +121,8 @@ void main() {
       }, 2);
       await tester.pump(_refresh);
       await tester.pumpAndSettle();
-      expect(find.text('Running: 5'), findsOneWidget);
-      expect(find.text('Running: 3'), findsNothing);
+      expect(find.text('Running: 5', findRichText: true), findsOneWidget);
+      expect(find.text('Running: 3', findRichText: true), findsNothing);
       expect(reports.opened, ['page-1'], reason: 'the surface is fetched once');
       expect(reports.reads, ['status', 'status']);
 
@@ -139,7 +139,7 @@ void main() {
     final reports = FakeReports(report())
       ..answers['status'] = const FeedData(<String, Object?>{'running': 3}, 1);
     await open(tester, reports);
-    expect(find.text('Running: 3'), findsOneWidget);
+    expect(find.text('Running: 3', findRichText: true), findsOneWidget);
 
     // Their permission is gone: the earlier answer does not stay on the screen.
     reports.answers['status'] = const FeedRefused(
@@ -148,7 +148,7 @@ void main() {
     );
     await tester.pump(_refresh);
     await tester.pumpAndSettle();
-    expect(find.text('Running: 3'), findsNothing);
+    expect(find.text('Running: 3', findRichText: true), findsNothing);
     expect(find.byKey(const ValueKey('live-refused-status')), findsOneWidget);
     expect(find.text('status: not allowed to read this'), findsOneWidget);
   });
@@ -166,13 +166,13 @@ void main() {
       await open(tester, reports);
       expect(find.byKey(const ValueKey('live-allow')), findsOneWidget);
       expect(find.textContaining('operator-007'), findsOneWidget);
-      expect(find.text('Running: 1'), findsNothing);
+      expect(find.text('Running: 1', findRichText: true), findsNothing);
 
       await tester.tap(find.text('Allow its feeds'));
       await tester.pumpAndSettle();
       expect(reports.allowed, ['page-1']);
       expect(find.byKey(const ValueKey('live-allow')), findsNothing);
-      expect(find.text('Running: 1'), findsOneWidget);
+      expect(find.text('Running: 1', findRichText: true), findsOneWidget);
     },
   );
 
@@ -194,7 +194,7 @@ void main() {
     final reports = FakeReports(report(view: view))
       ..answers['status'] = const FeedData(<String, Object?>{'running': 3}, 1);
     await open(tester, reports);
-    expect(find.text('Running: 3'), findsOneWidget);
+    expect(find.text('Running: 3', findRichText: true), findsOneWidget);
     expect(
       find.byKey(const ValueKey('live-undrawn-t0')),
       findsOneWidget,

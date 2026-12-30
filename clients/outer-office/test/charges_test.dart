@@ -506,7 +506,10 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('007'), findsWidgets);
-        expect(find.textContaining('quiet'), findsOneWidget);
+        expect(
+          find.textContaining('quiet', findRichText: true),
+          findsOneWidget,
+        );
         expect(find.text('Idle'), findsOneWidget);
         expect(find.byType(WorkingRow), findsNothing);
 
@@ -761,8 +764,8 @@ void main() {
     second.frame(3, 'ready', {'busy': false});
     second.frame(4, 'event', {'kind': 'text', 'text': 'three'});
     await _flush(tester);
-    expect(find.text('onetwo'), findsOneWidget);
-    expect(find.text('three'), findsOneWidget);
+    expect(find.text('onetwo', findRichText: true), findsOneWidget);
+    expect(find.text('three', findRichText: true), findsOneWidget);
     expect(find.byKey(const ValueKey('attach-reconnect')), findsNothing);
   });
 
@@ -1272,7 +1275,7 @@ void main() {
       expect(find.text('Dock on the left'), findsOneWidget);
       expect(find.text('Float over the page'), findsOneWidget);
       for (final hers in ['New conversation', 'Export conversation']) {
-        expect(find.text(hers), findsNothing, reason: hers);
+        expect(find.text(hers, findRichText: true), findsNothing, reason: hers);
       }
       expect(find.byTooltip('New conversation'), findsNothing);
       expect(find.byType(PopupMenuDivider), findsNothing);
@@ -1306,7 +1309,7 @@ void main() {
         sockets.single.frame(2, 'ready', {'busy': false});
         await _flush(tester);
         expect(find.byType(AttachView), findsOneWidget);
-        expect(find.text('Hello from G.'), findsOneWidget);
+        expect(find.text('Hello from G.', findRichText: true), findsOneWidget);
         // Her conversation is under it, out of view, and her draft is not in the Run's box.
         expect(find.widgetWithText(TextField, 'half a thought'), findsNothing);
         expect(find.byTooltip('New conversation'), findsNothing);

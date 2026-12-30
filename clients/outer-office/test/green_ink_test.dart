@@ -350,7 +350,10 @@ void main() {
     expect(find.text('Agent 007'), findsOneWidget);
     expect(find.text('Mission mission-007'), findsOneWidget);
     expect(find.text('If nobody signs'), findsOneWidget);
-    expect(find.text('The release branch passed review.'), findsOneWidget);
+    expect(
+      find.text('The release branch passed review.', findRichText: true),
+      findsOneWidget,
+    );
 
     await tester.ensureVisible(find.text('Review and sign…'));
     await tester.tap(find.text('Review and sign…'));
@@ -536,7 +539,10 @@ void main() {
 
     expect(find.byType(ExpiredGreenInkPage), findsOneWidget);
     expect(find.text('push · origin:refs/heads/main'), findsOneWidget);
-    expect(find.text('The release branch passed review.'), findsOneWidget);
+    expect(
+      find.text('The release branch passed review.', findRichText: true),
+      findsOneWidget,
+    );
     expect(find.textContaining('expired '), findsWidgets);
 
     await tester.tap(find.text('Re-arm…'));
@@ -670,20 +676,20 @@ void main() {
     await expiredTab(tester, gateway);
 
     const said = 'The gateway refused the rejected green ink.';
-    expect(find.text(said), findsOneWidget);
+    expect(find.text(said, findRichText: true), findsOneWidget);
     expect(find.text('push · origin:refs/heads/main'), findsOneWidget);
 
     // With nothing expired, the page still does not say there is nothing.
     gateway.rearmed = true;
     await tester.tap(find.byTooltip('Refresh expired green ink'));
     await tester.pumpAndSettle();
-    expect(find.text(said), findsOneWidget);
+    expect(find.text(said, findRichText: true), findsOneWidget);
     expect(find.text('No step has expired without a decision.'), findsNothing);
 
     gateway.rejectedDown = false;
     await tester.tap(find.byTooltip('Refresh expired green ink'));
     await tester.pumpAndSettle();
-    expect(find.text(said), findsNothing);
+    expect(find.text(said, findRichText: true), findsNothing);
     expect(
       find.text('No step has expired without a decision.'),
       findsOneWidget,
@@ -749,12 +755,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('mission-007'));
     await tester.pumpAndSettle();
-    expect(find.text('Mission: mission-007'), findsOneWidget);
+    expect(
+      find.text('Mission: mission-007', findRichText: true),
+      findsOneWidget,
+    );
     expect(find.text('Let 007 push main'), findsOneWidget);
 
     await tester.tap(find.byTooltip('Remove this filter'));
     await tester.pumpAndSettle();
-    expect(find.text('Mission: mission-007'), findsNothing);
+    expect(find.text('Mission: mission-007', findRichText: true), findsNothing);
     expect(find.text('Let 007 push main'), findsOneWidget);
   });
 
@@ -876,7 +885,10 @@ void main() {
 
     expect(find.text('Revision 2'), findsOneWidget);
     expect(find.text('Thread'), findsOneWidget);
-    expect(find.text('Staging is safer tonight.'), findsOneWidget);
+    expect(
+      find.text('Staging is safer tonight.', findRichText: true),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('What changed'));
     await tester.pumpAndSettle();
@@ -994,7 +1006,7 @@ void main() {
     expect(find.text('Approve'), findsWidgets);
     expect(find.textContaining('charge:operation:G'), findsOneWidget);
     expect(find.textContaining('nobody calls'), findsOneWidget);
-    expect(find.textContaining('\u200B'), findsNothing);
+    expect(find.textContaining('\u200B', findRichText: true), findsNothing);
     expect(find.textContaining('Parked, not refused, '), findsOneWidget);
     expect(find.text('the switch is re_ask'), findsOneWidget);
   });
@@ -1026,7 +1038,7 @@ void main() {
     expect(find.textContaining('ana'), findsWidgets);
     expect(find.text('Their note'), findsOneWidget);
     expect(find.textContaining('keep'), findsOneWidget);
-    expect(find.textContaining('\u200B'), findsNothing);
+    expect(find.textContaining('\u200B', findRichText: true), findsNothing);
     expect(find.text('Rework…'), findsOneWidget);
   });
 
@@ -1066,7 +1078,7 @@ void main() {
     await expiredTab(tester, gateway);
     expect(find.text('Parked because'), findsOneWidget);
     expect(find.text('the switch is off now'), findsOneWidget);
-    expect(find.text('Parked then because'), findsNothing);
+    expect(find.text('Parked then because', findRichText: true), findsNothing);
     expect(find.byKey(waits), findsNothing);
   });
 

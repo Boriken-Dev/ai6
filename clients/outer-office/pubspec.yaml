@@ -77,7 +77,6 @@ dependencies:
   http: ^1.6.0
   # Draws the provisioning link of a one-time code app as a QR code.
   qr: ^3.0.2
-  # The Markdown parser the shared chat draws with; a document's references are a syntax of it.
   material_ui: ^1.11.1
   # Names the folder Windows keeps the preferences in, as `shared_preferences` finds it.
   path_provider_windows: ^2.3.0

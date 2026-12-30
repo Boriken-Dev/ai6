@@ -8,9 +8,11 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/reports/reports_model.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/shell/operation_names.dart';
+import 'package:outer_office/shell/runs_page.dart';
 import 'package:outer_office/wire/vocabularies.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'reader_support.dart';
 import 'surface_support.dart';
 import 'work_views_test.dart' show openAt;
 
@@ -436,11 +438,17 @@ void main() {
       expect(surfaceWords, findsOneWidget);
       final text = find.byKey(const ValueKey('report-text'));
       expect(
-        find.descendant(of: text, matching: find.textContaining('Before.')),
+        find.descendant(
+          of: text,
+          matching: find.textContaining('Before.', findRichText: true),
+        ),
         findsOneWidget,
       );
       expect(
-        find.descendant(of: text, matching: find.textContaining('After.')),
+        find.descendant(
+          of: text,
+          matching: find.textContaining('After.', findRichText: true),
+        ),
         findsOneWidget,
       );
       expect(surfaceNotice, findsNothing);
@@ -461,8 +469,39 @@ void main() {
     await openAt(tester, await gateway.board(), '/reports?report_id=r1');
     expect(drawnSurface, findsNothing);
     expect(surfaceNotice, findsOneWidget);
-    expect(find.textContaining('Before.'), findsOneWidget);
-    expect(find.textContaining('After.'), findsOneWidget);
+    expect(find.textContaining('Before.', findRichText: true), findsOneWidget);
+    expect(find.textContaining('After.', findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('a Report is drawn as Markdown: a page of the app opens, an '
+      'address outside is shown first', (tester) async {
+    final system = fakeSystem();
+    final gateway = Gateway({
+      'operation:G': [
+        report(
+          'r1',
+          'Nightly',
+          text:
+              '# Findings\n\nThe gate is **slow**: read '
+              '[the log](https://ci.test/7) or [the Runs](app:/runs).',
+        ),
+      ],
+    });
+    await openAt(tester, await gateway.board(), '/reports?report_id=r1');
+    final drawn = plainText(tester);
+    expect(drawn, contains('The gate is slow: read the log or the Runs.'));
+    expect(drawn, isNot(contains('# Findings')));
+
+    await tapWords(tester, 'the log');
+    expect(shownAddress(tester), 'https://ci.test/7');
+    expect(system.launches, isEmpty);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+
+    await tapWords(tester, 'the Runs');
+    expect(find.byType(RunsPage), findsOneWidget);
+    expect(system.launches, isEmpty);
   });
 
   testWidgets('a Report whose surface calls a function draws nothing of it', (
@@ -476,7 +515,7 @@ void main() {
     await openAt(tester, await gateway.board(), '/reports?report_id=r1');
     expect(drawnSurface, findsNothing);
     expect(surfaceNotice, findsOneWidget);
-    expect(find.textContaining('Words.'), findsOneWidget);
+    expect(find.textContaining('Words.', findRichText: true), findsOneWidget);
   });
 
   testWidgets('a person assesses an open Report and the Report shows it', (
@@ -752,7 +791,10 @@ void main() {
 
     await tester.tap(find.textContaining('The notes are stale'));
     await tester.pumpAndSettle();
-    expect(find.text('Body of The notes are stale'), findsOneWidget);
+    expect(
+      find.text('Body of The notes are stale', findRichText: true),
+      findsOneWidget,
+    );
   });
 
   test('a Reports route keeps its filters in the link', () {

@@ -160,10 +160,10 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('eligible again'), findsOneWidget);
-    expect(find.text(untrustedText), findsNothing);
+    expect(find.text(untrustedText, findRichText: true), findsNothing);
     await tester.tap(find.text('Show the brief text'));
     await tester.pumpAndSettle();
-    expect(find.text(untrustedText), findsOneWidget);
+    expect(find.text(untrustedText, findRichText: true), findsOneWidget);
 
     await tester.tap(find.text('Release…'));
     await tester.pumpAndSettle();

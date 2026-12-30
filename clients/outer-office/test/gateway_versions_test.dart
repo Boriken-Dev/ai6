@@ -246,7 +246,10 @@ void main() {
         expect(find.text('radar'), findsOneWidget);
         expect(find.textContaining('north'), findsOneWidget);
         expect(find.text('Relay one'), findsOneWidget);
-        expect(find.textContaining('still here'), findsOneWidget);
+        expect(
+          find.textContaining('still here', findRichText: true),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
       },
     );
@@ -369,7 +372,10 @@ void main() {
       await tester.runAsync(gateway.signIn);
       await _show(tester, _view([_text]));
       expect(find.text('View refused'), findsNothing);
-      expect(find.textContaining('still here'), findsOneWidget);
+      expect(
+        find.textContaining('still here', findRichText: true),
+        findsOneWidget,
+      );
     });
   });
 }

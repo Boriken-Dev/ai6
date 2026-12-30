@@ -116,7 +116,11 @@ void _nothingShown() {
     'operation-alpha',
     'Harbor',
   ]) {
-    expect(find.textContaining(text), findsNothing, reason: text);
+    expect(
+      find.textContaining(text, findRichText: true),
+      findsNothing,
+      reason: text,
+    );
   }
 }
 

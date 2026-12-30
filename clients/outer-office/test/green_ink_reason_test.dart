@@ -1,10 +1,10 @@
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/green_ink/green_ink_reason.dart';
 import 'package:outer_office/shell/oo_markdown.dart';
 
 import 'looks.dart';
+import 'reader_support.dart';
 
 const _pages = [
   SourcePageSummary(
@@ -24,27 +24,12 @@ Map<String, String> _found(
     reference.text: reference.url.toString(),
 };
 
-/// Taps the first span reading [words] inside any rich text.
-Future<void> _tapWords(WidgetTester tester, String words) async {
-  final finder = find.byWidgetPredicate(
-    (widget) => widget is RichText && widget.text.toPlainText().contains(words),
-  );
-  expect(finder, findsWidgets, reason: 'no text holds "$words"');
-  final paragraph = tester.renderObject<RenderParagraph>(finder.first);
-  final offset = paragraph.text.toPlainText().indexOf(words) + 1;
-  final boxes = paragraph.getBoxesForSelection(
-    TextSelection(baseOffset: offset, extentOffset: offset + 1),
-  );
-  await tester.tapAt(paragraph.localToGlobal(boxes.first.toRect().center));
-  await tester.pumpAndSettle();
-}
-
-Future<List<Uri>> _shown(
+Future<FakeLauncher> _shown(
   WidgetTester tester, {
   required String reason,
   List<GreenInkLink> links = const [],
 }) async {
-  final opened = <Uri>[];
+  final system = fakeSystem();
   await tester.pumpWidget(
     MaterialApp(
       theme: ooTheme(OoSide.values.first),
@@ -54,17 +39,13 @@ Future<List<Uri>> _shown(
             reason: reason,
             links: links,
             sources: Future.value(_pages),
-            launcher: (context, url) async {
-              opened.add(url);
-              return true;
-            },
           ),
         ),
       ),
     ),
   );
   await tester.pumpAndSettle();
-  return opened;
+  return system;
 }
 
 void main() {
@@ -124,15 +105,15 @@ void main() {
   });
 
   testWidgets('a linked ticket key opens the tracker at once', (tester) async {
-    final opened = await _shown(tester, reason: 'Closes **GUA-12**.');
-    await _tapWords(tester, 'GUA-12');
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(opened, [Uri.parse('https://example.atlassian.net/browse/GUA-12')]);
+    final system = await _shown(tester, reason: 'Closes **GUA-12**.');
+    await tapWords(tester, 'GUA-12');
+    expect(find.text('Open this address?'), findsNothing);
+    expect(system.launches, ['https://example.atlassian.net/browse/GUA-12']);
   });
 
   testWidgets('a reason is rendered as Markdown', (tester) async {
     await _shown(tester, reason: '# Why\n\nIt **passed**.');
-    expect(find.text('Why', findRichText: true), findsOneWidget);
+    expect(find.text('Why', findRichText: true), findsWidgets);
     expect(
       find.byWidgetPredicate(
         (widget) =>
@@ -162,17 +143,20 @@ void main() {
         '## If you refuse\n\n'
         'It stays at `field`.\n';
     await _shown(tester, reason: brief);
-    expect(find.text('Raise 007 from field to 00 in G', findRichText: true), findsOneWidget);
-    expect(find.text('Threshold', findRichText: true), findsOneWidget);
-    expect(find.text('at least 25', findRichText: true), findsOneWidget);
-    expect(find.text('clearance_promotion', findRichText: true), findsOneWidget);
+    expect(
+      find.text('Raise 007 from field to 00 in G', findRichText: true),
+      findsWidgets,
+    );
+    expect(find.text('Threshold', findRichText: true), findsWidgets);
+    expect(find.text('at least 25', findRichText: true), findsWidgets);
+    expect(find.text('clearance_promotion', findRichText: true), findsWidgets);
     expect(find.textContaining('---', findRichText: true), findsNothing);
   });
 
   testWidgets('an Agent\'s link shows where it goes before it opens', (
     tester,
   ) async {
-    final opened = await _shown(
+    final system = await _shown(
       tester,
       reason: 'Please look.',
       links: const [
@@ -183,16 +167,16 @@ void main() {
         GreenInkLink(label: 'PR 42', url: 'https://github.com/o/n/pull/42'),
       ],
     );
-    await _tapWords(tester, 'Build [7] (log)');
-    expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.text('https://ci.example/build(7)'), findsOneWidget);
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
-    expect(opened.single.host, 'ci.example');
+    await tapWords(tester, 'Build [7] (log)');
+    expect(find.text('Open this address?'), findsOneWidget);
+    expect(shownAddress(tester), 'https://ci.example/build(7)');
+    expect(system.launches, isEmpty);
+    await pressHeld(tester, 'Open');
+    expect(system.launches, ['https://ci.example/build(7)']);
 
     // A link to one of the Operation's Sources opens at once.
-    await _tapWords(tester, 'PR 42');
-    expect(opened.last, Uri.parse('https://github.com/o/n/pull/42'));
+    await tapWords(tester, 'PR 42');
+    expect(system.launches.last, 'https://github.com/o/n/pull/42');
   });
 
   test('a document widget renders with no Sources read', () {

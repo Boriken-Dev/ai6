@@ -511,7 +511,10 @@ void main() {
       expect(texts(0)[2], 'What is running?');
       expect(texts(1), ['And now?']);
       expect(find.text('What is running?'), findsOneWidget);
-      expect(find.textContaining('Three missions are running.'), findsWidgets);
+      expect(
+        find.textContaining('Three missions are running.', findRichText: true),
+        findsWidgets,
+      );
       expect(run.controller.busy, isFalse);
       // Nothing of her words went to the gateway: the page speaks to the agent itself.
       expect(

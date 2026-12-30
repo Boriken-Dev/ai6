@@ -12,6 +12,7 @@ import '../shell/oo_freshness.dart';
 import '../shell/oo_notices.dart';
 import '../shell/operation_names.dart';
 import '../shell/oo_link.dart';
+import '../shell/oo_markdown.dart';
 import '../shell/oo_shell.dart';
 import '../theme/oo_theme.dart';
 import '../widgets/oo_principals.dart';
@@ -299,10 +300,7 @@ class _Facts extends StatelessWidget {
               padding: const EdgeInsets.only(top: 4, bottom: 12),
               child: SurfaceText(
                 body,
-                words: (words) => SelectableText(
-                  revealInvisible(words),
-                  style: text.bodyMedium,
-                ),
+                words: (words) => OoMarkdown(words, onOpen: _open),
                 onOpen: _open,
               ),
             ),

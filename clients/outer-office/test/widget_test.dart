@@ -1077,7 +1077,10 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.text('Disk at 12% free; two safe houses hold 40 GB of caches.'),
+      find.text(
+        'Disk at 12% free; two safe houses hold 40 GB of caches.',
+        findRichText: true,
+      ),
       findsOneWidget,
     );
     expect(

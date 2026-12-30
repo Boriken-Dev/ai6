@@ -84,7 +84,7 @@ void main() {
     expect(
       find.descendant(
         of: entries,
-        matching: find.textContaining('outside AI6'),
+        matching: find.textContaining('outside AI6', findRichText: true),
       ),
       findsNothing,
     );
@@ -120,7 +120,10 @@ void main() {
     await tester.pump(_reply);
     await tester.pumpAndSettle();
     expect(
-      find.textContaining('This is the demo, so I only know the sample'),
+      find.textContaining(
+        'This is the demo, so I only know the sample',
+        findRichText: true,
+      ),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);

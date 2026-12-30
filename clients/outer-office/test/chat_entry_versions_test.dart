@@ -324,7 +324,10 @@ void main() {
         ..answer({'type': 'append', 'text': ' going'});
       await _flush(tester);
       expect(find.text('Applied'), findsOneWidget);
-      expect(find.text('Waiting still going'), findsOneWidget);
+      expect(
+        find.text('Waiting still going', findRichText: true),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a request for permission answered is drawn as answered', (
@@ -451,7 +454,7 @@ void main() {
           .widget<MessageBox>(
             find
                 .ancestor(
-                  of: find.text('Hi there.'),
+                  of: find.text('Hi there.', findRichText: true),
                   matching: find.byType(MessageBox),
                 )
                 .first,
@@ -488,7 +491,7 @@ void main() {
           .getSize(
             find
                 .ancestor(
-                  of: find.text(answer),
+                  of: find.text(answer, findRichText: true),
                   matching: find.byType(MessageBox),
                 )
                 .first,
@@ -553,7 +556,10 @@ void main() {
         await tester.pump();
       }
       expect((fold.visited - visited) / 5, lessThan(15));
-      expect(find.textContaining('piece 4'), findsOneWidget);
+      expect(
+        find.textContaining('piece 4', findRichText: true),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a selection of an earlier message survives an answer that '
@@ -585,7 +591,9 @@ void main() {
       final start =
           tester.getTopLeft(find.text('first question')) + const Offset(1, 5);
       final end =
-          tester.getBottomRight(find.text('the first answer')) -
+          tester.getBottomRight(
+            find.text('the first answer', findRichText: true),
+          ) -
           const Offset(1, 5);
       final gesture = await tester.startGesture(
         start,

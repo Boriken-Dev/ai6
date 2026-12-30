@@ -1343,7 +1343,6 @@ class _AssistantViewCardState extends State<AssistantViewCard> {
       props.string('markdown') ?? '',
       onOpen: widget.onOpen,
       webLinks: false,
-      selectable: false,
     ),
     'Ai6Table': (_, _, props, _) {
       final (cols, rows) = _tableFromProps(props);

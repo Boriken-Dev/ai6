@@ -5,14 +5,15 @@ import 'dart:typed_data';
 import 'package:coqui_aos/coqui_aos.dart'
     as aos
     show Settings, Split, readFrontMatter, splitFrontMatter;
-import 'package:caney/markdown.dart' show MarkdownLinkPress, MarkdownWords;
+import 'package:caney/markdown.dart' show MarkdownWords;
+import 'package:caney/shell.dart' show SelectableTextArea, openAddressText;
 import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart' show AgentMarkdown;
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../assistant/chat_look.dart';
-import '../assistant/pages.dart' show PageLauncher, launchPage, openLink;
 import '../held/held_briefs_page.dart' show revealInvisible;
+import '../routes/oo_route.dart';
 import '../theme/oo_code.dart';
 import '../theme/oo_theme.dart';
 
@@ -160,33 +161,32 @@ Object? _plain(Object? value) => switch (value) {
   _ => value,
 };
 
-/// What a reference is called in a link's address, so the one tap handler knows it.
-const _referenceScheme = 'oo-reference:';
-
-/// [references] longest first, so the longer of two that start alike wins.
-List<DocReference> _longestFirst(List<DocReference> references) =>
-    List.of(references)..sort((a, b) => b.text.length.compareTo(a.text.length));
-
-/// Whether an address is a page of this app, which a press gives the document's handler.
-bool _appLink(String address) => address.startsWith('app:/');
+/// Whether [address] is a page of this app that it can read: the only thing besides a web or mail
+/// address that a document's link is followed to.
+bool _isAppPage(String address) {
+  if (!address.startsWith('app:/')) return false;
+  try {
+    OoRoute.parseUri(address);
+    return true;
+  } on FormatException {
+    return false;
+  }
+}
 
 /// A Markdown document for a person to read: its frontmatter as a panel of fields, then the
-/// body drawn by the shared chat's Markdown (`coqui_acp_chat_ui`'s `AgentMarkdown`), which draws
-/// headings, paragraphs, lists, task boxes, quotes, code, tables and rules.
+/// body drawn by the shared chat's [AgentMarkdown], which is caney's reader.
 ///
-/// The text is untrusted. Nothing is fetched (no images) and no HTML is rendered; invisible
-/// characters are shown. `app:/…` links and [references] open in the app through [onOpen]. A
-/// web link opens in the browser: at once when its host is one of [trackers], after the reader
-/// sees the full address otherwise, and never when [webLinks] is off. Other schemes are text.
-class OoMarkdown extends StatelessWidget {
+/// The text is untrusted. Nothing is fetched, HTML is the text it is, and what does not show is
+/// written out. `app:/…` links and [references] open in the app through [onOpen]. A web link
+/// opens at once when it is `https` on one of [trackers], and otherwise only from the dialog that
+/// shows its whole address. A link to a file is another computer's and only shows its address.
+class OoMarkdown extends StatefulWidget {
   const OoMarkdown(
     this.markdown, {
     this.references = const [],
     this.trackers = const {},
     this.onOpen,
     this.webLinks = true,
-    this.selectable = true,
-    this.launcher = launchPage,
     super.key,
   });
 
@@ -195,8 +195,6 @@ class OoMarkdown extends StatelessWidget {
     OoDocument document, {
     this.onOpen,
     this.webLinks = true,
-    this.selectable = true,
-    this.launcher = launchPage,
     super.key,
   }) : markdown = document.markdown,
        references = document.references,
@@ -206,50 +204,113 @@ class OoMarkdown extends StatelessWidget {
   final List<DocReference> references;
   final Set<String> trackers;
   final void Function(String link)? onOpen;
+
+  /// Whether an address outside the app may be opened at all. False where the writer may have read
+  /// a stranger's page: such an address is shown and copied, by every way of pressing it.
   final bool webLinks;
 
-  /// Whether the text sits in its own selection area; off where the page already has one.
-  final bool selectable;
-  final PageLauncher launcher;
+  @override
+  State<OoMarkdown> createState() => _OoMarkdownState();
+}
+
+class _OoMarkdownState extends State<OoMarkdown> {
+  late SplitDocument _split = splitFrontmatter(widget.markdown);
+
+  /// Where each reference's words lead. The reader compares [_words] as objects and builds every
+  /// block again for others, so they are made anew only when this changes.
+  late Map<String, String> _targets = _targetsNow();
+  late List<MarkdownWords> _words = _wordsNow();
+
+  @override
+  void didUpdateWidget(OoMarkdown old) {
+    super.didUpdateWidget(old);
+    if (old.markdown != widget.markdown) {
+      _split = splitFrontmatter(widget.markdown);
+    }
+    final targets = _targetsNow();
+    if (!mapEquals(targets, _targets)) {
+      _targets = targets;
+      _words = _wordsNow();
+    }
+  }
+
+  /// The address a reference stands for, which the reader shows beside it: its page in the app,
+  /// else its page on a tracker, else the first address its menu offers. Null where nothing of
+  /// it may be opened, so that its words are no link.
+  String? _addressOf(DocReference reference) {
+    if (reference.route case final route? when widget.onOpen != null) {
+      return route;
+    }
+    if (!widget.webLinks) return null;
+    final url =
+        reference.url ??
+        reference.issues.firstOrNull?.url ??
+        reference.boards.firstOrNull?.url;
+    return url?.toString();
+  }
+
+  Map<String, String> _targetsNow() {
+    final targets = <String, String>{};
+    for (final reference in widget.references) {
+      if (reference.text.isEmpty) continue;
+      if (_addressOf(reference) case final address?) {
+        targets.putIfAbsent(reference.text, () => address);
+      }
+    }
+    return targets;
+  }
+
+  /// The references at word edges, the longer of two that start alike first.
+  List<MarkdownWords> _wordsNow() {
+    final targets = _targets;
+    if (targets.isEmpty) return const [];
+    final names = targets.keys.toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    return [
+      MarkdownWords(
+        pattern: RegExp(
+          '(?<![\\w/#-])(?:${names.map(RegExp.escape).join('|')})(?![\\w-])',
+        ),
+        address: (match) => targets[match[0]],
+      ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
-    final split = splitFrontmatter(markdown);
     final tokens = OoTokens.of(context);
-    final column = OoChatTheme(
-      look: ooChatLook(tokens),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 8,
-        children: [
-          if (split.frontmatter case final fields? when fields.isNotEmpty)
-            _Frontmatter(
-              fields: fields,
-              value: (text) => _inline(context, text),
-            ),
-          if (split.unreadable case final yaml?) ...[
-            Text(
-              'Frontmatter not readable',
-              style: Theme.of(context).textTheme.labelMedium,
-            ),
-            _code(tokens, yaml),
+    return SelectableTextArea(
+      child: OoChatTheme(
+        look: ooChatLook(tokens),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 8,
+          children: [
+            if (_split.frontmatter case final fields? when fields.isNotEmpty)
+              _Frontmatter(fields: fields, value: _reader),
+            if (_split.unreadable case final yaml?) ...[
+              Text(
+                'Frontmatter not readable',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              _code(tokens, yaml),
+            ],
+            _reader(_split.body, soft: true),
           ],
-          _inline(context, split.body, soft: true),
-        ],
+        ),
       ),
     );
-    return selectable ? SelectionArea(child: column) : column;
   }
 
   /// [text] as Markdown, with this document's references and links.
-  Widget _inline(BuildContext context, String text, {bool soft = false}) =>
-      _LinkedMarkdown(
-        text: revealInvisible(text),
-        names: [for (final each in _longestFirst(references)) each.text],
-        onTapLink: (context, address, label) => _tapped(context, address),
-        opensLinks: webLinks,
-        softLineBreak: soft,
-      );
+  Widget _reader(String text, {bool soft = false}) => AgentMarkdown(
+    text: revealInvisible(text),
+    words: _words,
+    followsAlso: widget.onOpen == null ? null : _isAppPage,
+    opensLinks: widget.webLinks,
+    onTapLink: _pressed,
+    softLineBreak: soft,
+  );
 
   Widget _code(OoTokens tokens, String text) => Container(
     width: double.infinity,
@@ -268,59 +329,39 @@ class OoMarkdown extends StatelessWidget {
     ),
   );
 
-  void _tapped(BuildContext context, String href) {
-    if (href.startsWith(_referenceScheme)) {
-      final index = int.tryParse(href.substring(_referenceScheme.length));
-      final sorted = _longestFirst(references);
-      if (index != null && index >= 0 && index < sorted.length) {
-        _referenceOpener(context, sorted[index])?.call();
+  void _pressed(BuildContext context, String address, String label) {
+    if (_targets[label] == address) {
+      final reference = widget.references.firstWhere((r) => r.text == label);
+      if (widget.webLinks &&
+          (reference.issues.isNotEmpty || reference.boards.isNotEmpty)) {
+        unawaited(_referenceMenu(context, reference));
+        return;
       }
-      return;
     }
-    _opener(context, href)?.call();
+    _follow(context, address);
   }
 
-  VoidCallback? _opener(BuildContext context, String target) {
-    if (target.startsWith('app:/')) {
-      final open = onOpen;
-      return open == null ? null : () => open(target);
+  void _follow(BuildContext context, String address) {
+    if (_isAppPage(address)) {
+      widget.onOpen?.call(address);
+    } else if (widget.webLinks) {
+      unawaited(
+        openAddressText(context, address, trusted: widget.trackers, mail: true),
+      );
     }
-    final url = Uri.tryParse(target);
-    if (url == null || !const {'http', 'https'}.contains(url.scheme)) {
-      return null;
-    }
-    if (!webLinks || url.host.isEmpty) return null;
-    return () => unawaited(_openWeb(context, url));
-  }
-
-  VoidCallback? _referenceOpener(BuildContext context, DocReference reference) {
-    final route = reference.route;
-    final open = onOpen;
-    final webs = webLinks
-        ? [...reference.issues, ...reference.boards]
-        : const <DocLink>[];
-    if (webs.isEmpty) {
-      if (route != null && open != null) return () => open(route);
-      if (reference.url case final url? when webLinks) {
-        return () => unawaited(_openWeb(context, url));
-      }
-      return null;
-    }
-    return () => unawaited(_referenceMenu(context, reference));
   }
 
   Future<void> _referenceMenu(
     BuildContext context,
     DocReference reference,
   ) async {
-    final route = reference.route;
-    final open = onOpen;
-    final choice = await showDialog<Object>(
+    final route = widget.onOpen == null ? null : reference.route;
+    final choice = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
         title: Text(revealInvisible(reference.text)),
         children: [
-          if (route != null && open != null)
+          if (route != null)
             SimpleDialogOption(
               onPressed: () => Navigator.pop(context, route),
               child: const Text('Open in Outer Office'),
@@ -336,7 +377,7 @@ class OoMarkdown extends StatelessWidget {
               ),
               for (final link in links)
                 SimpleDialogOption(
-                  onPressed: () => Navigator.pop(context, link.url),
+                  onPressed: () => Navigator.pop(context, '${link.url}'),
                   child: Row(
                     spacing: 8,
                     children: [
@@ -349,99 +390,8 @@ class OoMarkdown extends StatelessWidget {
         ],
       ),
     );
-    if (!context.mounted) return;
-    switch (choice) {
-      case final String route:
-        open?.call(route);
-      case final Uri url:
-        await _openWeb(context, url);
-    }
+    if (choice != null && context.mounted) _follow(context, choice);
   }
-
-  Future<void> _openWeb(BuildContext context, Uri url) async {
-    if (!trackers.contains(url.host.toLowerCase())) {
-      final go = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Open this address?'),
-          content: SelectableText(revealInvisible(url.toString())),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Open'),
-            ),
-          ],
-        ),
-      );
-      if (go != true) return;
-    }
-    if (context.mounted) await openLink(context, url, launcher: launcher);
-  }
-}
-
-/// The chat's Markdown with [names] as links where they stand as words of their own, each
-/// leading to its place in the list.
-class _LinkedMarkdown extends StatefulWidget {
-  const _LinkedMarkdown({
-    required this.text,
-    required this.names,
-    required this.onTapLink,
-    required this.opensLinks,
-    required this.softLineBreak,
-  });
-
-  final String text;
-
-  /// Longest first, so the longer of two that start alike wins.
-  final List<String> names;
-  final MarkdownLinkPress onTapLink;
-  final bool opensLinks;
-  final bool softLineBreak;
-
-  @override
-  State<_LinkedMarkdown> createState() => _LinkedMarkdownState();
-}
-
-class _LinkedMarkdownState extends State<_LinkedMarkdown> {
-  /// Kept while the names are the same: the view draws every block again for words it has not
-  /// seen, and a growing text keeps the blocks it has drawn.
-  late List<MarkdownWords> _words = _find();
-
-  @override
-  void didUpdateWidget(_LinkedMarkdown oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (!listEquals(oldWidget.names, widget.names)) _words = _find();
-  }
-
-  List<MarkdownWords> _find() {
-    final names = widget.names;
-    if (names.isEmpty) return const [];
-    return [
-      MarkdownWords(
-        pattern: RegExp(
-          '(?<![\\w/#-])(?:${names.map(RegExp.escape).join('|')})(?![\\w-])',
-        ),
-        address: (match) {
-          final index = names.indexOf(match[0]!);
-          return index < 0 ? null : '$_referenceScheme$index';
-        },
-      ),
-    ];
-  }
-
-  @override
-  Widget build(BuildContext context) => AgentMarkdown(
-    text: widget.text,
-    words: _words,
-    followsAlso: _appLink,
-    onTapLink: widget.onTapLink,
-    opensLinks: widget.opensLinks,
-    softLineBreak: widget.softLineBreak,
-  );
 }
 
 /// The frontmatter's fields, one row each; a list is its items and a mapping is indented.

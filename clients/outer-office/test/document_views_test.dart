@@ -12,20 +12,7 @@ import 'package:outer_office/shell/oo_document_view.dart';
 import 'package:outer_office/shell/oo_markdown.dart';
 
 import 'links_test.dart' show demoAt;
-
-/// Whether some text says exactly [words] as a tappable span.
-bool _hasLink(WidgetTester tester, String words) {
-  var found = false;
-  for (final rich in tester.widgetList<RichText>(find.bySubtype<RichText>())) {
-    rich.text.visitChildren((span) {
-      if (span is TextSpan && span.recognizer != null && span.text == words) {
-        found = true;
-      }
-      return true;
-    });
-  }
-  return found;
-}
+import 'reader_support.dart';
 
 /// A document on screen: its heading, a table cell, a clickable issue key and issue, and the
 /// action that copies it.
@@ -44,8 +31,12 @@ void _expectDocument(
     findsWidgets,
     reason: 'a table cell',
   );
-  expect(_hasLink(tester, 'OPS-12'), isTrue, reason: 'the Jira key links');
-  expect(_hasLink(tester, 'acme/demo#12'), isTrue, reason: 'the issue links');
+  expect(linkWords(tester), contains('OPS-12'), reason: 'the Jira key links');
+  expect(
+    linkWords(tester),
+    contains('acme/demo#12'),
+    reason: 'the issue links',
+  );
   expect(find.text('Copy as Markdown'), findsOneWidget);
 }
 

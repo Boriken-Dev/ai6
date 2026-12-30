@@ -137,7 +137,10 @@ void main() {
         ],
       });
       await tester.pumpAndSettle();
-      expect(find.text('one-time code 424242'), findsOneWidget);
+      expect(
+        find.text('one-time code 424242', findRichText: true),
+        findsOneWidget,
+      );
 
       chat.collapse();
       await tester.pumpAndSettle();
@@ -147,7 +150,11 @@ void main() {
         reason: 'not kept built',
       );
       expect(
-        find.text('one-time code 424242', skipOffstage: false),
+        find.text(
+          'one-time code 424242',
+          findRichText: true,
+          skipOffstage: false,
+        ),
         findsNothing,
         reason: 'not readable',
       );

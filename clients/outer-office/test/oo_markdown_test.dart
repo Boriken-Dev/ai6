@@ -1,50 +1,17 @@
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/shell/oo_markdown.dart';
 import 'package:outer_office/theme/oo_code.dart';
 
 import 'looks.dart';
+import 'reader_support.dart';
 
 Widget _app(Widget child) => MaterialApp(
   theme: ooTheme(OoSide.values.first),
   home: Scaffold(body: SingleChildScrollView(child: child)),
 );
 
-/// Taps the first span reading [words] inside any rich text.
-Future<void> _tapWords(WidgetTester tester, String words) async {
-  final finder = find.byWidgetPredicate(
-    (widget) => widget is RichText && widget.text.toPlainText().contains(words),
-  );
-  expect(finder, findsWidgets, reason: 'no text holds "$words"');
-  final paragraph = tester.renderObject<RenderParagraph>(finder.first);
-  final full = paragraph.text.toPlainText();
-  final offset = full.indexOf(words) + 1;
-  final boxes = paragraph.getBoxesForSelection(
-    TextSelection(baseOffset: offset, extentOffset: offset + 1),
-  );
-  final origin = paragraph.localToGlobal(boxes.first.toRect().center);
-  await tester.tapAt(origin);
-  await tester.pumpAndSettle();
-}
-
-/// The text of every rich text, joined by `|`.
-String _plainText(WidgetTester tester) => tester
-    .widgetList<RichText>(find.bySubtype<RichText>())
-    .map((rich) => rich.text.toPlainText())
-    .join('|');
-
-/// Every span that holds text, of every rich text.
-List<TextSpan> _spans(WidgetTester tester) {
-  final spans = <TextSpan>[];
-  for (final rich in tester.widgetList<RichText>(find.bySubtype<RichText>())) {
-    rich.text.visitChildren((span) {
-      if (span is TextSpan && (span.text ?? '').isNotEmpty) spans.add(span);
-      return true;
-    });
-  }
-  return spans;
-}
+void _nowhere(String link) {}
 
 void main() {
   group('the body, drawn by the shared chat\'s Markdown', () {
@@ -78,7 +45,7 @@ let x = 1;
 '''),
           ),
         );
-        final text = _plainText(tester);
+        final text = plainText(tester);
         expect(text, contains('Title'));
         expect(
           text,
@@ -103,15 +70,15 @@ let x = 1;
       await tester.pumpWidget(
         _app(const OoMarkdown('Shipped in\n2026. A good year')),
       );
-      expect(_plainText(tester), contains('Shipped in\n2026. A good year'));
+      expect(plainText(tester), contains('Shipped in\n2026. A good year'));
       await tester.pumpWidget(_app(const OoMarkdown('Steps\n1. one')));
-      expect(_plainText(tester).split('|'), containsAll(['Steps']));
-      expect(_plainText(tester), contains('one'));
+      expect(plainText(tester).split('|'), containsAll(['Steps']));
+      expect(plainText(tester), contains('one'));
     });
 
     testWidgets('an unclosed fence runs to the end', (tester) async {
       await tester.pumpWidget(_app(const OoMarkdown('```\nopen')));
-      expect(_plainText(tester), contains('open'));
+      expect(plainText(tester), contains('open'));
     });
 
     testWidgets('marks, code and links', (tester) async {
@@ -122,7 +89,7 @@ let x = 1;
           ),
         ),
       );
-      final spans = _spans(tester);
+      final spans = textSpans(tester);
       TextSpan span(String text) => spans.firstWhere((s) => s.text == text);
       expect(span('b').style?.fontWeight, FontWeight.bold);
       expect(span('c').style?.fontStyle, FontStyle.italic);
@@ -141,9 +108,9 @@ let x = 1;
       await tester.pumpWidget(
         _app(const OoMarkdown(r'run_the_gate and \*not italic\*')),
       );
-      expect(_plainText(tester), contains('run_the_gate and *not italic*'));
+      expect(plainText(tester), contains('run_the_gate and *not italic*'));
       expect(
-        _spans(tester).every((s) => s.style?.fontStyle != FontStyle.italic),
+        textSpans(tester).every((s) => s.style?.fontStyle != FontStyle.italic),
         isTrue,
       );
     });
@@ -159,7 +126,7 @@ let x = 1;
         ),
       );
       expect(find.byType(Image), findsNothing);
-      expect(_plainText(tester), isNot(contains('evil.test')));
+      expect(plainText(tester), isNot(contains('evil.test')));
     });
   });
 
@@ -210,14 +177,11 @@ let x = 1;
             const OoMarkdown(
               '---\nmission: M-12\n---\nSee `M-12` and M-12.',
               references: [DocReference(text: 'M-12', route: 'app:/missions')],
+              onOpen: _nowhere,
             ),
           ),
         );
-        final linked = [
-          for (final s in _spans(tester))
-            if (s.recognizer != null) s.text,
-        ];
-        expect(linked, [
+        expect(linkWords(tester), [
           'M-12',
           'M-12',
         ], reason: 'the value and the sentence, not the code span');
@@ -240,71 +204,152 @@ let x = 1;
 
   group('links', () {
     testWidgets('a tracker link opens at once', (tester) async {
-      final opened = <Uri>[];
+      final system = fakeSystem();
       await tester.pumpWidget(
         _app(
           OoMarkdown(
             'See [the issue](https://github.com/o/r/issues/4).',
             trackers: const {'github.com'},
-            launcher: (context, url) async {
-              opened.add(url);
-              return true;
-            },
           ),
         ),
       );
-      await _tapWords(tester, 'the issue');
-      expect(opened, [Uri.parse('https://github.com/o/r/issues/4')]);
+      await tapWords(tester, 'the issue');
+      expect(system.launches, ['https://github.com/o/r/issues/4']);
     });
 
     testWidgets('another host shows its full address first', (tester) async {
-      final opened = <Uri>[];
+      final system = fakeSystem();
       await tester.pumpWidget(
         _app(
           OoMarkdown(
             '[the issue](https://evil.test/login)',
             trackers: const {'github.com'},
-            launcher: (context, url) async {
-              opened.add(url);
-              return true;
-            },
           ),
         ),
       );
-      await _tapWords(tester, 'the issue');
+      await tapWords(tester, 'the issue');
       expect(find.text('Open this address?'), findsOneWidget);
-      expect(find.text('https://evil.test/login'), findsOneWidget);
+      expect(shownAddress(tester), 'https://evil.test/login');
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
-      expect(opened, isEmpty);
-      await _tapWords(tester, 'the issue');
-      await tester.tap(find.text('Open'));
-      await tester.pumpAndSettle();
-      expect(opened, [Uri.parse('https://evil.test/login')]);
+      expect(system.launches, isEmpty);
+      await tapWords(tester, 'the issue');
+      await pressHeld(tester, 'Open');
+      expect(system.launches, ['https://evil.test/login']);
     });
 
     testWidgets('a script link is text, and web links can be off', (
       tester,
     ) async {
-      var opened = 0;
-      Future<bool> launcher(BuildContext context, Uri url) async {
-        opened++;
-        return true;
-      }
-
+      final system = fakeSystem();
       await tester.pumpWidget(
         _app(
           OoMarkdown(
             '[click](javascript:alert(1)) and https://a.test',
             webLinks: false,
-            launcher: launcher,
           ),
         ),
       );
-      await _tapWords(tester, 'click');
-      await _tapWords(tester, 'a.test');
-      expect(opened, 0);
+      await tapWords(tester, 'click');
+      await tapWords(tester, 'a.test');
+      expect(system.launches, isEmpty);
       expect(find.byType(AlertDialog), findsNothing);
+    });
+
+    testWidgets('an address of the app it cannot read is shown, not followed', (
+      tester,
+    ) async {
+      final system = fakeSystem();
+      final routes = <String>[];
+      await tester.pumpWidget(
+        _app(OoMarkdown('[Mission](app:/no_such_page)', onOpen: routes.add)),
+      );
+      await tapWords(tester, 'Mission');
+      expect(shownAddress(tester), 'app:/no_such_page');
+      expect(find.text('Open'), findsNothing);
+      expect(routes, isEmpty);
+      expect(system.launches, isEmpty);
+    });
+
+    testWidgets('a link to a file, a script or a named user is only shown', (
+      tester,
+    ) async {
+      final system = fakeSystem();
+      for (final address in [
+        'file:///C:/secret.txt',
+        'src/main.rs',
+        'javascript:alert(1)',
+        'https://github.com@evil.test/',
+      ]) {
+        await tester.pumpWidget(
+          _app(
+            OoMarkdown(
+              '[look]($address)',
+              key: UniqueKey(),
+              trackers: const {'github.com', 'evil.test'},
+              onOpen: _nowhere,
+            ),
+          ),
+        );
+        await tapWords(tester, 'look');
+        expect(shownAddress(tester), address);
+        expect(find.text('Open'), findsNothing, reason: address);
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+      }
+      expect(system.launches, isEmpty);
+    });
+
+    testWidgets('a tracker over http shows its address first', (tester) async {
+      final system = fakeSystem();
+      await tester.pumpWidget(
+        _app(
+          const OoMarkdown(
+            '[the issue](http://github.com/o/r/issues/4)',
+            trackers: {'github.com'},
+          ),
+        ),
+      );
+      await tapWords(tester, 'the issue');
+      expect(find.text('Open this address?'), findsOneWidget);
+      expect(system.launches, isEmpty);
+    });
+
+    testWidgets('a reference the reader may open nowhere is no link', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        _app(
+          OoMarkdown(
+            'Follows M-12 and ABC-7.',
+            webLinks: false,
+            references: [
+              const DocReference(text: 'M-12', route: 'app:/missions'),
+              DocReference(text: 'ABC-7', url: Uri.parse('https://t.test/7')),
+            ],
+          ),
+        ),
+      );
+      expect(linkWords(tester), isEmpty);
+    });
+
+    testWidgets('references that arrive after the text are drawn', (
+      tester,
+    ) async {
+      const text = 'Follows M-12.';
+      await tester.pumpWidget(_app(const OoMarkdown(text, onOpen: _nowhere)));
+      expect(linkWords(tester), isEmpty);
+      await tester.pumpWidget(
+        _app(
+          const OoMarkdown(
+            text,
+            onOpen: _nowhere,
+            references: [DocReference(text: 'M-12', route: 'app:/missions')],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(linkWords(tester), ['M-12']);
     });
 
     testWidgets('an app link opens in the app', (tester) async {
@@ -312,30 +357,26 @@ let x = 1;
       await tester.pumpWidget(
         _app(
           OoMarkdown(
-            '[Mission](app:/missions?mission_id=M1)',
+            '[Mission](app:/missions?operation_id=G&mission_id=M1)',
             onOpen: routes.add,
           ),
         ),
       );
-      await _tapWords(tester, 'Mission');
-      expect(routes, ['app:/missions?mission_id=M1']);
+      await tapWords(tester, 'Mission');
+      expect(routes, ['app:/missions?operation_id=G&mission_id=M1']);
     });
 
     testWidgets(
       'a Mission reference offers its page, its issues and its boards',
       (tester) async {
         final routes = <String>[];
-        final opened = <Uri>[];
+        final system = fakeSystem();
         await tester.pumpWidget(
           _app(
             OoMarkdown(
               'Follows M-12 and fixes ABC-7.',
               trackers: const {'github.com', 'acme.atlassian.net'},
               onOpen: routes.add,
-              launcher: (context, url) async {
-                opened.add(url);
-                return true;
-              },
               references: [
                 DocReference(
                   text: 'M-12',
@@ -361,18 +402,18 @@ let x = 1;
             ),
           ),
         );
-        await _tapWords(tester, 'ABC-7');
-        expect(opened, [Uri.parse('https://acme.atlassian.net/browse/ABC-7')]);
+        await tapWords(tester, 'ABC-7');
+        expect(system.launches, ['https://acme.atlassian.net/browse/ABC-7']);
 
-        await _tapWords(tester, 'M-12');
+        await tapWords(tester, 'M-12');
         expect(find.text('Open in Outer Office'), findsOneWidget);
         expect(find.text('o/r#4 Login fails'), findsOneWidget);
         expect(find.text('o/r issues'), findsOneWidget);
         await tester.tap(find.text('o/r issues'));
         await tester.pumpAndSettle();
-        expect(opened.last, Uri.parse('https://github.com/o/r/issues'));
+        expect(system.launches.last, 'https://github.com/o/r/issues');
 
-        await _tapWords(tester, 'M-12');
+        await tapWords(tester, 'M-12');
         await tester.tap(find.text('Open in Outer Office'));
         await tester.pumpAndSettle();
         expect(routes, ['app:/missions?operation_id=G&mission_id=M-12']);
@@ -390,17 +431,7 @@ let x = 1;
           ),
         ),
       );
-      final rich = tester.widgetList<RichText>(find.bySubtype<RichText>());
-      final linked = <String>[];
-      for (final text in rich) {
-        text.text.visitChildren((span) {
-          if (span is TextSpan && span.recognizer != null) {
-            linked.add(span.text ?? '');
-          }
-          return true;
-        });
-      }
-      expect(linked, isEmpty);
+      expect(linkWords(tester), isEmpty);
     });
   });
 
@@ -412,6 +443,7 @@ let x = 1;
         _app(
           OoMarkdown(
             text,
+            onOpen: _nowhere,
             // A new list each time, as a document read again has.
             references: [
               const DocReference(text: 'M-12', route: 'app:/missions'),
@@ -419,7 +451,7 @@ let x = 1;
           ),
         ),
       );
-      return tester.widgetList<RichText>(find.bySubtype<RichText>()).toList();
+      return richTexts(tester).toList();
     }
 
     final before = await draw('See M-12.\n\nThen more.\n\nThe work');

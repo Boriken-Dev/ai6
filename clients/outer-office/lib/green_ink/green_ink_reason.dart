@@ -1,8 +1,13 @@
+import 'dart:async';
+
+import 'package:caney/links.dart' show AppLink;
+import 'package:caney/shell.dart' show openAddressText;
 import 'package:material_ui/material_ui.dart';
 
-import '../assistant/pages.dart' show PageLauncher, launchPage;
+import '../held/held_briefs_page.dart' show revealInvisible;
 import '../shell/oo_document_view.dart';
 import '../shell/oo_markdown.dart';
+import '../theme/oo_tokens.dart';
 
 /// An address an Agent gave with a request.
 @immutable
@@ -118,7 +123,6 @@ class GreenInkReason extends StatelessWidget {
     this.sources,
     this.readAll,
     this.previewLines = 8,
-    this.launcher = launchPage,
     super.key,
   });
 
@@ -131,13 +135,6 @@ class GreenInkReason extends StatelessWidget {
   /// Reads the request as a document; none, and the whole reason is shown here.
   final Future<OoDocument> Function()? readAll;
   final int previewLines;
-  final PageLauncher launcher;
-
-  /// A label as Markdown that reads as itself, whatever it holds.
-  static String _plain(String label) => label.replaceAllMapped(
-    RegExp(r'[\\`*_{}\[\]()#+\-.!|~>]'),
-    (match) => '\\${match[0]}',
-  );
 
   @override
   Widget build(BuildContext context) => FutureBuilder<List<SourcePageSummary>>(
@@ -158,7 +155,6 @@ class GreenInkReason extends StatelessWidget {
             preview ?? reason,
             references: referencesIn(reason, pages),
             trackers: hosts,
-            launcher: launcher,
           ),
           if (readAll case final read?)
             TextButton(
@@ -170,17 +166,37 @@ class GreenInkReason extends StatelessWidget {
               ),
               child: Text(preview == null ? 'Open as document' : 'Read all'),
             ),
-          for (final link in links)
-            OoMarkdown(
-              _plain(link.label),
-              references: [
-                DocReference(text: link.label, url: Uri.tryParse(link.url)),
-              ],
-              trackers: hosts,
-              launcher: launcher,
-            ),
+          for (final link in links) _GivenLink(link, trackers: hosts),
         ],
       );
     },
   );
+}
+
+/// A link an Agent gave with a request: its words, which open its address at once on one of
+/// [trackers] and otherwise only from the dialog that shows it whole.
+class _GivenLink extends StatelessWidget {
+  const _GivenLink(this.link, {required this.trackers});
+
+  final GreenInkLink link;
+  final Set<String> trackers;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = revealInvisible(link.label);
+    return AppLink(
+      onOpen: () => unawaited(
+        openAddressText(context, link.url, trusted: trackers, mail: true),
+      ),
+      label: words,
+      child: Text(
+        words,
+        style: TextStyle(
+          color: OoTokens.of(context).accent,
+          decoration: TextDecoration.underline,
+          decorationColor: OoTokens.of(context).accent,
+        ),
+      ),
+    );
+  }
 }

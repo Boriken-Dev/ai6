@@ -1,11 +1,10 @@
+import 'package:caney/shell.dart' show CopyButton;
 import 'package:material_ui/material_ui.dart';
 
-import '../assistant/pages.dart' show PageLauncher, launchPage;
 import '../routes/oo_route.dart';
 import '../theme/oo_tokens.dart';
 import 'oo_link.dart';
 import 'oo_markdown.dart';
-import '../widgets/oo_copy.dart';
 
 /// A document Universal Exports serves, read when shown: its frontmatter panel and rendered
 /// body from [OoMarkdown], and an action that copies the whole text as Markdown.
@@ -13,18 +12,12 @@ import '../widgets/oo_copy.dart';
 /// A link into the app opens where the person may open that page. When the read fails the reason
 /// is shown, and [fallback], if given, as Markdown beneath it.
 class OoDocumentView extends StatefulWidget {
-  const OoDocumentView({
-    required this.load,
-    this.fallback,
-    this.launcher = launchPage,
-    super.key,
-  });
+  const OoDocumentView({required this.load, this.fallback, super.key});
 
   final Future<OoDocument> Function() load;
 
   /// Markdown to show when the document cannot be read.
   final String? fallback;
-  final PageLauncher launcher;
 
   @override
   State<OoDocumentView> createState() => _OoDocumentViewState();
@@ -41,15 +34,6 @@ class _OoDocumentViewState extends State<OoDocumentView> {
       return;
     }
     OoLinks.opener(context, route)?.call();
-  }
-
-  Future<void> _copy(OoDocument document) async {
-    await copyToClipboard(
-      context,
-      document.markdown,
-      done: 'Copied as Markdown',
-      what: 'the document',
-    );
   }
 
   @override
@@ -73,7 +57,7 @@ class _OoDocumentViewState extends State<OoDocumentView> {
               label: const Text('Try again'),
             ),
             if (widget.fallback case final text?)
-              OoMarkdown(text, launcher: widget.launcher, onOpen: _open),
+              OoMarkdown(text, onOpen: _open),
           ],
         );
       }
@@ -84,17 +68,9 @@ class _OoDocumentViewState extends State<OoDocumentView> {
         children: [
           Align(
             alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () => _copy(document),
-              icon: const Icon(Icons.copy, size: 16),
-              label: const Text('Copy as Markdown'),
-            ),
+            child: CopyButton(document.markdown, label: 'Copy as Markdown'),
           ),
-          OoMarkdown.document(
-            document,
-            launcher: widget.launcher,
-            onOpen: _open,
-          ),
+          OoMarkdown.document(document, onOpen: _open),
         ],
       );
     },

@@ -189,7 +189,7 @@ void main() {
     final opened = <String>[];
     await showView(tester, valid['text'], onOpen: opened.add);
     expect(find.text('Why mission-7 stalled'), findsOneWidget);
-    expect(find.text('Stalled'), findsOneWidget);
+    expect(find.text('Stalled', findRichText: true), findsOneWidget);
     expect(find.textRange.ofSubstring('the Mission'), findsOneWidget);
     await tester.tapOnText(find.textRange.ofSubstring('the Mission'));
     expect(opened, ['app:/missions?operation_id=G&mission_id=mission-7']);
@@ -244,7 +244,10 @@ void main() {
   ) async {
     await showView(tester, valid['dynamic_text']);
     expect(find.text('Live summary'), findsOneWidget);
-    expect(find.textContaining('Station worker has 4 runs.'), findsOneWidget);
+    expect(
+      find.textContaining('Station worker has 4 runs.', findRichText: true),
+      findsOneWidget,
+    );
 
     await showView(tester, {
       'messages': [
@@ -276,8 +279,14 @@ void main() {
         },
       ],
     });
-    expect(find.textContaining('Left pane'), findsOneWidget);
-    expect(find.textContaining('Right pane'), findsOneWidget);
+    expect(
+      find.textContaining('Left pane', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Right pane', findRichText: true),
+      findsOneWidget,
+    );
 
     await showView(tester, {
       'messages': [
@@ -360,8 +369,14 @@ void main() {
           findsOneWidget,
           reason: '$testCase',
         );
-        expect(find.textContaining('alert(1)'), findsNothing);
-        expect(find.textContaining('evil.example'), findsNothing);
+        expect(
+          find.textContaining('alert(1)', findRichText: true),
+          findsNothing,
+        );
+        expect(
+          find.textContaining('evil.example', findRichText: true),
+          findsNothing,
+        );
       }
     },
   );
@@ -725,7 +740,10 @@ void main() {
       ],
     });
     await tester.pumpAndSettle();
-    expect(find.textContaining('outside AI6'), findsNothing);
+    expect(
+      find.textContaining('outside AI6', findRichText: true),
+      findsNothing,
+    );
     expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
   });
 
@@ -875,7 +893,10 @@ void main() {
       find.textContaining('board · all accessible Operations'),
       findsOneWidget,
     );
-    expect(find.textContaining('is busy: 4 of 4.'), findsOneWidget);
+    expect(
+      find.textContaining('is busy: 4 of 4.', findRichText: true),
+      findsOneWidget,
+    );
     final copied = <String>[];
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,

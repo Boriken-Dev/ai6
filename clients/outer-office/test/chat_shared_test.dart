@@ -283,7 +283,7 @@ void main() {
         final answer = tester.getRect(
           find
               .ancestor(
-                of: find.text('Here they are.'),
+                of: find.text('Here they are.', findRichText: true),
                 matching: find.byType(MessageBox),
               )
               .first,

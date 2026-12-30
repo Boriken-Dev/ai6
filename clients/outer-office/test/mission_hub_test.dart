@@ -253,8 +253,14 @@ void main() {
     ]);
     expect(find.text('Checkpointed to branch work-1'), findsOneWidget);
     expect(find.text('Checkpointed to branch work-2'), findsOneWidget);
-    expect(find.textContaining('It could not build.'), findsOneWidget);
-    expect(find.textContaining('It builds now.'), findsOneWidget);
+    expect(
+      find.textContaining('It could not build.', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('It builds now.', findRichText: true),
+      findsOneWidget,
+    );
     expect(
       tester.getTopLeft(find.byKey(const ValueKey('run-card-2'))).dy,
       lessThan(tester.getTopLeft(find.byKey(const ValueKey('run-card-1'))).dy),

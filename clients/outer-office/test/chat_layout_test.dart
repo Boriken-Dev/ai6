@@ -478,7 +478,10 @@ void main() {
     await tester.tap(find.byTooltip('Ask Moneypenny (Ctrl+Alt+I)'));
     await tester.pumpAndSettle();
     expect(chat.unseen, isFalse);
-    expect(find.text('Two Stations are dark.'), findsOneWidget);
+    expect(
+      find.text('Two Stations are dark.', findRichText: true),
+      findsOneWidget,
+    );
   });
 
   testWidgets('each person\'s layout and width are restored separately', (
