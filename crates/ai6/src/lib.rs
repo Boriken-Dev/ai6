@@ -220,7 +220,7 @@ pub use directorates::q::provision::{
 pub use directorates::q::safehouse::{
     Change, ChangeLog, CheckpointFile, CheckpointSpec, SafeHouseCheckpoint, SafeHouseClone,
     SafeHouseExports, SafeHouseInfo, SafeHouseProvider, SafeHouseReport, SafeHouseRun,
-    SafeHouseSpec,
+    SafeHouseSpec, StaleBase,
 };
 pub use directorates::q::terminal::{
     AgentTerminal, DEFAULT_PIPE, DEFAULT_TERMINAL, ExitInfo, HarnessStdio, READ_TIMED_OUT, Spec,
@@ -327,6 +327,7 @@ pub use directorates::registry::ready::{NotReady, NotReadyKind, Readiness, Schem
 pub use directorates::registry::referrals::{
     Opening, Recommended, Referral, ReferralStore, Referring, Rejection, referral_of,
 };
+pub use directorates::registry::run_waits::{RunChecker, RunWait, RunWaitKind, RunWaits};
 pub use directorates::registry::runs::{
     Collected, Evidence, EvidenceFlag, FinalReport, Freshness, Judging, MissionVerdict, NewRun,
     NewRunBuilder, OutcomeVerdict, ProbeResult, PromptRecord, RanLoadout, RanOn, ResultState,

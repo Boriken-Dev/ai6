@@ -26,6 +26,7 @@ pub(crate) const UNSET_WORDS: &str = "sealed secrets are not set up on this Stat
 /// The facts [`UNSET_WORDS`] says in one line of the log.
 pub(crate) const UNSET_FACTS: [&str; 2] = ["sealing.pins_no_root", "sealing.station_not_certified"];
 
+use super::renewal::{ASK_COPY, PROMPT_COPY};
 use super::signing::{PREVIOUS_CERTIFICATE_FILE, StationCredential, sign_answer};
 use super::{
     PromptKey, Recipient, SealingPublicKey, SigningKey, StationCertificate, Trust, Vault,
@@ -34,11 +35,11 @@ use super::{
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::{SealedCopy, SealedExpect, SealedRecord};
 
-const STATION_PREFIX: &str = "secret-station/";
-const COPY: &str = "cert";
+pub(super) const STATION_PREFIX: &str = "secret-station/";
+pub(super) const COPY: &str = "cert";
 const PREV_COPY: &str = "cert.prev";
 
-fn decode_copy(record: &SealedRecord, copy_key: &str) -> Option<StationCertificate> {
+pub(super) fn decode_copy(record: &SealedRecord, copy_key: &str) -> Option<StationCertificate> {
     let copy = record.copies.get(copy_key)?;
     let text = String::from_utf8(from_base64(&copy.sealed)?).ok()?;
     StationCertificate::from_json(&text)
@@ -122,20 +123,23 @@ fn store_station_certificates(
     writer: &str,
     now: f64,
 ) -> Result<(), VaultError> {
+    let name = format!("{STATION_PREFIX}{station}");
+    // What the Station states of itself stays beside its certificates, and what is asked for stays
+    // until there is another certificate.
     let mut copies = BTreeMap::new();
+    if let Some(record) = registry.sealed_value(&name)? {
+        let same = decode_copy(&record, COPY).map(|held| held.certificate.serial)
+            == certificate.map(|new| new.certificate.serial);
+        copies = record.copies;
+        copies.retain(|label, _| label == PROMPT_COPY || (label == ASK_COPY && same));
+    }
     if let Some(certificate) = certificate {
         copies.insert(COPY.to_owned(), encode_copy(certificate));
     }
     if let Some(previous) = previous {
         copies.insert(PREV_COPY.to_owned(), encode_copy(previous));
     }
-    registry.store_sealed(
-        &format!("{STATION_PREFIX}{station}"),
-        &copies,
-        writer,
-        expect,
-        now,
-    )?;
+    registry.store_sealed(&name, &copies, writer, expect, now)?;
     Ok(())
 }
 
@@ -366,6 +370,24 @@ pub struct PromptParts {
 }
 
 impl Vault {
+    /// Why this Station carries no Run's secret prompt although it holds a prompt key: `certificate`,
+    /// its own, names none. Says the command and who can run it.
+    pub(super) fn unnamed_prompt_key(&self, certificate: &StationCertificate) -> Option<String> {
+        let key = self.identity.as_ref()?.prompt_key()?;
+        certificate.certificate.prompt.is_none().then(|| {
+            format!(
+                "this Station's certificate names no prompt key. Whoever holds the root key, or \
+                 M's key certified to sign Stations, signs a new one with `ai6 secret-trust \
+                 certify-station --station {} --prompt-key {} ...`, the rest as `ai6 secret-trust \
+                 station-keys` prints it here and a higher serial, and `ai6 secret-trust \
+                 rotate-station` takes it up here \
+                 (https://boriken-dev.github.io/ai6/certificate-trust/#step-8)",
+                self.station,
+                key.public_key().to_text()
+            )
+        })
+    }
+
     /// The parts this Station carries a Run's secret prompts with, as they hold at `now`.
     ///
     /// # Errors
@@ -380,11 +402,8 @@ impl Vault {
             .cloned()
             .ok_or("this Station holds no prompt key")?;
         let certificate = self.own_certificate(now)?;
-        if certificate.certificate.prompt.is_none() {
-            return Err("this Station's certificate names no prompt key: run `ai6 \
-                        secret-trust certify-station --prompt-key` \
-                        (https://boriken-dev.github.io/ai6/certificate-trust/#step-6)"
-                .to_owned());
+        if let Some(missing) = self.unnamed_prompt_key(&certificate) {
+            return Err(missing);
         }
         Ok(PromptParts {
             trust: Arc::clone(&self.trust),

@@ -41,6 +41,7 @@ fn pending_mission(
             revision: None,
             disposition: None,
             next_exposure: None,
+            wait: None,
         },
     )
 }

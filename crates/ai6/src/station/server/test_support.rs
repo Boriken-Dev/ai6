@@ -747,6 +747,7 @@ impl SafeHouseProvider for MockSafeHouseProvider {
                 supports_history: true,
                 isolated: true,
                 detached: false,
+                stale_base: None,
             },
         }
         .into_object())
@@ -832,6 +833,7 @@ impl SafeHouseProvider for MockPlainProvider {
                 supports_history: false,
                 isolated: false,
                 detached: false,
+                stale_base: None,
             },
         }
         .into_object())

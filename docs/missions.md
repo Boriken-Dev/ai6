@@ -609,6 +609,13 @@ the Station's capacity. It leaves `verifying` only by a decision, and never by i
 old, and not when it declares nothing to check. Review and panel Missions settle done as before. A Mission with no Operation is verifying too, and [M's charge](charges.md#verifying-by-default) decides it.
 A claim is renewed while its Run is `verifying`; once the Registry's Run for the claim's window has ended the Mission (done, failed, blown or abandoned) and no harness runs for it, the Station files the claim from that Run at its next check-in and drops the Mission from its book.
 
+**Who it waits for** is said the same way by `ai6ctl mission`, `ai6ctl missions products`, `ai6ctl describe mission`
+and the Mission's page in Outer Office: that the Run ended, since when, and that the check is a charge's or a person's.
+It is a person's when no charge can: no Station runs the Operation's charge nor M's, the charge is out of quota or its
+turns fail, it sent the Mission up, or it only advises. The reason is named, and the Overview lists the Mission
+(`check_waits`) until it has a verdict or a charge can take it again. The Agent's final report stands beside it, or "no
+final report".
+
 **Deliverables.** What a Mission is to deliver is declared before the work, as text, `kind` or
 `kind:target`, by its role and by its brief:
 
@@ -1366,7 +1373,7 @@ house every `checkpoint_secs`: one commit on top of the branch's own commits tha
 holds the uncommitted changes, pushed to the Mission's branch on that remote, without
 touching the Agent's worktree, staging area or `HEAD`. The commit follows the Operation's
 cover (no Agent or model named, the cover's footer, the `cover_identity` as author). The
-push is made from a clean repository that only borrows the copy's objects, to the address the
+push is made from a clean repository, with the objects the copy's repository had when it was looked at, to the address the
 Station keeps (never one the copy names), force-pushing only the Mission's own branch: the copy's
 `remote.*`, `url.*.insteadOf`, `core.sshCommand`, `credential.*`, `push.*`, `core.hooksPath` and
 hooks change nothing it does. Git LFS objects and submodule commits are not pushed by it. A Run can
@@ -1407,7 +1414,9 @@ waits `limit_fallback_secs` (30 minutes by default) instead of retrying in a loo
 stated wait, and the stated wait over the fallback. The safe house
 stays in place. When the time comes the daemon resumes the **same Run** and
 tells it to carry on; the Mission returns to `working`. Parking survives a daemon restart,
-and an operator can resume a parked Mission early with the ordinary resume request.
+and an operator can resume a parked Mission early with the ordinary resume request. The reason it is
+parked and when it goes on are kept on the Run's record, and shown wherever the Mission's state is
+(`ai6ctl mission`, `missions products`, `describe`, the Mission's page).
 
 **A reset time only says when to look first.** A limit can lift early, or move later, so a Station reads
 the usage of a limited pool account again, with no model turn, [on its own interval](credentials.md#reading-usage-again):

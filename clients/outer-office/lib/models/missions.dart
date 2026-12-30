@@ -314,7 +314,12 @@ class RunStartSummary {
     required this.history,
     required this.promptChars,
     required this.excerpt,
+    this.oldBase,
   });
+
+  /// That the work started from an earlier fetch of its base, how old and why; `null` for a start
+  /// on the newest one.
+  final String? oldBase;
 
   final String handler;
   final String station;
@@ -326,20 +331,28 @@ class RunStartSummary {
   /// The first characters of the prompt, as data.
   final String excerpt;
 
-  factory RunStartSummary.fromWire(WireBoardMissionHistoryStarts wire) =>
-      RunStartSummary(
-        handler: wire.handler,
-        station: wire.station,
-        history: switch (wire.history) {
-          WireBoardMissionHistoryStartsHistory(resumed: final resumed?) =>
-            'resumed ${resumed.providerId}',
-          WireBoardMissionHistoryStartsHistory(handOff: final handOff?) =>
-            'hand-off ${handOff.run}',
-          _ => 'fresh',
-        },
-        promptChars: wire.prompt.chars,
-        excerpt: wire.prompt.excerpt,
-      );
+  factory RunStartSummary.fromWire(
+    WireBoardMissionHistoryStarts wire,
+  ) => RunStartSummary(
+    handler: wire.handler,
+    station: wire.station,
+    history: switch (wire.history) {
+      WireBoardMissionHistoryStartsHistory(resumed: final resumed?) =>
+        'resumed ${resumed.providerId}',
+      WireBoardMissionHistoryStartsHistory(handOff: final handOff?) =>
+        'hand-off ${handOff.run}',
+      _ => 'fresh',
+    },
+    promptChars: wire.prompt.chars,
+    excerpt: wire.prompt.excerpt,
+    oldBase: switch (wire.workspace?.staleBase) {
+      final stale? =>
+        'The work started from ${stale.base} as it was last fetched, whose newest commit was '
+            'made ${ooMoment(stale.committedAt.toDouble())}; its remote could not be asked for '
+            'newer ones: ${stale.reason}',
+      _ => null,
+    },
+  );
 
   /// `claude on station-alpha, resumed provider-id-7: "carry on" (8 characters)`.
   String describe() =>
@@ -457,6 +470,36 @@ class MissionDisposition {
 
   /// Whether it ended done and a person confirmed it.
   bool get succeeded => outcome == 'done' && verdict == 'confirmed';
+}
+
+/// What a Mission's Run waits for once its harness has stopped, as the gateway read it.
+class MissionWait {
+  const MissionWait({
+    required this.runId,
+    required this.kind,
+    required this.words,
+    this.by,
+  });
+
+  factory MissionWait.fromWire(WireBoardMissionWait wire) => MissionWait(
+    runId: wire.runId,
+    kind: wire.kind,
+    by: wire.by,
+    words: wire.words,
+  );
+
+  final String runId;
+
+  /// `check` for a Run that ended and waits to be checked, `parked` for one that goes on by itself.
+  final String kind;
+
+  /// `charge` or `person`: who checks it.
+  final String? by;
+
+  /// All of it in a sentence, its times as numbers ([localTimes]).
+  final String words;
+
+  bool get isCheck => kind == 'check';
 }
 
 /// Where a Mission with no Run stands, as the gateway read it from the Registry.

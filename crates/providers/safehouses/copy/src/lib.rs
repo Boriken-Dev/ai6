@@ -101,6 +101,7 @@ impl SafeHouseRun for CopySafeHouse {
             supports_history: false,
             isolated: self.0.isolated,
             detached: false,
+            stale_base: None,
         })
     }
 

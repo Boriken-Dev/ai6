@@ -13,6 +13,7 @@ import 'package:outer_office/settings/platform_trust_io.dart';
 import 'package:outer_office/settings/token_store.dart';
 import 'package:outer_office/shell/gateway_app.dart';
 import 'package:outer_office/shell/sign_in_page.dart';
+import 'package:outer_office/shell/overview_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'sign_in_test.dart' show Api, phone, tryToSignIn;
@@ -305,12 +306,12 @@ void main() {
       return handled;
     }
 
-    expect(find.text('Command overview'), findsWidgets);
+    expect(find.byType(OverviewPage), findsOneWidget);
     await tester.tap(find.text('Missions').last);
     await tester.pumpAndSettle();
-    expect(find.text('Command overview'), findsNothing);
+    expect(find.byType(OverviewPage), findsNothing);
     await back();
-    expect(find.text('Command overview'), findsWidgets);
+    expect(find.byType(OverviewPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

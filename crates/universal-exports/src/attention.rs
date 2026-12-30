@@ -71,7 +71,7 @@ struct Entity {
 pub(crate) struct Item {
     /// Stable for the same condition, so a page can keep its place.
     id: String,
-    /// `blocked_run`, `green_ink`, `held_brief`, `mission_proposal`, `station_dark`,
+    /// `blocked_run`, `check_waits` (a Run that ended and that only a person can check), `green_ink`, `held_brief`, `mission_proposal`, `station_dark`,
     /// `config_refused`, `report`, `charge_failed`, `charge_lapsed`, `charge_missing`, `login_needs_person`,
     /// `environment_unreviewed` (a stored record whose variables hold Runs back),
     /// `destination_unreviewed` (one that sends credentials where nobody with the right to the secrets has said),
@@ -706,6 +706,45 @@ pub(crate) async fn read(
             Read::NotPermitted => proposals_read.not_permitted.push(scope.clone()),
             Read::Unavailable(cause) => proposals_read.gap(scope.clone(), &cause, cause_bytes),
         }
+    }
+
+    // A Run that ended and that no charge can check. One a charge will check waits for nobody yet.
+    for mission in &missions {
+        let Some(wait) = mission
+            .wait
+            .as_ref()
+            .filter(|wait| wait.by == Some(ai6::RunChecker::Person))
+        else {
+            continue;
+        };
+        found.push(item(
+            format!("check_waits:{}:{}", mission.operation_id, wait.run_id),
+            "check_waits",
+            Condition::Current,
+            format!(
+                "Mission {} ended and waits for you to check it",
+                plain(&mission.handle)
+            ),
+            Some(plain(&wait.words)),
+            Entity {
+                kind: "mission".into(),
+                id: mission.mission_id.clone(),
+                operation_id: Some(mission.operation_id.clone()),
+                station_id: None,
+            },
+            target(
+                Page::Missions,
+                &[
+                    ("operation_id", mission.operation_id.as_str()),
+                    ("mission_id", mission.mission_id.as_str()),
+                    ("tab", "verification"),
+                ],
+            ),
+            &format!("operation:{}", mission.operation_id),
+            now,
+            None,
+            wait.since.map(|since| since as f64),
+        ));
     }
 
     // Blocked Runs; one held for green ink is the request waiting for it, not a second item.
@@ -1384,6 +1423,7 @@ fn scope_of(operation: Option<&str>) -> String {
 pub(crate) fn attention_of(kind: &str) -> Attention {
     match kind {
         "green_ink"
+        | "check_waits"
         | "secret_prompt"
         | "held_brief"
         | "mission_proposal"
@@ -1809,6 +1849,7 @@ mod tests {
     fn what_waits_on_a_person_is_told_from_what_is_worth_a_look() {
         for kind in [
             "green_ink",
+            "check_waits",
             "secret_prompt",
             "held_brief",
             "mission_proposal",

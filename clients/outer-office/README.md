@@ -168,8 +168,9 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   links follow them. A reason longer than eight lines shows its first lines and **Read all**,
   which opens the request as a document (frontmatter, body, **Copy as Markdown**); a shorter one
   has **Open as document**. The Expired tab lists what no one decided in time, and re-arms it. A Mission's
-  page shows its Agent's final message and any verdict, and takes one with `mission.verify`.
-  The Missions board counts `verifying` Missions, those waiting for a decision. Such a Mission's page
+  page says what a stopped Run waits for (a check, by a charge or a person, or the end of a limit), and
+  shows its Agent's final report and any verdict, and takes one with `mission.verify`.
+  The Missions board counts the Missions that ended and wait for a check (`verifying`). Such a Mission's page
   shows each deliverable with the latest probe of it (found, missing, unprobed or failed), the final
   report, and, with `mission.verify`, Probe now and Verify done, Redispatch (as the next run,
   with an amendment) and Failed, each with a required reason, and the verdict (confirmed, disputed,

@@ -18,7 +18,7 @@ use crate::directorates::m::mission::MissionState;
 use crate::directorates::m::placement::ExecutionMode;
 use crate::directorates::m::roster::RouteRef;
 use crate::directorates::medical::exposure::{Exposure, Restriction};
-use crate::directorates::q::safehouse::SafeHouseCheckpoint;
+use crate::directorates::q::safehouse::{SafeHouseCheckpoint, StaleBase};
 
 use super::accounts::AccountRef;
 
@@ -304,6 +304,10 @@ pub struct WorkspaceNotes {
     /// one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rolled_over: Option<WorkspaceRollover>,
+    /// The base names a remote's branch and the remote could not be asked for it, so the work
+    /// started from what was fetched earlier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_base: Option<StaleBase>,
 }
 
 /// Why a standing Mission's kept safe house could not be re-attached.
@@ -360,6 +364,7 @@ impl WorkspaceNotes {
         Self {
             detached,
             rolled_over: None,
+            stale_base: None,
         }
     }
 
@@ -368,6 +373,26 @@ impl WorkspaceNotes {
     pub fn rolled_over(mut self, rollover: Option<WorkspaceRollover>) -> Self {
         self.rolled_over = rollover;
         self
+    }
+
+    /// Adds how old the base is, when its remote could not be asked for it.
+    #[must_use]
+    pub fn stale_base(mut self, stale: Option<StaleBase>) -> Self {
+        self.stale_base = stale;
+        self
+    }
+
+    /// That the work started from an earlier fetch of its base, how old that is and why, in the
+    /// words every view shows; its time is a [`moment`](crate::wire::times::moment).
+    pub fn old_base(&self) -> Option<String> {
+        let stale = self.stale_base.as_ref()?;
+        Some(format!(
+            "the work starts from {} as it was last fetched here, whose newest commit was made \
+             {}; its remote could not be asked for newer ones: {}",
+            stale.base,
+            crate::wire::times::moment(stale.committed_at as f64),
+            stale.reason
+        ))
     }
 
     /// Whether there is nothing to tell.

@@ -906,3 +906,50 @@ async fn a_stations_refusal_is_relayed_with_its_reason_or_a_default() {
     }
     responder.await.unwrap();
 }
+
+#[tokio::test]
+async fn a_new_certificate_is_asked_for_with_the_right_to_enrol_the_station() {
+    use ai6::directorates::q::sealing::{
+        Certificate, SealingKey, SigningKey, StationCertificate, publish_station_certificate,
+    };
+    use ai6::directorates::registry::sealed::SealedStore as _;
+    let served = served(SharedStationToken::Auto).await;
+    let ask = |token: String| {
+        let target = format!("{}/v1/user/stations/hq/certificate", served.base);
+        async move {
+            let request = reqwest::Client::new().post(target).bearer_auth(token);
+            request.send().await.unwrap().status()
+        }
+    };
+    let (viewer, operator) = (served.viewer.clone(), served.operator.clone());
+    assert_eq!(ask(viewer).await, StatusCode::FORBIDDEN);
+    assert_eq!(
+        ask(operator.clone()).await,
+        StatusCode::CONFLICT,
+        "it has none"
+    );
+    let held = StationCertificate {
+        certificate: Certificate::issue_station(
+            &SigningKey::generate(),
+            "hq",
+            &SealingKey::generate().public_key().to_text(),
+            &SigningKey::generate().public_key(),
+            false,
+            1,
+            (0.0, 1.0),
+        ),
+        issuer: None,
+    };
+    publish_station_certificate(&served.registry, &held, "hq", 1.0).unwrap();
+    assert_eq!(ask(operator).await, StatusCode::ACCEPTED);
+    let record = served.registry.sealed_value("secret-station/hq").unwrap();
+    assert!(record.unwrap().copies.contains_key("renew"));
+    let audited = audits(&served, "station.certificate.renew");
+    assert!(
+        audited
+            .iter()
+            .all(|entry| entry.resource.as_deref() == Some("station:hq")),
+        "{audited:?}"
+    );
+    assert_eq!(audited.len(), 2);
+}

@@ -3209,7 +3209,15 @@ async fn a_run_shows_every_start_with_its_handler_history_and_prompt() {
         ai6::RunHistory::Fresh,
         ai6::PromptRecord::new(prompt, 12),
     )
-    .workspace(ai6::WorkspaceNotes::new(false).rolled_over(Some(rollover)));
+    .workspace(
+        ai6::WorkspaceNotes::new(false)
+            .rolled_over(Some(rollover))
+            .stale_base(Some(ai6::StaleBase {
+                base: "origin/main".to_owned(),
+                committed_at: 1_790_000_000,
+                reason: "it did not answer".to_owned(),
+            })),
+    );
     let digest = first.prompt.sha256.clone();
     let opened = registry
         .open_run(
@@ -3279,10 +3287,15 @@ async fn a_run_shows_every_start_with_its_handler_history_and_prompt() {
         ),
         "a start in a fresh safe house says why and what it left: {shown}"
     );
+    assert!(
+        shown.contains("WORKSPACE\told-base\tthe work starts from origin/main")
+            && !shown.contains("Unix seconds"),
+        "a start on an earlier fetch says so, in local time: {shown}"
+    );
     assert_eq!(
         shown.matches("WORKSPACE\t").count(),
-        2,
-        "only the starts that had one: {shown}"
+        3,
+        "only what the starts had: {shown}"
     );
 
     let run = ai6ctl(server, Some(access_token), &["run", "provider-id-007"]).await;

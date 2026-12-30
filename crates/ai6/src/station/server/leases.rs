@@ -1,6 +1,7 @@
 //! The Run lease and fence: holding, renewing and losing a Run to another Station.
 
 use super::*;
+use crate::directorates::m::mission::ParkedOn;
 
 /// The Registry lease this Station holds on a Mission's Run, if any.
 pub(super) fn run_hold(state: &DaemonState, mission_id: &str) -> Option<RunHold> {
@@ -36,14 +37,18 @@ pub(super) fn sync_run_record(state: &DaemonState, mission_id: &str) -> bool {
     if let Some(account) = accounts::held(state, mission_id) {
         update = update.account(account);
     }
+    let reason = if mission.state == MissionState::Parked {
+        // Only a provider's limit parks a Mission; one on no pool account names none.
+        Some(mission.parked_on.as_ref().map_or_else(
+            || "a usage limit of its provider is reached".to_owned(),
+            ParkedOn::reason,
+        ))
+    } else {
+        mission.blocked_reason.clone()
+    };
     update = update.result(
         RunResult::new(ai6_diptel::word_of(&mission.state))
-            .reason(
-                mission
-                    .blocked_reason
-                    .as_deref()
-                    .map(|reason| credentials::mask(state, mission_id, reason)),
-            )
+            .reason(reason.map(|reason| credentials::mask(state, mission_id, &reason)))
             .denied_tools(mission.denials.len())
             .changes(mission.safe_house.as_ref().map(|house| house.changes.len())),
     );
@@ -376,6 +381,7 @@ pub(super) fn check_in_round(state: &DaemonState) {
     if health::canary_due(state, unix_now()) && holds_headquarters_now(state) {
         health::run_canaries(state, unix_now());
     }
+    logins::renew_certificates(state);
     publish_station_check_in(state);
     accounts::tend(state);
     logins::serve_secret_requests(state);
@@ -437,6 +443,7 @@ mod tests {
     use super::super::test_support::*;
 
     use super::super::*;
+    use super::ParkedOn;
 
     use crate::directorates::registry::store::FileRegistry;
 
@@ -505,6 +512,41 @@ mod tests {
             "lease renewal",
             "the refused operation is named"
         );
+    }
+
+    #[tokio::test]
+    async fn a_parked_run_keeps_why_it_is_parked_and_when_it_goes_on() {
+        let root = tempfile::tempdir().unwrap();
+        let state = capacity_test_state(root.path(), 2, 2);
+        start_first_mission(&state).await;
+        let until = unix_now() as i64 + 600;
+        for (on, why) in [
+            (None, "a usage limit of its provider is reached"),
+            (
+                Some(ParkedOn::new("pool/one", None)),
+                "the usage limit of account pool/one is reached",
+            ),
+            (
+                Some(ParkedOn::new("pool/one", None).sign_in(true)),
+                "the account pool/one needs a sign-in",
+            ),
+        ] {
+            state
+                .missions
+                .lock()
+                .unwrap()
+                .park_on("mission-1", until, on)
+                .unwrap();
+            assert!(sync_run_record(&state, "mission-1"));
+            let run = state.intake.latest_run("mission-1").unwrap().unwrap();
+            assert_eq!(run.status, RunStatus::Parked);
+            assert_eq!(run.result.as_ref().unwrap().reason.as_deref(), Some(why));
+            let wait = crate::RunWaits::new(state.intake.as_ref(), unix_now())
+                .of(&[run])
+                .unwrap();
+            assert_eq!(wait.until, Some(until as f64));
+            assert!(wait.words.contains(why), "{}", wait.words);
+        }
     }
 
     #[tokio::test]

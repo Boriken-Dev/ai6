@@ -177,7 +177,7 @@ reached from the proxy over a network no one else is on.
 
 ### Renew a Station certificate without interrupting it
 
-See [Renew a Station's certificate](certificate-trust.md#renew-a-stations-certificate-without-interrupting-it)
+See [Renew a Station's certificate](certificate-trust.md#renew-a-stations-certificate-by-hand)
 in the certificate steps.
 
 ## When Universal Exports goes away
@@ -249,6 +249,10 @@ before it is written; the same key again is read and neither written nor audited
 may not replace what a certificate enrolled (`403`). `ai6ctl stations unlink ID` (`DELETE
 /v1/user/stations/ID/link`, needing `config.manage` on the Station, audited as `station.link.remove`)
 removes the enrolment; the Station enrols again by its next request.
+
+`ai6ctl stations renew-certificate ID` (`POST /v1/user/stations/ID/certificate`, needing `station.enroll`
+on the Station, audited as `station.certificate.renew`) asks for a
+[new certificate](certificate-trust.md#certificates-that-ms-key-renews) of a Station.
 
 A Station that has gone dark is forgotten with `ai6ctl stations forget ID` (`DELETE /v1/user/stations/ID`,
 needing `station.configure` on the Station, audited as `station.forget`): `409` while it is still

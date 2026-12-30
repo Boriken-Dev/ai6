@@ -11,7 +11,7 @@ use reqwest::{Client, Method, Url};
 use serde::Serialize;
 
 use crate::access::{exchange_typed, exchange_unit, joined, url};
-use crate::plain;
+use crate::{NO_FINAL_REPORT, plain};
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum CompartmentsCommand {
@@ -328,6 +328,15 @@ pub(crate) async fn products(
         println!("blocked\t{}", plain(blocked));
     }
     println!("attempts\t{}", answer.attempts);
+    if let Some(run) = &answer.run {
+        if let Some(wait) = &run.wait {
+            println!("waits\t{}", plain(&wait.words));
+        }
+        match &run.final_report_untrusted {
+            Some(report) => println!("final_report\t{}", plain(&json(report))),
+            None => println!("final_report\t{NO_FINAL_REPORT}"),
+        }
+    }
     if let Some(outcome) = &answer.outcome_untrusted {
         println!("outcome.state\t{}", plain(&json(&outcome.state)));
         if let Some(branch) = &outcome.branch {

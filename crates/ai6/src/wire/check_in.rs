@@ -242,6 +242,15 @@ impl SourcePollState {
     }
 }
 
+/// A Station certificate that is to be renewed, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CertificateDue {
+    /// The serial of the certificate the Station has.
+    pub serial: u64,
+    /// Why it is to be renewed, in a sentence; a time in it reads `N (Unix seconds)`.
+    pub why: String,
+}
+
 /// What a Station reports of its Bohío node when it serves the node itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeReport {
@@ -462,6 +471,9 @@ check_in! {
     /// The Bohío node, when the Station serves it itself: it stops with the Station.
     #[serde(skip_serializing_if = "Option::is_none")]
     node: Option<NodeReport> => field,
+    /// Its certificate is to be renewed, and M's key may do it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    certificate_due: Option<CertificateDue> => field,
 
 }
 

@@ -276,6 +276,28 @@ async fn a_run_that_sends_nothing_after_it_starts_is_a_failed_start_and_its_brie
         .store(true, std::sync::atomic::Ordering::Release);
 }
 
+/// A Mission whose harness ended has no live Run while its safe house is finished; its claim goes
+/// on, and it is not named as one with nothing behind it.
+#[tokio::test]
+async fn a_mission_being_closed_is_not_an_orphan_and_one_that_waits_for_its_check_is_not_either() {
+    let root = tempfile::tempdir().unwrap();
+    let state = empty_book(root.path(), "[agent.007]\nhandler = \"mock-agent\"\n");
+    let id = started_quiet(&state, "closing").await;
+    let run = Arc::clone(&state.runs.lock().unwrap()[&id].run);
+    let finished = finish_operation(&state, &id, &run, None).expect("the Run is the Mission's");
+    assert!(state.runs.lock().unwrap().is_empty(), "no live Run");
+    assert!(health::orphaned(&state).is_empty(), "it is being closed");
+
+    state
+        .missions
+        .lock()
+        .unwrap()
+        .transition(&id, MissionState::Verifying)
+        .unwrap();
+    drop(finished);
+    assert!(health::orphaned(&state).is_empty(), "it waits for a check");
+}
+
 #[tokio::test]
 async fn a_claim_with_no_live_run_is_reported_not_renewed_and_given_back_once_it_lapses() {
     let root = tempfile::tempdir().unwrap();

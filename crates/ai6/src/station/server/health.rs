@@ -394,16 +394,50 @@ impl Surrender {
 /// The orphans already journaled, by Station, so each is named once.
 static ORPHANS: Mutex<BTreeSet<(String, String)>> = Mutex::new(BTreeSet::new());
 
+/// The Missions being closed, by Station: the live Run is gone and the state is still to follow.
+static FINISHING: Mutex<BTreeMap<(String, String), usize>> = Mutex::new(BTreeMap::new());
+
+/// Keeps a Mission from being taken for one with nothing behind it while its safe house is
+/// finished and its state moves; it is over when dropped.
+pub(super) struct Finishing((String, String));
+
+impl Finishing {
+    pub(super) fn of(state: &DaemonState, mission_id: &str) -> Self {
+        let key = (state.station_id.clone(), mission_id.to_owned());
+        *lock(&FINISHING).entry(key.clone()).or_default() += 1;
+        Self(key)
+    }
+}
+
+impl Drop for Finishing {
+    fn drop(&mut self) {
+        let mut finishing = lock(&FINISHING);
+        if let Some(count) = finishing.get_mut(&self.0) {
+            *count -= 1;
+            if *count == 0 {
+                finishing.remove(&self.0);
+            }
+        }
+    }
+}
+
 /// The Missions this Station holds that should have a harness running but have none: working or
-/// blocked, with no live Run, not starting, and not waiting to be re-attached. Their claims are
+/// blocked, with no live Run, not starting, not being closed, and not waiting to be re-attached. Their claims are
 /// not renewed, and the check-in names them so an operator can settle them.
 pub(super) fn orphaned(state: &DaemonState) -> BTreeSet<String> {
+    // Read before the live Runs: a Mission is marked before its Run is taken away.
+    let finishing: BTreeSet<String> = lock(&FINISHING)
+        .keys()
+        .filter(|(station, _)| *station == state.station_id)
+        .map(|(_, mission)| mission.clone())
+        .collect();
     let live: BTreeSet<String> = lock_runs(state).keys().cloned().collect();
     let mut waiting: BTreeSet<String> = state
         .starting
         .lock()
         .map(|starting| starting.clone())
         .unwrap_or_default();
+    waiting.extend(finishing);
     waiting.extend(
         state
             .startup_recovery
@@ -536,6 +570,18 @@ fn unread_revocation(trust: &Trust) -> Option<Degradation> {
     ))
 }
 
+/// A Station whose certificate names no prompt key where M's key may not renew it: a person who holds
+/// a signing key mends it.
+fn no_prompt_key(state: &DaemonState) -> Option<Degradation> {
+    let logins = &state.station.credentials.accounts.logins;
+    Some(Degradation::new(
+        "prompt-key",
+        &state.station_id,
+        logins.certificate().unmended?,
+        vec!["a Run here asking a person for a secret".to_owned()],
+    ))
+}
+
 /// Everything that keeps this Station from being whole.
 pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
     let now = unix_now();
@@ -553,6 +599,7 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
     found.extend(tool_hosts(state, &agents));
     if let Some(vault) = state.station.credentials.accounts.logins.vault() {
         found.extend(unread_revocation(vault.trust()));
+        found.extend(no_prompt_key(state));
     }
     // A poll that runs but fails names its step; one that stopped is judged by `missed_polls`.
     let polls = state.charges.polls.snapshot();

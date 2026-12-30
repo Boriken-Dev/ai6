@@ -16,6 +16,8 @@ commits or edits is kept and reported. See the
 
 - A worktree per Mission under AI6's state directory, never inside the checkout.
 - Branch names from a template (`{id}`, `{slug}`, `{operation}`), made safe for Git refs.
+- A base such as `origin/main` fetched before a copy is made; when the remote does not answer, the copy starts from the
+  last fetch and says how old it is.
 - Commits since the base, with author, committer and message, for cover checks.
 - Re-attaches to a kept worktree after the daemon restarts.
 - Reads and writes every checkout, copy and clone through a private Git directory made for each

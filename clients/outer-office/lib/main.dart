@@ -996,12 +996,17 @@ class MissionBoard extends ChangeNotifier
   /// Registry holds a brief for.
   Map<(String, String), MissionDisposition> missionDispositions = const {};
 
+  /// What each Mission's stopped Run waits for, by (Operation, Mission UID): a check, or the end of
+  /// a limit.
+  Map<(String, String), MissionWait> missionWaits = const {};
+
   /// The Missions the board lists: those with a Run, then those with none yet.
   List<MissionGroup> missionGroups() {
     final started = [
       for (final group in groupMissions(runs))
-        group.withDisposition(
+        group.standing(
           missionDispositions[(group.operationId, group.missionId)],
+          missionWaits[(group.operationId, group.missionId)],
         ),
     ];
     final seen = {
@@ -2941,6 +2946,13 @@ class MissionBoard extends ChangeNotifier
                 (mission.operationId, mission.missionId):
                     MissionDisposition.fromWire(disposition),
           };
+          missionWaits = {
+            for (final mission in missions)
+              if (mission.wait case final wait?)
+                (mission.operationId, mission.missionId): MissionWait.fromWire(
+                  wait,
+                ),
+          };
         }, _dropMissions);
       }
       if (reads.contains(BoardRead.stations) && !accessRefused) {
@@ -3110,6 +3122,7 @@ class MissionBoard extends ChangeNotifier
     missionConversation = const {};
     missionPending = const {};
     missionDispositions = const {};
+    missionWaits = const {};
   }
 
   void _dropStations() => stationBoard = const StationBoardSummary(

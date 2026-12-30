@@ -16,9 +16,9 @@ use crate::directorates::q::logins::{
     round_clock, run_leases, sealed_name,
 };
 use crate::directorates::q::sealing::{
-    CERTIFICATE_FILE, EPOCH_FILE, EpochStore, MARKS_FILE, Marks, PROMPT_KEY_FILE, PromptKey,
-    REVOKED_FILE, SEALING_KEY_FILE, SIGNING_KEY_FILE, SealingKey, Signer, SigningKey,
-    StationIdentity, TRUST_FILE, TrustFile, Vault, VaultError,
+    CERTIFICATE_FILE, CertificateStanding, EPOCH_FILE, EpochStore, MARKS_FILE, Marks,
+    PROMPT_KEY_FILE, PromptKey, REVOKED_FILE, Renewed, SEALING_KEY_FILE, SIGNING_KEY_FILE,
+    SealingKey, Signer, SigningKey, StationIdentity, TRUST_FILE, TrustFile, Vault, VaultError,
 };
 use crate::directorates::q::{Account, AccountPool};
 use crate::directorates::registry::accounts::AccountRef;
@@ -58,9 +58,20 @@ pub(crate) struct LoginDesk {
     /// The sign-ins that run here now, as they hold their accounts in the Registry.
     #[cfg(feature = "publisher")]
     pub(super) signing_in: Arc<Mutex<BTreeSet<String>>>,
+    certificates: Arc<Mutex<Certificates>>,
     /// Reads which account a login belongs to, for the kinds whose files name none; none for a
     /// kind it cannot ask, whose copies are then not checked.
     reader: Option<Arc<dyn crate::directorates::q::logins::AccountReader>>,
+}
+
+/// What this Station knows of its own certificate, and of the renewals others asked for.
+#[derive(Default)]
+struct Certificates {
+    standing: CertificateStanding,
+    /// The certificate records already looked at for a request, by name, at their revision.
+    seen: BTreeMap<String, u64>,
+    /// Why its own was last not renewed, so that it is logged once.
+    failed: Option<String>,
 }
 
 pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -75,6 +86,11 @@ impl LoginDesk {
     /// The programs harnesses sign in and renew with.
     pub(super) fn programs(&self) -> &HarnessPrograms {
         &self.programs
+    }
+
+    /// How this Station's certificate stood at the last check-in.
+    pub(super) fn certificate(&self) -> CertificateStanding {
+        lock(&self.certificates).standing.clone()
     }
 
     /// The homes `wanted` picks, taken from the list so that each is locked without it.
@@ -434,6 +450,65 @@ pub(super) fn serve_secret_requests(state: &DaemonState) {
         }
         Ok(_) => {}
         Err(error) => tracing::warn!(%error, "secret requests were not served"),
+    }
+}
+
+/// Looks at this Station's certificate and, where this Station holds M's key, renews it when it is
+/// due (`[scheduler] renew_certificate_before`) and those of the Stations a charge or a person
+/// asked for. Each renewal is audited once. Blocks on the Registry.
+pub(super) fn renew_certificates(state: &DaemonState) {
+    let desk = &state.station.credentials.accounts.logins;
+    let Some(vault) = desk.vault() else {
+        return;
+    };
+    let now = unix_seconds();
+    let before = state.station.limits().scheduler.renew_certificate_before.0;
+    let mut standing = vault.certificate_standing(before, now);
+    if vault.holds_m_key()
+        && !before.is_zero()
+        && let Some(due) = &standing.due
+    {
+        match vault.renew_station(vault.station(), now) {
+            Ok(serial) => {
+                let target = format!("serial {serial}: {}", due.why);
+                audit_target(state, "station.certificate.renewed", target);
+                standing = CertificateStanding::default();
+            }
+            // Another holder of M's key was first.
+            Err(VaultError::Conflict { .. }) => {}
+            Err(error) => {
+                let why = error.to_string();
+                let last = lock(&desk.certificates).failed.replace(why.clone());
+                if last.as_ref() != Some(&why) {
+                    tracing::warn!("this Station's certificate was not renewed: {why}");
+                }
+            }
+        }
+    }
+    // The lock is not held over the Registry: a charge's round reads the standing.
+    let mut seen = {
+        let mut held = lock(&desk.certificates);
+        held.standing = standing;
+        std::mem::take(&mut held.seen)
+    };
+    let done = vault.renew_asked(&mut seen, now);
+    lock(&desk.certificates).seen = seen;
+    match done {
+        Ok(done) => {
+            for Renewed {
+                station,
+                by,
+                outcome,
+            } in done
+            {
+                let (action, said) = match outcome {
+                    Ok(serial) => ("station.certificate.renewed", format!("serial {serial}")),
+                    Err(error) => ("station.certificate.not-renewed", error.to_string()),
+                };
+                audit_of(state, &station, action, format!("{said}, asked by {by}"));
+            }
+        }
+        Err(error) => tracing::warn!(%error, "requests for new certificates were not read"),
     }
 }
 
@@ -813,6 +888,11 @@ fn audit(state: &DaemonState, action: &str, account: &AccountRef) {
 }
 
 fn audit_target(state: &DaemonState, action: &str, target: String) {
+    audit_of(state, &state.station_id, action, target);
+}
+
+/// [`audit_target`] of an act on Station `station`.
+fn audit_of(state: &DaemonState, station: &str, action: &str, target: String) {
     let record = AuditRecord {
         id: format!(
             "{}-{}",
@@ -822,7 +902,7 @@ fn audit_target(state: &DaemonState, action: &str, target: String) {
         actor: state.station_id.clone(),
         action: action.to_owned(),
         operation: String::new(),
-        resource: Some(format!("station:{}", state.station_id)),
+        resource: Some(format!("station:{station}")),
         target,
         at: state.clock.now() as f64,
     };
