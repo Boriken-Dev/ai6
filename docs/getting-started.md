@@ -5,8 +5,9 @@ has run and verified: a Station that finds the account, writes the records it ne
 and checks clean; the gateway that people sign in to; an Operation for one of your repositories;
 and a Mission filed to it, which runs with nobody asked for anything. Every command here is one
 the AI6 tests run (`crates/ai6/tests/first_run.rs` walks them from an empty home, with a stand-in
-for the harness), and every line of output is one they check for, except the `curl` request, which
-is the one a test makes with its own client; [what the page leaves out](#not-covered-here) says
+for the harness, on each of the three stores [below](#write-the-bootstrap-file), PostgreSQL only
+where a test server is named), and every line of output is one they check for, except the `curl`
+request, which is the one a test makes with its own client; [what the page leaves out](#not-covered-here) says
 where it stops.
 
 ## What you need
@@ -58,6 +59,23 @@ location = 'sqlite:/absolute/path/to/ai6-home/config/ai6.db'
 Nothing else is needed. The Station and the gateway keep their state in the user's state
 directory (`AI6` under `$XDG_STATE_HOME`, by default `~/.local/state/AI6`, on Linux), which is how
 a Station finds the token the gateway makes for it.
+
+That file holds the configuration and the Registry (the Missions, their Runs and the audit). The
+rest of this page is the same with the Registry kept either of two other ways:
+
+- **In files.** Add the absolute path of a directory as the Registry's:
+
+  ```toml
+  [registry]
+  location = '/absolute/path/to/ai6-home/registry'
+  ```
+
+  The configuration stays in the database above. A directory of configuration files takes no
+  changes, so a `[provider] location` naming one leaves the first start nowhere to write the
+  records below, and `ai6ctl set` nowhere to register an Operation.
+- **In PostgreSQL**, with the configuration: give `[provider] location` a `postgres://` URL in place
+  of the SQLite file. [Shared Registry](stations.md#shared-registry) says how the server is
+  verified over TLS, and where its password goes.
 
 ## Start the gateway
 
