@@ -12,6 +12,9 @@
 //!    `debug/<subdirectory>` (for a library, `debug/deps/` and `debug/build/<package>/<hash>/out/`);
 //! 3. the first `debug` or `release` directory above the test binary.
 //!
+//! A program of another package is looked for in the last of these alone (`beside`), so a test never
+//! runs one left from a build of another profile.
+//!
 //! Each test crate that includes this file uses some of it.
 #![allow(dead_code)]
 
@@ -65,6 +68,24 @@ pub(crate) fn built(name: &str, subdirectory: &str) -> Option<PathBuf> {
         return found;
     }
     Some(profile()?.join(subdirectory).join(&file)).filter(|path| path.is_file())
+}
+
+/// The program `name` of another package, from the profile directory this test runs from. A test
+/// does not start Cargo: when the program is missing it fails with the `command` that builds it.
+pub(crate) fn beside(name: &str, command: &str) -> PathBuf {
+    let profile = profile().expect("the test binary runs from a profile directory");
+    let path = profile.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    let release = if profile.ends_with("release") {
+        " --release"
+    } else {
+        ""
+    };
+    assert!(
+        path.is_file(),
+        "{} is not built; build it first: `{command}{release}`",
+        path.display()
+    );
+    path
 }
 
 /// The `debug` (or `release`) directories that may hold the libraries Cargo built, in the order

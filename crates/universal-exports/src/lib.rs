@@ -154,6 +154,8 @@ mod stations_pairing_tests;
 mod sweep;
 mod tasks;
 #[cfg(test)]
+mod test_programs;
+#[cfg(test)]
 mod test_support;
 mod throttle;
 mod timeline;
