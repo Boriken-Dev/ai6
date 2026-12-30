@@ -449,7 +449,10 @@ class _AgentRolesPageState extends State<AgentRolesPage> {
     if (confirmed != true) return;
     try {
       await widget.board.deleteAgentRole(operationId, roleId);
-      setState(() => _roles = widget.board.loadAgentRoles(operationId));
+      if (!mounted) return;
+      setState(() {
+        _roles = widget.board.loadAgentRoles(operationId);
+      });
     } on Object catch (error) {
       if (mounted) {
         OoNotice.of(context).error(error.toString());

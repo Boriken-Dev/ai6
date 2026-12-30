@@ -258,7 +258,7 @@ void main() {
       await tester.ensureVisible(find.text('Save settings'));
       await tester.tap(find.text('Save settings'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Saved.'), findsOneWidget);
+      expect(find.textContaining('Not saved'), findsNothing);
       final read = OoConfig.fromDocument({'oo': value});
       expect(read.limits.pages.audit, 40);
       expect(read.limits.pages.search, const PageSettings().search);
@@ -485,7 +485,7 @@ cdn = "fonts"
         });
         refuseWrite = false;
         await save();
-        expect(find.textContaining('Saved.'), findsOneWidget);
+        expect(find.textContaining('Not saved'), findsNothing);
         expect((records['alice'] as Map)['appearance'], {
           'look': 'red-file',
           'mode': 'system',

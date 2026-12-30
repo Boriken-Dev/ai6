@@ -139,9 +139,8 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
     try {
       await widget.savePreferences(value);
       final now = _besideNotices(value);
-      message = now == _held
-          ? 'Saved.'
-          : 'Saved. Sign in again to apply all settings.';
+      // The form's own notice says that it is saved.
+      message = now == _held ? null : 'Sign in again to apply all settings.';
       _held = now;
     } on FormatException catch (error) {
       refused = error.message;
