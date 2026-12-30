@@ -1888,7 +1888,7 @@ adds labels, facts or a runner.
 ```rust
 pub const LOCAL_THEATER: &str; // "local"
 #[non_exhaustive]
-pub enum TheaterAccess { Local, Ssh(SshAccess), Transport(TransportAccess), Ephemeral(EphemeralAccess), Station(String /* another Station's host, through its node */), Node(NodeAccess) }
+pub enum TheaterAccess { Local, Ssh(SshAccess), Transport(TransportAccess), Ephemeral(EphemeralAccess), Station(String /* another Station's host, through its node */), Node(NodeAccess), Sources(SourcesAccess) }
 impl TheaterAccess {
     pub fn is_node(&self) -> bool;           // Station or Node: a Bohio node is the way in
     /// The transport provider ID and its settings, which the provider's own configuration type
@@ -1905,6 +1905,16 @@ impl NodeAccess {
     pub fn new(endpoint: impl Into<String>, server: impl Into<String>) -> Self;
     pub fn through(self, theater: impl Into<String>) -> Self;
 }
+// TOML: access = { sources = { source = { <name> = { provider, … } }, terminal = […], exec = […], fs = […], desktop = […] } }:
+// Bohio's own [source] and [access] tables, served by a node the Station makes in its process for this Theater alone
+// (feature `host-node`). A list left out offers nothing; `native` is refused.
+pub struct SourcesAccess(/* private */);     // Default, Serialize/Deserialize as the tables themselves
+impl SourcesAccess {
+    pub fn new(tables: ChosenSettings) -> Self;  pub fn tables(&self) -> &ChosenSettings;
+    pub fn each(&self) -> Vec<TheaterSource>;
+}
+#[non_exhaustive]
+pub struct TheaterSource { pub name: String, pub provider: String, pub settings: guatiao::Map }
 pub const DEFAULT_KEEP_FAILED: usize = 3;
 pub const DEFAULT_KEEP_FAILED_HOURS: u64 = 24;
 #[non_exhaustive]                            // TOML: access = { ephemeral = { … } }; not on `local`
@@ -2141,7 +2151,8 @@ provision THEATER [--check] [--config PATH] [--plugin-path P]...` command prints
 per step and exits 1 when a step failed, or with `--check` when one would change.
 `Plugins::theater_transport_among(&Theater, &Theaters)` builds the `TransportClient` it uses;
 `Plugins::theater_transport(id, &TheaterAccess)` does without the other Theaters, and refuses a node
-reached `through` one of them.
+reached `through` one of them. A Theater with `sources` needs `Plugins::station_nodes`, whose key the
+node made for it accepts.
 
 ## Transports (`ai6::directorates::q::transport`, `::host`)
 
@@ -8392,7 +8403,7 @@ impl PluginPolicy {
     pub fn load(pins: Option<&Path>, default_pins: Option<&Path>, profile: Option<PluginProfile>)
         -> io::Result<Self>; // a named pin set must exist
     pub fn builder(pins: Option<PinSet>) -> PluginPolicyBuilder;  // Default builder: report, no pins
-    // PluginPolicy::station_limits(self, &StationLimits) -> Self: the scan's script and probe waits (`[accounts] script_operations`, `script_time`, `[transports] host_probe_wait`, `node_offers_wait`), read once at start
+    // PluginPolicy::station_limits(self, &StationLimits) -> Self: the scan's script and probe waits (`[accounts] script_operations`, `script_time`, `[transports] host_probe_wait`, `node_offers_wait`, `sources_*`), read once at start
     pub fn scan(&self, paths: &[PathBuf]) -> Plugins;   // Plugins::scan(paths) is the default policy's
     pub fn profile(&self) -> PluginProfile;  pub fn pins(&self) -> &PinSet;
 }
@@ -8484,7 +8495,8 @@ Plugins::catalog() -> Vec<ProviderEntry>   // every loaded provider of every kin
 pub const PROVIDER_FORMAT, SETTINGS_FORMAT, FLAT_SETTINGS_FORMAT: &str;
 pub fn settings_of(format: &str) -> Option<(&str, Option<&str>)>;
 pub fn check_provider_settings(schema: &Value, definition: &Value, reports: &[(String, Vec<ProviderEntry>)]) -> Result<(), String>;
-pub const READS_SECRETS: [&str; 4];   // the kinds whose settings may name a secret in a credential's place: ai6_secret, ai6_source, host_exec, ai6_agent_handler
+pub const READS_SECRETS: [&str; 5];   // the kinds whose settings may name a secret in a credential's place: ai6_secret, ai6_source, host_exec, bohio_source, ai6_agent_handler
+pub const BOHIO_SOURCE_KIND: &str;    // "bohio_source": in the catalog, each provider of one of Bohio's source kinds has it beside its own
 // The settings of each provider a record holds, whether or not it names the provider beside them (not an account's: `account_kind_schema`).
 pub fn each_settings(schema: &Value, record: &mut Value, visit: &mut dyn FnMut(HeldSettings<'_>));
 #[non_exhaustive] pub struct HeldSettings<'a> { pub place: Option<String> /* None inside a list */, pub steps: Vec<String> /* keys and list positions from the record's top */, pub kind: &'a str,
@@ -8697,6 +8709,6 @@ has rolled.
   scope; the reason names a Report and each cause), on the Headquarters Station until the notice goes through.
 - `directorates::m::placement::Degradation.kind` `charge-limit`: a charge whose every route is out at a limit that names its end; the subject
   is the charge's scope.
-- `directorates::m::policies::facts::RecordFacts` (`StationFacts.records`, `StationFacts::with_record_credentials`, and `with_written_credentials` with what `RecordFacts::written_in_secret_providers` and `RecordFacts::written_in_records(roster, theaters, schema_of)` find by the loaded providers' schemas): `records.inline_credentials`,
-  the settings of a `secret_provider`, an Operation's Source, a Theater's transport and an Agent's (or route's) handler that hold a credential
+- `directorates::m::policies::facts::RecordFacts` (`StationFacts.records`, `StationFacts::with_record_credentials`, and `with_written_credentials` with what `RecordFacts::written_in_secret_providers` and `RecordFacts::written_in_records(roster, theaters, schema_of)` find by the loaded providers' schemas, `schema_of(kind, id)`): `records.inline_credentials`,
+  the settings of a `secret_provider`, an Operation's Source, a Theater's transport or source and an Agent's (or route's) handler that hold a credential
   as a text, each `family.record.setting`, never the text.

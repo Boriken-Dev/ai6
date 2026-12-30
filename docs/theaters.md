@@ -29,7 +29,7 @@ workdir = "/srv/work"
 
 | Key | Meaning |
 | --- | --- |
-| `access` | The transport: `"local"`, `{ ssh = { … } }`, `{ station = "<id>" }` (another Station's host, through [its Bohío node](bohio-node.md#theaters-on-another-stations-host)), `{ node = { … } }` (a machine whose Bohío node is [no Station's](#a-machine-with-a-bohio-node-of-its-own)), or `{ transport = { provider = "…", config = { … } } }` for any other transport provider; `{ ephemeral = { … } }` makes the Theater a template (see [Ephemeral Theaters](#ephemeral-theaters)). |
+| `access` | The transport: `"local"`, `{ ssh = { … } }`, `{ station = "<id>" }` (another Station's host, through [its Bohío node](bohio-node.md#theaters-on-another-stations-host)), `{ node = { … } }` (a machine whose Bohío node is [no Station's](#a-machine-with-a-bohio-node-of-its-own)), `{ sources = { … } }` (what [Bohío's provider libraries](#a-machine-reached-by-bohios-provider-libraries) reach), or `{ transport = { provider = "…", config = { … } } }` for any other transport provider; `{ ephemeral = { … } }` makes the Theater a template (see [Ephemeral Theaters](#ephemeral-theaters)). |
 | `labels` | Labels an Operation's `station_labels` may match, overlaid on the Station's own. |
 | `agents` | Where the harness may run: `"auto"` (default), `"local"` or `"remote-hands"`. See [Two ways to work on a Theater](#two-ways-to-work-on-a-theater). |
 | `egress` | How the Theater reaches the provider's API: `"direct"` (default), `{ proxy = "http://…" }`, `"station"` (a proxy the Station provides over the transport's `forward`) or `"none"` (no internet). |
@@ -181,6 +181,7 @@ Theater's declared facts (`GET /v1/stations`, and the Theater's tooltip in Outer
 | `container` | `run`, `files`; a running Docker or Podman container, files need a POSIX `sh` in it |
 | `qemu` | `run`, `files`; a QEMU guest through its guest agent, files need a POSIX `sh` in the guest |
 | `wsl` | `run`, `files`; a WSL distribution, on a Windows Station |
+| `sources` | `run`, `files`, `terminal`, as far as its lists name a source |
 
 The `adb`, `container`, `qemu` and `wsl` transports are configured with
 `access = { transport = { provider = "adb", config = { serial = "emulator-5554" } } }` (and
@@ -246,6 +247,51 @@ A Station of a version without `node` that reads such a record refuses that conf
 running the last one it accepted; started afresh it leaves out the record, with every record that names
 the Theater, and says so. Update the Stations a record applies to before storing it, or store it for
 one Station.
+
+### A machine reached by Bohío's provider libraries
+
+A library with a provider of Bohío's kinds (`bohio_terminal`, `bohio_exec`, `bohio_files`,
+`bohio_desktop`) reaches a Theater without AI6 knowing the provider. Put the library where the Station
+looks for [provider libraries](provider-libraries.md); it is pinned, refused and listed as every other one, and
+loaded once for all Theaters. The Theater names what it reaches with Bohío's own `[source]` and
+`[access]` tables:
+
+```toml
+[theater.lab.access.sources]
+terminal = ["gw"]
+exec = ["gw"]
+fs = ["gw"]
+
+[theater.lab.access.sources.source.gw]
+provider = "ssh"
+host = "lab.example"
+user = "field"
+known_hosts = "/etc/ai6/lab_known_hosts"
+password = { secret = "lab-login" }
+```
+
+| Key | Meaning |
+| --- | --- |
+| `source.<name>` | One source: the `provider`, and that provider's own settings beside it. Outer Office asks for them by the provider's form. A Theater may have several, such as a machine's ssh and its serial console |
+| `terminal`, `exec`, `fs`, `desktop` | The sources that open terminals, run commands, hold files and show a screen; the first is the default. A list left out or empty offers nothing: the Station's own machine is never used in its place, and `native` is refused as a source. AI6 gives a Run no desktop tools yet |
+
+The Station serves these sources from a Bohío node it makes in its own process for this Theater alone.
+It listens nowhere and has one peer, the Station. It is made when the Theater is first used, ends when
+nothing was asked of it for `[transports] sources_idle` seconds and nothing runs there, and is made
+again at the next use. A changed record gets a node of its own; what runs on the one before it goes on.
+`sources_opens_per_minute` and `sources_at_once` limit how many commands, terminals and transfers a
+minute and at once it takes. All four settings of these nodes are read as the Station starts.
+
+A secret is a reference to a [stored secret](credentials.md#secret-providers), as in every provider's settings: a text in a
+field that the provider marks as a secret is refused. It is read again at every opening, so a
+new value is used by the next command, and one that was withdrawn, or that its provider does not hand
+over within `sources_secret_wait` seconds, ends that opening with the name of the setting. A secret in a
+table within the settings is the exception: it is read when the node is made. A record whose address
+changed waits for the approval that every record with a stored credential does.
+
+Commands and terminals are audited as on a machine with a node (`station.host.act` with
+`theater=<id>`). There is no reverse `forward`, so a harness on such a Theater cannot reach the
+Station's Cables: it is worked on by remote hands.
 
 ## Two ways to work on a Theater
 
