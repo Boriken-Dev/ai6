@@ -93,8 +93,10 @@ impl TerminalSource for Bench {
         TerminalSource::describe(&self.machine)
     }
 
-    fn open(&self, request: TerminalOpen) -> Result<Object<dyn Terminal>, ProviderError> {
+    fn open(&self, mut request: TerminalOpen) -> Result<Object<dyn Terminal>, ProviderError> {
         self.enter()?;
+        // The machine a source reaches looks a program up on its own `PATH`; the node that asks has none to give.
+        request.path = std::env::var("PATH").ok();
         TerminalSource::open(&self.machine, request)
     }
 }

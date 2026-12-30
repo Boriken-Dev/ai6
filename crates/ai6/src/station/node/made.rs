@@ -318,8 +318,7 @@ impl MadeNode {
             os: None,
             arch: None,
         });
-        // Until the sources are in place the node has none, not even this machine.
-        config.access = no_access();
+        config.access = until_lent(&self.recipe.access);
         config
     }
 
@@ -420,13 +419,18 @@ impl MadeNode {
     }
 }
 
-/// Which capabilities a node with no source has.
-fn no_access() -> AccessConfig {
+/// What the node has before the lent sources take the place of its own, which nothing can ask for: its own source for
+/// each capability of `access` that names one, since Bohío switches off for good what a node is made without.
+fn until_lent(access: &AccessConfig) -> AccessConfig {
+    let own = |names: &Option<Vec<String>>| {
+        let named = names.as_ref().is_some_and(|names| !names.is_empty());
+        (!named).then(Vec::new)
+    };
     AccessConfig {
-        terminal: Some(Vec::new()),
+        terminal: own(&access.terminal),
         desktop: Some(Vec::new()),
-        fs: Some(Vec::new()),
-        exec: Some(Vec::new()),
+        fs: own(&access.fs),
+        exec: own(&access.exec),
         ..AccessConfig::default()
     }
 }
