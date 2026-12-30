@@ -16,7 +16,6 @@ use ai6::directorates::registry::cables::{
 };
 use ai6::directorates::registry::store::FileRegistry;
 use ai6::guatiao::library::ProviderError;
-use ai6::private_file::open_link_key;
 use ai6::{
     Attempt, Authenticator, Directory, Lookup, MemoryProvider, NewRun, Operation, Person, Roster,
     RunStatus, RunUpdate, Verdict, access_from_text,
@@ -36,6 +35,7 @@ use coqui_transport_web::{Channel as _, Dialer as _, Kind, Limits as TransportLi
 use serde_json::{Value, json};
 
 use super::{Addressee, Liaison, LiaisonConfig, LiaisonPeer, LinkListener};
+use crate::link_key::open_link_key;
 use crate::older_links::{self, Proven};
 use crate::{AccessProviders, Gateway, GatewayConfig, GatewayLimits};
 use ai6::ConfigProvider as _;
