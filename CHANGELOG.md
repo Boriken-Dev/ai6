@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Add account in Outer Office.** The Account Pools page signs a person who holds `pool.manage` in to a service, with no shell on any host: choose the service, open the page it shows or paste its code or key, and the account is there. The pool, its Operations, the servers that may use the login and the Runs at once have defaults, under **More**. **Sign in again** stands beside an account that needs a person. A connection that drops comes back to the same sign-in.
 - **Secret providers of Guácara.** A Station and the gateway load a library of its kind `guacara_secrets` as a secret provider: `[secret_provider.<name>]` names it, a secret's `key` is the item's ID or exact title, and `field` its field. One that asks another machine needs its address, or `ask_this_machine = true` to ask the Guácara on the Station's own machine: off by default, reported by the policy (`facts.secrets.providers_asking_this_machine`), and turned on only with `config.manage` on `config:secret`.
 
 ### Changed

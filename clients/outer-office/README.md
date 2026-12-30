@@ -81,7 +81,11 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   each against its limit (other Operations' counted, not named), quota used per window, tokens today and until when a limited
   account waits, refreshed every fifteen seconds; it needs `pool.read`. **Read usage now** asks a Station holding the
   account to read its usage from its provider (the refresh reads only the Registry's board, never a provider), and the
-  account shows how the last ask went.
+  account shows how the last ask went. With `pool.manage`, **Add account** signs in to a service from the page: choose the
+  service, open the page it shows or paste what it asks for, and the account is listed when it is done. The pool, its
+  Operations, the servers that may use the login and the Runs at once are under **More**, each with a default. **Sign in
+  again** stands beside an account that needs a person. **Finish later** closes the dialog and leaves the sign-in under
+  way: the next **Add account** shows it.
 - Agents (`agent.read`): each Agent of an Operation with its record there
   (Missions done, failed, stalled and the incidents charged to it), the model occupying the
   codename, the clearance it works at, a coming retirement and a promotion waiting for green
