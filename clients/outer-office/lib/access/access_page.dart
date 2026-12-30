@@ -12,6 +12,7 @@ import 'accounts_page.dart';
 import 'role_editor.dart';
 import 'rules_editor.dart';
 import '../widgets/oo_inline.dart';
+import '../widgets/oo_phone.dart';
 import '../wire/vocabularies.dart';
 
 /// The actions the signed-in person holds where a policy is edited: on [operationId], the
@@ -173,17 +174,18 @@ class _AccessPageState extends State<AccessPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+          padding: onPhone(context)
+              ? const EdgeInsets.fromLTRB(12, 4, 12, 0)
+              : const EdgeInsets.fromLTRB(24, 16, 24, 8),
           child: Wrap(
             spacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(
-                _operation == null
-                    ? 'Access'
-                    : 'Access of Operation $_operation',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
+              if (_operation != null)
+                Text(
+                  'Access of Operation $_operation',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
               for (final id in tabs)
                 ChoiceChip(
                   label: Text(switch (id) {
@@ -292,7 +294,9 @@ class _RolesTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final held = heldActions(board, operationId);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+      padding: onPhone(context)
+          ? const EdgeInsets.fromLTRB(8, 4, 8, ooUnderAction)
+          : const EdgeInsets.fromLTRB(24, 8, 24, 24),
       children: [
         if (view.managedBy != null)
           Text('Access is managed by authorizer ${view.managedBy}.'),
@@ -312,8 +316,9 @@ class _RolesTab extends StatelessWidget {
                   ],
                 ],
               ),
-              subtitle: Wrap(
+              subtitle: OoBadgeLine(
                 spacing: 6,
+                first: 2,
                 children: [
                   for (final action in role.actions)
                     Chip(

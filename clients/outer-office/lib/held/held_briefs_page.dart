@@ -2,13 +2,15 @@ import 'package:caney/text.dart' show showHidden;
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
-import '../routes/oo_filters.dart';
 import '../routes/oo_route.dart';
 import '../shell/oo_document_view.dart';
 import '../shell/oo_freshness.dart';
 import '../shell/oo_link.dart';
 import '../shell/oo_notices.dart';
 import '../shell/operation_names.dart';
+import '../widgets/oo_phone.dart';
+import '../shell/oo_empty.dart';
+import '../theme/oo_icon.dart';
 
 /// One thing vetting found in a brief.
 @immutable
@@ -248,96 +250,74 @@ class _HeldBriefsPageState extends State<HeldBriefsPage> {
       );
     }
     final itemId = widget.route['item_id'];
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: DropdownButtonFormField<String>(
-              // The field keeps its first value; a new selection is a new field.
-              key: ValueKey(operationId),
-              initialValue: operationId,
-              decoration: const InputDecoration(labelText: 'Operation'),
-              items: [
-                for (final id in operations)
-                  DropdownMenuItem(value: id, child: Text(id)),
-              ],
-              onChanged: _select,
+    return OoToolPage(
+      tools: OoPageTools(
+        route: widget.route,
+        onRoute: widget.onRoute,
+        // A phone says the Operation beside the count.
+        own: [if (onPhone(context) && operationId != null) 'operation_id'],
+        one: (operations, operationId, _select),
+        about: operationId == null
+            ? null
+            : (
+                'held briefs',
+                'Vetting held these briefs; none runs until you release it.',
+              ),
+        refresh: operationId == null
+            ? null
+            : ('Refresh held briefs', () => _deciding ? null : _reload()),
+      ),
+      notes: [
+        if (widget.board.demo && !onPhone(context))
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 24),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: Chip(label: Text('Demo data: decisions are off')),
             ),
           ),
-          OoFilterBar(
-            route: widget.route,
-            onRoute: widget.onRoute,
-            padding: const EdgeInsets.only(top: 8),
-          ),
-          if (operationId == null)
-            Expanded(
-              child: Center(
-                child: Text(
-                  'Operation ${OperationNames.of('${widget.route['operation_id']}')} does not grant '
-                  'Mission creation access.',
-                ),
+      ],
+      body: operationId == null
+          ? Center(
+              child: Text(
+                'Operation ${OperationNames.of('${widget.route['operation_id']}')} does not grant '
+                'Mission creation access.',
               ),
             )
-          else ...[
-            const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Vetting held these briefs; none runs until you release it.',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Refresh held briefs',
-                  onPressed: _deciding ? null : _reload,
-                  icon: const Icon(Icons.refresh),
-                ),
-              ],
-            ),
-            if (widget.board.demo)
-              const Chip(label: Text('Demo data: decisions are off')),
-            const SizedBox(height: 8),
-            Expanded(
-              child: FutureBuilder<List<HeldBriefSummary>>(
-                future: _held,
-                builder: (context, snapshot) {
-                  if (snapshot.hasError) {
-                    return Center(child: Text(snapshot.error.toString()));
-                  }
-                  if (!snapshot.hasData) {
-                    return const Center(child: CircularProgressIndicator());
-                  }
-                  final held = [
-                    for (final brief in snapshot.data!)
-                      if (itemId == null || brief.key == itemId) brief,
-                  ];
-                  if (held.isEmpty) {
-                    return Center(
-                      child: Text(
-                        itemId == null
-                            ? 'No briefs are held. Vetting holds a brief here when it finds '
-                                  'something a person should see first.'
-                            : 'No brief $itemId is held in Operation ${OperationNames.of(operationId)}.',
-                      ),
-                    );
-                  }
-                  return ListView.separated(
-                    itemCount: held.length,
-                    separatorBuilder: (context, index) =>
-                        const SizedBox(height: 8),
-                    itemBuilder: (context, index) =>
-                        _heldCard(context, held[index]),
+          : FutureBuilder<List<HeldBriefSummary>>(
+              future: _held,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return Center(child: Text(snapshot.error.toString()));
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final held = [
+                  for (final brief in snapshot.data!)
+                    if (itemId == null || brief.key == itemId) brief,
+                ];
+                if (held.isEmpty) {
+                  return OoEmptyState(
+                    icon: OoIconName.briefings,
+                    title: itemId == null
+                        ? 'No briefs are held.'
+                        : 'No brief $itemId is held in Operation ${OperationNames.of(operationId)}.',
+                    body:
+                        'Vetting holds a brief here when it finds something a '
+                        'person should see first.',
                   );
-                },
-              ),
+                }
+                return ListView.separated(
+                  padding: ooListPadding(context),
+                  itemCount: held.length,
+                  separatorBuilder: (context, index) =>
+                      const SizedBox(height: 8),
+                  itemBuilder: (context, index) =>
+                      _heldCard(context, held[index]),
+                );
+              },
             ),
-          ],
-        ],
-      ),
     );
   }
 

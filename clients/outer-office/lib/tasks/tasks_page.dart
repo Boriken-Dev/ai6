@@ -21,6 +21,7 @@ import '../theme/oo_theme.dart';
 import 'demo_tasks.dart';
 import 'tasks_models.dart';
 import '../widgets/oo_copy.dart';
+import '../widgets/oo_phone.dart';
 
 /// The label every card of an outside assistant's proposal carries.
 const proposedByAssistant = 'Proposed by your assistant, outside AI6';
@@ -279,6 +280,12 @@ class _TasksPageState extends State<TasksPage> {
     }
   }
 
+  void _openMission(MissionGroup mission) => widget.onRoute(
+    const OoRoute(OoPage.missions)
+        .withField('operation_id', mission.operationId)
+        .withField('mission_id', mission.missionId),
+  );
+
   @override
   Widget build(BuildContext context) {
     final tasks = _tasks;
@@ -300,84 +307,95 @@ class _TasksPageState extends State<TasksPage> {
     ];
     final groups = [for (final task in tasks.queued) task.mission];
     final tableHeight = (groups.length * 56 + 150).clamp(220, 460).toDouble();
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 36),
-      children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            key: const ValueKey('tasks-refresh'),
-            onPressed: _loading ? null : _load,
-            icon: const Icon(Icons.refresh, size: 18),
-            label: const Text('Refresh'),
+    final phone = onPhone(context);
+    // What waits on the person comes first on a phone, in one list that scrolls as a whole.
+    final waits = [
+      Text('WAITING ON YOU', style: ooSectionLabel(context)),
+      const SizedBox(height: 8),
+      for (final proposal in _proposals)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: AssistantProposalCard(
+            key: ValueKey('proposal-${proposal.id}'),
+            proposal: proposal,
+            origin: _originOf(proposal),
+            note: _notes[proposal.id],
+            busy: _busy.contains(proposal.id),
+            onConfirm: () => _confirm(proposal),
+            onCancel: () => _cancel(proposal),
           ),
         ),
-        if (board.demo) const DemoBanner(),
-        const SizedBox(height: 8),
-        Text('QUEUED FOR YOU', style: ooSectionLabel(context)),
-        const SizedBox(height: 8),
-        if (groups.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Text('Nothing has been queued for you.'),
-          )
-        else
-          SizedBox(
-            key: const ValueKey('tasks-queued'),
-            height: tableHeight,
-            child: MissionsTable(
+      for (final item in waiting)
+        _WaitingRow(item: item, onRoute: widget.onRoute),
+      if (_proposals.isEmpty && waiting.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Text(
+            tasks.complete ? 'Nothing waits on you.' : 'Nothing found in what loaded; some sources could not be read.',
+          ),
+        ),
+      if (tasks.waitingOmitted > 0)
+        Text(
+          '${tasks.waitingOmitted} more are not shown.',
+          style: TextStyle(color: tokens.muted),
+        ),
+    ];
+    final queued = [
+      Text('QUEUED FOR YOU', style: ooSectionLabel(context)),
+      const SizedBox(height: 8),
+      if (groups.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 12),
+          child: Text('Nothing has been queued for you.'),
+        )
+      else if (phone)
+        for (final mission in groups)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: MissionCard(
+              mission: mission,
               board: board,
-              missions: groups,
-              route: widget.route,
-              onRoute: widget.onRoute,
-              onDetails: (mission) => widget.onRoute(
-                const OoRoute(OoPage.missions)
-                    .withField('operation_id', mission.operationId)
-                    .withField('mission_id', mission.missionId),
-              ),
-              via: {
-                for (final task in tasks.queued)
-                  (task.mission.operationId, task.mission.missionId):
-                      task.via.label,
-              },
+              desktopWindows: false,
+              onSelectRun: null,
+              onDetails: () => _openMission(mission),
             ),
+          )
+      else
+        SizedBox(
+          key: const ValueKey('tasks-queued'),
+          height: tableHeight,
+          child: MissionsTable(
+            board: board,
+            missions: groups,
+            route: widget.route,
+            onRoute: widget.onRoute,
+            onDetails: _openMission,
+            via: {
+              for (final task in tasks.queued)
+                (task.mission.operationId, task.mission.missionId):
+                    task.via.label,
+            },
           ),
-        if (tasks.queuedOmitted > 0)
-          Text(
-            '${tasks.queuedOmitted} more are not shown.',
-            style: TextStyle(color: tokens.muted),
-          ),
-        const SizedBox(height: 24),
-        Text('WAITING ON YOU', style: ooSectionLabel(context)),
-        const SizedBox(height: 8),
-        for (final proposal in _proposals)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: AssistantProposalCard(
-              key: ValueKey('proposal-${proposal.id}'),
-              proposal: proposal,
-              origin: _originOf(proposal),
-              note: _notes[proposal.id],
-              busy: _busy.contains(proposal.id),
-              onConfirm: () => _confirm(proposal),
-              onCancel: () => _cancel(proposal),
-            ),
-          ),
-        for (final item in waiting)
-          _WaitingRow(item: item, onRoute: widget.onRoute),
-        if (_proposals.isEmpty && waiting.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              tasks.complete ? 'Nothing waits on you.' : 'Nothing found in what loaded; some sources could not be read.',
-            ),
-          ),
-        if (tasks.waitingOmitted > 0)
-          Text(
-            '${tasks.waitingOmitted} more are not shown.',
-            style: TextStyle(color: tokens.muted),
-          ),
-      ],
+        ),
+      if (tasks.queuedOmitted > 0)
+        Text(
+          '${tasks.queuedOmitted} more are not shown.',
+          style: TextStyle(color: tokens.muted),
+        ),
+    ];
+    return OoToolPage(
+      tools: OoPageTools(
+        refresh: ('Refresh tasks', () => _loading ? null : _load()),
+      ),
+      body: ListView(
+        padding: ooListPadding(context),
+        children: [
+          if (board.demo && !phone) const DemoBanner(),
+          if (phone) ...waits,
+          ...queued,
+          if (!phone) ...[const SizedBox(height: 24), ...waits],
+        ],
+      ),
     );
   }
 }

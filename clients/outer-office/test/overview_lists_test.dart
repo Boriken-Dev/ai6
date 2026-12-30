@@ -7,6 +7,7 @@ import 'package:outer_office/shell/oo_link.dart';
 import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/shell/overview_page.dart';
 import 'package:outer_office/theme/oo_decor.dart';
+import 'package:outer_office/widgets/oo_phone.dart';
 
 import 'looks.dart';
 import 'states_test.dart' show Gateway, signedIn;
@@ -89,6 +90,42 @@ Future<void> _open(WidgetTester tester, MissionBoard board, Size size) async {
 
 Future<void> _show(WidgetTester tester, Finder finder) async {
   await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+}
+
+/// Brings the search field of the panel [noun] into view; on a phone its icon opens it.
+Future<void> _showSearch(WidgetTester tester, String noun) async {
+  final icon = find.byTooltip('Search $noun');
+  if (icon.evaluate().isNotEmpty) {
+    await _show(tester, icon);
+    await tester.tap(icon);
+    await tester.pumpAndSettle();
+  }
+  await _show(tester, _search(noun));
+}
+
+/// Picks the group [label] of the panel [noun]: a chip, or on a phone a row of its filter menu.
+Future<void> _pick(WidgetTester tester, String noun, String label) async {
+  final close = find.byTooltip('Close search');
+  if (close.evaluate().isNotEmpty) {
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+  }
+  final chip = find.text(label);
+  if (chip.evaluate().isEmpty) {
+    await tester.tap(
+      find.descendant(
+        of: find.ancestor(
+          of: find.byTooltip('Search $noun'),
+          matching: find.byType(OoToolRow),
+        ),
+        matching: find.byTooltip('Add filter'),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+  await _show(tester, chip);
+  await tester.tap(chip);
   await tester.pumpAndSettle();
 }
 
@@ -333,7 +370,7 @@ void main() {
         'lists every Operation in a panel that scrolls, not the page',
         (tester) async {
           await _open(tester, _board(), size);
-          await _show(tester, _search('Operations'));
+          await _showSearch(tester, 'Operations');
           final panel = tester.getRect(
             find.ancestor(
               of: _search('Operations'),
@@ -364,7 +401,7 @@ void main() {
         tester,
       ) async {
         await _open(tester, _board(), size);
-        await _show(tester, _search('Stations'));
+        await _showSearch(tester, 'Stations');
         await tester.scrollUntilVisible(
           find.text('station-29'),
           80,
@@ -378,9 +415,7 @@ void main() {
         await tester.enterText(_search('Stations'), '');
         await tester.pumpAndSettle();
         // Ten Stations are dark: 0, 3, ... 27.
-        await _show(tester, find.text('Dark  10'));
-        await tester.tap(find.text('Dark  10'));
-        await tester.pumpAndSettle();
+        await _pick(tester, 'Stations', 'Dark  10');
         await tester.scrollUntilVisible(
           find.text('station-27'),
           80,
@@ -388,6 +423,7 @@ void main() {
         );
         expect(find.text('station-27'), findsOneWidget);
         expect(find.text('station-28'), findsNothing);
+        await _showSearch(tester, 'Stations');
         await tester.enterText(_search('Stations'), 'nothing like it');
         await tester.pumpAndSettle();
         expect(find.text('No Stations match.'), findsOneWidget);
@@ -397,19 +433,15 @@ void main() {
         tester,
       ) async {
         await _open(tester, _board(), size);
-        await _show(tester, _search('Operations'));
+        await _showSearch(tester, 'Operations');
         await tester.enterText(_search('Operations'), 'op-3');
         await tester.pumpAndSettle();
         expect(find.text('Operation op-30'), findsOneWidget);
         expect(find.text('Operation op-12'), findsNothing);
         await tester.enterText(_search('Operations'), '');
-        await _show(tester, find.text('Idle  40'));
-        await tester.tap(find.text('Idle  40'));
-        await tester.pumpAndSettle();
+        await _pick(tester, 'Operations', 'Idle  40');
         expect(find.text('Operation op-00'), findsOneWidget);
-        await _show(tester, find.text('Active  0'));
-        await tester.tap(find.text('Active  0'));
-        await tester.pumpAndSettle();
+        await _pick(tester, 'Operations', 'Active  0');
         expect(find.text('No Operations match.'), findsOneWidget);
       });
 
@@ -461,7 +493,11 @@ void main() {
           expect(find.text('Operation $operation'), findsOneWidget);
         }
         expect(find.byType(OoMapBackground), findsOneWidget);
-        expect(find.text('Command overview'), findsOneWidget);
+        // A phone's bar names the page.
+        expect(
+          find.text('Command overview'),
+          name == 'phone' ? findsNothing : findsOneWidget,
+        );
       });
 
       testWidgets('the map is the page background and keeps its shape', (
@@ -486,9 +522,9 @@ void main() {
         expect(few.top, 0);
         expect(few.width, size.width);
         expect(few.height, lessThan(size.height));
-        // The heading is drawn over the map, not beside it.
+        // What stands first is drawn over the map, not beside it.
         expect(
-          tester.getRect(find.text('Command overview')).top,
+          tester.getRect(find.byType(Card).first).top,
           lessThan(few.bottom),
         );
       });

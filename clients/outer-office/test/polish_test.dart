@@ -324,12 +324,14 @@ void main() {
         findsNothing,
       );
 
-      final heading = tester.getRect(
-        find.ancestor(
-          of: find.text('Command overview'),
-          matching: find.byType(Card),
-        ),
-      );
+      // A phone's bar names the page, so it has no heading of its own.
+      final title = find.text('Command overview');
+      final heading = columns == 1
+          ? Rect.zero
+          : tester.getRect(
+              find.ancestor(of: title, matching: find.byType(Card)),
+            );
+      expect(title, columns == 1 ? findsNothing : findsOneWidget);
       expect(
         heading.height,
         lessThanOrEqualTo(tallest),
@@ -342,7 +344,11 @@ void main() {
       );
       final operations = tile('Operations');
       final stations = tile('Stations');
-      final panel = tester.getRect(find.text('Search Operations'));
+      final panel = tester.getRect(
+        columns == 1
+            ? find.byTooltip('Search Operations')
+            : find.text('Search Operations'),
+      );
       expect(
         panel.top,
         greaterThan(operations.bottom),

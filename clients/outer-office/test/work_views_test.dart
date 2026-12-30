@@ -367,25 +367,15 @@ void main() {
           .first,
     );
 
-    testWidgets('at 390 px its ID reads across the row, the chips under it', (
+    testWidgets('at 390 px its Mission is one card that says what it read', (
       tester,
     ) async {
       final board = demoBoard();
       board.runs = [row(short), row(long)];
       await openAt(tester, board, '/missions', size: const Size(390, 2400));
-      expect(lines(tester, short), 1);
-      expect(
-        lines(tester, long),
-        lessThan(long.length ~/ 4),
-        reason: 'a long ID wraps by the row, not a letter at a time',
-      );
-      for (final id in [short, long]) {
-        expect(
-          exposed(tester, id).top,
-          greaterThanOrEqualTo(tester.getRect(find.text(id)).bottom),
-          reason: '$id: the chips go under the ID',
-        );
-      }
+      expect(find.textContaining('read untrusted input'), findsNWidgets(2));
+      expect(find.text(short), findsNothing);
+      expect(tester.takeException(), isNull);
     });
 
     testWidgets('with room the chips stay beside its ID', (tester) async {

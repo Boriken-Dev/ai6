@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
+import '../widgets/oo_phone.dart';
 
 /// Which of the three answers a handler gave for one part of its start options.
 enum OptionOutcome { known, unknown, notSupported }
@@ -364,16 +365,23 @@ class _ModelsSectionState extends State<ModelsSection> {
     final found = _found;
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.symmetric(horizontal: onPhone(context) ? 0 : 16),
       child: Card(
         child: ExpansionTile(
-          title: const Text('Models by account'),
-          subtitle: Text(
-            found == null
-                ? (_error ?? 'Asking the Stations…')
-                : 'What each account or route can start with, as its handler says. '
-                      'Unknown means it could not say; not supported means the handler cannot be asked.',
+          title: const Row(
+            children: [
+              Flexible(child: Text('Models by account')),
+              OoHint(
+                'What each account or route can start with, as its handler says. '
+                'Unknown means it could not say; not supported means the handler '
+                'cannot be asked.',
+                about: 'Models by account',
+              ),
+            ],
           ),
+          subtitle: found == null
+              ? Text(_error ?? 'Asking the Stations…')
+              : null,
           childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           expandedCrossAxisAlignment: CrossAxisAlignment.start,
           children: [

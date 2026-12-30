@@ -1,5 +1,6 @@
 import '../routes/oo_filters.dart' show OoTabs;
 import '../widgets/oo_menu_name.dart';
+import '../widgets/oo_phone.dart';
 import 'operation_names.dart';
 
 import 'package:caney/windows.dart';
@@ -417,8 +418,65 @@ class MissionCard extends StatelessWidget {
   /// Whether the Mission's detail is open.
   final bool selected;
 
+  /// The card of a phone: what it is, how it stands, where; the rest is the Mission's page.
+  Widget _brief(BuildContext context, VoidCallback open) {
+    final brief = board.missionBrief(mission.operationId, mission.missionId);
+    final tokens = OoTokens.of(context);
+    final badge = mission.badge;
+    // A failure is said even where its end is filed.
+    final attention =
+        badge == MissionBadge.attention || mission.state == 'failed';
+    final line = stateLine(mission.state, mission.reason);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        focusNode: detailsFocus,
+        onTap: open,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+          child: OoBriefLines(
+            OoBrief(
+              name: board.handleOf(mission.operationId, mission.missionId),
+              sign: OoStateMark(mission.state, reason: mission.reason),
+              wrong: attention ? line : null,
+              wrongColor:
+                  mission.state == 'failed' || mission.state == 'stalled'
+                  ? tokens.danger
+                  : tokens.warning,
+              end: switch (mission.updatedAt) {
+                final at? => ooRelativeTime(at, bare: true),
+                null => null,
+              },
+              rest: [
+                if (!attention) line,
+                if (mission.runs.any((run) => run.exposure.isNotEmpty))
+                  'read untrusted input',
+                brief?.name,
+                OperationNames.of(mission.operationId),
+                brief?.agentId ?? mission.latest?.agent,
+              ],
+            ),
+            trailing: MissionActionsMenu(
+              board: board,
+              operationId: mission.operationId,
+              missionId: mission.missionId,
+              runs: mission.runs,
+              state: mission.state,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
-  Widget build(BuildContext context) => Card(
+  Widget build(BuildContext context) => switch (onDetails) {
+    final open? when onPhone(context) => _brief(context, open),
+    _ => _full(context),
+  };
+
+  Widget _full(BuildContext context) => Card(
     shape: selected
         ? RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),

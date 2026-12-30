@@ -22,6 +22,7 @@ import 'station_host.dart';
 import 'station_pairing.dart';
 import '../widgets/oo_inline.dart';
 import '../wire/vocabularies.dart';
+import '../widgets/oo_phone.dart';
 
 /// The route of Station [stationId]'s hub, on [tab] when given.
 OoRoute stationHubRoute(String stationId, {String? tab}) =>
@@ -91,7 +92,7 @@ class StationsPage extends StatelessWidget {
             canCreateMission: (operationId) =>
                 !board.demo && board.canCreateMission(operationId),
           ),
-          if (board.demo) const DemoBanner(),
+          if (board.demo && !onPhone(context)) const DemoBanner(),
           if (board.error != null)
             ErrorBanner(apiOrigin: board.apiOrigin, onRetry: board.refresh),
         ],

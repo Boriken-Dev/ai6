@@ -507,39 +507,52 @@ class StationTheatersTab extends StatelessWidget {
     final tokens = OoTokens.of(context);
     final muted = tokens.muted;
     return ListView.separated(
-      padding: const EdgeInsets.all(24),
+      padding: ooListPadding(context),
       itemCount: theaters.length,
       separatorBuilder: (_, _) => const SizedBox(height: 8),
       itemBuilder: (context, index) {
         final (station, theater) = theaters[index];
-        return Card(
-          child: ListTile(
-            leading: const OoIcon(OoIconName.theaters),
-            title: Text('Theater ${theater.id}'),
-            subtitle: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                OoLink(
-                  'Station ${station.stationId}',
-                  route: OoLinkTo.station(station.stationId),
-                ),
-                OoInline(theater.description, style: TextStyle(color: muted)),
-                if (theater.unavailable case final reason?)
-                  Text(
-                    'Unavailable: $reason',
-                    key: Key('theater-unavailable-${theater.id}'),
-                    style: TextStyle(color: tokens.danger),
-                  ),
-                if (theater.findings.isNotEmpty || theater.notices.isNotEmpty)
-                  SettingsFindings(
-                    policy: theater.findings.firstOrNull?.policy ?? '',
-                    findings: theater.findings,
-                    notices: theater.notices,
-                  ),
-              ],
+        final rest = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            OoLink(
+              'Station ${station.stationId}',
+              route: OoLinkTo.station(station.stationId),
             ),
-            isThreeLine: true,
+            OoInline(theater.description, style: TextStyle(color: muted)),
+            if (theater.unavailable case final reason?)
+              Text(
+                'Unavailable: $reason',
+                key: Key('theater-unavailable-${theater.id}'),
+                style: TextStyle(color: tokens.danger),
+              ),
+            if (theater.findings.isNotEmpty || theater.notices.isNotEmpty)
+              SettingsFindings(
+                policy: theater.findings.firstOrNull?.policy ?? '',
+                findings: theater.findings,
+                notices: theater.notices,
+              ),
+          ],
+        );
+        return OoBriefCard(
+          brief: OoBrief(
+            name: 'Theater ${theater.id}',
+            sign: const OoIcon(OoIconName.theaters),
+            wrong: theater.unavailable == null
+                ? null
+                : 'Unavailable: ${theater.unavailable}',
+            wrongColor: tokens.danger,
+            rest: ['Station ${station.stationId}', theater.description],
           ),
+          wide: Card(
+            child: ListTile(
+              leading: const OoIcon(OoIconName.theaters),
+              title: Text('Theater ${theater.id}'),
+              subtitle: rest,
+              isThreeLine: true,
+            ),
+          ),
+          child: rest,
         );
       },
     );

@@ -17,6 +17,7 @@ import '../theme/oo_code.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/oo_data_table.dart';
+import '../widgets/oo_phone.dart';
 import '../widgets/oo_search_field.dart';
 import 'oo_empty.dart';
 import 'oo_freshness.dart';
@@ -399,14 +400,16 @@ class _RunsPageState extends State<RunsPage> {
                   route: _listRoute,
                   onRoute: _listRouted,
                   choices: _choices,
+                  count: runs.length,
                   view: wide ? _viewChoice() : null,
                   padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 12, 16, 4),
                 ),
-              OoFilterBar(
-                route: _listRoute,
-                onRoute: _listRouted,
-                padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 4, 16, 4),
-              ),
+              if (!onPhone(context))
+                OoFilterBar(
+                  route: _listRoute,
+                  onRoute: _listRouted,
+                  padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 4, 16, 4),
+                ),
               Expanded(
                 child: runs.isEmpty
                     ? const Padding(
@@ -646,7 +649,9 @@ class _GroupHeader extends StatelessWidget {
       label: '${group.title}, $count',
       excludeSemantics: true,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(24, 16, 16, 6),
+        padding: onPhone(context)
+            ? const EdgeInsets.fromLTRB(12, 8, 16, 4)
+            : const EdgeInsets.fromLTRB(24, 16, 16, 6),
         child: Row(
           children: [
             IconTheme.merge(
@@ -723,7 +728,7 @@ class _RunRow extends StatelessWidget {
     final words = stateLine(state, run.reason);
     // The person's density: Compact is caney's pointer height, Comfortable the finger's.
     final vertical = tokens.look.density.vertical;
-    final pad = phone ? 12.0 : (8 + vertical * 2).clamp(3.0, 12.0);
+    final pad = phone ? 8.0 : (8 + vertical * 2).clamp(3.0, 12.0);
     return Semantics(
       button: true,
       selected: selected,
@@ -737,7 +742,7 @@ class _RunRow extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Container(
-            constraints: BoxConstraints(minHeight: phone ? 72 : 0),
+            constraints: BoxConstraints(minHeight: phone ? 56 : 0),
             decoration: BoxDecoration(
               border: Border(
                 left: BorderSide(
@@ -747,7 +752,12 @@ class _RunRow extends StatelessWidget {
                 bottom: BorderSide(color: tokens.border),
               ),
             ),
-            padding: EdgeInsets.fromLTRB(21, pad, 16, pad),
+            padding: EdgeInsets.fromLTRB(
+              phone ? 9 : 21,
+              pad,
+              phone ? 12 : 16,
+              pad,
+            ),
             child: LayoutBuilder(
               builder: (context, box) {
                 final mission = Text(
@@ -804,7 +814,7 @@ class _RunRow extends StatelessWidget {
                           age,
                         ],
                       ),
-                      const SizedBox(height: 4),
+                      SizedBox(height: phone ? 2 : 4),
                       stateOf(null),
                     ],
                   );
@@ -864,6 +874,7 @@ class _RunsToolbar extends StatefulWidget {
     required this.choices,
     required this.view,
     required this.padding,
+    required this.count,
   });
 
   final OoRoute route;
@@ -873,6 +884,7 @@ class _RunsToolbar extends StatefulWidget {
   /// The choice of groups or table, or none where there is no table.
   final Widget? view;
   final EdgeInsetsGeometry padding;
+  final int count;
 
   @override
   State<_RunsToolbar> createState() => _RunsToolbarState();
@@ -909,8 +921,58 @@ class _RunsToolbarState extends State<_RunsToolbar> {
     }
   }
 
+  void _typed(String _) {
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 350), _apply);
+  }
+
+  void _clear() {
+    _search.clear();
+    _apply();
+  }
+
   @override
-  Widget build(BuildContext context) => Padding(
+  Widget build(BuildContext context) => onPhone(context) ? _phone() : _wide();
+
+  Widget _phone() {
+    final route = widget.route;
+    return OoToolRow(
+      count: '${widget.count} ${widget.count == 1 ? 'Run' : 'Runs'}',
+      search: OoToolSearch(
+        fieldKey: const ValueKey('runs-search'),
+        hint: 'Search Runs',
+        controller: _search,
+        focusNode: _focus,
+        onChanged: _typed,
+        onSubmitted: (_) => _apply(),
+        onClear: _clear,
+      ),
+      tools: [
+        OoAddFilter(
+          compact: true,
+          route: route,
+          onRoute: widget.onRoute,
+          choices: widget.choices,
+        ),
+        OoSortMenu(route: route, onRoute: widget.onRoute),
+      ],
+      chips: [
+        for (final key in route.keys)
+          if (!const ['tab', 'section', 'text', 'order'].contains(key))
+            OoSetChip(
+              key: ValueKey('filter-$key'),
+              label: routeFieldLabel(route, key),
+              onRemove: () => widget.onRoute(
+                key == 'sort'
+                    ? route.without('sort').without('order')
+                    : route.without(key),
+              ),
+            ),
+      ],
+    );
+  }
+
+  Widget _wide() => Padding(
     padding: widget.padding,
     child: Wrap(
       spacing: 8,
@@ -923,16 +985,10 @@ class _RunsToolbarState extends State<_RunsToolbar> {
             fieldKey: const ValueKey('runs-search'),
             controller: _search,
             focusNode: _focus,
-            onChanged: (_) {
-              _debounce?.cancel();
-              _debounce = Timer(const Duration(milliseconds: 350), _apply);
-            },
+            onChanged: _typed,
             onSubmitted: (_) => _apply(),
             hint: 'Search Runs (/)',
-            onClear: () {
-              _search.clear();
-              _apply();
-            },
+            onClear: _clear,
           ),
         ),
         OoAddFilter(

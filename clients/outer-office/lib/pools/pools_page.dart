@@ -4,10 +4,10 @@ import 'package:caney/command_line.dart' show CommandLine;
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
-import '../routes/oo_filters.dart';
 import '../shell/oo_notices.dart';
 import '../widgets/oo_inline.dart';
 import '../widgets/oo_data_table.dart';
+import '../widgets/oo_phone.dart';
 import '../routes/oo_route.dart';
 import '../routes/oo_scope.dart';
 import '../settings/oo_config.dart';
@@ -600,135 +600,144 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
             (mission == null || row.$2.active.contains(mission)))
           row,
     ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-          child: Wrap(
-            spacing: 16,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              OoOperationPicker(
-                scope: scope,
-                onRoute: widget.onRoute,
-                narrower: const ['pool'],
-              ),
-              IconButton(
-                tooltip: 'Refresh account pools',
-                onPressed: () => unawaited(_load()),
-                icon: const Icon(Icons.refresh),
-              ),
-              // Who manages the pools of an Operation may at least make a new one for it.
-              if (widget.board.poolManageOperations case final manage
-                  when manage.isNotEmpty && !widget.board.demo)
-                AccountDialogButton(
-                  board: widget.board,
-                  operation: manage.contains(operation) ? operation : null,
-                ),
-            ],
-          ),
-        ),
-        OoFilterBar(
-          route: withoutTableFields(widget.route, const ['handler']),
-          onRoute: widget.onRoute,
-        ),
+    final phone = onPhone(context);
+    final models = widget.board.canReadRoster
+        ? ModelsSection(board: widget.board)
+        : null;
+    return OoToolPage(
+      table: accounts.isNotEmpty,
+      tools: OoPageTools(
+        route: widget.route,
+        onRoute: widget.onRoute,
+        scope: scope,
+        narrower: const ['pool'],
+        own: const ['handler'],
+        refresh: ('Refresh account pools', () => unawaited(_load())),
+        // Who manages the pools of an Operation may at least make a new one for it.
+        action: switch (widget.board.poolManageOperations) {
+          final manage when manage.isNotEmpty && !widget.board.demo =>
+            AccountDialogButton(
+              board: widget.board,
+              operation: manage.contains(operation) ? operation : null,
+            ),
+          _ => null,
+        },
+      ),
+      notes: [
         if (_failed.isNotEmpty && (shown.length > 1 || accounts.isNotEmpty))
           OoReadFailures(failed: _failed, several: shown.length > 1),
-        Expanded(
-          child: scope.unreadable
-              ? Center(
-                  child: Text(
-                    'Operation ${OperationNames.of('${widget.route['operation_id']}')}\'s account pools '
-                    'are not visible to this account.',
-                  ),
-                )
-              : accounts.isEmpty && _error != null
-              ? OoEmptyState(
-                  icon: OoIconName.pools,
-                  title: _error!,
-                  body: 'Nothing is shown because it could not be read.',
-                  action: ('Try again', () => unawaited(_load())),
-                )
-              : accounts.isEmpty && _loading
-              ? const Center(child: CircularProgressIndicator())
-              : accounts.isEmpty
-              ? OoEmptyState(
-                  icon: OoIconName.pools,
-                  title: switch ((pool, operation)) {
-                    (null, null) => 'No pool account serves an Operation this account may read.',
-                    (null, _) => 'No pool account serves this Operation.',
-                    (_, null) =>
-                      'No account pool named $pool in an Operation this account may read.',
-                    (_, _) =>
-                      'No account pool named $pool in Operation ${OperationNames.of('$operation')}.',
-                  },
-                  body:
-                      'A pool shares logins among Runs. Without one, a Run uses '
-                      'the login its Agent is given.',
-                )
-              : LayoutBuilder(
-                  builder: (context, constraints) => Column(
-                    children: [
-                      if (widget.board.canReadRoster)
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight: constraints.maxHeight.isFinite
-                                ? (constraints.maxHeight * 0.45).clamp(
-                                    80.0,
-                                    double.infinity,
-                                  )
-                                : double.infinity,
-                          ),
-                          child: SingleChildScrollView(
-                            child: ModelsSection(board: widget.board),
-                          ),
-                        ),
-                      Expanded(
-                        child: OoDataTable<OoGrouped<PoolAccountSummary>>(
-                          rows: groupByEntity(
-                            accounts,
-                            (account) => '${account.pool}/${account.account}',
-                          ),
-                          rowId: (row) => '${row.row.pool}/${row.row.account}',
-                          noun: 'pool accounts',
-                          route: widget.route,
-                          fieldChoices: [
-                            (
-                              field: 'pool',
-                              values: [
-                                for (final (_, account) in _accounts)
-                                  account.pool,
-                              ],
-                            ),
-                            (
-                              field: 'mission_id',
-                              values: [
-                                for (final (_, account) in _accounts)
-                                  ...account.active,
-                              ],
-                            ),
-                          ],
-                          onRoute: widget.onRoute,
-                          defaultSort: ('pool', true),
-                          searchText: (row) =>
-                              '${row.row.pool} ${row.row.account} ${row.row.handler} '
-                              '${row.row.kind} ${row.operations.join(' ')}',
-                          facets: [
-                            OoFacet(
-                              id: 'handler',
-                              label: 'Handler',
-                              values: (row) => [row.row.handler],
-                            ),
-                          ],
-                          columns: _columns(),
-                        ),
+      ],
+      body: scope.unreadable
+          ? Center(
+              child: Text(
+                'Operation ${OperationNames.of('${widget.route['operation_id']}')}\'s account pools '
+                'are not visible to this account.',
+              ),
+            )
+          : accounts.isEmpty && _error != null
+          ? OoEmptyState(
+              icon: OoIconName.pools,
+              title: _error!,
+              body: 'Nothing is shown because it could not be read.',
+              action: ('Try again', () => unawaited(_load())),
+            )
+          : accounts.isEmpty && _loading
+          ? const Center(child: CircularProgressIndicator())
+          : accounts.isEmpty
+          ? OoEmptyState(
+              icon: OoIconName.pools,
+              title: switch ((pool, operation)) {
+                (null, null) =>
+                  'No pool account serves an Operation this account may read.',
+                (null, _) => 'No pool account serves this Operation.',
+                (_, null) =>
+                  'No account pool named $pool in an Operation this account may read.',
+                (_, _) =>
+                  'No account pool named $pool in Operation ${OperationNames.of('$operation')}.',
+              },
+              body:
+                  'A pool shares logins among Runs. Without one, a Run uses '
+                  'the login its Agent is given.',
+            )
+          : LayoutBuilder(
+              builder: (context, constraints) => Column(
+                children: [
+                  if (models != null && !phone)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: constraints.maxHeight.isFinite
+                            ? (constraints.maxHeight * 0.45).clamp(
+                                80.0,
+                                double.infinity,
+                              )
+                            : double.infinity,
                       ),
-                    ],
+                      child: SingleChildScrollView(child: models),
+                    ),
+                  Expanded(
+                    child: OoDataTable<OoGrouped<PoolAccountSummary>>(
+                      rows: groupByEntity(
+                        accounts,
+                        (account) => '${account.pool}/${account.account}',
+                      ),
+                      rowId: (row) => '${row.row.pool}/${row.row.account}',
+                      noun: 'pool accounts',
+                      route: widget.route,
+                      fieldChoices: [
+                        (
+                          field: 'pool',
+                          values: [
+                            for (final (_, account) in _accounts) account.pool,
+                          ],
+                        ),
+                        (
+                          field: 'mission_id',
+                          values: [
+                            for (final (_, account) in _accounts)
+                              ...account.active,
+                          ],
+                        ),
+                      ],
+                      onRoute: widget.onRoute,
+                      defaultSort: ('pool', true),
+                      searchText: (row) =>
+                          '${row.row.pool} ${row.row.account} ${row.row.handler} '
+                          '${row.row.kind} ${row.operations.join(' ')}',
+                      facets: [
+                        OoFacet(
+                          id: 'handler',
+                          label: 'Handler',
+                          values: (row) => [row.row.handler],
+                        ),
+                      ],
+                      columns: _columns(),
+                      brief: _brief,
+                      footer: models,
+                    ),
                   ),
-                ),
-        ),
+                ],
+              ),
+            ),
+    );
+  }
+
+  OoBrief _brief(BuildContext context, OoGrouped<PoolAccountSummary> row) {
+    final account = row.row;
+    final state = PoolAccountState.of(account);
+    return OoBrief(
+      name: '${account.pool}/${account.account}',
+      sign: _accountSign(context, account),
+      wrong: switch (state) {
+        PoolAccountState.ready => null,
+        PoolAccountState.limited => account.limitedLabel,
+        PoolAccountState.needsPerson => account.needsPersonLabel,
+      },
+      wrongColor: state.color(OoTokens.of(context)),
+      rest: [
+        if (account.highestUse case final use?) '${(use * 100).round()}% used',
+        account.runs,
+        if (account.service != account.pool) account.service,
+        operationsInShort(row.operations),
       ],
     );
   }

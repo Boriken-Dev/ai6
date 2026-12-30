@@ -103,8 +103,12 @@ void main() {
       tester,
     ) async {
       await openAt(tester, _agentsBoard(), '/agents', size: size);
-      expect(find.text('Guatiao'), findsWidgets);
-      expect(find.text('LineupMux'), findsWidgets);
+      if (name == 'phone') {
+        await tester.tap(find.byTooltip('More about 007'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.textContaining('Guatiao'), findsWidgets);
+      expect(find.textContaining('LineupMux'), findsWidgets);
       expect(find.text('G'), findsNothing);
       expect(find.text('L'), findsNothing);
     });
@@ -113,7 +117,7 @@ void main() {
       tester,
     ) async {
       await openAt(tester, _demoNamed(), '/audit', size: size);
-      expect(find.textContaining('Operation Guatiao'), findsWidgets);
+      expect(find.textContaining('Guatiao'), findsWidgets);
       expect(find.text('Operation G'), findsNothing);
     });
 

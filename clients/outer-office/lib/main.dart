@@ -138,6 +138,7 @@ import 'widgets/oo_copy.dart' show copyToClipboard;
 import 'widgets/oo_inline.dart';
 import 'widgets/oo_principals.dart';
 import 'wire/vocabularies.dart';
+import 'widgets/oo_phone.dart';
 
 part 'board/access.dart';
 part 'board/agents.dart';

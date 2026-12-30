@@ -4,6 +4,7 @@ import '../forms/form_host.dart';
 import '../main.dart';
 import '../routes/oo_route.dart';
 import '../widgets/oo_data_table.dart';
+import '../widgets/oo_phone.dart';
 import '../widgets/oo_principals.dart';
 import 'access_api.dart';
 
@@ -109,6 +110,15 @@ class _RulesEditorState extends State<RulesEditor> {
             onRoute: widget.onRoute,
             defaultSort: ('priority', true),
             beside: [principals.revision],
+            brief: (context, row) => OoBrief(
+              name:
+                  '${row.$1 + 1}. ${ooPrincipalText(principals, row.$2.subject)}',
+              rest: [
+                row.$2.role,
+                row.$2.scope,
+                if (!row.$2.propagate) 'this scope only',
+              ],
+            ),
             searchText: (row) =>
                 '${ooPrincipalText(principals, row.$2.subject)} ${row.$2.subject} '
                 '${row.$2.scope} ${row.$2.role}',

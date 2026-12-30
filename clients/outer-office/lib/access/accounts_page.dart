@@ -7,6 +7,7 @@ import '../main.dart';
 import '../routes/oo_route.dart';
 import '../shell/oo_notices.dart';
 import '../widgets/oo_data_table.dart';
+import '../widgets/oo_phone.dart';
 import '../widgets/oo_principals.dart';
 import 'access_api.dart';
 import '../shell/oo_link.dart';
@@ -174,117 +175,137 @@ class _AccountsTabState extends State<AccountsTab> {
       for (final person in _people)
         if (!local.contains(person.name)) AccountRow.directory(person),
     ];
-    return Column(
-      children: [
-        Expanded(
-          child: OoDataTable<AccountRow>(
-            rows: rows,
-            rowId: (row) => row.id,
-            noun: 'accounts and people',
-            route: widget.route,
-            onRoute: widget.onRoute,
-            defaultSort: ('name', true),
-            searchText: (row) =>
-                '${row.name} ${row.id} ${row.source} ${row.groups.join(' ')}',
-            columns: [
-              OoColumn(
-                id: 'name',
-                label: 'Name',
-                flex: 3,
-                sortKey: (row) => row.name.toLowerCase(),
-                cell: (context, row) => OoLink(
-                  row.name,
-                  route: profileRoute(person: row.id),
-                  semanticLabel: 'Open the page of ${row.name}',
+    final add = FilledButton.icon(
+      icon: const Icon(Icons.add),
+      label: const Text('New account'),
+      onPressed: _create,
+    );
+    return OoToolPage(
+      table: true,
+      tools: OoPageTools(action: onPhone(context) ? add : null),
+      body: Column(
+        children: [
+          Expanded(
+            child: OoDataTable<AccountRow>(
+              rows: rows,
+              rowId: (row) => row.id,
+              noun: 'accounts and people',
+              route: widget.route,
+              onRoute: widget.onRoute,
+              defaultSort: ('name', true),
+              brief: (context, row) => OoBrief(
+                name: row.name,
+                sign: Icon(
+                  row.account == null ? Icons.badge_outlined : Icons.person,
+                  size: 18,
                 ),
-              ),
-              OoColumn(
-                id: 'groups',
-                label: 'Groups',
-                flex: 3,
-                sortKey: (row) => row.groups.join(', '),
-                cell: (context, row) => Text(
+                wrong: switch (row.account) {
+                  final account? when account.state != 'enabled' =>
+                    account.state,
+                  _ => null,
+                },
+                rest: [
+                  row.account == null ? 'Directory' : 'Local',
                   row.groups.isEmpty ? 'no groups' : row.groups.join(', '),
-                ),
+                ],
               ),
-              OoColumn(
-                id: 'status',
-                label: 'Source and status',
-                flex: 2,
-                sortKey: (row) => '${row.source} ${row.account?.state ?? ''}',
-                cell: (context, row) => Text(
-                  row.account == null
-                      ? 'Directory'
-                      : 'Local, ${row.account!.state}',
+              searchText: (row) =>
+                  '${row.name} ${row.id} ${row.source} ${row.groups.join(' ')}',
+              columns: [
+                OoColumn(
+                  id: 'name',
+                  label: 'Name',
+                  flex: 3,
+                  sortKey: (row) => row.name.toLowerCase(),
+                  cell: (context, row) => OoLink(
+                    row.name,
+                    route: profileRoute(person: row.id),
+                    semanticLabel: 'Open the page of ${row.name}',
+                  ),
                 ),
-              ),
-              OoColumn(
-                id: 'actions',
-                label: 'Actions',
-                actions: true,
-                width: 400,
-                cell: (context, row) {
-                  final account = row.account;
-                  if (account == null) return const SizedBox.shrink();
-                  return Wrap(
-                    spacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Switch(
-                        value: !account.disabled && account.unreadable == null,
-                        onChanged: account.unreadable != null
-                            ? null
-                            : (enabled) => _run(
-                                () => widget.api.putAccount(
-                                  account.name,
-                                  disabled: !enabled,
+                OoColumn(
+                  id: 'groups',
+                  label: 'Groups',
+                  flex: 3,
+                  sortKey: (row) => row.groups.join(', '),
+                  cell: (context, row) => Text(
+                    row.groups.isEmpty ? 'no groups' : row.groups.join(', '),
+                  ),
+                ),
+                OoColumn(
+                  id: 'status',
+                  label: 'Source and status',
+                  flex: 2,
+                  sortKey: (row) => '${row.source} ${row.account?.state ?? ''}',
+                  cell: (context, row) => Text(
+                    row.account == null
+                        ? 'Directory'
+                        : 'Local, ${row.account!.state}',
+                  ),
+                ),
+                OoColumn(
+                  id: 'actions',
+                  label: 'Actions',
+                  actions: true,
+                  width: 400,
+                  cell: (context, row) {
+                    final account = row.account;
+                    if (account == null) return const SizedBox.shrink();
+                    return Wrap(
+                      spacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Switch(
+                          value:
+                              !account.disabled && account.unreadable == null,
+                          onChanged: account.unreadable != null
+                              ? null
+                              : (enabled) => _run(
+                                  () => widget.api.putAccount(
+                                    account.name,
+                                    disabled: !enabled,
+                                  ),
                                 ),
-                              ),
-                      ),
-                      if (_canGroups)
-                        IconButton(
-                          tooltip: 'Groups of ${account.name}',
-                          icon: const Icon(Icons.group_outlined),
-                          onPressed: () => _groups(account),
                         ),
-                      IconButton(
-                        tooltip: 'Certificate pins of ${account.name}',
-                        icon: const Icon(Icons.badge_outlined),
-                        onPressed: () => showDialog<void>(
-                          context: context,
-                          builder: (context) => AccountPinsDialog(
-                            api: widget.api,
-                            name: account.name,
+                        if (_canGroups)
+                          IconButton(
+                            tooltip: 'Groups of ${account.name}',
+                            icon: const Icon(Icons.group_outlined),
+                            onPressed: () => _groups(account),
+                          ),
+                        IconButton(
+                          tooltip: 'Certificate pins of ${account.name}',
+                          icon: const Icon(Icons.badge_outlined),
+                          onPressed: () => showDialog<void>(
+                            context: context,
+                            builder: (context) => AccountPinsDialog(
+                              api: widget.api,
+                              name: account.name,
+                            ),
                           ),
                         ),
-                      ),
-                      TextButton(
-                        onPressed: () => _unlock(account.name),
-                        child: const Text('Unlock'),
-                      ),
-                      TextButton(
-                        onPressed: () => _reset(account.name),
-                        child: const Text('Reset password'),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.all(16),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton.icon(
-              icon: const Icon(Icons.add),
-              label: const Text('New account'),
-              onPressed: _create,
+                        TextButton(
+                          onPressed: () => _unlock(account.name),
+                          child: const Text('Unlock'),
+                        ),
+                        TextButton(
+                          onPressed: () => _reset(account.name),
+                          child: const Text('Reset password'),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ],
             ),
           ),
-        ),
-      ],
+          if (!onPhone(context))
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Align(alignment: Alignment.centerLeft, child: add),
+            ),
+        ],
+      ),
     );
   }
 }

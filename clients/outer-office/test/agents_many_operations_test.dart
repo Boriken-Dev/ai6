@@ -98,8 +98,9 @@ void main() {
           (widget) => widget.runtimeType.toString().startsWith('OoDataTable'),
         ),
       );
-      expect(panel.left, page.left + 16, reason: 'the page\'s side margin');
-      expect(panel.right, page.right - 16);
+      final margin = size.width < 600 ? 8 : 16;
+      expect(panel.left, page.left + margin, reason: 'the page\'s side margin');
+      expect(panel.right, page.right - margin);
       if (size.width > 1000) {
         for (final operation in many.keys) {
           expect(find.text('agent-$operation'), findsOneWidget);

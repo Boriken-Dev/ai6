@@ -113,7 +113,11 @@ void main() {
         find.textContaining('Charge of Station worker has no Station'),
         findsOneWidget,
       );
-      expect(find.textContaining('Checked charge:operation:G'), findsOneWidget);
+      // A phone says once, under the panel, what was checked.
+      expect(
+        find.textContaining('Checked charge:operation:G'),
+        name == 'phone' ? findsNothing : findsOneWidget,
+      );
 
       // The refusal's records open in the record editor, scoped to that Station.
       final editor = find.byKey(const Key('attention-editor-station:worker'));

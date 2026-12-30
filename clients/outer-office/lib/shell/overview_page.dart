@@ -22,6 +22,8 @@ import 'top_bar.dart';
 import '../widgets/oo_inline.dart';
 import '../widgets/oo_search_field.dart';
 import '../wire/vocabularies.dart';
+import '../widgets/oo_phone.dart';
+import '../routes/oo_filters.dart' show OoFilterMenu;
 
 /// The command overview, all from what the board has loaded. Four columns, each a count that
 /// opens its page with the list behind it under it: every Operation and every Station (each
@@ -244,10 +246,7 @@ class OverviewPage extends StatelessWidget {
           ? tokens.surface.withValues(alpha: ooArtPanelOpacity)
           : null,
       child: Padding(
-        padding: EdgeInsets.symmetric(
-          horizontal: 16,
-          vertical: phone ? 10 : 12,
-        ),
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -258,9 +257,7 @@ class OverviewPage extends StatelessWidget {
             const SizedBox(height: 4),
             Text(
               'Command overview',
-              style: (phone ? text.titleLarge : text.headlineSmall)?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
+              style: text.headlineSmall?.copyWith(fontWeight: FontWeight.w600),
             ),
           ],
         ),
@@ -303,6 +300,39 @@ class OverviewPage extends StatelessWidget {
         ),
       ),
     );
+    final attentionFirst = [
+      if (open.isEmpty)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  gaps != null
+                      ? 'Nothing found in what loaded. $gaps'
+                      : elsewhere
+                      ? 'Nothing else needs a person or a look.'
+                      : 'Nothing needs a person or a look.',
+                ),
+                _Checked(board: board),
+              ],
+            ),
+          ),
+        )
+      else ...[
+        if (needsPerson.isNotEmpty)
+          attentionPanel(
+            'NEEDS A PERSON',
+            needsPerson,
+            last: worthALook.isEmpty,
+          ),
+        if (needsPerson.isNotEmpty && worthALook.isNotEmpty)
+          SizedBox(height: gap),
+        if (worthALook.isNotEmpty)
+          attentionPanel('WORTH A LOOK', worthALook, last: true),
+      ],
+    ];
     // A column, not a lazy list: Overview is a few panels, and every one of them is
     // built so search and screen readers see the whole page.
     return SingleChildScrollView(
@@ -313,7 +343,8 @@ class OverviewPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              heading,
+              // A phone's bar has the page's name, and what needs a person comes first.
+              if (phone) ...attentionFirst else heading,
               SizedBox(height: gap),
               for (var at = 0; at < sections.length; at += columns) ...[
                 if (at > 0) SizedBox(height: gap),
@@ -339,37 +370,7 @@ class OverviewPage extends StatelessWidget {
                 ),
               ],
               SizedBox(height: gap),
-              if (open.isEmpty)
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          gaps != null
-                              ? 'Nothing found in what loaded. $gaps'
-                              : elsewhere
-                              ? 'Nothing else needs a person or a look.'
-                              : 'Nothing needs a person or a look.',
-                        ),
-                        _Checked(board: board),
-                      ],
-                    ),
-                  ),
-                )
-              else ...[
-                if (needsPerson.isNotEmpty)
-                  attentionPanel(
-                    'NEEDS A PERSON',
-                    needsPerson,
-                    last: worthALook.isEmpty,
-                  ),
-                if (needsPerson.isNotEmpty && worthALook.isNotEmpty)
-                  SizedBox(height: gap),
-                if (worthALook.isNotEmpty)
-                  attentionPanel('WORTH A LOOK', worthALook, last: true),
-              ],
+              if (!phone) ...attentionFirst,
               if (past.isNotEmpty) ...[
                 SizedBox(height: gap),
                 OoPanel(
@@ -634,6 +635,16 @@ class _FilteredList extends StatefulWidget {
 
 class _FilteredListState extends State<_FilteredList> {
   String _query = '';
+  final _search = TextEditingController();
+  final _focus = FocusNode();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
   String? _group;
 
   @override
@@ -660,42 +671,85 @@ class _FilteredListState extends State<_FilteredList> {
     int count(String? group) => group == null
         ? entries.length
         : entries.where((entry) => entry.group == group).length;
+    final phone = onPhone(context);
+    void look(String value) => setState(() => _query = value);
+    final groups = [(null, 'All'), ...widget.filters];
     return _ListCard(
       maxHeight: widget.maxHeight,
-      header: Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            OoSearchField(
-              fieldKey: ValueKey('overview-search-${widget.noun}'),
-              hint: 'Search ${widget.noun}',
-              onChanged: (value) => setState(() => _query = value),
-            ),
-            const SizedBox(height: 8),
-            // One line, scrolled sideways: the chips never take the list's height.
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  for (final (key, label) in [
-                    (null, 'All'),
-                    for (final (key, label) in widget.filters) (key, label),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text('$label  ${count(key)}'),
-                        selected: chosen == key,
-                        onSelected: (_) => setState(() => _group = key),
+      header: phone
+          ? OoToolRow(
+              count: '${shown.length} ${widget.noun}',
+              search: OoToolSearch(
+                fieldKey: ValueKey('overview-search-${widget.noun}'),
+                hint: 'Search ${widget.noun}',
+                controller: _search,
+                focusNode: _focus,
+                onChanged: look,
+                onSubmitted: look,
+                onClear: () {
+                  _search.clear();
+                  look('');
+                },
+              ),
+              tools: [
+                OoFilterMenu(
+                  compact: true,
+                  menuChildren: [
+                    for (final (key, label) in groups)
+                      CheckboxMenuButton(
+                        value: chosen == key,
+                        closeOnActivate: true,
+                        onChanged: (_) => setState(() => _group = key),
+                        child: Text('$label  ${count(key)}'),
                       ),
+                  ],
+                ),
+              ],
+              chips: [
+                if (chosen != null)
+                  OoSetChip(
+                    label: widget.filters
+                        .firstWhere((filter) => filter.$1 == chosen)
+                        .$2,
+                    onRemove: () => setState(() => _group = null),
+                  ),
+              ],
+            )
+          : Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  OoSearchField(
+                    fieldKey: ValueKey('overview-search-${widget.noun}'),
+                    hint: 'Search ${widget.noun}',
+                    onChanged: (value) => setState(() => _query = value),
+                  ),
+                  const SizedBox(height: 8),
+                  // One line, scrolled sideways: the chips never take the list's height.
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final (key, label) in [
+                          (null, 'All'),
+                          for (final (key, label) in widget.filters)
+                            (key, label),
+                        ])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text('$label  ${count(key)}'),
+                              selected: chosen == key,
+                              onSelected: (_) => setState(() => _group = key),
+                            ),
+                          ),
+                      ],
                     ),
+                  ),
                 ],
               ),
             ),
-          ],
-        ),
-      ),
       body: shown.isEmpty
           ? Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1330,13 +1384,15 @@ class _AttentionTile extends StatelessWidget {
           if (item.detail case final detail?)
             OoInline(detail, maxLines: 3, overflow: TextOverflow.ellipsis),
           OoTime(item.at),
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text('Checked ${item.scope} ', style: muted),
-              OoTime(item.checkedAt),
-            ],
-          ),
+          // A phone says it once, under the panel.
+          if (!phone)
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text('Checked ${item.scope} ', style: muted),
+                OoTime(item.checkedAt),
+              ],
+            ),
           if (item.editor case final editor? when pages.contains(editor.page))
             Align(
               alignment: Alignment.centerLeft,

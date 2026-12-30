@@ -12,6 +12,7 @@ import '../main.dart';
 import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoPage;
 import '../wire/vocabularies.dart';
+import '../widgets/oo_phone.dart';
 
 /// A change the gateway refused, in its words.
 class CompartmentRefused implements Exception {
@@ -282,60 +283,65 @@ class _CompartmentsPageState extends State<CompartmentsPage> {
     final shown = selected == null
         ? views
         : views.where((view) => view.id == selected).toList();
-    return ListView(
-      padding: const EdgeInsets.all(24),
-      children: [
-        Row(
-          children: [
-            if (selected != null)
-              TextButton(
-                onPressed: () => _select(null),
-                child: const Text('All compartments'),
-              ),
-            const Spacer(),
-            if (manages)
-              FilledButton(
+    return OoToolPage(
+      tools: OoPageTools(
+        count: shown.isEmpty
+            ? null
+            : '${shown.length} ${shown.length == 1 ? 'compartment' : 'compartments'}',
+        tools: [
+          if (selected != null)
+            TextButton(
+              onPressed: () => _select(null),
+              child: const Text('All compartments'),
+            ),
+        ],
+        action: manages
+            ? FilledButton(
                 key: const Key('compartment-new'),
                 onPressed: () => unawaited(_edit(null)),
                 child: const Text('New compartment'),
-              ),
-          ],
-        ),
-        if (_problem case final problem?)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(
-              problem,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ),
-        if (shown.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 48),
-            child: Center(
+              )
+            : null,
+      ),
+      body: ListView(
+        padding: ooListPadding(context),
+        children: [
+          if (_problem case final problem?)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
               child: Text(
-                selected == null
-                    ? 'No compartment is open to this account. A compartment gives '
-                          'need-to-know access to other Operations.'
-                    : 'Compartment $selected is not open to this account.',
+                problem,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             ),
-          ),
-        for (final view in shown)
-          _CompartmentCard(
-            view: view,
-            onEdit: () => unawaited(_edit(view)),
-            onCover: () => unawaited(_cover(view)),
-            onReadIn: () => unawaited(_readIn(view)),
-            onUncover: (entry) => unawaited(
-              _change(() => _api.removeEntry(view.id, 'covers', entry)),
+          if (shown.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 48),
+              child: Center(
+                child: Text(
+                  selected == null
+                      ? 'No compartment is open to this account. A compartment gives '
+                            'need-to-know access to other Operations.'
+                      : 'Compartment $selected is not open to this account.',
+                ),
+              ),
             ),
-            onReadOut: (entry) => unawaited(
-              _change(() => _api.removeEntry(view.id, 'read-in', entry)),
+          for (final view in shown)
+            _CompartmentCard(
+              view: view,
+              onEdit: () => unawaited(_edit(view)),
+              onCover: () => unawaited(_cover(view)),
+              onReadIn: () => unawaited(_readIn(view)),
+              onUncover: (entry) => unawaited(
+                _change(() => _api.removeEntry(view.id, 'covers', entry)),
+              ),
+              onReadOut: (entry) => unawaited(
+                _change(() => _api.removeEntry(view.id, 'read-in', entry)),
+              ),
+              onRemove: () => unawaited(_change(() => _api.remove(view.id))),
             ),
-            onRemove: () => unawaited(_change(() => _api.remove(view.id))),
-          ),
-      ],
+        ],
+      ),
     );
   }
 }
