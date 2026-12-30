@@ -229,6 +229,11 @@ whose origin is not `https://` and the relying party ID is refused before the pr
   (`isInvisible`), and then what caney's `showHidden` knows beside it.
   An Agent's form keeps its own words, which are sent back, and says above itself what hides in them. A test that puts
   such a character in a fake gateway's answer sends it as UTF-8 bytes: `http.Response` from a string is Latin-1.
+- On a phone (`onPhone`, under 600 px) what a page is for starts within 200 px of the bar, at 360 and 412 px wide
+  (`test/phone_pages_test.dart`). A page gets that from `lib/widgets/oo_phone.dart`, not from a layout of its own: `OoToolPage`
+  with `OoPageTools` (one row of icons, a chip for each thing set, the page's action at the thumb), `OoHint` for a sentence that
+  explains, and `OoBrief` for a row (name, what is wrong, one line of the rest; the arrow unfolds the whole of it), which
+  `OoDataTable.brief` and `OoBriefCard` draw. The bar's title opens `OoPage.purpose`; no page repeats either.
 - On a phone an open Run takes the top bar: `OoShell.barFor` with `RunPhoneBar` (`lib/shell/run_phone_bar.dart`), while
   the page heading and `RunDetail`'s own are not drawn (`openRunOf` decides for all three). Buttons that become two and a
   menu where they do not fit in one line are `OoOneRowOr` (`lib/widgets/oo_one_row.dart`); a test finds an entry of one of
