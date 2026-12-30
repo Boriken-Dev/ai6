@@ -332,7 +332,7 @@ fn move_in_tables(place: &Place, moves: &[Move], why: &str) -> Result<(), Failur
 
 /// Copies `from` to the file `name` of `to`, which must not be there, with its time and who may use
 /// it.
-fn carry_new(from: &Path, to: &Dir, name: &OsStr) -> Result<fs::File, Failure> {
+pub(crate) fn carry_new(from: &Path, to: &Dir, name: &OsStr) -> Result<fs::File, Failure> {
     let copied = open_file(from)?.ok_or_else(|| format!("{} is gone", from.display()))?;
     let made = (|| {
         let meta = copied.metadata()?;
@@ -557,7 +557,7 @@ fn admins(common: &Path, run: &Runner) -> Result<Vec<PathBuf>, Failure> {
 }
 
 /// The `.git` the copy of `admin` has, there or not, as the file in `admin` that names it says.
-fn dot_git_of(admin: &Path) -> Option<PathBuf> {
+pub(crate) fn dot_git_of(admin: &Path) -> Option<PathBuf> {
     // Named outright or relative to that directory.
     let named = name_in(admin, &admin.join("gitdir")).ok()??;
     (!named.is_empty()).then(|| admin.join(named))
@@ -681,6 +681,7 @@ fn fill_copy(
         None => args.extend([&*target, branch]),
     }
     source.run(&args, &[])?;
+    source.large_files_are_its_own()?;
     let own = entries(&source.dir().join("worktrees"))?
         .find(|entry| {
             entry

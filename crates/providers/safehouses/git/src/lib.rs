@@ -18,9 +18,13 @@ mod clone;
 #[cfg(test)]
 mod copy_tests;
 mod dir;
+mod identity;
 mod place;
 #[cfg(test)]
 mod place_tests;
+mod taken;
+#[cfg(test)]
+mod taken_tests;
 mod worktree;
 
 use ai6::directorates::q::safehouse::{
@@ -37,6 +41,9 @@ const CARRY_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The most one command may print.
 const OUTPUT_BYTES: u64 = 512 * 1024 * 1024;
+
+/// The most that is copied of the objects a push reads.
+const COPY_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 /// `git` provider configuration; every field has a default. The fields in the `operation`
 /// section are an Operation's to set (`workspace.settings`); the Station's placement reads them
@@ -83,6 +90,13 @@ pub struct GitConfig {
     #[schema(format = "bytes")]
     #[map(default = OUTPUT_BYTES)]
     pub output_bytes: u64,
+    /// The most bytes of a repository's objects that are copied for one push, or for a trial's
+    /// clone. Files are copied when the Station's temporary directory (`TMPDIR`, on Windows `TMP`)
+    /// is on another file system than the checkout and, on Linux, they are under 1 MiB. Past it
+    /// nothing is pushed and the work stays where it is. Default 4294967296 (4 GiB).
+    #[schema(format = "bytes")]
+    #[map(default = COPY_BYTES)]
+    pub copy_bytes: u64,
     /// Directories of repositories on this machine a checkout may borrow objects from
     /// (`git clone --reference`) while its work is pushed. One that lists the address the work
     /// goes to as a remote of its own need not be named. Default none.
@@ -113,6 +127,7 @@ impl Default for GitConfig {
             measure_every_ms: 250,
             carry_bytes: CARRY_BYTES,
             output_bytes: OUTPUT_BYTES,
+            copy_bytes: COPY_BYTES,
             alternates: Vec::new(),
             require_shared_root: true,
             allow_rewritten_base: false,
@@ -152,7 +167,7 @@ impl SafeHouseProvider for Git {
     fn open(&self, spec: &Value) -> Result<Object<dyn SafeHouseRun>, ProviderError> {
         let spec = SafeHouseSpec::from_value(spec)
             .map_err(|error| refuse(Status::GUATIAO_ERR_BAD_VALUE, error))?;
-        let mut worktree = Worktree::open(
+        let worktree = Worktree::open_with(
             &spec,
             Runner {
                 timeout: std::time::Duration::from_millis(self.config.git_timeout_ms),
@@ -161,10 +176,11 @@ impl SafeHouseProvider for Git {
                 require_ancestry: !spec.allow_rewritten_base,
                 carry_bytes: self.config.carry_bytes,
                 output_bytes: self.config.output_bytes,
+                copy_bytes: self.config.copy_bytes,
             },
+            &self.config.alternates,
         )
         .map_err(|error| refuse(Status::GUATIAO_ERR_INTERNAL, error))?;
-        worktree.alternates.clone_from(&self.config.alternates);
         Ok(GitSafeHouse(worktree).into_object())
     }
 }

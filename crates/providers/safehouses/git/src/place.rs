@@ -20,8 +20,10 @@ use std::io::{BufRead, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::carry::dot_git_of;
 use crate::clone::{HARDENED_ENV, branch_name as ref_name, filter_drivers, hardened};
 use crate::dir::open_in;
+use crate::taken::Taken;
 use crate::worktree::{
     Failure, Limits, Runner, fail, git_limited, git_path, git_with, is_address, protocols_of,
 };
@@ -101,7 +103,10 @@ const NAME_BYTES: u64 = 64 * 1024;
 const REF_LINKS: u8 = 5;
 
 /// How deep configuration files may include one another, as in Git.
-const INCLUDES_DEEP: u8 = 10;
+pub(crate) const INCLUDES_DEEP: u8 = 10;
+
+/// The variable that says where Git reads and writes objects.
+const OBJECTS: &str = "GIT_OBJECT_DIRECTORY";
 
 /// What a file counts for at the least: the block it takes on most file systems.
 const BLOCK: u64 = 4096;
@@ -113,6 +118,8 @@ pub(crate) struct Allowance {
     left: u64,
     timeout: Duration,
     until: Instant,
+    /// What is counted, and the setting that says how much.
+    what: &'static str,
 }
 
 impl Allowance {
@@ -122,6 +129,20 @@ impl Allowance {
             left: run.carry_bytes,
             timeout: run.timeout,
             until: Instant::now() + run.timeout,
+            what: "of a repository that are read for one command (`carry_bytes` of the `git` \
+                   safe house)",
+        }
+    }
+
+    /// Of the objects that are copied for one push or clone.
+    pub(crate) fn of_copies(run: &Runner) -> Self {
+        Self {
+            most: run.copy_bytes,
+            left: run.copy_bytes,
+            what: "of objects that are copied for one push (`copy_bytes` of the `git` safe house); \
+                   none is copied when the Station's temporary directory is on the checkout's file \
+                   system",
+            ..Self::of(run)
         }
     }
 
@@ -142,10 +163,10 @@ impl Allowance {
         }
         self.left = self.left.checked_sub(bytes).ok_or_else(|| {
             format!(
-                "{} is past the {} bytes of a repository that are read for one command \
-                 (`carry_bytes` of the `git` safe house); the work is left where it is",
+                "{} is past the {} bytes {}; the work is left where it is",
                 path.display(),
-                self.most
+                self.most,
+                self.what
             )
         })?;
         Ok(())
@@ -195,7 +216,12 @@ impl Allowance {
 
     /// Copies `file`, opened at `from`, to `to` with its time of change: Git compares an index's
     /// with those of the files it lists, and reads again one changed as the index was written.
-    fn carry_open(&mut self, from: &Path, file: &fs::File, to: &Path) -> Result<(), Failure> {
+    pub(crate) fn carry_open(
+        &mut self,
+        from: &Path,
+        file: &fs::File,
+        to: &Path,
+    ) -> Result<(), Failure> {
         let changed = file.metadata().and_then(|meta| meta.modified());
         let mut copy = fs::File::create(to).map_err(|error| fail(to, error))?;
         self.copy(from, file, &mut copy)?;
@@ -206,7 +232,7 @@ impl Allowance {
 }
 
 /// Where a checkout keeps its repository.
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Dirs {
     /// Of this checkout alone: `HEAD` and the index.
     pub(crate) own: PathBuf,
@@ -252,9 +278,62 @@ impl Dirs {
         Ok(Some(Self { own, common }))
     }
 
-    /// Those of the checkout whose top is `top`.
-    pub(crate) fn at(top: &Path) -> Result<Self, Failure> {
-        Self::of(top)?.ok_or_else(|| not_a_checkout(top))
+    /// Those of the checkout whose top is `top`, unless they say themselves that they are another
+    /// checkout's.
+    pub(crate) fn at(top: &Path, run: &Runner) -> Result<Self, Failure> {
+        let dirs = Self::of(top)?.ok_or_else(|| not_a_checkout(top))?;
+        match dirs.whose(top, run)? {
+            Some(other) => Err(format!(
+                "the git directory of {} is that of another checkout ({}), so nothing is read \
+                 there. Put the checkout's own `.git` back, or, when it was moved, have Git name \
+                 it again (`git worktree repair`)",
+                top.display(),
+                other.display()
+            )),
+            None => Ok(dirs),
+        }
+    }
+
+    /// The other checkout these are of, when they say so. A git directory kept elsewhere that
+    /// names no checkout (`git init --separate-git-dir`) does not.
+    fn whose(&self, top: &Path, run: &Runner) -> Result<Option<PathBuf>, Failure> {
+        let there = |path: &Path| path.canonicalize().ok().map(git_path);
+        let top = there(top).unwrap_or_else(|| top.to_owned());
+        if self.linked() {
+            // A repository keeps the git directory of each linked worktree, which names it.
+            if self.own.parent() != Some(&*self.common.join("worktrees")) {
+                return Ok(Some(self.common.clone()));
+            }
+            let named = dot_git_of(&self.own).and_then(|dot| there(dot.parent()?));
+            return Ok(named.filter(|named| *named != top));
+        }
+        if self.own.starts_with(&top) {
+            return Ok(None);
+        }
+        if let Some(above) = self.own.parent().filter(|_| self.own.ends_with(".git")) {
+            // A directory that holds nothing else is where somebody keeps it.
+            for entry in entries(above)? {
+                if entry?.file_name() != ".git" {
+                    return Ok(Some(above.to_owned()));
+                }
+            }
+        }
+        // That of a submodule names its working tree.
+        let copy =
+            tempfile::NamedTempFile::new().map_err(|error| fail(&std::env::temp_dir(), error))?;
+        let config = self.own.join("config");
+        if !Allowance::of(run).carry(&self.own, &config, copy.path())? {
+            return Ok(None);
+        }
+        let file = copy.path().to_string_lossy();
+        let args = ["config", "--file", &file, "--get", "core.worktree"];
+        // It fails when that is not set.
+        let named = git_with(run, &std::env::temp_dir(), &args, &[]).unwrap_or_default();
+        let named = named.trim_end_matches(['\r', '\n']);
+        Ok((!named.is_empty())
+            .then(|| there(&self.own.join(named)))
+            .flatten()
+            .filter(|named| *named != top))
     }
 
     /// Those of the copy whose git directory is `admin`, `worktrees/<name>` of its repository:
@@ -272,7 +351,7 @@ impl Dirs {
 
     /// From where the way to a file in `dir`, `own` or `common`, is looked at for links: the
     /// repository, which `own` of a linked worktree lies in.
-    fn root_of(&self, dir: &Path) -> PathBuf {
+    pub(crate) fn root_of(&self, dir: &Path) -> PathBuf {
         if dir.starts_with(&self.common) {
             self.common.clone()
         } else {
@@ -314,7 +393,7 @@ pub(crate) fn top_of(source: &Path) -> Result<PathBuf, Failure> {
     Err(not_a_checkout(source))
 }
 
-fn not_a_checkout(path: &Path) -> Failure {
+pub(crate) fn not_a_checkout(path: &Path) -> Failure {
     format!("{} is not a Git checkout", path.display())
 }
 
@@ -534,6 +613,8 @@ pub(crate) struct Place {
     large_files: bool,
     /// The repository's directory for them, when it is made here: it is held to be removed.
     _lfs: Option<EmptyDir>,
+    /// Where it keeps them, unless the Station user's own configuration says where.
+    large_files_in: Option<PathBuf>,
     /// What may still be carried over from the checkout.
     allowance: Allowance,
     pub(crate) run: Runner,
@@ -541,8 +622,9 @@ pub(crate) struct Place {
 
 impl Place {
     /// The checkout whose top is `top`, for commands that run in `cwd`.
+    #[cfg(test)]
     pub(crate) fn open(top: &Path, cwd: &Path, run: Runner) -> Result<Self, Failure> {
-        Self::open_on(&Dirs::at(top)?, top, cwd, run, Of::Checkout)
+        Self::open_on(&Dirs::at(top, &run)?, top, cwd, run, Of::Checkout)
     }
 
     /// The copy at `path` whose git directory is `admin`; its own `.git` is not looked at.
@@ -632,6 +714,7 @@ impl Place {
             cloned: of == Of::Clone,
             large_files: false,
             _lfs: None,
+            large_files_in: None,
             allowance,
             run,
         };
@@ -801,6 +884,8 @@ impl Place {
         let storage = common.join(named.as_deref().unwrap_or("lfs"));
         if own.is_none_or(|own| common.join(own) != storage) {
             lies_in(common, &storage)?;
+            self.large_files_in = Some(storage.clone());
+            self.large_files_are_its_own()?;
         }
         if named.is_none() {
             // A setting would also be taken for where a remote on this machine keeps its files.
@@ -816,6 +901,36 @@ impl Place {
         text.push_str(&format!("[lfs]\n\tstorage = {storage}\n"));
         write(&config, &text)?;
         Ok(self)
+    }
+
+    /// Refuses when there is a link among the files of Git LFS the repository keeps, which would
+    /// have Git LFS read or write a file elsewhere.
+    pub(crate) fn large_files_are_its_own(&self) -> Result<(), Failure> {
+        let Some(storage) = &self.large_files_in else {
+            return Ok(());
+        };
+        let mut allowance = Allowance::of(&self.run);
+        // Each is kept as `ab/cd/abcd…`.
+        let mut left = vec![(storage.join("objects"), 0)];
+        while let Some((dir, deep)) = left.pop() {
+            for entry in entries(&dir)? {
+                let entry = entry?;
+                let path = entry.path();
+                allowance.take(&path, 0)?;
+                let kind = entry.file_type().map_err(|error| fail(&path, error))?;
+                if kind.is_symlink() {
+                    return Err(format!(
+                        "{} is a link among the files of Git LFS, so they are not read or written \
+                         there: put the file itself in its place, or remove it",
+                        path.display()
+                    ));
+                }
+                if kind.is_dir() && deep < 2 {
+                    left.push((path, deep + 1));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// What the Station user's own configuration says of `key`.
@@ -924,6 +1039,20 @@ impl Place {
         self.run_in(&self.cwd, args, env)
     }
 
+    /// [`Self::run`] where Git reads the objects that were `taken`, and writes those it makes
+    /// beside them.
+    pub(crate) fn run_on(
+        &self,
+        taken: &Taken,
+        args: &[&str],
+        env: &[(&str, String)],
+    ) -> Result<String, Failure> {
+        let mut env = env.to_vec();
+        let objects = taken.objects().to_string_lossy().into_owned();
+        env.push((OBJECTS, objects));
+        self.run(args, &env)
+    }
+
     pub(crate) fn run_in(
         &self,
         cwd: &Path,
@@ -983,10 +1112,9 @@ impl Place {
         }
         let all: Vec<&str> = all.iter().map(String::as_str).collect();
         let mut env = env.to_vec();
-        env.push((
-            "GIT_OBJECT_DIRECTORY",
-            self.objects().to_string_lossy().into_owned(),
-        ));
+        if !env.iter().any(|(key, _)| *key == OBJECTS) {
+            env.push((OBJECTS, self.objects().to_string_lossy().into_owned()));
+        }
         if !self.large_files {
             env.push((HARDENED_ENV.0, HARDENED_ENV.1.to_owned()));
         }
@@ -1209,7 +1337,7 @@ impl Drop for EmptyDir {
 }
 
 /// `value` as a configuration file holds it.
-fn quoted(value: &str) -> String {
+pub(crate) fn quoted(value: &str) -> String {
     let value = value
         .replace('\\', "\\\\")
         .replace('"', "\\\"")

@@ -18,7 +18,9 @@ use crate::borrowed::Lenders;
 use crate::carry::{add_copy, admin_of, branches_in_use, prune, remove_branch, remove_copy};
 use crate::clone::branch_name as is_branch_name;
 use crate::dir::open_in;
-use crate::place::{Allowance, Dirs, Of, Place, carry_shallow, name_in, top_of};
+use crate::identity::identity;
+use crate::place::{Allowance, Dirs, Of, Place, carry_shallow, name_in, not_a_checkout, top_of};
+use crate::taken::Taken;
 use ai6::directorates::q::safehouse::{
     Change, CheckpointSpec, SafeHouseCheckpoint, SafeHouseDiff, SafeHouseExports, SafeHouseReport,
     SafeHouseSpec,
@@ -40,6 +42,8 @@ pub(crate) struct Runner {
     pub(crate) carry_bytes: u64,
     /// The most bytes one command may print.
     pub(crate) output_bytes: u64,
+    /// The most bytes of objects copied for one push.
+    pub(crate) copy_bytes: u64,
 }
 
 impl Default for Runner {
@@ -51,6 +55,7 @@ impl Default for Runner {
             require_ancestry: true,
             carry_bytes: crate::CARRY_BYTES,
             output_bytes: crate::OUTPUT_BYTES,
+            copy_bytes: crate::COPY_BYTES,
         }
     }
 }
@@ -95,8 +100,9 @@ pub(crate) struct Worktree {
     /// own `.git`. `None` for a safe house in place, whose `.git` is the Operation's own, and for
     /// a clone.
     pub(crate) admin: Option<PathBuf>,
-    /// For a safe house in place, the top of the checkout, found once.
-    pub(crate) top: Option<PathBuf>,
+    /// For a safe house in place, the top of the checkout and its git directory, found once: a
+    /// Run can write what names them.
+    pub(crate) top: Option<(PathBuf, Dirs)>,
     /// The address of the repository, as the Station keeps it, for a clone the one it was made
     /// from: what `exports` asks.
     pub(crate) address: Option<String>,
@@ -107,16 +113,29 @@ pub(crate) struct Worktree {
 }
 
 impl Worktree {
-    /// Creates, re-attaches or adopts the safe house `spec` describes.
+    /// [`Self::open_with`] with no directory named to borrow from.
+    #[cfg(test)]
     pub(crate) fn open(spec: &SafeHouseSpec, run: Runner) -> Result<Self, Failure> {
-        if let Some(clone) = &spec.clone {
-            return Self::clone_into(spec, clone, run);
-        }
-        match (&spec.reopen, spec.isolate) {
-            (None, true) => Self::create(spec, &run),
-            (Some(report), true) => Self::reopen(spec, report, &run),
-            (reopen, false) => Self::in_place(spec, reopen.as_ref(), &run),
-        }
+        Self::open_with(spec, run, &[])
+    }
+
+    /// Creates, re-attaches or adopts the safe house `spec` describes, which may borrow objects
+    /// from the directories `alternates`.
+    pub(crate) fn open_with(
+        spec: &SafeHouseSpec,
+        run: Runner,
+        alternates: &[String],
+    ) -> Result<Self, Failure> {
+        let opened = match (&spec.clone, &spec.reopen, spec.isolate) {
+            (Some(clone), _, _) => Self::clone_into(spec, clone, run, alternates),
+            (None, None, true) => Self::create(spec, &run),
+            (None, Some(report), true) => Self::reopen(spec, report, &run),
+            (None, reopen, false) => Self::in_place(spec, reopen.as_ref(), &run),
+        };
+        opened.map(|house| Self {
+            alternates: alternates.to_vec(),
+            ..house
+        })
     }
 
     fn create(spec: &SafeHouseSpec, run: &Runner) -> Result<Self, Failure> {
@@ -159,7 +178,7 @@ impl Worktree {
         {
             // Read at the address the Station keeps, outside the checkout, whose configuration a
             // Run can write.
-            let clean = CleanRemote::open(run, &Borrow::of_place(&source)?, address)?;
+            let clean = CleanRemote::open(run, Borrow::of_place(&source)?, address)?;
             let checks = Checks {
                 shared_root: true,
                 ancestry: None,
@@ -326,9 +345,10 @@ impl Worktree {
             args.extend(["commit-tree", &tree, "-p", &head, "-m", &spec.message]);
             place.run(&args, &env)?.trim().to_owned()
         };
-        // Checked and pushed from a clean repository that only borrows this copy's objects, so
-        // nothing in the copy's own configuration or hooks is read.
-        let clean = CleanRemote::open(&self.run, &Borrow::of_place(&place)?, &spec.remote)?;
+        // Checked and pushed from a clean repository, with the objects as they are when they are
+        // looked at, so nothing in the copy's own configuration or hooks is read.
+        let borrow = Borrow::of_taken(&place, lenders.take(&place)?)?;
+        let clean = CleanRemote::open(&self.run, borrow, &spec.remote)?;
         clean.git(&["check-ref-format", &format!("refs/heads/{branch}")])?;
         if self.target.as_deref() == Some(branch.as_str()) {
             return Err(format!(
@@ -347,8 +367,6 @@ impl Worktree {
             let exec = |args: &[&str]| clean.git(args);
             publish_checks(&exec, "origin", target, &commit, branch, &checks)?;
         }
-        // What was borrowed may have changed since.
-        lenders.only(&place)?;
         // Each checkpoint replaces the last on the branch; it holds everything the last did.
         let refspec = format!("{commit}:refs/heads/{branch}");
         clean.git(&[
@@ -451,8 +469,10 @@ impl Worktree {
     ) -> Result<Self, Failure> {
         let source = Path::new(&spec.source);
         let path = git_path(source.canonicalize().map_err(|error| fail(source, error))?);
+        let top = top_of(&path)?;
+        let dirs = Dirs::at(&top, run)?;
         let mut house = Self {
-            top: Some(top_of(&path)?),
+            top: Some((top, dirs)),
             repository: path.clone(),
             path,
             branch: None,
@@ -531,8 +551,9 @@ impl Worktree {
         } else {
             self.address.clone().unwrap_or_default()
         };
-        let mut unexported = match self.lenders(&address).only(&self.place()?) {
-            Ok(()) => self.unexported_commits()?,
+        let lenders = self.lenders(&address);
+        let mut unexported = match lenders.only(&self.place()?) {
+            Ok(()) => self.unexported_commits(&lenders)?,
             Err(why) => vec![format!("commits: not known, for {why}")],
         };
         if let Some(wrong) = self.dot_git_wrong() {
@@ -596,13 +617,15 @@ impl Worktree {
     /// from a clean repository that borrows this copy's objects, so no remote, credential helper,
     /// `insteadOf` or `sshCommand` of the copy is read. Without an address nothing is asked, and
     /// every commit since the base counts as unexported.
-    fn unexported_commits(&self) -> Result<Vec<String>, Failure> {
+    fn unexported_commits(&self, lenders: &Lenders<'_>) -> Result<Vec<String>, Failure> {
         if self.cloned {
-            return self.unexported_in_clone();
+            return self.unexported_in_clone(lenders);
         }
         let Some(address) = &self.address else {
-            return Ok(self
-                .here(&["log", "--format=%h %s", &self.since_base()])?
+            let place = self.place()?;
+            let taken = lenders.take(&place)?;
+            return Ok(place
+                .run_on(&taken, &["log", "--format=%h %s", &self.since_base()], &[])?
                 .lines()
                 .map(str::to_owned)
                 .collect());
@@ -612,11 +635,9 @@ impl Worktree {
             return Ok(Vec::new());
         };
         let tip = tip.trim().to_owned();
-        let clean = CleanRemote::open(
-            &self.run,
-            &Borrow::of_place(&self.place()?.with_refs()?)?,
-            address,
-        )?;
+        let place = self.place()?.with_refs()?;
+        let borrow = Borrow::of_taken(&place, lenders.take(&place)?)?;
+        let clean = CleanRemote::open(&self.run, borrow, address)?;
         clean.git(&[
             "fetch",
             "--prune",
@@ -646,7 +667,7 @@ impl Worktree {
     /// [`Self::unexported_commits`] of a clone: each remote it lists is fetched with `--prune`,
     /// `origin` at the address the clone was made from, and the commits no remote branch holds are
     /// listed.
-    fn unexported_in_clone(&self) -> Result<Vec<String>, Failure> {
+    fn unexported_in_clone(&self, lenders: &Lenders<'_>) -> Result<Vec<String>, Failure> {
         let remotes = self.remotes()?;
         for (remote, address) in &remotes {
             let mut desk = self.desk((remote, address), false)?;
@@ -671,7 +692,8 @@ impl Worktree {
             );
         }
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let listed = self.place()?.with_refs()?.run(&args, &[])?;
+        let place = self.place()?.with_refs()?;
+        let listed = place.run_on(&lenders.take(&place)?, &args, &[])?;
         Ok(listed.lines().map(str::to_owned).collect())
     }
 
@@ -729,8 +751,11 @@ impl Worktree {
                 Place::of_copy(admin, &self.path, self.run, self.address.as_deref())
             }
             (None, None) => {
-                let top = self.top.as_deref().unwrap_or(&self.path);
-                Place::open(top, &self.path, self.run)
+                let (top, dirs) = self.top.as_ref().ok_or("not a checkout")?;
+                if !dirs.own.is_dir() {
+                    return Err(not_a_checkout(top));
+                }
+                Place::open_on(dirs, top, &self.path, self.run, Of::Checkout)
             }
         }
     }
@@ -905,34 +930,6 @@ fn start_of(
     resolve(source, &spec.base)
 }
 
-/// Who commits, as the configuration that holds in `place`'s own repository says, for a commit
-/// made in the Station's git directory: a condition on the git directory (`includeIf`) in the
-/// Station user's configuration is met there and not here. `git config` reads and starts nothing.
-fn identity(place: &Place) -> Result<Vec<String>, Failure> {
-    let git_dir = format!("--git-dir={}", place.dirs.own.to_string_lossy());
-    let listed = git(
-        &place.run,
-        place.dir(),
-        &[
-            "-c",
-            "safe.directory=*",
-            &git_dir,
-            "config",
-            "--includes",
-            "--null",
-            "--get-regexp",
-            r"^((user|author|committer)\.(name|email|useconfigonly)|i18n\.commitencoding)$",
-        ],
-    )
-    // It fails when nothing is set.
-    .unwrap_or_default();
-    Ok(listed
-        .split('\0')
-        .filter_map(|entry| entry.split_once('\n'))
-        .flat_map(|(key, value)| ["-c".to_owned(), format!("{key}={value}")])
-        .collect())
-}
-
 /// Where a safe house that continues `checkpoint` starts: its branch, the commit to check
 /// out, and the base its changes are counted from. The checkpoint's branch is fetched from
 /// its remote; its recorded commit is used when present, else the branch's newest one.
@@ -943,7 +940,7 @@ fn resume_point(
     if !is_branch_name(&checkpoint.branch) {
         return Err(format!("{:?} is not a branch name", checkpoint.branch));
     }
-    let tip = CleanRemote::open(&source.run, &Borrow::of_place(source)?, &checkpoint.remote)?
+    let tip = CleanRemote::open(&source.run, Borrow::of_place(source)?, &checkpoint.remote)?
         .fetch_into_objects(&checkpoint.branch)?;
     let commit = resolve(source, &checkpoint.commit).or_else(|_| resolve(source, &tip))?;
     let base = checkpoint
@@ -1247,9 +1244,10 @@ fn set_aside(path: &Path) -> Result<(), Failure> {
 }
 
 /// The object store a [`CleanRemote`] borrows, and what describes it.
-#[derive(Clone)]
 struct Borrow {
     objects: PathBuf,
+    /// What `objects` is, when it is the Station's own.
+    taken: Option<Taken>,
     /// The repository, whose history may be shallow.
     common: PathBuf,
     format: String,
@@ -1268,9 +1266,19 @@ impl Borrow {
         }
         Ok(Self {
             objects: place.objects(),
+            taken: None,
             common: place.dirs.common.clone(),
             format: place.format().to_owned(),
             tips,
+        })
+    }
+
+    /// That of the repository `place` was opened on, whose objects were `taken`.
+    fn of_taken(place: &Place, taken: Taken) -> Result<Self, Failure> {
+        Ok(Self {
+            objects: taken.objects().to_owned(),
+            taken: Some(taken),
+            ..Self::of_place(place)?
         })
     }
 }
@@ -1290,6 +1298,7 @@ struct CleanRemote {
     env: Vec<(&'static str, String)>,
     /// The object directory it borrows from.
     objects: PathBuf,
+    _taken: Option<Taken>,
     /// [`Borrow::tips`], as the setting that has Git take them.
     known: String,
     run: Runner,
@@ -1298,7 +1307,7 @@ struct CleanRemote {
 impl CleanRemote {
     /// One over the objects of the repository at `of`, whose remote is `address`. A bare remote
     /// name, which the configuration of `of` would resolve, is refused.
-    fn open(run: &Runner, borrowed: &Borrow, address: &str) -> Result<Self, Failure> {
+    fn open(run: &Runner, borrowed: Borrow, address: &str) -> Result<Self, Failure> {
         if is_remote_name(address) {
             return Err(format!(
                 "the checkpoint remote {address:?} is a name, which the copy's own configuration \
@@ -1310,10 +1319,11 @@ impl CleanRemote {
         }
         let Borrow {
             objects,
+            taken,
             common,
             format,
             tips,
-        } = borrowed.clone();
+        } = borrowed;
         let dir = tempfile::Builder::new()
             .prefix("ai6-remote-")
             .tempdir()
@@ -1328,6 +1338,7 @@ impl CleanRemote {
             ],
             dir,
             objects,
+            _taken: taken,
             // A shell command, given the borrowed repository as its argument.
             known: format!(
                 "core.alternateRefsCommand=cat '{}' #",
@@ -1450,7 +1461,7 @@ fn canonical(source: &str) -> Result<PathBuf, Failure> {
 fn source_of(run: &Runner, spec: &SafeHouseSpec, repository: &Path) -> Result<Place, Failure> {
     let top = top_of(repository)?;
     let of = Of::Copy(spec.repository.as_deref());
-    Place::open_on(&Dirs::at(&top)?, &top, repository, *run, of)?.with_refs()
+    Place::open_on(&Dirs::at(&top, run)?, &top, repository, *run, of)?.with_refs()
 }
 
 fn verify_base(
@@ -1860,7 +1871,7 @@ mod tests {
     /// The checkout at `repo` as a copy is made from it.
     fn source(repo: &Path) -> Place {
         let repo = git_path(repo.canonicalize().unwrap());
-        let dirs = Dirs::at(&repo).unwrap();
+        let dirs = Dirs::at(&repo, &Runner::default()).unwrap();
         Place::open_on(&dirs, &repo, &repo, Runner::default(), Of::Copy(None))
             .and_then(Place::with_refs)
             .unwrap()
@@ -2788,7 +2799,7 @@ mod tests {
         let fetched = {
             let clean = CleanRemote::open(
                 &Runner::default(),
-                &Borrow::of_place(&source(&other)).unwrap(),
+                Borrow::of_place(&source(&other)).unwrap(),
                 &saved.remote,
             )
             .unwrap();
