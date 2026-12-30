@@ -11,7 +11,7 @@ use crate::directorates::m::deliverables::Deliverable;
 use crate::directorates::registry::approvals::ThreadKind;
 use crate::directorates::registry::cables::CableDelivery;
 use crate::directorates::registry::referrals::Recommended;
-use crate::directorates::registry::runs::{Evidence, MissionVerdict};
+use crate::directorates::registry::runs::{Evidence, MissionVerdict, RunInput};
 
 /// A reply as a tool answers it: one line of JSON.
 #[cfg(feature = "cables-mcp")]
@@ -176,6 +176,10 @@ pub(in crate::station::server) struct RunDetail {
     pub(super) state: Option<String>,
     pub(super) agent: Option<String>,
     pub(super) brief: Option<BriefText>,
+    /// What a standing order's definition gave the Run: its revision and the Source items the
+    /// brief lists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) input: Option<RunInput>,
     pub(super) final_report: Option<String>,
     pub(super) deliverables: Vec<Deliverable>,
     /// What the Station derived the Mission to owe from what it did, apart from what was declared.

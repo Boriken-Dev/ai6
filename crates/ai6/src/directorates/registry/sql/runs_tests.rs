@@ -53,7 +53,7 @@ fn runs() -> Vec<RunRecord> {
         "deliverables": ["branch"], "derived": ["file:out.txt"], "claimed": ["comment"],
         "evidence": [{"deliverable": "branch", "result": "found", "detail": "there",
             "at": 1_766_000_006.0, "run": "run-1",
-            "collected": {"from": 1.5, "to": 2.5}}],
+            "collected": {"from": 1.5, "to": 2.5}, "older_than_input": 1_765_000_000.0}],
         "probe_requested": 1_766_000_007.0, "comments_through": "x\ty", "compacted_to": 12,
         "recommendation": {"verdict": "confirmed", "by": "charge:G", "at": 1_766_000_008.0},
         "starts": [{"at": 1_766_000_000.0, "handler": "claude", "station": "s-1",
@@ -62,7 +62,9 @@ fn runs() -> Vec<RunRecord> {
         "ran_on": {"revision": "4", "route": {"handler": "claude", "model": "opus"}},
         "restrictions": ["proposals", "secrets"],
         "loadouts": [{"id": "l", "revision": "r"}],
-        "brief": {"key": "m-1", "generation": 2}
+        "brief": {"key": "m-1", "generation": 2},
+        "input": {"definition": "d1", "sweep": {"source": "tracker", "listed": 2, "left_out": 1,
+            "through": {"updated": "2025-12-18T00:00:00Z", "item": "7"}}}
     });
     let bare = serde_json::json!({
         "id": "run-2", "mission_id": "m-1", "provider_id": null, "station": "s-2",
@@ -153,6 +155,7 @@ fn a_run_has_a_column_for_each_field_and_no_text_of_a_record() {
             "ran_on_handler",
             "account_pool",
             "brief_generation",
+            "input",
         ] {
             assert!(held.iter().any(|name| name == column), "{column}: {held:?}");
         }

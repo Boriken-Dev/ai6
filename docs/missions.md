@@ -732,6 +732,13 @@ deliverable written `accepts_prior:` before its kind (`accepts_prior:file:docs/r
 marked `prior` as its coverage; the default does not. `ai6ctl mission` and `ai6ctl missions probe` print `RUN`,
 `COLLECTED` and `FRESHNESS` beside each finding.
 
+**Older than the input.** A Run of a standing order records what it was given (`input`): the revision of
+the Sleeper's definition and, for one that sweeps a Source, which items its brief listed. A file or
+comment dated before the Run was given it carries `older_than_input`, that date: `ai6ctl` prints it with
+the finding, a charge reads it in `mission_detail` and Outer Office shows it with the evidence. It is a
+mark: the finding counts as it did, and whoever verifies decides. A file whose time a checkout or a copy
+set after the input is not marked, and a directory is never marked. A Run of any other brief has neither.
+
 A person who gives a verdict on a `verifying` Mission with `ai6ctl missions verdict` settles it the same
 way as `confirmed` or `failed-verification`; only `verify` redispatches. A standing order whose run is
 `verifying` waits for the decision like one that is held: its next window does not fire over it.

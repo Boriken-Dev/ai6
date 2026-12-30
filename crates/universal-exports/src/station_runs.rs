@@ -24,6 +24,7 @@ fn mission_run(record: &ai6::RunRecord) -> MissionRun {
             .and_then(|ran_on| ran_on.revision.clone()),
         restrictions: record.restrictions.clone(),
         loadouts: record.loadouts.clone(),
+        input: record.input.clone(),
         account: record.account.clone(),
         state: record
             .result

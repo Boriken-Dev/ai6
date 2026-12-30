@@ -3460,7 +3460,11 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     pub restrictions: Option<Vec<Restriction>>,   // what its Operation's exposure policy held an exposed Run to at the start (empty: none); absent before it was kept
     pub loadouts: Vec<RanLoadout>,                // each catalog entry the Run was handed, in the order combined, with its revision then; empty before it was kept, and on a Run handed none
     pub brief: Option<BriefGeneration>,   // the brief claim it was launched under; absent for a Mission with no brief
+    pub input: Option<RunInput>,          // what a standing order's definition gave it; absent for any other brief
 }
+#[non_exhaustive] pub struct RunInput { pub definition: String /* the Sleeper's fingerprint */, pub sweep: Option<OriginSweep> /* the Source items the brief lists */ }
+    // RunInput::new(definition, sweep); NewRunBuilder::input. The text of the list is the brief's.
+    // RunRecord::input_given() -> Option<f64>: `opened_at` of a Run with an `input`.
 #[non_exhaustive] pub struct BriefGeneration { pub key: String, pub generation: u32 }
     // The claim of a brief a Run works under (`RunRecord::brief`, absent for a Mission with no brief): the key and the lease's
     // `number`, which grows with every claim. new(key, generation), of(&Lease). The Registry refuses a Run's launch (`open_run`), renewal
@@ -3495,8 +3499,9 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
 #[non_exhaustive] pub struct Evidence { pub deliverable: Deliverable, pub result: ProbeResult,
     pub detail: String /* one line, data: may quote a tracker or server */, pub at: f64,
     pub run: Option<String> /* the Run (UID) whose look produced it */, pub collected: Option<Collected>,
-    pub prior: bool /* context carried over, marked */ }
-    // new(deliverable, result, detail, at) (no run: Freshness::Unattributed), .produced_by(run, from, to), .reused();
+    pub prior: bool /* context carried over, marked */,
+    pub older_than_input: Option<f64> /* the date of the file or comment found, when before `input_given`; a mark, never counted */ }
+    // new(deliverable, result, detail, at) (no run: Freshness::Unattributed), .produced_by(run, from, to), .reused(), .dated(Option<f64>, &RunRecord);
     // freshness(&RunRecord) -> Freshness; detail within evidence_detail_chars
 #[non_exhaustive] pub struct Collected { pub from: f64, pub to: f64 }   // Unix seconds; Collected::new
 #[non_exhaustive] pub enum Freshness { Fresh, Prior, OtherRun, Before, Unattributed }   // kebab-case; ai6_diptel::{from_word, word_of},

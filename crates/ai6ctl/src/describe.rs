@@ -424,6 +424,12 @@ fn mission_lines(found: &BoardMission, run: Option<&str>, now: f64, lines: &mut 
         if let Some(route) = &attempt.route {
             lines.push(("REVISION", format!("run {} route {route}", attempt.run_id)));
         }
+        if let Some(input) = &attempt.input {
+            lines.push((
+                "INPUT",
+                format!("run {} was given {}", attempt.run_id, given(input)),
+            ));
+        }
         if let Some(start) = attempt.starts.last() {
             lines.push((
                 "START",
@@ -456,18 +462,42 @@ fn mission_lines(found: &BoardMission, run: Option<&str>, now: f64, lines: &mut 
                 "nothing named to deliver".to_owned()
             } else {
                 format!(
-                    "{}; {} finding(s) from probes{}",
+                    "{}; {} finding(s) from probes{}{}",
                     attempt.deliverables.join(", "),
                     attempt.evidence.len(),
                     if attempt.evidence_flags.is_empty() {
                         String::new()
                     } else {
                         format!(", {} not fresh", attempt.evidence_flags.len())
+                    },
+                    match attempt
+                        .evidence
+                        .iter()
+                        .filter(|found| found.older_than_input.is_some())
+                        .count()
+                    {
+                        0 => String::new(),
+                        older => format!(", {older} older than the input"),
                     }
                 )
             },
         ));
     }
+}
+
+/// What a standing order's definition gave a run: its revision and the list its brief carries.
+pub(crate) fn given(input: &ai6::RunInput) -> String {
+    let definition = format!("definition {}", input.definition);
+    let Some(sweep) = &input.sweep else {
+        return definition;
+    };
+    let through = sweep.through.as_ref().map_or_else(String::new, |mark| {
+        format!(", through item {} of {}", mark.item, mark.updated)
+    });
+    format!(
+        "{definition}; {} item(s) of {} listed, {} left out{through}",
+        sweep.listed, sweep.source, sweep.left_out
+    )
 }
 
 fn run_of(id: &str, now: f64, reads: &Reads, lines: &mut Vec<Line>) {

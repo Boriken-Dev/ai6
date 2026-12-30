@@ -1386,6 +1386,17 @@ pub(super) async fn start_mission(
     if !ran_loadout.is_empty() {
         new_run = new_run.loadouts(ran_loadout.clone());
     }
+    // What a standing order's definition gave the Run; its evidence is read against this.
+    if let Some(origin) = state
+        .intake
+        .read_claimed(mission_id.as_str())
+        .ok()
+        .flatten()
+        .and_then(|brief| brief.data.sleeper)
+        && let Some(definition) = origin.definition
+    {
+        new_run = new_run.input(RunInput::new(definition, origin.sweep));
+    }
     if let Some(brief) = brief_claim(&state, &mission_id) {
         new_run = new_run.brief(brief);
     }
