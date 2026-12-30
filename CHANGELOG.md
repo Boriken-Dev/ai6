@@ -176,6 +176,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A gateway's first start reads a pages key kept as 32 raw bytes.** On loopback with no `[unex] station_token`, a `.key` that an earlier release left stopped the start with `stream did not contain valid UTF-8`; it is used as it is, as at every other start.
 - **A question a person wrote on waits for an answer.** A request a person sent back or wrote on, and nobody answered, is parked at its expiry with that as the reason, where its recommendation could be enacted or it was asked again. A request re-armed is back with the person.
 - **What a person rejected stands until a person opens the Report.** A question a charge asks again of that Report is parked at its expiry whatever it asks for, and shows who rejected the last one, when and their note, on the Green Ink page, on the Report, in `ai6ctl green-ink list` (`REJECTED_BEFORE`) and to the charge.
 - **A question whose Report was opened again leaves the inbox.** It is listed as expired with the reason, and re-arming it says that it is over.

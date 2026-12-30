@@ -1154,8 +1154,10 @@ fn hold_gateway_keys(
     use cabuya::auth::Method;
     use universal_exports::gateway_keys::{link_key, pages_key};
     // A first start keeps each key at the place it would be read from, so the next start finds it.
+    // A key file already there stays as nobody named it, so it is read in the form it has: the
+    // pages key may be 32 raw bytes, which are no text.
     let kept = |key: &ai6::bootstrap::GatewayKey| {
-        if make {
+        if make && !key.file().is_some_and(|file| file.is_file()) {
             ai6::bootstrap::GatewayKey::named(key.reference.clone())
         } else {
             key.clone()
@@ -2809,6 +2811,42 @@ mod tests {
             !first_start_sign_in(loopback, &proxied, &keys(false)),
             "a gateway reached through a proxy"
         );
+    }
+
+    #[test]
+    fn a_first_start_uses_a_pages_key_kept_as_32_raw_bytes_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = |name: &str| ai6::bootstrap::GatewayKey::unnamed_file(dir.path().join(name));
+        let keys = GatewayKeySettings {
+            agent_link: key("agent-link"),
+            browser_link: key("browser-link"),
+            liaison: key("liaison"),
+            pages: key(".key"),
+        };
+        // Bytes that are no UTF-8, as a random key's are.
+        let raw = [0xC3u8; 32];
+        std::fs::write(dir.path().join(".key"), raw).unwrap();
+        let settings = Settings {
+            located: ai6::bootstrap::Located::default(),
+        };
+        let start = || {
+            hold_gateway_keys(
+                &universal_exports::gateway_keys::BuiltInSecrets,
+                &settings,
+                &keys,
+                true,
+            )
+            .unwrap_or_else(|error| panic!("{error}"))
+        };
+        let first = start();
+        assert_eq!(
+            first.pages,
+            universal_exports::PagesKey::from_bytes(&raw).unwrap()
+        );
+        assert_eq!(std::fs::read(dir.path().join(".key")).unwrap(), raw);
+        // A key that was not there is still made, and the next start reads it.
+        assert!(dir.path().join("agent-link").is_file());
+        assert_eq!(start().agent_link.peer_id(), first.agent_link.peer_id());
     }
 
     #[test]
