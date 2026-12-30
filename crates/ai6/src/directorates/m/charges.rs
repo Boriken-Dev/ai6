@@ -131,9 +131,12 @@ pub struct ChargeDefinition {
     /// charge's own Agent. It never acts. Without one, the charge's Agent takes every wake.
     #[schema(title = "Triage Agent")]
     pub triage: Option<String>,
-    /// The catalog loadouts (`[loadout.<id>]`) the charge's own Runs are handed the environment
-    /// of, combined in the order listed: the tools of a charge are its own, and no Agent's record
-    /// names any. A loadout's secrets are never leased to a charge, which reads untrusted text.
+    /// The catalog loadouts (`[loadout.<id>]`) the charge's own Runs are handed, combined in the
+    /// order listed: their environment, and their secrets, leased as a Mission's Run is given them
+    /// and renewed while the charge runs. A change of one, or of a secret, opens the charge's
+    /// harness again. The tools of a charge are its own, so no server, overlay or sandbox of a
+    /// loadout is applied, and no Agent's record names any. The triage Agent gets the environment
+    /// alone.
     #[schema(title = "Loadouts", advanced, format = "record:loadouts")]
     #[map(default)]
     pub loadouts: Vec<String>,

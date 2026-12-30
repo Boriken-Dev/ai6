@@ -11,6 +11,7 @@ use coqui_acp_provider::{
 use guatiao::library::Object;
 
 use super::super::accounts::{self, Holder, Site};
+use super::super::credentials::ChargeSecrets;
 use super::super::ledger::{self, Standing};
 use super::super::{DaemonState, compaction, credentials, routes};
 use super::Live;
@@ -100,6 +101,8 @@ pub(super) struct Harnessed {
     clearance: String,
     /// The narrower clearances its handler can be held to, so the profile decides its tools.
     holds: Vec<&'static str>,
+    /// What it was given of the charge's loadouts, to tell when one of them or a secret changed.
+    secrets: ChargeSecrets,
 }
 
 /// What an Agent runs as: its handler, model and effort, after its route is applied.
@@ -118,6 +121,7 @@ impl Harnessed {
             ran_on: None,
             clearance: String::new(),
             holds: Vec::new(),
+            secrets: ChargeSecrets::default(),
             usage: std::sync::Mutex::new(UsageTracker::default()),
         }
     }
@@ -481,7 +485,7 @@ fn open(
     if let Some(on) = &on {
         environment.extend(on.route.env.values().clone());
     }
-    credentials::issue_for_charge(
+    let secrets = credentials::issue_for_charge(
         state,
         Holder {
             id: &key,
@@ -489,7 +493,7 @@ fn open(
         },
         &agent,
         on.as_ref(),
-        &charge.settings.loadouts,
+        (&charge.settings.loadouts, seat == Seat::Charge),
         Site {
             resuming: resume.is_some(),
             on_station: true,
@@ -625,6 +629,7 @@ fn open(
         Seat::Charge => standing(scope, &tools),
         Seat::Triage => triaging(scope, &tools),
     });
+    context.extend(secrets.told());
     let mission_id = MissionId::try_new(key.clone()).map_err(|error| error.to_string())?;
     let built = state
         .plugins
@@ -697,6 +702,7 @@ fn open(
                 let mut kept = Harnessed::new(run, handler, commands);
                 (kept.route, kept.shape, kept.ran_on) = (route_ran, shape_ran, Some(ran_on));
                 (kept.clearance, kept.holds) = (clearance.clone(), holds.clone());
+                kept.secrets = secrets;
                 return Ok((kept, Opened::Resumed));
             }
             Err(error) => format!("Run {run} did not resume: {error}"),
@@ -739,6 +745,7 @@ fn open(
         .map(|(mut kept, how)| {
             (kept.route, kept.shape, kept.ran_on) = (route_ran, shape_ran, Some(ran_on));
             (kept.clearance, kept.holds) = (clearance.clone(), holds.clone());
+            kept.secrets = secrets;
             (kept, how)
         });
     }
@@ -784,6 +791,7 @@ fn open(
     let mut kept = Harnessed::new(run, handler, commands);
     (kept.route, kept.shape, kept.ran_on) = (route_ran, shape_ran, Some(ran_on));
     (kept.clearance, kept.holds) = (clearance.clone(), holds.clone());
+    kept.secrets = secrets;
     Ok((kept, opened))
 }
 
@@ -1213,12 +1221,35 @@ fn take_unmasked(
         close_harness(harness.take());
         log.push(ChargeLogEntry::new("reopened", why, now));
     }
-    let mut opened = None;
-    let mode = state.station.limits().harness.compaction;
     let timeout = match seat {
         Seat::Charge => charge.settings.turn_timeout.get(),
         Seat::Triage => charge.settings.triage_turn_timeout.get(),
     };
+    // A harness's environment is set when it starts, so what changed in it needs another one.
+    if let Some(kept) = harness.as_ref()
+        && let Some(why) = credentials::charge_changed(
+            state,
+            (
+                Holder {
+                    id: &seat.key(live),
+                    operation: charge.scope.operation(),
+                },
+                &agent,
+            ),
+            &charge.settings.loadouts,
+            &kept.secrets,
+            timeout,
+        )
+    {
+        close_harness(harness.take());
+        log.push(ChargeLogEntry::new(
+            "reopened",
+            format!("{why}: its harness is opened again and resumes"),
+            now,
+        ));
+    }
+    let mut opened = None;
+    let mode = state.station.limits().harness.compaction;
     let limit = compaction_limit(state, charge, &agent);
     // What the first message of the turn is: the wake, after the logbook for a cleared session.
     let mut sent = prompt.to_owned();

@@ -26,6 +26,7 @@ impl AreaDesk {
             self.state.station.limits().node.repair_request_life.0,
         )
         .limited(&self.state.station.limits().node)
+        .masking(super::super::masker(&self.state, &self.actor()))
     }
 
     /// Asks `station`'s host for `ask` as this charge. Blocks.

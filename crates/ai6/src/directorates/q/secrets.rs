@@ -422,6 +422,30 @@ impl SecretLease {
         !state.revoked && Instant::now() < state.expires_at
     }
 
+    /// Whether a provider issued one of its values for a time of its own, which [`renew`](Self::renew) cannot extend.
+    #[cfg(feature = "daemon")]
+    pub(crate) fn provider_issued(&self) -> bool {
+        !self
+            .leased
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_empty()
+    }
+
+    /// Lets the lease last `ttl` from now, when its values were only read and it is not revoked.
+    #[cfg(feature = "daemon")]
+    pub(crate) fn renew(&self, ttl: Duration) {
+        if self.provider_issued() {
+            return;
+        }
+        let mut state = self.lock_state();
+        if !state.revoked
+            && let Some(until) = Instant::now().checked_add(ttl)
+        {
+            state.expires_at = until;
+        }
+    }
+
     /// Returns declared reference names, never their values.
     pub fn names(&self) -> Vec<String> {
         self.lock_state().values.keys().cloned().collect()

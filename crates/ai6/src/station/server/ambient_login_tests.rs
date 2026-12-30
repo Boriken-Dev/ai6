@@ -56,10 +56,11 @@ fn issue(state: &DaemonState, mission: &str, on: &OnRoute) -> Result<(), String>
         },
         &agent,
         Some(on),
-        &[],
+        (&[], true),
         HERE,
         &mut BTreeMap::new(),
     )
+    .map(drop)
 }
 
 #[test]

@@ -123,9 +123,9 @@ pub(super) fn check_review(
     check(&agent.id, "the login its review uses", &unreviewed)
 }
 
-/// Refuses the Run of a Mission whose `loadouts` join one that holds secrets with one that holds none and sets one of
-/// `unreviewed` in `environment`: what is joined with them says where the first one's secrets go. A variable that a
-/// loadout with secrets sets itself was judged beside them.
+/// Refuses the Run of a Mission, or the secrets of a charge, whose `loadouts` join one that holds secrets with one that
+/// holds none and sets one of `unreviewed` in `environment`: what is joined with them says where the first one's
+/// secrets go. A variable that a loadout with secrets sets itself was judged beside them.
 ///
 /// # Errors
 ///
@@ -156,8 +156,8 @@ pub(super) fn check_joined(
             .collect();
         if !moved.is_empty() {
             return Err(format!(
-                "loadout {:?}: {} may say where the secrets of loadout {:?}, which this Mission joins it with, are \
-                 sent, and nobody with the right to the secrets has saved it: have such a person save the record of \
+                "loadout {:?}: {} may say where the secrets of loadout {:?}, which it is joined with here, are sent, \
+                 and nobody with the right to the secrets has saved it: have such a person save the record of \
                  {:?}, or take it out",
                 loadout.id(),
                 moved.join(", "),

@@ -181,8 +181,36 @@ pub(super) struct Endpoint {
     context_instructions: Arc<OnceLock<()>>,
     /// Tool calls the server has answered since it started, for whoever asks if a turn acted.
     answered: Arc<AtomicU64>,
+    masker: Arc<OnceLock<Masker>>,
     exposure: ExposureGate,
     proposals: bool,
+}
+
+/// The ends of the names of the tools that act on a host with exactly the words they are given:
+/// `host_exec` and `station_host_exec`, and so on.
+const HOST_ACTS: [&str; 5] = [
+    "host_exec",
+    "host_read",
+    "host_write",
+    "host_list",
+    "host_terminal",
+];
+
+/// Replaces the secret values its Run holds in a text the Station would keep.
+pub(super) type Masker = crate::station::node::host::Mask;
+
+/// Applies `mask` to every string within `value`.
+fn mask_within(value: &mut serde_json::Value, mask: &Masker) {
+    match value {
+        serde_json::Value::String(text) => *text = mask(text),
+        serde_json::Value::Array(items) => {
+            items.iter_mut().for_each(|item| mask_within(item, mask));
+        }
+        serde_json::Value::Object(fields) => {
+            fields.values_mut().for_each(|item| mask_within(item, mask));
+        }
+        _ => {}
+    }
 }
 
 impl Endpoint {
@@ -227,6 +255,7 @@ impl Endpoint {
         let secret_desk = Arc::new(OnceLock::new());
         let context_instructions = Arc::new(OnceLock::new());
         let answered = Arc::new(AtomicU64::new(0));
+        let masker: Arc<OnceLock<Masker>> = Arc::new(OnceLock::new());
         let token = coqui_access_kit::secret::generate("").map_err(std::io::Error::other)?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let address = listener.local_addr()?;
@@ -253,6 +282,7 @@ impl Endpoint {
                 let context_instructions = context_instructions.clone();
                 let identity = identity.clone();
                 let answered = answered.clone();
+                let masker = masker.clone();
                 move || {
                     Ok(CableTools::new(
                         relay.clone(),
@@ -277,7 +307,8 @@ impl Endpoint {
                         secret_desk.clone(),
                         context_instructions.clone(),
                     )
-                    .counting(answered.clone()))
+                    .counting(answered.clone())
+                    .masking(masker.clone()))
                 }
             },
             Arc::new(LocalSessionManager::default()),
@@ -315,9 +346,16 @@ impl Endpoint {
             secret_run: None,
             context_instructions,
             answered,
+            masker,
             exposure,
             proposals: allow_mission_proposals,
         })
+    }
+
+    /// Replaces, with `mask`, the secret values the Run writes in a tool call: what it files, sends
+    /// or notes holds none. A host act does what was asked and masks its own record.
+    pub(super) fn mask_calls(&self, mask: Masker) {
+        let _ = self.masker.set(mask);
     }
 
     /// How many tool calls this endpoint has answered since it started: a refusal a tool gives
@@ -2376,6 +2414,8 @@ struct CableTools {
     context_instructions: Arc<OnceLock<()>>,
     /// Tool calls the router has answered, counted by the endpoint that serves this one.
     answered: Arc<AtomicU64>,
+    /// What replaces its Run's secret values in what it says to a tool, once the endpoint has it.
+    masker: Arc<OnceLock<Masker>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -2430,6 +2470,7 @@ impl CableTools {
                 triage_desk,
                 context_instructions,
                 answered: Arc::default(),
+                masker: Arc::default(),
                 tool_router: Self::verdict_router(),
             };
         }
@@ -2457,6 +2498,7 @@ impl CableTools {
                 triage_desk,
                 context_instructions,
                 answered: Arc::default(),
+                masker: Arc::default(),
                 tool_router: Self::plan_router(),
             };
         }
@@ -2484,6 +2526,7 @@ impl CableTools {
                 triage_desk,
                 context_instructions,
                 answered: Arc::default(),
+                masker: Arc::default(),
                 tool_router: Self::triage_router(),
             };
         }
@@ -2571,6 +2614,7 @@ impl CableTools {
             triage_desk,
             context_instructions,
             answered: Arc::default(),
+            masker: Arc::default(),
             tool_router,
         }
     }
@@ -2578,6 +2622,12 @@ impl CableTools {
     /// Counts into `answered` the calls this server answers.
     fn counting(mut self, answered: Arc<AtomicU64>) -> Self {
         self.answered = answered;
+        self
+    }
+
+    /// Masks each call with `masker`, once it is set.
+    fn masking(mut self, masker: Arc<OnceLock<Masker>>) -> Self {
+        self.masker = masker;
         self
     }
 
@@ -2610,9 +2660,17 @@ impl ServerHandler for CableTools {
 
     async fn call_tool(
         &self,
-        request: rmcp::model::CallToolRequestParams,
+        mut request: rmcp::model::CallToolRequestParams,
         context: rmcp::service::RequestContext<rmcp::RoleServer>,
     ) -> Result<rmcp::model::CallToolResponse, rmcp::ErrorData> {
+        if let Some(mask) = self.masker.get()
+            && !HOST_ACTS.iter().any(|act| request.name.ends_with(act))
+            && let Some(arguments) = request.arguments.as_mut()
+        {
+            arguments
+                .values_mut()
+                .for_each(|value| mask_within(value, mask));
+        }
         // A triage Agent's endpoint answers any tool it lacks with why, rather than as unknown.
         if self.triage_desk.get().is_some() && !self.tool_router.has_route(&request.name) {
             return Ok(

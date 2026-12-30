@@ -668,6 +668,17 @@ pub(super) fn run_key(scope: &ChargeScope) -> String {
     format!("charge--{safe}")
 }
 
+/// Replaces the secret values that the Run of the charge `actor` names (`charge:<scope>`) holds, in what is kept of
+/// what it did.
+pub(super) fn masker(state: &DaemonState, actor: &str) -> crate::station::node::host::Mask {
+    let key = actor
+        .strip_prefix("charge:")
+        .and_then(|scope| scope.parse().ok())
+        .map_or_else(|| actor.to_owned(), |scope| run_key(&scope));
+    let state = state.clone();
+    Arc::new(move |text| super::credentials::mask(&state, &key, text))
+}
+
 /// Whether this Station may run `charge`: M's on the Headquarters Station, an Operation's on an
 /// execution Station the Operation allows, a Station's on itself.
 fn may_run(state: &DaemonState, charge: &Charge, headquarters: bool) -> bool {
@@ -1137,6 +1148,8 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
             .await
             {
                 Ok(endpoint) => {
+                    let mask = masker(state, &format!("charge:{}", charge.scope));
+                    endpoint.mask_calls(mask);
                     if station_tools {
                         endpoint.open_station_tools(super::head_of_station::Desk::new(
                             state.clone(),

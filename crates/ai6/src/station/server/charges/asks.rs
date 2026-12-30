@@ -167,7 +167,10 @@ impl Judge {
     fn audit(&self, asked: &Asked, refusal: Option<&str>) -> std::io::Result<()> {
         let limit = self.state.station.limits().node.command_audit_bytes as usize;
         let verb = asked.verb.unwrap_or("tool");
-        let act = Act::new(&self.actor, &self.state.station_id, verb, &asked.words).limit(limit);
+        // A command names what it uses, and may hold a secret the charge was given.
+        let mask = super::masker(&self.state, &self.actor);
+        let words: Vec<String> = asked.words.iter().map(|word| mask(word)).collect();
+        let act = Act::new(&self.actor, &self.state.station_id, verb, &words).limit(limit);
         // The decision stands first and the reason last: a cut takes the end of the reason.
         let decision = if refusal.is_some() {
             "refused"
@@ -176,7 +179,8 @@ impl Judge {
         };
         let mut beside = format!(
             "decision={decision} tool={:?} kind={:?}",
-            asked.tool, asked.kind
+            mask(&asked.tool),
+            asked.kind
         );
         if let Some(reason) = refusal {
             beside.push_str(" reason=");
