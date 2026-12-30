@@ -104,6 +104,17 @@ kinds that are Outer Office's own (views, proposals, cards, her avatar and Markd
 renderer in each of the two files. `chat_look.dart` makes the `ChatLook` of each side from `OoTokens`.
 A widget the package provides is not kept here; a gap is a change in coqui-acp.
 
+Markdown is drawn by one reader, caney's, through `OoMarkdown` (`lib/shell/oo_markdown.dart`, over the package's `AgentMarkdown`):
+- The text is a stranger's. Nothing in it is fetched (no `picture`), a link to a file only shows its address (no `onFile`), and it goes
+  through `revealInvisible` first. An `app:/` link that `OoRoute` reads opens in the app; any other address is shown before it opens,
+  but for `https` on one of the document's `trackers`.
+- `webLinks: false` (Moneypenny's answers, her views, an attached Run) is the reader's `opensLinks: false`: an address outside the app is
+  shown and copied, and nothing opens it. Both chats draw every Markdown entry themselves, so that it holds for all of them
+  (`test/closed_links_test.dart` holds both).
+- References become `MarkdownWords`, kept in the state and made again only when where they lead changes: other objects build every block again.
+- The reader's text is a kind of `RichText`: a test finds it with `findRichText: true`, in a check that a text is absent too, and
+  `test/reader_support.dart` presses a link by its words.
+
 A message written while a permission request waits is held in the app (`WaitingMessages`, `lib/assistant/waiting_messages.dart`;
 `Attachment.waiting` and `AssistantController.waiting`), since neither the Station nor the gateway can give one back. It is
 drawn by the package's `QueuePanel`, and only the end of the turn sends it. A Mission's Run sends no `turn` frame
@@ -170,8 +181,11 @@ whose origin is not `https://` and the relying party ID is refused before the pr
   floats (`ChatLayout.floating`, `lib/assistant/chat_float.dart`) and says why once.
 - Native desktop windows are a separate, experimental Flutter feature. Opening or closing
   a Run window must not start, resume or stop its Run.
-- A Run's window opens through `openAppWindow` (`lib/shell/app_window.dart`), Moneypenny's through
-  caney's `AppWindows`. Moneypenny's conversation and layout live
+- A Run's window (`openRunWindow`, `lib/shell/missions_board.dart`) and Moneypenny's open through caney's `AppWindows`.
+  On the desktop `WindowPlaces` keeps their size and place, the main window's and which Runs were open, in the preference
+  `oo.windows` (`lib/shell/window_store.dart`). `RunWindowRequest.args` are written there: IDs only. The Runs' windows open again
+  once, after the sign-in and the first reading of the board, where the person may read the Run (`_tendRunWindows`,
+  `lib/shell/app_shell.dart`). Moneypenny's comes back with her layout. Her conversation and layout live
   in one `MoneypennyChat` per sign-in (`lib/assistant/chat_layout.dart`), so every layout
   and window shows the same conversation and only one `AssistantPanel` is mounted at a time.
   Her shortcuts are one `HardwareKeyboard` handler in `ChatShell`, which also serves her
@@ -197,7 +211,8 @@ whose origin is not `https://` and the relying party ID is refused before the pr
   is withdrawn before the app ends. A click id is looked up (`ApprovalsTarget`, `ConversationTarget`), never trusted.
 - A Runs address that names a Run does not filter the list: its `operation_id` says where the Run is, and the list is
   `runsListRoute` (what the board remembers of the person's last list with no Run open). Read and write the list through it.
-- A word an Agent wrote is drawn through `revealInvisible` (a request's `shownAgent`, `shownKind`, `shownTarget`).
+- A word an Agent wrote is drawn through `revealInvisible` (a request's `shownAgent`, `shownKind`, `shownTarget`): the gateway's own list
+  (`isInvisible`), and then what caney's `showHidden` knows beside it.
   An Agent's form keeps its own words, which are sent back, and says above itself what hides in them. A test that puts
   such a character in a fake gateway's answer sends it as UTF-8 bytes: `http.Response` from a string is Latin-1.
 - On a phone an open Run takes the top bar: `OoShell.barFor` with `RunPhoneBar` (`lib/shell/run_phone_bar.dart`), while
@@ -288,7 +303,10 @@ Copying, counts and a refused window (caney `624a63d`):
   that is no secret (`textInNotice`). A value the person is to copy is drawn by `OoShownValue` with an `OoCopyTarget` that the
   button is given too: on a refusal the value becomes a selected, focused, read-only field and `OoNotCopied` says so under it.
   `OoShownOnceDialog` is the dialog of a secret shown once (a key, a new password). A test in `test/not_copied_test.dart` refuses
-  the clipboard and looks at what is drawn and that the secret is in no notice or its semantics.
+  the clipboard and looks at what is drawn and that the secret is in no notice or its semantics. What is no secret takes caney's
+  `CopyButton` or `CopyableText`.
+- Removing, revoking and forgetting ask through caney's `confirmRemoval` on the screens that draw Markdown; its other button is **Keep it**,
+  and neither takes a press in the first half second, so a test pumps 600 ms before it presses.
 - `OoShell.counts` gives a section's entry its `badge` (`attentionCount` in `lib/shell/attention_counts.dart`): the open items of the
   attention summary that route to the page (Green Ink counts only those the gateway says need a person, `Attention.needsPerson`; the
   gateway's word, never the app's, says which an item or a Run is: `RunSummary.attention`, `runGroupOf`). Runs open in groups

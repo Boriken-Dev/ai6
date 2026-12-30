@@ -4,7 +4,8 @@ A brief, a green ink request, a held brief, a Mission's reviews, a charge's repo
 its charge's) and a [Report](reports.md) are texts people read, so the gateway serves each as a
 **document**: Markdown with frontmatter the gateway writes, and the references in it resolved for
 the person asking. Outer Office renders them; `Accept: text/markdown` gives the Markdown alone, for
-a download or an agent.
+a download or an agent. In Outer Office a link shows its address before it opens, unless it leads to a page of
+the app or, over `https`, to one of the document's trackers.
 
 ## The shape
 

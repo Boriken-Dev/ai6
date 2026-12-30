@@ -11,9 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **Secret providers of Guácara.** A Station and the gateway load a library of its kind `guacara_secrets` as a secret provider: `[secret_provider.<name>]` names it, a secret's `key` is the item's ID or exact title, and `field` its field. One that asks another machine needs its address, or `ask_this_machine = true` to ask the Guácara on the Station's own machine: off by default, reported by the policy (`facts.secrets.providers_asking_this_machine`), and turned on only with `config.manage` on `config:secret`.
 - **A loadout can be opened to Operations.** `operations` on a loadout names where whoever may file a Mission may ask for it, and `description` says what it is for. They read those two and nothing of what it holds, with `ai6ctl loadouts open --operation ID` or `GET /v1/user/operations/{id}/loadouts`. Unset opens it to none, and one that names a secret still takes `config.read`.
+- **Outer Office on the desktop opens its windows where they were.** The main window, Moneypenny's and a Run's keep their size and place, and the Runs that were open in windows open again after you sign in.
 
 ### Changed
 
+- **Outer Office draws every Markdown text the same way,** with caney's reader: Reports are drawn as Markdown too. A link shows its address before it opens; in Moneypenny's answers and a Run's chat an address outside the app can be read and copied, not opened.
 - **The host's own accounts need a PAM `account` line.** `coqui_access_system` now asks PAM, at every lookup, whether an account may sign in: the service's file (`/etc/pam.d/coqui-access`, or what `pam_service` names) needs an `account` line as well as its `auth` line, and `account_check = "off"` asks nothing. [The host's own accounts](https://boriken-dev.github.io/ai6/access/#the-hosts-own-accounts) has what else changes for a gateway that is not root, and for SSSD.
 - **A refused access provider no longer stops the gateway, the directory's included.** It is left out, the start and the findings say what its provider says of it, and the gateway serves.
 - **A node is not dialed at `serial://`.** A Theater's `access.node.endpoint` takes `tcp://`, `ws://`, `wss://`, `webtransport://` or `pipe://`, and a record naming `serial://` is refused.

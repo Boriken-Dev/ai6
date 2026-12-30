@@ -344,6 +344,10 @@ equal to the `unex` record's `route_text_bytes`, or her links that one accepts a
 does not show as a refused view. The operator
 menu on desktop writes `[unex] url` back in the format the file declares, keeping its `#!`
 line, its comments and every other program's section. The address applies at the next start.
+On the desktop the windows open where they were: the app keeps their size and place on this computer, and the Runs that
+were open in windows open again after the sign-in. `window_width` and `window_height` hold for
+Moneypenny's window until you change it.
+
 Account → Preferences draws `[oo]` from the same generated schema on both desktop and web.
 Saving writes the person's record at the gateway and applies appearance choices and the notices at
 once. Sign in again to apply all settings. The deployment controls `[oo.assets]` before sign-in.

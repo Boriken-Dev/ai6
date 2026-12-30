@@ -469,7 +469,7 @@ Disk use on the build host has doubled since Monday.
 The text stays the record. A Report with a view has no other member for it: the fence is part of
 `text`, kept, listed, searched and exported as written, and a Report without one is stored and
 served exactly as before. Outer Office draws the view where the fence is, and the words around it
-as they are. A fence nested in another, one never closed and one indented four spaces are text.
+as Markdown. A fence nested in another, one never closed and one indented four spaces are text.
 
 A view is held to what `show` is held to, in both places it can be refused:
 
