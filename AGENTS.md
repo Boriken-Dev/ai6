@@ -32,11 +32,16 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo clippy -p ai6 --no-default-features -- -D warnings
 cargo check -p ai6 --features postgres --lib
 cargo check -p ai6 --features sqlite --lib
+cargo build -p ai6 -p ai6-agent-acp -p ai6-terminal-pipe -p ai6-safehouse-git --features ai6/cli
 cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 pwsh -File tools/public-api.ps1 -Mode check
 cargo run -p ai6 --features cli --example settings_reference -- --check
 ```
+
+No test starts Cargo. Some tests of `ai6` and `universal-exports` start another package's program:
+the `cargo build` line builds them, into the profile the tests run from (add `--release` for a
+release run), and a test that finds one missing fails with the command.
 
 The settings tables in `docs/` and Outer Office's copy of `[oo]` are generated from the settings'
 structs; that command fails when one differs, and without `--check` it writes them.

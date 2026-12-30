@@ -16,35 +16,10 @@ use axum::response::{IntoResponse, Response};
 
 use crate::Gateway;
 use crate::controls::tests::{ROLES, STATION_TOKEN, served_configured};
+use crate::test_programs::{built, profile_directory, program};
 
 /// Generous: the Station starts, links and runs its fake agent on a loaded runner.
 const PATIENCE: Duration = Duration::from_secs(180);
-
-/// Builds with Cargo, which puts the output in the target directory this test was built into.
-pub(crate) fn build(args: &[&str]) {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let status = Command::new(cargo)
-        .arg("build")
-        .args(args)
-        .status()
-        .unwrap_or_else(|error| panic!("cargo build {args:?} could not start: {error}"));
-    assert!(status.success(), "cargo build {args:?} failed");
-}
-
-/// The profile directory (`debug` or `release`) above this test binary, where Cargo put the
-/// binaries and provider libraries built for it.
-pub(crate) fn profile_directory() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    exe.ancestors()
-        .skip(1)
-        .find(|directory| {
-            directory
-                .file_name()
-                .is_some_and(|name| name == "debug" || name == "release")
-        })
-        .map(Path::to_path_buf)
-        .expect("the test binary runs from a profile directory")
-}
 
 /// Stops the Station however the test ends, and shows its log when the test failed.
 struct Station(Child, PathBuf);
@@ -106,20 +81,15 @@ fn git(repo: &Path, args: &[&str]) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_station_s_run_reaches_the_gateway_on_the_link_with_http_publishing_refused() {
-    // One build, so the Station and the providers it loads share one set of features: the acp
-    // handler and its fake agent, the pipe terminal it needs, and the git safe house.
-    build(&[
-        "-p",
-        "ai6",
-        "-p",
-        "ai6-agent-acp",
-        "-p",
-        "ai6-terminal-pipe",
-        "-p",
-        "ai6-safehouse-git",
-        "--features",
-        "ai6/cli",
-    ]);
+    let ai6 = program("ai6");
+    let agent = program("ai6-acp-fake-agent");
+    for library in ["ai6_agent_acp", "ai6_terminal_pipe", "ai6_safehouse_git"] {
+        built(&format!(
+            "{}{library}{}",
+            std::env::consts::DLL_PREFIX,
+            std::env::consts::DLL_SUFFIX
+        ));
+    }
     let profile = profile_directory();
 
     // The gateway, with its link key, served behind a layer that refuses HTTP publication.
@@ -184,7 +154,7 @@ async fn a_station_s_run_reaches_the_gateway_on_the_link_with_http_publishing_re
         cfg.join("agents.toml"),
         format!(
             "[agent.a_link]\nhandler = \"acp\"\n\n[agent.a_link.handler_settings]\ncommand = {:?}\n",
-            profile.join("ai6-acp-fake-agent").display().to_string()
+            agent.display().to_string()
         ),
     )
     .unwrap();
@@ -206,7 +176,7 @@ async fn a_station_s_run_reaches_the_gateway_on_the_link_with_http_publishing_re
     let log = work.path().join("station.log");
     let state = work.path().join("state");
     let _station = Station(
-        Command::new(profile.join("ai6"))
+        Command::new(&ai6)
             .args(["serve", "--config"])
             .arg(&bootstrap)
             .arg("--state-dir")

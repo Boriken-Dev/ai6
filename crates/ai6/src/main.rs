@@ -1191,8 +1191,22 @@ fn install_logging() {
         .init();
 }
 
+/// The stack Linux gives a main thread. Windows gives one 1 MB, which a debug build overflows.
+const COMMAND_STACK: usize = 8 * 1024 * 1024;
+
+fn main() -> ExitCode {
+    std::thread::Builder::new()
+        // The name a panic's message gives.
+        .name("main".to_owned())
+        .stack_size(COMMAND_STACK)
+        .spawn(command_line)
+        .expect("the thread of the command line starts")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn command_line() -> ExitCode {
     install_logging();
     let command = Cli::parse().command;
     let opens = command.opens();
