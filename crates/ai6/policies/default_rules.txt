@@ -467,6 +467,7 @@ unex account_sign_ins.message_bytes
 unex account_sign_ins.per_person
 unex attach.backlog
 unex attach.clients
+unex attach.conversation_turns
 unex attach.detach_wait
 unex attach.prompt_bytes
 unex attach.queue

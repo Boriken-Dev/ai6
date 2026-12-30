@@ -109,6 +109,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "attach.queue" = { expect = "at_least", value = "256", note = "Requests waiting for a Station: a value above 256, or no bound, lets more through than the default does" }
 "attach.backlog" = { expect = "at_least", value = "1024", note = "Frames queued for one person: a value above 1024, or no bound, lets more through than the default does" }
 "attach.prompt_bytes" = { expect = "at_least", value = "16384", note = "Longest prompt: a value above 16384, or no bound, lets more through than the default does" }
+"attach.conversation_turns" = { expect = "at_least", value = "20", note = "Turns on a page of a charge's chat: a value above 20, or no bound, lets more through than the default does" }
 "attach.socket_bytes" = { expect = "at_least", value = "1048576", note = "Largest frame the socket takes: a value above 1048576, or no bound, lets more through than the default does" }
 "attach.detach_wait" = { expect = "at_least", value = "30s", note = "Detach waits for the Station: a value above 30s, or no bound, lets more through than the default does" }
 "login.name_bytes" = { expect = "at_least", value = "64", note = "Longest account name counted: a value above 64, or no bound, lets more through than the default does" }
