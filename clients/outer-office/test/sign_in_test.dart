@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/oo_freshness.dart';
+import 'package:outer_office/shell/overview_page.dart';
 import 'package:outer_office/shell/sign_in_page.dart';
 import 'package:outer_office/shell/top_bar.dart';
 import 'package:outer_office/theme/oo_decor.dart';
@@ -154,7 +155,7 @@ void main() {
         expect(login.headers.containsKey('authorization'), isFalse);
         expect(board.accessToken, 'user-token');
         expect(find.byType(SignInPage), findsNothing);
-        expect(find.text('Command overview'), findsWidgets);
+        expect(find.byType(OverviewPage), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
 
