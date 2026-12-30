@@ -43,6 +43,7 @@
             "string",
             "null"
           ],
+          "format": "folder-path",
           "title": "Checkout path",
           "description": "The project's checkout on the Station, such as /srv/projects/alpha. Leave it empty for work on a Theater.",
           "x-section": "checkout"
@@ -8104,6 +8105,7 @@
             "string",
             "null"
           ],
+          "format": "folder-path",
           "title": "Working directory",
           "description": "The directory a remote-hands Mission works in when its Operation names none."
         },
@@ -8126,6 +8128,7 @@
                 "string",
                 "null"
               ],
+              "format": "folder-path",
               "title": "State directory",
               "description": "The runner's state directory on the Theater."
             },
@@ -8513,6 +8516,7 @@
             "string",
             "null"
           ],
+          "format": "folder-path",
           "title": "Path",
           "description": "A directory on the Station, absolute or relative to the configuration directory."
         },
@@ -8918,6 +8922,7 @@
                   "string",
                   "null"
                 ],
+                "format": "folder-path",
                 "title": "Directory",
                 "description": "The directory of the login, for the kinds that use one."
               },
@@ -11849,7 +11854,7 @@
                 "string",
                 "null"
               ],
-              "format": "path",
+              "format": "file-path",
               "title": "Certificate clients see",
               "description": "The PEM file of the certificate clients see, its own certificate first: the proxy's where a proxy ends TLS. A client binds its ticket to that certificate, so a ticket relayed from another server is refused. The file is read again when it changes, so a renewed certificate needs no restart; naming another file does. Default: none, and then the provider's `channel_binding` must be `off`, or this way in is left out."
             },

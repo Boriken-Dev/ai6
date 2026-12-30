@@ -161,7 +161,7 @@ pub(crate) struct RunnerForm {
     #[schema(title = "Command")]
     command: Option<String>,
     /// The runner's state directory on the Theater.
-    #[schema(title = "State directory")]
+    #[schema(title = "State directory", format = "folder-path")]
     state_dir: Option<String>,
     /// Directories or library files on the Theater that the runner loads providers from.
     #[schema(title = "Provider paths")]
@@ -242,7 +242,7 @@ pub(crate) struct TheaterForm {
     #[map(default)]
     harnesses: Vec<String>,
     /// The directory a remote-hands Mission works in when its Operation names none.
-    #[schema(title = "Working directory")]
+    #[schema(title = "Working directory", format = "folder-path")]
     workdir: Option<String>,
     /// The runner that supervises harnesses on the Theater.
     #[schema(title = "Runner", advanced)]
@@ -346,7 +346,7 @@ pub(crate) struct OverlayForm {
     #[schema(title = "Source")]
     source: Option<String>,
     /// A directory on the Station, absolute or relative to the configuration directory.
-    #[schema(title = "Path")]
+    #[schema(title = "Path", format = "folder-path")]
     path: Option<String>,
     /// The digest the overlay must have.
     #[schema(title = "Pinned to")]
@@ -496,7 +496,7 @@ pub(crate) struct AccountForm {
     #[schema(title = "Secret", format = "record:secrets")]
     secret: Option<String>,
     /// The directory of the login, for the kinds that use one.
-    #[schema(title = "Directory")]
+    #[schema(title = "Directory", format = "folder-path")]
     dir: Option<String>,
     /// The variable the credential is delivered in, when not the kind's own.
     #[schema(title = "Environment variable")]

@@ -1279,7 +1279,7 @@ pub struct UnexNegotiate {
     /// client binds its ticket to that certificate, so a ticket relayed from another server is refused. The file is read
     /// again when it changes, so a renewed certificate needs no restart; naming another file does. Default: none, and then
     /// the provider's `channel_binding` must be `off`, or this way in is left out.
-    #[schema(title = "Certificate clients see", format = "path")]
+    #[schema(title = "Certificate clients see", format = "file-path")]
     pub binding_certificate: Option<String>,
     /// Longest time the first token of such a sign-in lasts, however long the ticket or the gateway would let it;
     /// `none` leaves those two alone.

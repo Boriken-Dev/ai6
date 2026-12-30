@@ -522,7 +522,7 @@ pub struct RegistrySettings {
 #[map(deny_unknown_fields)]
 pub struct IdentitySettings {
     /// The directory holding `identity.pem` and `peers/`. Default: the state directory.
-    #[schema(title = "Identity directory")]
+    #[schema(title = "Identity directory", format = "folder-path")]
     pub dir: Option<PathBuf>,
 }
 
@@ -550,7 +550,7 @@ pub struct PluginSettings {
 pub struct SecretSettings {
     /// The directory a relative secret file is read from. Default: `secrets` beside the
     /// bootstrap file, else in the user's configuration directory.
-    #[schema(title = "Secrets directory")]
+    #[schema(title = "Secrets directory", format = "folder-path")]
     pub dir: Option<PathBuf>,
 }
 
@@ -564,7 +564,7 @@ pub struct StationSettings {
     #[schema(title = "Station ID")]
     pub id: Option<String>,
     /// Where the Station keeps its state. Default: the platform's state directory.
-    #[schema(title = "State directory")]
+    #[schema(title = "State directory", format = "folder-path")]
     pub state_dir: Option<PathBuf>,
     /// The Station's private listener. Default: 127.0.0.1:7081.
     #[schema(title = "Listener")]
@@ -665,7 +665,7 @@ pub struct AccessSettings {
 #[map(deny_unknown_fields)]
 pub struct PagesSettings {
     /// Where pages are kept. Default: `pages` in the gateway's state directory.
-    #[schema(title = "Pages directory")]
+    #[schema(title = "Pages directory", format = "folder-path")]
     pub dir: Option<PathBuf>,
     /// The pages' own origin, such as `https://pages.example.net`, served by a second
     /// listener that holds only page routes. Default: none, so pages share the API's origin by
@@ -686,10 +686,10 @@ pub struct PagesSettings {
 pub struct UnexTlsSettings {
     /// A PEM file of the gateway's certificate and its chain. Default: none; the gateway serves
     /// plain HTTP for a reverse proxy, and with `key` both are needed.
-    #[schema(title = "The gateway's certificate")]
+    #[schema(title = "The gateway's certificate", format = "file-path")]
     pub certificate: Option<PathBuf>,
     /// A PEM file of the certificate's private key. Default: none.
-    #[schema(title = "The certificate's key")]
+    #[schema(title = "The certificate's key", format = "file-path")]
     pub key: Option<PathBuf>,
 }
 
@@ -755,7 +755,11 @@ pub struct UnexSettings {
     pub url: Option<String>,
     /// A PEM file of certificate authorities its clients trust for Universal Exports besides the
     /// public roots. Default: the public roots alone.
-    #[schema(title = "More certificate authorities to trust", destination)]
+    #[schema(
+        title = "More certificate authorities to trust",
+        format = "file-path",
+        destination
+    )]
     pub ca_file: Option<PathBuf>,
     /// The operator CLI's client certificate selection: auto, none, a thumbprint or subject
     /// query. The private key stays in the operating system's keystore. Default: auto, a sole
@@ -806,7 +810,7 @@ pub struct UnexSettings {
     pub factor_key_min_bytes: Option<u64>,
     /// Where it keeps its state: verified copies of provider libraries, and the Registry when
     /// nothing else names one. Default: the platform's state directory.
-    #[schema(title = "Gateway state directory")]
+    #[schema(title = "Gateway state directory", format = "folder-path")]
     pub state_dir: Option<PathBuf>,
     /// The key the gateway proves itself with to the relays of people's own agents (Noise, the PEM
     /// text of a PKCS#8 key), a reference to the secret that holds it. Gateways that serve the
@@ -821,7 +825,10 @@ pub struct UnexSettings {
     /// holds no bearer or secret of a person in the clear. Made the first time, readable by its
     /// owner alone; gateways behind one address must share it, or a gateway cannot open what
     /// another sealed. Default: `relay-key` in the gateway's state directory.
-    #[schema(title = "The gateway's key for mail between gateways")]
+    #[schema(
+        title = "The gateway's key for mail between gateways",
+        format = "file-path"
+    )]
     pub relay_key: Option<PathBuf>,
     /// The Noise key used on browser links (the PEM text of a PKCS#8 key), a reference to the
     /// secret that holds it. Replicas behind one origin share this key. Default: the `file`
@@ -969,7 +976,7 @@ pub struct Bootstrap {
     pub station: StationSettings,
     /// The system file of policy limits, a path and nothing more, so this file still only reaches the
     /// Registry. Default: `policies.cfg` beside this file, when it exists.
-    #[schema(title = "System policy limits")]
+    #[schema(title = "System policy limits", format = "file-path")]
     pub policies_file: Option<PathBuf>,
     /// `[oo]`: Outer Office's settings ([`oo::OoSettings`]). No Rust program reads them;
     /// [`public`] copies what a web page needs.

@@ -2399,7 +2399,7 @@ pub(crate) struct OperationDefinition {
 
     /// The project's checkout on the Station, such as /srv/projects/alpha. Leave it empty for
     /// work on a Theater.
-    #[schema(title = "Checkout path", section = "checkout")]
+    #[schema(title = "Checkout path", format = "folder-path", section = "checkout")]
     path: Option<String>,
     /// Where the project's repository is read from, such as `https://git.example.com/team/alpha`:
     /// an `https` or `ssh` address with no password or token, and a plain user only in an `ssh` one (the Station's own credentials
