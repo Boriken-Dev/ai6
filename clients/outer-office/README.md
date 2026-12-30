@@ -374,8 +374,9 @@ file is ignored by git), and with the debug key without it; `flutter build apk -
 The first start asks for the gateway's address (a name alone is taken for `https`), tries it and
 keeps it; a build with `--dart-define=OO_API=...` asks nothing. The sign-in page changes it. The
 token is kept encrypted under a key of Android's keystore and renewed at the next start; signing out
-deletes it. A certificate the device does not trust is refused and said so. An authority a person
-added to Android's own settings is not read by the app.
+deletes it. The app trusts what Android does, the authorities a person added in Android's
+settings included, read at start and again on the way back to the app. A certificate the device does
+not trust is refused, and the page names its issuer and says where to add that authority.
 
 Sign-in is by password and second code. Passkeys, a browser sign-in that returns to the app,
 saving a document as a file, pasting a picture from the clipboard, notices while away and windows of

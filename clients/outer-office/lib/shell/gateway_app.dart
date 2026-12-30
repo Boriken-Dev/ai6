@@ -180,7 +180,7 @@ class _GatewayAddressPageState extends State<GatewayAddressPage> {
       await client.get(origin.resolve('/v1/auth/methods')).timeout(_wait);
     } on Object catch (error) {
       refused = isCertificateRefusal(error)
-          ? certificateRefusedWords
+          ? certificateRefusedWords(await certificateIssuer(origin))
           : 'Nothing answered at ${origin.authority}. Check the address and that this device '
                 'can reach it.';
     } finally {

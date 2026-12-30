@@ -101,6 +101,7 @@ import 'settings/oo_schema.dart';
 import 'widgets/oo_data_table.dart' show OoDensity, OoTablePreferences;
 import 'settings/oo_config_file.dart';
 import 'settings/gateway_address.dart';
+import 'settings/platform_trust.dart';
 import 'settings/token_store.dart';
 import 'platform/oo_platform.dart';
 import 'settings/settings_folder.dart';
@@ -197,6 +198,10 @@ void main() {
 /// is asked for unless the build names one, and the token is kept in the keystore.
 Future<void> _startAndroid() async {
   OoPlatform.current = OoPlatform.android;
+  // Before anything connects, and again on the way back from Settings, where an authority may
+  // just have been added.
+  await trustPlatformCertificates();
+  AppLifecycleListener(onResume: () => unawaited(trustPlatformCertificates()));
   final preferences = await SharedPreferences.getInstance();
   _loadCodeFontAfterFirstFrame();
   WindowsHost.run(

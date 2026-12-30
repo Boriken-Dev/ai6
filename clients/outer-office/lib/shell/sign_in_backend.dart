@@ -71,7 +71,7 @@ class OoSignInBackend extends SignInBackend {
       );
     } on Object catch (error) {
       if (isCertificateRefusal(error)) {
-        throw const SignInDenied('certificate');
+        throw SignInDenied(await _certificateReason());
       }
       rethrow;
     }
@@ -218,10 +218,16 @@ class OoSignInBackend extends SignInBackend {
       return _answer(response, later: body['pending'] != null, proxy: proxy);
     } on Object catch (error) {
       return SignInDenied(
-        isCertificateRefusal(error) ? 'certificate' : 'unreachable',
+        isCertificateRefusal(error)
+            ? await _certificateReason()
+            : 'unreachable',
       );
     }
   }
+
+  /// The page's reason for a refused certificate: `certificate:` and who issued it.
+  Future<String> _certificateReason() async =>
+      'certificate:${await certificateIssuer(board.apiOrigin) ?? ''}';
 
   /// What a gateway's answer to a step means. A refusal that names its `reason` (the words of
   /// coqui-access-signin's `Refusal`) says it; one that does not is told by its status, and a

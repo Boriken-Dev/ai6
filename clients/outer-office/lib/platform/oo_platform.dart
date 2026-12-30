@@ -6,6 +6,7 @@ class OoPlatform {
     required this.savesFiles,
     required this.pastesPictures,
     required this.editsConfigFile,
+    required this.addingAnAuthority,
   });
 
   /// A desktop, and what a browser page is taken for.
@@ -14,6 +15,9 @@ class OoPlatform {
     savesFiles: true,
     pastesPictures: true,
     editsConfigFile: true,
+    addingAnAuthority:
+        "add its certificate to this computer's trusted authorities, or name it in ai6.cfg "
+        '([unex] ca_file), and open Outer Office again.',
   );
 
   /// Android, where caney opens no second window, saves no file and reads no picture from the
@@ -23,6 +27,10 @@ class OoPlatform {
     savesFiles: false,
     pastesPictures: false,
     editsConfigFile: false,
+    addingAnAuthority:
+        "add its certificate in the phone's Settings, under Security and privacy: Install a "
+        'certificate, or Install from device storage, then CA certificate (searching '
+        'Settings for "certificate" finds it). Then come back and try again.',
   );
 
   static OoPlatform current = desktop;
@@ -38,4 +46,7 @@ class OoPlatform {
 
   /// Whether the person can edit the `ai6.cfg` the app reads.
   final bool editsConfigFile;
+
+  /// How this system is told of a certificate authority, ending "To trust that authority, ".
+  final String addingAnAuthority;
 }

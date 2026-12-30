@@ -170,7 +170,9 @@ String _reasonText(String reason, SignInMethodKind? method) {
           'check its public origin and reverse proxy.',
     'unavailable' => 'Universal Exports could not check the sign-in. Try again, or ask an administrator.',
     'unreachable' => 'Could not connect to Universal Exports.',
-    'certificate' => certificateRefusedWords,
+    _ when reason.startsWith('certificate:') => certificateRefusedWords(
+      reason.substring('certificate:'.length),
+    ),
     'ticket_refused' =>
       "Universal Exports did not accept this computer's account. Sign in another way, or ask "
           'an administrator.',

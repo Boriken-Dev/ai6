@@ -282,7 +282,8 @@ A table (`OoDataTable`, `lib/widgets/oo_data_table.dart`) turns to cards below 9
 
 `_startAndroid` (`lib/main.dart`) runs `GatewayApp` (`lib/shell/gateway_app.dart`): no `ai6.cfg`, the gateway's address in the
 preference `oo.gateway`, the token in the keystore through `TokenStore` (`lib/settings/token_store.dart`, `MainActivity.kt` and
-`SealedValue.kt`), and `OoRouterDelegate.popRoute` for the system's Back. What Android has no way to do is a field of
+`SealedValue.kt`), Android's trust store given to Dart's default `SecurityContext` (`lib/settings/platform_trust_io.dart`: make no
+context of your own), and `OoRouterDelegate.popRoute` for the system's Back. What Android has no way to do is a field of
 `OoPlatform` (`lib/platform/oo_platform.dart`), never a test of `defaultTargetPlatform`, which is Android in every widget test.
 `android:enableOnBackInvokedCallback` is false, since Back has to reach the router's own history.
 

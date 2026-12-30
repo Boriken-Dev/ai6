@@ -215,7 +215,11 @@ extension MissionBoardBoardSignIn on MissionBoard {
       _tokenTimer?.cancel();
       accessToken = null;
       loading = false;
-      if (isCertificateRefusal(error)) loginError = certificateRefusedWords;
+      if (isCertificateRefusal(error)) {
+        loginError = certificateRefusedWords(
+          await certificateIssuer(apiOrigin),
+        );
+      }
     } finally {
       resuming = false;
       notifyListeners();

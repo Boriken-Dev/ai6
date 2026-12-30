@@ -7,7 +7,9 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
+import 'package:outer_office/platform/oo_platform.dart';
 import 'package:outer_office/settings/gateway_address.dart';
+import 'package:outer_office/settings/platform_trust_io.dart';
 import 'package:outer_office/settings/token_store.dart';
 import 'package:outer_office/shell/gateway_app.dart';
 import 'package:outer_office/shell/sign_in_page.dart';
@@ -60,7 +62,51 @@ Future<void> _show(WidgetTester tester, MissionBoard board) async {
   await tester.pumpAndSettle();
 }
 
+const _issuer = '/C=US/O=Example/CN=Example Root CA';
+
 void main() {
+  setUp(() {
+    final asked = certificateIssuer;
+    certificateIssuer = (_) async => _issuer;
+    addTearDown(() => certificateIssuer = asked);
+  });
+
+  test('a refused certificate names its issuer and where to add it', () {
+    OoPlatform.current = OoPlatform.android;
+    addTearDown(() => OoPlatform.current = OoPlatform.desktop);
+    final words = certificateRefusedWords(_issuer);
+    expect(words, contains('issued by "Example Root CA"'));
+    expect(words, contains('CA certificate'));
+    expect(certificateRefusedWords(), isNot(contains('issued by')));
+  });
+
+  test('the trust store is given to the connections, one at a time', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    Object? Function() answer = () => [
+      Uint8List.fromList([1, 2, 3]),
+      'not a certificate',
+      Uint8List.fromList(List.filled(100, 7)),
+    ];
+    messenger.setMockMethodCallHandler(trustChannel, (_) async => answer());
+    addTearDown(() => messenger.setMockMethodCallHandler(trustChannel, null));
+    final taken = <String>[];
+    await trustPlatformCertificates(
+      add: (pem) => taken.add(String.fromCharCodes(pem)),
+    );
+    expect(taken, hasLength(2));
+    expect(
+      taken.first,
+      '-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n',
+    );
+    expect(taken.last.split('\n')[1], hasLength(64));
+    // The real context refuses these, and that is left out rather than thrown.
+    await trustPlatformCertificates();
+    answer = () => throw PlatformException(code: 'trust');
+    await trustPlatformCertificates();
+  });
+
   test('an address is taken as an origin, https unless it says otherwise', () {
     for (final (typed, origin) in [
       ('gateway.example.org', 'https://gateway.example.org'),
@@ -176,7 +222,7 @@ void main() {
       handle: (_) async => throw Exception(_certificateError),
     );
     await _show(tester, board);
-    expect(find.text(certificateRefusedWords), findsOneWidget);
+    expect(find.text(certificateRefusedWords(_issuer)), findsOneWidget);
   });
 
   testWidgets('the sign-in page offers to change the gateway', (tester) async {
@@ -221,7 +267,7 @@ void main() {
     await tester.enterText(field, 'bad.example');
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
-    expect(find.text(certificateRefusedWords), findsOneWidget);
+    expect(find.text(certificateRefusedWords(_issuer)), findsOneWidget);
     expect(opened, isEmpty);
 
     // Not encrypted: said once, then taken.
