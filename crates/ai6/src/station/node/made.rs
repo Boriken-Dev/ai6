@@ -197,9 +197,17 @@ impl MadeNode {
         self.host.peer_id()
     }
 
-    /// `words` of a source without the secrets it was given.
-    pub(crate) fn redact(&self, words: &str) -> String {
-        self.recipe.secrets.redact(words)
+    /// `words` of a failed call without the secrets a source was given, and with the reason the link leaves out: why
+    /// the node was not made (`gone`), or why a secret the words name was not read.
+    pub(crate) fn told(&self, words: &str, gone: bool) -> String {
+        let secrets = &self.recipe.secrets;
+        let why = self.lock().failed.clone().filter(|_| gone);
+        let why = why.or_else(|| secrets.why_unread(words));
+        let words = secrets.redact(words);
+        match why {
+            Some(why) => format!("{words}: {}", secrets.redact(&why)),
+            None => words,
+        }
     }
 
     /// Whether the node runs now.
@@ -394,8 +402,11 @@ impl MadeNode {
         }
         let ended = state.living.take();
         drop(state);
-        // Its link closes here, with no lock held.
-        drop(ended);
+        // Closed and not only let go: the stream that carries the calls is held elsewhere and would keep the node.
+        // No lock is held.
+        if let Some(ended) = ended {
+            ended.link.close();
+        }
         None
     }
 

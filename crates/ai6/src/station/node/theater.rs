@@ -823,11 +823,12 @@ impl StationHost {
         })
     }
 
-    /// `error` without the secrets a source was given, which its provider may quote.
+    /// `error` as a made node tells it ([`MadeNode::told`]): a provider may quote the secret it was given.
     fn told(&self, error: ProviderError) -> ProviderError {
         match &self.whose {
             Whose::Sources { made, .. } => {
-                ProviderError::new(error.status, &made.redact(error.message()))
+                let gone = error.status == Status::GUATIAO_ERR_GONE;
+                ProviderError::new(error.status, &made.told(error.message(), gone))
             }
             _ => error,
         }
@@ -869,7 +870,7 @@ impl Environment for StationHost {
                         ));
                     }
                     (State::Down, Whose::Sources { made, .. }) => {
-                        info.detail = info.detail.map(|detail| made.redact(&detail));
+                        info.detail = info.detail.map(|detail| made.told(&detail, true));
                     }
                     _ => {}
                 }

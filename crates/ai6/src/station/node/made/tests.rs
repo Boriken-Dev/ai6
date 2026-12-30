@@ -22,8 +22,8 @@ const PLANTED: &str = "planted-door-code";
 struct Door {
     code: Mutex<Option<String>>,
     asked: AtomicUsize,
-    /// Every reading waits here for the others.
-    together: Option<Barrier>,
+    /// Every reading waits here for the others, once it is set.
+    together: Mutex<Option<Arc<Barrier>>>,
     /// Readings do not end while this stands.
     stuck: AtomicBool,
 }
@@ -50,7 +50,8 @@ impl RecordSecrets for Door {
         assert_eq!(record, (ConfigRecord::Theater, "lab"));
         assert!(format!("{reference:?}").contains("door"));
         self.asked.fetch_add(1, Ordering::SeqCst);
-        if let Some(together) = &self.together {
+        let together = self.together.lock().unwrap().clone();
+        if let Some(together) = together {
             together.wait();
         }
         while self.stuck.load(Ordering::SeqCst) {
@@ -160,11 +161,12 @@ fn a_secret_is_read_at_every_opening_and_one_withdrawn_ends_the_next_naming_its_
     );
     lab.enter().unwrap();
     lab.enter().unwrap();
-    assert_eq!(lab.given(), [PLANTED, PLANTED]);
-    assert!(lab.door.asked.load(Ordering::SeqCst) >= 2, "none is kept");
+    // The first command is preceded by the `uname` that names the machine's system.
+    assert_eq!(lab.given(), [PLANTED; 3]);
+    assert!(lab.door.asked.load(Ordering::SeqCst) >= 3, "none is kept");
     lab.door.set(Some("another-code"));
     lab.enter().unwrap();
-    assert_eq!(lab.given()[2], "another-code");
+    assert_eq!(lab.given()[3], "another-code");
     lab.door.set(None);
     let why = lab
         .enter()
@@ -174,7 +176,7 @@ fn a_secret_is_read_at_every_opening_and_one_withdrawn_ends_the_next_naming_its_
         !why.contains(PLANTED) && !why.contains("another-code"),
         "{why}"
     );
-    assert_eq!(lab.given().len(), 3);
+    assert_eq!(lab.given().len(), 4);
     lab.door.set(Some(PLANTED));
     lab.enter().expect("given again, it opens again");
 }
@@ -182,20 +184,20 @@ fn a_secret_is_read_at_every_opening_and_one_withdrawn_ends_the_next_naming_its_
 /// Four readings that each wait for the other three end only where no lock is held over one.
 #[test]
 fn openings_at_once_read_their_secret_at_once() {
-    let door = Door {
-        together: Some(Barrier::new(4)),
-        ..Door::opened_by(PLANTED)
-    };
     let mut limits = StationLimits::default();
     limits.transports.sources_secret_wait = crate::bounds::Seconds(Duration::from_secs(20));
-    let lab = Lab::new(door, "", &limits);
+    let lab = Lab::new(Door::opened_by(PLANTED), "", &limits);
+    // The making of the node reads the secret once by itself, so it is made before the readings wait for each other.
+    lab.enter().unwrap();
+    let before = lab.given().len();
+    *lab.door.together.lock().unwrap() = Some(Arc::new(Barrier::new(4)));
     std::thread::scope(|scope| {
         let entering: Vec<_> = (0..4).map(|_| scope.spawn(|| lab.enter())).collect();
         for entered in entering {
             entered.join().unwrap().unwrap();
         }
     });
-    assert_eq!(lab.given().len(), 4);
+    assert_eq!(lab.given().len(), before + 4);
 }
 
 #[test]

@@ -40,6 +40,14 @@ struct State {
     last: BTreeMap<String, Zeroizing<String>>,
     /// The last refusal, whose words are this program's own.
     refused: Option<String>,
+    /// Why the setting `source.<name>.<key>` was not read when it was last asked for.
+    unread: BTreeMap<String, String>,
+}
+
+/// The setting that `text` of [`SourceSecrets::stand_for`] stands in, as Bohío names it.
+fn setting_of(text: &str) -> String {
+    let place = text.strip_prefix(ASKED).unwrap_or(text);
+    format!("source.{}", place.replacen('/', ".", 1))
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -76,6 +84,15 @@ impl SourceSecrets {
             .refused
             .as_ref()
             .is_some_and(|refused| words.contains(refused.as_str()))
+    }
+
+    /// Why a setting that `words` name was not read, when its last reading was refused.
+    pub(crate) fn why_unread(&self, words: &str) -> Option<String> {
+        let state = lock(&self.state);
+        let mut named = state.unread.iter();
+        named
+            .find(|(setting, _)| words.contains(setting.as_str()))
+            .map(|(_, why)| why.clone())
     }
 
     /// `words` without the secrets that were read.
@@ -155,12 +172,25 @@ impl SecretResolver for SourceSecrets {
             .asked
             .get(reference)
             .ok_or_else(|| SecretError::new("is no secret of this Theater"))?;
-        let read = self.read(named).map_err(SecretError::new)?;
-        if read.len() > max_bytes {
+        let read = self.read(named).and_then(|read| {
+            if read.len() <= max_bytes {
+                return Ok(read);
+            }
             let why = format!("its secret is longer than {max_bytes} bytes");
             lock(&self.state).refused = Some(why.clone());
-            return Err(SecretError::new(why));
+            Err(why)
+        });
+        let setting = setting_of(reference);
+        let mut state = lock(&self.state);
+        match read {
+            Ok(read) => {
+                state.unread.remove(&setting);
+                Ok(Secret::new(read.as_str()))
+            }
+            Err(why) => {
+                state.unread.insert(setting, why.clone());
+                Err(SecretError::new(why))
+            }
         }
-        Ok(Secret::new(read.as_str()))
     }
 }
