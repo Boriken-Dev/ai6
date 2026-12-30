@@ -1030,6 +1030,13 @@ is, and gives up on a value whose removal fails `remove_attempts` times, which i
 ([Credentials](credentials.md#adding-an-account-from-your-screen)); how often the person's sign-in and rights are looked
 at again is `[attach] recheck_every`.
 <!-- schema:record.unex.account_sign_ins:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `away` | 300 | **A sign-in waits for its person.** Seconds a sign-in goes on with no screen of its person connected, before it is ended and leaves nothing; `none` leaves it to the Station's own time limit (`[accounts] sign_in_timeout`). |
+| `kept` | 120 | **How a sign-in ended is kept.** Seconds the end of a sign-in can still be read by the person who started it, so that a screen that comes back learns how it went. |
+| `per_person` | 4 | **Sign-ins of one person.** Sign-ins one person may have under way at once, at least 1. |
+| `take_wait` | 30 | **A Station takes a sign-in up within.** Seconds a sign-in waits for its Station to take it up, more than 0; past it it never starts. |
+| `message_bytes` | 64 KiB | **Largest message of a sign-in.** Bytes of one message of a person's connection, which holds a filled form at most. |
 <!-- schema:record.unex.account_sign_ins:end -->
 
 ## Station runtime limits
@@ -1230,6 +1237,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `claim_ttl` | 60 | **A claim on an account lasts.** Seconds a claim on an account lasts unless the Station renews it at check-in. |
 | `limit_horizon` | 691,200 (8 days) | **Longest a limited account stays out.** The longest a limited account is kept out, in seconds, whatever reset time its provider reports. |
 | `login_timeout` | 60 | **Longest account login.** Seconds a pool account's login command may take. |
+| `sign_in_timeout` | 900 | **Longest sign-in of a person.** Seconds a person's sign-in to an account may take from its start to its end, more than 0; past them it ends and nothing is kept. A one-time code is good for 15 minutes at Codex. |
 | `models_every` | 3,600 | **Look at the models every.** Seconds between this Station's looks at the models each account and route may use; 0 never looks on its own. |
 | `model_probes` | 4 | **Model listings at once.** Accounts and routes a look at the models asks at once; `null` asks every one at once, and 0 asks none, so a look changes nothing. |
 | `model_probe_timeout` | 20 | **Longest model listing.** Seconds a look waits for one account's or route's model listing; one that takes longer keeps the list it had before, or is unknown. |
