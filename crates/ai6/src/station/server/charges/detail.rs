@@ -8,7 +8,9 @@ use serde::Serialize;
 use super::super::resources;
 use super::area::{AreaSummary, ReportDuty, StuckDetail};
 use crate::directorates::m::deliverables::Deliverable;
+use crate::directorates::registry::approvals::ThreadKind;
 use crate::directorates::registry::cables::CableDelivery;
+use crate::directorates::registry::referrals::Recommended;
 use crate::directorates::registry::runs::{Evidence, MissionVerdict};
 
 /// A reply as a tool answers it: one line of JSON.
@@ -33,6 +35,8 @@ pub(in crate::station::server) enum Detail {
     ApprovalDecided(ApprovalDecided),
     /// A green ink request of the Operation's Missions that its charge decides.
     GreenInk(GreenInkAsked),
+    /// What a person wrote on a question the charge referred.
+    QuestionWords(QuestionWords),
     /// A brief vetting holds that the Operation's charge settles.
     #[cfg(feature = "cables-mcp")]
     HeldBrief(HeldBriefAsked),
@@ -116,6 +120,30 @@ pub(in crate::station::server) struct GreenInkAsked {
     pub(super) asked_at: f64,
     pub(super) expires_at: f64,
     pub(super) tool: &'static str,
+}
+
+/// What a person wrote on a question the charge referred to those who sign: the question waits for
+/// its answer, given with `answer_question`, and is not settled by its expiry until then.
+#[derive(Debug, Serialize)]
+pub(in crate::station::server) struct QuestionWords {
+    pub(super) request: String,
+    pub(super) report: String,
+    pub(super) question: String,
+    pub(super) recommended: Option<Recommended>,
+    /// The revision they read.
+    pub(super) revision: u32,
+    pub(super) words: Vec<PersonWords>,
+    pub(super) expires_at: f64,
+    pub(super) tool: &'static str,
+}
+
+/// A person's notes sending a question back (`rework`), or a message on it (`say`).
+#[derive(Debug, Serialize)]
+pub(super) struct PersonWords {
+    pub(super) kind: ThreadKind,
+    pub(super) by: String,
+    pub(super) at: f64,
+    pub(super) text: String,
 }
 
 /// A held brief the Operation's charge reads and settles with `release_held_brief` or

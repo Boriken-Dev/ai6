@@ -26,7 +26,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 use sha2::{Digest, Sha256};
 
 use super::limits::ApprovalLimits;
-use super::store::{FileRegistry, hex_digest, invalid_data, validate_registry_key};
+use super::store::{AuditRecord, FileRegistry, hex_digest, invalid_data, validate_registry_key};
 use crate::bounds::Limit;
 use crate::directorates::m::approvals::{ActionScope, clearance_at_least, valid_kind};
 use crate::directorates::m::identity::{MissionId, RunId};
@@ -412,6 +412,11 @@ pub enum Amendment {
     },
     /// The Agent asks again after being sent back: the next revision.
     Revise(Revising),
+    /// What asked for it is over: it expires undecided at once.
+    Withdraw {
+        /// When, as Unix seconds.
+        at: f64,
+    },
     /// The Agent was told what the person said since it was last told.
     Told {
         /// When, as Unix seconds.
@@ -1992,13 +1997,14 @@ pub trait ApprovalStore {
     /// `InvalidInput` for an Operation that is not a Registry key; I/O errors otherwise.
     fn rejected_approvals(&self, operation: &str, since: f64) -> io::Result<Vec<Approval>>;
 
-    /// Re-opens a request that expired undecided: it is pending again until `expires_at`, as the
-    /// same request, and the Mission's Station takes it up.
+    /// Re-opens a request that expired undecided or that a person rejected: it is pending again
+    /// until `expires_at`, as the same request and waiting for a person, and the Mission's Station
+    /// takes it up. [`EXPIRY_SIGNER`] re-opens only one that expired.
     ///
     /// # Errors
     ///
-    /// `NotFound` for an unknown request; `AlreadyExists` when a person decided it or it is still
-    /// waiting; `InvalidInput` for an expiry not after `rearming.at` or an oversized note;
+    /// `NotFound` for an unknown request; `AlreadyExists` when it was decided otherwise or is
+    /// still waiting; `InvalidInput` for an expiry not after `rearming.at` or an oversized note;
     /// `InvalidData` when the Operation already has its most pending requests; I/O errors
     /// otherwise.
     fn rearm_approval(
@@ -2007,12 +2013,32 @@ pub trait ApprovalStore {
         id: &str,
         rearming: &Rearming,
         expires_at: f64,
+    ) -> io::Result<ApprovalRequest> {
+        self.rearm_approval_said(operation, id, rearming, expires_at, None)
+    }
+
+    /// [`rearm_approval`](Self::rearm_approval) with its audit entry `said`, which is written with
+    /// it: a request whose entry cannot be written stays as it is. A Registry in a database writes
+    /// both in one transaction; one in files writes the entry first, and an entry already there
+    /// under the same ID stands for this one.
+    ///
+    /// # Errors
+    ///
+    /// As [`rearm_approval`](Self::rearm_approval), and the ones of writing the entry.
+    fn rearm_approval_said(
+        &self,
+        operation: &str,
+        id: &str,
+        rearming: &Rearming,
+        expires_at: f64,
+        said: Option<&AuditRecord>,
     ) -> io::Result<ApprovalRequest>;
 
     /// Resolves a request that expired undecided to its recommended option, as
     /// [`OnExpiry::EnactRecommendation`] asks: it becomes an approval of that option signed by
     /// [`EXPIRY_SIGNER`], covering the step until `expires_at`, and the Agent is told of it as of
-    /// any decision. Never a person's ruling. Enacting again returns the record.
+    /// any decision. Never a person's ruling. Enacting again returns the record. Its audit entry
+    /// `said` is written with it, as in [`rearm_approval_said`](Self::rearm_approval_said).
     ///
     /// The caller decides whether the request may be enacted; the Registry only checks that it
     /// asked to be.
@@ -2020,7 +2046,8 @@ pub trait ApprovalStore {
     /// # Errors
     ///
     /// `NotFound` for an unknown request; `AlreadyExists` when it is still waiting or was decided
-    /// otherwise; `InvalidInput` when it did not ask to enact a recommendation, for an expiry not
+    /// otherwise; `InvalidInput` when it did not ask to enact a recommendation, when a person's
+    /// words on it went unanswered ([`ApprovalRequest::unanswered_words`]), for an expiry not
     /// after `at`, or when its form cannot be answered with no answers.
     fn enact_expired_approval(
         &self,
@@ -2028,6 +2055,7 @@ pub trait ApprovalStore {
         id: &str,
         at: f64,
         expires_at: f64,
+        said: &AuditRecord,
     ) -> io::Result<Approval>;
 
     /// Settles a request that expired undecided as `ruling` says, signed by [`EXPIRY_SIGNER`] and
@@ -2037,17 +2065,21 @@ pub trait ApprovalStore {
     /// the ruling names.
     ///
     /// `Some` for the one call that settled it; `None` when it does not stand expired any more: a
-    /// person asked it again or decided it, or another call settled it first.
+    /// person asked it again or decided it, or another call settled it first. The audit entry
+    /// `said` is written with it, as in [`rearm_approval_said`](Self::rearm_approval_said), and
+    /// only by the call that settles it.
     ///
     /// # Errors
     ///
     /// `NotFound` for an unknown request; `InvalidInput` for a ruling out of bounds or signed by
-    /// another than [`EXPIRY_SIGNER`]; I/O errors otherwise.
+    /// another than [`EXPIRY_SIGNER`], and for a request on which a person's words went unanswered
+    /// ([`ApprovalRequest::unanswered_words`]); I/O errors otherwise.
     fn settle_expired_approval(
         &self,
         operation: &str,
         id: &str,
         ruling: &Ruling,
+        said: &AuditRecord,
     ) -> io::Result<Option<Approval>>;
 
     /// Changes a pending request: a person's notes or message, the Agent's answer or its next
@@ -2470,18 +2502,20 @@ impl ApprovalStore for FileRegistry {
         })
     }
 
-    fn rearm_approval(
+    fn rearm_approval_said(
         &self,
         operation: &str,
         id: &str,
         rearming: &Rearming,
         expires_at: f64,
+        said: Option<&AuditRecord>,
     ) -> io::Result<ApprovalRequest> {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
         validate_rearming(rearming, expires_at, &self.current_limits().approvals)?;
         let _lock = self.lock()?;
-        let approval = expired_undecided(self.status_locked(operation, id, rearming.at)?)?;
+        let status = self.status_locked(operation, id, rearming.at)?;
+        let approval = expired_undecided(status, &rearming.by)?;
         let pending = self.approvals_dir("pending", operation);
         let most = self.current_limits().approvals.pending;
         if !most.allows(count_json(&pending)? + 1) {
@@ -2490,6 +2524,9 @@ impl ApprovalStore for FileRegistry {
             )));
         }
         let request = rearmed(approval.request, rearming, expires_at);
+        if let Some(said) = said {
+            self.say_locked(said)?;
+        }
         // The pending record first: a request with both is read as decided, so a crash between
         // the two leaves it expired, to be re-armed again.
         let file = format!("{id}.json");
@@ -2504,6 +2541,7 @@ impl ApprovalStore for FileRegistry {
         id: &str,
         at: f64,
         expires_at: f64,
+        said: &AuditRecord,
     ) -> io::Result<Approval> {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
@@ -2525,6 +2563,7 @@ impl ApprovalStore for FileRegistry {
         };
         let enacted = enacted(approval.clone(), at, expires_at)?;
         if enacted != approval {
+            self.say_locked(said)?;
             self.write_json(
                 &self
                     .approvals_dir("decided", operation)
@@ -2540,6 +2579,7 @@ impl ApprovalStore for FileRegistry {
         operation: &str,
         id: &str,
         ruling: &Ruling,
+        said: &AuditRecord,
     ) -> io::Result<Option<Approval>> {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
@@ -2547,6 +2587,7 @@ impl ApprovalStore for FileRegistry {
         let _lock = self.lock()?;
         let settled = settled_expired(self.status_locked(operation, id, ruling.at)?, ruling)?;
         if let Some(approval) = &settled {
+            self.say_locked(said)?;
             self.write_json(
                 &self
                     .approvals_dir("decided", operation)
@@ -2836,8 +2877,12 @@ pub(super) fn amended(
                 entry.told_at = Some(*at);
             }
         }
+        Amendment::Withdraw { at } => {
+            // A request always expires after it was made.
+            request.expires_at = at.max(request.requested_at + 0.001);
+        }
         Amendment::Revise(revising) => {
-            if request.awaiting != Awaiting::Agent {
+            if !request.expects_agent() {
                 return Err(invalid_input(
                     "the request was not sent back, so there is nothing to ask again",
                 ));
@@ -2871,6 +2916,29 @@ fn read_revision(request: &ApprovalRequest, revision: u32) -> io::Result<()> {
 }
 
 impl ApprovalRequest {
+    /// The last words of a person on this revision that its Agent, or the charge that asked it,
+    /// has not answered. While there are any the expiry enacts nothing of the request.
+    pub fn unanswered_words(&self) -> Option<&ThreadEntry> {
+        self.words_to_answer().last()
+    }
+
+    /// Every word of a person on this revision that waits for an answer, oldest first.
+    pub fn words_to_answer(&self) -> &[ThreadEntry] {
+        let waiting = self
+            .thread
+            .iter()
+            .rev()
+            .take_while(|entry| entry.kind != ThreadKind::Reply && entry.revision == self.revision)
+            .count();
+        &self.thread[self.thread.len() - waiting..]
+    }
+
+    /// Whether the Agent, or the charge that asked it, may answer or ask it again: a person's
+    /// words wait for one, also after a person re-armed the request.
+    pub fn expects_agent(&self) -> bool {
+        self.awaiting == Awaiting::Agent || self.unanswered_words().is_some()
+    }
+
     fn say(
         &mut self,
         kind: ThreadKind,
@@ -2911,13 +2979,15 @@ impl ApprovalRequest {
     }
 }
 
-/// What a request that expired undecided is once re-armed.
+/// What a request that expired undecided is once re-armed: a person's to decide, with whatever
+/// was said on it.
 pub(super) fn rearmed(
     mut request: ApprovalRequest,
     rearming: &Rearming,
     expires_at: f64,
 ) -> ApprovalRequest {
     request.expires_at = expires_at;
+    request.awaiting = Awaiting::Person;
     if rearming.by == EXPIRY_SIGNER {
         request.re_asks = request.re_asks.saturating_add(1);
     }
@@ -2972,16 +3042,17 @@ pub(super) fn never_used(approvals: Vec<Approval>, since: f64, now: f64) -> Vec<
     lapsed
 }
 
-/// The record of a request `status` found expired undecided or rejected, the only kinds a person
-/// may re-arm.
-pub(super) fn expired_undecided(status: Option<ApprovalStatus>) -> io::Result<Approval> {
+/// The record of a request `status` found expired undecided, or rejected, which `by` re-arms: the
+/// expiry only what expired, a person both.
+pub(super) fn expired_undecided(status: Option<ApprovalStatus>, by: &str) -> io::Result<Approval> {
     match status {
         None => Err(io::Error::new(
             io::ErrorKind::NotFound,
             "no such green ink request",
         )),
         Some(ApprovalStatus::Decided(approval))
-            if matches!(approval.decision, Decision::Expired | Decision::Rejected) =>
+            if approval.decision == Decision::Expired
+                || (approval.decision == Decision::Rejected && by != EXPIRY_SIGNER) =>
         {
             Ok(approval)
         }
@@ -3085,6 +3156,19 @@ pub(super) fn expired(request: &ApprovalRequest) -> Approval {
     }
 }
 
+/// Refuses to settle by its expiry a request on which a person's words went unanswered.
+fn check_answered(request: &ApprovalRequest) -> io::Result<()> {
+    match request.unanswered_words() {
+        Some(words) => Err(invalid_input(&unanswered(words))),
+        None => Ok(()),
+    }
+}
+
+/// Why the expiry settles nothing of a request with unanswered `words`.
+pub(super) fn unanswered(words: &ThreadEntry) -> String {
+    format!("{} wrote on it and nobody answered", words.by)
+}
+
 /// What an expired request becomes when its recommended option is enacted at `at`: approved,
 /// signed by [`EXPIRY_SIGNER`] and never by a person, until `expires_at`. Enacting twice returns
 /// the record.
@@ -3102,6 +3186,7 @@ pub(super) fn enacted(approval: Approval, at: f64, expires_at: f64) -> io::Resul
         ));
     }
     let request = approval.request;
+    check_answered(&request)?;
     let (OnExpiry::EnactRecommendation, Some(option)) =
         (request.on_expiry, request.recommended.clone())
     else {
@@ -3138,6 +3223,7 @@ pub(super) fn settled_expired(
             if approval.decision == Decision::Expired
                 && approval.request.revision == ruling.revision =>
         {
+            check_answered(&approval.request)?;
             ruled(approval.request, ruling).map(Some)
         }
         Some(_) => Ok(None),
@@ -3485,7 +3571,7 @@ fn count_json(directory: &Path) -> io::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::directorates::registry::suite::{self, Store, backend_tests};
+    use crate::directorates::registry::suite::{self, Store, TestRegistry, backend_tests};
 
     backend_tests!(
         one_incident_files_one_request_on_concurrent_stations,
@@ -3496,6 +3582,8 @@ mod tests {
         an_undecided_request_expires_as_refused,
         an_expired_request_with_park_is_parked_not_refused,
         an_expired_referral_with_enact_recommendation_resolves_to_its_recommendation,
+        a_request_with_a_persons_unanswered_words_is_not_enacted_at_its_expiry,
+        the_expiry_rearms_only_what_expired,
         a_class_authorisation_matches_by_kind_glob_and_agent_and_stops_at_max_uses,
         a_class_authorisation_covers_roles_and_stops_when_revoked_or_expired,
         requests_are_bounded,
@@ -4787,6 +4875,109 @@ mod tests {
         ]
     }
 
+    /// The audit entry of enacting `request` at its expiry.
+    fn enacting(request: &ApprovalRequest) -> AuditRecord {
+        AuditRecord::of_expiry(
+            "approval.expired.enacted",
+            "G",
+            &request.id,
+            request.expires_at,
+            request.id.clone(),
+            request.expires_at,
+        )
+    }
+
+    fn a_request_with_a_persons_unanswered_words_is_not_enacted_at_its_expiry(store: &dyn Store) {
+        let registry = store.handle();
+        let later = NOW + HOUR.as_secs_f64();
+        let file = |key: &str| {
+            let asked = request(key, "push", "origin:refs/heads/main")
+                .options(two_options())
+                .recommending(Some("b".to_owned()), OnExpiry::EnactRecommendation);
+            registry.request_approval(&asked).unwrap();
+            asked
+        };
+        let amend = |id: &str, amendment: Amendment| {
+            let now = NOW + 60.0;
+            registry.amend_approval("G", id, &amendment, now).unwrap()
+        };
+        let say = |id: &str| {
+            let said = Amendment::Say {
+                by: "ana".to_owned(),
+                revision: 1,
+                text: "is b not the old branch?".to_owned(),
+                at: NOW + 50.0,
+            };
+            amend(id, said)
+        };
+        let enact = |asked: &ApprovalRequest, at: f64| {
+            registry.enact_expired_approval("G", &asked.id, at, at + 600.0, &enacting(asked))
+        };
+        let open = file("words-1");
+        let said = say(&open.id);
+        assert_eq!(said.unanswered_words().unwrap().by, "ana");
+        let refused = enact(&open, later).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
+        assert!(refused.to_string().contains("ana wrote"), "{refused}");
+        let ruling = Ruling::approve(EXPIRY_SIGNER, 1, later, later + 9.0).option("b".to_owned());
+        let settled = registry.settle_expired_approval("G", &open.id, &ruling, &enacting(&open));
+        assert_eq!(settled.unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        assert!(registry.audit_records().unwrap().is_empty());
+
+        // Re-armed, it waits for the person, and still says nothing for them at its next expiry.
+        let again = Rearming::new("ana", later, None);
+        let armed = registry
+            .rearm_approval("G", &open.id, &again, later + 60.0)
+            .unwrap();
+        assert_eq!(armed.awaiting, Awaiting::Person);
+        assert!(armed.expects_agent(), "the Agent may still answer");
+        assert!(enact(&open, later + 61.0).is_err());
+
+        // Answered, or asked again as the next revision, it is enacted as any other.
+        let replied = file("words-2");
+        say(&replied.id);
+        let reply = Amendment::Reply {
+            by: "007".to_owned(),
+            text: "it is the new one".to_owned(),
+            at: NOW + 60.0,
+        };
+        assert!(amend(&replied.id, reply).unanswered_words().is_none());
+        assert!(enact(&replied, later).unwrap().enacted_on_expiry());
+        let revised = file("words-3");
+        say(&revised.id);
+        let revising = Revising::new(
+            revised.run.clone(),
+            "asked better",
+            revised.scope.target.clone(),
+            Vec::new(),
+            NOW + 60.0,
+            later,
+        )
+        .options(two_options())
+        .recommending(Some("b".to_owned()), OnExpiry::EnactRecommendation);
+        assert!(
+            amend(&revised.id, Amendment::Revise(revising))
+                .unanswered_words()
+                .is_none()
+        );
+        assert!(enact(&revised, later).unwrap().enacted_on_expiry());
+    }
+
+    fn the_expiry_rearms_only_what_expired(store: &dyn Store) {
+        let registry = store.handle();
+        let rejected = request("rearm-r", "delete", "origin:refs/heads/old");
+        registry.request_approval(&rejected).unwrap();
+        let no = Ruling::reject("ana", 1, NOW + 1.0, None);
+        registry.decide_approval("G", &rejected.id, &no).unwrap();
+        let by = |who: &str| {
+            let rearming = Rearming::new(who, NOW + 2.0, None);
+            registry.rearm_approval("G", &rejected.id, &rearming, NOW + 60.0)
+        };
+        let refused = by(EXPIRY_SIGNER).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert!(by("ana").is_ok(), "a person takes back a rejection");
+    }
+
     fn an_expired_request_with_park_is_parked_not_refused(store: &dyn Store) {
         let registry = store.handle();
         let parked = request("park-1", "delete", "origin:refs/heads/old");
@@ -4846,7 +5037,7 @@ mod tests {
         // Still waiting: nothing to enact.
         assert_eq!(
             registry
-                .enact_expired_approval("G", &asked.id, NOW + 1.0, NOW + 600.0)
+                .enact_expired_approval("G", &asked.id, NOW + 1.0, NOW + 600.0, &enacting(&asked))
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::AlreadyExists
@@ -4855,14 +5046,27 @@ mod tests {
         // A request that did not ask for it is not enacted.
         assert_eq!(
             registry
-                .enact_expired_approval("G", &parking.id, later, later + 600.0)
+                .enact_expired_approval("G", &parking.id, later, later + 600.0, &enacting(&parking))
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::InvalidInput
         );
+        let actions = |registry: &dyn TestRegistry| {
+            let said = registry.audit_records().unwrap().into_iter();
+            said.map(|entry| (entry.actor, entry.action))
+                .collect::<Vec<_>>()
+        };
+        assert!(actions(registry.as_ref()).is_empty(), "nothing was enacted");
+        // Nothing is enacted whose entry cannot be written.
+        let mut bad = enacting(&asked);
+        bad.actor = String::new();
+        let refused = registry.enact_expired_approval("G", &asked.id, later, later + 600.0, &bad);
+        assert!(refused.is_err());
         let enacted = registry
-            .enact_expired_approval("G", &asked.id, later, later + 600.0)
+            .enact_expired_approval("G", &asked.id, later, later + 600.0, &enacting(&asked))
             .unwrap();
+        let said = ("expiry".to_owned(), "approval.expired.enacted".to_owned());
+        assert_eq!(actions(registry.as_ref()), std::slice::from_ref(&said));
         assert_eq!(enacted.decision, Decision::Approved);
         assert_eq!(enacted.option.as_deref(), Some("b"));
         assert_eq!(enacted.signer, EXPIRY_SIGNER, "never a person's signature");
@@ -4880,10 +5084,17 @@ mod tests {
         // Enacting again returns the record, and a person cannot decide it afterwards.
         assert_eq!(
             registry
-                .enact_expired_approval("G", &asked.id, later + 5.0, later + 900.0)
+                .enact_expired_approval(
+                    "G",
+                    &asked.id,
+                    later + 5.0,
+                    later + 900.0,
+                    &enacting(&asked)
+                )
                 .unwrap(),
             enacted
         );
+        assert_eq!(actions(registry.as_ref()), [said], "said once");
         assert_eq!(
             registry
                 .decide_approval("G", &asked.id, &Ruling::reject("ana", 1, later + 6.0, None))

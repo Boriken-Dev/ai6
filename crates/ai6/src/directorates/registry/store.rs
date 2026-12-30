@@ -4559,7 +4559,41 @@ impl FileRegistry {
     }
 }
 
+impl AuditRecord {
+    /// The entry of what the expiry of request `request` at `expired_at` did, as `action`. It has
+    /// one ID for each expiry, so an act met twice is said once.
+    pub fn of_expiry(
+        action: &str,
+        operation: impl Into<String>,
+        request: &str,
+        expired_at: f64,
+        target: String,
+        at: f64,
+    ) -> Self {
+        Self {
+            id: format!("{action}-{request}-{}", (expired_at * 1_000.0) as u64),
+            actor: super::approvals::EXPIRY_SIGNER.to_owned(),
+            action: action.to_owned(),
+            operation: operation.into(),
+            resource: None,
+            target,
+            at,
+        }
+    }
+}
+
 impl FileRegistry {
+    /// Writes the entry of an act before the act itself, unless a try that stopped between the two
+    /// left it there; the caller holds the Registry lock.
+    pub(super) fn say_locked(&self, said: &AuditRecord) -> io::Result<()> {
+        let said = said.within_bound();
+        said.validate()?;
+        match self.record_audit_locked(&said) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            written => written,
+        }
+    }
+
     /// Writes an audit entry; the caller holds the Registry lock.
     pub(super) fn record_audit_locked(&self, entry: &AuditRecord) -> io::Result<()> {
         let directory = self.root.join("audit");

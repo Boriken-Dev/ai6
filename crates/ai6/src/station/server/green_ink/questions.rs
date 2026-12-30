@@ -261,7 +261,7 @@ impl Desk {
         let state = &self.state;
         let now = state.clock.now() as f64;
         let current = self.pending_of(operation, mission, request_id, now)?;
-        if current.awaiting != Awaiting::Agent {
+        if !current.expects_agent() {
             return Err(format!(
                 "request {request_id} is waiting for a person; nothing asks for an answer"
             ));
@@ -576,7 +576,7 @@ impl Desk {
             ));
         }
         if current.revision > 1
-            && current.awaiting == Awaiting::Person
+            && !current.expects_agent()
             && current.reason == asked.reason
             && current.scope.target == scope.target
             && current.links == asked.links

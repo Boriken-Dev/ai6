@@ -9,9 +9,12 @@ use coqui_db::records::Table;
 use guatiao::Timestamp;
 
 use super::SqlRegistry;
+use super::audit;
 use super::rows::{exact, seconds};
-use crate::directorates::registry::referrals::{Referral, ReferralStore, parked};
-use crate::directorates::registry::store::{invalid_data, validate_registry_key};
+use crate::directorates::registry::referrals::{
+    Opening, Referral, ReferralStore, Rejection, parked,
+};
+use crate::directorates::registry::store::{AuditRecord, invalid_data, validate_registry_key};
 
 /// A [`Referral`] as the database keeps it.
 #[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
@@ -26,7 +29,23 @@ pub(super) struct ReferralRow {
     parks_because: Option<String>,
     parked_at: Option<Timestamp>,
     parked_because: Option<String>,
+    /// The request a person rejected before, and who, when and why; all empty with none.
+    rejected_request: Option<String>,
+    rejected_by: Option<String>,
+    rejected_at: Option<Timestamp>,
+    rejected_note: Option<String>,
 }
+
+/// An [`Opening`] as the database keeps it.
+#[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+pub(super) struct OpeningRow {
+    report: String,
+    opened_by: String,
+    opened_at: Timestamp,
+}
+
+pub(super) static OPENING_TABLE: LazyLock<Table<OpeningRow>> =
+    LazyLock::new(|| Table::new::<OpeningRow>("ai6_rec_report_openings").key(&["report"]));
 
 pub(super) const TABLE_NAME: &str = "ai6_rec_referrals";
 
@@ -35,7 +54,12 @@ pub(super) static TABLE: LazyLock<Table<ReferralRow>> =
 
 impl ReferralRow {
     fn of(referral: Referral) -> io::Result<Self> {
+        let rejected = referral.rejected;
         Ok(Self {
+            rejected_request: rejected.as_ref().map(|each| each.request.clone()),
+            rejected_by: rejected.as_ref().map(|each| each.by.clone()),
+            rejected_at: rejected.as_ref().map(|each| exact(each.at)).transpose()?,
+            rejected_note: rejected.and_then(|each| each.note),
             request: referral.request,
             operation: referral.operation,
             report: referral.report,
@@ -50,7 +74,17 @@ impl ReferralRow {
     }
 
     fn referral(self) -> io::Result<Referral> {
+        let rejected = match (self.rejected_request, self.rejected_by, self.rejected_at) {
+            (Some(request), Some(by), Some(at)) => Some(Rejection {
+                request,
+                by,
+                at: seconds(at),
+                note: self.rejected_note,
+            }),
+            _ => None,
+        };
         Ok(Referral {
+            rejected,
             on_expiry: ai6_diptel::from_word(&self.on_expiry)
                 .ok_or_else(|| invalid_data(format!("{:?} is no expiry", self.on_expiry)))?,
             recommended: self
@@ -101,10 +135,12 @@ impl ReferralStore for SqlRegistry {
         expired_at: f64,
         at: f64,
         why: &str,
+        said: Option<&AuditRecord>,
     ) -> io::Result<bool> {
         validate_registry_key(request)?;
+        let said = said.map(|said| self.audit_row(said)).transpose()?;
         self.db.write_records(|tx| {
-            tx.records()?.hold(&[&*TABLE])?;
+            tx.records()?.hold(&[&*TABLE, &*audit::TABLE])?;
             let kept = tx
                 .records()?
                 .get(&TABLE, &[request.into()])?
@@ -114,8 +150,40 @@ impl ReferralStore for SqlRegistry {
             let Some(parked) = kept.and_then(|kept| parked(kept, expired_at, at, why)) else {
                 return Ok(false);
             };
+            if let Some(said) = &said {
+                audit::say(tx, said)?;
+            }
             tx.records()?.put(&TABLE, &ReferralRow::of(parked)?)?;
             Ok(true)
+        })
+    }
+
+    fn keep_opening(&self, opening: &Opening) -> io::Result<()> {
+        opening.validate()?;
+        let row = OpeningRow {
+            report: opening.report.clone(),
+            opened_by: opening.by.clone(),
+            opened_at: exact(opening.at)?,
+        };
+        self.db.write_records(|tx| {
+            tx.records()?.hold(&[&*OPENING_TABLE])?;
+            tx.records()?.put(&OPENING_TABLE, &row)?;
+            Ok(())
+        })
+    }
+
+    fn opening(&self, report: &str) -> io::Result<Option<Opening>> {
+        validate_registry_key(report)?;
+        if !self.db.has(TABLE_NAME) {
+            return Ok(None);
+        }
+        self.read(|tx| -> io::Result<_> {
+            let found = tx.records()?.get(&OPENING_TABLE, &[report.into()])?;
+            Ok(found.map(|found| Opening {
+                report: found.row.report,
+                by: found.row.opened_by,
+                at: seconds(found.row.opened_at),
+            }))
         })
     }
 }
@@ -152,6 +220,10 @@ mod tests {
                 "reason",
                 "recommended",
                 "referred_by",
+                "rejected_at",
+                "rejected_by",
+                "rejected_note",
+                "rejected_request",
                 "report",
                 "request",
             ] {
@@ -181,6 +253,7 @@ mod tests {
             raw(location)
                 .write(|tx| {
                     tx.batch(&format!("DROP TABLE {TABLE}"))?;
+                    tx.batch("DROP TABLE ai6_rec_report_openings")?;
                     tx.batch("DELETE FROM coqui_db_schema WHERE name = 'ai6_records_referrals'")?;
                     tx.batch("DELETE FROM coqui_db_revisions WHERE owner = 'ai6_records_referrals'")
                 })

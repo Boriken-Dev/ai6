@@ -35,10 +35,9 @@ const LOOK_AGAIN: Duration = Duration::from_secs(60);
 pub(super) fn default_on_expiry(state: &DaemonState, operation: &str) -> OnExpiry {
     let scope = ChargeScope::Operation(operation.to_owned());
     let charge = state.roster.charges().get(&scope.to_string());
-    let mode = charge.map_or(
-        ChargeDefinition::DEFAULTS.default_on_expiry,
-        |charge| charge.settings.default_on_expiry,
-    );
+    let mode = charge.map_or(ChargeDefinition::DEFAULTS.default_on_expiry, |charge| {
+        charge.settings.default_on_expiry
+    });
     // Asking again is the charge's choice only where the effective policy accepts it.
     match (mode, state.roster.operation(operation)) {
         (OnExpiry::ReAsk, Ok(record))

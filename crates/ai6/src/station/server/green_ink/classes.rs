@@ -190,8 +190,15 @@ pub(in super::super) fn decide_by_charge(
     Ok(ai6_diptel::word_of(&approval.decision))
 }
 
-/// Audits `action` on a request: the target names the request and its step, never the
-/// Agent's reason.
+/// What an audit entry about `request` names: the request and its step, never the Agent's reason.
+pub(super) fn audit_target(request: &ApprovalRequest) -> String {
+    format!(
+        "{} {} {}",
+        request.id, request.scope.kind, request.scope.target
+    )
+}
+
+/// Audits `action` on a request, with [`audit_target`] as its target.
 pub(super) fn audit(
     state: &DaemonState,
     action: &str,
@@ -205,10 +212,7 @@ pub(super) fn audit(
         action: action.to_owned(),
         operation: request.operation.clone(),
         resource: None,
-        target: format!(
-            "{} {} {}",
-            request.id, request.scope.kind, request.scope.target
-        ),
+        target: audit_target(request),
         at,
     };
     if let Err(error) = state.intake.record_audit(&record) {
