@@ -22,6 +22,7 @@ them in `[providers.git]`.
 | `measure_every_ms` | 250 | Milliseconds between measurements of a size-bounded command's directories |
 | `carry_bytes` | 268435456 | The most bytes of a repository's own files (index, list of refs, logs, configuration) that are read for one Git command, all together; a sparse file counts by its length, a small one for 4096. They are read within `git_timeout_ms`. Past either the command is not run, the error names the file and the setting, and the work stays where it is |
 | `output_bytes` | 536870912 | The most bytes one Git command may print before it is stopped, with an error that names the setting; a diff is cut there. Of what it says of an error the last 64 KiB are kept |
+| `copy_bytes` | 4294967296 | The most bytes of a repository's objects that are copied for one push, or for a trial's clone. Files are copied when the Station's temporary directory (`TMPDIR`, on Windows `TMP`) is on another file system than the checkout and, on Linux, they are under 1 MiB; on one file system none is. Past it nothing is pushed, the error names the setting, and the work stays where it is |
 | `alternates` | none | Directories of repositories on this machine whose objects a checkout may borrow while its work is saved |
 | `require_shared_root` | true | Refuse a push whose work shares no history with its target branch (`merge-base` finds nothing against the remote's `<base>` at open, and against the branch saved to at each save or checkpoint); a branch that is absent, a remote that cannot be reached and a shallow clone are not refusals. `false` pushes such work |
 | `allow_rewritten_base` | false | An Operation's setting (`workspace.settings`), carried in `SafeHouseSpec::allow_rewritten_base`; the Station's own value is not read. Off, a push (a checkpoint, or a clone's save) is also refused when the target branch was rewritten since the work began (the base was on the remote branch, by its remote-tracking ref or that ref's log, and the fetched tip no longer holds it) or the work's history no longer descends from its base (`merge-base --is-ancestor`); the refusal names the base, the tip and up to five commits. A base never pushed is not a rewrite, and a branch that is absent, a remote that cannot be reached and a shallow clone are not refusals. On pushes such work, and the Station reports it |
@@ -162,8 +163,12 @@ run for a copy as "Every command" below says.
     the checkout has it (`git lfs fetch` there) or the Station user's own `lfs.url` names the server. A
     checkpoint asks no Git LFS server.
   - A clone's `origin` is asked at the address it was cloned from, or the one of its `spec.source`.
-  - The identity of a commit without `spec.author_*` is what `git config` answers there, conditional
-    includes too.
+  - The identity of a commit without `spec.author_*` is what the repository's configuration and the
+    files it includes say, conditional includes too. They are read as data: Git is given only who
+    commits, and the Station user's own configuration as ever.
+  - A link anywhere among the files Git LFS keeps in the repository (`lfs/objects`) is an error that
+    names it: a checkpoint is refused, and a new copy is not made. One the Station user's own
+    `lfs.storage` names is not looked at.
   - The Station's own `GIT_DIR`, `GIT_WORK_TREE`,
     `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` and the like are dropped from every command.
 - **In place** (`isolate = false`): no Git command opens the checkout's `.git`. For each command the
@@ -194,8 +199,11 @@ run for a copy as "Every command" below says.
     the lender, and links in an object directory): one whose own configuration lists the address the
     work goes to as a remote, or that is what is at that address (`git clone --reference` or
     `--shared` of the same project), and one in a directory `alternates` names. Else it is refused,
-    naming the file and what it names, before anything is staged and again before the push; the work
-    stays. Addresses are compared by host and path, whatever the scheme, user, port and `.git`.
+    naming the file and what it names, before anything is staged; the work stays. The push, a replay, a
+    trial's clone and the list of unpushed commits read the objects from a directory of the provider's
+    own, where each file is taken as it is looked at (a second name for the file, or on another file
+    system the open file or a copy, within `copy_bytes`), so what the object directory leads to
+    after that changes nothing. A trial's checkout is held to the same rule; a new copy is not. Addresses are compared by host and path, whatever the scheme, user, port and `.git`.
   - A submodule's git directory lies in the checkout's repository or its working tree. One elsewhere is
     not read: the submodule counts as changed, and a save is refused, naming it (`git submodule
     absorbgitdirs` brings it in).
@@ -203,6 +211,11 @@ run for a copy as "Every command" below says.
     is compared as usual (`--ignore-submodules=dirty`); whether its own files changed is read through a
     git directory made for it in the same way, and submodules within it.
   - `core.worktree` is not read: the working tree is the directory that holds `.git`.
+  - The checkout's git directory is found once, when the safe house is opened. One that says it is
+    another checkout's (a linked worktree's or a submodule's that names another working tree, one that
+    lies in another checkout, a `commondir` that leads to another repository) is refused, naming it. One
+    kept elsewhere for this checkout (`git init --separate-git-dir`) is read. The checkout a copy or a
+    trial's clone is made from is held to the same.
 - **Filters**: a driver (`filter.<name>.clean`, `smudge`, `process`) that the checkout's own
   configuration defines or changes (scope `local` or `worktree` of `git config --show-scope`, what
   it includes with it) is blanked, and not required, when a copy is made (`git worktree add`),

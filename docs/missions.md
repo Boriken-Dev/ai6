@@ -1366,7 +1366,7 @@ house every `checkpoint_secs`: one commit on top of the branch's own commits tha
 holds the uncommitted changes, pushed to the Mission's branch on that remote, without
 touching the Agent's worktree, staging area or `HEAD`. The commit follows the Operation's
 cover (no Agent or model named, the cover's footer, the `cover_identity` as author). The
-push is made from a clean repository that only borrows the copy's objects, to the address the
+push is made from a clean repository, with the objects the copy's repository had when it was looked at, to the address the
 Station keeps (never one the copy names), force-pushing only the Mission's own branch: the copy's
 `remote.*`, `url.*.insteadOf`, `core.sshCommand`, `credential.*`, `push.*`, `core.hooksPath` and
 hooks change nothing it does. Git LFS objects and submodule commits are not pushed by it. A Run can
