@@ -1,0 +1,25 @@
+name: chat_ui_example
+description: "A scripted agent conversation in coqui_acp_chat_ui, built for the web in JavaScript and WebAssembly."
+publish_to: none
+
+environment:
+  sdk: ">=3.15.0-173.0.dev <4.0.0"
+  flutter: ">=3.52.0-1.0.pre-438"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  coqui_acp:
+    path: ../../coqui_acp
+  coqui_acp_chat:
+    path: ../../coqui_acp_chat
+  coqui_acp_chat_ui:
+    path: ..
+  material_ui: ^1.11.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  uses-material-design: true
