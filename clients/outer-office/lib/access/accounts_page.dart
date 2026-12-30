@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
 
-import '../forms/form_host.dart';
+import '../forms/form_dialog.dart';
+import '../forms/form_model.dart';
 import '../main.dart';
 import '../routes/oo_route.dart';
 import '../shell/oo_notices.dart';
@@ -95,21 +97,35 @@ class _AccountsTabState extends State<AccountsTab> {
   }
 
   Future<void> _create() async {
-    final made = await showOoFormEditor<String>(
-      context: context,
-      form: () => widget.api.accountForm(groups: false),
+    String? made;
+    await showSpecFormDialog(
+      context,
       title: 'New account',
-      editor: (spec) => _AccountTextDialog(
-        spec: spec,
-        title: 'New account',
-        field: 'name',
-        submit: 'Create',
+      form: () => widget.api.accountForm(groups: false),
+      value: const {'name': ''},
+      builder: (context, model) => CaneyForm(
+        model: model,
+        saveLabel: 'Create',
+        placeholder: OoFormModel.redacted,
+        localPathPickers: false,
+        onSave: (_) async {
+          final name = model.text('name')?.trim() ?? '';
+          if (name.isEmpty) return const {'name': 'This is needed.'};
+          try {
+            await widget.api.putAccount(name);
+          } on AccessRefused catch (error) {
+            return refusedAt(model, error.reason);
+          }
+          made = name;
+          return const {};
+        },
       ),
     );
-    if (made == null || made.isEmpty || !mounted) return;
+    final name = made;
+    if (name == null || !mounted) return;
+    await _load();
     // Creating sets the first password the way a reset does.
-    await _run(() => widget.api.putAccount(made));
-    await _reset(made);
+    await _reset(name);
   }
 
   Future<void> _unlock(String name) async {
@@ -139,26 +155,30 @@ class _AccountsTabState extends State<AccountsTab> {
   }
 
   Future<void> _groups(AccountEntry account) async {
-    final title = 'Groups of ${account.name}';
-    final groups = await showOoFormEditor<String>(
-      context: context,
+    final saved = await showSpecFormDialog(
+      context,
+      title: 'Groups of ${account.name}',
       form: () => widget.api.accountForm(groups: true),
-      title: title,
-      editor: (spec) => _AccountTextDialog(
-        spec: spec,
-        title: title,
-        field: 'groups',
-        initial: account.groups.join(', '),
-        submit: 'Save',
+      value: {'groups': account.groups.join(', ')},
+      builder: (context, model) => CaneyForm(
+        model: model,
+        placeholder: OoFormModel.redacted,
+        localPathPickers: false,
+        onSave: (_) async {
+          final chosen = [
+            for (final group in (model.text('groups') ?? '').split(','))
+              if (group.trim().isNotEmpty) group.trim(),
+          ];
+          try {
+            await widget.api.putAccount(account.name, groups: chosen);
+          } on AccessRefused catch (error) {
+            return refusedAt(model, error.reason);
+          }
+          return const {};
+        },
       ),
     );
-    if (groups != null && mounted) {
-      final chosen = [
-        for (final group in groups.split(','))
-          if (group.trim().isNotEmpty) group.trim(),
-      ];
-      await _run(() => widget.api.putAccount(account.name, groups: chosen));
-    }
+    if (saved == true && mounted) await _load();
   }
 
   @override
@@ -287,55 +307,6 @@ class _AccountsTabState extends State<AccountsTab> {
       ],
     );
   }
-}
-
-class _AccountTextDialog extends StatefulWidget {
-  const _AccountTextDialog({
-    required this.spec,
-    required this.title,
-    required this.field,
-    required this.submit,
-    this.initial = '',
-  });
-
-  final RecordFormSpec spec;
-  final String title;
-  final String field;
-  final String submit;
-  final String initial;
-
-  @override
-  State<_AccountTextDialog> createState() => _AccountTextDialogState();
-}
-
-class _AccountTextDialogState extends State<_AccountTextDialog> {
-  late final _model = widget.spec.model({widget.field: widget.initial});
-
-  @override
-  void dispose() {
-    _model.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.title),
-    content: SizedBox(
-      width: 420,
-      child: SingleChildScrollView(child: OoFormView(model: _model)),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () =>
-            Navigator.pop(context, _model.text(widget.field)?.trim() ?? ''),
-        child: Text(widget.submit),
-      ),
-    ],
-  );
 }
 
 /// Shows a new password once. It is held only by this dialog: closing it drops it.

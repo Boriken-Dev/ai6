@@ -91,10 +91,12 @@ void main() {
           },
         };
         final roster = await openRecord(tester, 'pools', {
+          'handler': 'claude',
           'account': accounts,
         }, providers: providers);
         await typeInto(tester, 'account[two].priority', '3');
         expect(await saved(tester, roster, 'pools/k'), {
+          'handler': 'claude',
           'account': {
             ...accounts,
             'two': {...accounts['two']!, 'priority': 3},

@@ -17,11 +17,16 @@ dependencies:
       url: https://github.com/Boriken-Dev/cabuya.git
       ref: 958a0b4f9a3c65eb849e90abfbd1a59344fa03fa
       path: bindings/dart/cabuya
-  # The shared sign-in screen of the Boriken Dev apps.
+  # The shell, the sign-in screen and the hosted forms of the Boriken Dev apps.
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 73cb1e6cefbb74cc16d3d71bbe15b84af5b3dba4
+      ref: 1d82068d747ac8448bcacf7483b79fec8032ca2d
+  caney_forms:
+    git:
+      url: https://github.com/Boriken-Dev/caney.git
+      ref: 1d82068d747ac8448bcacf7483b79fec8032ca2d
+      path: packages/caney_forms
   # The chat's model and widgets, shared with the other agent apps; all three from one coqui-acp
   # commit, since the two packages name coqui_acp by path.
   coqui_acp:
@@ -57,22 +62,22 @@ dependencies:
   guatiao:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 79c9a64b01e60d3d44edd3fdc5939d329a4fec40
+      ref: 3a959b56d49f66cedc98d57bb57cbece2f6ec61f
       path: bindings/dart/guatiao
   guatiao_intake:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 79c9a64b01e60d3d44edd3fdc5939d329a4fec40
+      ref: 3a959b56d49f66cedc98d57bb57cbece2f6ec61f
       path: bindings/dart/guatiao_intake
   guatiao_flutter:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 79c9a64b01e60d3d44edd3fdc5939d329a4fec40
+      ref: 3a959b56d49f66cedc98d57bb57cbece2f6ec61f
       path: bindings/dart/guatiao_flutter
   guatiao_serde:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 79c9a64b01e60d3d44edd3fdc5939d329a4fec40
+      ref: 3a959b56d49f66cedc98d57bb57cbece2f6ec61f
       path: bindings/dart/guatiao_serde
   http: ^1.6.0
   # Draws the provisioning link of a one-time code app as a QR code.
@@ -86,17 +91,22 @@ dependencies:
   web_socket_channel: ^3.0.3
 
 # guatiao_intake, guatiao_serde and guatiao_flutter name guatiao and guatiao_intake as hosted
-# packages; all of them come from this revision.
+# packages; all of them come from this revision. coqui_acp_chat_ui names an older caney than
+# caney_forms needs.
 dependency_overrides:
+  caney:
+    git:
+      url: https://github.com/Boriken-Dev/caney.git
+      ref: 1d82068d747ac8448bcacf7483b79fec8032ca2d
   guatiao:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 79c9a64b01e60d3d44edd3fdc5939d329a4fec40
+      ref: 3a959b56d49f66cedc98d57bb57cbece2f6ec61f
       path: bindings/dart/guatiao
   guatiao_intake:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 79c9a64b01e60d3d44edd3fdc5939d329a4fec40
+      ref: 3a959b56d49f66cedc98d57bb57cbece2f6ec61f
       path: bindings/dart/guatiao_intake
 
 dev_dependencies:

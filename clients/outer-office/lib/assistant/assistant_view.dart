@@ -3,9 +3,10 @@ import 'dart:math' as math;
 
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
+import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
 
-import '../forms/form_host.dart' show OoFormModel, OoFormView, ooFormModel;
+import '../forms/form_model.dart' show OoFormModel, ooFormModel;
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../routes/oo_route.dart';
 import '../shell/oo_markdown.dart';
@@ -1749,13 +1750,15 @@ class _FormViewState extends State<_FormView> {
     if (oldWidget.schema != widget.schema ||
         oldWidget.form != widget.form ||
         oldWidget.value != widget.value) {
-      _model.dispose();
+      final previous = _model;
       _model = ooFormModel(
         schema: widget.schema,
         form: widget.form,
         value: widget.value ?? const {},
       );
       _problems = const {};
+      // The form draws the old draft until this frame is built.
+      WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
     }
   }
 
@@ -1768,11 +1771,15 @@ class _FormViewState extends State<_FormView> {
   void _submit() {
     final issues = <String, String>{};
     final raw = _model.value(issues: issues);
+    // The form takes a judgement by what it holds: the last one is taken away first, so that the
+    // same one is shown again.
+    setState(() => _problems = const {});
     if (issues.isNotEmpty) {
-      setState(() => _problems = issues);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _problems = issues);
+      });
       return;
     }
-    setState(() => _problems = const {});
     final submitted = <String, Object?>{
       for (final entry in raw.entries) entry.key.toString(): entry.value,
     };
@@ -1791,7 +1798,12 @@ class _FormViewState extends State<_FormView> {
           Text(
             '${revealInvisible(entry.key)}: ${showValue(entry.value is String || entry.value is num || entry.value is bool || entry.value == null ? entry.value : jsonEncode(entry.value))}',
           ),
-        OoFormView(key: ObjectKey(_model), model: _model, problems: _problems),
+        CaneyForm(
+          key: ObjectKey(_model),
+          model: _model,
+          problems: _problems,
+          localPathPickers: false,
+        ),
         if (_problems.isNotEmpty)
           Text(
             _problems.values.first,

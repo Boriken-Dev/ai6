@@ -11,6 +11,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:caney/appearance.dart' show AppearanceChoice;
+import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:caney/sign_in.dart' show PasskeyAuthenticator;
 import 'package:caney/shell.dart' show ShellLayout;
 import 'package:caney/windows.dart'
@@ -79,7 +80,8 @@ import 'reports/reports_page.dart';
 import 'roster/found_libraries.dart';
 import 'roster/demo_records.dart' show demoProviders;
 import 'roster/record_editor.dart';
-import 'forms/form_host.dart';
+import 'forms/form_dialog.dart';
+import 'forms/form_model.dart';
 import 'roster/reported_providers.dart';
 import 'roster/roster_page.dart';
 import 'app_name.dart';

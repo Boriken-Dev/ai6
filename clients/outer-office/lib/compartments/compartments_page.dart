@@ -5,9 +5,12 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:caney/shell.dart' show SettingsSwitch;
+import 'package:caney_forms/caney_forms.dart'
+    show CaneyForm, showCaneyFormDialog;
 import 'package:material_ui/material_ui.dart';
 
-import '../forms/form_host.dart';
+import '../forms/form_dialog.dart';
+import '../forms/form_model.dart';
 import '../main.dart';
 import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoPage;
@@ -232,12 +235,30 @@ class _CompartmentsPageState extends State<CompartmentsPage> {
   }
 
   Future<void> _edit(CompartmentView? view) async {
-    final saved = await showDialog<String>(
-      context: context,
-      builder: (_) => _SettingsDialog(api: _api, view: view),
+    final api = _api;
+    final title = view == null ? 'New compartment' : 'Compartment ${view.id}';
+    String? saved;
+    await showCaneyFormDialog(
+      context,
+      title: title,
+      builder: (context) => FormAwaited(
+        title: title,
+        load: api.form,
+        builder: (context, spec) => FormDraft(
+          spec: spec,
+          value: view?.settings ?? const {},
+          builder: (context, model) => _SettingsForm(
+            api: api,
+            view: view,
+            spec: spec,
+            model: model,
+            onSaved: (id) => saved = id,
+          ),
+        ),
+      ),
     );
-    if (saved != null) {
-      _select(saved);
+    if (saved case final id? when mounted) {
+      _select(id);
       await _load();
     }
   }
@@ -455,147 +476,82 @@ class _CompartmentCard extends StatelessWidget {
   );
 }
 
-/// The settings form, drawn from the schema the gateway serves.
-class _SettingsDialog extends StatefulWidget {
-  const _SettingsDialog({required this.api, required this.view});
+/// The settings form, drawn from the schema the gateway serves, with a new compartment's ID above.
+class _SettingsForm extends StatefulWidget {
+  const _SettingsForm({
+    required this.api,
+    required this.view,
+    required this.spec,
+    required this.model,
+    required this.onSaved,
+  });
 
   final CompartmentsApi api;
 
   /// The compartment being edited; `null` for a new one.
   final CompartmentView? view;
+  final RecordFormSpec spec;
+  final OoFormModel model;
+
+  /// Told the ID saved, before the dialog closes.
+  final ValueChanged<String> onSaved;
 
   @override
-  State<_SettingsDialog> createState() => _SettingsDialogState();
+  State<_SettingsForm> createState() => _SettingsFormState();
 }
 
-class _SettingsDialogState extends State<_SettingsDialog> {
+class _SettingsFormState extends State<_SettingsForm> {
   final _key = TextEditingController();
-  RecordFormSpec? _spec;
-  FormModel? _model;
-  String? _problem;
-  Map<String, String> _problems = const {};
-  bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_load());
-  }
+  String? _missingKey;
 
   @override
   void dispose() {
     _key.dispose();
-    _model?.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
-    try {
-      final spec = await widget.api.form();
-      if (!mounted) return;
-      setState(() {
-        _spec = spec;
-        _model = ooFormModel(
-          schema: spec.schema,
-          form: spec.form,
-          value: widget.view?.settings ?? const {},
-        );
-      });
-    } on Object catch (error) {
-      if (mounted) setState(() => _problem = error.toString());
-    }
-  }
-
-  Future<void> _save() async {
-    final model = _model!;
+  Future<Map<String, String>?> _save() async {
     final id = widget.view?.id ?? _key.text.trim();
-    if (id.isEmpty) {
-      setState(() => _problem = '${_spec!.keyTitle}: this is needed.');
-      return;
-    }
-    final issues = <String, String>{};
-    final settings = model.value(issues: issues);
-    if (issues.isNotEmpty) {
-      setState(() {
-        _problems = issues;
-        _problem = 'Some fields need another look.';
-      });
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _problem = null;
-      _problems = const {};
-    });
+    setState(
+      () => _missingKey = id.isEmpty
+          ? '${widget.spec.keyTitle}: this is needed.'
+          : null,
+    );
+    if (id.isEmpty) return null;
+    final settings = widget.model.value();
     try {
       await widget.api.save(id, settings);
-      if (mounted) Navigator.of(context).pop(id);
     } on Object catch (error) {
-      if (mounted) setState(() => _problem = error.toString());
-    } finally {
-      if (mounted) setState(() => _saving = false);
+      return {'': error.toString()};
     }
+    widget.onSaved(id);
+    return const {};
   }
 
   @override
-  Widget build(BuildContext context) {
-    final model = _model;
-    return AlertDialog(
-      title: Text(
-        widget.view == null
-            ? 'New compartment'
-            : 'Compartment ${widget.view!.id}',
-      ),
-      content: SizedBox(
-        width: 560,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 12,
-            children: [
-              if (widget.view == null && _spec != null)
-                TextField(
-                  key: const Key('compartment-key'),
-                  controller: _key,
-                  decoration: InputDecoration(
-                    labelText: '${_spec!.keyTitle} (required)',
-                    helperText: _spec!.keyDescription,
-                    helperMaxLines: 3,
-                    border: const OutlineInputBorder(),
-                  ),
-                ),
-              if (model == null && _problem == null)
-                const Center(child: CircularProgressIndicator()),
-              if (model != null)
-                OoFormView(
-                  key: ObjectKey(model),
-                  model: model,
-                  problems: _problems,
-                  enabled: !_saving,
-                ),
-              if (_problem case final problem?)
-                Text(
-                  problem,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-            ],
+  Widget build(BuildContext context) => CaneyForm(
+    model: widget.model,
+    onSave: (_) => _save(),
+    placeholder: OoFormModel.redacted,
+    localPathPickers: false,
+    ownChanged: () => _key.text.isNotEmpty,
+    above: widget.view != null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: TextField(
+              key: const Key('compartment-key'),
+              controller: _key,
+              decoration: InputDecoration(
+                labelText: '${widget.spec.keyTitle} (required)',
+                helperText: widget.spec.keyDescription,
+                helperMaxLines: 3,
+                errorText: _missingKey,
+                border: const OutlineInputBorder(),
+              ),
+            ),
           ),
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          key: const Key('compartment-save'),
-          onPressed: _saving || model == null ? null : () => unawaited(_save()),
-          child: Text(_saving ? 'Saving…' : 'Save'),
-        ),
-      ],
-    );
-  }
+  );
 }
 
 /// Picks what to cover: an Operation this person may consent for, or a Mission by ID.

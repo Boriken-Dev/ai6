@@ -5,10 +5,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:caney/shell.dart' show confirmRemoval;
+import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
 
 import '../assistant/assistant_view.dart' show diffLines;
-import '../forms/form_host.dart' show OoFormModel, OoFormView, ooFormModel;
+import '../forms/form_model.dart' show OoFormModel, ooFormModel;
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../main.dart';
 import '../routes/oo_filters.dart';
@@ -1354,9 +1355,14 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
       }
     }
     if (issues.isNotEmpty) {
+      // The form takes a judgement by what it holds: it is taken away first, so that the same
+      // one is shown again.
       setState(() {
-        _formProblems = issues;
+        _formProblems = const {};
         _formProblem = 'Some fields need another look.';
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _formProblems = issues);
       });
       return (null, false);
     }
@@ -1746,11 +1752,18 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
                 style: TextStyle(color: theme.colorScheme.error),
               ),
             ),
-          OoFormView(
-            key: ObjectKey(formModel),
-            model: formModel,
-            problems: _formProblems,
-            enabled: !busy,
+          // Nothing is written while the answer is on its way.
+          ExcludeFocus(
+            excluding: busy,
+            child: AbsorbPointer(
+              absorbing: busy,
+              child: CaneyForm(
+                key: ObjectKey(formModel),
+                model: formModel,
+                problems: _formProblems,
+                localPathPickers: false,
+              ),
+            ),
           ),
           if (_formProblem case final problem?)
             Padding(

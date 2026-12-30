@@ -1,10 +1,11 @@
+import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
 
-import '../forms/form_host.dart';
+import '../forms/form_model.dart';
 import 'access_api.dart';
 import 'access_words.dart';
 
-/// What the role editor returns.
+/// What the role editor saves.
 @immutable
 class RoleDraft {
   const RoleDraft(this.name, this.fields);
@@ -13,21 +14,32 @@ class RoleDraft {
   final Map<String, Object?> fields;
 }
 
-/// Edits one role. Each action the person cannot give is greyed with the reason.
-class RoleEditor extends StatefulWidget {
+/// What the form of `role` begins with; a new one's for null.
+Map<String, Object?> roleValue(AccessRole? role) => {
+  ...?role?.fields,
+  'description': ?role?.description,
+  'name': role?.name ?? '',
+  'actions': role?.actions ?? const <String>[],
+};
+
+/// The form of one role. Each action the person cannot give is greyed with the reason.
+class RoleEditor extends StatelessWidget {
   const RoleEditor({
-    required this.spec,
+    required this.model,
     required this.universe,
     required this.held,
     required this.operationScope,
     required this.cap,
+    required this.onSave,
     this.role,
     super.key,
   });
 
+  /// A draft over [roleValue] of [role].
+  final OoFormModel model;
+
   /// A role being edited, or `null` for a new one.
   final AccessRole? role;
-  final RecordFormSpec spec;
 
   /// Every action a role may list here.
   final List<String> universe;
@@ -39,85 +51,60 @@ class RoleEditor extends StatefulWidget {
   final bool operationScope;
   final Set<String> cap;
 
-  @override
-  State<RoleEditor> createState() => _RoleEditorState();
-}
+  /// Saves the role; answers why it was refused, or null once saved.
+  final Future<String?> Function(RoleDraft draft) onSave;
 
-class _RoleEditorState extends State<RoleEditor> {
-  late final _model = widget.spec.model({
-    ...?widget.role?.fields,
-    'description': ?widget.role?.description,
-    'name': widget.role?.name ?? '',
-    'actions': widget.role?.actions ?? const <String>[],
-  });
-  late final _choices = FieldChoices(
-    widget.universe,
-    labels: accessActionLabels(widget.universe),
-  );
-
-  @override
-  void dispose() {
-    _model.dispose();
-    super.dispose();
+  Future<Map<String, String>> _save() async {
+    final name = model.text('name')?.trim() ?? '';
+    final chosen = (model.read('actions') as List).cast<String>();
+    final missing = {
+      if (name.isEmpty) 'name': 'This is needed.',
+      if (chosen.isEmpty) 'actions': 'Choose at least one action.',
+    };
+    if (missing.isNotEmpty) return missing;
+    final reason = await onSave(
+      RoleDraft(name, {
+        ...(model.value()..remove('name')),
+        'actions': universe.where(chosen.contains).toList(),
+      }),
+    );
+    return reason == null ? const {} : refusedAt(model, reason);
   }
 
   @override
   Widget build(BuildContext context) {
-    final existing = widget.role != null;
+    final existing = role != null;
+    final choices = FieldChoices(
+      universe,
+      labels: accessActionLabels(universe),
+    );
     return ListenableBuilder(
-      listenable: _model,
+      listenable: model,
       builder: (context, _) {
-        final name = _model.text('name')?.trim() ?? '';
-        final chosen = (_model.read('actions') as List).cast<String>();
+        final chosen = (model.read('actions') as List).cast<String>();
         final blocks = <String, String>{};
-        for (final action in widget.universe) {
+        for (final action in universe) {
           if (existing && chosen.contains(action)) continue;
           final reason = actionBlock(
             action,
-            held: widget.held,
-            operationScope: widget.operationScope,
-            cap: widget.cap,
+            held: held,
+            operationScope: operationScope,
+            cap: cap,
           );
           if (reason != null) blocks[action] = reason;
         }
-        return AlertDialog(
-          title: Text(existing ? 'Edit ${widget.role!.name}' : 'New role'),
-          content: SizedBox(
-            width: 560,
-            child: SingleChildScrollView(
-              child: OoFormView(
-                model: _model,
-                choicesFor: (slot) =>
-                    slot.format == 'access:actions' ? _choices : null,
-                unavailable: {
-                  if (existing)
-                    'name': 'The name of an existing role cannot be changed.',
-                },
-                unavailableChoices: {'actions': blocks},
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed:
-                  chosen.isEmpty || name.isEmpty || _model.issues.isNotEmpty
-                  ? null
-                  : () => Navigator.pop(
-                      context,
-                      RoleDraft(name, {
-                        ...(_model.value()..remove('name')),
-                        'actions': widget.universe
-                            .where(chosen.contains)
-                            .toList(),
-                      }),
-                    ),
-              child: const Text('Save'),
-            ),
-          ],
+        return CaneyForm(
+          model: model,
+          placeholder: OoFormModel.redacted,
+          localPathPickers: false,
+          choicesFor: (slot) =>
+              slot.format == 'access:actions' ? choices : null,
+          unavailable: {
+            if (existing)
+              'name': 'The name of an existing role cannot be changed.',
+          },
+          unavailableChoices: {'actions': blocks},
+          onSave: (_) => _save(),
         );
       },
     );

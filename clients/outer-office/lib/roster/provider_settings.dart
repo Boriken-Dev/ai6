@@ -4,7 +4,7 @@
 /// `provider_parts.dart`.
 library;
 
-import '../forms/form_host.dart';
+import '../forms/form_model.dart';
 import 'reported_providers.dart';
 import '../wire/vocabularies.dart';
 

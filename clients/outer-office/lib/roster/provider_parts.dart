@@ -13,7 +13,7 @@ import 'dart:convert';
 import 'package:guatiao/guatiao.dart' show Tag, absent;
 import 'package:material_ui/material_ui.dart';
 
-import '../forms/form_host.dart';
+import '../forms/form_model.dart';
 import '../pools/models_section.dart';
 import 'provider_settings.dart';
 import 'reported_providers.dart';

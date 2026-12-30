@@ -218,7 +218,7 @@ void main() {
     await tester.enterText(find.byKey(const Key('compartment-key')), 'LAPWING');
     await tester.tap(find.text('Read briefs'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('compartment-save')));
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
     await tester.pumpAndSettle();
     final put = gateway.requests.singleWhere(
       (request) => request.method == 'PUT',

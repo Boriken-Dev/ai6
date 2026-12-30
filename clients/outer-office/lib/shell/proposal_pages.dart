@@ -408,28 +408,49 @@ class _AgentRolesPageState extends State<AgentRolesPage> {
         !widget.board.canConfigureAgentRoles(operationId)) {
       return;
     }
-    final edited = await showOoFormEditor<AgentRoleSummary>(
-      context: context,
+    final saved = await showSpecFormDialog(
+      context,
+      title: role == null ? 'Add Agent role' : 'Edit ${role.id}',
       form: () => widget.board.loadRecordForm(
         'agent_roles',
         path:
             '/v1/user/operations/${Uri.encodeComponent(operationId)}/agent-role-form',
       ),
-      title: role == null ? 'Add Agent role' : 'Edit ${role.id}',
-      editor: (spec) => AgentRoleEditorDialog(initial: role, spec: spec),
+      value: role?.toJson() ?? const {},
+      builder: (context, model) => CaneyForm(
+        model: model,
+        placeholder: OoFormModel.redacted,
+        localPathPickers: false,
+        unavailable: {
+          if (role != null)
+            'id': 'The ID of an existing Agent role cannot be changed.',
+        },
+        onSave: (_) async {
+          final fields = model.value();
+          final blank = <String, String>{};
+          for (final key in ['id', 'purpose', 'policy']) {
+            final value = model.text(key)?.trim() ?? '';
+            if (value.isEmpty) blank[key] = 'Required';
+            fields[key] = value;
+          }
+          if (blank.isNotEmpty) return blank;
+          try {
+            await widget.board.saveAgentRole(
+              operationId,
+              AgentRoleSummary.fromJson(fields),
+            );
+          } on Object catch (error) {
+            return {'': error is StateError ? error.message : error.toString()};
+          }
+          return const {};
+        },
+      ),
     );
-    if (edited == null || !mounted) return;
-    try {
-      await widget.board.saveAgentRole(operationId, edited);
-      setState(() => _roles = widget.board.loadAgentRoles(operationId));
-      if (mounted) {
-        OoNotice.of(context).show('Agent role saved.');
-      }
-    } on Object catch (error) {
-      if (mounted) {
-        OoNotice.of(context).error(error.toString());
-      }
-    }
+    if (saved != true || !mounted) return;
+    setState(() {
+      _roles = widget.board.loadAgentRoles(operationId);
+    });
+    OoNotice.of(context).show('Agent role saved.');
   }
 
   Future<void> _removeRole(String roleId) async {
@@ -615,71 +636,4 @@ class _AgentRolesPageState extends State<AgentRolesPage> {
             ),
     );
   }
-}
-
-class AgentRoleEditorDialog extends StatefulWidget {
-  const AgentRoleEditorDialog({
-    required this.initial,
-    required this.spec,
-    super.key,
-  });
-
-  final AgentRoleSummary? initial;
-  final RecordFormSpec spec;
-
-  @override
-  State<AgentRoleEditorDialog> createState() => _AgentRoleEditorDialogState();
-}
-
-class _AgentRoleEditorDialogState extends State<AgentRoleEditorDialog> {
-  late final _model = widget.spec.model(widget.initial?.toJson() ?? const {});
-  Map<String, String> _problems = const {};
-
-  @override
-  void dispose() {
-    _model.dispose();
-    super.dispose();
-  }
-
-  void _save() {
-    final fields = _model.value();
-    final problems = <String, String>{..._model.issues};
-    for (final key in ['id', 'purpose', 'policy']) {
-      final value = _model.text(key)?.trim() ?? '';
-      if (value.isEmpty) problems[key] = 'Required';
-      fields[key] = value;
-    }
-    if (problems.isNotEmpty) {
-      setState(() => _problems = problems);
-      return;
-    }
-    Navigator.of(context).pop(AgentRoleSummary.fromJson(fields));
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(
-      widget.initial == null ? 'Add Agent role' : 'Edit ${widget.initial!.id}',
-    ),
-    content: SizedBox(
-      width: 560,
-      child: SingleChildScrollView(
-        child: OoFormView(
-          model: _model,
-          problems: _problems,
-          unavailable: {
-            if (widget.initial != null)
-              'id': 'The ID of an existing Agent role cannot be changed.',
-          },
-        ),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(onPressed: _save, child: const Text('Save')),
-    ],
-  );
 }
