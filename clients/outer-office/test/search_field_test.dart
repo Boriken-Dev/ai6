@@ -26,10 +26,21 @@ void main() {
             );
             await demoAt(tester, Size(width, 2400));
             await browserBackTo(tester, location);
+            // On a phone the field stands behind an icon, and its hint names no key.
+            final said = width < 600 ? hint.replaceAll(' (/)', '') : hint;
+            final icon = find.descendant(
+              of: find.byTooltip(said),
+              matching: find.byIcon(Icons.search),
+            );
+            if (icon.evaluate().isNotEmpty) {
+              await tester.ensureVisible(icon);
+              await tester.tap(icon);
+              await tester.pumpAndSettle();
+            }
             final field = find.byKey(ValueKey(key));
             await tester.ensureVisible(field);
             await tester.pumpAndSettle();
-            expectSearchLevel(tester, field, hint: hint);
+            expectSearchLevel(tester, field, hint: said);
             await tester.enterText(field, 'station');
             await tester.pumpAndSettle();
             expectSearchLevel(tester, field);
