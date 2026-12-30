@@ -58,6 +58,9 @@ the policy asks for after it comes from `UNEX_CODE` or standard input, as for `l
 - `ai6ctl stations forget ID` forgets a Station that has gone dark (`DELETE /v1/user/stations/ID`;
   needs `station.configure` on it; `409` while it checks in, `404` when unknown): its charge record
   may be removed afterwards, since every known Station must have a charge.
+- `ai6ctl stations renew-certificate ID` asks for a new certificate of the Station (`POST
+  /v1/user/stations/ID/certificate`; needs `station.enroll` on it): the Station that holds M's key signs it at its
+  next check-in, also when the old one has ended. `409` when it has none to renew.
 - `ai6ctl stations pair [--station ID]` manages a Station's peer-pairing desk through Universal
   Exports. The default target is Headquarters. Requires `station.enroll`.
   `invite` prints a one-use link by default. `pin [--clear]` shows or withdraws a PIN.

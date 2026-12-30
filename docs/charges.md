@@ -649,6 +649,7 @@ the charge's lease. A Mission outside the charge's scope answers as one that doe
 | `settle_mission` | Files a Mission nothing holds as `failed` (its Run results and its brief, taken from the queue or recovered) or `stalled`, with the reason | yes | yes | yes |
 | `retry_mission` | Queues its next run: through the operator control for a Mission the Station holds, otherwise by recovering the brief of a dark Station's Mission, bounded by the run limit; a named Agent must be on the roster and not quarantined | yes | yes | yes |
 | `resume_mission`, `cancel_mission` | Resumes the Run, or withdraws the Mission, of one the Station holds (cancel asks the Registry otherwise) | yes | yes | yes |
+| `renew_station_certificate` | Has a Station's certificate renewed when it ended, ends soon or names no prompt key ([Certificates that M's key renews](certificate-trust.md#certificates-that-ms-key-renews)); nobody is asked | any Station | its own | never |
 | `wake_charge` | Wakes another charge, with an optional note | any | Operations whose Missions it holds | Stations that hold its Missions, with no note or an AI6 code only |
 | `notify_person` | Files a Report in the charge's scope for a person, saying what it found, did and could not do | yes | yes | yes |
 | `verify_mission`, `redispatch` | Decide a Mission waiting for its outcome | any Operation | never | its Operation |

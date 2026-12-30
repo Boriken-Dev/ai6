@@ -6027,6 +6027,11 @@ pub struct PromptKey; pub struct PromptPublicKey;   // ring ECDSA P-256: PromptK
 // Purpose also has SecretAnswers, Headquarters, StationSealing, SecretPrompts ("secret-prompts": a Station certificate that names `prompt`) and SecretFrontends ("secret-frontends": the gateway's key, which certifies devices; a root only).
 impl Certificate { pub fn issue_prompt_station(issuer, station, sealing, answers: &PublicKey, prompt: &PromptPublicKey, headquarters, serial, (from, until)) -> Self; }   // Certificate::prompt: Option<String> (unpadded base64url SPKI), signed over only when present: a certificate without it is signed over the bytes it always was; `prompt` without SecretPrompts, or the purpose without `prompt`, is refused by every check (an earlier Station refuses a certificate that names one: deny_unknown_fields)
 pub fn verify_prompt_station(&Trust, &Marks, &StationCertificate, now) -> Result<PromptIdentity { station, serial, key: PromptPublicKey, id }, String>;   // root (or M certified for station-sealing), current with the skew, not revoked, SecretAnswers and SecretPrompts, a prompt key; then the serial floor in `marks` rises. Read revocations first (Trust::refresh_revocations)
+// Renewal with M's key (sealing::renewal). Setting: station record `[scheduler] renew_certificate_before` (604800 s; 0 = a Station never renews itself).
+pub struct ai6::wire::CertificateDue { serial: u64, why: String }   // CheckIn.certificate_due: the Station's certificate is to be renewed and M's key may do it
+pub struct CertificateStanding { due: Option<CertificateDue>, unmended: Option<String> }   // Vault::certificate_standing(before, now); also states the prompt key in secret-station/<id>, copy "prompt", signed with the answers key
+pub fn ask_station_renewal(&dyn RegistryBackend, station, by, now) -> Result<(), VaultError>;   // copy "renew" of secret-station/<id>; Uncertified for a Station unknown or without a certificate
+// Vault::holds_m_key(); renew_station(station, now) -> Result<u64 /* serial */, _>: same name, keys, purposes and length of life (within M's), plus the stated prompt key; an ended one too, a revoked one never; renew_asked(&mut seen, now) -> Result<Vec<Renewed { station, by, outcome }>, _>
 pub struct DeviceCertificate { pub person, pub device, pub serial, pub not_before, pub not_after, pub issuer, pub issuer_serial, pub signature }   // the gateway key's signature over tag ai6-device-certificate-v1; revoked as `person:<id>` and its serial
 pub struct DeviceChain { pub certificate: DeviceCertificate, pub issuer: Certificate }   // ::to_json() ::from_json(text); the issuer is the root's certificate of the gateway key, with SecretFrontends
 impl Signer { pub fn certify_device(&self, person, device: &PromptPublicKey, serial, (from, until)) -> Result<DeviceChain, String>; }   // Err unless the signer's certificate allows SecretFrontends
@@ -8685,7 +8690,7 @@ has rolled.
   scope; the reason names a Report and each cause), on the Headquarters Station until the notice goes through.
 - `directorates::m::placement::Degradation.kind` `charge-limit`: a charge whose every route is out at a limit that names its end; the subject
   is the charge's scope.
-- `directorates::m::placement::Degradation.kind` `prompt-key`: a Station whose certificate names no prompt key (`Vault::missing_prompt_key(now)`);
+- `directorates::m::placement::Degradation.kind` `prompt-key`: a Station whose certificate names no prompt key where M's key may not renew it (`Vault::certificate_standing(before, now).unmended`);
   the reason gives the command and who can run it.
 - `directorates::m::policies::facts::RecordFacts` (`StationFacts.records`, `StationFacts::with_record_credentials`, and `with_written_credentials` with what `RecordFacts::written_in_secret_providers` and `RecordFacts::written_in_records(roster, theaters, schema_of)` find by the loaded providers' schemas): `records.inline_credentials`,
   the settings of a `secret_provider`, an Operation's Source, a Theater's transport and an Agent's (or route's) handler that hold a credential

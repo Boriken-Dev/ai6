@@ -336,6 +336,7 @@ pub struct BohioKeysView { keys: Vec<BohioKey> }
 
 | Route | Needs | Does |
 | --- | --- | --- |
+| `POST /v1/user/stations/{id}/certificate` | `station.enroll` on `station:<id>` | audits `station.certificate.renew`, asks the Station that holds M's key for a new certificate of the Station: `202`; `409` with why for a Station unknown or without a certificate |
 | `GET /v1/user/stations/{id}/host/grants` | `station.host.grant` on `station:<id>` | the grants that apply to the Station's node, with every permission name |
 | `POST /v1/user/stations/{id}/host/grants` | the same; for `node: "*"` on every Station in the Registry | judges the grant by the policy in force (`HostGrantMade.findings`: reported; refused by a rule: `403` with the policy, layer and rule), audits `station.host.grant`, then makes it: `201`; `409` for an ID used before (a grant taken away keeps its ID); `400` for an unknown permission, `404` for a Station not in the Registry |
 | `DELETE /v1/user/stations/{id}/host/grants/{grant}` | the same | audits `station.host.revoke`, takes it away (a tombstone): `204`, `404` for none |

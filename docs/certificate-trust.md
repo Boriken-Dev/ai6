@@ -220,12 +220,32 @@ saw it refuses a lower one from then on.
   Stations. To replace M's key itself, make a new one, certify it at a higher serial, run step 7
   with it, then `ai6 secret-trust resign` on one of those Stations, which signs every scope key
   record again.
-- **A Station's**: below. One whose certificate names no prompt key is on the Overview (`prompt-key`) with the command:
-  the same renewal, with `--prompt-key`.
+- **A Station's**: by itself or when asked, as the next part says, where M's certificate has the purpose
+  `station-sealing`. Otherwise by hand, below. One whose certificate names no prompt key and that M's key cannot
+  renew is on the Overview (`prompt-key`) with the command: the renewal by hand, with `--prompt-key`.
 - **One that must stop before it expires**:
   [revoke it](credentials.md#secret-providers).
 
-### Renew a Station's certificate without interrupting it
+### Certificates that M's key renews
+
+A Station that holds M's key renews its own certificate at a check-in when it has ended, names no
+prompt key, or ends within `renew_certificate_before` of the `station` record's `[scheduler]` table
+(seven days, or half of the certificate's life when that is shorter; `0` turns this off).
+
+Any other Station says in its check-in that its certificate is due. M's charge and the Station's own
+charge are told (`health`, flag `certificate-due`) and ask for a new one with
+`renew_station_certificate`; a person does with `ai6ctl stations renew-certificate ID`, which needs
+`station.enroll` on the Station. Nobody approves it.
+
+The Station that holds M's key signs it at its next check-in: the same name, keys and purposes, the
+Station's prompt key, a higher serial and as long a life as before, but never longer than M's own
+certificate. It publishes it in the Registry, where the Station takes it by itself, also when the old
+one has ended. A Station that is unknown, or whose certificate is revoked, gets none.
+
+The audit log has `station.certificate.renew` for the ask, then `station.certificate.renewed` with
+the serial, or `station.certificate.not-renewed` with why.
+
+### Renew a Station's certificate by hand
 
 This is **renewal** with the Station's **same keys** (`sealing.key`, `sealing.sign` and
 `sealing.prompt`), for expiry. Renew each Station early enough to allow seven days of overlap, one
