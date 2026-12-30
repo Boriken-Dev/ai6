@@ -23,6 +23,7 @@ ShellPanel chatShellPanel(
   required double windowWidth,
 }) {
   final settings = chat.settings;
+  final hers = chat.talking == null && !chat.listing;
   final rail = windowWidth >= OoBreakpoints.wide
       ? ooRailWidth
       : ooIconRailWidth;
@@ -33,7 +34,7 @@ ShellPanel chatShellPanel(
           1.0,
         );
   return ShellPanel(
-    title: 'Moneypenny',
+    title: hers ? 'Moneypenny' : 'Chats',
     size: chat.width,
     minSize: settings.minWidth,
     maxSize: settings.maxWidth,
@@ -45,7 +46,11 @@ ShellPanel chatShellPanel(
     atStart: chat.side == ChatSide.left,
     // The frame's bar is hers: her portrait and name in our display face, her menu, the work
     // area and the close, with the keys that do each in their tooltips.
-    leading: const ExcludeSemantics(child: MoneypennyAvatar(size: 28)),
+    leading: ExcludeSemantics(
+      child: hers
+          ? const MoneypennyAvatar(size: 28)
+          : const Icon(Icons.forum_outlined, size: 24),
+    ),
     titleStyle: const TextStyle(
       fontFamily: ooDisplayFamily,
       fontWeight: FontWeight.w700,

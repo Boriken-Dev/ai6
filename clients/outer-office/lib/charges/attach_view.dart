@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:coqui_acp/coqui_acp.dart' show AcpPermissionOption;
 import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart'
     show
@@ -22,10 +24,14 @@ import '../assistant/transcript_scroll.dart';
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../assistant/turns.dart' show SourcesChecked;
 import '../assistant/waiting_messages.dart';
+import '../settings/oo_config.dart' show ChatSettings;
+import '../shell/oo_freshness.dart' show ooMoment;
 import '../shell/oo_markdown.dart';
 import '../theme/oo_tokens.dart';
 import 'attach_entries.dart';
 import 'attachment.dart';
+import 'charge_conversation.dart';
+import 'charge_talk.dart';
 
 /// A live view of a Run a person is attached to, drawn as Moneypenny's chat is: its history,
 /// then what it shows as it shows it, with a box to type to it, the answers to what it
@@ -34,6 +40,9 @@ import 'attachment.dart';
 ///
 /// Whoever shows this holds the right to attach (`charge.converse` on a charge's scope,
 /// `mission.control` on a Mission's Operation); a person without it is never given the view.
+///
+/// With a [conversation] (a charge's) it is a chat that does not end with the Run: what was said
+/// before is there, the box always takes a message, and the view attaches again by itself.
 class AttachView extends StatefulWidget {
   const AttachView({
     required this.token,
@@ -43,6 +52,12 @@ class AttachView extends StatefulWidget {
     this.agent,
     this.me = const {},
     this.textWidth,
+    this.name = '',
+    this.conversation,
+    this.retryDelay = ChatSettings.defaultRetryDelay,
+    this.retryMaxDelay = ChatSettings.defaultRetryMaxDelay,
+    this.onSeen,
+    this.onOpen,
     super.key,
   });
 
@@ -64,6 +79,22 @@ class AttachView extends StatefulWidget {
   /// Where set, messages and the box keep to a centred column this wide.
   final double? textWidth;
 
+  /// What the person calls who they talk to.
+  final String name;
+
+  /// What is kept of the conversation while no Run is live; null for a Mission's Run.
+  final ChargeTalk? conversation;
+
+  /// How soon a [conversation] looks for the Run again, and how far apart its looks get.
+  final Duration retryDelay;
+  final Duration retryMaxDelay;
+
+  /// Told how far the person has read, as Unix seconds.
+  final ValueChanged<double>? onSeen;
+
+  /// Opens the app link of a Mission's line.
+  final ValueChanged<String>? onOpen;
+
   @override
   State<AttachView> createState() => _AttachViewState();
 }
@@ -77,6 +108,12 @@ typedef _Chrome = ({
   bool requestWaits,
   String? refusal,
   OoVersion waiting,
+  bool away,
+  String? blocked,
+  String? problem,
+  bool canRetry,
+  bool earlier,
+  bool loadingEarlier,
 });
 
 class _AttachViewState extends State<AttachView> {
@@ -85,6 +122,21 @@ class _AttachViewState extends State<AttachView> {
     target: widget.target,
     connect: widget.connect,
   )..connect();
+  late final ChargeConversation? _talk = switch (widget.conversation) {
+    final talk? => ChargeConversation(
+      talk: talk,
+      attachment: _attachment,
+      me: widget.me,
+      retryDelay: widget.retryDelay,
+      retryMaxDelay: widget.retryMaxDelay,
+      onSeen: widget.onSeen,
+    ),
+    null => null,
+  };
+  late final Listenable _source = switch (_talk) {
+    final talk? => Listenable.merge([_attachment, talk]),
+    null => _attachment,
+  };
   final _message = TextEditingController();
   final _composer = FocusNode();
   final _transcript = GlobalKey<ChatTranscriptState>();
@@ -93,12 +145,26 @@ class _AttachViewState extends State<AttachView> {
   void initState() {
     super.initState();
     _composer.onKeyEvent = _key;
+    _talk?.addListener(_giveBack);
+    // Opened to write in.
+    if (_talk != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _composer.requestFocus();
+      });
+    }
+  }
+
+  /// Puts the words of a message that was not taken back into the box, unless more was written.
+  void _giveBack() {
+    if (_message.text.isNotEmpty) return;
+    if (_talk?.takeUnsent() case final words?) _message.text = words;
   }
 
   @override
   void dispose() {
     _composer.onKeyEvent = null;
     _composer.dispose();
+    _talk?.dispose();
     _attachment.dispose();
     _message.dispose();
     super.dispose();
@@ -107,7 +173,12 @@ class _AttachViewState extends State<AttachView> {
   void _send() {
     final text = _message.text;
     if (text.trim().isEmpty) return;
-    _attachment.prompt(text);
+    if (_talk case final talk?) {
+      if (_attachment.phase == AttachPhase.refused && !talk.away) return;
+      unawaited(talk.say(text));
+    } else {
+      _attachment.prompt(text);
+    }
     _message.clear();
   }
 
@@ -131,41 +202,68 @@ class _AttachViewState extends State<AttachView> {
     requestWaits: _attachment.requestWaits,
     refusal: _attachment.refusal,
     waiting: OoVersion(_attachment.waiting.drawn),
+    away: _talk?.away ?? false,
+    blocked: _talk?.blocked?.words(ooMoment),
+    problem: _talk?.unsentWhy ?? _talk?.problem,
+    canRetry: _talk?.unsentWhy == null && _talk?.problem != null,
+    earlier: _talk?.hasEarlier ?? false,
+    loadingEarlier: _talk?.loadingEarlier ?? false,
   );
 
   /// The conversation, which alone is built at each frame of the Run.
   Widget _conversation(String label) => SteadyTranscript(
     transcript: _transcript,
     builder: (scroll) => ListenableBuilder(
-      listenable: _attachment,
-      builder: (context, _) => ChatTranscript(
-        key: _transcript,
-        controller: scroll,
-        entries: ooChatEntries(
-          attachEntries(_attachment, me: widget.me),
-          busy: _attachment.busy,
-          byReads: false,
-        ),
-        working: _attachment.busy,
-        agentName: label,
-        narrow: true,
-        renderers: _renderersFor(label, _attachment),
-      ),
+      listenable: _source,
+      builder: (context, _) {
+        final entries =
+            _talk?.entries() ?? attachEntries(_attachment, me: widget.me);
+        if (entries.isEmpty && (_talk?.loaded ?? false)) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                'Ask what it is doing, or tell it what you need.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: OoTokens.of(context).muted),
+              ),
+            ),
+          );
+        }
+        return ChatTranscript(
+          key: _transcript,
+          controller: scroll,
+          entries: ooChatEntries(
+            entries,
+            busy: _attachment.busy,
+            byReads: false,
+          ),
+          working: _attachment.busy,
+          agentName: label,
+          narrow: true,
+          renderers: _renderersFor(label, _attachment),
+        );
+      },
     ),
   );
 
   @override
   Widget build(BuildContext context) => DrawnFrom(
-    source: _attachment,
+    source: _source,
     read: _readChrome,
     builder: (context, now) {
       final attachment = _attachment;
       final tokens = OoTokens.of(context);
       final label = widget.agent ?? 'Agent';
-      final dropped = now.phase == AttachPhase.dropped;
+      final talk = _talk;
+      final dropped = now.phase == AttachPhase.dropped && talk == null;
+      // Not being able to attach is no trouble of a conversation's: the line under it says so.
       final problem =
-          now.refusal ??
+          (now.away ? null : now.refusal) ??
+          now.problem ??
           (dropped ? 'The connection to this Run was lost.' : null);
+      final shut =
+          talk != null && now.phase == AttachPhase.refused && !now.away;
       return OoChatTheme(
         look: ooChatLook(
           tokens,
@@ -185,6 +283,18 @@ class _AttachViewState extends State<AttachView> {
               ),
             ),
             const Divider(height: 1),
+            if (now.earlier)
+              Center(
+                child: TextButton(
+                  key: const ValueKey('earlier-messages'),
+                  onPressed: now.loadingEarlier ? null : talk?.loadEarlier,
+                  child: Text(
+                    now.loadingEarlier
+                        ? 'Reading earlier messages…'
+                        : 'Show earlier messages',
+                  ),
+                ),
+              ),
             Expanded(child: _conversation(label)),
             if (problem != null)
               ChatProblemLine(
@@ -196,7 +306,31 @@ class _AttachViewState extends State<AttachView> {
                       onPressed: attachment.reconnect,
                       child: const Text('Reconnect'),
                     ),
+                  if (now.canRetry && now.refusal == null)
+                    TextButton(
+                      onPressed: talk?.retry,
+                      child: const Text('Try again'),
+                    ),
                 ],
+              ),
+            if (now.away)
+              chatColumn(
+                widget.textWidth,
+                Padding(
+                  key: const ValueKey('away-why'),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      now.blocked == null
+                          ? 'It has no Run now. Your message starts one.'
+                          : 'No Run may start now: ${now.blocked}. Your '
+                                'message is kept and goes with the next Run.',
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: tokens.muted),
+                    ),
+                  ),
+                ),
               ),
             chatColumn(widget.textWidth, _waiting(attachment, now)),
             chatColumn(
@@ -206,15 +340,19 @@ class _AttachViewState extends State<AttachView> {
                 child: Composer(
                   controller: _message,
                   focusNode: _composer,
-                  enabled: now.attached,
+                  enabled: talk == null ? now.attached : !shut,
                   // Interrupt is the only thing to do while a turn runs, where the person holds
                   // it; without it the box stays a box.
                   working: now.busy && widget.canInterrupt,
-                  canQueue: now.requestWaits,
-                  queueTooltip: queueWhileRequestWaits,
+                  canQueue: now.requestWaits || (talk != null && now.busy),
+                  queueTooltip: now.requestWaits
+                      ? queueWhileRequestWaits
+                      : 'Send: it is next, after this turn (Enter)',
                   onStop: widget.canInterrupt ? attachment.interrupt : null,
                   onSend: _send,
-                  hint: !now.requestWaits
+                  hint: talk != null && !now.requestWaits
+                      ? 'Message ${widget.name}'
+                      : !now.requestWaits
                       ? 'Say something to this Run'
                       : attachment.tellsTurns
                       ? 'Message for after this turn'
@@ -302,8 +440,22 @@ class _AttachViewState extends State<AttachView> {
               style: TextStyle(color: look.muted, fontSize: look.bodySize - 3),
             ),
             Text(data.text),
+            if (entry.data?['note'] case final String note)
+              Text(
+                note,
+                style: TextStyle(
+                  color: look.muted,
+                  fontSize: look.bodySize - 3,
+                ),
+              ),
           ],
         ),
+      ),
+      'mission' => TextButton.icon(
+        key: ValueKey(entry.id),
+        onPressed: () => widget.onOpen?.call('${entry.data?['link']}'),
+        icon: const Icon(Icons.flag_outlined, size: 18),
+        label: Text(data.text),
       ),
       'agent' => Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -398,7 +550,17 @@ class _AttachViewState extends State<AttachView> {
     return words.contains('always') ? 'allow_always' : 'allow_once';
   }
 
-  String _status(_Chrome now) => switch (now.phase) {
+  String _status(_Chrome now) => _talk == null
+      ? _runStatus(now)
+      : now.away
+      ? 'Away'
+      : switch (now.phase) {
+          AttachPhase.live => now.busy ? 'Answering…' : 'Ready',
+          AttachPhase.refused => 'You cannot talk to it now',
+          _ => 'Connecting…',
+        };
+
+  String _runStatus(_Chrome now) => switch (now.phase) {
     AttachPhase.connecting => 'Connecting to ${widget.target.label}',
     AttachPhase.replaying => 'Replaying what ${widget.target.label} showed',
     AttachPhase.live => now.busy ? 'Answering…' : 'Idle',

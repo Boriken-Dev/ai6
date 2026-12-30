@@ -141,6 +141,10 @@ The transcript draws again only what changed, so what a renderer reads has to re
   own. What is drawn there reads the record (`now`), not the controller. A new value goes in the record, one that a widget
   given the controller reads itself included, with a test in `test/chat_chrome_test.dart` that changes it alone; the panel's
   own state changes in a `setState`, since a notification may draw nothing.
+- Who the chat is with is `MoneypennyChat`'s: `talking` (null is Moneypenny), `listing` (the list, `lib/assistant/chat_people.dart`)
+  and `people`, read through `TalkSource` (`lib/charges/board_talk.dart`). A charge's chat is `AttachView` with a `ChargeTalk`:
+  `ChargeConversation` (`lib/charges/charge_conversation.dart`) joins the kept pages, the live Run's frames and the messages that
+  wait, and attaches again by itself; a Mission's Run has none and keeps Reconnect.
 - `test/chat_stream_cost_test.dart` counts what one streamed piece costs in a conversation of 500 entries, for Moneypenny's chat
   and an attached Run.
 

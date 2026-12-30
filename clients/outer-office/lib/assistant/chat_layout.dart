@@ -252,6 +252,23 @@ class ChatPreferences {
     'chat': {'follow_at_once': follow},
   });
 
+  /// How far the person has read what each charge said, by the ID of its [TalkOption]: Unix
+  /// seconds.
+  Future<Map<String, double>> readMarks(String personId) async => {
+    for (final mark in _settings(personId).read)
+      if (mark.lastIndexOf(' ') case final cut when cut > 0)
+        mark.substring(0, cut): ?double.tryParse(mark.substring(cut + 1)),
+  };
+
+  Future<void> writeMarks(String personId, Map<String, double> marks) =>
+      _save(personId, {
+        'chat': {
+          'read': [
+            for (final MapEntry(:key, :value) in marks.entries) '$key $value',
+          ],
+        },
+      });
+
   Future<String?> readConversation(String personId) async =>
       _settings(personId).lastConversation;
 
@@ -327,8 +344,13 @@ class MoneypennyChat extends ChangeNotifier {
 
   /// Talks to [option], or to her again for null; the Run is left, and goes on.
   void talkTo(TalkOption? option) {
-    if (talk == null || _talking == option) return;
+    if (talk == null) return;
+    _chosen = true;
+    if (option?.lastAt case final at?) markRead(option!, at);
+    if (_talking == option && !_listing) return;
     _talking = option;
+    _listing = false;
+    _sight();
     notifyListeners();
   }
 
@@ -337,6 +359,133 @@ class MoneypennyChat extends ChangeNotifier {
     talkTo(option);
     if (_layout == ChatLayout.collapsed) open(focus: false);
   }
+
+  /// Shows her conversation, whoever the chat was with, and its composer.
+  void askHer() {
+    talkTo(null);
+    open();
+  }
+
+  /// Whether the chat shows the list of who to talk to, in place of a conversation.
+  bool get listing => _listing;
+  bool _listing = false;
+
+  /// Whether the list came with the chat, and not because the person asked for it.
+  bool _unasked = false;
+
+  /// Whether there is a list to go to: somebody else in it, or a read of it that failed.
+  bool get mayList =>
+      !_listing &&
+      (_people.isNotEmpty || _peopleProblem != null || _talking != null);
+
+  bool get _nobodyElse => _peopleRead && !_people.any((one) => one.canTalk);
+
+  /// Whether the person picked somebody from the list, or a page did, since they signed in.
+  bool _chosen = false;
+
+  /// Who else there is to talk to, as last read.
+  List<TalkOption> get people => _people;
+  List<TalkOption> _people = const [];
+
+  /// Whether [people] was read, and why not when it could not be.
+  bool get peopleRead => _peopleRead;
+  bool _peopleRead = false;
+  String? get peopleProblem => _peopleProblem;
+  String? _peopleProblem;
+  Future<void>? _reading;
+  Timer? _peopleTimer;
+
+  /// How far the person has read what each of [people] said, by its ID.
+  final _marks = <String, double>{};
+
+  /// Reads [people] again; one read at a time.
+  Future<void> readPeople() => _reading ??= _readPeople();
+
+  Future<void> _readPeople() async {
+    final source = talk;
+    // Whoever asks builds: what this tells its listeners comes after.
+    await Future<void>.value();
+    try {
+      if (source == null) return;
+      final people = await source.options();
+      if (_disposed) return;
+      _people = people;
+      _peopleRead = true;
+      _peopleProblem = null;
+    } on Object catch (error) {
+      _peopleProblem = 'Who else you can talk to could not be read: $error';
+    } finally {
+      _reading = null;
+      if (!_disposed) {
+        // Nobody else to choose: the list would only be in the way.
+        // Nor is a list that could not be read what they came for.
+        final empty = _nobodyElse || (!_peopleRead && _peopleProblem != null);
+        if (_listing && _unasked && empty) {
+          choose(null);
+        } else {
+          notifyListeners();
+        }
+      }
+    }
+  }
+
+  /// Shows the list of who to talk to.
+  void showPeople() {
+    if (talk == null || _listing) return;
+    _listing = true;
+    _unasked = false;
+    _sight();
+    notifyListeners();
+  }
+
+  /// Talks to [option] of the list, or to her for null, ready to write.
+  void choose(TalkOption? option) {
+    talkTo(option);
+    if (option == null) focusComposer();
+  }
+
+  /// What the top bar's button does: the list, until the person has picked somebody, and then the
+  /// chat they had. A person with nobody else to talk to gets her at once.
+  void openFromBar() {
+    if (talk?.token == null || _chosen || _nobodyElse) return open();
+    _listing = true;
+    _unasked = true;
+    open(focus: false, list: true);
+  }
+
+  /// Whether [option] said something the person has not read.
+  bool unread(TalkOption option) {
+    final at = option.lastAt;
+    return option.canTalk && at != null && at > (_marks[option.id] ?? 0);
+  }
+
+  /// Whether anybody but who the chat is with has something the person has not read.
+  bool get newsElsewhere =>
+      (_unseen && _talking != null) ||
+      _people.any((one) => one != _talking && unread(one));
+
+  /// Whether the hidden chat has something the person has not read.
+  bool get news => _unseen || _people.any(unread);
+
+  /// Records that the person read what [option] said up to [at], as Unix seconds.
+  void markRead(TalkOption option, double at) {
+    if (at <= (_marks[option.id] ?? 0)) return;
+    _marks[option.id] = at;
+    if (_person case final person?) {
+      unawaited(
+        preferences
+            ?.writeMarks(person, Map.of(_marks))
+            .catchError((Object _) {}),
+      );
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  /// The last thing said in her conversation.
+  ({String text, double at})? get herLast => controller.entries.reversed
+      .where((entry) => entry.role == 'moneypenny' || entry.role == 'person')
+      .map((entry) => (text: entry.text, at: entry.at))
+      .firstOrNull;
 
   /// The composer's `/` menu is open: Escape closes it and leaves the chat as it is.
   bool commandMenuOpen = false;
@@ -400,7 +549,7 @@ class MoneypennyChat extends ChangeNotifier {
   /// The side panel's width, between [ChatSettings.minWidth] and [ChatSettings.maxWidth].
   double get width => _width;
 
-  /// She answered or proposed something while the chat was hidden.
+  /// She answered or proposed something while her conversation was out of view.
   bool get unseen => _unseen;
   bool _unseen = false;
   double? _seenUpTo;
@@ -520,10 +669,16 @@ class MoneypennyChat extends ChangeNotifier {
   /// stays popped only where she can pop out.
   Future<void> restore(String personId, {required bool narrow}) async {
     if (_person == personId) return;
+    if (talk?.refreshEvery case final every?) {
+      _peopleTimer?.cancel();
+      _peopleTimer = Timer.periodic(every, (_) => unawaited(readPeople()));
+      unawaited(readPeople());
+    }
     // Another person's record does not inherit what the last one chose.
     if (_person != null) {
       _changedBeforeRestore = false;
       _widthChosen = _sideChosen = _floatChosen = false;
+      _marks.clear();
     }
     _person = personId;
     final ChatPlace? saved;
@@ -531,6 +686,12 @@ class MoneypennyChat extends ChangeNotifier {
     try {
       saved = await preferences?.read(personId);
       follow = await preferences?.readFollow(personId) ?? false;
+      final marks = await preferences?.readMarks(personId) ?? const {};
+      if (_person == personId) {
+        for (final MapEntry(:key, :value) in marks.entries) {
+          if (value > (_marks[key] ?? 0)) _marks[key] = value;
+        }
+      }
     } on Object {
       return;
     }
@@ -551,6 +712,7 @@ class MoneypennyChat extends ChangeNotifier {
       if (layout != ChatLayout.collapsed) _lastOpen = layout;
       if (narrow && layout != ChatLayout.popped) layout = ChatLayout.collapsed;
       _layout = layout;
+      _sight();
     }
     notifyListeners();
   }
@@ -560,12 +722,8 @@ class MoneypennyChat extends ChangeNotifier {
     if (_layout == layout) return;
     _changedBeforeRestore = true;
     _layout = layout;
-    if (layout == ChatLayout.collapsed) {
-      _seenUpTo = _latest() ?? double.negativeInfinity;
-    } else {
-      _lastOpen = layout;
-      _unseen = false;
-    }
+    if (layout != ChatLayout.collapsed) _lastOpen = layout;
+    _sight();
     _save();
     notifyListeners();
   }
@@ -588,9 +746,26 @@ class MoneypennyChat extends ChangeNotifier {
     );
   }
 
+  /// Whether her conversation was in view when last looked at.
+  bool _inView = false;
+
+  /// Keeps up with whether the person sees her conversation: what she says while they do not is
+  /// [unseen].
+  void _sight() {
+    final now =
+        _layout != ChatLayout.collapsed && _talking == null && !_listing;
+    if (now) {
+      _unseen = false;
+    } else if (_inView) {
+      _seenUpTo = _latest() ?? double.negativeInfinity;
+    }
+    _inView = now;
+  }
+
   /// Shows the chat in [to], else in the layout it was last open in, and focuses the
-  /// composer when [focus].
-  void open({ChatLayout? to, bool focus = true}) {
+  /// composer when [focus]; the [list] of who to talk to only where it is asked for.
+  void open({ChatLayout? to, bool focus = true, bool list = false}) {
+    if (!list && _layout == ChatLayout.collapsed) _listing = false;
     if (_layout == ChatLayout.collapsed) _remember();
     _set(to ?? _lastOpen);
     if (focus) focusComposer();
@@ -724,9 +899,9 @@ class MoneypennyChat extends ChangeNotifier {
             .map((entry) => entry.at)
             .reduce((a, b) => a > b ? a : b);
 
-  /// Marks [unseen] when she answers, shows a view, offers a page or proposes while hidden.
+  /// Marks [unseen] when she answers, shows a view, offers a page or proposes out of view.
   void _heard() {
-    if (_layout != ChatLayout.collapsed || _unseen) return;
+    if (_inView || _unseen) return;
     final seen = _seenUpTo;
     if (seen == null) {
       _seenUpTo = _latest();
@@ -828,6 +1003,7 @@ class MoneypennyChat extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _peopleTimer?.cancel();
     controller.removeListener(_heard);
     final window = _window;
     _window = null;

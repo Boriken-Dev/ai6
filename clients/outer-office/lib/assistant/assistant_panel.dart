@@ -112,7 +112,7 @@ class AssistantPanel extends StatefulWidget {
     this.imageLoader,
     this.commands,
     this.onCommandMenu,
-    this.talkPicker,
+    this.peopleButton,
     this.attached,
     this.talkingTo,
     this.ownAgents,
@@ -211,8 +211,9 @@ class AssistantPanel extends StatefulWidget {
   /// Told whether the `/` menu is open, so Escape closes it before it leaves the chat.
   final ValueChanged<bool>? onCommandMenu;
 
-  /// The "Talking to" picker under the header; without it the chat is only with Moneypenny.
-  final Widget? talkPicker;
+  /// The way to the list of who else to talk to, in the header; without it the chat is only with
+  /// Moneypenny.
+  final Widget? peopleButton;
 
   /// A Run's view that takes the conversation's place while the person talks to it. Her
   /// conversation stays mounted under it, so her draft, scroll and scope are as they were.
@@ -737,6 +738,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
         child: Row(
           spacing: 10,
           children: [
+            ?widget.peopleButton,
             if (talking != null) ExcludeSemantics(child: talking.avatar),
             Expanded(
               child: talking != null
@@ -763,7 +765,8 @@ class _AssistantPanelState extends State<AssistantPanel> {
       builder: (context, constraints) {
         final (:portrait, :startOver) = panelHeaderFits(
           constraints.maxWidth,
-          actions: widget.actions.length,
+          actions:
+              widget.actions.length + (widget.peopleButton == null ? 0 : 1),
           back: widget.onClose != null,
         );
         return Padding(
@@ -781,6 +784,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                 ExcludeSemantics(
                   child: talking?.avatar ?? const MoneypennyAvatar(size: 40),
                 ),
+              ?widget.peopleButton,
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -919,7 +923,6 @@ class _AssistantPanelState extends State<AssistantPanel> {
               ),
             ),
           ),
-        ?widget.talkPicker,
         Expanded(
           child: Stack(
             fit: StackFit.expand,
