@@ -9,6 +9,7 @@ use std::io;
 use std::path::PathBuf;
 
 use super::limits::UsageLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, invalid_data, safe_component};
 use crate::directorates::medical::usage::{CacheAsk, MissionUsage, UsageTotals, utc_day};
 
@@ -218,19 +219,21 @@ pub(super) fn cost_on_day(usage: &MissionUsage, now: i64) -> u64 {
 
 fn read_ledger(path: &std::path::Path, limits: &UsageLimits) -> io::Result<Option<MissionUsage>> {
     match fs::read(path) {
-        Ok(bytes) => parse_ledger(&bytes, limits).map(Some),
+        Ok(bytes) => parse_ledger(&newer::key_of(path), &bytes, limits).map(Some),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
     }
 }
 
 /// Reads a stored ledger, refusing one over the size limit.
-pub(super) fn parse_ledger(bytes: &[u8], limits: &UsageLimits) -> io::Result<MissionUsage> {
+fn parse_ledger(key: &str, bytes: &[u8], limits: &UsageLimits) -> io::Result<MissionUsage> {
     if !limits.ledger_bytes.allows(bytes.len()) {
         return Err(invalid_data("usage ledger exceeds the size limit"));
     }
-    serde_json::from_slice(bytes)
-        .map_err(|error| invalid_data(format!("invalid usage ledger: {error}")))
+    // The key is in the text: a day's spending is refused whole when one ledger of it cannot be
+    // read, since a sum without it would let more be spent.
+    newer::read(Kind::Usage, key, bytes)
+        .map_err(|error| invalid_data(format!("invalid usage ledger {key:?}: {error}")))
 }
 
 #[cfg(test)]
@@ -368,7 +371,7 @@ mod tests {
     fn a_ledger_written_before_the_cache_was_kept_reads_with_none() {
         let old = r#"{"total":{"input":5,"output":0,"cache_read":0,"cache_write":0,"cost_micro_usd":0},
             "runs":{"s1":{"input":5}},"daily_cost_micro_usd":{}}"#;
-        let usage = parse_ledger(old.as_bytes(), &UsageLimits::default()).unwrap();
+        let usage = parse_ledger("old", old.as_bytes(), &UsageLimits::default()).unwrap();
         assert_eq!(usage.runs["s1"].input, 5);
         assert!(usage.caches.is_empty() && usage.kinds.is_empty());
         assert_eq!(usage.runs["s1"].cache_hit_permille(), Some(0));

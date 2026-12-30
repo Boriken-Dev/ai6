@@ -15,6 +15,7 @@ use std::io;
 use serde::{Deserialize, Serialize};
 
 use super::factors::{FactorChange, FactorStore};
+use super::newer::{self, Kind};
 
 /// The family the documents are kept under; each key is a Station's ID.
 const FAMILY: &str = "station-links";
@@ -222,12 +223,11 @@ pub trait StationLinkStore: FactorStore {
         loop {
             let rows = self.factor_since(FAMILY, cursor, PAGE)?;
             let full = rows.len() >= PAGE;
-            for (_, text, revision) in rows {
+            for (station, text, revision) in rows {
                 cursor = cursor.max(revision);
                 // A document that is not one this Registry wrote is no enrolment.
-                if let Ok(record) = decode(&text) {
-                    records.push(record);
-                }
+                let key = format!("{FAMILY}/{station}");
+                records.extend(newer::listed_as(Kind::Factor, &key, decode(&text)));
             }
             if !full {
                 break;

@@ -195,6 +195,34 @@ async fn a_proposal_confirmed_from_a_fresh_sign_in_is_applied_and_audited() {
 }
 
 #[tokio::test]
+async fn a_proposal_of_a_newer_gateway_is_listed_and_turned_down_and_not_confirmed_here() {
+    let served = served_with_keys(AssistantConfig::default()).await;
+    let (_, key) = proposing_key(&served).await;
+    let before = mission_count(&served).await;
+    let id = proposed_id(&propose_mission(&served, &key, "Fix the build").await);
+    super::external::as_a_newer_gateway(&served, FAMILY, &id);
+
+    let listed = waiting(&served, &served.operator).await;
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["id"], id);
+    let refused = confirm_proposal(&served, &served.operator, &id).await;
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let said = refused.text().await.unwrap();
+    assert!(said.contains("a newer version"), "{said}");
+    assert!(!said.contains("badge"), "{said}");
+    assert_eq!(mission_count(&served).await, before);
+
+    let cancelled = reqwest::Client::new()
+        .delete(format!("{}/v1/user/assistant/proposals/{id}", served.base))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cancelled.status(), StatusCode::OK);
+    assert!(waiting(&served, &served.operator).await.is_empty());
+}
+
+#[tokio::test]
 async fn a_confirmation_that_cannot_be_audited_runs_nothing_and_the_proposal_waits() {
     let served = served_with_keys(AssistantConfig::default()).await;
     let (_, key) = proposing_key(&served).await;

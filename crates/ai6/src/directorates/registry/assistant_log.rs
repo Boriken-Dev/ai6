@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 
 use super::accounts::AccountRef;
 use super::limits::AssistantLogLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, hex_digest, safe_component};
 use crate::bounds::Limit;
 use crate::directorates::m::roster::RouteRef;
@@ -368,11 +369,15 @@ impl AssistantLogEntry {
     }
 
     /// Reads a stored entry, `None` when it is out of bounds or invalid.
-    pub(super) fn from_record(bytes: &[u8], limits: &AssistantLogLimits) -> Option<Self> {
+    pub(super) fn from_record(
+        key: &str,
+        bytes: &[u8],
+        limits: &AssistantLogLimits,
+    ) -> Option<Self> {
         if !limits.entry_bytes.allows(bytes.len()) {
             return None;
         }
-        serde_json::from_slice::<Self>(bytes)
+        newer::read::<Self>(Kind::AssistantLog, key, bytes)
             .ok()
             .filter(|entry| entry.validate().is_ok())
     }
@@ -539,11 +544,12 @@ impl FileRegistry {
     ) -> io::Result<Vec<AssistantLogEntry>> {
         let mut entries = Vec::new();
         for stored in files {
-            let Ok(bytes) = fs::read(&stored.path) else {
-                continue;
-            };
-            if let Some(entry) =
-                AssistantLogEntry::from_record(&bytes, &self.current_limits().assistant_log)
+            let read = newer::listed(Kind::AssistantLog, &stored.path, |bytes| {
+                let key = newer::key_of(&stored.path);
+                AssistantLogEntry::from_record(&key, bytes, &self.current_limits().assistant_log)
+                    .ok_or_else(|| super::store::invalid_data("not an entry of a conversation"))
+            });
+            if let Some(entry) = read
                 && entry.conversation == conversation
             {
                 entries.push(entry);
@@ -602,9 +608,10 @@ impl AssistantLogStore for FileRegistry {
     ) -> io::Result<Vec<AssistantConversation>> {
         let limits = &self.current_limits().assistant_log;
         let read = |stored: &Stored| {
+            let key = newer::key_of(&stored.path);
             fs::read(&stored.path)
                 .ok()
-                .and_then(|bytes| AssistantLogEntry::from_record(&bytes, limits))
+                .and_then(|bytes| AssistantLogEntry::from_record(&key, &bytes, limits))
         };
         let mut conversations = Vec::new();
         for files in self.assistant_log_files()?.values() {
@@ -927,7 +934,7 @@ fn version_one_assistant_log_rows_round_trip_as_stored() {
         r#"{"id":"row-11","conversation":"c-1","person":"eve","at":11.0,"kind":"person","text":"See this","data":{"images":[{"sha256":"abcd","media_type":"image/png","bytes":800}]}}"#,
         r#"{"id":"row-12","conversation":"c-1","person":"eve","at":12.0,"kind":"notice","text":"Memory saved","data":{"diff":"+line"}}"#,
     ] {
-        let entry = AssistantLogEntry::from_record(fixture.as_bytes(), &limits).unwrap();
+        let entry = AssistantLogEntry::from_record("fixture", fixture.as_bytes(), &limits).unwrap();
         assert!(!matches!(entry.event, AssistantLogEvent::Legacy { .. }));
         assert_eq!(entry.kept(&limits).unwrap().1, fixture.as_bytes());
     }

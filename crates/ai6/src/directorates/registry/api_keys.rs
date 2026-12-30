@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::limits::ApiKeyLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, invalid_data, validate_registry_key};
 
 /// A personal API key, as the Registry keeps it.
@@ -39,6 +40,10 @@ pub struct ApiKeyRecord {
     /// When it was last used, as Unix seconds, to the access cache's precision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_used_at: Option<f64>,
+    /// Whether the stored record holds fields this version does not know. What they limit is
+    /// unknown here, so the key lets nobody in.
+    #[serde(skip)]
+    pub(super) newer: bool,
 }
 
 impl ApiKeyRecord {
@@ -63,6 +68,7 @@ impl ApiKeyRecord {
             created_at,
             expires_at: None,
             last_used_at: None,
+            newer: false,
         }
     }
 
@@ -76,6 +82,12 @@ impl ApiKeyRecord {
     /// Whether the key has stopped working at `now`.
     pub fn expired_at(&self, now: f64) -> bool {
         self.expires_at.is_some_and(|end| end <= now)
+    }
+
+    /// Whether the key lets its owner in at `now`: it has not expired, and this version knows all
+    /// its record says. One a newer version stored more in is listed and can be removed.
+    pub fn admits_at(&self, now: f64) -> bool {
+        !self.newer && !self.expired_at(now)
     }
 
     /// Checks the record's bounds.
@@ -163,7 +175,7 @@ impl FileRegistry {
 
     fn read_api_key(&self, id: &str) -> io::Result<Option<ApiKeyRecord>> {
         match fs::read(self.api_key_path(id)) {
-            Ok(bytes) => parse_api_key(&bytes, &self.current_limits().api_keys).map(Some),
+            Ok(bytes) => parse_api_key(id, &bytes, &self.current_limits().api_keys).map(Some),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
@@ -197,9 +209,13 @@ impl ApiKeyStore for FileRegistry {
         let mut keys = Vec::new();
         for entry in entries {
             let path = entry?.path();
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok(key) = parse_api_key(&bytes, &self.current_limits().api_keys)
-                && path.file_stem().and_then(|stem| stem.to_str()) == Some(key.id.as_str())
+            if let Some(key) = newer::listed(Kind::ApiKey, &path, |bytes| {
+                parse_api_key(
+                    &newer::key_of(&path),
+                    bytes,
+                    &self.current_limits().api_keys,
+                )
+            }) && path.file_stem().and_then(|stem| stem.to_str()) == Some(key.id.as_str())
                 && owner.is_none_or(|owner| key.owner == owner)
             {
                 keys.push(key);
@@ -262,12 +278,14 @@ pub(super) fn api_key_bytes(key: &ApiKeyRecord, limits: &ApiKeyLimits) -> io::Re
 }
 
 /// A stored key, checked against the size limit and its bounds.
-pub(super) fn parse_api_key(bytes: &[u8], limits: &ApiKeyLimits) -> io::Result<ApiKeyRecord> {
+fn parse_api_key(id: &str, bytes: &[u8], limits: &ApiKeyLimits) -> io::Result<ApiKeyRecord> {
     if !limits.record_bytes.allows(bytes.len()) {
         return Err(invalid_data("the API key exceeds the size limit"));
     }
-    let key: ApiKeyRecord = serde_json::from_slice(bytes)
-        .map_err(|error| invalid_data(format!("invalid API key: {error}")))?;
+    let (mut key, holds_more): (ApiKeyRecord, bool) =
+        newer::read_noting(Kind::ApiKey, id, bytes)
+            .map_err(|error| invalid_data(format!("invalid API key: {error}")))?;
+    key.newer = holds_more;
     key.validate(limits)
         .map_err(|error| invalid_data(error.to_string()))?;
     Ok(key)

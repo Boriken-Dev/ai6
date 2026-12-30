@@ -13,6 +13,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::limits::TimelineLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, invalid_data};
 
 macro_rules! detail_keys {
@@ -379,11 +380,11 @@ impl TimelineEvent {
     }
 
     /// Reads a stored event, `None` when it is out of bounds or invalid.
-    pub(super) fn from_record(bytes: &[u8], limits: &TimelineLimits) -> Option<Self> {
+    pub(super) fn from_record(key: &str, bytes: &[u8], limits: &TimelineLimits) -> Option<Self> {
         if !limits.record_bytes.allows(bytes.len()) {
             return None;
         }
-        serde_json::from_slice::<Self>(bytes)
+        newer::read::<Self>(Kind::Timeline, key, bytes)
             .ok()
             .filter(|event| event.validate(limits).is_ok())
     }
@@ -591,10 +592,15 @@ impl TimelineStore for FileRegistry {
             {
                 continue;
             }
-            let Ok(bytes) = fs::read(&path) else {
-                continue;
-            };
-            if let Some(event) = TimelineEvent::from_record(&bytes, &self.current_limits().timeline)
+            let read = newer::listed(Kind::Timeline, &path, |bytes| {
+                TimelineEvent::from_record(
+                    &newer::key_of(&path),
+                    bytes,
+                    &self.current_limits().timeline,
+                )
+                .ok_or_else(|| invalid_data("not a timeline event"))
+            });
+            if let Some(event) = read
                 && event.operation == query.operation
             {
                 events.push(event);

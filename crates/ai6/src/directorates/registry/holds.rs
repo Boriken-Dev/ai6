@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::limits::HoldLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, hex_digest, invalid_data, safe_component, validate_registry_key};
 use crate::directorates::m::roster::RouteRef;
 
@@ -203,9 +204,9 @@ impl HoldStore for FileRegistry {
         let mut holds = Vec::new();
         for entry in entries {
             let path = entry?.path();
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok(hold) = parse_hold(&bytes, &self.current_limits().holds)
-                && hold.operation == operation
+            if let Some(hold) = newer::listed(Kind::Hold, &path, |bytes| {
+                parse_hold(&newer::key_of(&path), bytes, &self.current_limits().holds)
+            }) && hold.operation == operation
                 && path.file_stem().and_then(|stem| stem.to_str())
                     == Some(
                         format!(
@@ -243,7 +244,7 @@ impl HoldStore for FileRegistry {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let hold = parse_hold(&bytes, &self.current_limits().holds)?;
+        let hold = parse_hold(&newer::key_of(&path), &bytes, &self.current_limits().holds)?;
         fs::remove_file(&path)?;
         Ok(Some(hold))
     }
@@ -274,11 +275,11 @@ pub(super) fn hold_bytes(hold: &RosterHold, limits: &HoldLimits) -> io::Result<V
 }
 
 /// A stored hold, checked against the size limit and its bounds.
-pub(super) fn parse_hold(bytes: &[u8], limits: &HoldLimits) -> io::Result<RosterHold> {
+fn parse_hold(key: &str, bytes: &[u8], limits: &HoldLimits) -> io::Result<RosterHold> {
     if !limits.record_bytes.allows(bytes.len()) {
         return Err(invalid_data("the hold exceeds the size limit"));
     }
-    let hold: RosterHold = serde_json::from_slice(bytes)
+    let hold: RosterHold = newer::read(Kind::Hold, key, bytes)
         .map_err(|error| invalid_data(format!("invalid hold: {error}")))?;
     hold.validate(limits)
         .map_err(|error| invalid_data(error.to_string()))?;

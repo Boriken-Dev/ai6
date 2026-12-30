@@ -19,6 +19,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::limits::AgentLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, invalid_data, safe_component};
 use crate::bounds::Limit;
 
@@ -519,10 +520,10 @@ impl AgentRecordStore for FileRegistry {
             if path.extension().is_none_or(|extension| extension != "json") {
                 continue;
             }
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok(record) = parse_record(&bytes, &self.current_limits().agents)
-                && path.file_stem().and_then(|stem| stem.to_str())
-                    == Some(safe_component(&record.agent).as_str())
+            if let Some(record) = newer::listed(Kind::AgentRecord, &path, |bytes| {
+                parse_record(&newer::key_of(&path), bytes, &self.current_limits().agents)
+            }) && path.file_stem().and_then(|stem| stem.to_str())
+                == Some(safe_component(&record.agent).as_str())
             {
                 records.push(record);
             }
@@ -542,11 +543,15 @@ pub(super) fn record_bytes(record: &AgentRecord, limits: &AgentLimits) -> io::Re
 }
 
 /// A stored record, checked against the size limit.
-pub(super) fn parse_record(bytes: &[u8], limits: &AgentLimits) -> io::Result<AgentRecord> {
+pub(super) fn parse_record(
+    key: &str,
+    bytes: &[u8],
+    limits: &AgentLimits,
+) -> io::Result<AgentRecord> {
     if !limits.record_bytes.allows(bytes.len()) {
         return Err(invalid_data("the Agent record exceeds the size limit"));
     }
-    serde_json::from_slice(bytes)
+    newer::read(Kind::AgentRecord, key, bytes)
         .map_err(|error| invalid_data(format!("invalid Agent record: {error}")))
 }
 
@@ -560,7 +565,7 @@ fn read_record(
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
-    let record = parse_record(&bytes, limits)?;
+    let record = parse_record(agent, &bytes, limits)?;
     // Codenames that differ only in characters a file name cannot hold share a file.
     if record.agent != agent {
         return Ok(None);

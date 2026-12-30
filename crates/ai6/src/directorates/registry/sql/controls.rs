@@ -7,6 +7,7 @@ use crate::directorates::registry::controls::{
     ControlChange, ControlEdit, ControlRecord, ControlStore, is_open_status, oldest_first,
     parse_control,
 };
+use crate::directorates::registry::newer::{self, Kind};
 use crate::directorates::registry::store::validate_registry_key;
 
 impl SqlRegistry {
@@ -14,15 +15,14 @@ impl SqlRegistry {
         let rows = self.read_lone(|tx| {
             let values: Vec<_> = params.iter().map(|param| (*param).into()).collect();
             tx.query(
-                &format!("SELECT record FROM ai6_controls WHERE {filter}"),
+                &format!("SELECT record, control_id FROM ai6_controls WHERE {filter}"),
                 &values,
             )
         })?;
         let mut controls = Vec::with_capacity(rows.len());
         for row in rows {
-            if let Ok(control) = parse_control(row.text(0)?.as_bytes()) {
-                controls.push(control);
-            }
+            let read = parse_control(row.text(0)?.as_bytes());
+            controls.extend(newer::listed_as(Kind::Control, &row.text(1)?, read));
         }
         oldest_first(&mut controls);
         Ok(controls)
@@ -91,13 +91,14 @@ impl ControlStore for SqlRegistry {
         let from = i64::try_from(since)
             .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "a revision out of range"))?;
         let rows = self.read_one(
-            "SELECT record, revision FROM ai6_controls WHERE revision > $1 \
+            "SELECT record, revision, control_id FROM ai6_controls WHERE revision > $1 \
              ORDER BY revision LIMIT $2",
             &[from.into(), limit.into()],
         )?;
         let mut moved = Vec::with_capacity(rows.len());
         for row in rows {
-            if let Ok(control) = parse_control(row.text(0)?.as_bytes()) {
+            let read = parse_control(row.text(0)?.as_bytes());
+            if let Some(control) = newer::listed_as(Kind::Control, &row.text(2)?, read) {
                 moved.push((control, u64::try_from(row.int(1)?).unwrap_or(0)));
             }
         }

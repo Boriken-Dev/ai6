@@ -32,6 +32,7 @@ use crate::directorates::m::approvals::{ActionScope, clearance_at_least, valid_k
 use crate::directorates::m::identity::{MissionId, RunId};
 
 pub(crate) mod earlier;
+use super::newer::{self, Kind};
 use earlier::Earlier;
 #[cfg(test)]
 mod revision_tests;
@@ -1591,7 +1592,9 @@ impl FileRegistry {
     fn class_authorizations_locked(&self, operation: &str) -> io::Result<Vec<ClassAuthorization>> {
         let mut records = Vec::new();
         for path in json_files(&self.class_dir(operation))? {
-            if let Ok(Some(record)) = self.read_json::<ClassAuthorization>(&path)
+            let read = self.read_json::<ClassAuthorization>(&path);
+            let key = newer::key_of(&path);
+            if let Some(Some(record)) = newer::listed_as(Kind::ClassAuthorization, &key, read)
                 && record.operation == operation
             {
                 records.push(record);

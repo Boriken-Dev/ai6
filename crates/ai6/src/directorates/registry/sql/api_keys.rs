@@ -120,6 +120,7 @@ impl From<KeyRow> for ApiKeyRecord {
             created_at: seconds(row.created_at),
             expires_at: row.expires_at.map(seconds),
             last_used_at: row.last_used_at.map(seconds),
+            newer: false,
         }
     }
 }

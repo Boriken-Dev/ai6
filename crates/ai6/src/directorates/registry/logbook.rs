@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::limits::LogbookLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, hex_digest, invalid_data, safe_component, validate_station_id};
 
 /// The Cable channel a filed report is sent to, when the `cables` record configures it.
@@ -269,8 +270,10 @@ impl LogbookStore for FileRegistry {
 
 fn read_logbook(path: &std::path::Path, limits: &LogbookLimits) -> io::Result<Vec<StationReport>> {
     match fs::read(path) {
-        Ok(bytes) if limits.record_bytes().allows(bytes.len()) => serde_json::from_slice(&bytes)
-            .map_err(|error| invalid_data(format!("invalid Station logbook: {error}"))),
+        Ok(bytes) if limits.record_bytes().allows(bytes.len()) => {
+            newer::read(Kind::Logbook, &newer::key_of(path), &bytes)
+                .map_err(|error| invalid_data(format!("invalid Station logbook: {error}")))
+        }
         Ok(_) => Err(invalid_data("Station logbook exceeds the size limit")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),

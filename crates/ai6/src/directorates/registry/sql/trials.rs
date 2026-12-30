@@ -3,6 +3,7 @@
 use std::io;
 
 use super::SqlRegistry;
+use crate::directorates::registry::newer::{self, Kind};
 use crate::directorates::registry::store::validate_registry_key;
 use crate::directorates::registry::trials::{TrialStore, TrialSuite};
 
@@ -39,21 +40,31 @@ impl TrialStore for SqlRegistry {
                 "SELECT record FROM ai6_trial_suites WHERE operation = $1 AND id = $2",
                 &[operation.into(), id.into()],
             )?
-            .map(|row| serde_json::from_str(&row.text(0)?).map_err(io::Error::other))
+            .map(|row| {
+                newer::read(Kind::TrialSuite, id, row.text(0)?.as_bytes()).map_err(io::Error::other)
+            })
             .transpose()
         })
     }
 
     fn trial_suites(&self, operation: &str) -> io::Result<Vec<TrialSuite>> {
         validate_registry_key(operation)?;
-        self.read_lone(|tx| {
+        let rows = self.read_lone(|tx| {
             tx.query(
-                "SELECT record FROM ai6_trial_suites WHERE operation = $1 ORDER BY id",
+                "SELECT record, id FROM ai6_trial_suites WHERE operation = $1 ORDER BY id",
                 &[operation.into()],
-            )?
-            .into_iter()
-            .map(|row| serde_json::from_str(&row.text(0)?).map_err(io::Error::other))
-            .collect()
-        })
+            )
+        })?;
+        let mut suites = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id = row.text(1)?;
+            let read = newer::read(Kind::TrialSuite, &id, row.text(0)?.as_bytes());
+            suites.extend(newer::listed_as(
+                Kind::TrialSuite,
+                &id,
+                read.map_err(io::Error::other),
+            ));
+        }
+        Ok(suites)
     }
 }

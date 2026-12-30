@@ -7,6 +7,7 @@ use std::path::{Component, Path};
 
 use serde::{Deserialize, Serialize};
 
+use super::newer::{self, Kind};
 use super::store::{Brief, FileRegistry, invalid_data, validate_registry_key};
 use crate::directorates::m::roster::RouteRef;
 
@@ -214,7 +215,7 @@ impl TrialStore for FileRegistry {
                 .join(operation)
                 .join(format!("{id}.json")),
         ) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
+            Ok(bytes) => newer::read(Kind::TrialSuite, id, &bytes)
                 .map(Some)
                 .map_err(io::Error::other),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -231,9 +232,14 @@ impl TrialStore for FileRegistry {
         };
         let mut suites = Vec::new();
         for entry in entries {
-            let suite = serde_json::from_slice::<TrialSuite>(&fs::read(entry?.path())?)
-                .map_err(io::Error::other)?;
-            suites.push(suite);
+            let path = entry?.path();
+            suites.extend(newer::listed(Kind::TrialSuite, &path, |bytes| {
+                Ok(newer::read::<TrialSuite>(
+                    Kind::TrialSuite,
+                    &newer::key_of(&path),
+                    bytes,
+                )?)
+            }));
         }
         suites.sort_by(|left, right| left.id.cmp(&right.id));
         Ok(suites)
