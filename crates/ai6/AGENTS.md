@@ -1498,7 +1498,7 @@ pub fn tls::system_roots() -> ureq::tls::TlsConfig;                        // fe
 `StationConfig::state_dir`, `protected_path` (a directory an assistant's
 interpreters may never read; the state and secrets directories always are, sent as
 `AssistantMode::station_paths`) and the bootstrap findings (sent at check-in in `settings.findings`, section `bootstrap`),
-`bootstrap_refusals` (the `Degradation`s of `Located::refused`, sent as
+`bootstrap` (the bootstrap file the Station started from), `bootstrap_refusals` (the `Degradation`s of `Located::refused`, sent as
 `degraded`), and `ServeConfig::secrets_dir`, carry the file into a Station.
 
 ## A credential read and written back (`ai6::directorates::m::provider_secrets`)
@@ -2819,7 +2819,7 @@ pub struct HostAnswer { pub person: String, station: String, allowed: bool, at: 
 
 `NodeLimits` (`[node]`, `ai6::station::limits`): `listen` (none: the node opens no port of its own; endpoints listed here are bound beside the Station's ports), `first_byte_wait` 10 s, `first_byte_waiting` 256 (silent connections kept on the API port), `dial` (`["gateway"]`: Universal Exports, or a Station ID), `station_unit`
 and `node_unit` (none: `station_unit_name()` and `node_unit_name()` give the platform's usual `ai6-station.service` and
-`ai6-theater.service`, or `AI6 Station` and `AI6 Node` on Windows), `install_dir` (none),
+`ai6-theater.service`, or `AI6 Station` and `AI6 Node` on Windows), `user_units` (false; the units are the account's own, `systemctl --user`), `install_dir` (none),
 `restart_request` (none; a file whose presence asks a root unit for the Station's restart, for an account that may not ask systemd) and `restart_request_wait` 100 s, `releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB, `headquarters_grant` true, `file_roots` (none), `cache_life` 1 day, `clock_skew` 300 s (a document signed further ahead of the node's clock is left out), `strangers_kept` 64,
 `stranger_window` 60 s, `audit_queue` 1024, `command_audit_bytes` 2048, `health_stable` 3, `host_wait` 120 s, `host_output` 256 KiB, `answer_grace` 2 s; `validate()` (also refuses a unit name or install_dir that is a command). A change applies at the node's restart
 (`StationRuntime::restart_only_differs`). The check-in carries `node: { hosting: "in-process" }` while the Station serves
@@ -2849,7 +2849,7 @@ a grant among `exec`, `shell`, `session`, `forward.connect`, `forward.listen`, `
 (`registry::repair_requests`: `RepairRequest`, `RepairState`, trait `RepairRequestStore`: `put_repair_request`, `repair_request(id)`, `repair_requests()`,
 `decide_repair_request(id, by, approve, note, now) -> Decided` (once; not after `expires_at`), `take_repair_approval(id, station, verb, args, now) -> Taken` (once; only for the
 Station and arguments decided on); `decide_repair_request` returns `Decided::OwnRequest` for the asker); a request lasts `[node] repair_request_life` (24 h). M's tools `station_host_status`, `station_host_logs`, `station_host_exec` and
-`station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal` (each, and `station_host_exec`, takes `theater` for a Theater the Station manages) and `station_repair` are in M's charge only (`AreaDesk::host` for the node's verbs; `AreaDesk::host_act((station, theater), &HostAct, reason, request)` for the file, terminal and Theater acts: the Station must be in the Registry's check-ins and the Theater declared by that Station's configuration (`LiveConfig::theater_of`), else `unknown Station` / `unknown Theater`; the way there is `HostRun::client`; the verb is judged by `judge_station_repair` (`RepairFacts::VERBS` now has 13: `terminal`) through `head_of_station::perform`, the one function the Station's charge uses too, and audited as `charge:m` with `station=` and `theater=`); the Headquarters Station's worker answers people's relayed `HostRequest`s
+`station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal` (each, and `station_host_exec`, takes `theater` for a Theater the Station manages) and `station_repair` are in M's charge only (`AreaDesk::host` for the node's verbs; `AreaDesk::host_act((station, theater), &HostAct, reason, request)` for the file, terminal and Theater acts: the Station must be in the Registry's check-ins and the Theater declared by that Station's configuration (`LiveConfig::theaters_of`), else `unknown Station` / `unknown Theater`; the way there is `AreaDesk::way_to`: this Station's own transports for its own host and Theaters, else `HostRun::client`; the verb is judged by `judge_station_repair` (`RepairFacts::VERBS` now has 13: `terminal`) through `head_of_station::perform`, the one function the Station's charge uses too, and audited as `charge:m` with `station=` and `theater=`); the Headquarters Station's worker answers people's relayed `HostRequest`s
 (`GET /v1/station/host/next`, `POST /v1/station/host/{id}/result`) with `HostService`.
 `station_heal {station, reason?}` (M's charge only; `AreaDesk::heal_station`, blocks up to `[node] health_wait` twice) heals a
 dark Station: `status` (a Station running and checking in is left alone), `logs`, `restart`, then a wait for a Registry check-in
@@ -2860,6 +2860,13 @@ rule), the heal adds `station.heal.begin` / `station.heal.end`, and the outcome 
 open one whose Station has a check-in newer than that `<seen>` as `no_action` by `charge:m` (`assessments::assess`); the heal
 calls it and the Headquarters scan of M's charge calls it every pass. Answers `{station, result: healthy|restarted|
 rolled_back{release}|dark{why}, steps, report}`.
+`station_add` (M's charge only; `AreaDesk::add_station`, `charges/keep/add.rs`; arguments in `docs/chief-of-station.md`, "Adding a
+Station") adds a Station on a Linux host with systemd, reached over ssh or as a Theater: its `station` record, the release this
+Station runs, a bootstrap file for the same database, a certificate this Station signs (`Vault::certify_new_station`) and the
+service, then the wait for a check-in. It is judged once, as the repair verb `install` (a dry run as `exec`), each act on the host is
+audited, `station.add.begin` / `station.add.end` are added, and a Station that was added is a Report of kind `station-added`. What is
+there is kept, so the same call goes on after a failure and changes nothing on a Station that checks in. It outlasts its call as
+`station_heal` does, and answers `adding`. It needs `StationConfigBuilder::bootstrap(Located<Bootstrap>)`, which `ai6 serve` gives.
 With every feature on, a build that links `ai6` into a `cdylib` (the provider crates, which unify with `ai6`'s features in a
 workspace build and as dev-dependencies of `ai6`) carries bohio's `guatiao-source-remote`, which exports `guatiao_declares`
 beside the provider's own, and fails to link with `multiple definition of guatiao_declares`; the `ai6` binary and the

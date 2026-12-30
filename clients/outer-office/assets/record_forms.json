@@ -17327,6 +17327,12 @@
               "title": "Node service",
               "description": "The service unit (Linux) or scheduled task (Windows) that runs the node. Default: none, which is the platform's usual name, `ai6-theater.service` or `AI6 Node`."
             },
+            "user_units": {
+              "type": "boolean",
+              "title": "Units of the account",
+              "description": "Whether those units are the account's own (`systemctl --user`), as for a Station that an account without root runs on a Linux host. Default: no, they are the system's.",
+              "default": false
+            },
             "restart_request": {
               "type": [
                 "string",
@@ -17540,6 +17546,7 @@
             "dial": [
               "gateway"
             ],
+            "user_units": false,
             "restart_request_wait": 100.0,
             "releases_keep": 3,
             "health_wait": 120.0,
