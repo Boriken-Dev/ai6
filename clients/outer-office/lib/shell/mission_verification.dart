@@ -260,6 +260,12 @@ class _DeliverableRow extends StatelessWidget {
           if (found != null && found.detail.isNotEmpty)
             OoInline(found.detail, style: text.bodySmall),
           if (found != null) OoTime(found.at, prefix: 'Probed '),
+          if (found?.olderThanInput case final dated?)
+            OoTime(
+              dated,
+              prefix: 'Older than the input: dated ',
+              style: text.bodySmall?.copyWith(color: tokens.warning),
+            ),
         ],
       ),
     );

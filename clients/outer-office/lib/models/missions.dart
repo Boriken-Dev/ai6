@@ -353,6 +353,7 @@ class ProbeEvidenceSummary {
     required this.result,
     required this.detail,
     required this.at,
+    this.olderThanInput,
   });
 
   /// `kind` or `kind:target`.
@@ -367,12 +368,17 @@ class ProbeEvidenceSummary {
   /// When the probe ran, as Unix seconds.
   final double at;
 
+  /// The date of the file or comment found, as Unix seconds, when it is before the Run was
+  /// given its input.
+  final double? olderThanInput;
+
   factory ProbeEvidenceSummary.fromWire(WireBoardMissionHistoryEvidence wire) =>
       ProbeEvidenceSummary(
         deliverable: wire.deliverable,
         result: wire.result,
         detail: wire.detail,
         at: wire.at,
+        olderThanInput: wire.olderThanInput,
       );
 }
 
