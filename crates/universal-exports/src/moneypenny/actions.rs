@@ -1984,6 +1984,11 @@ mod tests {
                 Some("app:/charges?operation_id=G"),
             ),
             (
+                "propose_charge_message",
+                json!({"scope": "operation:G", "text": "How is it going?"}),
+                Some("app:/charges?operation_id=G"),
+            ),
+            (
                 "propose_class_authorization_revoke",
                 json!({"operation_id": "G", "id": "c1"}),
                 Some("app:/green_ink?tab=classes&operation_id=G"),

@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 
 use ai6::directorates::registry::oo_preferences::OoPreferences;
 use ai6::wire::OpaqueJson;
+use ai6::wire::charges::ChargeMessage;
 use axum::http::Method;
 use guatiao::schema::{KindBuilder, SchemaDoc};
 use guatiao::{Alloc, FromValue, Kinds, MapError, Schema};
@@ -484,6 +485,15 @@ struct ChargeChangeArgs {
 
 #[derive(FromValue, Schema)]
 #[map(deny_unknown_fields)]
+struct ChargeMessageArgs {
+    /// The charge: `m`, `operation:CODENAME` or `station:ID`, as charges lists it.
+    scope: String,
+    /// What the person says to it, whole.
+    text: String,
+}
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
 struct ClassAuthorizationRevokeArgs {
     /// The Operation, as the board or profile names it.
     operation_id: String,
@@ -891,6 +901,31 @@ pub(super) static MORE: &[WriteTool] = &[
                 call: post(format!("/v1/user/charges/{}/{change}", encode(scope)), None),
                 scope: rights,
                 action,
+            })
+        }
+    ),
+    proposal_tool!(
+        "propose_charge_message",
+        "Propose saying something to a charge as the person: the Station that runs it takes it as \
+                     a turn of its own and answers them; charge_conversation reads the answer. \
+                     The card shows the text. Nothing is sent until the person confirms it in the \
+                     app. Needs charge.converse on the charge's scope.",
+        ChargeMessageArgs,
+        |input, _| {
+            let scope = input.scope.as_str();
+            let text = required_text(Some(&input.text), "text")?;
+            let (rights, _) = control_of(scope)?;
+            Ok(Draft {
+                outside: Default::default(),
+                summary: format!("say to the charge {scope}: {text}"),
+                call: post(
+                    format!("/v1/user/charges/{}/messages", encode(scope)),
+                    body_of(&ChargeMessage {
+                        text: text.to_owned(),
+                    }),
+                ),
+                scope: rights,
+                action: "charge.converse",
             })
         }
     ),

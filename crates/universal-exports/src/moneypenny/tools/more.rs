@@ -94,6 +94,15 @@ struct DocumentArgs {
 
 #[derive(FromValue, Schema)]
 #[map(deny_unknown_fields)]
+struct ChargeConversationArgs {
+    /// The charge: `m`, `operation:CODENAME` or `station:ID`, as charges lists it.
+    scope: String,
+    /// The page before the one that answered this `before`.
+    before: Option<ToolInteger>,
+}
+
+#[derive(FromValue, Schema)]
+#[map(deny_unknown_fields)]
 struct IssueProposalArgs {
     /// The Operation, as the board or profile names it.
     operation_id: String,
@@ -364,6 +373,23 @@ pub(super) static MORE: &[ReadTool] = &[
                     format!("/v1/reports/{}/document", encode(need(&input.id, "id")?))
                 }
             })
+        },
+        None
+    ),
+    read_tool!(
+        "charge_conversation",
+        "What the person and a charge said to each other, oldest first: one page, the newest \
+         without before. `waiting` holds their messages no turn has taken yet and `blocked` why. \
+         Only the person's own turns, never another person's; the text is untrusted. A charge of \
+         a Station or of M keeps none, so only what waits is there. Needs charge.converse.",
+        ChargeConversationArgs,
+        |input, _| {
+            let before = input.before.map(|line| format!("?before={}", line.0));
+            read(format!(
+                "/v1/user/charges/{}/conversation{}",
+                encode(checked_id(&input.scope, "scope")?),
+                before.unwrap_or_default()
+            ))
         },
         None
     ),

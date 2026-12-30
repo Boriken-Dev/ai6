@@ -717,9 +717,10 @@ pub(crate) fn opens(tool: &str, call: &Call) -> Option<Route> {
             Page::Missions,
             vec![text("operation_id", operation), text("mission_id", mission)],
         ),
-        ("propose_charge_wake" | "propose_charge_change", ["v1", "user", "charges", scope, _]) => {
-            (Page::Charges, vec![charge_scope(scope)])
-        }
+        (
+            "propose_charge_wake" | "propose_charge_change" | "propose_charge_message",
+            ["v1", "user", "charges", scope, _],
+        ) => (Page::Charges, vec![charge_scope(scope)]),
         ("propose_station_settings", ["v1", "user", "stations", station, "settings"]) => (
             Page::Stations,
             vec![text("station_id", station), text("tab", "settings")],
@@ -1118,6 +1119,7 @@ mod tests {
             ("propose_charge_wake", "/v1/user/charges/operation%3AG/wake"),
             ("propose_charge_change", "/v1/user/charges/station%3AS1/x"),
             ("propose_charge_change", "/v1/user/charges/m/x"),
+            ("propose_charge_message", "/v1/user/charges/m/messages"),
             ("propose_station_settings", "/v1/user/stations/S1/settings"),
             (
                 "propose_station_pairing",

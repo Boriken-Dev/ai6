@@ -384,8 +384,18 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     (
         "GET",
+        "/v1/user/charges/{scope}/conversation",
+        Cover::Tool("charge_conversation"),
+    ),
+    (
+        "GET",
         "/v1/user/charges/{scope}/document",
         Cover::Tool("document"),
+    ),
+    (
+        "POST",
+        "/v1/user/charges/{scope}/messages",
+        Cover::Propose("propose_charge_message"),
     ),
     (
         "POST",
@@ -396,6 +406,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         "POST",
         "/v1/user/charges/{scope}/wake",
         Cover::Propose("propose_charge_wake"),
+    ),
+    (
+        "GET",
+        "/v1/user/sign-in/services",
+        Cover::Exempt(
+            "what the app's own sign-in to a pool account chooses from; its page, code and key never go through the chat",
+        ),
     ),
     (
         "GET",
@@ -1818,6 +1835,14 @@ fn drafts() -> Vec<DraftCase> {
             "mission.control",
         ),
         (
+            "propose_charge_message",
+            json!({"scope": "operation:G", "text": "How is it going?"}),
+            "POST",
+            "/v1/user/charges/operation%3AG/messages",
+            on("G"),
+            "charge.converse",
+        ),
+        (
             "propose_class_authorization_revoke",
             json!({"operation_id": "G", "id": "c1"}),
             "DELETE",
@@ -2049,6 +2074,10 @@ fn a_proposal_missing_what_its_route_needs_is_refused_before_anything_is_recorde
         (
             "propose_charge_change",
             json!({"scope": "bogus", "change": "restart"}),
+        ),
+        (
+            "propose_charge_message",
+            json!({"scope": "operation:G", "text": " "}),
         ),
         (
             "propose_pool_change",

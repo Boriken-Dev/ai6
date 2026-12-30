@@ -18,6 +18,7 @@ propose_mission_control /v1/user/operations/G/missions/M1/actions => app:/missio
 propose_charge_wake /v1/user/charges/operation%3AG/wake => app:/charges?operation_id=G {"page":"charges","operation_id":"G"}
 propose_charge_change /v1/user/charges/station%3AS1/x => app:/charges?station_id=S1 {"page":"charges","station_id":"S1"}
 propose_charge_change /v1/user/charges/m/x => app:/charges?charge=m {"page":"charges","charge":"m"}
+propose_charge_message /v1/user/charges/m/messages => app:/charges?charge=m {"page":"charges","charge":"m"}
 propose_station_settings /v1/user/stations/S1/settings => app:/stations?station_id=S1&tab=settings {"page":"stations","station_id":"S1","tab":"settings"}
 propose_station_pairing /v1/user/stations/pairing/code?station=S1 => app:/stations?station_id=S1&tab=pairing {"page":"stations","station_id":"S1","tab":"pairing"}
 propose_station_pairing /v1/user/stations/pairing/code => app:/stations?tab=pairing {"page":"stations","tab":"pairing"}

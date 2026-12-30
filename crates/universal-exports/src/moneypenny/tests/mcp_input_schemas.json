@@ -136,6 +136,23 @@
     "required": [],
     "additionalProperties": false
   },
+  "charge_conversation": {
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string",
+        "description": "The charge: `m`, `operation:CODENAME` or `station:ID`, as charges lists it."
+      },
+      "before": {
+        "type": "integer",
+        "description": "The page before the one that answered this `before`."
+      }
+    },
+    "required": [
+      "scope"
+    ],
+    "additionalProperties": false
+  },
   "charges": {
     "type": "object",
     "properties": {
@@ -1094,6 +1111,19 @@
     "required": [],
     "additionalProperties": false
   },
+  "open_loadouts": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
   "overlays": {
     "type": "object",
     "properties": {},
@@ -1383,6 +1413,24 @@
     "required": [
       "scope",
       "change"
+    ],
+    "additionalProperties": false
+  },
+  "propose_charge_message": {
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string",
+        "description": "The charge: `m`, `operation:CODENAME` or `station:ID`, as charges lists it."
+      },
+      "text": {
+        "type": "string",
+        "description": "What the person says to it, whole."
+      }
+    },
+    "required": [
+      "scope",
+      "text"
     ],
     "additionalProperties": false
   },

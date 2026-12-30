@@ -932,7 +932,7 @@ editor on that Station's records), `field_guide` (the `docs/` pages, compiled in
 `mission_proposals`, `missions`, `oo_preferences`, `placement_preview`, `pools`, `profile`, `quarantines`,
 `reports` (`/v1/user/reports/unassessed`), `roster`, `source_item` and `source_items` (the `source-item` and `source-items` routes: an
 Operation's tracker items read live), `station_settings`, `tasks` (`/v1/user/tasks`), `timeline`, and, in `moneypenny/tools/more.rs`, `account_pins`,
-`accounts`, `agent_links` (the person's own agent links), `agents`, `document`, `issue_proposal`, `keys`, `libraries`, `mission_control_status`, `mission_products`,
+`accounts`, `agent_links` (the person's own agent links), `agents`, `charge_conversation`, `document`, `issue_proposal`, `keys`, `libraries`, `mission_control_status`, `mission_products`,
 `mission_ledger`, `mission_reports`, `mission_reviews`, `mission_search`, `models`, `overlays`, `loadouts`, `open_loadouts`, `loadout_preview`, `principals`, `providers`, `record_form`,
 `report_clearances`, `report_source`, `resources`, `roster_effective`, `run`, `run_context`, `sign_in_policy`;
 all read only. `moneypenny/tests/coverage.rs` lists every route with its tool, proposal or reasoned exclusion and
@@ -946,7 +946,7 @@ Write tools only propose (an input whose text holds a character AI6 vetting coun
 is the idempotency key), `propose_mission_proposal_decision` (mission.create),
 `propose_roster_edit` and `propose_roster_removal` (roster.manage on `config:roster`; kind `assistant`, key `assistant`, is her own settings: the edit is checked as `AssistantSettings` before it is proposed, and its card lists `findings` (what the record is outside the policy in force that the settings in force are not) and `changes` (`AssistantSettings::redirects_from` the settings in force, read from the roster as she proposes; none is proposed when they cannot be read),
 `propose_station_settings` (station.configure on `station:<id>`), and, in `moneypenny/actions/more.rs`,
-`propose_agent_change`, `propose_charge_change`, `propose_class_authorization_revoke`,
+`propose_agent_change`, `propose_charge_change`, `propose_charge_message` (charge.converse), `propose_class_authorization_revoke`,
 `propose_compartment_change`, `propose_green_ink` (the person's Confirm is the signature), `propose_key_revoke`
 (`ROUTE_DECIDES` in place of an action: the route decides; the app is told `route_decides`), `propose_library_approval`, `propose_mcp_tools` (`config.read` on `config:mcp`, with Confirm starting the named server's configured command on the named Station for the listing), `propose_mission_backfill`, `propose_mission_decision`, `propose_mission_delete` (`mission.delete`; one Mission is a `DELETE`, several a `POST .../missions/delete`; nothing is deleted before Confirm), `propose_run_delete` (`run.delete` on the Run's Operation), `propose_oo_preferences` (the person's own `PUT /v1/user/oo-preferences`; `ROUTE_DECIDES`; the card lists each changed field as `path: old -> new`, dotted, with a field the body leaves out shown `-> default`), `propose_pool_change`,
 `propose_report_change`, `propose_resources_apply` and `propose_sleeper`; a tool that takes

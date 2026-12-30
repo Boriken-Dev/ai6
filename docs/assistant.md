@@ -259,6 +259,7 @@ says so. When the person signs out, her tools stop working.
 | `reports` | The Reports waiting for an assessment in every scope you read, each with its Reports page link and which scopes were read, are not yours or could not be read; assessing happens on the page |
 | `sleepers` | An Operation's Sleepers: what starts each, whether it is stopped or authorized, its next window, its last window with its Mission and how it ended, with the Sleepers page link; authorizing and running one happen on the page, as you |
 | `charges` | The charges you may see: who keeps each, where it runs, whether a Station holds its lease, when it last woke, what its last turn recorded and how it ended, with the Charges page link |
+| `charge_conversation` | What you and one charge said to each other, a page at a time, and your messages that wait |
 | `config_refusals` | Why a Station refused a configuration: the Station, the revision, its reason, whether it still holds, and the record editor on that Station's own records, where a change is reviewed and saved |
 | `board` | Stations (health, running and capacity, resources, Theaters, the Headquarters Station) and every visible Run |
 | `missions`, `mission` | Missions with their Runs, runs, brief and usage; `mission` also the issues it is linked to and what it posted |
@@ -353,6 +354,7 @@ Moneypenny changes nothing herself. Her write tools only propose:
 | `propose_agent_change` | An Agent role set or removed, a hold lifted, a clearance held down or restored, an Agent quarantined or released | `agent.configure` |
 | `propose_pool_change` | An account's limit lifted, its usage read again, its login forgotten or its login Stations changed | `pool.manage` (`pool.read` for the usage read; `config.manage` for her own pools) |
 | `propose_charge_change` | A charge acknowledged after failing, or restarted | the control of the charge's scope, as `propose_charge_wake` |
+| `propose_charge_message` | Something said to a charge in your name, which it answers in a turn of its own | `charge.converse` on the charge's scope |
 | `propose_report_change` | A Report reopened, marked or assessed, a person's Report clearance granted or revoked | `mission.control` on its Operation (`station.configure` on a Station or M); `access.manage` for clearances |
 | `propose_compartment_change` | A compartment set or removed, a cover or a read-in added or removed | `compartment.manage` |
 | `propose_key_revoke` | One of your own API keys revoked (an account manager's: anyone's) | none to propose; the route decides when you confirm |
