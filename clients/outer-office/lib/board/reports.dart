@@ -138,6 +138,47 @@ extension MissionBoardBoardReports on MissionBoard {
         'requested';
   }
 
+  /// What this person and the charge [scope] said to each other: the newest page, or the one
+  /// before [before].
+  Future<TalkPage> chargeConversation(String scope, {int? before}) async {
+    final response = await _userRequest(
+      'GET',
+      '/v1/user/charges/${Uri.encodeComponent(scope)}/conversation'
+          '${before == null ? '' : '?before=$before'}',
+    );
+    if (response.statusCode != 200) {
+      throw _reportsRefused(response, 'the gateway refused them.');
+    }
+    return TalkPage.fromJson((jsonDecode(response.body) as Map).cast());
+  }
+
+  /// Sends [text] to the charge [scope]: the gateway keeps it for the Station that runs the
+  /// charge now or next, and says why it waits when no Run may start.
+  Future<({KeptMessage kept, WakeBlocked? blocked})> sendToCharge(
+    String scope,
+    String text,
+  ) async {
+    final response = await _userRequest(
+      'POST',
+      '/v1/user/charges/${Uri.encodeComponent(scope)}/messages',
+      body: {'text': text},
+    );
+    if (response.statusCode != 200) {
+      throw _reportsRefused(response, 'the gateway refused the message.');
+    }
+    final answer = jsonDecode(response.body) as Map<String, dynamic>;
+    return (
+      kept: KeptMessage(
+        id: answer['control'] as String? ?? '',
+        at: ooClock().millisecondsSinceEpoch / 1000,
+        text: text,
+      ),
+      blocked: answer['blocked'] is Map<String, dynamic>
+          ? WakeBlocked.fromJson(answer['blocked'] as Map<String, dynamic>)
+          : null,
+    );
+  }
+
   /// Every Report of one scope, a page at a time until a page is not full: the gateway cuts a
   /// page at its own limit, and what is past it is read by passing over what was read.
   Future<ReportsRead> _readScopeReports(String scope) async {

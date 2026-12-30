@@ -10833,6 +10833,27 @@
               "description": "Seconds a detach waits for the Station to answer the prompts the person made just before it, so a prompt followed at once by a detach is not lost; one still unanswered when it ends is told as an error. `none` waits until the Station answers.",
               "default": 30.0,
               "x-null-reads-as": "none"
+            },
+            "conversation_turns": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Turns on a page of a charge's chat",
+              "description": "Turns one page of a person's conversation with a charge holds.",
+              "default": 20,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -10849,7 +10870,8 @@
             "max_wait": 25.0,
             "poll_wait": 1.0,
             "recheck_every": 30.0,
-            "detach_wait": 30.0
+            "detach_wait": 30.0,
+            "conversation_turns": 20
           }
         },
         "login": {
@@ -22189,6 +22211,28 @@
                   "description": "Controls waiting for a charge's Station; past it a control is refused.",
                   "default": 32,
                   "x-null-reads-as": "none"
+                },
+                "message_bytes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "bytes",
+                  "title": "Longest message to a charge",
+                  "description": "Bytes of one message a person sends a charge, kept until its turn; past it the message is refused.",
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -22200,7 +22244,8 @@
                 "logbook": 100,
                 "entry_bytes": 2048,
                 "seen": 1024,
-                "controls": 32
+                "controls": 32,
+                "message_bytes": 16384
               }
             }
           },
@@ -22440,7 +22485,8 @@
               "logbook": 100,
               "entry_bytes": 2048,
               "seen": 1024,
-              "controls": 32
+              "controls": 32,
+              "message_bytes": 16384
             }
           }
         },

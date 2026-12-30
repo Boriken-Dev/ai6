@@ -465,13 +465,6 @@ class _Live extends StatelessWidget {
         style: TextStyle(color: OoTokens.of(context).muted),
       );
     }
-    if (!charge.held) {
-      return Text(
-        'No Station holds this charge, so its Run is not running. Attaching '
-        'is possible once one does.',
-        style: TextStyle(color: OoTokens.of(context).muted),
-      );
-    }
     final open = RunTalkScope.maybeOf(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,

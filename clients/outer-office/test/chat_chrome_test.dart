@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart' show Composer;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +14,8 @@ import 'package:outer_office/assistant/own_agent_page.dart'
 import 'package:outer_office/assistant/waiting_messages.dart';
 import 'package:outer_office/charges/attach_view.dart';
 import 'package:outer_office/charges/attachment.dart';
+import 'package:outer_office/charges/charge_talk.dart';
+import 'package:outer_office/charges/charges_model.dart' show WakeBlocked;
 
 import 'charges_test.dart' show FakeAttach;
 import 'looks.dart';
@@ -60,6 +64,30 @@ class _Links implements OwnAgentApi {
 
   @override
   Future<void> revokeAgentLink(String linkId) => throw UnimplementedError();
+}
+
+/// What is kept of a charge's conversation, each page as the test gives it.
+class _Talk implements ChargeTalk {
+  TalkPage newest = const TalkPage();
+  Completer<TalkPage>? older;
+  bool fails = false;
+
+  @override
+  Future<TalkPage> page({int? before}) async {
+    if (before != null) return (older = Completer()).future;
+    if (fails) throw StateError('not read');
+    return newest;
+  }
+
+  @override
+  Future<({KeptMessage kept, WakeBlocked? blocked})> say(String text) =>
+      throw UnimplementedError();
+
+  @override
+  List<MissionEnd> get ends => const [];
+
+  @override
+  Listenable get changes => ChangeNotifier();
 }
 
 AssistantEntry _request(String status) => AssistantEntry(
@@ -416,11 +444,11 @@ void main() {
   group("a Run's view draws again when it changes:", () {
     testWidgets('its phase', (tester) async {
       final (attachment, _) = await _attach(tester);
-      expect(find.text('Idle'), findsOneWidget);
+      expect(find.text('Ready'), findsOneWidget);
       await _change(tester, attachment, (a) => a.phase = AttachPhase.replaying);
-      expect(find.textContaining('Replaying what'), findsOneWidget);
+      expect(find.text('Reading what it said'), findsOneWidget);
       await _change(tester, attachment, (a) => a.phase = AttachPhase.live);
-      expect(find.text('Idle'), findsOneWidget);
+      expect(find.text('Ready'), findsOneWidget);
     });
 
     testWidgets('whether it is attached', (tester) async {
@@ -444,13 +472,13 @@ void main() {
       expect(find.text('Answering…'), findsOneWidget);
       expect(_composer(tester).working, isTrue);
       await _change(tester, attachment, (a) => a.busy = false);
-      expect(find.text('Idle'), findsOneWidget);
+      expect(find.text('Ready'), findsOneWidget);
       expect(_composer(tester).working, isFalse);
     });
 
     testWidgets('whether a request waits', (tester) async {
       final (_, socket) = await _attach(tester);
-      expect(_composer(tester).hint, 'Say something to this Run');
+      expect(_composer(tester).hint, 'Message the Agent');
       socket.frame(2, 'permission', {'request': 1, 'tool': 'Run a command'});
       await tester.pump();
       await tester.pump();
@@ -460,7 +488,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(_composer(tester).canQueue, isFalse);
-      expect(_composer(tester).hint, 'Say something to this Run');
+      expect(_composer(tester).hint, 'Message the Agent');
     });
 
     testWidgets('what was refused', (tester) async {
@@ -486,6 +514,104 @@ void main() {
         (a) => a.waiting.hold('the turn was interrupted'),
       );
       expect(find.textContaining('the turn was interrupted'), findsOneWidget);
+    });
+  });
+
+  group("a charge's chat draws again when it changes:", () {
+    /// The chat of a charge, whose Run is live unless [refused].
+    Future<List<FakeAttach>> open(
+      WidgetTester tester,
+      _Talk talk, {
+      bool refused = false,
+    }) async {
+      final sockets = <FakeAttach>[];
+      await _pump(
+        tester,
+        AttachView(
+          token: 't',
+          target: const ChargeTarget('operation:G'),
+          connect: () => (sockets..add(FakeAttach())).last,
+          canInterrupt: true,
+          agent: '007',
+          name: 'Operation G',
+          me: const {'ana'},
+          conversation: talk,
+          retryDelay: const Duration(seconds: 1),
+        ),
+      );
+      if (refused) {
+        sockets.last.receive({'type': 'error', 'code': 'no_run'});
+      } else {
+        sockets.last
+          ..attached()
+          ..frame(1, 'ready', {'busy': false});
+      }
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      return sockets;
+    }
+
+    /// Lets go of the view, whose wait for the Run is a timer.
+    Future<void> close(WidgetTester tester) =>
+        tester.pumpWidget(const SizedBox.shrink());
+
+    testWidgets('whether it is away and why', (tester) async {
+      final talk = _Talk();
+      final sockets = await open(tester, talk, refused: true);
+      expect(find.text('Away'), findsOneWidget);
+      expect(find.textContaining('Your message starts one.'), findsOneWidget);
+      expect(_composer(tester).enabled, isTrue);
+      // It tries again by itself, and now nothing may start a Run.
+      talk.newest = TalkPage(
+        blocked: WakeBlocked.fromJson(const {'reason': 'no_station'}),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(sockets, hasLength(2));
+      sockets.last.receive({'type': 'error', 'code': 'no_run'});
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      expect(find.textContaining('No Run may start now'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      sockets.last
+        ..attached()
+        ..frame(1, 'ready', {'busy': false});
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      expect(find.byKey(const ValueKey('away-why')), findsNothing);
+      expect(find.text('Ready'), findsOneWidget);
+      await close(tester);
+    });
+
+    testWidgets('the problem and that it can be tried again', (tester) async {
+      final talk = _Talk()..fails = true;
+      await open(tester, talk);
+      expect(find.text('Try again'), findsOneWidget);
+      talk.fails = false;
+      await tester.tap(find.text('Try again'));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      expect(find.text('Try again'), findsNothing);
+      await close(tester);
+    });
+
+    testWidgets('whether there is more to read, and that it is read', (
+      tester,
+    ) async {
+      final talk = _Talk()..newest = const TalkPage(before: 40);
+      await open(tester, talk);
+      await tester.tap(find.text('Show earlier messages'));
+      await tester.pump();
+      expect(find.text('Reading earlier messages…'), findsOneWidget);
+      talk.older!.complete(const TalkPage());
+      for (var i = 0; i < 4; i++) {
+        await tester.pump();
+      }
+      expect(find.byKey(const ValueKey('earlier-messages')), findsNothing);
+      await close(tester);
     });
   });
 }

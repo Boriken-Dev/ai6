@@ -294,7 +294,7 @@ pub(super) async fn first_look(
             &taking,
             &live_for_turn,
             &charge,
-            &prompt,
+            turn::Told::wake(&prompt),
             &previous,
             Seat::Triage,
         )

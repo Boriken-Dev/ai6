@@ -1137,17 +1137,40 @@ fn cut(mut text: String, bytes: usize) -> String {
     text
 }
 
-/// Takes one turn of `live` with `prompt`: the harness kept from the last turn is sent it, or one
+/// What a turn is given, and the person whose words it is.
+#[derive(Clone, Copy)]
+pub(super) struct Told<'a> {
+    text: &'a str,
+    /// `None` for a wake, which no person typed.
+    person: Option<&'a str>,
+}
+
+impl<'a> Told<'a> {
+    /// What the Station wakes the charge with.
+    pub(super) fn wake(text: &'a str) -> Self {
+        Self { text, person: None }
+    }
+
+    /// What `person` said to it.
+    pub(super) fn by(person: &'a str, text: &'a str) -> Self {
+        Self {
+            text,
+            person: Some(person),
+        }
+    }
+}
+
+/// Takes one turn of `live` with `told`: the harness kept from the last turn is sent it, or one
 /// is opened (resumed, or fresh with the logbook when the resume fails).
 pub(super) fn take(
     state: &DaemonState,
     live: &Live,
     charge: &Charge,
-    prompt: &str,
+    told: Told<'_>,
     record: &ChargeRecord,
     seat: Seat,
 ) -> Outcome {
-    let mut outcome = take_unmasked(state, live, charge, prompt, record, seat);
+    let mut outcome = take_unmasked(state, live, charge, told, record, seat);
     let key = seat.key(live);
     if let Some(standing) = standing_of(live, charge, seat) {
         state.ledgers.flush(state, &standing.ledger, true);
@@ -1165,10 +1188,11 @@ fn take_unmasked(
     state: &DaemonState,
     live: &Live,
     charge: &Charge,
-    prompt: &str,
+    told: Told<'_>,
     record: &ChargeRecord,
     seat: Seat,
 ) -> Outcome {
+    let prompt = told.text;
     let Some(agent) = seat.agent(charge) else {
         return Outcome::refused("the charge names no triage Agent".to_owned());
     };
@@ -1258,7 +1282,12 @@ fn take_unmasked(
     let standing = standing_of(live, charge, seat);
     let record_prompt = |text: &str| {
         if let Some(standing) = &standing {
-            state.ledgers.standing_prompt(state, standing, text);
+            // A person's line holds their words, not the logbook a cleared conversation is given
+            // before them.
+            let text = told.person.map_or(text, |_| told.text);
+            state
+                .ledgers
+                .standing_prompt(state, standing, told.person, text);
         }
     };
     if let Some(kept) = harness.as_ref() {

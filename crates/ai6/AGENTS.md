@@ -507,7 +507,7 @@ to replay; `clients` 16 per Run; `waiting_prompts` 32; `permission_wait` 600 s, 
 with nobody attached; `delivery_frames` 64, `delivery_attempts` 5, `command_wait` 20 s, `retry_delay` 1 s,
 `call_margin` 30 s for the link to Universal Exports, `client_backlog` 1024 frames queued for one client, `poll_slice` 250 ms and `pause_slice` 50 ms, how often a thread that waits looks at whether to go on). `UnexAttachLimits` (the `unex` record's `[attach]`, at the root as
 `ai6::UnexAttachLimits`): `clients` 16 per Run, `queue` 256 requests waiting per Station, `backlog` 1024 frames per
-person, `prompt_bytes` 16 KiB, `frame_slack` 4 KiB, `socket_bytes` 1 MiB, `hello_timeout` 10 s, `max_wait` 25 s, `poll_wait` 1 s, `recheck_every` 30 s, `detach_wait` 30 s (a detach after a prompt waits for the Station's answer; `none` waits until answered).
+person, `prompt_bytes` 16 KiB, `frame_slack` 4 KiB, `socket_bytes` 1 MiB, `hello_timeout` 10 s, `max_wait` 25 s, `poll_wait` 1 s, `recheck_every` 30 s, `detach_wait` 30 s (a detach after a prompt waits for the Station's answer; `none` waits until answered), `conversation_turns` 20 on a page of a person's conversation with a charge.
 `UnexAccountSignInLimits` (the `unex` record's `[account_sign_ins]`: sign-ins to pool accounts people run from their screen): `away` 300 s with no
 screen connected before it ends (`none`: only the Station's `[accounts] sign_in_timeout`, 900 s, ends it), `kept` 120 s its end can be read, `per_person` 4 under way,
 `take_wait` 30 s for the Station to take it up, `message_bytes` 64 KiB.
@@ -3808,6 +3808,8 @@ impl ControlRecord { pub fn expired(&self, at: f64, station_seen: Option<f64>) -
 //   passed_over: Vec<PassedOver> (omitted when empty) and is_expired(); PassedOver { family, key: Option, position: Option }
 //   (Display, Error: a stored record a cancel was routed past because it could not be read; never its text);
 //   ProbeRequest { run: Option<String> } (the `?run=` of a probe); VerdictRequest and VerifyRequest gain run: Option<String>.
+// ai6::wire::charges (no feature): ChargeMessage { text }, ChargeConversation { scope, frames, before?, waiting, blocked? },
+//   WaitingMessage { id, at, text }, LastMessage { at, text }: a person's messages to a charge and what they said to each other;
 // ai6::wire::times (no feature): moment(at) -> String, a time inside a sentence for a person: `1790000000 (Unix seconds)`;
 //   with_times(text, show) -> String, the sentence with each of them as `show` words it. Whoever shows the sentence
 //   says the time in the reader's zone (`ai6ctl`; Outer Office's `localTimes`). Write every such time with `moment`.
@@ -5284,10 +5286,11 @@ Roster::charges(&self) -> &BTreeMap<String, Charge>;   // by scope; the `charge`
 // ai6::directorates::registry::charges
 pub const TURN_WINDOW_SECS: f64 = 3_600.0;
 #[non_exhaustive] pub struct ChargeLimits { pub records: Limit /*1024*/, pub record_bytes: Limit /*1 MiB*/,
-    pub logbook: Limit /*100*/, pub entry_bytes: Limit /*2 KiB, longer cut*/, pub seen: Limit /*1024*/, pub controls: Limit /*32*/ }
-#[non_exhaustive] pub struct ChargeLogEntry { pub at: f64, pub kind: String, pub text: String, pub agent: Option<String> }   // new(kind, text, at), by(agent): the Agent that took the turn
+    pub logbook: Limit /*100*/, pub entry_bytes: Limit /*2 KiB, longer cut*/, pub seen: Limit /*1024*/, pub controls: Limit /*32*/, pub message_bytes: Limit /*16 KiB, a longer message is refused*/ }
+#[non_exhaustive] pub struct ChargeLogEntry { pub at: f64, pub kind: String, pub text: String, pub agent: Option<String>, pub person: Option<String> }   // new(kind, text, at), by(agent): the Agent that took the turn, answering(person): who began it
 #[non_exhaustive] pub struct ChargeControl { pub id: String, pub by: String, pub note: String, pub at: f64,
     pub restart: bool /* ends the standing Run; the next turn starts fresh with the logbook */,
+    pub message: bool /* `note` is a message of `by`, a turn of its own; emptied when that turn ended */,
     pub taken_at: Option<f64>, pub taken_by: Option<String>, pub turn_at: Option<f64>,   // written with `running_since`, when the turn it asked for began
     pub run: Option<String>,   // the Run that turn took, once it ended
     pub lost_turn_at: Option<f64> /* its first turn's start, when the Station stopped before that turn ended: it waited again, once */ }
@@ -5318,6 +5321,7 @@ pub trait ChargeStore {
         // another Agent forgets the Run; HeldBy while another's lease is live
     fn update_charge(&self, scope, station, fence: u64, renew: Option<Duration>, update: ChargeUpdate) -> Result<ChargeRecord, ChargeError>;  // Stale unless holder and fence
     fn request_charge_wake(&self, scope, by, note) -> Result<ChargeControl, ChargeError>;   // no lease; NotFound before a first claim
+    fn send_charge_message(&self, scope, by, text) -> Result<ChargeControl, ChargeError>;   // no lease: a control with `message: true`, taken as `by`'s own turn, its text let go when that ended; within `message_bytes`; NotFound before a first claim
     fn restart_charge(&self, scope, by) -> Result<ChargeWake, ChargeError>;   // a `restart` control: Requested, or Pending while one waits; the Station ends the Run between turns
     fn wake_charge_now(&self, scope, by) -> Result<ChargeWake, ChargeError>;   // no lease; one change of the record: Running while a turn runs under a live lease, Pending while a note-less control waits, else a note-less control is added; NotFound before a first claim
     fn acknowledge_charge(&self, scope, by) -> Result<ChargeRecord, ChargeError>;   // no lease: failed_turns = 0 and a logbook line naming `by`; NotFound before a first claim
@@ -5387,7 +5391,10 @@ RunContextStore::conversation_contexts(conversation: &str) -> io::Result<Vec<Run
     pub lines: Vec<String>, pub cut: u64, pub updated_at: f64 }
 impl RunLedger { pub fn text(&self) -> String;            // header, then each line, each ended by a line feed
     pub fn document(&self) -> Result<coqui_acp_history::Document, HistoryError>;
-    pub fn context(&self) -> Result<LedgerContext, HistoryError>; }   // latest compaction summary + the lines after it
+    pub fn context(&self) -> Result<LedgerContext, HistoryError>;   // latest compaction summary + the lines after it
+    pub fn conversation(&self, person: &str, before: Option<u64>, turns: Limit) -> Result<ConversationPage, HistoryError>; }   // the turns `person` began (a prompt line's `_meta` `dev.coqui.ai6/from`), newest page first
+#[non_exhaustive] pub struct ConversationPage { pub frames: Vec<HubFrame> /* seq: the line's number */, pub before: Option<u64> }
+pub fn charge_ledger(scope: &str) -> String;   // the key of an Operation's charge's ledger
 #[non_exhaustive] pub struct LedgerContext { pub summary: Option<String>, pub first_line: u64, pub mid_turn: bool, pub lines: Vec<String> }
 #[non_exhaustive] pub struct LedgerWrite<'a> { /* mission, operation, header, lines, at */ }  // LedgerWrite::new(mission, operation, header, &[String], at)
 RunLedgerStore::append_run_ledger(&LedgerWrite) -> io::Result<()>   // appends, replaces the header, then holds `[registry.limits.ledgers]`

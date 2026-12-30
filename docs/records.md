@@ -411,6 +411,7 @@ it.
 | `entry_bytes` | 2 KiB | **Longest logbook entry.** Bytes of one logbook entry's text, or of a control's note; a longer entry is cut. |
 | `seen` | 1,024 | **Events remembered per charge.** Events a charge remembers being told of, so it is not told twice; past it the oldest go. |
 | `controls` | 32 | **Controls waiting per charge.** Controls waiting for a charge's Station; past it a control is refused. |
+| `message_bytes` | 16 KiB | **Longest message to a charge.** Bytes of one message a person sends a charge, kept until its turn; past it the message is refused. |
 <!-- schema:record.registry.limits.charges:end -->
 
 `[registry.limits.principals]`: the people seen signing in.
@@ -890,6 +891,7 @@ pending_per_station = 8
 | `poll_wait` | 1 | **A Station's poll waits.** Seconds a Station's poll waits when it names no wait. |
 | `recheck_every` | 30 | **Sign-in and role checked every.** Seconds between looks at whether an attached person's sign-in and right to converse stand; one who no longer holds them stops receiving. |
 | `detach_wait` | 30 | **Detach waits for the Station.** Seconds a detach waits for the Station to answer the prompts the person made just before it, so a prompt followed at once by a detach is not lost; one still unanswered when it ends is told as an error. `none` waits until the Station answers. |
+| `conversation_turns` | 20 | **Turns on a page of a charge's chat.** Turns one page of a person's conversation with a charge holds. |
 <!-- schema:record.unex.attach:end -->
 
 `[login]` (the tries allowed are the flat `login_tries_per_address` and `login_tries_per_name`)

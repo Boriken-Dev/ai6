@@ -196,6 +196,9 @@ class Attachment extends ChangeNotifier {
   /// What the gateway last refused, in its words; cleared by the next thing that works.
   String? refusal;
 
+  /// The gateway's code for why it would not attach, while [phase] is [AttachPhase.refused].
+  String? refusedAs;
+
   /// What the person wrote while a permission request waited.
   late final waiting = WaitingMessages(notifyListeners);
 
@@ -240,6 +243,8 @@ class Attachment extends ChangeNotifier {
     unawaited(_close());
     phase = AttachPhase.connecting;
     refusal = null;
+    refusedAs = null;
+    client = null;
     notifyListeners();
     final AttachChannel channel;
     try {
@@ -295,6 +300,7 @@ class Attachment extends ChangeNotifier {
             code == 'forbidden' ||
             code == 'unauthorized' ||
             code == 'not_found') {
+          refusedAs = code is String ? code : null;
           phase = AttachPhase.refused;
         }
     }

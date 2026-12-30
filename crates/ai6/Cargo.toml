@@ -188,7 +188,7 @@ coqui-db = { workspace = true, features = ["records"] }
 # The Runs on each pool account, as seats in the SQL Registry.
 coqui-acp-seats = { workspace = true, optional = true }
 crypto_box = { workspace = true, optional = true }
-time = { workspace = true, features = ["formatting"] }
+time = { workspace = true, features = ["formatting", "parsing"] }
 rustls = { workspace = true, optional = true }
 globset.workspace = true
 lru.workspace = true

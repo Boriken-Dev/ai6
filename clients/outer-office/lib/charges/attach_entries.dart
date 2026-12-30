@@ -15,9 +15,17 @@ import 'attachment.dart';
 ///
 /// `turn`, `answered` and `ready` draw nothing of their own: the turn shows as the chat's
 /// typing state, and an answer shows in its request's card.
+///
+/// [frames] draws others than the attachment's own. A conversation with a [charge] says in plain
+/// words what a Run's view says of the Run: a wake of the Station's is one line and not the JSON it
+/// is told, and the reader's own coming and going is left out. Those of [next] are the prompts
+/// whose turn comes after the one under way.
 List<AssistantEntry> attachEntries(
   Attachment attachment, {
   Set<String> me = const {},
+  Iterable<AttachFrame>? frames,
+  bool charge = false,
+  Set<AttachFrame> next = const {},
 }) {
   final entries = <AssistantEntry>[];
   // The pieces of each answer that came in several, by the entry's place, joined once at the end
@@ -28,7 +36,7 @@ List<AssistantEntry> attachEntries(
   final ends = <(int, List<int>)>[];
   // Whether the frame before this one was a `text` event.
   var lastText = false;
-  for (final frame in attachment.frames) {
+  for (final frame in frames ?? attachment.frames) {
     final continuing = lastText;
     lastText = false;
     AssistantEntry entry(
@@ -40,10 +48,15 @@ List<AssistantEntry> attachEntries(
       case 'prompt':
         said = [];
         final from = frame.text('from');
+        if (charge && from == 'station') {
+          entries.add(entry('notice', 'It looked at its work by itself'));
+          break;
+        }
         entries.add(
           entry('person', frame.text('text'), {
             'from': from,
             'mine': me.contains(from),
+            if (next.contains(frame)) 'note': 'Next, after this turn',
           }),
         );
       case 'turn':
@@ -98,9 +111,13 @@ List<AssistantEntry> attachEntries(
           }),
         );
       case 'attached':
-        entries.add(entry('notice', '${frame.text('person')} attached'));
+        final who = frame.text('person');
+        if (charge && me.contains(who)) break;
+        entries.add(entry('notice', '$who ${charge ? 'joined' : 'attached'}'));
       case 'detached':
-        entries.add(entry('notice', '${frame.text('person')} detached'));
+        final who = frame.text('person');
+        if (charge && me.contains(who)) break;
+        entries.add(entry('notice', '$who ${charge ? 'left' : 'detached'}'));
       case 'interrupted':
         entries.add(entry('notice', 'Interrupted by ${frame.text('by')}'));
       case 'closed':
@@ -108,7 +125,8 @@ List<AssistantEntry> attachEntries(
         entries.add(
           entry(
             'notice',
-            'This Run closed${reason.isEmpty ? '' : ': $reason'}',
+            '${charge ? 'It stopped' : 'This Run closed'}'
+                '${reason.isEmpty ? '' : ': $reason'}',
           ),
         );
       case 'error':
