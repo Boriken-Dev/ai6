@@ -808,6 +808,16 @@ void main() {
     expect(find.textContaining('signed by operator-m'), findsOneWidget);
     await tester.tap(find.text('Revoke'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('Keep it'));
+    await tester.pumpAndSettle();
+    expect(
+      gateway.requests.where((request) => request.method == 'DELETE'),
+      isEmpty,
+    );
+
+    await tester.tap(find.text('Revoke'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 600));
     await tester.tap(find.text('Revoke').last);
     await tester.pumpAndSettle();
 

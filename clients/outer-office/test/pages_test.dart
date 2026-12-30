@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:caney/shell.dart' show CopyableText;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
@@ -149,7 +150,7 @@ void main() {
     await show(tester, fixture());
     expect(find.text('Station load'), findsOneWidget);
     expect(find.text('dashboard'), findsOneWidget);
-    expect(find.text('2.0 KiB'), findsOneWidget);
+    expect(find.text('2 KiB'), findsOneWidget);
     expect(find.text('Expires in 20 h'), findsOneWidget);
     expect(find.text('Reads live: stations, missions'), findsOneWidget);
     expect(
@@ -444,7 +445,12 @@ void privacyTests() {
       find.textContaining('https://ai6.example/#/pages?page_id=page-1'),
       findsOneWidget,
     );
-    expect(find.byTooltip('Copy the link'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is CopyableText && w.tooltip == 'Copy the link',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets(

@@ -1,3 +1,4 @@
+import 'package:caney/text.dart' show showHidden;
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
@@ -68,7 +69,8 @@ bool isInvisible(int rune) =>
 
 /// [text] with the characters that render as nothing made visible, so an operator sees what
 /// vetting found: each as `<U+XXXX>`, and a run of tag characters (U+E0000 to U+E007F) as the
-/// text it spells, `<tags: ...>`.
+/// text it spells, `<tags: ...>`. After AI6's list, caney's says what else hides: a line
+/// separator, a blank that is no space, marks piled on one letter.
 String revealInvisible(String text) {
   final shown = StringBuffer();
   final tags = StringBuffer();
@@ -96,7 +98,7 @@ String revealInvisible(String text) {
     }
   }
   flushTags();
-  return shown.toString();
+  return showHidden(shown.toString());
 }
 
 /// A brief vetting held for an operator.

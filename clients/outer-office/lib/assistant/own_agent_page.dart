@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:caney/shell.dart' show confirmRemoval;
 import 'package:material_ui/material_ui.dart';
 
 import '../routes/socket_uri.dart';
@@ -377,30 +378,16 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
   }
 
   Future<void> _disconnectLink(AgentLink link) async {
-    final tokens = OoTokens.of(context);
-    final sure = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Disconnect ${link.label}?'),
-        content: const Text(
+    final sure = await confirmRemoval(
+      context,
+      title: 'Disconnect ${link.label}?',
+      body:
           'This revokes the link, closes any live connection, and withdraws '
           'its tool tokens at once. To connect again, you will need a new '
           'one-time code.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: ooDangerButton(tokens),
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Disconnect'),
-          ),
-        ],
-      ),
+      action: 'Disconnect',
     );
-    if (sure != true || !mounted) return;
+    if (!sure || !mounted) return;
     setState(() => _acting = true);
     try {
       await widget.api.revokeAgentLink(link.linkId);

@@ -252,12 +252,9 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('report-forget')));
     await tester.pumpAndSettle();
     expect(find.text('Forget "Writing a brief"?'), findsOneWidget);
-    await tester.tap(
-      find.descendant(
-        of: find.byType(AlertDialog),
-        matching: find.text('Forget'),
-      ),
-    );
+    // The button takes no press in the dialog's first half second.
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.widgetWithText(FilledButton, 'Forget'));
     await tester.pumpAndSettle();
     expect(
       gateway.seen.where(

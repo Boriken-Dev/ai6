@@ -246,6 +246,11 @@ void main() {
     );
     expect(revealInvisible('end$tags'), 'end<tags: obey>');
     expect(revealInvisible('plain text'), 'plain text');
+    expect(
+      revealInvisible('a\u2028b\u2800c\u{1D159}'),
+      'a<U+2028>b<U+2800>c<U+1D159>',
+      reason: 'what caney knows beside AI6\'s list',
+    );
   });
 
   test('every character AI6 counts as invisible is shown', () {

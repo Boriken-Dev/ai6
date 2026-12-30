@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:caney/appearance.dart' show AppWords;
+import 'package:caney/measures.dart';
+import 'package:caney/shell.dart' show CopyableText;
 import 'package:caney/window_files.dart' as caney;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
@@ -339,13 +342,6 @@ class _PageCardState extends State<PageCard> {
       _shares ??
       [for (final share in (_data['shares'] as List?) ?? const []) '$share'];
 
-  String _size() {
-    final bytes = (_data['bytes'] as num?)?.toInt() ?? 0;
-    if (bytes < 1024) return '$bytes bytes';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KiB';
-    return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MiB';
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -444,7 +440,11 @@ class _PageCardState extends State<PageCard> {
               spacing: 12,
               children: [
                 Text(kind, style: theme.textTheme.labelMedium),
-                Text(_size(), style: theme.textTheme.bodySmall),
+                Text(
+                  AppWords.of(context)
+                      .byteSize((_data['bytes'] as num?)?.toInt() ?? 0),
+                  style: theme.textTheme.bodySmall,
+                ),
                 if (remembered)
                   Text('Remembered', style: theme.textTheme.bodySmall)
                 else if (expires != null)
@@ -520,7 +520,6 @@ class ShareDialog extends StatefulWidget {
 }
 
 class _ShareDialogState extends State<ShareDialog> {
-  final _link = OoCopyTarget();
   late final _text = TextEditingController(text: widget.shares.join('\n'));
   String? _refused;
   bool _saving = false;
@@ -528,7 +527,6 @@ class _ShareDialogState extends State<ShareDialog> {
   @override
   void dispose() {
     _text.dispose();
-    _link.dispose();
     super.dispose();
   }
 
@@ -571,41 +569,14 @@ class _ShareDialogState extends State<ShareDialog> {
               'are read into) or operation:ID (one where you can read Missions). Leave it '
               'empty to share with nobody.',
             ),
-            Row(
-              spacing: 8,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Send them the app\'s link, which opens it after they '
-                        'sign in:',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                      OoShownValue(
-                        text: widget.actions.appLink(widget.id).toString(),
-                        target: _link,
-                        style: theme.textTheme.bodySmall,
-                      ),
-                      OoNotCopied(target: _link),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Copy the link',
-                  icon: const Icon(Icons.copy),
-                  onPressed: () => unawaited(
-                    copyToClipboard(
-                      context,
-                      widget.actions.appLink(widget.id).toString(),
-                      done: 'Copied the link',
-                      what: 'the link',
-                      target: _link,
-                    ),
-                  ),
-                ),
-              ],
+            Text(
+              'Send them the app\'s link, which opens it after they sign in:',
+              style: theme.textTheme.bodySmall,
+            ),
+            CopyableText(
+              widget.actions.appLink(widget.id).toString(),
+              tooltip: 'Copy the link',
+              style: theme.textTheme.bodySmall,
             ),
             TextField(
               key: const ValueKey('share-subjects'),

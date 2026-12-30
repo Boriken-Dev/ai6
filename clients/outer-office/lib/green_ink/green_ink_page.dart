@@ -4,6 +4,7 @@ import '../shell/operation_names.dart';
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:caney/shell.dart' show confirmRemoval;
 import 'package:material_ui/material_ui.dart';
 
 import '../assistant/assistant_view.dart' show diffLines;
@@ -2447,27 +2448,15 @@ class _ClassAuthorizationsPageState extends State<ClassAuthorizationsPage> {
     String operationId,
     ClassAuthorizationSummary record,
   ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Revoke class authorisation?'),
-        content: Text(
+    final confirmed = await confirmRemoval(
+      context,
+      title: 'Revoke class authorisation?',
+      body:
           'Requests to ${record.kinds.join(', ')} ${revealInvisible(record.targetPattern)} will '
           'wait for green ink again.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Revoke'),
-          ),
-        ],
-      ),
+      action: 'Revoke',
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
     setState(() => _revoking = true);
     try {
       await widget.board.revokeClassAuthorization(

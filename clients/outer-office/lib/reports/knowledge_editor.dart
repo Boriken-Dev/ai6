@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:caney/shell.dart' show confirmRemoval;
 import 'package:material_ui/material_ui.dart';
 
 import '../held/held_briefs_page.dart' show revealInvisible;
@@ -27,29 +28,15 @@ String knowledgeWriter(ReportSummary report) {
 }
 
 /// Asks whether to forget [what]; true when the person confirms.
-Future<bool> confirmForget(BuildContext context, String what) async =>
-    await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('Forget "$what"?'),
-        content: const Text(
-          'A memory goes for good, with its earlier versions; tradecraft, a rule or a contact '
-          'is retired and kept. A conversation or a Mission now running keeps what it already '
-          'read.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Forget'),
-          ),
-        ],
-      ),
-    ) ??
-    false;
+Future<bool> confirmForget(BuildContext context, String what) => confirmRemoval(
+  context,
+  title: 'Forget "${revealInvisible(what)}"?',
+  body:
+      'A memory goes for good, with its earlier versions; tradecraft, a rule or a contact '
+      'is retired and kept. A conversation or a Mission now running keeps what it already '
+      'read.',
+  action: 'Forget',
+);
 
 /// A known Report (a memory, tradecraft, a rule or a contact) to read and edit by a form, or a
 /// new one with no [entry]. A save names the revision that was opened, so one changed meanwhile

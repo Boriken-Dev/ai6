@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:caney/shell.dart' show confirmRemoval;
 import 'package:material_ui/material_ui.dart';
 
 import 'agent_connector.dart';
@@ -424,28 +425,16 @@ class _HandCardState extends State<_HandCard> {
   Future<void> _forget() async {
     final key = _hand.key;
     if (key == null) return;
-    final sure = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Forget this browser\'s agent key?'),
-        content: const Text(
+    final sure = await confirmRemoval(
+      context,
+      title: 'Forget this browser\'s agent key?',
+      body:
           'This deletes the key this browser proves to agents. Your entries '
           'and their pinned peer IDs stay, but each agent must admit the new '
           'key: pair it again with a PIN.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialog).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialog).pop(true),
-            child: const Text('Forget'),
-          ),
-        ],
-      ),
+      action: 'Forget',
     );
-    if (!(sure ?? false)) return;
+    if (!sure) return;
     String result;
     try {
       await key.forget();

@@ -1,4 +1,4 @@
-import 'package:caney/shell.dart' show SectionRail;
+import 'package:caney/shell.dart' show SectionRail, ShellDialog;
 
 import 'dart:async';
 import 'dart:convert';
@@ -499,7 +499,8 @@ void main() {
       await tester.tap(disconnectButton);
       await tester.pumpAndSettle();
       expect(find.text('Disconnect work-laptop?'), findsOneWidget);
-      await tester.tap(find.text('Cancel'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.tap(find.text('Keep it'));
       await tester.pumpAndSettle();
       expect(gateway.calls.where((c) => c.$1 == 'DELETE'), isEmpty);
 
@@ -508,9 +509,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(disconnectButton);
       await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(ShellDialog),
           matching: find.text('Disconnect'),
         ),
       );
@@ -553,9 +555,10 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('disconnect-link-link-p')));
       await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 600));
       await tester.tap(
         find.descendant(
-          of: find.byType(AlertDialog),
+          of: find.byType(ShellDialog),
           matching: find.text('Disconnect'),
         ),
       );
