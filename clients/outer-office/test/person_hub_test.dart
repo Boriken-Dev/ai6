@@ -404,6 +404,16 @@ void main() {
     expect(_fact('Access expires'), findsOneWidget);
   });
 
+  test('the profile an API key that does not end reads has no end', () {
+    final profile = UserSessionSummary.fromJson(const {
+      'person_id': 'account:bot',
+      'name': 'bot',
+      'groups': <String>[],
+      'operations': <Object>[],
+    });
+    expect(profile.expiresAt, isNull);
+  });
+
   testWidgets('a gateway that does not know the question leaves one\'s own '
       'page as the session has it', (tester) async {
     await _open(tester, _signedIn(const []), '/profile');

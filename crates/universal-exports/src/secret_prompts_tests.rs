@@ -605,9 +605,19 @@ async fn a_proof_made_for_another_gateway_or_another_device_does_not_hold() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
+/// `gateway` with the key `ck_service` of a service account that is `operator-007`.
+pub(crate) fn with_service_keys(mut gateway: crate::Gateway) -> crate::Gateway {
+    let keys = Arc::new(ServiceKeys);
+    gateway.access = gateway
+        .access
+        .take()
+        .map(|access| access.keys(crate::KeyProvider::new(keys.clone(), keys.clone(), keys)));
+    gateway
+}
+
 /// A key provider whose keys begin `ck_` and act as the account `operator-007`: a service
 /// account's key, with the account's own grants.
-struct ServiceKeys;
+pub(crate) struct ServiceKeys;
 
 impl ai6::Authenticator for ServiceKeys {
     fn authenticate(
@@ -672,13 +682,10 @@ async fn no_api_key_is_answered_at_either_route() {
     let pinned = trust_of(&root);
     let gateway = key.public_key().to_text();
     let signer = Signer::new(key, certificate);
-    let served = served_configured(ROLES, None, None, move |mut gateway| {
-        let keys = Arc::new(ServiceKeys);
-        gateway.access = gateway
-            .access
-            .take()
-            .map(|access| access.keys(crate::KeyProvider::new(keys.clone(), keys.clone(), keys)));
-        gateway.secret_trust(pinned).secret_requester(signer, 300.0)
+    let served = served_configured(ROLES, None, None, move |gateway| {
+        with_service_keys(gateway)
+            .secret_trust(pinned)
+            .secret_requester(signer, 300.0)
     })
     .await;
     let rig = Rig {

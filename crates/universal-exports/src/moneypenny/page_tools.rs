@@ -814,13 +814,9 @@ pub(crate) async fn open(
         .into_response());
     }
     // The login of the bearer that asked: the page cookie will name it, and end with it.
-    let digest = crate::access_token_digest(token);
-    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
-    let login = tokio::task::spawn_blocking(move || registry.find_access_token(&digest))
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(|_| ApiError::internal())?
-        .ok_or_else(ApiError::unauthorized)?;
+    let login = crate::sign_in_record(&gateway, token)
+        .await?
+        .ok_or_else(crate::needs_a_sign_in)?;
     audit(
         &gateway,
         &person,

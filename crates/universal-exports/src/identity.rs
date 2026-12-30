@@ -12,7 +12,9 @@ pub(super) struct UserProfile {
     #[serde(skip_serializing_if = "Option::is_none")]
     initials: Option<String>,
     groups: Vec<String>,
-    expires_at: f64,
+    /// When the sign-in, or the personal API key, ends; absent for a key that does not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at: Option<f64>,
     operations: Vec<UserOperationAccess>,
     stations: Vec<UserStationAccess>,
     /// The actions the person holds on the roster (`config:roster`).
@@ -101,12 +103,51 @@ pub(super) async fn resolve_sign_in_digest(
 pub(super) async fn resolve_signed_in(gateway: &Gateway, token: &str) -> Result<Person, ApiError> {
     let person = resolve_user(gateway, token).await?;
     if ai6::is_key_narrowed(&person) || ai6::key_id(&person).is_some() {
-        return Err(ApiError::refused(
-            StatusCode::FORBIDDEN,
-            "an API key cannot do this; sign in with a password or a sign-in token".to_owned(),
-        ));
+        return Err(needs_a_sign_in());
     }
     Ok(person)
+}
+
+/// The refusal of an API key, whoever it acts as, where a person's own sign-in is needed.
+pub(super) fn needs_a_sign_in() -> ApiError {
+    ApiError::refused(
+        StatusCode::FORBIDDEN,
+        "an API key cannot do this; sign in with a password or a sign-in token".to_owned(),
+    )
+}
+
+/// The record of the sign-in `token` is of, `None` for an API key: `token` is one that already
+/// named who asks.
+pub(super) async fn sign_in_record(
+    gateway: &Gateway,
+    token: &str,
+) -> Result<Option<ai6::AccessTokenRecord>, ApiError> {
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let digest = access_token_digest(token);
+    tokio::task::spawn_blocking(move || registry.find_access_token(&digest))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())
+}
+
+/// When what `token` signs `person` in with ends: its sign-in, or a personal key with an end.
+async fn access_ends(
+    gateway: &Gateway,
+    token: &str,
+    person: &Person,
+) -> Result<Option<f64>, ApiError> {
+    if let Some(record) = sign_in_record(gateway, token).await? {
+        return Ok(Some(record.expires_at()));
+    }
+    let Some(key) = ai6::key_id(person) else {
+        return Ok(None);
+    };
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let record = tokio::task::spawn_blocking(move || registry.api_key(&key))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?;
+    Ok(record.and_then(|record| record.expires_at))
 }
 
 /// Who an audit record names as acting: the person, and the key when they acted through one.
@@ -228,14 +269,12 @@ pub(super) async fn access_session(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
 ) -> Result<Json<AccessSession>, ApiError> {
-    let registry = gateway.registry.clone().ok_or_else(ApiError::internal)?;
     let token = bearer(&headers)?;
-    let digest = access_token_digest(token);
-    let record = tokio::task::spawn_blocking(move || registry.find_access_token(&digest))
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(|_| ApiError::internal())?
-        .ok_or_else(ApiError::unauthorized)?;
+    let Some(record) = sign_in_record(&gateway, token).await? else {
+        // A key names somebody and has no sign-in; anything else names nobody.
+        resolve_user(&gateway, token).await?;
+        return Err(needs_a_sign_in());
+    };
     Ok(Json(AccessSession {
         token_id: record.token_id().to_owned(),
         person_id: record.person_id().to_owned(),
@@ -249,13 +288,7 @@ pub(super) async fn user_profile(
 ) -> Result<Json<UserProfile>, ApiError> {
     let token = bearer(&headers)?;
     let person = resolve_user(&gateway, token).await?;
-    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
-    let digest = access_token_digest(token);
-    let record = tokio::task::spawn_blocking(move || registry.find_access_token(&digest))
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(|_| ApiError::internal())?
-        .ok_or_else(ApiError::unauthorized)?;
+    let expires_at = access_ends(&gateway, token, &person).await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let station_records = tokio::task::spawn_blocking(move || registry.stations(Duration::MAX))
         .await
@@ -454,7 +487,7 @@ pub(super) async fn user_profile(
         person_id: person.id,
         name: person.name,
         groups: person.groups,
-        expires_at: record.expires_at(),
+        expires_at,
         operations,
         stations,
         roster,

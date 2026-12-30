@@ -9,8 +9,8 @@ class UserSessionSummary {
     required this.name,
     required this.displayName,
     required this.groups,
-    required this.expiresAt,
     required this.operations,
+    this.expiresAt,
     this.initials,
     this.stations = const [],
     this.roster = const [],
@@ -28,7 +28,9 @@ class UserSessionSummary {
   /// sends them then); otherwise the app derives them from the name.
   final String? initials;
   final List<String> groups;
-  final double expiresAt;
+
+  /// When the sign-in ends, Unix seconds; null for an API key that does not.
+  final double? expiresAt;
   final List<UserOperationAccess> operations;
   final List<UserStationAccess> stations;
 
@@ -56,7 +58,7 @@ class UserSessionSummary {
         displayName: json['display_name'] as String?,
         initials: json['initials'] as String?,
         groups: (json['groups'] as List<dynamic>).cast<String>(),
-        expiresAt: (json['expires_at'] as num).toDouble(),
+        expiresAt: (json['expires_at'] as num?)?.toDouble(),
         operations: (json['operations'] as List<dynamic>)
             .map(
               (operation) => UserOperationAccess.fromJson(
