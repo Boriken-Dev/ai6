@@ -174,7 +174,7 @@ void main() {
     final board = await _board(['mission.verify'], report: null);
     await _show(tester, _section(board, 'held'));
     expect(find.textContaining('Held:'), findsOneWidget);
-    expect(find.text('No final message is on record.'), findsOneWidget);
+    expect(find.text('No final report.'), findsOneWidget);
     expect(find.text('Confirm it'), findsOneWidget);
   });
 

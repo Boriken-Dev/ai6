@@ -172,6 +172,12 @@ class MissionDetail extends StatelessWidget {
               OoTime(mission.updatedAt, prefix: 'Updated '),
               if (mission.pending case final pending?)
                 MissionPendingNote(pending: pending)
+              else if (mission.wait case final wait?)
+                Text(
+                  localTimes(wait.words),
+                  key: const ValueKey('mission-wait'),
+                  style: text.bodyMedium,
+                )
               else if (latest != null)
                 Text(
                   [
@@ -422,6 +428,7 @@ class MissionRunsTab extends StatelessWidget {
             operationId: mission.operationId,
             missionId: mission.missionId,
             attempt: attempt,
+            wait: mission.wait,
             runs: [
               for (final run in mission.runs)
                 if (run.stationId == attempt.station) run,
@@ -467,6 +474,7 @@ class MissionRunCard extends StatelessWidget {
     required this.pages,
     required this.onRoute,
     required this.onOpenRun,
+    this.wait,
     super.key,
   });
 
@@ -474,6 +482,9 @@ class MissionRunCard extends StatelessWidget {
   final String operationId;
   final String missionId;
   final MissionRunSummary attempt;
+
+  /// What the Mission waits for, of this Run or another.
+  final MissionWait? wait;
 
   /// The Runs the board holds on this run's Station.
   final List<RunSummary> runs;
@@ -489,6 +500,9 @@ class MissionRunCard extends StatelessWidget {
         .withField('station_id', attempt.station);
     final canLink = pages.contains(OoPage.stations);
     final runId = attempt.runId;
+    // The Registry keeps the lease of a Run that waits for its check, and calls it active.
+    final unchecked =
+        (wait?.isCheck ?? false) && runId != null && wait?.runId == runId;
     return Card(
       key: ValueKey('run-card-${attempt.number}'),
       margin: const EdgeInsets.only(bottom: 8),
@@ -501,7 +515,7 @@ class MissionRunCard extends StatelessWidget {
               [
                 'Run ${attempt.number}',
                 ?attempt.runId,
-                attempt.status,
+                unchecked ? endedUnchecked : attempt.status,
               ].join(' · '),
               style: text.titleSmall,
             ),
@@ -532,11 +546,14 @@ class MissionRunCard extends StatelessWidget {
               ),
             if (attempt.lost case final lost?)
               Text(lost, style: text.bodySmall?.copyWith(color: tokens.muted)),
-            for (final start in attempt.starts)
+            for (final start in attempt.starts) ...[
               Text(
                 'Started: ${start.describe()}',
                 style: text.bodySmall?.copyWith(color: tokens.muted),
               ),
+              if (start.oldBase case final old?)
+                Text(old, style: text.bodySmall),
+            ],
             Text(
               [?attempt.outcomeLabel, attempt.changesLabel].join(' · '),
               key: ValueKey('run-result-${attempt.number}'),

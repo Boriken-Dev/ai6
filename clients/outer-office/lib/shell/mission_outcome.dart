@@ -131,10 +131,7 @@ class _MissionOutcomeSectionState extends State<MissionOutcomeSection> {
           else if (report != null)
             SurfaceText(report, words: OoMarkdown.new)
           else if (snapshot.connectionState == ConnectionState.done)
-            Text(
-              'No final message is on record.',
-              style: TextStyle(color: tokens.muted),
-            ),
+            Text('No final report.', style: TextStyle(color: tokens.muted)),
           if (_mayJudge)
             Wrap(
               spacing: 8,

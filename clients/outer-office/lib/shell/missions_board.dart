@@ -174,7 +174,7 @@ class BoardHeader extends StatelessWidget {
                           selectedStates.contains(state))
                         _CountChip(
                           label: switch (state) {
-                            'verifying' => 'verifying (waiting for a decision)',
+                            'verifying' => endedUnchecked,
                             'held' => 'held (waiting for a verdict)',
                             _ => state,
                           },
@@ -230,7 +230,7 @@ class _CountChip extends StatelessWidget {
     visualDensity: VisualDensity.compact,
     tooltip: switch (state) {
       null => 'Show every Mission',
-      'verifying' => 'Missions waiting for a decision',
+      'verifying' => 'Missions that ended and wait for a check',
       'held' => 'Missions waiting for a verdict',
       _ => 'Missions that are $label',
     },
@@ -272,6 +272,7 @@ class MissionGroup {
     required this.runs,
     this.pending,
     this.disposition,
+    this.wait,
     this.registryHandle,
     this.registryHistory,
   });
@@ -284,16 +285,21 @@ class MissionGroup {
   /// does not say.
   final MissionDisposition? disposition;
 
-  /// This Mission with [disposition] as its filed brief's.
-  MissionGroup withDisposition(MissionDisposition? disposition) => MissionGroup(
-    operationId: operationId,
-    missionId: missionId,
-    runs: runs,
-    pending: pending,
-    disposition: disposition,
-    registryHandle: registryHandle,
-    registryHistory: registryHistory,
-  );
+  /// What its stopped Run waits for; `null` for one that works or is settled.
+  final MissionWait? wait;
+
+  /// This Mission with [disposition] as its filed brief's and [wait] as what its Run waits for.
+  MissionGroup standing(MissionDisposition? disposition, MissionWait? wait) =>
+      MissionGroup(
+        operationId: operationId,
+        missionId: missionId,
+        runs: runs,
+        pending: pending,
+        disposition: disposition,
+        wait: wait,
+        registryHandle: registryHandle,
+        registryHistory: registryHistory,
+      );
 
   /// The Station that holds it: the filed brief's, else its latest Run's or its place in a
   /// Station's queue; `null` when none is named.

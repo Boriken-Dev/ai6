@@ -1118,7 +1118,7 @@ void main() {
         const id = '7be2a410-preview-run-011';
         final words = find.descendant(
           of: _row(id),
-          matching: find.text('verifying · waiting for a decision'),
+          matching: find.text('ended, waits for a check'),
         );
         final handle = find.descendant(
           of: _row(id),
@@ -1174,7 +1174,7 @@ void main() {
       expect(
         find.descendant(
           of: _row('7be2a410-preview-run-011'),
-          matching: find.text('verifying · waiting for a decision'),
+          matching: find.text('ended, waits for a check'),
         ),
         findsOneWidget,
       );

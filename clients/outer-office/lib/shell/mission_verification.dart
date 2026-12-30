@@ -156,10 +156,7 @@ class _MissionVerificationPanelState extends State<MissionVerificationPanel> {
             if (report != null)
               SurfaceText(report, words: OoMarkdown.new)
             else
-              Text(
-                'No final message is on record.',
-                style: TextStyle(color: tokens.muted),
-              ),
+              Text('No final report.', style: TextStyle(color: tokens.muted)),
           ],
           if (_mayDecide) ...[
             const SizedBox(height: 10),

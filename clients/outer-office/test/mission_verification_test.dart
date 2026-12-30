@@ -104,6 +104,15 @@ Future<MissionBoard> _board(
           'operation_id': 'G',
           'mission_id': 'm1',
           'handle': 'G-1',
+          'wait': {
+            'run_id': 's1',
+            'kind': 'check',
+            'by': 'person',
+            'since': 1790000000,
+            'words':
+                'run 2 ended and waits for a check since 1790000000 (Unix '
+                'seconds) by a person: no Station runs the charge',
+          },
           'runs': const <Object>[],
           'history': [
             {
@@ -166,6 +175,36 @@ final _latest = [
 ];
 
 void main() {
+  testWidgets('the Mission page says who checks it and since when', (
+    tester,
+  ) async {
+    final board = await _board(const ['mission.read']);
+    final mission = await board.findMission('G', 'm1');
+    expect(mission?.wait?.by, 'person');
+    await _show(
+      tester,
+      MissionDetail(
+        board: board,
+        mission: MissionGroup(
+          operationId: 'G',
+          missionId: 'm1',
+          runs: const [_run],
+          wait: mission?.wait,
+        ),
+        pages: const [OoPage.missions],
+        onRoute: (_) {},
+        onOpenRun: (_) {},
+        onClose: () {},
+      ),
+    );
+    final said = tester.widget<Text>(
+      find.byKey(const ValueKey('mission-wait')),
+    );
+    expect(said.data, startsWith('run 2 ended and waits for a check since '));
+    expect(said.data, endsWith('by a person: no Station runs the charge'));
+    expect(said.data, isNot(contains('Unix seconds')));
+  });
+
   testWidgets('a Mission shows the size of its conversation', (tester) async {
     final board = await _board(const ['mission.read'], conversation: 123456);
     expect(board.conversationTokens('G', 'm1'), 123456);
@@ -175,7 +214,7 @@ void main() {
     expect(bare.conversationTokens('G', 'm1'), isNull);
   });
 
-  testWidgets('the board counts verifying Missions as waiting for a decision', (
+  testWidgets('the board counts verifying Missions as waiting for a check', (
     tester,
   ) async {
     const working = RunSummary(
@@ -197,8 +236,11 @@ void main() {
       ),
     );
     expect(boardStates, contains('verifying'));
-    expect(find.text('verifying (waiting for a decision)  1'), findsOneWidget);
-    expect(find.byTooltip('Missions waiting for a decision'), findsOneWidget);
+    expect(find.text('ended, waits for a check  1'), findsOneWidget);
+    expect(
+      find.byTooltip('Missions that ended and wait for a check'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a verifying Mission shows each deliverable with its latest '

@@ -113,6 +113,10 @@ extension MissionBoardBoardMissions on MissionBoard {
         final disposition? => MissionDisposition.fromWire(disposition),
         _ => null,
       },
+      wait: switch (mission.wait) {
+        final wait? => MissionWait.fromWire(wait),
+        _ => null,
+      },
       registryHandle: mission.handle ?? mission.missionId,
       registryHistory: mission.history
           .map(MissionRunSummary.fromWire)

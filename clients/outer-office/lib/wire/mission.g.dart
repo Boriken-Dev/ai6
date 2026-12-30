@@ -19,6 +19,7 @@ class WireBoardMission {
     this.revision,
     this.disposition,
     this.nextExposure,
+    this.wait,
   });
 
   /// Project that owns the Mission.
@@ -57,6 +58,9 @@ class WireBoardMission {
   /// The exposure the next Run of a standing Mission will start under, read from its Operation's policy now; absent for a Mission that is not standing. The last Run's own `restrictions` stay what that Run ran under.
   final WireBoardMissionNextExposure? nextExposure;
 
+  /// What its Run waits for once its harness has stopped: a check of its result, by a charge or a person, or the end of a usage limit; absent for one that works or is settled.
+  final WireBoardMissionWait? wait;
+
   factory WireBoardMission.fromJson(Map<String, dynamic> json) => WireBoardMission(
     operationId: json['operation_id'] as String,
     missionId: json['mission_id'] as String,
@@ -70,6 +74,7 @@ class WireBoardMission {
     revision: json['revision'] == null ? null : (json['revision'] as num).toInt(),
     disposition: json['disposition'] == null ? null : WireBoardMissionDisposition.fromJson(json['disposition'] as Map<String, dynamic>),
     nextExposure: json['next_exposure'] == null ? null : WireBoardMissionNextExposure.fromJson(json['next_exposure'] as Map<String, dynamic>),
+    wait: json['wait'] == null ? null : WireBoardMissionWait.fromJson(json['wait'] as Map<String, dynamic>),
   );
 }
 
@@ -814,6 +819,7 @@ class WireBoardMissionHistoryStartsWorkspace {
   const WireBoardMissionHistoryStartsWorkspace({
     this.detached,
     this.rolledOver,
+    this.staleBase,
   });
 
   /// The source checkout was on a detached `HEAD`: the work has no branch to be compared with or published to.
@@ -822,9 +828,13 @@ class WireBoardMissionHistoryStartsWorkspace {
   /// The Mission's kept safe house could not be re-attached, so the Run started in a fresh one.
   final WireBoardMissionHistoryStartsWorkspaceRolledOver? rolledOver;
 
+  /// The base names a remote's branch and the remote could not be asked for it, so the work started from what was fetched earlier.
+  final WireBoardMissionHistoryStartsWorkspaceStaleBase? staleBase;
+
   factory WireBoardMissionHistoryStartsWorkspace.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryStartsWorkspace(
     detached: json['detached'] == null ? null : json['detached'] as bool,
     rolledOver: json['rolled_over'] == null ? null : WireBoardMissionHistoryStartsWorkspaceRolledOver.fromJson(json['rolled_over'] as Map<String, dynamic>),
+    staleBase: json['stale_base'] == null ? null : WireBoardMissionHistoryStartsWorkspaceStaleBase.fromJson(json['stale_base'] as Map<String, dynamic>),
   );
 }
 
@@ -869,6 +879,30 @@ class WireBoardMissionHistoryStartsWorkspaceRolledOver {
     kept: json['kept'] as bool,
     now: json['now'] as String,
     truncated: (json['truncated'] as num).toInt(),
+  );
+}
+
+/// The base names a remote's branch and the remote could not be asked for it, so the work started from what was fetched earlier.
+class WireBoardMissionHistoryStartsWorkspaceStaleBase {
+  const WireBoardMissionHistoryStartsWorkspaceStaleBase({
+    required this.base,
+    required this.committedAt,
+    required this.reason,
+  });
+
+  /// The base, as the Operation names it (`origin/main`).
+  final String base;
+
+  /// When the newest commit of it that is here was made, as Unix seconds.
+  final int committedAt;
+
+  /// Why the remote's own state is not known.
+  final String reason;
+
+  factory WireBoardMissionHistoryStartsWorkspaceStaleBase.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryStartsWorkspaceStaleBase(
+    base: json['base'] as String,
+    committedAt: (json['committed_at'] as num).toInt(),
+    reason: json['reason'] as String,
   );
 }
 
@@ -976,5 +1010,44 @@ class WireBoardMissionNextExposure {
   factory WireBoardMissionNextExposure.fromJson(Map<String, dynamic> json) => WireBoardMissionNextExposure(
     restrictions: json['restrictions'] == null ? const [] : [for (final item0 in json['restrictions'] as List<dynamic>) item0 as String],
     rosterRevision: json['roster_revision'] == null ? null : json['roster_revision'] as String,
+  );
+}
+
+/// What its Run waits for once its harness has stopped: a check of its result, by a charge or a person, or the end of a usage limit; absent for one that works or is settled.
+class WireBoardMissionWait {
+  const WireBoardMissionWait({
+    required this.runId,
+    required this.kind,
+    this.by,
+    this.since,
+    this.until,
+    required this.words,
+  });
+
+  /// The Run's UID.
+  final String runId;
+
+  /// What it waits for.
+  final String kind;
+
+  /// Who checks it; absent for a parked Run.
+  final String? by;
+
+  /// Since when, as Unix seconds, when recorded.
+  final int? since;
+
+  /// When a parked Run goes on, as Unix seconds.
+  final double? until;
+
+  /// All of it in a sentence, which every view shows; a time in it reads `N (Unix seconds)`.
+  final String words;
+
+  factory WireBoardMissionWait.fromJson(Map<String, dynamic> json) => WireBoardMissionWait(
+    runId: json['run_id'] as String,
+    kind: json['kind'] as String,
+    by: json['by'] == null ? null : json['by'] as String,
+    since: json['since'] == null ? null : (json['since'] as num).toInt(),
+    until: json['until'] == null ? null : (json['until'] as num).toDouble(),
+    words: json['words'] as String,
   );
 }
