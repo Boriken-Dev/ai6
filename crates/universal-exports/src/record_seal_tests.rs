@@ -333,7 +333,7 @@ async fn of_two_saves_at_once_the_record_names_the_credential_of_one() {
 async fn a_held_save_stores_and_asks_nothing_until_it_is_confirmed() {
     for (rig, _schema) in on_every_store().await {
         for place in &PLACES {
-            // What the gateway's own record loosens holds the whole apply; each place needs one of its own.
+            // What the gateway's own record asks to have confirmed holds the whole apply: each place needs one of its own.
             let unex = json!({"secret_fields": ["bind_password"],
                 "directory_config": {"url": "ldaps://dc", "bind_password": "of the gateway"}});
             let records = json!([
