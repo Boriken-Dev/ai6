@@ -1894,6 +1894,39 @@ mod node_tests {
             assert!(why.contains("reached through it"), "{ring}: {why}");
         }
     }
+
+    /// The walk ends at the Theater that closes the ring, the first time it comes back to one, whether that is where it
+    /// began or one on the way.
+    #[test]
+    fn a_ring_is_refused_at_the_theater_that_closes_it() {
+        let at = "tcp://build.example:7000";
+        let text = [
+            table("one", at, &id(), Some("two")),
+            table("two", at, &id(), Some("three")),
+            table("three", at, &id(), Some("one")),
+            table("aside", at, &id(), Some("one")),
+        ]
+        .concat();
+        let theaters = Theaters::parse(&text).unwrap();
+        for (from, closes, back_to) in [
+            ("one", "three", "one"),
+            ("two", "one", "two"),
+            ("three", "two", "three"),
+            ("aside", "three", "one"),
+        ] {
+            let why = theaters
+                .carriers(&theaters.find(from).unwrap())
+                .unwrap_err()
+                .to_string();
+            assert_eq!(
+                why,
+                format!(
+                    "Theater {closes:?} is reached through Theater {back_to:?}, which is reached through it"
+                ),
+                "from {from}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
