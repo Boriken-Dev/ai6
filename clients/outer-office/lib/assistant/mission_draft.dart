@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../shell/oo_freshness.dart';
 import '../shell/operation_names.dart';
 import '../theme/oo_tokens.dart';
 import 'assistant_panel.dart' show proposalStatus;
@@ -193,7 +194,7 @@ class _MissionDraftCardState extends State<MissionDraftCard> {
               visualDensity: VisualDensity.compact,
             ),
             if (standing?.reason case final reason?)
-              Flexible(child: OoInline(reason)),
+              Flexible(child: OoInline(localTimes(reason))),
           ],
         ),
         if (_report != null)

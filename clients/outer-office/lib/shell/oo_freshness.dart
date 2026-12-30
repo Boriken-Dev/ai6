@@ -112,6 +112,22 @@ String ooRelativeTime(double seconds, {DateTime? now, bool bare = false}) {
   return elapsed < 0 ? 'in $text' : (bare ? text : '$text ago');
 }
 
+/// How the gateway writes a moment inside a sentence: `1790000000 (Unix seconds)`.
+final _moment = RegExp(r'(?<!\d)(\d{1,10}) \(Unix seconds\)');
+
+/// [seconds] (Unix time) by its day, its minute in local time and how far off it is:
+/// `tomorrow at 12:02, in 3 h`.
+String ooMoment(double seconds) =>
+    '${ooDayTime(seconds)}, ${ooRelativeTime(seconds)}';
+
+/// [text], a reason a Station or the gateway wrote, with each time in it as [ooMoment] says it.
+///
+/// Not for what a person approves or copies as it is, such as a command.
+String localTimes(String text) => text.replaceAllMapped(
+  _moment,
+  (found) => ooMoment(double.parse(found[1]!)),
+);
+
 /// A time as relative text, with the exact local time and zone in a tooltip and in the
 /// semantics label; `Not reported` when the data holds none. Order by the value, never by
 /// this text.
@@ -289,8 +305,9 @@ class FreshnessNote extends StatelessWidget {
 }
 
 /// A blocked reason in words: `issue` is a person's to answer, so it says where.
-String reasonWords(String reason) =>
-    reason == 'issue' ? 'Waiting on the issue' : reason.replaceAll('-', ' ');
+String reasonWords(String reason) => reason == 'issue'
+    ? 'Waiting on the issue'
+    : localTimes(reason.replaceAll('-', ' '));
 
 /// A Mission's state with why, for a row or heading: a verifying one says it waits on a person.
 String stateLine(String state, String? reason) => [

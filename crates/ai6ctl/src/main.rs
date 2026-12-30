@@ -30,6 +30,7 @@ mod sources;
 mod stations_host;
 mod stations_pairing;
 mod stations_stop;
+mod times;
 mod tls;
 
 use ai6::directorates::registry::mission_issues::LinkRelation;
@@ -6882,7 +6883,7 @@ fn print_stations(board: &StationBoard, now: f64) {
 /// How one Source's polls go: how the last one ended, then when one last began, finished and
 /// succeeded.
 fn source_line(poll: &BoardSourcePoll, now: f64) -> String {
-    let when = |at: Option<f64>| at.map_or_else(|| "never".to_owned(), |at| describe::age(now, at));
+    let when = |at: Option<f64>| at.map_or_else(|| "never".to_owned(), |at| times::when(now, at));
     let mut line = format!(
         "source {}/{}: {}",
         plain(&poll.operation_id),
@@ -6906,10 +6907,10 @@ fn source_line(poll: &BoardSourcePoll, now: f64) -> String {
         when(poll.last_ok)
     ));
     if let Some(until) = poll.deferred_until {
-        line.push_str(&format!(", held back until {}", describe::age(now, until)));
+        line.push_str(&format!(", held back until {}", times::when(now, until)));
     }
     if let Some(moved) = poll.cursor_updated {
-        line.push_str(&format!(", cursor moved {}", describe::age(now, moved)));
+        line.push_str(&format!(", cursor moved {}", times::when(now, moved)));
     }
     line
 }
@@ -7244,8 +7245,10 @@ fn exposure_column(exposure: &[String]) -> String {
 }
 
 fn plain(value: &str) -> String {
-    value
+    times::local_times(describe::now(), value)
         .chars()
+/// `value` on one line of a terminal: its times in this machine's zone, its control characters
+/// replaced.
         .map(|character| {
             if character.is_control() {
                 '\u{fffd}'
@@ -7259,7 +7262,7 @@ fn plain(value: &str) -> String {
 /// [`plain`] for a multi-line text: line breaks and tabs stay, every other control character
 /// is replaced.
 fn plain_text(value: &str) -> String {
-    value
+    times::local_times(describe::now(), value)
         .chars()
         .map(|character| {
             if character.is_control() && !matches!(character, '\n' | '\t') {
@@ -7796,6 +7799,7 @@ mod tests {
         let poll = |value: serde_json::Value| -> BoardSourcePoll {
             let mut whole = serde_json::json!({
                 "operation_id": "G", "source": "gh", "every": 60.0, "state": "ok"
+        let at = |at: f64| times::when(100.0, at);
             });
             for (key, value) in value.as_object().unwrap() {
                 whole[key] = value.clone();
@@ -7811,8 +7815,14 @@ mod tests {
                 })),
                 100.0
             ),
-            "source G/gh: failed at fetch: timed out\u{fffd}[2J; began 90 (10 s ago), \
-             finished 95 (5 s ago), succeeded 30 (70 s ago), held back until 160 (in 60 s)"
+            format!(
+                "source G/gh: failed at fetch: timed out\u{fffd}[2J; began {}, \
+             finished {}, succeeded {}, held back until {}",
+                at(90.0),
+                at(95.0),
+                at(30.0),
+                at(160.0)
+            )
         );
         assert_eq!(
             source_line(
@@ -7821,8 +7831,11 @@ mod tests {
                 })),
                 100.0
             ),
-            "source G/gh: running, the last one failed at deliver; began 40 (60 s ago), \
-             finished never, succeeded never"
+            format!(
+                "source G/gh: running, the last one failed at deliver; began {}, \
+             finished never, succeeded never",
+                at(40.0)
+            )
         );
         assert_eq!(
             source_line(
@@ -7832,8 +7845,14 @@ mod tests {
                 })),
                 100.0
             ),
-            "source G/gh: ok; began 10 (90 s ago), finished 11 (89 s ago), \
-             succeeded 11 (89 s ago), cursor moved 5 (95 s ago)"
+            format!(
+                "source G/gh: ok; began {}, finished {}, \
+             succeeded {}, cursor moved {}",
+                at(10.0),
+                at(11.0),
+                at(11.0),
+                at(5.0)
+            )
         );
     }
 

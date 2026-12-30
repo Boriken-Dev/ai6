@@ -671,7 +671,7 @@ class _WhyItMayWaitState extends State<WhyItMayWait> {
                 padding: const EdgeInsets.only(bottom: 4),
                 child: Text(
                   '${rejection.subject.isEmpty ? 'Any' : rejection.subject}: '
-                  '${rejection.reason}',
+                  '${localTimes(rejection.reason)}',
                   style: text.bodySmall,
                 ),
               ),

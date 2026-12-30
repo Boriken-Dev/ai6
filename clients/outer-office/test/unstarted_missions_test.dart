@@ -45,7 +45,8 @@ final _missions = [
     'kind': 'waiting',
     'reason':
         'every place that fits is taken: the Operation or Agent (009) is at '
-        'its max_concurrent',
+        'its max_concurrent; the first limit resets at 1800007500 (Unix '
+        'seconds)',
     'failures': 0,
     'at': 1_799_999_900.0,
   }),
@@ -161,7 +162,7 @@ void main() {
         );
     expect(
       of('retrying', failures: 3, at: now + 160).describe(now),
-      'Retrying: 3 starts failed, next try in 160 s',
+      'Retrying: 3 starts failed, next try ${ooDayTime(now + 160)}, in 2 min',
     );
     expect(
       of('retrying', failures: 1, at: now - 5).describe(now),
@@ -169,6 +170,10 @@ void main() {
     );
     expect(of('unplaced').describe(now), 'Waiting for a Station to take it');
     expect(of('queued').describe(now), 'Queued');
+    expect(
+      of('needs_person', failures: 1).describe(now),
+      'Needs a person: it cannot start as things are',
+    );
     expect(of('failed').describe(now), 'Failed before it started');
     // A brief settled because its change was already on its branch ran nothing.
     expect(
@@ -183,6 +188,22 @@ void main() {
       PendingMission(state: 'done', kind: 'already_implemented').describe(now),
       'Already implemented',
     );
+  });
+
+  test('only a time marked as one is rewritten in a reason', () {
+    final at = ooMoment(1_800_000_160);
+    expect(
+      localTimes('back at 1800000160 (Unix seconds), or 1800000160 bytes'),
+      'back at $at, or 1800000160 bytes',
+    );
+    expect(at, endsWith(', in 2 min'));
+    // The hyphens of a reason are spaces; those of a date stay.
+    final later = ooMoment(1_800_900_000);
+    expect(
+      reasonWords('usage-limit until 1800900000 (Unix seconds)'),
+      'usage limit until $later',
+    );
+    expect(localTimes('oldest first (Unix seconds)'), endsWith('seconds)'));
   });
 
   testWidgets('the table gives each its state, the retry and the reason', (
@@ -200,7 +221,10 @@ void main() {
       ),
     );
     expect(
-      find.text('Retrying: 2 starts failed, next try in 160 s'),
+      find.text(
+        'Retrying: 2 starts failed, next try '
+        '${ooDayTime(1_800_000_160)}, in 2 min',
+      ),
       findsOneWidget,
     );
     expect(
@@ -211,6 +235,12 @@ void main() {
       find.textContaining('every place that fits is taken'),
       findsOneWidget,
     );
+    // A time a Station wrote as a number is the reader's own time and how long until then.
+    expect(
+      find.textContaining('resets at ${ooDayTime(1_800_007_500)}, in 2 h'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Unix seconds'), findsNothing);
     expect(find.text('Failed before it started'), findsOneWidget);
     expect(find.text('no PATH'), findsOneWidget);
   });

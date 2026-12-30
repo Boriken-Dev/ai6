@@ -281,7 +281,7 @@ class _ChargeCard extends StatelessWidget {
                             '${wake.turnAt == null ? '' : ' at ${_clock(wake.turnAt!)}'}'
                             '${wake.run == null ? '' : ' (Run ${wake.run})'}'
                       : 'Run now by ${wake.by} waits'
-                            '${wake.blocked == null ? '' : ': ${wake.blocked!.words(_clock)}'}',
+                            '${wake.blocked == null ? '' : ': ${wake.blocked!.words(ooMoment)}'}',
                   key: ValueKey('charge-wake-${wake.id}'),
                   style: muted,
                 ),
@@ -513,7 +513,7 @@ class _Logbook extends StatelessWidget {
           for (final line in detail.logbook.reversed)
             ListTile(
               dense: true,
-              title: OoInline(line.text),
+              title: OoInline(localTimes(line.text)),
               subtitle: Row(
                 children: [
                   Text(line.kind),
@@ -578,7 +578,7 @@ class _Decisions extends StatelessWidget {
             for (final line in turns)
               ListTile(
                 dense: true,
-                title: OoInline(line.text),
+                title: OoInline(localTimes(line.text)),
                 subtitle: OoTime(line.at),
               ),
           ],

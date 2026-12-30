@@ -14,6 +14,7 @@ use reqwest::{Client, Method, Url};
 use serde::{Deserialize, Serialize};
 
 use crate::events::{Format, masked_json, shown};
+use crate::times::when;
 
 /// What `describe` is asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -96,15 +97,6 @@ pub(crate) struct Reads {
 /// One line of the description.
 pub(crate) type Line = (&'static str, String);
 
-pub(crate) fn age(now: f64, at: f64) -> String {
-    let secs = now - at;
-    if secs >= 0.0 {
-        format!("{} ({} s ago)", at as i64, secs as i64)
-    } else {
-        format!("{} (in {} s)", at as i64, (-secs) as i64)
-    }
-}
-
 fn hosting<'a>(stations: &'a [BoardStation], operation: &str) -> Vec<&'a BoardStation> {
     stations
         .iter()
@@ -136,16 +128,25 @@ fn is_running(mission: &BoardMission) -> bool {
         .is_some_and(|disposition| disposition.state == "claimed")
 }
 
-fn pending_line(mission: &BoardMission) -> Option<String> {
+/// The kind of a wait as a person reads it.
+fn kind_words(kind: &str) -> &str {
+    match kind {
+        "needs_person" => "needs a person",
+        kind => kind,
+    }
+}
+
+fn pending_line(mission: &BoardMission, now: f64) -> Option<String> {
     let pending = mission.pending.as_ref()?;
-    let mut line = format!("{}: {}", mission.handle, pending.kind);
+    let kind = kind_words(&pending.kind);
+    let mut line = format!("{}: {kind}", mission.handle);
     if let Some(reason) = &pending.reason {
         line.push_str(&format!(": {reason}"));
     }
     if pending.failures > 0 {
         line.push_str(&format!(" ({} failed starts", pending.failures));
         if let Some(at) = pending.retry_at {
-            line.push_str(&format!(", next try {}", at as i64));
+            line.push_str(&format!(", next try {}", when(now, at)));
         }
         line.push(')');
     }
@@ -188,7 +189,7 @@ fn config_lines(station: &BoardStation, lines: &mut Vec<Line>) {
 
 /// Why an Operation with Missions waiting starts none, from the Stations that host it and what
 /// each Mission waits for.
-fn operation(id: &str, reads: &Reads, lines: &mut Vec<Line>) {
+fn operation(id: &str, now: f64, reads: &Reads, lines: &mut Vec<Line>) {
     let (Some(stations), Some(missions)) = (&reads.stations, &reads.missions) else {
         return;
     };
@@ -275,7 +276,7 @@ fn operation(id: &str, reads: &Reads, lines: &mut Vec<Line>) {
         ));
     }
     for mission in &mine {
-        if let Some(line) = pending_line(mission) {
+        if let Some(line) = pending_line(mission, now) {
             lines.push(("BLOCKED", format!("Mission {line}")));
         }
     }
@@ -309,7 +310,7 @@ fn station(id: &str, now: f64, reads: &Reads, lines: &mut Vec<Line>) {
             },
             found.running,
             found.capacity,
-            age(now, found.seen)
+            when(now, found.seen)
         ),
     ));
     lines.push(("OPERATIONS", found.operations.join(", ")));
@@ -318,7 +319,7 @@ fn station(id: &str, now: f64, reads: &Reads, lines: &mut Vec<Line>) {
             "BLOCKED",
             format!(
                 "its last check-in was {}: nothing is placed on it",
-                age(now, found.seen)
+                when(now, found.seen)
             ),
         ));
     }
@@ -350,7 +351,7 @@ fn station(id: &str, now: f64, reads: &Reads, lines: &mut Vec<Line>) {
     }
 }
 
-fn mission(id: &str, reads: &Reads, lines: &mut Vec<Line>) {
+fn mission(id: &str, now: f64, reads: &Reads, lines: &mut Vec<Line>) {
     let Some(missions) = &reads.missions else {
         return;
     };
@@ -361,13 +362,13 @@ fn mission(id: &str, reads: &Reads, lines: &mut Vec<Line>) {
         lines.push(("STATE", "not among the Missions you may read".to_owned()));
         return;
     };
-    mission_lines(found, None, lines);
+    mission_lines(found, None, now, lines);
 }
 
 /// A Mission's lines, for the Run `run` of it when one is asked about.
-fn mission_lines(found: &BoardMission, run: Option<&str>, lines: &mut Vec<Line>) {
+fn mission_lines(found: &BoardMission, run: Option<&str>, now: f64, lines: &mut Vec<Line>) {
     let state = match (&found.pending, &found.disposition) {
-        (Some(pending), _) => format!("{} ({})", pending.state, pending.kind),
+        (Some(pending), _) => format!("{} ({})", pending.state, kind_words(&pending.kind)),
         (None, Some(disposition)) => format!(
             "{}{}",
             disposition.state,
@@ -380,7 +381,7 @@ fn mission_lines(found: &BoardMission, run: Option<&str>, lines: &mut Vec<Line>)
         (None, None) => "no filed brief".to_owned(),
     };
     lines.push(("STATE", format!("{} {state}", found.handle)));
-    if let Some(line) = pending_line(found) {
+    if let Some(line) = pending_line(found, now) {
         lines.push(("BLOCKED", line));
     }
     if let Some(revision) = found.revision {
@@ -466,7 +467,7 @@ fn mission_lines(found: &BoardMission, run: Option<&str>, lines: &mut Vec<Line>)
     }
 }
 
-fn run_of(id: &str, reads: &Reads, lines: &mut Vec<Line>) {
+fn run_of(id: &str, now: f64, reads: &Reads, lines: &mut Vec<Line>) {
     let Some(missions) = &reads.missions else {
         return;
     };
@@ -492,7 +493,7 @@ fn run_of(id: &str, reads: &Reads, lines: &mut Vec<Line>) {
                     lines.push(("BLOCKED", reason.clone()));
                 }
             }
-            mission_lines(found, Some(id), lines);
+            mission_lines(found, Some(id), now, lines);
         }
         None => lines.push(("STATE", "not among the Runs you may read".to_owned())),
     }
@@ -510,7 +511,7 @@ fn sleeper(view: &SleeperView, now: f64, lines: &mut Vec<Line>) {
                 SleeperAuthorization::Waiting => "never authorized",
             },
             match view.next_window {
-                Some(at) => format!("next window {}", age(now, at as f64)),
+                Some(at) => format!("next window {}", when(now, at as f64)),
                 None => "no scheduled window".to_owned(),
             }
         ),
@@ -557,7 +558,8 @@ fn sleeper(view: &SleeperView, now: f64, lines: &mut Vec<Line>) {
             format!(
                 "window {} fired {}: Mission {} {}{}",
                 last.window,
-                last.fired_at.map_or("-".to_owned(), |at| at.to_string()),
+                last.fired_at
+                    .map_or("-".to_owned(), |at| when(now, at as f64)),
                 last.handle,
                 last.state,
                 last.reason
@@ -607,7 +609,7 @@ fn charge(charge: &Charge, now: f64, lines: &mut Vec<Line>) {
         "LEASE",
         match (&charge.station, charge.lease_expires) {
             (Some(station), Some(at)) if charge.held => {
-                format!("held by Station {station} until {}", age(now, at))
+                format!("held by Station {station} until {}", when(now, at))
             }
             _ => "not held".to_owned(),
         },
@@ -635,13 +637,13 @@ fn charge(charge: &Charge, now: f64, lines: &mut Vec<Line>) {
                     .unwrap_or_default(),
                 charge
                     .last_wake
-                    .map(|at| format!(", woke {}", age(now, at)))
+                    .map(|at| format!(", woke {}", when(now, at)))
                     .unwrap_or_default()
             ),
         ));
     }
     if let Some(at) = charge.next_wake {
-        lines.push(("START", format!("next timer wake {}", age(now, at))));
+        lines.push(("START", format!("next timer wake {}", when(now, at))));
     }
 }
 
@@ -653,10 +655,10 @@ pub(crate) fn explain(kind: Kind, id: &str, now: f64, reads: &Reads) -> Vec<Line
         lines.push(("PARTIAL READ", reads.not_read.join("; ")));
     }
     match kind {
-        Kind::Operation => operation(id, reads, &mut lines),
+        Kind::Operation => operation(id, now, reads, &mut lines),
         Kind::Station => station(id, now, reads, &mut lines),
-        Kind::Mission => mission(id, reads, &mut lines),
-        Kind::Run => run_of(id, reads, &mut lines),
+        Kind::Mission => mission(id, now, reads, &mut lines),
+        Kind::Run => run_of(id, now, reads, &mut lines),
         Kind::Sleeper => match reads
             .sleepers
             .as_ref()
@@ -877,6 +879,31 @@ mod tests {
         );
         let other = said(&explain(Kind::Operation, "L", 2000.0, &reads));
         assert!(!other.contains("REPOSITORY"), "{other}");
+    }
+
+    #[test]
+    fn describe_says_when_a_mission_is_tried_again_and_when_it_needs_a_person() {
+        let mut waits = queued("G", "G-7", "retrying", "no credential could be leased");
+        let pending = waits.pending.as_mut().unwrap();
+        (pending.failures, pending.retry_at) = (2, Some(1_790_000_160.0));
+        let reads = Reads {
+            missions: Some(vec![
+                waits,
+                queued("G", "G-8", "needs_person", "the harness is missing"),
+            ]),
+            ..Reads::default()
+        };
+        let now = 1_790_000_000.0;
+        let text = said(&explain(Kind::Mission, "G-7", now, &reads));
+        assert!(
+            text.contains("in 2 min 40 s)") && !text.contains("1790000160"),
+            "{text}"
+        );
+        let text = said(&explain(Kind::Mission, "G-8", now, &reads));
+        assert!(
+            text.contains("G-8: needs a person: the harness is missing"),
+            "{text}"
+        );
     }
 
     #[test]

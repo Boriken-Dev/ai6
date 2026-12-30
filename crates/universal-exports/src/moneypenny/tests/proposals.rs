@@ -382,7 +382,7 @@ async fn a_green_ink_proposal_shows_what_the_dialog_shows_and_is_refused_for_wha
     for shown in [
         "007 push Push the reviewed branch (origin/review) in Mission mission-g",
         "600 seconds",
-        "expires at Unix time",
+        "(Unix seconds)",
     ] {
         assert!(approving.contains(shown), "{shown}: {approving}");
     }

@@ -95,8 +95,9 @@ pub(crate) async fn read(
     ));
     let complete = kept.complete && queued.complete();
     let headline = format!(
-        "Since {since:.0}: {waiting} item(s) wait for the person, {} passed or began since, and \
+        "Since {}: {waiting} item(s) wait for the person, {} passed or began since, and \
          {} Mission(s) queued through an assistant changed.{}",
+        ai6::wire::times::moment(since),
         kept.items.len() - waiting,
         queued.tasks.len(),
         if complete {

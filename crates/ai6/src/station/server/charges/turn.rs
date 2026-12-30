@@ -26,6 +26,7 @@ use crate::directorates::registry::charges::{ChargeLogEntry, ChargeRecord};
 use crate::directorates::registry::runs::RanOn;
 use crate::directorates::section_00::agent::{AgentResume, AgentStart};
 use crate::station::limits::CompactionMode;
+use crate::wire::times::moment;
 
 /// Which of a charge's two Agents takes a turn: its own, or the triage Agent that looks first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1012,7 +1013,7 @@ fn ended_with_words(event: &coqui_acp_provider::AgentEvent) -> String {
             add(format!("bucket {bucket}"));
         }
         if let Some(at) = hit.resets_at {
-            add(format!("resets at {at} (Unix seconds)"));
+            add(format!("resets at {}", moment(at as f64)));
         }
         if let Some(wait) = hit.retry_after {
             add(format!("retry after {}s", wait.as_secs()));
@@ -1468,7 +1469,10 @@ fn mark_account_limited(
     };
     log.push(ChargeLogEntry::new(
         "limited",
-        format!("account {account} is limited until {until} (Unix seconds): {how}"),
+        format!(
+            "account {account} is limited until {}: {how}",
+            moment(until as f64)
+        ),
         super::super::unix_now(),
     ));
 }

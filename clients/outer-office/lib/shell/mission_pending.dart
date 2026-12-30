@@ -37,7 +37,7 @@ class MissionPendingNote extends StatelessWidget {
         ),
         if (pending.reason case final reason?)
           Text(
-            reason,
+            localTimes(reason),
             style: muted,
             maxLines: compact ? 1 : null,
             overflow: compact ? TextOverflow.ellipsis : null,

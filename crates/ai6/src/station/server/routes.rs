@@ -23,6 +23,7 @@ use crate::directorates::registry::accounts::AccountBook;
 use crate::directorates::registry::holds::RosterHold;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::station::overlays::{Store, required_closure};
+use crate::wire::times::moment;
 
 /// The timeline kind of a route event.
 const TIMELINE_KIND: &str = "route";
@@ -314,7 +315,7 @@ fn standing_of(
                     account: format!("the login of route {}", route.reference()),
                     route: route.reference(),
                 });
-                return Err(format!("its limit resets at {until:.0} (Unix seconds)"));
+                return Err(format!("its limit resets at {}", moment(until)));
             }
             (row, Some(pool))
         }

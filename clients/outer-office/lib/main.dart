@@ -1263,7 +1263,7 @@ class MissionBoard extends ChangeNotifier
         reasons: [
           for (final rejection in preview.rejections)
             '${rejection.subject.isEmpty ? 'Any' : rejection.subject}: '
-                '${rejection.reason}',
+                '${localTimes(rejection.reason)}',
         ],
       );
     } on Object {
@@ -3059,7 +3059,7 @@ class MissionBoard extends ChangeNotifier
       if (entry.entityKind == 'run' &&
           entry.entityId == run.runId &&
           (entry.detail?.trim().isNotEmpty ?? false)) {
-        return revealInvisible(entry.detail!.trim());
+        return localTimes(revealInvisible(entry.detail!.trim()));
       }
     }
     return null;

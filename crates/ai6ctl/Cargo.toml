@@ -54,6 +54,8 @@ base64 = { workspace = true }
 data-encoding = { workspace = true, features = ["std"] }
 zeroize = { workspace = true }
 rpassword = "7"
+# Times in the person's own zone: `clock` reads it from the system.
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 
 [target.'cfg(windows)'.dependencies]
 coqui-syshttp = { workspace = true, features = ["negotiate", "reqwest"] }

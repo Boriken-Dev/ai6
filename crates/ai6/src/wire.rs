@@ -49,6 +49,7 @@ pub mod secret_prompts;
 pub mod secrets;
 pub mod sleepers;
 pub mod station_host;
+pub mod times;
 pub mod trials;
 pub mod vocabularies;
 pub use ai6_api::OpaqueJson;

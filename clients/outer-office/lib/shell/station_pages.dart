@@ -545,7 +545,7 @@ class _PlacementResult extends StatelessWidget {
                   )
                 else
                   Text('${rejection.subject}: '),
-                OoInline(rejection.reason),
+                OoInline(localTimes(rejection.reason)),
               ],
             ),
         ],

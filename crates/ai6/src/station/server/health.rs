@@ -13,6 +13,7 @@ use crate::directorates::q::sealing::{Trust, VaultError};
 use crate::directorates::registry::runs::{RunEnd, RunEndKind};
 use crate::station::issues::TrackerBuilder;
 use crate::station::sources::{PollHealth, SourceSetup, build_tracker, source_setups};
+use crate::wire::times::moment;
 
 /// The brief keys this Station gave back for making no progress, by Station, with when the
 /// Station may take them again.
@@ -668,10 +669,12 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
             scope,
             format!(
                 "every route of its Agent is out of quota; the first to come back is {} \
-                 (route {}) at {:.0} (Unix seconds), and the charge waits until then, or until a \
+                 (route {}) at {}, and the charge waits until then, or until a \
                  route or an account is added or changed, a limit is lifted, or a person asks it \
                  to retry",
-                back.account, back.route, back.at
+                back.account,
+                back.route,
+                moment(back.at)
             ),
             vec![
                 "what its charge decides for its area (Missions verifying, stuck work, Reports \

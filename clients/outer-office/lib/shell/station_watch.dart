@@ -205,7 +205,7 @@ class StationCard extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 2),
                 child: Text(
-                  degradation.description,
+                  localTimes(degradation.description),
                   style: text.bodySmall?.copyWith(color: tokens.warning),
                 ),
               ),
