@@ -21,28 +21,28 @@ dependencies:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 1d82068d747ac8448bcacf7483b79fec8032ca2d
+      ref: 30a9607a690426c1637f8d784ea1a5462f650721
   caney_forms:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 1d82068d747ac8448bcacf7483b79fec8032ca2d
+      ref: 30a9607a690426c1637f8d784ea1a5462f650721
       path: packages/caney_forms
   # The chat's model and widgets, shared with the other agent apps; all three from one coqui-acp
   # commit, since the two packages name coqui_acp by path.
   coqui_acp:
     git:
       url: https://github.com/Boriken-Dev/coqui-acp.git
-      ref: 546def1e3b421420ab49cc7b38e7f660afad91cc
+      ref: 0d856b48ecdb3f15f099a77da37fa4ab860d008e
       path: bindings/dart/coqui_acp
   coqui_acp_chat:
     git:
       url: https://github.com/Boriken-Dev/coqui-acp.git
-      ref: 546def1e3b421420ab49cc7b38e7f660afad91cc
+      ref: 0d856b48ecdb3f15f099a77da37fa4ab860d008e
       path: bindings/dart/coqui_acp_chat
   coqui_acp_chat_ui:
     git:
       url: https://github.com/Boriken-Dev/coqui-acp.git
-      ref: 546def1e3b421420ab49cc7b38e7f660afad91cc
+      ref: 0d856b48ecdb3f15f099a77da37fa4ab860d008e
       path: bindings/dart/coqui_acp_chat_ui
   # Reads the frontmatter of a document by the Agent Overlay Specification's rule, which refuses
   # anchors and aliases.
@@ -97,7 +97,7 @@ dependency_overrides:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 1d82068d747ac8448bcacf7483b79fec8032ca2d
+      ref: 30a9607a690426c1637f8d784ea1a5462f650721
   guatiao:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
