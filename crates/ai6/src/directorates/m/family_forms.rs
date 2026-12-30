@@ -416,6 +416,10 @@ pub(crate) struct SecretForm {
     remove_after: Option<u64>,
 }
 
+fn is_off(on: &bool) -> bool {
+    !*on
+}
+
 /// A configured secret provider: the keys of a `[secret_provider.<name>]` table, the provider and
 /// then its settings beside it.
 #[derive(Debug, Clone, Default, ToValue, FromValue, Schema, Form)]
@@ -424,6 +428,12 @@ pub(crate) struct SecretProviderForm {
     /// The secret provider, from those the Stations report.
     #[schema(title = "Provider", format = "provider:ai6_secret")]
     provider: String,
+    /// For a provider that asks another machine: with no address in its settings, the Guácara on the Station's own machine is
+    /// asked, and the secrets come from whatever answers there. Off, an address is needed.
+    #[schema(title = "Ask the Guácara on this machine")]
+    // Off is not written: a Station that does not know the switch would take it for a setting of the provider.
+    #[map(default, skip_serializing_if = is_off)]
+    ask_this_machine: bool,
     /// That provider's settings, written beside the provider.
     #[schema(title = "Provider settings", format = "flat-settings-of:provider")]
     #[map(default)]
@@ -1058,6 +1068,10 @@ mod tests {
             serde_json::to_string(&written["settings"]).unwrap(),
             r#"{"zeta":1,"alpha":{"b":1,"a":2}}"#
         );
+        let here = serde_json::json!({
+            "provider": "remote", "ask_this_machine": true, "settings": {"peer": "vault"}
+        });
+        assert_eq!(round::<SecretProviderForm>(here.clone()).1, here);
         let source = serde_json::json!({"provider": "github", "settings": mixed_settings()});
         let written = round::<SourceInstanceForm>(source.clone()).1;
         assert_eq!(written["provider"], "github");

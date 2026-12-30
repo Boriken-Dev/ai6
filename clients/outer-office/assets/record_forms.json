@@ -8700,6 +8700,12 @@
           "title": "Provider",
           "description": "The secret provider, from those the Stations report."
         },
+        "ask_this_machine": {
+          "type": "boolean",
+          "title": "Ask the Guácara on this machine",
+          "description": "For a provider that asks another machine: with no address in its settings, the Guácara on the Station's own machine is asked, and the secrets come from whatever answers there. Off, an address is needed.",
+          "default": false
+        },
         "settings": {
           "type": "object",
           "additionalProperties": {},
@@ -12282,12 +12288,20 @@
               "description": "Seconds the wait between tries of a Mission start grows to, at most.",
               "default": 600.0
             },
+            "retry_spread_permille": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535,
+              "title": "Spread of the wait between start retries",
+              "description": "Permille of the wait between tries of a Mission start that each Mission adds a share of its own to, so that those that failed together do not all come back at once: at 500 a wait of 600 seconds is 600 to 900. `0` adds nothing.",
+              "default": 500
+            },
             "start_report_after": {
               "type": "integer",
               "minimum": 0,
               "maximum": 4294967295,
               "title": "Failed starts before a Report",
-              "description": "Failed starts of one Mission in a row, each for the same reason, after which the Operation's charge and a person are told in a Report that names the reason and what to do: eight take about ten minutes at the default waits. The tries go on, and the Report closes when the Mission starts. A Mission that waits for a place or an account is not counted. `0` files none.",
+              "description": "Failed starts of one Mission in a row, each for the same reason, after which the Operation's charge and a person are told in a Report that names the reason and what to do: eight take ten to sixteen minutes at the default waits. The tries go on, and the Report closes when the Mission starts. A Mission that waits for a place or an account is not counted. `0` files none.",
               "default": 8
             },
             "check_in": {
@@ -12489,6 +12503,7 @@
             "interval": 0.5,
             "retry_backoff": 5.0,
             "retry_backoff_max": 600.0,
+            "retry_spread_permille": 500,
             "start_report_after": 8,
             "check_in": 15.0,
             "lease": 180.0,

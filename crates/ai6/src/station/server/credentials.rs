@@ -46,6 +46,7 @@ const TIMELINE_KIND: &str = "credential";
 struct Built {
     provider: String,
     settings: SecretFields,
+    asks_here: bool,
     keeper: Arc<SecretKeeper>,
 }
 
@@ -336,12 +337,17 @@ impl Finder {
                 (name.to_owned(), settings)
             }
         };
+        let asks_here = instance.is_some_and(|instance| instance.asks_this_machine());
         if let Some(built) = self
             .built
             .lock()
             .map_err(|_| "the secret provider lock was poisoned".to_owned())?
             .get(name)
-            .filter(|built| built.provider == provider && built.settings == settings)
+            .filter(|built| {
+                built.provider == provider
+                    && built.settings == settings
+                    && built.asks_here == asks_here
+            })
         {
             return Ok(built.keeper.clone());
         }
@@ -358,7 +364,8 @@ impl Finder {
         let built = if instance.is_none() && name != "file" {
             self.plugins.secret_provider(&provider, None)
         } else {
-            self.plugins.secret_provider(&provider, Some(&config))
+            self.plugins
+                .secret_instance(&provider, Some(&config), asks_here)
         }
         .map_err(|error| built_error(&provider, &error))?;
         let keeper = Arc::new(SecretKeeper::new(built)?);
@@ -370,6 +377,7 @@ impl Finder {
                 Built {
                     provider,
                     settings,
+                    asks_here,
                     keeper: keeper.clone(),
                 },
             );
@@ -1702,6 +1710,8 @@ fn record(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod this_machine_tests;
 
 /// Whether `name` is one of [`CREDENTIAL_VARIABLES`].
 fn is_credential_variable(name: &str) -> bool {

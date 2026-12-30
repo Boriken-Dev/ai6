@@ -626,6 +626,7 @@ impl SecretDefinition {
 pub struct SecretInstance {
     name: String,
     provider: String,
+    asks_this_machine: bool,
     settings: SecretFields,
 }
 
@@ -638,6 +639,11 @@ impl SecretInstance {
     /// The loaded provider it is built from.
     pub fn provider(&self) -> &str {
         &self.provider
+    }
+
+    /// Whether a provider that asks another machine may ask the Guácara on this one when its settings name no address.
+    pub fn asks_this_machine(&self) -> bool {
+        self.asks_this_machine
     }
 
     /// Its settings, the provider's `config`; a credential among them is a secret reference.
@@ -1538,10 +1544,13 @@ impl ToValue for RawSecret {
     }
 }
 
-/// `[secret_provider.<name>]`: the provider, then its settings, flat.
+/// `[secret_provider.<name>]`: the provider and the switch of the record's own, then the provider's settings, flat.
 #[derive(Deserialize, Serialize, Schema)]
 struct RawSecretProvider {
     provider: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[map(default)]
+    ask_this_machine: bool,
     #[serde(flatten)]
     #[map(skip)]
     settings: SecretFields,
@@ -2038,6 +2047,7 @@ fn build_catalog_parts(
             SecretInstance {
                 name,
                 provider: raw.provider,
+                asks_this_machine: raw.ask_this_machine,
                 settings,
             },
         );

@@ -3,6 +3,7 @@
 
 use ai6::guatiao::schema::read::{FieldRef, Kind, SchemaRef};
 use ai6::guatiao::{List, Map, TryAsRef, Value};
+use ai6::providers::ASK_THIS_MACHINE;
 use ai6::{ConfigRecord, StoredRecord};
 
 use super::{Goes, Naming, Told, Why, addresses, table, text};
@@ -22,6 +23,9 @@ pub(super) fn named_by_settings(
     let mut found = Vec::new();
     if record == ConfigRecord::Secret {
         return found;
+    }
+    if record == ConfigRecord::SecretProvider {
+        found.extend(asks_here(definition));
     }
     each_described(
         record,
@@ -86,6 +90,34 @@ pub(super) fn named_by_settings(
         },
     );
     found
+}
+
+/// The place of a secret provider's record that lets the Guácara on the Station's machine be asked, if it is on: with what
+/// it says beside it, which decides whether that one is asked or another.
+fn asks_here(definition: &StoredRecord) -> Option<Naming> {
+    let on = definition.get(ASK_THIS_MACHINE)?;
+    if !bool::try_from(on).unwrap_or(false) {
+        return None;
+    }
+    let mut goes = Goes::default();
+    for entry in addresses_of(table(definition.value())?).iter() {
+        let held = match entry.key() {
+            ASK_THIS_MACHINE | "provider" => &mut goes.marked,
+            _ => &mut goes.beside,
+        };
+        held.set(entry.key(), entry.value().clone());
+    }
+    Some(Naming {
+        secret: None,
+        written: None,
+        steps: vec![ASK_THIS_MACHINE.to_owned()],
+        told: Some(Told {
+            chosen: goes.clone(),
+            goes,
+            why: Why::AsksHere,
+            by_default: false,
+        }),
+    })
 }
 
 fn fields(schema: &Value) -> Vec<FieldRef<'_>> {

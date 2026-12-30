@@ -210,8 +210,13 @@ pub const AI6_ACCOUNT_PROVIDER_KIND: &str = "ai6_account_provider";
 /// Guácara's kind of secret provider, which AI6 uses as one of its own (`ai6_secret`).
 pub const GUACARA_KIND: &str = "guacara_secrets";
 
+/// The switch of a `[secret_provider.<name>]` record that lets a provider which asks another machine ask the Guácara on
+/// this one where its settings name no address.
+pub const ASK_THIS_MACHINE: &str = "ask_this_machine";
+
 /// Why `settings` cannot be used by a Station or a gateway: their provider asks another machine and they do not say where.
-/// Left out, a variable of the program's environment would choose it.
+/// Left out, the Guácara of this machine is asked, or the one a variable of the program's environment names, which the
+/// record has to say it wants ([`ASK_THIS_MACHINE`]).
 pub(crate) fn lacks_an_address(schema: Option<&Value>, settings: Option<&Map>) -> Option<String> {
     let name = guacara_api::SettingUse::MachineAddress.find(schema?)?;
     let given: Option<&str> = settings
@@ -219,7 +224,12 @@ pub(crate) fn lacks_an_address(schema: Option<&Value>, settings: Option<&Map>) -
         .and_then(|held| held.try_as_ref());
     given
         .is_none_or(|address| address.trim().is_empty())
-        .then(|| format!("the setting {name:?} is needed: it says which machine is asked"))
+        .then(|| {
+            format!(
+                "the setting {name:?} is needed: it says which machine is asked. To ask the Guácara on this machine \
+                 instead, turn {ASK_THIS_MACHINE} on"
+            )
+        })
 }
 
 /// The sibling field and the section a `settings-of:` format names.
@@ -497,6 +507,12 @@ fn walk(
                 let settings = ChosenSettings::from_value(&beside.into())
                     .map_err(|error| error.to_string())?;
                 let here = joined(path, field.key());
+                let asks_here = map
+                    .get(ASK_THIS_MACHINE)
+                    .is_some_and(|on| bool::try_from(on).unwrap_or(false));
+                if !asks_here {
+                    check_address(&here, &provider, chosen, &settings, reports)?;
+                }
                 check_settings(&here, &provider, chosen, None, &settings, reports)?;
             }
         }
@@ -915,6 +931,28 @@ fn given_by_reference(value: Option<&Value>) -> bool {
     value.is_some_and(|value| crate::bootstrap::SecretRef::from_value(value).is_ok())
 }
 
+/// Refuses settings of a provider that asks another machine and that do not say which.
+fn check_address(
+    path: &str,
+    kind: &str,
+    chosen: &str,
+    settings: &ChosenSettings,
+    reports: &Reports,
+) -> Result<(), String> {
+    let lacks = serving(kind, reports)
+        .find(|entry| entry.id == chosen && entry.serves(GUACARA_KIND))
+        .and_then(|entry| {
+            lacks_an_address(
+                entry.schema.as_deref(),
+                TryAsRef::<Map>::try_as_ref(settings.value()),
+            )
+        });
+    match lacks {
+        Some(why) => Err(format!("{path}: provider {chosen:?}: {why}")),
+        None => Ok(()),
+    }
+}
+
 fn check_settings(
     path: &str,
     kind: &str,
@@ -924,17 +962,6 @@ fn check_settings(
     reports: &Reports,
 ) -> Result<(), String> {
     check_installed(path, kind, chosen, reports)?;
-    if let Some(why) = serving(kind, reports)
-        .find(|entry| entry.id == chosen && entry.serves(GUACARA_KIND))
-        .and_then(|entry| {
-            lacks_an_address(
-                entry.schema.as_deref(),
-                TryAsRef::<Map>::try_as_ref(settings.value()),
-            )
-        })
-    {
-        return Err(format!("{path}: provider {chosen:?}: {why}"));
-    }
     if settings.is_empty() {
         return Ok(());
     }
@@ -1120,6 +1147,7 @@ mod tests {
     fn a_secret_provider_that_asks_another_machine_needs_its_address() {
         let schema = guatiao_value(json!({"type": "object", "properties": {
             "provider": {"type": "string", "format": "provider:ai6_secret"},
+            "ask_this_machine": {"type": "boolean"},
             "settings": {"type": "object", "format": "flat-settings-of:provider"},
         }}));
         let machine = json!({"type": "object", "properties": {
@@ -1148,10 +1176,20 @@ mod tests {
             json!({"provider": "other-machine"}),
             json!({"provider": "other-machine", "id": "sha256:00"}),
             json!({"provider": "other-machine", "where": " "}),
+            json!({"provider": "other-machine", "ask_this_machine": false}),
         ] {
             let refused = check(wrong.clone()).expect_err("no address");
-            assert!(refused.contains("\"where\""), "{wrong}: {refused}");
+            for said in ["\"where\"", "ask_this_machine"] {
+                assert!(refused.contains(said), "{wrong}: {refused}");
+            }
         }
+        // Nothing but the switch lets the address be left out, and it is no setting of the provider's.
+        assert_eq!(
+            check(
+                json!({"provider": "other-machine", "ask_this_machine": true, "id": "sha256:00"})
+            ),
+            Ok(())
+        );
     }
 
     #[test]

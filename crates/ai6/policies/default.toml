@@ -582,6 +582,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 # what it holds, and `default` expects none.
 [rules.facts]
 "secrets.providers_outside_secrets_dir" = { expect = "items_equal", values = [], note = "a secret provider reads files from a directory other than the Station's secrets directory" }
+"secrets.providers_asking_this_machine" = { expect = "items_equal", values = [], note = "a secret provider asks the Guácara on the Station's own machine when it names no address, so its secrets come from whatever answers there" }
 "secrets.outside_secrets_dir" = { expect = "items_equal", values = [], note = "a secret is read from a file outside the Station's secrets directory" }
 "secrets.from_environment_or_inline" = { expect = "items_equal", values = [], note = "a secret is read from the environment, which every process started from the Station inherits, or written inline in a configuration file, where it is copied and committed with the file" }
 "secrets.served_to_every_operation" = { expect = "items_equal", values = [], note = "a secret lists no operations, so a Run of any Operation may be leased it" }

@@ -1487,6 +1487,11 @@ mod tests {
                     "pin": {"type": "string", "x-sensitive": true},
                     "user": {"type": "string"}}},
                 "server": {"type": "string"}}}});
+        let of_guacara = json!({"id": "sealed-file", "name": "f", "version": "0", "digest": "",
+            "kinds": ["guacara_secrets"],
+            "schema": {"type": "object", "properties": {
+                "phrase": {"type": "string", "x-sensitive": true},
+                "path": {"type": "string"}}}});
         let entry = json!({
             "id": "gateway_accounts", "name": "g", "version": "0", "digest": "",
             "kinds": ["account_provider"],
@@ -1507,7 +1512,7 @@ mod tests {
             .check_in(
                 "worker",
                 serde_json::from_value(
-                    json!({"operations": ["G", "L"], "providers": [entry, silent, vault]}),
+                    json!({"operations": ["G", "L"], "providers": [entry, silent, vault, of_guacara]}),
                 )
                 .unwrap(),
             )
@@ -3117,6 +3122,52 @@ mod tests {
         assert_eq!(status, StatusCode::OK, "{answer}");
         assert_eq!(named_at(&rig, "/unlock"), unlock);
         assert_eq!(requests(&rig).len(), asked);
+    }
+
+    /// A provider of Guácara's kind is described by another kind than AI6's own: its marks count all the same.
+    #[tokio::test]
+    async fn a_credential_of_a_guacara_provider_is_hidden_when_read_and_sealed_when_saved() {
+        let rig = rig(true).await;
+        let record = |phrase: &str| json!({"provider": "sealed-file", "path": "/srv/team.vault", "phrase": phrase});
+        // One stored before, which neither its name nor its shape gives away.
+        let earlier = "open planted sesame";
+        rig.source
+            .put(
+                ConfigRecord::SecretProvider,
+                &ConfigScope::Global,
+                "v",
+                &crate::rec(record(earlier)),
+            )
+            .unwrap();
+        let read = reqwest::Client::new()
+            .get(format!(
+                "{}/v1/user/roster/secret_provider",
+                rig.served.base
+            ))
+            .bearer_auth(&rig.served.operator)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(read.status(), StatusCode::OK);
+        let shown = read.text().await.unwrap();
+        assert!(shown.contains("<redacted>"), "{shown}");
+        assert!(shown.contains("/srv/team.vault"), "{shown}");
+        assert!(!shown.contains(earlier), "{shown}");
+
+        let (status, answer) = put_vault(&rig, &rig.served.operator, record(LATER)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let name = named_at(&rig, "/phrase");
+        assert!(name.starts_with("secret_provider.v.phrase."), "{name}");
+        rig.serve();
+        let read = rig
+            .station
+            .read_value_in(&name, Some(&Scope::global()))
+            .unwrap();
+        assert_eq!(read.value.as_str(), LATER);
+        let seen = format!("{answer} {} {}", visible(&rig), stored_vault(&rig));
+        for value in [earlier, LATER] {
+            assert!(!seen.contains(value), "{seen}");
+        }
     }
 
     #[tokio::test]

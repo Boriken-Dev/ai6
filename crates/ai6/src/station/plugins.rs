@@ -1059,12 +1059,25 @@ impl Plugins {
         provider: &str,
         config: Option<&Value>,
     ) -> Result<Box<dyn SecretProvider>, PluginBuildError> {
+        self.secret_instance(provider, config, false)
+    }
+
+    /// As [`secret_provider`](Self::secret_provider), of a record that says with `asks_here` that one without an address
+    /// may ask the Guácara on this machine.
+    pub(crate) fn secret_instance(
+        &self,
+        provider: &str,
+        config: Option<&Value>,
+        asks_here: bool,
+    ) -> Result<Box<dyn SecretProvider>, PluginBuildError> {
         match self.build::<dyn SecretProvider>(provider, config) {
             Err(PluginBuildError::WrongKind { .. }) => {
                 let settings = config
                     .or_else(|| self.defaults.get(provider))
                     .and_then(|config| guatiao::TryAsRef::<guatiao::Map>::try_as_ref(config));
-                if let Some(reason) = lacks_an_address(self.config_schema(provider), settings) {
+                if !asks_here
+                    && let Some(reason) = lacks_an_address(self.config_schema(provider), settings)
+                {
                     return Err(PluginBuildError::InvalidConfiguration {
                         provider: provider.to_owned(),
                         reason,

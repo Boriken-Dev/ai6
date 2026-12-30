@@ -86,6 +86,9 @@ enum Why {
     /// It says where credentials go that the record does not name: an account's, a harness's own login, all that a
     /// Run holds.
     Moves,
+    /// It lets a secret provider without an address ask the Guácara on the Station's machine, so that every secret read
+    /// through the record may come from there.
+    AsksHere,
 }
 
 /// Where the value of a secret goes, as the place itself tells.
@@ -1119,6 +1122,12 @@ fn refusal(refused: &Refused, readable: &BTreeSet<ConfigRecord>) -> String {
                 }
                 Some(Why::Moves) => {
                     return format!("{place}: setting what may say where a Run's credentials are sent");
+                }
+                Some(Why::AsksHere) if changed.is_empty() => {
+                    return format!("{place}: letting the Station's own machine say what these secrets are");
+                }
+                Some(Why::AsksHere) => {
+                    return format!("{place}: changing {changed}, which may say who is asked for these secrets,");
                 }
                 Some(Why::Setting) | None => {}
             }
