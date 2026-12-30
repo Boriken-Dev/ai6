@@ -190,6 +190,9 @@ impl PasskeyChallenge {
   carries the host's session beside `kind`.
 - `more`: the first step has `next` false; a page loaded again gets its waiting step, `next` true with `ends_in_s`.
   `token` names the waiting sign-in, for a host that does not keep it in a cookie.
+- `start_again` ends the waiting sign-in and the session carried by the request's cookie or `Authorization` header,
+  and clears the cookie. Use the sign-in's purpose to preserve the existing session and its cookie when the person
+  was only asked to authenticate again. Apply the host's usual protection against cross-site requests.
 - `refused`: `reason` is a `Refusal` word or one of the host's own, kept as it is. `ended`: the waiting sign-in is
   gone with it. `again_in_s`: seconds to wait, for too many attempts or a busy server; both can be said at once.
   Absent `ended` reads as false. The host picks the status code.

@@ -809,3 +809,176 @@ fn an_unlock_the_table_did_not_take_is_an_error() {
     assert!(rig.throttle.clear_account("ana").is_err());
     assert!(rig.throttle.clear_person("id-ana").is_err());
 }
+
+/// The limit of a refusal and whether it counted the visitor's own tries alone.
+fn whose(refused: Refused) -> (Limit, bool) {
+    let told = refused.own_tries.then_some(refused.clears_in);
+    assert_eq!(refused.tell_in(), told, "{refused:?}");
+    (refused.limit, refused.own_tries)
+}
+
+#[test]
+fn a_refusal_of_begin_says_whether_only_the_visitors_tries_were_counted() {
+    let devices = Devices::new(NAMES, Duration::from_secs(3_600)).unwrap();
+    let mark = devices.mark("ana", 1, START);
+    let device = devices.known(&mark, "ana", 1, START).unwrap();
+    for counts in BOTH {
+        let rig = rig(counts, limits());
+        let refusal = |address, who| whose(rig.try_from(address, who).expect_err("refused"));
+
+        // The address's own record, at one account and at any.
+        assert_eq!(rig.failures(Some("10.0.0.9"), ANA, 100), 5);
+        assert_eq!(
+            refusal(Some("10.0.0.9"), ANA),
+            (Limit::Account, true),
+            "{counts:?}"
+        );
+        assert_eq!(
+            rig.failures(Some("10.0.0.9"), Subject::Certificate, 100),
+            10
+        );
+        assert_eq!(
+            refusal(Some("10.0.0.9"), Subject::Certificate),
+            (Limit::Address, true)
+        );
+
+        // The record every visitor of unknown address shares, under either limit.
+        assert_eq!(rig.failures(None, ANA, 100), 5);
+        assert_eq!(refusal(None, ANA), (Limit::Account, false), "{counts:?}");
+        assert_eq!(rig.failures(None, Subject::Certificate, 200), 100);
+        assert_eq!(refusal(None, Subject::Certificate), (Limit::Unknown, false));
+
+        // A /48, which many addresses share.
+        for net in 0..5 {
+            let address = format!("2001:db8:0:{net}::1");
+            assert_eq!(rig.failures(Some(&address), Subject::Passkey, 100), 10);
+        }
+        assert_eq!(
+            refusal(Some("2001:db8:0:5::1"), Subject::Passkey),
+            (Limit::Network, false)
+        );
+
+        // An account from everywhere.
+        let ben = Subject::Account("ben");
+        for n in 0..100 {
+            let _ = rig.try_from(Some(&format!("192.0.2.{n}")), ben).unwrap();
+        }
+        assert_eq!(
+            refusal(Some("198.51.100.1"), ben),
+            (Limit::AccountAll, false),
+            "{counts:?}"
+        );
+
+        // A known device's own record.
+        let origin = Origin::new(None).device(&device);
+        for _ in 0..5 {
+            let _ = rig.throttle.begin(origin, ANA).unwrap();
+        }
+        assert_eq!(
+            whose(rig.throttle.begin(origin, ANA).unwrap_err()),
+            (Limit::Device, true)
+        );
+    }
+}
+
+#[test]
+fn a_try_refused_for_being_held_counted_nobody() {
+    for counts in BOTH {
+        let mut slow = limits();
+        slow.slow_after = 0;
+        slow.held_most = 0;
+        let rig = rig(counts, slow);
+        for address in [Some("10.0.0.1"), None] {
+            assert_eq!(
+                whose(rig.try_from(address, ANA).unwrap_err()),
+                (Limit::Held, true),
+                "{counts:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_refusal_on_the_overflow_record_is_not_the_visitors_alone() {
+    for counts in BOTH {
+        let mut few = limits();
+        few.records_most = 20;
+        let rig = rig(counts, few);
+        for n in 0..20 {
+            let address = format!("10.0.0.{n}");
+            assert_eq!(
+                rig.failures(Some(&address), Subject::Certificate, 100),
+                10,
+                "{counts:?}"
+            );
+        }
+        let refusal = |address, who| whose(rig.try_from(Some(address), who).expect_err("refused"));
+        // One stranger's five tries refuse another, who made none.
+        assert_eq!(rig.failures(Some("10.0.1.1"), ANA, 100), 5);
+        assert_eq!(
+            refusal("10.0.1.2", ANA),
+            (Limit::Account, false),
+            "{counts:?}"
+        );
+        assert_eq!(
+            rig.failures(Some("10.0.1.1"), Subject::Certificate, 200),
+            100
+        );
+        assert_eq!(
+            refusal("10.0.1.2", Subject::Certificate),
+            (Limit::Unknown, false)
+        );
+        // An address that has a record of its own still has it.
+        assert_eq!(
+            refusal("10.0.0.0", Subject::Certificate),
+            (Limit::Address, true)
+        );
+    }
+}
+
+#[test]
+fn a_persons_later_steps_are_counted_from_anywhere() {
+    for counts in BOTH {
+        let rig = rig(counts, limits());
+        for n in 0..4 {
+            rig.at(START + n * 900);
+            for _ in 0..5 {
+                let _ = rig.throttle.begin_step("id-ana").unwrap();
+            }
+            if n == 0 {
+                assert_eq!(
+                    whose(rig.throttle.begin_step("id-ana").unwrap_err()),
+                    (Limit::Person, false),
+                    "{counts:?}"
+                );
+            }
+        }
+        rig.at(START + 3_600);
+        assert_eq!(
+            whose(rig.throttle.begin_step("id-ana").unwrap_err()),
+            (Limit::PersonDay, false),
+            "{counts:?}"
+        );
+    }
+}
+
+#[test]
+fn a_typed_codes_address_record_is_the_addresss_own_and_its_persons_is_not() {
+    let address = "10.0.0.9".parse().ok();
+    for counts in BOTH {
+        let rig = rig(counts, limits());
+        let refusal =
+            |person, from| whose(rig.throttle.begin_code(person, from).expect_err("refused"));
+        for person in ["id-ana", "id-ben"] {
+            for _ in 0..5 {
+                let _ = rig.throttle.begin_code(person, address).unwrap();
+            }
+        }
+        assert_eq!(
+            refusal("id-ana", address),
+            (Limit::Person, false),
+            "{counts:?}"
+        );
+        assert_eq!(refusal("id-cy", address), (Limit::Address, true));
+    }
+}

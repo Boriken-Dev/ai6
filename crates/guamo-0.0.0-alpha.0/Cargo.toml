@@ -1,0 +1,32 @@
+# guamo/. at 0bc9afc725172314c0cb9cab02890a4f084b4047, with what it inherits written out.
+[package]
+name = "guamo"
+version = "0.0.0-alpha.0"
+description = "One way to read an address: connection strings with their secrets kept out of what is shown, and URIs with an algebra and no I/O"
+readme = "README.md"
+edition = "2024"
+rust-version = "1.85"
+license = "MPL-2.0"
+repository = "https://github.com/Boriken-Dev/guamo"
+homepage = "https://boriken-dev.github.io/guamo/"
+keywords = ["uri", "url", "connection-string", "path", "parser"]
+categories = ["parser-implementations", "no-std", "encoding"]
+exclude = [".*", "*.local.*", "/tools/"]
+publish = false
+[package.metadata]
+[package.metadata.docs]
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+[lints]
+[lints.rust]
+missing_docs = "warn"
+missing_debug_implementations = "warn"
+unsafe_code = "forbid"
+[lints.clippy]
+std_instead_of_core = "warn"
+std_instead_of_alloc = "warn"
+alloc_instead_of_core = "warn"
+[features]
+default = ["std"]
+std = []

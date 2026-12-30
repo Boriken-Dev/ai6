@@ -2,6 +2,12 @@ use coqui_access::guatiao::{FromValue, Status, ToValue};
 
 use super::*;
 
+/// The provider with PAM left out of its lookups, for tests about anything else: a machine that
+/// builds this has no file for the default service.
+fn unchecked() -> SystemAccountsBuilder {
+    SystemAccounts::builder().account_check(AccountCheck::Off)
+}
+
 fn account(uid: Option<u32>, groups: &[&str]) -> os::Account {
     os::Account {
         id: "1".to_owned(),
@@ -35,6 +41,7 @@ fn a_person_carries_its_uid_and_home_when_the_os_gave_them() {
 fn the_defaults_are_the_documented_ones_and_list_no_non_default() {
     let config = SystemAccountsConfig::default();
     assert_eq!(config.pam_service, "coqui-access");
+    assert_eq!(config.account_check, AccountCheck::Pam);
     assert_eq!(config.domain, ".");
     assert!(config.groups.is_empty());
     #[cfg(target_os = "linux")]
@@ -58,7 +65,7 @@ fn a_configuration_omitting_every_key_reads_as_the_defaults() {
     // Windows accounts carry no uid, so a min_uid there is refused and the default is kept.
     let uid = if cfg!(unix) { 5 } else { DEFAULT_MIN_UID };
     let written = Described(
-        SystemAccounts::builder()
+        unchecked()
             .min_uid(uid)
             .groups(["wheel"])
             .build()
@@ -73,6 +80,7 @@ fn a_configuration_omitting_every_key_reads_as_the_defaults() {
         .0;
     assert_eq!(read.min_uid, uid);
     assert_eq!(read.groups, ["wheel"]);
+    assert_eq!(read.account_check, AccountCheck::Off);
 }
 
 #[test]
@@ -86,15 +94,62 @@ fn a_misspelled_key_is_refused() {
 fn admitting_root_or_service_accounts_is_reported_not_refused() {
     #[cfg(unix)]
     {
-        let root = SystemAccounts::builder().min_uid(0).build().unwrap();
-        let service = SystemAccounts::builder().min_uid(1).build().unwrap();
-        assert_eq!(root.config().non_defaults(), [NonDefault::AdmitsRoot]);
+        let with = |min_uid, account_check| SystemAccountsConfig {
+            min_uid,
+            account_check,
+            ..SystemAccountsConfig::default()
+        };
         assert_eq!(
-            service.config().non_defaults(),
-            [NonDefault::AdmitsServiceAccounts]
+            with(0, AccountCheck::Pam).non_defaults(),
+            [NonDefault::AdmitsRoot]
+        );
+        assert_eq!(
+            with(1, AccountCheck::Off).non_defaults(),
+            [
+                NonDefault::AdmitsServiceAccounts,
+                NonDefault::AdmitsDisabledAccounts
+            ]
         );
     }
     assert_eq!(NonDefault::AdmitsRoot.to_string(), "min_uid 0 admits root");
+}
+
+#[test]
+fn a_check_is_pam_or_off() {
+    for (text, expected) in [("pam", AccountCheck::Pam), ("off", AccountCheck::Off)] {
+        let mut map = coqui_access::guatiao::Map::new();
+        map.set("account_check", text);
+        let read = Described::<SystemAccountsConfig>::from_value(&map.into()).unwrap();
+        assert_eq!(read.0.account_check, expected);
+    }
+    let mut map = coqui_access::guatiao::Map::new();
+    map.set("account_check", "on");
+    assert!(Described::<SystemAccountsConfig>::from_value(&map.into()).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_service_with_no_file_is_refused_unless_the_check_is_off() {
+    let builder = SystemAccounts::builder().pam_service("coqui-no-such-service");
+    let refused = builder.clone().build().unwrap_err();
+    assert_eq!(refused.status, Status::GUATIAO_ERR_BAD_VALUE);
+    let told = format!("{refused:?}");
+    for word in ["account_check", "/etc/pam.d/coqui-no-such-service"] {
+        assert!(told.contains(word), "{word} in {told}");
+    }
+    assert!(builder.account_check(AccountCheck::Off).build().is_ok());
+}
+
+#[cfg(not(unix))]
+#[test]
+fn the_account_check_has_no_effect_where_there_is_no_pam() {
+    for check in [AccountCheck::Pam, AccountCheck::Off] {
+        let accounts = SystemAccounts::builder()
+            .account_check(check)
+            .build()
+            .unwrap();
+        assert!(accounts.config().non_defaults().is_empty());
+    }
 }
 
 #[cfg(not(unix))]
@@ -112,11 +167,11 @@ fn a_min_uid_is_refused_where_accounts_carry_no_uid() {
 #[test]
 fn malformed_options_are_refused_with_a_bad_value() {
     for builder in [
-        SystemAccounts::builder().pam_service(""),
-        SystemAccounts::builder().pam_service("../login"),
-        SystemAccounts::builder().pam_service("a\0b"),
-        SystemAccounts::builder().domain(""),
-        SystemAccounts::builder().groups([""]),
+        unchecked().pam_service(""),
+        unchecked().pam_service("../login"),
+        unchecked().pam_service("a\0b"),
+        unchecked().domain(""),
+        unchecked().groups([""]),
     ] {
         let refused = builder.build().unwrap_err();
         assert_eq!(refused.status, Status::GUATIAO_ERR_BAD_VALUE);
@@ -144,7 +199,7 @@ fn min_uid_and_groups_narrow_who_is_admitted() {
 
 #[test]
 fn an_attempt_without_a_name_and_password_is_unknown_and_an_unknown_name_too() {
-    let accounts = SystemAccounts::builder().build().unwrap();
+    let accounts = unchecked().build().unwrap();
     assert_eq!(
         accounts.authenticate(Attempt::default()).unwrap(),
         Verdict::Unknown
@@ -173,7 +228,7 @@ fn an_attempt_without_a_name_and_password_is_unknown_and_an_unknown_name_too() {
 
 #[test]
 fn the_provider_says_what_it_takes() {
-    let accounts = SystemAccounts::builder().build().unwrap();
+    let accounts = unchecked().build().unwrap();
     let described = Authenticator::describe(&accounts).unwrap();
     assert_eq!(described.takes.as_deref(), Some("password"));
     assert_eq!(described.name.as_deref(), Some("System accounts"));
@@ -187,9 +242,9 @@ fn root_is_not_admitted_by_default_but_is_with_min_uid_zero() {
         value: "0".to_owned(),
         ..Lookup::default()
     };
-    let accounts = SystemAccounts::builder().build().unwrap();
+    let accounts = unchecked().build().unwrap();
     assert_eq!(accounts.lookup(root()).unwrap(), None);
-    let everyone = SystemAccounts::builder().min_uid(0).build().unwrap();
+    let everyone = unchecked().min_uid(0).build().unwrap();
     let person = everyone.lookup(root()).unwrap().unwrap();
     assert_eq!(person.name, "root");
     assert_eq!(person.id, "0");

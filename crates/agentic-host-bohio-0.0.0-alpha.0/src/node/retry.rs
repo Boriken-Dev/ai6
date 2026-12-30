@@ -118,10 +118,12 @@ pub(crate) fn no_answer() -> ProviderError {
 }
 
 /// Runs `attempt` on `link`, again while the refusal is for want of room and `wait` has not passed, with a pause that
-/// doubles from 50 ms to 1 s and is moved by up to half of itself. Zero `wait` tries once.
+/// doubles from 50 ms to 1 s and is moved by up to half of itself. `make_room` runs before each pause. Zero `wait` tries
+/// once.
 pub(crate) fn retried<T>(
     link: &dyn Open,
     wait: Duration,
+    make_room: impl Fn(),
     mut attempt: impl FnMut(&Watching<'_>) -> Result<T, Error>,
 ) -> Result<T, ProviderError> {
     let began = Instant::now();
@@ -139,6 +141,7 @@ pub(crate) fn retried<T>(
                 if began.elapsed() + moved > wait {
                     return Err(no_room(began.elapsed()));
                 }
+                make_room();
                 thread::sleep(moved);
                 pause = (pause * 2).min(Duration::from_secs(1));
             }
@@ -173,32 +176,47 @@ mod tests {
     #[test]
     fn a_link_with_no_room_is_asked_again_and_any_other_refusal_is_final() {
         let tries = Cell::new(0);
-        let done = retried(&Nothing, Duration::from_secs(5), |_| {
-            tries.set(tries.get() + 1);
-            if tries.get() < 4 {
-                Err(Error::Transport(Failure::NoProgress))
-            } else {
-                Ok(tries.get())
-            }
-        });
+        let done = retried(
+            &Nothing,
+            Duration::from_secs(5),
+            || {},
+            |_| {
+                tries.set(tries.get() + 1);
+                if tries.get() < 4 {
+                    Err(Error::Transport(Failure::NoProgress))
+                } else {
+                    Ok(tries.get())
+                }
+            },
+        );
         assert_eq!(done.expect("room at last"), 4);
 
         // A refusal for a grant carries no cause that says "over a limit": it is told at once, as denied.
         let tries = Cell::new(0);
-        let denied = retried(&Nothing, Duration::from_secs(5), |_| -> Result<(), Error> {
-            tries.set(tries.get() + 1);
-            Err(Error::Transport(Failure::Permission))
-        })
+        let denied = retried(
+            &Nothing,
+            Duration::from_secs(5),
+            || {},
+            |_| -> Result<(), Error> {
+                tries.set(tries.get() + 1);
+                Err(Error::Transport(Failure::Permission))
+            },
+        )
         .expect_err("a refusal");
         assert_eq!(tries.get(), 1);
         assert!(denied.message().contains("grant"), "{}", denied.message());
 
         // A lost link is not a lack of room.
         let tries = Cell::new(0);
-        let lost = retried(&Nothing, Duration::from_secs(5), |_| -> Result<(), Error> {
-            tries.set(tries.get() + 1);
-            Err(Error::Closed)
-        })
+        let lost = retried(
+            &Nothing,
+            Duration::from_secs(5),
+            || {},
+            |_| -> Result<(), Error> {
+                tries.set(tries.get() + 1);
+                Err(Error::Closed)
+            },
+        )
         .expect_err("a lost link");
         assert_eq!(tries.get(), 1);
         assert!(lost.message().contains("down"), "{}", lost.message());
@@ -210,6 +228,7 @@ mod tests {
         let error = retried(
             &Nothing,
             Duration::from_secs(5),
+            || {},
             |link| -> Result<(), Error> {
                 tries.set(tries.get() + 1);
                 // The stream was open: the program may be running.
@@ -236,6 +255,7 @@ mod tests {
         let busy = retried(
             &Nothing,
             Duration::from_millis(300),
+            || {},
             |_| -> Result<(), Error> {
                 tries.set(tries.get() + 1);
                 Err(Error::Transport(Failure::NoProgress))
@@ -248,10 +268,15 @@ mod tests {
         assert!(busy.message().contains("no room"), "{}", busy.message());
 
         let tries = Cell::new(0);
-        let _ = retried(&Nothing, Duration::ZERO, |_| -> Result<(), Error> {
-            tries.set(tries.get() + 1);
-            Err(Error::Transport(Failure::NoProgress))
-        });
+        let _ = retried(
+            &Nothing,
+            Duration::ZERO,
+            || {},
+            |_| -> Result<(), Error> {
+                tries.set(tries.get() + 1);
+                Err(Error::Transport(Failure::NoProgress))
+            },
+        );
         assert_eq!(tries.get(), 1);
     }
 }

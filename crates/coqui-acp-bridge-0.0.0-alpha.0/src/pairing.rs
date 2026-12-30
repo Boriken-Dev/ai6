@@ -126,6 +126,10 @@ pub fn accept(args: &PairAccept) -> Result<u8, String> {
         .admission(admission(&args.permit, &args.deny)?)
         .build()
         .map_err(|failure| failure.to_string())?;
+    let bound = listener
+        .local_addr()
+        .map_err(|failure| failure.to_string())?;
+    eprintln!("listening on {bound}");
     let run = Duration::from_secs(args.run_seconds);
     let desk = pairing::desk().map_err(|error| error.to_string())?;
     let shown = desk.show_pin().map_err(|error| error.to_string())?;

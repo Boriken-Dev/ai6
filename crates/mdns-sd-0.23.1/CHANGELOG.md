@@ -1,3 +1,155 @@
+# Version 0.23.1 (2026-12-17)
+
+This is a bug fix release.
+
+## Bug fixes / improvements
+
+- Don't take an address record for our own hostname as a conflict when it comes from
+  another interface, e.g. through a reflector or multicast forwarding. (#571)
+
+## All changes
+
+* `4f50673 2026-12-15` refactoring only: extract handle_answer_conflict (#581) (keepsimple1)
+* `21b5073 2026-12-14` fix: don't take our own address from another interface for a rival's (#571) (keepsimple1)
+
+# Version 0.23.0 (2026-12-13)
+
+## Breaking changes
+
+- Browsing a service type no longer reports a subtype. To get all subtypes of an instance,
+  use the new `browse_with()` with `BrowseOptions::new().with_live_subtypes(true)` and read
+  `ResolvedService::live_subtypes`. (#578)
+- The `cached-subtype` metric now counts cached subtype PTR records. (#576)
+
+## New features
+
+- `ServiceDaemon::browse_with()` browses with `BrowseOptions`. `browse()` is the same
+  as `browse_with()` with the default options. (#578)
+- `BrowseOptions::with_live_subtypes(true)` fills in the new
+  `ResolvedService::live_subtypes`: the subtypes of the instance's primary service type
+  received so far. A new `ServiceResolved` is sent when a subtype is added or removed. (#578)
+- `ResolvedService::get_primary_type()` always returns the primary service type. (#576)
+
+## Bug fixes / improvements
+
+- Answer a PTR query for a subtype with the subtype's PTR. Before, the answer had the
+  service type's PTR, and a browser of only that subtype did not resolve the instance
+  from the reply. (#577)
+- Send SRV, TXT and address records once when a query asks for both a service type
+  and its subtype. (#579)
+- Accept a subtype PTR sent without its service type's PTR in the same packet. (#573)
+- Don't send a delayed PTR reply for a service that was unregistered after the query
+  arrived. The reply is now built when it is sent. (#566)
+- Don't send goodbyes for a service that was never announced on an interface, e.g.
+  one unregistered while still probing. The name may belong to another responder,
+  whose records peers would then drop. (#569)
+- Answer `ANY` questions for a service type, a subtype or the meta-query name with
+  their PTR records, as RFC 6762 section 6.5 asks. (#568)
+- Send answers to probe queries at most once every 250 ms, as RFC 6762 section 6
+  asks, instead of once per probe. (#567)
+
+## All changes
+
+* `8fc3fc2 2026-12-13` fix: send each record once when a query names a service twice (#579) (keepsimple1)
+* `4600b03 2026-12-14` fix: answer subtype PTR queries with the queried name (#577) (shermerL)
+* `02654e1 2026-12-13` feat: add browse_with() to report each instance's live subtypes (#578) (keepsimple1)
+* `f2ead37 2026-12-12` fix: report a subtype only when that subtype is browsed (#576) (keepsimple1)
+* `98c5988 2026-12-11` Prevent delayed PTR replies from advertising unregistered services (#566) (ThankGod Ode)
+* `3a3e4fd 2026-12-10` fix: accept a subtype PTR sent without its service type's PTR (#573) (Valentin Batz)
+* `9aafd54 2026-12-06` fix: don't send goodbyes for a service that was never announced (#569) (keepsimple1)
+* `7f86010 2026-12-04` fix: answer ANY queries for service types (#568) (keepsimple1)
+* `a2e742e 2026-12-03` fix: rate-limit probe defenses with a 250 ms window (#567) (keepsimple1)
+
+Thanks and welcome our new contributors @shermerL and @krnlyng !
+
+# Version 0.22.1 (2026-12-01)
+
+This release has bug fixes and one new feature.
+
+## New features
+
+- `ServiceInfo::set_host_ttl()` and `set_other_ttl()` are now public, for protocols
+  that recommend a shorter TTL than the RFC 6762 defaults. The defaults are
+  unchanged. (#556)
+
+## Bug fixes / improvements
+
+- Don't leave the IPv4 mDNS group by an address that is no longer on the host. On
+  macOS this dropped another interface's membership instead, so that interface
+  silently stopped receiving IPv4 mDNS traffic (reported in #557). (#543)
+- Ignore unicast queries from sources that are not on the local link, as RFC 6762
+  section 5.5 asks. Queries sent to the mDNS group are still answered whatever their
+  source. (#559, #562, #563)
+- Keep a renamed first label within 63 bytes. Before, a rename after a conflict could
+  push a long name past the limit, and the renamed service was never sent. (#554)
+- Keep escaped dots inside the first label when a name is changed after a conflict.
+  Before, `L\.A\.R\.A Hub` was renamed to a different instance. (#547)
+- Answer only questions of class `IN` or `ANY`. (#553)
+
+## All changes
+
+* `97192af 2026-12-01` fix: check for off-link query sources in handle_query (#563) (keepsimple1)
+* `6a7abfa 2026-12-01` use existing helper to detect link local IPv6 address (#562) (keepsimple1)
+* `69153cb 2026-11-30` fix: ignore unicast queries from off-link sources (RFC 6762 section 5.5) (#559) (Alix ANNERAUD)
+* `534eeb8 2026-11-27` feat: make ServiceInfo TTL setters public (#556) (Po-Hsuan Lai)
+* `27f1214 2026-11-25` fix: keep renamed first labels within 63 bytes on the wire (#554) (Sealdot)
+* `8af4679 2026-11-22` fix: don't leave the IPv4 mDNS group by a vanished address (#543) (Will Buxton)
+* `e5ee843 2026-11-21` test: send PTR goodbye via new_multicast_socket and remove _new_socket_bind (#555) (keepsimple1)
+* `958b5a9 2026-11-21` Fix/question class matching (#553) (ThankGod Ode)
+* `ea547cd 2026-11-19` fix: keep escaped dots inside first label in name_change/hostname_change (fix #546) (#547) (Sealdot)
+
+Thanks and welcome our new contributors @WillBux, @PoHsuanLai, @AlixANNERAUD, @thankgodode and @aazf !
+
+# Version 0.22.0 (2026-11-15)
+
+## Breaking changes
+
+- `DaemonStatus::Running` is now `DaemonStatus::Running(RunningState)`. (#524)
+- `ServiceDaemon::new()` and `new_with_port()` now return an error if neither the IPv4
+  nor the IPv6 multicast socket can be bound, or if registering the sockets with the
+  poller fails. Before, the daemon started anyway and `status()` reported `Running`.
+  If only one socket fails (e.g. a host without IPv6), the daemon still runs. (#524)
+- A service fullname read from the network now keeps its escapes, so it equals the
+  registered fullname. For example, an instance named `L.A.R.A Hub` is now reported as
+  `L\.A\.R\.A Hub._lara._tcp.local.` instead of `L.A.R.A Hub._lara._tcp.local.`. (#540)
+  Use the new `instance_name_unescaped()` to get the readable instance name. (#552)
+
+## New features
+
+- `RunningState` reports the daemon's local setup as of the `status()` request: the
+  bind state (and error) of the IPv4 and IPv6 sockets, and for each enabled interface
+  its addresses and whether its multicast joins worked, with the error from the last
+  failed attempt. Failed joins are retried at the next IP check. (#524)
+- Add `instance_name_unescaped()`, which returns the instance name in a fullname with
+  its escapes removed. For example, `L\.A\.R\.A Hub._lara._tcp.local.` gives
+  `L.A.R.A Hub`. (#552)
+
+## Bug fixes / improvements
+
+- Stop an endless hostname rename loop caused by our own answers looping back while a
+  hostname probe is in progress (#545). The daemon no longer answers with records that
+  are still being probed, does not treat its own addresses as a conflict, moves all of
+  a host's address records on a rename, and moves the affected services back to
+  `Probing` so they are announced again under the new name. (#548)
+- Answer questions for instance names with dots in a label. Labels read from packets
+  now escape `.` and `\`, so they match the registered names. (#540)
+- Preserve label boundaries in DNS name compression, so that names like `L\.A.B.local.`
+  and `L.A.B.local.` are no longer compressed into each other. (#542)
+- Don't let a known answer with a TTL above our own suppress our answer. Some queriers
+  (e.g. Android 13) list a much larger TTL, which suppressed every answer and made them
+  drop the service every 2 minutes. (#539)
+
+## All changes
+
+* `1f7068e 2026-11-16` feat: add instance_name_unescaped() to get a readable instance name (#552) (keepsimple1)
+* `bebe19f 2026-11-14` fix: stop the hostname rename loop caused by our own answers (#548) (keepsimple1)
+* `1d9aa6f 2026-11-14` fix: preserve label boundaries in DNS name compression (#542) (Sealdot)
+* `4774fb9 2026-11-13` feat: report detailed state in DaemonStatus::Running (#524) (keepsimple1)
+* `8eb02e5 2026-11-10` fix: escape dots and backslashes in labels read from packets (#540) (meliodaff)
+* `fc0c597 2026-11-03` fix: don't let a known answer with a TTL above ours suppress (#539) (meliodaff)
+
+Thanks and welcome our new contributors @Sealdot and @meliodaff !
+
 # Version 0.21.7 (2026-11-01)
 
 This is a bugfix release.

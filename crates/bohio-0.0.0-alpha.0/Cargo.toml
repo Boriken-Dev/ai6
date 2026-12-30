@@ -1,4 +1,4 @@
-# bohio/crates/bohio at 4687d436147399b80aafb45f0a603552d7c87d04, with what it inherits written out.
+# bohio/crates/bohio at 1aa6bdbe2d7cb8ad6e87aef0984525d5f15329f7, with what it inherits written out.
 bin = [{ name = "bohio", path = "src/main.rs", required-features = ["cli"], doc = false }]
 test = [{ name = "gui", required-features = ["gui"] }, { name = "gui_presence", required-features = ["gui"] }, { name = "gui_helper", required-features = ["gui"] }, { name = "gui_stream", required-features = ["gui"] }, { name = "cli", required-features = ["cli"] }, { name = "embed", required-features = ["cli"] }, { name = "link", required-features = ["cli"] }, { name = "transports", required-features = ["cli"] }, { name = "windows", required-features = ["cli"] }, { name = "pairing", required-features = ["cli"] }, { name = "tools_gui", required-features = ["gui"] }, { name = "mcp", required-features = ["cli"] }, { name = "console", required-features = ["cli"] }, { name = "power_media", required-features = ["cli"] }, { name = "plugins", required-features = ["cli"] }, { name = "ssh", required-features = ["cli", "ssh"] }, { name = "gui_helper_exec", required-features = ["gui", "cli"] }]
 [package]
@@ -21,7 +21,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = ["cli", "serial", "ssh", "zstd", "gui"]
-node = ["guatiao/load", "dep:guatiao-serde", "dep:bohio-client", "dep:bohio-transfer", "dep:coqui-transport", "dep:cabuya", "dep:coqui-peer", "dep:coqui-access", "dep:coqui-access-acl", "dep:coqui-transport-pipe", "dep:coqui-transport-web", "dep:coqui-peer-tls", "dep:rustls", "dep:toml", "dep:toml_edit", "dep:anycfg", "dep:globset", "dep:regex", "dep:sysinfo", "dep:getrandom", "dep:x509-parser", "dep:serde_json", "dep:xxhash-rust"]
+node = ["guatiao/load", "dep:guatiao-serde", "dep:bohio-client", "dep:bohio-transfer", "dep:coqui-transport", "dep:cabuya", "dep:coqui-peer", "dep:coqui-access", "dep:coqui-access-acl", "dep:coqui-transport-pipe", "dep:rustls", "dep:toml", "dep:toml_edit", "dep:anycfg", "dep:globset", "dep:regex", "dep:sysinfo", "dep:getrandom", "dep:x509-parser", "dep:serde_json", "dep:xxhash-rust"]
 zstd = ["node", "bohio-transfer/zstd", "bohio-client/zstd"]
 zstdmt = ["zstd", "bohio-transfer/zstdmt"]
 programs = ["node", "dep:guatiao-source-remote"]
@@ -46,26 +46,26 @@ path = "providers/ssh"
 optional = true
 [dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "66e2cbd98226135d48e1f5af10fb2950e689efd2"
+rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
 features = ["provider"]
 [dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "66e2cbd98226135d48e1f5af10fb2950e689efd2"
+rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
 default-features = false
 optional = true
 [dependencies.guatiao-source-remote]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "66e2cbd98226135d48e1f5af10fb2950e689efd2"
+rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
 default-features = false
 optional = true
 [dependencies.guacara]
 git = "https://github.com/Boriken-Dev/guacara"
-rev = "71f1d7364db620af6fe85a83764d0aa98948aa3c"
+rev = "b3f1597b866a8824a13748d0d7d23d1f833c6724"
 features = ["http"]
 optional = true
 [dependencies.guacara-providers]
 git = "https://github.com/Boriken-Dev/guacara"
-rev = "71f1d7364db620af6fe85a83764d0aa98948aa3c"
+rev = "b3f1597b866a8824a13748d0d7d23d1f833c6724"
 features = ["file", "system", "bitwarden", "remote"]
 optional = true
 [dependencies.bohio-proto]
@@ -85,36 +85,26 @@ features = ["process"]
 optional = true
 [dependencies.cabuya]
 git = "https://github.com/Boriken-Dev/cabuya"
-rev = "8ae5fbe8c9e9ef1893b1d691393b61ede06858d9"
-features = ["sealed", "forward"]
+rev = "958a0b4f9a3c65eb849e90abfbd1a59344fa03fa"
+features = ["sealed", "forward", "tcp", "pipe", "websocket", "webtransport", "serial", "stdio"]
 optional = true
 [dependencies.coqui-peer]
 git = "https://github.com/Boriken-Dev/coqui-peer"
-rev = "9e9f20669ce15b90265617901d583bc831ad446d"
+rev = "5df8fa7f7c91fa7c06480087b1bd39d2d987f5b2"
 features = ["folder"]
 optional = true
 [dependencies.coqui-access]
 git = "https://github.com/Boriken-Dev/coqui-access"
-rev = "b4f64b419fea9aa3fce235a227ec486dd51f9ff8"
+rev = "0b5a8d1f158f5b12e287941f40c72b8e8a90eb39"
 optional = true
 [dependencies.coqui-access-acl]
 git = "https://github.com/Boriken-Dev/coqui-access"
-rev = "b4f64b419fea9aa3fce235a227ec486dd51f9ff8"
+rev = "0b5a8d1f158f5b12e287941f40c72b8e8a90eb39"
 optional = true
 [dependencies.coqui-transport-pipe]
 git = "https://github.com/Boriken-Dev/coqui-transport-pipe"
-rev = "5af91468979711d0e850dea9eac8ae710a7e5731"
+rev = "6828cf7f8ef78bbf00eb308152dc44daa6d9a8b8"
 features = ["channel"]
-optional = true
-[dependencies.coqui-transport-web]
-git = "https://github.com/Boriken-Dev/coqui-transport-web"
-rev = "796ef0bba925861dd892b2920183240efb863c48"
-features = ["websocket", "webtransport"]
-optional = true
-[dependencies.coqui-peer-tls]
-git = "https://github.com/Boriken-Dev/coqui-peer-tls"
-rev = "e00885ec1f05eeec7f9b7ddceaefa9070b15f76f"
-features = ["generate", "platform-roots"]
 optional = true
 [dependencies.rustls]
 version = "0.23"
@@ -137,7 +127,7 @@ features = ["parse", "display"]
 optional = true
 [dependencies.anycfg]
 git = "https://github.com/jose-pr/anycfg-rs"
-rev = "8e4475ad25d6224e6f3ef8a7595d1c3de484c840"
+rev = "840e5a16bfc15b7a9d8f0beb4865ce60cb3e77f1"
 optional = true
 [dependencies.cap-std]
 version = "4"
@@ -351,6 +341,10 @@ version = "4"
 version = "0.14"
 default-features = false
 features = ["crypto", "pem", "ring"]
+[dev-dependencies.coqui-peer-tls]
+git = "https://github.com/Boriken-Dev/coqui-peer-tls"
+rev = "54284147fd7202742c5091e471a7851e5bf5cb94"
+features = ["generate", "platform-roots"]
 [dev-dependencies.time]
 version = "0.3"
 default-features = false

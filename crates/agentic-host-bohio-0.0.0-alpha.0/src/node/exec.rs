@@ -23,7 +23,6 @@ use bohio_proto::signal::Signal;
 use crate::node::error::{invalid, provider_error, unsupported};
 use crate::node::link::Core;
 use crate::node::pump::{Frame, Pump, Source};
-use crate::node::retry::retried;
 
 /// The kind of shell a word names, as the node's `info` spells them.
 pub(crate) fn shell_kind(word: &str) -> Option<ShellKind> {
@@ -157,7 +156,7 @@ pub(crate) fn start(
     let link = core.open()?;
     let started = core.settings.start_timeout.get();
     // A refusal for want of room can come with the answer to the start, so the wait for it is part of the attempt.
-    let (exec, pid) = retried(&*link, core.settings.open_retry.get(), |link| {
+    let (exec, pid) = core.retried(&*link, |link| {
         let exec = Exec::start(link, &request)?;
         loop {
             match exec.next(Some(started)) {

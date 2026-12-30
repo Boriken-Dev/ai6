@@ -18,7 +18,7 @@ use coqui_access::guatiao::{Provider, ToValue};
 use coqui_access::{
     Attempt, Authenticator, Description, Directory, Lookup, Person, Verdict, takes,
 };
-use coqui_builder::Describe;
+use coqui_builder::{Describe, Leaf};
 use guatiao_builder::Described;
 
 /// The PAM service checked unless the configuration names another.
@@ -32,15 +32,34 @@ pub const DEFAULT_DOMAIN: &str = ".";
 /// Whether this build can reach the operating system's accounts: Unix and Windows.
 pub const SUPPORTED: bool = os::SUPPORTED;
 
+/// Who a lookup asks whether an account may sign in now (Unix). Windows says it of a disabled
+/// account by itself, so the setting has no effect there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Leaf)]
+#[map(rename_all = "kebab-case")]
+#[non_exhaustive]
+pub enum AccountCheck {
+    /// PAM's account management under [`SystemAccountsConfig::pam_service`], with no password and
+    /// no question: an account it refuses (expired, outside its hours, password to change) is not
+    /// found. On Linux a locked password is no refusal.
+    #[default]
+    Pam,
+    /// Nobody: every account NSS knows is found, expired or not.
+    Off,
+}
+
 /// Options of [`SystemAccounts`], as a host's configuration holds them. Every key is optional.
 #[derive(Debug, Clone, PartialEq, Eq, Describe)]
 #[map(deny_unknown_fields)]
 #[non_exhaustive]
 pub struct SystemAccountsConfig {
-    /// The PAM service a password is checked under (Unix). With no file of that name in
-    /// `/etc/pam.d`, Linux-PAM uses `other`, which refuses everyone on most distributions.
+    /// The PAM service passwords and accounts are checked under (Unix). It needs a file of that
+    /// name in `/etc/pam.d` with `auth` and `account` lines: without them PAM uses `other`, which
+    /// refuses everyone on some systems.
     #[map(default = String::from(DEFAULT_PAM_SERVICE))]
     pub pam_service: String,
+    /// Whether a lookup asks PAM that the account may sign in now (Unix): `pam` or `off`.
+    #[map(default)]
+    pub account_check: AccountCheck,
     /// The lowest uid admitted (Unix). `0` admits root.
     #[map(default = DEFAULT_MIN_UID)]
     pub min_uid: u32,
@@ -56,6 +75,7 @@ impl Default for SystemAccountsConfig {
     fn default() -> Self {
         Self {
             pam_service: DEFAULT_PAM_SERVICE.to_owned(),
+            account_check: AccountCheck::Pam,
             min_uid: DEFAULT_MIN_UID,
             groups: Vec::new(),
             domain: DEFAULT_DOMAIN.to_owned(),
@@ -72,6 +92,8 @@ pub enum NonDefault {
     AdmitsRoot,
     /// `min_uid` is below [`DEFAULT_MIN_UID`] but not 0 on Unix: service accounts can sign in.
     AdmitsServiceAccounts,
+    /// `account_check` is `off` on Unix: a lookup finds disabled and expired accounts.
+    AdmitsDisabledAccounts,
 }
 
 impl fmt::Display for NonDefault {
@@ -79,6 +101,7 @@ impl fmt::Display for NonDefault {
         formatter.write_str(match self {
             Self::AdmitsRoot => "min_uid 0 admits root",
             Self::AdmitsServiceAccounts => "min_uid admits service accounts",
+            Self::AdmitsDisabledAccounts => "account_check off finds disabled and expired accounts",
         })
     }
 }
@@ -87,12 +110,18 @@ impl SystemAccountsConfig {
     /// What these options admit beyond the defaults, on this platform. Empty with the
     /// defaults.
     pub fn non_defaults(&self) -> Vec<NonDefault> {
-        // Windows accounts carry no uid, so `min_uid` admits nothing there.
+        // Windows accounts carry no uid and say themselves that they are disabled, so neither
+        // setting admits anything there.
         #[cfg(unix)]
-        match self.min_uid {
-            0 => vec![NonDefault::AdmitsRoot],
-            uid if uid < DEFAULT_MIN_UID => vec![NonDefault::AdmitsServiceAccounts],
-            _ => Vec::new(),
+        {
+            let uid = match self.min_uid {
+                0 => Some(NonDefault::AdmitsRoot),
+                uid if uid < DEFAULT_MIN_UID => Some(NonDefault::AdmitsServiceAccounts),
+                _ => None,
+            };
+            let check = (self.account_check == AccountCheck::Off)
+                .then_some(NonDefault::AdmitsDisabledAccounts);
+            uid.into_iter().chain(check).collect()
         }
         #[cfg(not(unix))]
         Vec::new()
@@ -122,6 +151,9 @@ impl SystemAccountsConfig {
                 "a group must not be empty or hold control characters",
             ));
         }
+        if self.account_check == AccountCheck::Pam {
+            os::check_service(&self.pam_service)?;
+        }
         Ok(())
     }
 }
@@ -134,9 +166,17 @@ pub struct SystemAccountsBuilder {
 }
 
 impl SystemAccountsBuilder {
-    /// The PAM service passwords are checked under. Default [`DEFAULT_PAM_SERVICE`].
+    /// The PAM service passwords and accounts are checked under. Default
+    /// [`DEFAULT_PAM_SERVICE`].
     pub fn pam_service(mut self, service: impl Into<String>) -> Self {
         self.config.pam_service = service.into();
+        self
+    }
+
+    /// Whether a lookup asks PAM that the account may sign in now (Unix). Default
+    /// [`AccountCheck::Pam`].
+    pub fn account_check(mut self, check: AccountCheck) -> Self {
+        self.config.account_check = check;
         self
     }
 
@@ -163,7 +203,9 @@ impl SystemAccountsBuilder {
     /// # Errors
     ///
     /// Unsupported on a platform with no implementation ([`SUPPORTED`] is false); a bad
-    /// value for an empty or malformed service, domain or group.
+    /// value for an empty or malformed service, domain or group, and on Unix, with
+    /// [`AccountCheck::Pam`], for a service with no file where PAM looks for one, or whose file
+    /// holds no account rule.
     pub fn build(self) -> Result<SystemAccounts, ProviderError> {
         if !SUPPORTED {
             return Err(ProviderError::unsupported(
@@ -181,7 +223,8 @@ impl SystemAccountsBuilder {
 /// [`SystemAccountsConfig::min_uid`] and [`SystemAccountsConfig::groups`].
 ///
 /// Read only: accounts are managed with the OS's own tools. Every call blocks on the OS
-/// (PAM may sleep seconds after a wrong password), so a host calls it from a blocking thread.
+/// (PAM may sleep seconds after a wrong password, and a lookup runs the account modules of
+/// [`SystemAccountsConfig::pam_service`]), so a host calls it from a blocking thread.
 #[derive(Debug, Provider)]
 #[provider(
     Authenticator,
@@ -215,7 +258,8 @@ impl SystemAccounts {
         &self.config
     }
 
-    /// The account `lookup` names, when the OS has it and these options admit it.
+    /// The account `lookup` names, when the OS has it and these options admit it. PAM is not
+    /// asked: a sign-in asks it with the password.
     fn admitted(&self, lookup: &Lookup) -> Result<Option<os::Account>, ProviderError> {
         if lookup.value.is_empty() || lookup.value.contains('\0') {
             return Ok(None);
@@ -332,13 +376,18 @@ impl Authenticator for SystemAccounts {
 }
 
 impl Directory for SystemAccounts {
-    /// By `id` (uid, or SID on Windows) or `name`; a disabled or unadmitted account is
-    /// `None`.
+    /// By `id` (uid, or SID on Windows) or `name`; an unadmitted account, or one that may not
+    /// sign in now, is `None`. Where PAM could not say, an error: never the person.
     fn lookup(&self, lookup: Lookup) -> Result<Option<Person>, ProviderError> {
-        Ok(self
-            .admitted(&lookup)?
-            .filter(|account| !account.disabled)
-            .map(os::Account::person))
+        let Some(account) = self.admitted(&lookup)?.filter(|account| !account.disabled) else {
+            return Ok(None);
+        };
+        if self.config.account_check == AccountCheck::Pam
+            && !os::may_sign_in(&account, &self.config)?
+        {
+            return Ok(None);
+        }
+        Ok(Some(account.person()))
     }
 
     fn describe(&self) -> Result<Description, ProviderError> {

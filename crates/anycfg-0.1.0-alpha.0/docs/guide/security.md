@@ -30,7 +30,7 @@ A reader may consume one extra byte to identify an exceeded budget. This is inte
 
 ## Changing a file
 
-`FileUpdate` creates an empty lock file and, while it writes, a new file, both beside the one it changes and with names that start with a dot. The new file never has wider permissions than the one it replaces. A file that did not exist gets the system's default permissions: a program that writes secrets sets its own first.
+`FileUpdate` creates an empty lock file and, while it writes, a new file, both beside the one it changes and with names that start with a dot. The new file never has wider permissions than the one it replaces. A file that did not exist gets the system's default permissions: a program whose file may hold secrets asks for `FileUpdate::private`, which makes it for its owner alone (`0600`; on Windows it takes those of its folder).
 
 ## Safe errors
 

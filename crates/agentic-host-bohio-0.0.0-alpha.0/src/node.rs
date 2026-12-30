@@ -11,6 +11,7 @@ mod env;
 mod error;
 mod exec;
 mod files;
+mod handle;
 mod link;
 mod pump;
 mod retry;

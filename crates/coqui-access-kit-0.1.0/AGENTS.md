@@ -561,7 +561,8 @@ pub struct ThrottleLimits {             // Describe; Copy; non_exhaustive; DEFAU
 pub enum Subject<'a> { Account(&'a str), Certificate, Passkey }       // non_exhaustive; the method counted
 pub struct Origin<'a> { pub address: Option<IpAddr>, pub device: Option<&'a Device> }   // non_exhaustive; new(address), .device(&d)
 pub enum Limit { Account, Address, Network, AccountAll, Device, Unknown, Person, PersonDay, Held }   // non_exhaustive; for the log
-pub struct Refused { pub limit: Limit, pub answer_in: Duration, pub clears_in: Duration }   // non_exhaustive
+pub struct Refused { pub limit: Limit, pub answer_in: Duration, pub clears_in: Duration, pub own_tries: bool }   // non_exhaustive
+impl Refused { pub fn tell_in(&self) -> Option<Duration>; }          // clears_in when own_tries, else None: the Retry-After
 #[must_use] pub struct Attempt { pub wait: Duration, .. }             // a failure until given back
 pub struct Tries;                       // Keyed (account() None) + guatiao: what a shared table keeps
 pub struct Device;                      // opaque; Debug shows nothing
@@ -608,8 +609,14 @@ impl Throttle {
   known device no longer hold or slow it. What an address, a network or the visitors of unknown address failed in all stays
   counted. An error of either means the shared table was not cleared and the refusal may stand.
 - `Refused::clears_in` is how long until the limit lets a try through again if nobody makes one before (never zero; for
-  `Limit::Held` it is `slow_most_s`), for a `Retry-After`; another limit may still refuse then. After `AccountAll`, `Network` and
-  `Unknown` it tells when other people's tries were made: say the whole window there if visitors should not know.
+  `Limit::Held` it is `slow_most_s`); another limit may still refuse then.
+- `Refused::own_tries` says nothing but tries from the visitor's own address or device was counted, so `clears_in` tells
+  them nothing about others. `true`: `Account` and `Address` on the address's own record (whoever shares the address
+  counts as the visitor), `Device`, and `Held`, which counts nobody's. `false`: whatever a record visitors share answers,
+  `Account` too (no address known, or no room for one), `Network`, `AccountAll`, `Unknown`, and `Person` / `PersonDay`,
+  which count tries from anywhere.
+- For a `Retry-After` call `Refused::tell_in`: `clears_in` when `own_tries`, else `None` (send none, or a fixed time such
+  as the whole window).
 - A wait holds a connection: past `held_most` waiting at once a try is refused (`Limit::Held`, `answer_in` zero) and
   not counted. Any other refusal's `answer_in` is `refusal_s`. Tell the visitor the same whatever the limit.
 - Records keep the address (its /64 or /48 for IPv6), digests of account names and person ids, and the

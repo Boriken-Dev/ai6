@@ -376,6 +376,8 @@ impl Guacara {
         let caller = unlocking.caller.clone();
         let gave_nothing = unlocking.secret.is_none() && unlocking.input.is_none();
         let provider = self.provider(instance, &caller, &mut Vec::new())?;
+        // Somebody unlocks it: what `unlock_with` gives may be tried again.
+        *self.instances[instance].refused() = None;
         let answer = provider
             .unlock(unlocking, &*self.host)
             .map_err(|error| Error::fault(instance, &error))?;

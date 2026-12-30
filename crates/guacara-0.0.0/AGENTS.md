@@ -99,7 +99,8 @@ field_of<'a>(&'a Read, &Reference) -> Result<&'a Field, Error>
   1. the instance has `unlock_with`: its secret is resolved through the other instance (which is unlocked the same
      way), the instance is unlocked with it and the call is made once more. Nobody is asked. If the other instance
      cannot give it the answer stays `Locked` with `needs_person` as the other said; a secret the provider refuses
-     answers `Refused` with no `needs_person`.
+     answers `Refused` with no `needs_person`. A secret that was refused or met a second step is
+     not sent again until it is another, or `unlock` is called.
   2. `Lock.takes_secret` and an attended caller and an `Asker`: the person is asked once (`Ask.wants` is a Guatiao
      schema: a sensitive string); text answers the secret, an object answers `Unlocking::input`.
      Declined, cancelled, timed out and nobody answer `Locked` with `needs_person`.

@@ -14,7 +14,7 @@ use agentic_host::path::{Rules, Syntax};
 use agentic_host::unavailable;
 use bohio_client::connect::Connection;
 use bohio_client::control::Control;
-use bohio_client::dial::{Endpoint, ServerTrust};
+use bohio_client::dial::{Address, Opening};
 use bohio_client::fs::Fs;
 use bohio_client::link::Settings as LinkSettings;
 use bohio_client::{Error, Open, Sourced};
@@ -24,6 +24,8 @@ use coqui_peer::PeerId;
 use coqui_peer::storage::Folder;
 
 use crate::node::error::{link_lost, provider_error};
+use crate::node::handle::Kept;
+use crate::node::retry::{Watching, retried};
 use crate::node::settings::NodeSettings;
 
 /// Why the node cannot be used now.
@@ -81,8 +83,8 @@ pub(crate) fn lacks_info(client: &str) -> String {
 
 /// How to make the link again.
 struct Dialer {
-    endpoint: Endpoint,
-    trust: ServerTrust,
+    address: Address,
+    opening: Opening,
     identity: std::path::PathBuf,
     server: Option<PeerId>,
     settings: LinkSettings,
@@ -107,6 +109,8 @@ pub(crate) struct Core {
     source: Source,
     info: Mutex<Option<Arc<Info>>>,
     fs: Mutex<Option<Arc<Fs>>>,
+    /// The file handles that keep a stream open between calls.
+    pub(crate) kept: Kept,
 }
 
 impl core::fmt::Debug for Core {
@@ -142,6 +146,7 @@ impl Core {
             source: Source::Held(link),
             info: Mutex::new(None),
             fs: Mutex::new(None),
+            kept: Kept::default(),
         }
     }
 
@@ -149,8 +154,9 @@ impl Core {
     pub(crate) fn dialing(settings: NodeSettings) -> Result<Self, ProviderError> {
         settings.check_reach()?;
         let text = settings.endpoint.as_deref().unwrap_or_default();
-        let endpoint = Endpoint::parse(text)
-            .map_err(|error| refuse(format!("endpoint `{text}` is not an endpoint: {error}")))?;
+        // The text is not quoted: it can hold a password.
+        let address = Address::parse(text)
+            .map_err(|error| refuse(format!("endpoint is not an address: {error}")))?;
         let server = settings
             .server
             .as_deref()
@@ -163,26 +169,36 @@ impl Core {
         if settings.unpinned {
             tracing::warn!("non-default: the node's key is not pinned (unpinned = true)");
         }
-        let mut trust = ServerTrust::default();
-        trust.ca_files = settings.ca_files.iter().map(Into::into).collect();
+        let link = LinkSettings::default();
+        // Not `opening_all`: the settings may come from somebody else, so no device is opened and no program started.
+        let mut opening = link.opening();
+        if !opening.carriers.has(address.carrier()) {
+            return Err(refuse(format!(
+                "endpoint: an address over `{}` is not dialed, as it opens a device or starts a program on this machine",
+                address.carrier()
+            )));
+        }
+        opening.within = settings.connect_timeout.get();
+        opening.trust.roots = settings.ca_files.iter().map(Into::into).collect();
         for pin in &settings.pins {
-            trust.pin(pin).map_err(|error| {
+            opening.trust.pin(pin).map_err(|error| {
                 refuse(format!("pins: `{pin}` is not a certificate hash: {error}"))
             })?;
         }
         let identity = settings.identity.clone().unwrap_or_default().into();
         Ok(Self {
             source: Source::Dial(Box::new(Dialer {
-                endpoint,
-                trust,
+                address,
+                opening,
                 identity,
                 server,
-                settings: LinkSettings::default(),
+                settings: link,
                 state: Mutex::new(DialState::default()),
             })),
             settings,
             info: Mutex::new(None),
             fs: Mutex::new(None),
+            kept: Kept::default(),
         })
     }
 
@@ -243,15 +259,11 @@ impl Core {
             .build()
             .map_err(|error| down(format!("the proof cannot be built: {error}")))?;
         let timeout = self.settings.connect_timeout.get();
-        let channel = dialer
-            .endpoint
-            .dial_with(timeout, &dialer.settings, &dialer.trust)
-            .map_err(|error| down(format!("{} does not answer: {error}", dialer.endpoint)))?;
         let waiting = || Unreachable::Waiting {
             text: not_accepted(&client),
             client: Some(client.clone()),
         };
-        match Connection::over(channel, &proof, &dialer.settings) {
+        match Connection::connect(&dialer.address, &dialer.opening, &proof, &dialer.settings) {
             Ok(connection) => {
                 // A node that does not know this key lets the proof finish and then ends the link: ask once, which
                 // needs no permission, to tell that from a link that is up.
@@ -261,6 +273,10 @@ impl Core {
                     Err(Error::Closed | Error::Transport(_) | Error::Link(_)) => Err(waiting()),
                     _ => Ok(Arc::new(connection)),
                 }
+            }
+            // Nothing was reached, so nothing refused this key.
+            Err(error @ Error::Unreached(_)) => {
+                Err(down(format!("{} does not answer: {error}", dialer.address)))
             }
             Err(Error::Transport(_)) => Err(waiting()),
             Err(error) => Err(down(format!("the link could not be made: {error}"))),
@@ -289,6 +305,19 @@ impl Core {
             Some(name) => Arc::new(Sourced::shared(link, name.clone())),
             None => link,
         })
+    }
+
+    /// Opens a stream on `link` with `attempt`, asked for again for `open_retry` while there is no room for it. Streams
+    /// that file handles only keep for their next call make room first.
+    pub(crate) fn retried<T>(
+        &self,
+        link: &dyn Open,
+        attempt: impl FnMut(&Watching<'_>) -> Result<T, Error>,
+    ) -> Result<T, ProviderError> {
+        let make_room = || {
+            self.kept.release();
+        };
+        retried(link, self.settings.open_retry.get(), make_room, attempt)
     }
 
     /// The control stream held now, when it has not ended.
@@ -363,7 +392,26 @@ impl Core {
 
 #[cfg(test)]
 mod tests {
-    use super::{Path, client_key};
+    use super::{Core, NodeSettings, Path, client_key};
+
+    #[test]
+    fn a_serial_line_or_a_program_is_refused_when_the_provider_is_built() {
+        for endpoint in [
+            "serial://COM1",
+            "stdio://bohio serve --stdio --token=hidden",
+        ] {
+            let settings = NodeSettings {
+                endpoint: Some(endpoint.to_owned()),
+                identity: Some("client-identity".to_owned()),
+                unpinned: true,
+                ..NodeSettings::default()
+            };
+            let refused = Core::dialing(settings).expect_err(endpoint);
+            let words = refused.message();
+            assert!(words.contains("is not dialed"), "{words}");
+            assert!(!words.contains("hidden"), "{words}");
+        }
+    }
 
     /// The body of a key file agentic-host wrote at revision 9a5f6983, made for this test alone, and the id of the key.
     const KEY: &str = "MC4CAQAwBQYDK2VuBCIEIL0lnccmO28mzG7KCoZCU8Marbsl1zwDnWl6BCmdOpLq";

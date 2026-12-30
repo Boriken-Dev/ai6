@@ -58,7 +58,7 @@ pub(crate) fn provider_error(error: &Error) -> ProviderError {
         Error::Transport(Failure::Timeout) | Error::Timeout => {
             failure(word::IO, "the node did not answer in time")
         }
-        Error::Transport(_) | Error::Closed | Error::Link(_) => {
+        Error::Transport(_) | Error::Closed | Error::Link(_) | Error::Unreached(_) => {
             unavailable("the link to the node is down")
         }
         Error::Compression(_) | Error::Protocol(_) | Error::WrongKind { .. } => {
@@ -72,7 +72,7 @@ pub(crate) fn provider_error(error: &Error) -> ProviderError {
 
 /// Whether the link itself is gone, so the next use should make another.
 pub(crate) fn link_lost(error: &Error) -> bool {
-    matches!(error, Error::Closed | Error::Link(_))
+    matches!(error, Error::Closed | Error::Link(_) | Error::Unreached(_))
         || matches!(
             error,
             Error::Transport(failure) if !matches!(failure, Failure::Permission | Failure::Timeout | Failure::NoProgress)
@@ -92,6 +92,7 @@ pub(crate) fn invalid(what: &str) -> ProviderError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bohio_client::dial::OpenError;
 
     #[test]
     fn a_nodes_answers_are_the_words_a_host_reads() {
@@ -118,6 +119,14 @@ mod tests {
             provider_error(&Error::Closed).status,
             Status::GUATIAO_ERR_GONE
         );
+    }
+
+    /// A link the host holds may dial at a use: a node it did not reach is gone, not a call that failed.
+    #[test]
+    fn a_node_that_was_not_reached_is_gone_and_asks_for_another_link() {
+        let unreached = Error::Unreached(OpenError::Failed(Vec::new()));
+        assert_eq!(provider_error(&unreached).status, Status::GUATIAO_ERR_GONE);
+        assert!(link_lost(&unreached));
     }
 
     #[test]

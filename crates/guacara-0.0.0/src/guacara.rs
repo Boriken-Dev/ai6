@@ -15,7 +15,8 @@ use guacara_api::guatiao::library::{
 use guacara_api::guatiao::schema::{SchemaRef, inline_refs, redact, validate_map};
 use guacara_api::guatiao::{Alloc, Map, Secret, Text, TryAsMut, TryAsRef, Value};
 use guacara_api::{
-    Caller, Host, ProviderInfo, Reference, SecretProvider, Stating, VaultInfo, Vaulted, Vaulting,
+    Caller, Host, Outcome, ProviderInfo, Reference, SecretProvider, Stating, VaultInfo, Vaulted,
+    Vaulting,
 };
 
 use crate::ask::Asker;
@@ -43,6 +44,16 @@ pub(crate) struct Slot {
     /// Raised when the instance was removed or replaced on one handle: another may still be using it, and nothing it
     /// reads there is kept.
     gone: AtomicBool,
+    /// The secret its `unlock_with` gave last that did not open it, so that it is not sent again and again.
+    refused: Mutex<Option<Refused>>,
+}
+
+/// A secret that did not open an instance, and what the instance answered to it.
+pub(crate) struct Refused {
+    pub(crate) secret: Secret<String>,
+    pub(crate) outcome: Outcome,
+    pub(crate) why: Option<String>,
+    pub(crate) needs_person: bool,
 }
 
 impl Slot {
@@ -51,7 +62,12 @@ impl Slot {
             settings,
             built: Mutex::new(None),
             gone: AtomicBool::new(false),
+            refused: Mutex::new(None),
         })
+    }
+
+    pub(crate) fn refused(&self) -> MutexGuard<'_, Option<Refused>> {
+        self.refused.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 

@@ -11,11 +11,12 @@ use agentic_host::environment::{
 };
 use agentic_host::exec_spawner::ExecSpawner;
 use agentic_host::files::{failure, word};
+use agentic_host::guatiao::Status;
 use agentic_host::guatiao::library::{Object, ProviderError};
 use agentic_host::model::{ExecStart, SourceInfo, TerminalOpen};
 use agentic_host::vocab;
 use agentic_host::{Directory, ExecSource, Process, ProcessSpawner, Terminal, TerminalSource};
-use bohio_proto::info::Info;
+use bohio_proto::info::{Info, SourceEntry};
 
 use crate::node::error::unsupported;
 use crate::node::files::Dir;
@@ -26,8 +27,33 @@ fn os_word(os: &str) -> String {
     os.to_owned()
 }
 
-/// What the node's programs offer and lack.
-fn exec_info(info: &Info) -> SourceInfo {
+/// The source a request without a name, or one naming `name`, is served by, among those the peer's grant reaches. The node
+/// lists none of a part whose permission the peer lacks, and asks the grant again at every `info`.
+fn granted<'a>(reached: &'a [SourceEntry], name: Option<&str>) -> Option<&'a SourceEntry> {
+    reached
+        .iter()
+        .find(|source| name.map_or(source.default, |name| source.name == name))
+}
+
+/// The reason of a part the grant does not reach, with the permission an operator allows for it.
+fn not_granted(what: &str, permission: &str) -> String {
+    format!("the peer's grant on the node does not reach its {what} (`{permission}`)")
+}
+
+/// The refusal of a part that is not described, which says why: `denied` for one the node `serves` and the peer's grant does
+/// not reach. Its status is the one of a part that is not there, either way.
+fn refused(part: &SourceInfo, serves: bool) -> ProviderError {
+    let word = if serves {
+        word::DENIED
+    } else {
+        word::UNSUPPORTED
+    };
+    let why = part.reason.as_deref().unwrap_or("it is not available");
+    ProviderError::new(Status::GUATIAO_ERR_UNSUPPORTED, &format!("{word}: {why}"))
+}
+
+/// What the node's programs offer and lack, from the source `name`.
+fn exec_info(info: &Info, name: Option<&str>) -> SourceInfo {
     let mut offers = vec![
         vocab::exec::START,
         vocab::exec::STDIN,
@@ -50,15 +76,18 @@ fn exec_info(info: &Info) -> SourceInfo {
         offers.push(vocab::exec::SIGNALS);
     }
     let source = SourceInfo::new("bohio", &offers, &lacks);
-    if info.exec.enabled {
-        source
-    } else {
+    if !info.exec.enabled {
         source.unavailable("the node runs no programs")
+    } else if granted(&info.access.exec, name).is_none() {
+        source.unavailable(&not_granted("programs", "exec"))
+    } else {
+        source
     }
 }
 
 /// What the node's files offer and lack. Confinement is the node's roots, not the directory a handle was opened at.
-fn files_info(info: &Info) -> SourceInfo {
+/// The node lists a files source for a peer that may only read or only write as well, and does not say which.
+fn files_info(info: &Info, name: Option<&str>) -> SourceInfo {
     let mut offers = vec![
         vocab::files::READ,
         vocab::files::WRITE,
@@ -85,10 +114,12 @@ fn files_info(info: &Info) -> SourceInfo {
         }
     }
     let source = SourceInfo::new("bohio", &offers, &lacks);
-    if info.filesystem.enabled {
-        source
-    } else {
+    if !info.filesystem.enabled {
         source.unavailable("the node serves no files")
+    } else if granted(&info.access.fs, name).is_none() {
+        source.unavailable(&not_granted("files", "fs.read, fs.write"))
+    } else {
+        source
     }
 }
 
@@ -108,12 +139,7 @@ fn terminal_info(info: &Info) -> SourceInfo {
         offers.push(vocab::terminal::SIGNALS);
     }
     // A shell that names a program runs on the node's default terminal source, so it has that source's line.
-    let default = info
-        .access
-        .terminal
-        .iter()
-        .find(|source| source.default)
-        .or_else(|| info.access.terminal.first());
+    let default = granted(&info.access.terminal, None);
     for word in [vocab::terminal::BREAK, vocab::terminal::LINE] {
         if default.is_some_and(|source| source.offers.iter().any(|offer| offer == word)) {
             offers.push(word);
@@ -122,10 +148,12 @@ fn terminal_info(info: &Info) -> SourceInfo {
         }
     }
     let source = SourceInfo::new("bohio", &offers, &lacks);
-    if info.shell.enabled {
-        source
-    } else {
+    if !info.shell.enabled {
         source.unavailable("the node opens no terminals")
+    } else if default.is_none() {
+        source.unavailable(&not_granted("terminals", "shell"))
+    } else {
+        source
     }
 }
 
@@ -135,7 +163,8 @@ struct Programs(Arc<Core>);
 
 impl ExecSource for Programs {
     fn describe(&self) -> Result<SourceInfo, ProviderError> {
-        Ok(exec_info(&*self.0.refresh_info()?))
+        let info = self.0.refresh_info()?;
+        Ok(exec_info(&info, self.0.settings.exec_source.as_deref()))
     }
 
     fn start(&self, request: ExecStart) -> Result<Object<dyn Process>, ProviderError> {
@@ -184,13 +213,21 @@ impl Remote {
         )
         // The node ends a program's tree when its stream closes, which is what ends with the host's link.
         .ends_with_host(true);
-        if info.shell.enabled {
+        if terminal_info(info).available {
             spawner = spawner.terminal(Arc::new(Terminals(Arc::clone(&self.core))));
         }
         if let Some(state) = &self.core.settings.state_dir {
             spawner = spawner.state_dir(Dir::open(&self.core, state)?);
         }
         Ok(spawner)
+    }
+
+    fn exec_info(&self, info: &Info) -> SourceInfo {
+        exec_info(info, self.core.settings.exec_source.as_deref())
+    }
+
+    fn files_info(&self, info: &Info) -> SourceInfo {
+        files_info(info, self.core.settings.files_source.as_deref())
     }
 
     fn info_or(&self, what: &str) -> Result<Arc<Info>, ProviderError> {
@@ -250,7 +287,7 @@ impl Environment for Remote {
             .collect();
         described.local = false;
         described.state = State::Ready;
-        let exec = exec_info(&info);
+        let exec = self.exec_info(&info);
         if exec.available {
             match self
                 .build_spawner(&info)
@@ -263,7 +300,7 @@ impl Environment for Remote {
             }
             described.exec = Some(exec);
         }
-        let files = files_info(&info);
+        let files = self.files_info(&info);
         if files.available {
             described.files = Some(files);
         }
@@ -287,29 +324,36 @@ impl Environment for Remote {
 
     fn spawner(&self) -> Result<Object<dyn ProcessSpawner>, ProviderError> {
         let info = self.info_or("spawner")?;
-        if !info.exec.enabled {
-            return Err(unsupported("the node runs no programs"));
+        let exec = self.exec_info(&info);
+        if !exec.available {
+            return Err(refused(&exec, info.exec.enabled));
         }
         Ok(self.build_spawner(&info)?.into_object())
     }
 
     fn start(&self, request: ExecStart) -> Result<Object<dyn Process>, ProviderError> {
-        if !self.info_or("start")?.exec.enabled {
-            return Err(unsupported("the node runs no programs"));
+        let info = self.info_or("start")?;
+        let exec = self.exec_info(&info);
+        if !exec.available {
+            return Err(refused(&exec, info.exec.enabled));
         }
         crate::node::exec::start(&self.core, &request)
     }
 
     fn open_dir(&self, path: &str) -> Result<Object<dyn Directory>, ProviderError> {
-        if !self.info_or("open_dir")?.filesystem.enabled {
-            return Err(unsupported("the node serves no files"));
+        let info = self.info_or("open_dir")?;
+        let files = self.files_info(&info);
+        if !files.available {
+            return Err(refused(&files, info.filesystem.enabled));
         }
         Dir::open(&self.core, path)
     }
 
     fn open_terminal(&self, request: TerminalOpen) -> Result<Object<dyn Terminal>, ProviderError> {
-        if !self.info_or("open_terminal")?.shell.enabled {
-            return Err(unsupported("the node opens no terminals"));
+        let info = self.info_or("open_terminal")?;
+        let terminal = terminal_info(&info);
+        if !terminal.available {
+            return Err(refused(&terminal, info.shell.enabled));
         }
         crate::node::terminal::open(&self.core, &request)
     }

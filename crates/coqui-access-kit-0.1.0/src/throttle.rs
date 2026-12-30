@@ -228,14 +228,31 @@ pub struct Refused {
     /// How long to wait before answering: `refusal_s`, or nothing for [`Limit::Held`], whose
     /// point is that nothing more waits.
     pub answer_in: Duration,
-    /// How long until the limit lets a try through again if nobody makes one before, for a
-    /// `Retry-After`: until enough of the failures it counted have left their window, never
-    /// zero. For [`Limit::Held`], which counts nothing, the longest a held try waits. Another
-    /// limit may still refuse then.
+    /// How long until the limit lets a try through again if nobody makes one before: until
+    /// enough of the failures it counted have left their window, never zero. For
+    /// [`Limit::Held`], which counts nothing, the longest a held try waits. Another limit may
+    /// still refuse then.
     ///
-    /// After [`Limit::AccountAll`], [`Limit::Network`] and [`Limit::Unknown`] it tells when
-    /// other people's tries were made; say the whole window there if visitors should not know.
+    /// Unless [`own_tries`](Refused::own_tries), it tells when tries were made that may be
+    /// other people's: a visitor is told [`tell_in`](Refused::tell_in).
     pub clears_in: Duration,
+    /// Whether nothing but tries from the visitor's own address or device was counted, so
+    /// that `clears_in` tells them nothing about others (whoever shares the address counts as
+    /// the visitor). `true` for [`Limit::Held`] too, which counts nobody's tries.
+    ///
+    /// `false` for [`Limit::Network`], [`Limit::AccountAll`], [`Limit::Unknown`],
+    /// [`Limit::Person`] and [`Limit::PersonDay`], and for [`Limit::Account`] on a record
+    /// visitors share: no address known, or no room for one.
+    pub own_tries: bool,
+}
+
+impl Refused {
+    /// The `Retry-After` a visitor may be told: `clears_in` when
+    /// [`own_tries`](Refused::own_tries), else `None`, for which a host sends none or a fixed
+    /// time such as the whole window.
+    pub fn tell_in(&self) -> Option<Duration> {
+        self.own_tries.then_some(self.clears_in)
+    }
 }
 
 /// A try that was let through. It counts as a failure until it is given to
@@ -604,6 +621,8 @@ type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
 struct Reached {
     limit: Limit,
     until: i64,
+    /// [`Refused::own_tries`], as the record's [`Rule`] says.
+    own_tries: bool,
 }
 
 impl Reached {
@@ -618,14 +637,16 @@ impl Reached {
         Some(Self {
             limit,
             until: last.saturating_add(horizon),
+            own_tries: false,
         })
     }
 
     /// `limit`, reached for a whole `horizon` from `now`.
-    fn for_all_of(limit: Limit, now: i64, horizon: i64) -> Self {
+    fn for_all_of(limit: Limit, now: i64, horizon: i64, own_tries: bool) -> Self {
         Self {
             limit,
             until: now.saturating_add(horizon),
+            own_tries,
         }
     }
 
@@ -633,8 +654,8 @@ impl Reached {
     fn both(first: Option<Self>, second: Option<Self>) -> Option<Self> {
         match (first, second) {
             (Some(first), Some(second)) => Some(Self {
-                limit: first.limit,
                 until: first.until.max(second.until),
+                ..first
             }),
             (first, second) => first.or(second),
         }
@@ -661,6 +682,8 @@ struct Rule<'a> {
     check: &'a dyn Fn(&[Tried]) -> Option<Reached>,
     /// Whether the record counts against `records_most`.
     bounded: bool,
+    /// Whether the record holds the tries of the visitor's own address or device alone.
+    own_tries: bool,
 }
 
 /// The failures inside a window, and the limits they are held to. See the module.
@@ -793,6 +816,7 @@ impl Throttle {
             limit: reached.limit,
             answer_in: Duration::from_secs(answer_s),
             clears_in: Duration::from_secs(clears_s.max(1)),
+            own_tries: reached.own_tries,
         }
     }
 
@@ -919,7 +943,12 @@ impl Throttle {
             return step;
         }
         self.count_in(&self.local, false, now, key, account, rule)
-            .unwrap_or(Step::Refused(Reached::for_all_of(Limit::Held, now, 0)))
+            .unwrap_or(Step::Refused(Reached::for_all_of(
+                Limit::Held,
+                now,
+                0,
+                true,
+            )))
     }
 
     fn count_in(
@@ -955,7 +984,10 @@ impl Throttle {
                     })
                     .unwrap_or_default();
                 if let Some(reached) = (rule.check)(&tries) {
-                    step = Some(Step::Refused(reached));
+                    step = Some(Step::Refused(Reached {
+                        own_tries: rule.own_tries,
+                        ..reached
+                    }));
                     return Ok(None);
                 }
                 tries.push(tried.clone());
@@ -1052,6 +1084,7 @@ impl Throttle {
                 horizon: window,
                 check: &check,
                 bounded: false,
+                own_tries: true,
             };
             // With the account, so its unlock finds the record.
             let key = format!("device:{}", device.id);
@@ -1063,7 +1096,7 @@ impl Throttle {
                 }),
                 Step::Refused(reached) => Err(self.refused(reached, now)),
                 Step::Full => {
-                    Err(self.refused(Reached::for_all_of(Limit::Device, now, window), now))
+                    Err(self.refused(Reached::for_all_of(Limit::Device, now, window, true), now))
                 }
             };
         }
@@ -1085,6 +1118,7 @@ impl Throttle {
             horizon: window,
             check: &shared_budget,
             bounded: false,
+            own_tries: false,
         };
 
         // The address, by method: one record decides and counts `per_account` and
@@ -1104,6 +1138,7 @@ impl Throttle {
                     horizon: window,
                     check: &check,
                     bounded: true,
+                    own_tries: true,
                 };
                 match self.count_on(
                     now,
@@ -1131,7 +1166,8 @@ impl Throttle {
             Step::Counted(one) => counted.push(one),
             Step::Refused(reached) => return Err(self.refused(reached, now)),
             Step::Full => {
-                return Err(self.refused(Reached::for_all_of(Limit::Unknown, now, window), now));
+                let reached = Reached::for_all_of(Limit::Unknown, now, window, false);
+                return Err(self.refused(reached, now));
             }
         }
 
@@ -1144,6 +1180,7 @@ impl Throttle {
                 horizon: window,
                 check: &check,
                 bounded: true,
+                own_tries: false,
             };
             match self.count_on(now, &format!("net:{method}:{network}"), None, &rule) {
                 Step::Counted(one) => counted.push(one),
@@ -1169,6 +1206,7 @@ impl Throttle {
                 horizon: window,
                 check: &check,
                 bounded: true,
+                own_tries: false,
             };
             match self.count_on(now, &format!("all:{account}"), None, &rule) {
                 Step::Counted(one) => {
@@ -1189,7 +1227,7 @@ impl Throttle {
             if self.held.fetch_add(1, Ordering::SeqCst) >= count(limits.held_most) {
                 self.held.fetch_sub(1, Ordering::SeqCst);
                 self.give_back(&counted);
-                return Err(self.refused(Reached::for_all_of(Limit::Held, now, 0), now));
+                return Err(self.refused(Reached::for_all_of(Limit::Held, now, 0, true), now));
             }
             held = Some(self.held.clone());
         }
@@ -1227,6 +1265,7 @@ impl Throttle {
             horizon: day,
             check: &check,
             bounded: false,
+            own_tries: false,
         };
         match self.count_on(now, &format!("person:{}", self.digest(person)), None, &rule) {
             Step::Counted(one) => Ok(Attempt {
@@ -1235,7 +1274,9 @@ impl Throttle {
                 held: None,
             }),
             Step::Refused(reached) => Err(self.refused(reached, now)),
-            Step::Full => Err(self.refused(Reached::for_all_of(Limit::Person, now, window), now)),
+            Step::Full => {
+                Err(self.refused(Reached::for_all_of(Limit::Person, now, window, false), now))
+            }
         }
     }
 
@@ -1255,21 +1296,24 @@ impl Throttle {
             format!("person:code:{}", &person[..32]),
             Limit::Person,
             count(self.limits.per_person),
+            false,
         )];
         if let Some(address) = address {
             budgets.push((
                 format!("addr:code:{}", addresses(address).0),
                 Limit::Address,
                 count(self.limits.per_address),
+                true,
             ));
         }
         let mut counted = Vec::new();
-        for (key, limit, most) in budgets {
+        for (key, limit, most, own_tries) in budgets {
             let check = |tries: &[Tried]| Reached::of(limit, times(tries), most, window);
             let rule = Rule {
                 horizon: window,
                 check: &check,
                 bounded: false,
+                own_tries,
             };
             let reached = match self.count_on(now, &key, None, &rule) {
                 Step::Counted(one) => {
@@ -1277,7 +1321,7 @@ impl Throttle {
                     continue;
                 }
                 Step::Refused(reached) => reached,
-                Step::Full => Reached::for_all_of(limit, now, window),
+                Step::Full => Reached::for_all_of(limit, now, window, own_tries),
             };
             self.give_back(&counted);
             return Err(self.refused(reached, now));

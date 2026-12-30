@@ -54,7 +54,7 @@ For a compact, checked-in contract covering public names, defaults and caveats, 
 | Public API | Purpose |
 | --- | --- |
 | `FileUpdate` | Read, change and replace a file as one step under a lock |
-| `Document` (feature `edit`) | TOML text edited in place: `set`, `merge`, `remove`, `to_text` |
+| `Document` (feature `edit`) | TOML text edited in place: `set`, `merge`, `remove`, `rename`, `to_text` |
 | `Formats::edit_file` (feature `edit`) | A TOML file edited in place through a `FileUpdate` |
 
 ## Platform locations
