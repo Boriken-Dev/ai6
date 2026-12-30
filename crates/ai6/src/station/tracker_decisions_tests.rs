@@ -243,7 +243,7 @@ fn an_approve_from_a_listed_approver_decides_and_is_audited_with_the_comment() {
     // The command is not a message for the Agent, and polling again decides nothing twice.
     let stored = world.registry.issue_replies("m1").unwrap();
     assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0].state, ReplyState::Ignored);
+    assert_eq!(stored[0].state, ReplyState::Withheld);
     assert!(stored[0].body.is_empty());
     world.poll();
     assert_eq!(world.audited("green_ink.approved").len(), 1);
@@ -288,7 +288,7 @@ fn a_command_from_anyone_else_decides_nothing_and_is_audited_as_refused() {
             .issue_replies("m1")
             .unwrap()
             .iter()
-            .all(|reply| reply.state == ReplyState::Ignored && reply.body.is_empty())
+            .all(|reply| reply.state == ReplyState::Withheld && reply.body.is_empty())
     );
 }
 
