@@ -15,6 +15,7 @@ use ai6::RegistryBackend;
 use ai6::directorates::m::theaters::{NodeAccess, Theater, TheaterAccess, Theaters};
 use ai6::directorates::q::transport::{RunSpec, TransportClient};
 use ai6::directorates::registry::store::FileRegistry;
+use ai6::private_file::open_link_key;
 use ai6::station::node::key;
 use ai6::station::node::theater::RegistryNodes;
 use ai6::station::plugins::Plugins;
@@ -61,8 +62,7 @@ impl Machine {
 
     /// Serves the node where it last listened, with the key it had.
     fn come(&mut self) {
-        let identity =
-            Identity::open_or_create(&self.home.path().join("node.key"), Method::DEFAULT).unwrap();
+        let identity = open_link_key(&self.home.path().join("node.key"), Method::DEFAULT).unwrap();
         self.id = identity.peer_id();
         let mut config = NodeConfig::default();
         config.link.recheck = Span(Duration::from_millis(300));

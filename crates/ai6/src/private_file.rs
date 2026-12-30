@@ -125,10 +125,11 @@ pub fn open_link_key(
 ) -> Result<cabuya::auth::Identity, cabuya::Error> {
     use cabuya::auth::Identity;
 
+    let (folder, name) = coqui_peer::storage::Folder::of_file(path)?;
     open_or_create(
         path,
         || {
-            Identity::read(path)?
+            Identity::read(&folder, &name)?
                 .map(|found| found.of_method(method))
                 .transpose()
         },
@@ -144,7 +145,7 @@ pub fn open_link_key(
             .map_err(cabuya::Error::Identity)?;
             Ok((key, text))
         },
-        |error| cabuya::Error::Identity(format!("the key file cannot be written: {error}")),
+        cabuya::Error::Io,
     )
 }
 

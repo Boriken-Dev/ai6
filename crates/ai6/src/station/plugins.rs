@@ -18,6 +18,7 @@ use ai6_api::account::{Ai6AccountProvider, NativeAccountProvider};
 use coqui_access_kit::{CacheOptions, Cached};
 use coqui_acp_api::AccountProvider;
 use coqui_peer::PeerId;
+use coqui_peer::storage::{Access, Folder, Storage as _};
 use guatiao::library::{
     Checked, Declared, Instance, Kind, KindMismatch, LoadError, Order, Placement, Registry, Role,
     SearchPath, Verify, bundle_binary, probe, scan_path_with,
@@ -2830,11 +2831,8 @@ impl PublisherSigner {
         let sha256 = sources::pinned_sha256(path)?;
         let signature = self.0.sign(&publisher_message(&file, &sha256));
         let written = path.with_file_name(format!("{file}.sig"));
-        coqui_peer::file::replace(
-            &written,
-            signature.as_ref(),
-            coqui_peer::file::Access::Default,
-        )?;
+        let (folder, name) = Folder::of_file(&written)?;
+        folder.replace(&name, signature.as_ref(), Access::Default)?;
         Ok(written)
     }
 }
