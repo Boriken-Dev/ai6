@@ -51,6 +51,41 @@ impl SecretSet {
     }
 }
 
+/// Where text still being written may be cut so that no value of `secrets` lies across the cut:
+/// the length of the start of `text` that holds each value whole or not at all and does not end
+/// with the beginning of one. What follows it is to be read with what comes next. For a cleaner
+/// that takes values out of one piece at a time.
+#[must_use]
+pub fn cut_before_secret<'a>(text: &str, secrets: impl IntoIterator<Item = &'a str>) -> usize {
+    let text = text.as_bytes();
+    let secrets: Vec<&[u8]> = secrets
+        .into_iter()
+        .filter(|secret| !secret.is_empty())
+        .map(str::as_bytes)
+        .collect();
+    let mut cut = secrets
+        .iter()
+        .filter_map(|secret| {
+            (1..secret.len().min(text.len() + 1))
+                .rev()
+                .find(|&begun| text.ends_with(&secret[..begun]))
+                .map(|begun| text.len() - begun)
+        })
+        .min()
+        .unwrap_or(text.len());
+    // A whole value that lies across the cut stays on the far side of it.
+    while let Some(start) = secrets
+        .iter()
+        .filter_map(|secret| {
+            (cut.saturating_sub(secret.len() - 1)..cut).find(|&at| text[at..].starts_with(secret))
+        })
+        .min()
+    {
+        cut = start;
+    }
+    cut
+}
+
 /// Where links and images may point.
 #[derive(Debug, Clone, Default)]
 pub struct LinkRule {
@@ -310,6 +345,23 @@ pub fn check_person(text: &str, max_bytes: Limit) -> Result<String, Refusal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cut_leaves_each_secret_whole_on_one_side() {
+        let secrets = ["abcd", "cdef", ""];
+        let cut = |text: &str| cut_before_secret(text, secrets);
+        assert_eq!(cut("nothing here"), 12);
+        // The beginning of one, however much of it.
+        assert_eq!(cut("say ab"), 4);
+        assert_eq!(cut("say abc"), 4);
+        // A whole one stays in the part that is cleaned now.
+        assert_eq!(cut("say abcd."), 9);
+        // One that ends as another begins: neither is cut through.
+        assert_eq!(cut("say abcde"), 4);
+        assert_eq!(cut("say abcdef!"), 11);
+        assert_eq!(cut("éé c"), 5);
+        assert_eq!(cut_before_secret("abc", std::iter::empty::<&str>()), 3);
+    }
 
     #[test]
     fn a_refused_call_s_target_is_screened_and_cut() {

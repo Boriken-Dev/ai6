@@ -1111,8 +1111,9 @@ when the handler's event carries one.
 
 The values of the secrets the Station issued to the Run (its environment, at least
 `[secrets] min_matched_bytes` long) are replaced in the ledger and the header records how many
-(`[ledger] redact_issued_secrets`, on). Turning it off keeps them as the Run saw them and the
-Station reports it at start. Nothing else is altered.
+(`[ledger] redact_issued_secrets`, on), one that arrives across two pieces of an answer too.
+Turning it off keeps them as the Run saw them and the Station reports it at start. Nothing else is
+altered.
 
 The ledger keeps its newest 64 MiB, dropping the oldest whole turns, and the Registry 2,000 of
 them (`[registry.limits.ledgers]` `ledger_bytes`, `ledgers`; `line_bytes` bounds one line, which a

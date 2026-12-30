@@ -5633,6 +5633,7 @@ pub fn ai6::directorates::q::outbound::SecretSet::new(impl core::iter::traits::c
 pub fn ai6::directorates::q::outbound::SecretSet::redact(&self, &str) -> alloc::string::String
 pub fn ai6::directorates::q::outbound::check(&str, &ai6::directorates::q::outbound::SecretSet, &ai6::directorates::q::outbound::LinkRule, ai6_api::limit::Limit, ai6::directorates::m::issues::OnSecret) -> core::result::Result<alloc::string::String, ai6::directorates::q::outbound::Refusal>
 pub fn ai6::directorates::q::outbound::check_person(&str, ai6_api::limit::Limit) -> core::result::Result<alloc::string::String, ai6::directorates::q::outbound::Refusal>
+pub fn ai6::directorates::q::outbound::cut_before_secret<'a>(&str, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> usize
 pub fn ai6::directorates::q::outbound::mask(&str, &ai6::directorates::q::outbound::SecretSet) -> alloc::string::String
 pub fn ai6::directorates::q::outbound::screen_target(&str, ai6_api::limit::Limit) -> alloc::string::String
 pub mod ai6::directorates::q::overlays

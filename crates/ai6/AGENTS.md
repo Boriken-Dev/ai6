@@ -4913,6 +4913,9 @@ six bytes are not matched) and credential shapes (`ghp_`/`gho_`/`ghs_`, `github_
 `[redacted]` instead. `Refusal::rule()` names the rule, never a value. Mentions come back in backticks.
 `check_person(text, max_bytes)` is what a person's own text passes: empty, too long, invisible
 characters and credential shapes are refused; links and mentions are theirs.
+`cut_before_secret(text, secrets) -> usize` is for a cleaner that takes secret values out of one piece of a
+text still being written at a time: the length of the start of `text` that holds each of `secrets` whole or not at
+all and does not end with the beginning of one; clean that, and read the rest with what comes next.
 
 On the Station, the issue tools live on the Run's Cable MCP endpoint (`issues`, `issue_read`,
 `issue_comment`, `issue_request_info`, `issue_update`, `issue_link`; `station::server::issues`):

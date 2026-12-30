@@ -27,6 +27,7 @@ use coqui_acp_provider::{
 use serde::Serialize;
 
 use super::{DaemonState, unix_now};
+use crate::directorates::q::outbound::cut_before_secret;
 use crate::directorates::registry::ledgers::{LedgerWrite, RunLedgerStore};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::section_00::agent::StartLedger;
@@ -98,6 +99,9 @@ pub(super) struct MissionLedger {
     facts: Option<TurnFacts>,
     /// Its Run ended: the next one writing into it brings secrets of its own.
     ended: bool,
+    /// The end of the agent's text that could begin a secret, with its Run and time: redaction
+    /// reads one line at a time, so it is written with what follows it.
+    split: Option<(Option<String>, String, f64)>,
 }
 
 /// What one write carries, taken out of its ledger so that the Registry is written without the
@@ -164,6 +168,7 @@ impl MissionLedger {
             redactions: None,
             facts: None,
             ended: false,
+            split: None,
         };
         ledger.header.created_at = Some(stamp(unix_now()));
         match store.run_ledger(mission) {
@@ -238,7 +243,7 @@ impl MissionLedger {
         match event.kind.as_str() {
             TEXT_EVENT => {
                 if let Some(text) = event.text.as_deref().filter(|text| !text.is_empty()) {
-                    self.push(run, message_chunk(text), at);
+                    self.say(run, text, at);
                 }
             }
             TOOL_EVENT => {
@@ -306,7 +311,39 @@ impl MissionLedger {
         }
     }
 
+    /// Queues `text` of the agent's, but for an end that a secret could begin.
+    fn say(&mut self, run: Option<&str>, text: &str, at: f64) {
+        if self.redactor.is_none() {
+            self.push(run, message_chunk(text), at);
+            return;
+        }
+        let mut said = match self.split.take() {
+            Some((of, held, _)) if of.as_deref() == run => held + text,
+            other => {
+                self.split = other;
+                self.write_split();
+                text.to_owned()
+            }
+        };
+        let cut = cut_before_secret(&said, self.secrets.iter().map(String::as_str));
+        let rest = said.split_off(cut);
+        if !said.is_empty() {
+            self.write_line(run, message_chunk(&said), None, at);
+        }
+        if !rest.is_empty() {
+            self.split = Some((run.map(str::to_owned), rest, at));
+        }
+    }
+
+    /// Queues what [`MissionLedger::say`] kept back: nothing of the agent's text follows it.
+    fn write_split(&mut self) {
+        if let Some((run, text, at)) = self.split.take() {
+            self.write_line(run.as_deref(), message_chunk(&text), None, at);
+        }
+    }
+
     fn end(&mut self, run: Option<&str>, stop: Stop, error: Option<String>, at: f64) {
+        self.write_split();
         let facts = self.facts.take();
         if self.open {
             let record = facts
@@ -329,6 +366,18 @@ impl MissionLedger {
 
     /// [`MissionLedger::push`] of a line whose `_meta` also holds what the harness said of the turn it ends.
     fn push_with(
+        &mut self,
+        run: Option<&str>,
+        line: Line,
+        turn: Option<&coqui_acp_history::TurnRecord>,
+        at: f64,
+    ) {
+        self.write_split();
+        self.write_line(run, line, turn, at);
+    }
+
+    /// [`MissionLedger::push_with`], leaving what was kept back of the agent's text where it is.
+    fn write_line(
         &mut self,
         run: Option<&str>,
         mut line: Line,
@@ -963,6 +1012,7 @@ impl LedgerBook {
             && let Held::Open(ledger) = &mut *held
         {
             ledger.ended = true;
+            ledger.write_split();
         }
         slot.write_batch(store, |_| true);
         // It stays when it holds lines still: ones the Registry refused, or a later Run's.
@@ -1517,6 +1567,70 @@ mod tests {
         let held = registry.run_ledger(MISSION).unwrap().unwrap();
         assert!(held.text().contains(secret));
         assert!(held.document().unwrap().header.redacted.is_none());
+    }
+
+    #[test]
+    fn a_secret_that_lies_across_two_pieces_is_redacted() {
+        let secret = "tok-0123456789abcdef";
+        let directory = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(directory.path());
+        let mut ledger = opened(&registry, &[secret], &settings(1));
+        ledger.prompt(Some("run-1"), "use it", 1.0);
+        ledger.event(Some("run-1"), &text("the token is tok-012345"), 2.0);
+        // A batch is written between the two pieces.
+        ledger.write(&registry, 2.0);
+        ledger.event(Some("run-1"), &text("6789abcdef, see tok-"), 2.0);
+        ledger.event(Some("run-1"), &tool("Read"), 2.0);
+        ledger.event(Some("run-1"), &text("and tok-01"), 2.0);
+        ledger.event(Some("run-1"), &done(), 2.0);
+        ledger.write(&registry, 3.0);
+        let held = registry.run_ledger(MISSION).unwrap().unwrap();
+        let all = held.text();
+        assert!(!all.contains("tok-012345"), "{all}");
+        assert!(!all.contains("6789abcdef"), "{all}");
+        let document = held.document().unwrap();
+        assert_eq!(document.header.redacted.map(|mark| mark.replaced), Some(1));
+        // What could have begun a secret and did not is written, where it was said.
+        assert_eq!(
+            told(&all),
+            "the token is [redacted], see tok-<tool>and tok-01",
+            "{all}"
+        );
+        assert!(all.lines().last().unwrap().contains("turn_end"), "{all}");
+    }
+
+    /// What a ledger's text says, in order: each message's words, and `<tool>` for a call.
+    fn told(all: &str) -> String {
+        all.lines()
+            .filter_map(|line| {
+                let line: Value = serde_json::from_str(line).ok()?;
+                let update = &line["params"]["update"];
+                match update["sessionUpdate"].as_str()? {
+                    "tool_call" => Some("<tool>".to_owned()),
+                    _ => update["content"]["text"].as_str().map(str::to_owned),
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn what_was_held_for_a_secret_is_written_when_the_run_ends() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(directory.path());
+        let mut ledger = opened(&registry, &["tok-0123456789abcdef"], &settings(32));
+        ledger.prompt(Some("run-1"), "use it", 1.0);
+        ledger.event(Some("run-1"), &text("cut off at tok-01"), 2.0);
+        let book = LedgerBook::default();
+        book.missions.lock().unwrap().insert(
+            MISSION.to_owned(),
+            Arc::new(Slot {
+                held: Mutex::new(Held::Open(Box::new(ledger))),
+                ..Slot::default()
+            }),
+        );
+        book.close_in(&registry, MISSION);
+        let all = registry.run_ledger(MISSION).unwrap().unwrap().text();
+        assert_eq!(told(&all), "cut off at tok-01", "{all}");
     }
 
     #[test]
