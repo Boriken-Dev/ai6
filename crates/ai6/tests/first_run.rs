@@ -3,14 +3,29 @@
 //! nothing), driven only through `ai6ctl` and the gateway, the way a person starting from
 //! `docs/getting-started.md` would. Needs the workspace built first:
 //! `cargo build --workspace --all-features --lib --bins --examples`.
+//!
+//! One walk, run on each store the Registry can be kept in: SQLite, a directory of files, and
+//! PostgreSQL when `AI6_TEST_POSTGRES_URL` names a server whose user may create schemas.
 #![cfg(feature = "cli")]
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use ai6::directorates::registry::backend;
+
 #[path = "../src/test_binaries.rs"]
 mod test_binaries;
+
+/// Where a walk's Registry is kept.
+#[derive(Clone, Copy)]
+enum Store {
+    Sqlite,
+    Files,
+    Postgres,
+}
+
+const POSTGRES_URL_ENV: &str = "AI6_TEST_POSTGRES_URL";
 
 /// How long a condition is waited for: it only ever ends the wait early.
 const PATIENCE: Duration = Duration::from_secs(100);
@@ -94,7 +109,6 @@ impl Drop for Running {
 
 /// The host: an empty home, the laid-out package, a repository and a `PATH` with a harness on it.
 struct Host {
-    root: tempfile::TempDir,
     package: PathBuf,
     repository: PathBuf,
     harness: PathBuf,
@@ -103,12 +117,17 @@ struct Host {
     station_port: u16,
     /// A person's token and the Missions filed, so a failure can say what they were doing.
     seen: std::cell::RefCell<(String, Vec<String>)>,
+    /// The UIDs of the Missions filed.
+    filed: std::cell::RefCell<Vec<String>>,
     /// The two programs of the package, owned here so that a failed wait is described (below)
     /// while they still run, before they are ended.
     began: Instant,
     said: std::cell::RefCell<std::collections::BTreeMap<String, String>>,
     gateway: std::cell::RefCell<Option<Running>>,
     station: std::cell::RefCell<Option<Running>>,
+    /// Dropped after the programs that use them.
+    schema: Option<coqui_db::testing::TestSchema>,
+    root: tempfile::TempDir,
 }
 
 impl Host {
@@ -166,7 +185,6 @@ impl Host {
             std::fs::create_dir_all(root.path().join(directory)).unwrap();
         }
         Self {
-            root,
             package,
             repository,
             harness,
@@ -178,7 +196,45 @@ impl Host {
             said: std::cell::RefCell::default(),
             gateway: std::cell::RefCell::default(),
             station: std::cell::RefCell::default(),
+            filed: std::cell::RefCell::default(),
+            schema: None,
+            root,
         }
+    }
+
+    /// Writes the bootstrap file as a person who wants `store` writes it, and answers where the
+    /// Registry then is; `None` for PostgreSQL with no server named. The gateway's `listen` is
+    /// there only because a test cannot take the default port.
+    fn keep_in(&mut self, store: Store) -> Option<String> {
+        let config = self.dir("config").join("ai6");
+        std::fs::create_dir_all(&config).unwrap();
+        let absolute = |path: PathBuf| path.display().to_string().replace('\\', "/");
+        let database = format!("sqlite:{}", absolute(config.join("ai6.db")));
+        let (provider, registry) = match store {
+            Store::Sqlite => (database, None),
+            // A directory of configuration files takes no change, so a first start could write
+            // nothing there: the configuration stays in the database, the Registry in files.
+            Store::Files => (database, Some(absolute(self.dir("registry")))),
+            Store::Postgres => {
+                let server = std::env::var(POSTGRES_URL_ENV)
+                    .ok()
+                    .filter(|url| !url.trim().is_empty())?;
+                let schema = coqui_db::testing::TestSchema::create(&server)
+                    .unwrap_or_else(|error| panic!("{POSTGRES_URL_ENV} cannot be used: {error}"));
+                let location = schema.location().as_str().to_owned();
+                self.schema = Some(schema);
+                (location, None)
+            }
+        };
+        let mut file = format!(
+            "[unex]\nlisten = \"127.0.0.1:{}\"\n\n[provider]\nlocation = '{provider}'\n",
+            self.gateway_port
+        );
+        if let Some(directory) = &registry {
+            file.push_str(&format!("\n[registry]\nlocation = '{directory}'\n"));
+        }
+        std::fs::write(config.join("ai6.cfg"), file).unwrap();
+        Some(registry.unwrap_or(provider))
     }
 
     fn dir(&self, name: &str) -> PathBuf {
@@ -385,6 +441,12 @@ fn file_mission(host: &Host, token: &str, title: &str, prompt: &str) -> String {
         .unwrap_or_else(|| panic!("no Mission handle in {filed:?}"))
         .to_owned();
     eprintln!("filed: {filed}");
+    let uid = filed
+        .split_once('(')
+        .and_then(|(_, rest)| rest.split_once(')'))
+        .unwrap_or_else(|| panic!("no Mission UID in {filed:?}"))
+        .0;
+    host.filed.borrow_mut().push(uid.to_owned());
     host.seen.borrow_mut().1.push(mission.clone());
     mission
 }
@@ -416,25 +478,29 @@ fn assert_committed(host: &Host, file: &str) {
 }
 
 #[test]
-fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_killed_station() {
-    let host = Host::new();
-    // The only setting: where the gateway listens (a test cannot take the default port) and that
-    // the records are kept in a SQLite file the Station can write its first records to.
-    let config = host.dir("config").join("ai6");
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(
-        config.join("ai6.cfg"),
-        format!(
-            "[unex]\nlisten = \"127.0.0.1:{}\"\n\n[provider]\nlocation = 'sqlite:{}'\n",
-            host.gateway_port,
-            config
-                .join("ai6.db")
-                .display()
-                .to_string()
-                .replace('\\', "/")
-        ),
-    )
-    .unwrap();
+fn a_first_run_verifies_and_recovers_on_sqlite() {
+    walk(Store::Sqlite);
+}
+
+#[test]
+fn a_first_run_verifies_and_recovers_on_the_file_registry() {
+    walk(Store::Files);
+}
+
+#[test]
+fn a_first_run_verifies_and_recovers_on_postgres() {
+    walk(Store::Postgres);
+}
+
+/// The first run with its records in `store`: a Mission verified, a killed Run and a killed
+/// Station recovered.
+fn walk(store: Store) {
+    let began = Instant::now();
+    let mut host = Host::new();
+    let Some(registry) = host.keep_in(store) else {
+        eprintln!("skipped the first run on PostgreSQL: {POSTGRES_URL_ENV} is not set");
+        return;
+    };
     let station_args = [
         "serve".to_owned(),
         "--listen".to_owned(),
@@ -548,4 +614,14 @@ fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_kille
             (!alive(pid)).then_some(())
         });
     }
+
+    // 7. The records are in the store the walk was given.
+    let registry = backend::open(&registry).unwrap();
+    let seeded = registry.list_audit_by_action("config.seeded", 10).unwrap();
+    assert!(!seeded.is_empty(), "no audit row of the first start");
+    for uid in host.filed.borrow().iter() {
+        let runs = registry.mission_runs(uid).unwrap();
+        assert!(!runs.is_empty(), "no Run record of the Mission {uid}");
+    }
+    eprintln!("the walk took {:.1}s", began.elapsed().as_secs_f64());
 }
