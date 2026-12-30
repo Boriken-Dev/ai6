@@ -83,9 +83,9 @@ pub struct NodeAccess {
     pub through: Option<String>,
 }
 
-/// The endpoints a Theater's node may listen at. `stdio://` is not one: the Station would run a
-/// program that a Theater's record names.
-const NODE_SCHEMES: [&str; 6] = ["tcp", "ws", "wss", "webtransport", "pipe", "serial"];
+/// The endpoints a Theater's node may listen at. `stdio://` and `serial://` are not: the Station
+/// would run a program, or open a device, that a Theater's record names.
+const NODE_SCHEMES: [&str; 5] = ["tcp", "ws", "wss", "webtransport", "pipe"];
 /// The endpoints another node carries a link to.
 const CARRIED_SCHEMES: [&str; 2] = ["tcp", "pipe"];
 
@@ -1810,6 +1810,7 @@ mod node_tests {
             ("", &*id(), None, "must begin with"),
             ("build.example:7000", &id(), None, "must begin with"),
             ("stdio://bohio serve", &id(), None, "must begin with"),
+            ("serial:///dev/ttyUSB0", &id(), None, "must begin with"),
             (
                 "tcp://user:hidden@build.example:7000",
                 &id(),

@@ -214,7 +214,7 @@ access = { node = { endpoint = "tcp://192.0.2.5:7000", server = "sha256:…", th
 
 | Key | Meaning |
 | --- | --- |
-| `endpoint` | Where the node listens: `tcp://`, `ws://`, `wss://`, `webtransport://`, `pipe://` or `serial://`. `stdio://` is refused, since the Station would run a program that a record names, and so is an address with a user or password in it. A host name is looked up on the Station |
+| `endpoint` | Where the node listens: `tcp://`, `ws://`, `wss://`, `webtransport://` or `pipe://`. `stdio://` and `serial://` are refused, since the Station would run a program or open a device that a record names, and so is an address with a user or password in it. A host name is looked up where the endpoint is dialed: by the Station, or by the carrying node with `through` |
 | `server` | The id the node must prove, always named: `sha256:` and 64 hex digits, as `bohio id` prints it there. A node that proves another is refused, whatever carries the link. The id of a Station's node is refused: that host is `access = { station = "<id>" }` |
 | `through` | The Theater whose node carries the link, when the Station cannot dial the endpoint itself: one whose access is `station` or `node`, which may name a further one. The endpoint is then `tcp://` or `pipe://`, as that Theater's machine reaches it |
 
@@ -229,9 +229,9 @@ Until it is granted, the Theater is unreachable and the reason holds the command
 
 With `through`, the carrying node must also grant this Station `forward.connect` and a rule for the
 endpoint: `connect = ["192.0.2.5:7000"]` in its `[peer."sha256:…".forward]` table, or `forward_connect`
-of the [grant](bohio-node.md#the-stations-bohio-node) when it is a Station's. The rule names an address:
-the Station has looked up a host name by then. The carrying node passes sealed bytes on and cannot
-stand in for the far one. A `through` that names no declared Theater, one without a node, or a ring
+of the [grant](bohio-node.md#the-stations-bohio-node) when it is a Station's. The rule names the host
+as the endpoint writes it: the carrying node looks a name up, so an endpoint with a name needs a rule
+for the name. The carrying node passes sealed bytes on and cannot stand in for the far one. A `through` that names no declared Theater, one without a node, or a ring
 leaves the Theater unreachable with that reason, and the rest of the configuration is applied.
 
 The environment, the audit (`station.host.act` on `station:<this Station>`, with `theater=<id>`) and
