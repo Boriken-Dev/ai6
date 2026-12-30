@@ -10755,6 +10755,27 @@
               "description": "Seconds a detach waits for the Station to answer the prompts the person made just before it, so a prompt followed at once by a detach is not lost; one still unanswered when it ends is told as an error. `none` waits until the Station answers.",
               "default": 30.0,
               "x-null-reads-as": "none"
+            },
+            "conversation_turns": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Turns on a page of a charge's chat",
+              "description": "Turns one page of a person's conversation with a charge holds.",
+              "default": 20,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -10771,7 +10792,8 @@
             "max_wait": 25.0,
             "poll_wait": 1.0,
             "recheck_every": 30.0,
-            "detach_wait": 30.0
+            "detach_wait": 30.0,
+            "conversation_turns": 20
           }
         },
         "login": {
@@ -11862,6 +11884,103 @@
             "sweep_every": 30.0,
             "remove_attempts": 5,
             "mark_tries": 5
+          }
+        },
+        "account_sign_ins": {
+          "type": "object",
+          "properties": {
+            "away": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "seconds",
+              "title": "A sign-in waits for its person",
+              "description": "Seconds a sign-in goes on with no screen of its person connected, before it is ended and leaves nothing; `none` leaves it to the Station's own time limit (`[accounts] sign_in_timeout`).",
+              "default": 300.0,
+              "x-null-reads-as": "none"
+            },
+            "kept": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "How a sign-in ended is kept",
+              "description": "Seconds the end of a sign-in can still be read by the person who started it, so that a screen that comes back learns how it went.",
+              "default": 120.0
+            },
+            "per_person": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Sign-ins of one person",
+              "description": "Sign-ins one person may have under way at once, at least 1.",
+              "default": 4,
+              "x-null-reads-as": "none"
+            },
+            "take_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A Station takes a sign-in up within",
+              "description": "Seconds a sign-in waits for its Station to take it up, more than 0; past it it never starts.",
+              "default": 30.0
+            },
+            "message_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Largest message of a sign-in",
+              "description": "Bytes of one message of a person's connection, which holds a filled form at most.",
+              "default": 65536,
+              "x-null-reads-as": "none"
+            }
+          },
+          "additionalProperties": false,
+          "title": "Signing in to pool accounts",
+          "description": "`[account_sign_ins]`: sign-ins to pool accounts that people run from their screen.",
+          "default": {
+            "away": 300.0,
+            "kept": 120.0,
+            "per_person": 4,
+            "take_wait": 30.0,
+            "message_bytes": 65536
           }
         },
         "negotiate": {
@@ -13725,6 +13844,14 @@
               "description": "Seconds a pool account's login command may take.",
               "default": 60.0
             },
+            "sign_in_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest sign-in of a person",
+              "description": "Seconds a person's sign-in to an account may take from its start to its end, more than 0; past them it ends and nothing is kept. A one-time code is good for 15 minutes at Codex.",
+              "default": 900.0
+            },
             "models_every": {
               "type": "number",
               "minimum": 0,
@@ -14099,6 +14226,7 @@
             "claim_ttl": 60.0,
             "limit_horizon": 691200.0,
             "login_timeout": 60.0,
+            "sign_in_timeout": 900.0,
             "models_every": 3600.0,
             "model_probes": 4,
             "model_probe_timeout": 20.0,
@@ -21969,6 +22097,28 @@
                   "description": "Controls waiting for a charge's Station; past it a control is refused.",
                   "default": 32,
                   "x-null-reads-as": "none"
+                },
+                "message_bytes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "bytes",
+                  "title": "Longest message to a charge",
+                  "description": "Bytes of one message a person sends a charge, kept until its turn; past it the message is refused.",
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -21980,7 +22130,8 @@
                 "logbook": 100,
                 "entry_bytes": 2048,
                 "seen": 1024,
-                "controls": 32
+                "controls": 32,
+                "message_bytes": 16384
               }
             }
           },
@@ -22220,7 +22371,8 @@
               "logbook": 100,
               "entry_bytes": 2048,
               "seen": 1024,
-              "controls": 32
+              "controls": 32,
+              "message_bytes": 16384
             }
           }
         },

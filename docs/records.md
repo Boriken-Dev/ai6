@@ -411,6 +411,7 @@ it.
 | `entry_bytes` | 2 KiB | **Longest logbook entry.** Bytes of one logbook entry's text, or of a control's note; a longer entry is cut. |
 | `seen` | 1,024 | **Events remembered per charge.** Events a charge remembers being told of, so it is not told twice; past it the oldest go. |
 | `controls` | 32 | **Controls waiting per charge.** Controls waiting for a charge's Station; past it a control is refused. |
+| `message_bytes` | 16 KiB | **Longest message to a charge.** Bytes of one message a person sends a charge, kept until its turn; past it the message is refused. |
 <!-- schema:record.registry.limits.charges:end -->
 
 `[registry.limits.principals]`: the people seen signing in.
@@ -890,6 +891,7 @@ pending_per_station = 8
 | `poll_wait` | 1 | **A Station's poll waits.** Seconds a Station's poll waits when it names no wait. |
 | `recheck_every` | 30 | **Sign-in and role checked every.** Seconds between looks at whether an attached person's sign-in and right to converse stand; one who no longer holds them stops receiving. |
 | `detach_wait` | 30 | **Detach waits for the Station.** Seconds a detach waits for the Station to answer the prompts the person made just before it, so a prompt followed at once by a detach is not lost; one still unanswered when it ends is told as an error. `none` waits until the Station answers. |
+| `conversation_turns` | 20 | **Turns on a page of a charge's chat.** Turns one page of a person's conversation with a charge holds. |
 <!-- schema:record.unex.attach:end -->
 
 `[login]` (the tries allowed are the flat `login_tries_per_address` and `login_tries_per_name`)
@@ -1030,6 +1032,13 @@ is, and gives up on a value whose removal fails `remove_attempts` times, which i
 ([Credentials](credentials.md#adding-an-account-from-your-screen)); how often the person's sign-in and rights are looked
 at again is `[attach] recheck_every`.
 <!-- schema:record.unex.account_sign_ins:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `away` | 300 | **A sign-in waits for its person.** Seconds a sign-in goes on with no screen of its person connected, before it is ended and leaves nothing; `none` leaves it to the Station's own time limit (`[accounts] sign_in_timeout`). |
+| `kept` | 120 | **How a sign-in ended is kept.** Seconds the end of a sign-in can still be read by the person who started it, so that a screen that comes back learns how it went. |
+| `per_person` | 4 | **Sign-ins of one person.** Sign-ins one person may have under way at once, at least 1. |
+| `take_wait` | 30 | **A Station takes a sign-in up within.** Seconds a sign-in waits for its Station to take it up, more than 0; past it it never starts. |
+| `message_bytes` | 64 KiB | **Largest message of a sign-in.** Bytes of one message of a person's connection, which holds a filled form at most. |
 <!-- schema:record.unex.account_sign_ins:end -->
 
 ## Station runtime limits
@@ -1230,6 +1239,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `claim_ttl` | 60 | **A claim on an account lasts.** Seconds a claim on an account lasts unless the Station renews it at check-in. |
 | `limit_horizon` | 691,200 (8 days) | **Longest a limited account stays out.** The longest a limited account is kept out, in seconds, whatever reset time its provider reports. |
 | `login_timeout` | 60 | **Longest account login.** Seconds a pool account's login command may take. |
+| `sign_in_timeout` | 900 | **Longest sign-in of a person.** Seconds a person's sign-in to an account may take from its start to its end, more than 0; past them it ends and nothing is kept. A one-time code is good for 15 minutes at Codex. |
 | `models_every` | 3,600 | **Look at the models every.** Seconds between this Station's looks at the models each account and route may use; 0 never looks on its own. |
 | `model_probes` | 4 | **Model listings at once.** Accounts and routes a look at the models asks at once; `null` asks every one at once, and 0 asks none, so a look changes nothing. |
 | `model_probe_timeout` | 20 | **Longest model listing.** Seconds a look waits for one account's or route's model listing; one that takes longer keeps the list it had before, or is unknown. |

@@ -752,3 +752,58 @@ async fn a_prompt_queued_when_the_station_restarts_runs_once_after_it() {
     );
     charges::close_all(&state).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_message_kept_while_no_station_ran_is_the_persons_own_turn_and_is_remembered() {
+    use crate::directorates::registry::ledgers::charge_ledger;
+
+    let root = tempfile::tempdir().unwrap();
+    let tag = "hub11";
+    let (state, _) = charge_with_a_run(root.path(), tag).await;
+    let hub: Arc<dyn RunHub> = state.hub.clone();
+    let before = hub.attach(&target(tag), "c1", "alice", None).unwrap();
+    let last = before.replay.iter().map(|frame| frame.seq).max().unwrap();
+    charges::close_all(&state).await;
+
+    state
+        .intake
+        .send_charge_message(&scope(tag), "alice", "are you there?")
+        .unwrap();
+    tend_until(&state, "alice's turn", || {
+        record(&state, tag)
+            .logbook
+            .iter()
+            .any(|entry| entry.kind == "prompt" && entry.person.as_deref() == Some("alice"))
+    })
+    .await;
+
+    // Her words went to the harness as typed, once, and not as a note told with a wake.
+    let told: Vec<_> = calls(&key(tag))
+        .into_iter()
+        .filter(|call| call.text.contains("are you there?"))
+        .collect();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].text, "are you there?");
+    assert!(record(&state, tag).controls.is_empty());
+
+    // Somebody attached since sees it in the Run, after every frame of before the restart.
+    let after = hub.attach(&target(tag), "c2", "alice", None).unwrap();
+    let prompt = after
+        .replay
+        .iter()
+        .find(|frame| is(frame, "prompt") && frame_data(frame)["from"] == "alice")
+        .expect("the room shows it");
+    assert!(prompt.seq > last, "{} is not past {last}", prompt.seq);
+
+    // The Operation's record keeps it for her, and has nothing of hers for bob.
+    let ledger = state
+        .intake
+        .run_ledger(&charge_ledger(&scope(tag)))
+        .unwrap()
+        .unwrap();
+    let hers = ledger.conversation("alice", None, Limit::at(20)).unwrap();
+    assert_eq!(frame_data(&hers.frames[0])["text"], "are you there?");
+    let his = ledger.conversation("bob", None, Limit::at(20)).unwrap();
+    assert!(his.frames.is_empty(), "{:?}", his.frames);
+    charges::close_all(&state).await;
+}
