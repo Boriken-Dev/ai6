@@ -1114,15 +1114,16 @@ seconds, and is spent by the time the log is read.
 
 ### Behind a reverse proxy
 
-Seven paths under `/v1/` use WebSocket upgrades. They are `/v1/socket/{run_id}`
+Eight paths under `/v1/` use WebSocket upgrades. They are `/v1/socket/{run_id}`
 (a Run's terminal, subprotocol `ai6.guatiao`), `/v1/socket/attach` (a person attached to a charge's
-or a Mission's Run), `/v1/user/moneypenny` (her chat),
+or a Mission's Run), `/v1/socket/sign-in` (a person's
+[sign-in to a pool account](credentials.md#adding-an-account-from-your-screen)), `/v1/user/moneypenny` (her chat),
 `/v1/socket/browser/link` (the browser's Noise link), `/v1/assistant/agent-link` (the link a
 person's [own agent](assistant.md#your-own-agent) dials), `/v1/links/station` (a Station's
 [link to the gateway](identity.md#the-link-to-universal-exports)) and `/v1/links/node` (the link of
 [a Station's node](bohio-node.md#a-node-reached-through-universal-exports)). A proxy that does not pass the upgrade on `/v1/links/station`
 answers it `400`, and the Station keeps publishing over the HTTP routes instead; on `/v1/links/node`,
-the node cannot be reached through the gateway. The first four send no ping, so the proxy's idle
+the node cannot be reached through the gateway. The first five send no ping, so the proxy's idle
 timeout closes a quiet one; give them a long one, as one location for `/v1/socket/` and one for
 `/v1/user/moneypenny`. The agent link carries its own heartbeat (`[assistant.own_agent] idle_ping`,
 30 seconds), as do a Station's link and its node's (`station_link_heartbeat`, 15 seconds), so their proxy
