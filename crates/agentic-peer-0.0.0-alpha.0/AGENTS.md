@@ -2,7 +2,7 @@
 
 Header-file-style reference for the `agentic-peer` crate, so it can be used without reading the source. It ships inside the package and is self-contained.
 
-No Cargo features. MSRV Rust 1.89. Version `0.0.0-alpha.0`, not published. It depends on `cabuya` (by revision, feature `sealed`), `coqui-transport` (by revision, no default features; its `Channel` and `Failure` are what every stream is generic over), `coqui-peer-webcrypto`, `mdns-sd`, `serde_json` and `url`. No `unsafe` code. Public modules: `companion`, `discovery`, `home`, `mcp_offer`.
+No Cargo features. MSRV Rust 1.89. Version `0.0.0-alpha.0`, not published. It depends on `cabuya` (by revision, feature `sealed`), `coqui-transport` (by revision, no default features; its `Channel` and `Failure` are what every stream is generic over), `coqui-peer` (feature `folder`), `coqui-peer-webcrypto`, `mdns-sd`, `serde_json` and `url`. No `unsafe` code. Public modules: `companion`, `discovery`, `home`, `mcp_offer`.
 
 The link itself is `cabuya`'s, and this crate re-exports none of it: the proof and its identities (`auth`), pairing by PIN (`pairing`), the streams (`mux`), serving under grants (`link`), the peers' records (`peers`) and TCP forwarding (`forward`, feature `forward`) are `cabuya::{auth, pairing, mux, link, peers, forward}`, documented in that crate's `AGENTS.md`. `Method` and `Identity` below are `cabuya::auth::{Method, Identity}`; `home`'s `Error` is `cabuya::Error`, and `discovery`'s and `companion`'s is `agentic_peer::Error`.
 
@@ -30,15 +30,17 @@ pub fn dir() -> Option<PathBuf>                        // $AGENTIC_PEER_HOME, or
 pub const fn identity_file(method: Method) -> &'static str          // "identity" (WebCrypto), "identity-noise" (Noise)
 pub const METHOD_FILE: &str = "method";                             // the home's chosen method, one line: noise or webcrypto
 pub fn chosen_method() -> Result<Option<Method>, Error>
-pub fn chosen_method_in(home: &Path) -> Result<Option<Method>, Error>   // the same for the home at `home`
+pub fn chosen_method_in<S: Storage + ?Sized>(home: &S) -> Result<Option<Method>, Error>   // the same for the home kept in `home`
 pub fn identity_path(method: Method) -> Result<PathBuf, Error>
 pub fn methods() -> Result<Vec<Method>, Error>                      // the methods this user has an identity of
 pub fn store_path() -> Result<PathBuf, Error>
 pub fn grants_path() -> Result<PathBuf, Error>
 pub fn identity(path: Option<&Path>, method: Option<Method>) -> Result<Identity, Error>   // made the first time it is needed
-pub fn identity_in(home: &Path, method: Option<Method>) -> Result<Identity, Error>   // `identity` without a path, for the home at `home`: made when absent, the method chosen recorded in METHOD_FILE; Error::Identity when none is named, none recorded and the home holds both
-pub fn store(path: Option<&Path>) -> Result<TrustStore, Error>     // this user's, or at path; keys of both methods
+pub fn identity_in<S: Storage + ?Sized>(home: &S, method: Option<Method>) -> Result<Identity, Error>   // `identity` without a path, for the home kept in `home`: made when absent, the method chosen recorded in METHOD_FILE; Error::Identity when none is named, none recorded and the home holds both
+pub fn store(path: Option<&Path>) -> Result<TrustStore, Error>     // this user's, or the one in the directory `path`, whose records are under `path/peers`; keys of both methods; nothing is read or written until it is used
 ```
+
+`Storage` is `coqui_peer::storage::Storage`: a program that keeps its own home gives `identity_in` its database or key store, or a directory as `Folder::at(dir)` (coqui-peer's feature `folder`). The records are named by `identity_file` and `METHOD_FILE`, and in a folder each is the file of that name. A trust store kept elsewhere is `TrustStore::open(storage)`, with no function here.
 
 One identity per method and one trust store per user is what makes one pairing serve every program and capability. `identity`: with `path`, the key there, whose type is its method, or a new one of `method` (else `Method::DEFAULT`); without, this user's identity of `method`, which the home then records in `METHOD_FILE`; with no method, the one `METHOD_FILE` records, else the one identity this user has (then recorded), else a new `Method::DEFAULT` one (then recorded), and `Error::Identity` only for a home from before the record that holds both. So the method named last is the one every later program naming none uses. A key of another method than the one named is refused, never replaced. A file that cannot be written says why: the error carries the system's own.
 
@@ -100,7 +102,7 @@ It answers `{ "op": "discover", "seconds": N }`, at most 10 seconds, and nothing
 
 ## Errors
 
-`agentic_peer::Error` (`#[non_exhaustive]`): `Discovery(String)`, a peer that could not be advertised or searched for, or a companion that could not be installed. `home` returns `cabuya::Error` (`Identity(String)` for a key, identity file, trust store or directory that could not be used, with `Channel`, `Proof` and `OtherMethod` the link's own). A message never quotes a key file.
+`agentic_peer::Error` (`#[non_exhaustive]`): `Discovery(String)`, a peer that could not be advertised or searched for, or a companion that could not be installed. `home` returns `cabuya::Error` (`Io`, the storage's own error unchanged, for a record or file that could not be read or written; `Identity(String)` for one that is no key, a key of another method, a home that names no method, or no home directory; with `Channel`, `Proof` and `OtherMethod` the link's own). A message never quotes a key file.
 
 ## Gotchas
 

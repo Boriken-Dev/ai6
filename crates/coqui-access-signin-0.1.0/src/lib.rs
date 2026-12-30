@@ -48,11 +48,13 @@ use coqui_net_acl::IpNet;
 
 mod enrolment;
 mod offered;
+mod reply;
 #[cfg(feature = "test-support")]
 pub mod vectors;
 
 pub use enrolment::{Enrolment, enrolment, unreadable};
 pub use offered::{Offered, Refusal, Setup};
+pub use reply::{PasskeyChallenge, SignInReply};
 
 /// Bounds on a rule set, each a [`Limit`] the caller can change or lift ([`Limit::UNBOUNDED`]).
 ///

@@ -13,6 +13,10 @@
 //! [`PinSource`]: the one account it found must then also hold one of the certificate's
 //! pins there.
 //!
+//! A rule may list the issuers it believes (`issuer`), and then applies to claims of those
+//! alone; one that takes the last part of a value (`{subject.cn|last:.}`) must, or must name
+//! a [`PinSource`].
+//!
 //! In a `filter` rule every value a claim puts into the template is escaped (RFC 4515, see
 //! [`escape_filter_value`]); the template's own text is the filter's structure. A claim with
 //! several values renders one candidate per value, at most [`MAX_CANDIDATES`] in all.
@@ -29,6 +33,9 @@ use crate::pins::{PinCheck, PinSet, PinSource};
 
 /// The most lookups one rule may render from the claims it is given.
 pub const MAX_CANDIDATES: usize = 16;
+
+/// The most characters of an issuer's name a note carries; `...` marks a name cut there.
+pub const MAX_NOTED_ISSUER_CHARS: usize = 256;
 
 /// What each rule's `by` may be: the lookups a directory answers (`name`, `email`, `id`) or
 /// an LDAP `filter`.
@@ -49,9 +56,11 @@ pub struct MatchRule {
     /// looked up by), or `filter` (an LDAP filter, values escaped).
     pub by: String,
     /// Text with `{claim}` and `{claim|filter|...}` parts; `{{` and `}}` are braces. The
-    /// filters are `lower`, `upper`, `local` (before the last `@`) and `domain` (after it).
-    /// It names at least one claim. Stripping a realm with `local` loses what ties the name
-    /// to it, so such a rule also needs `domain` or `pins`.
+    /// filters are `lower`, `upper`, `local` (before the last `@`), `domain` (after it) and
+    /// `last:<c>` (after the last `<c>`, one character). It names at least one claim.
+    /// Stripping a realm with `local` loses what ties the name to it, so such a rule also
+    /// needs `domain` or `pins`; taking a part with `last` loses it too, so that one needs
+    /// `issuer` or `pins`.
     pub template: String,
     /// The name of a pin source (given to the builder): the one account this rule finds must
     /// also hold one of the certificate's pins there.
@@ -60,6 +69,11 @@ pub struct MatchRule {
     /// when it ends `@<domain>` (any case), so `alice@evil.example` is not `alice`. A rule
     /// that strips a domain says which, or names `pins`; one with no `local` has none.
     pub domain: Option<String>,
+    /// The issuers the rule believes, as `issuer.dn` texts compared exactly: it applies only to
+    /// claims of one of them, so never to claims naming no issuer. Absent is any issuer; an
+    /// empty list is refused. It proves nothing by itself: the certificate must have been
+    /// verified.
+    pub issuer: Option<Vec<String>>,
 }
 
 impl MatchRule {
@@ -70,7 +84,15 @@ impl MatchRule {
             template: template.into(),
             pins: None,
             domain: None,
+            issuer: None,
         }
+    }
+
+    /// This rule applying only to certificates of these issuers (`issuer.dn` texts).
+    #[must_use]
+    pub fn issuer(mut self, issuers: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.issuer = Some(issuers.into_iter().map(Into::into).collect());
+        self
     }
 
     /// This rule keeping, for `local`, only values of `domain`.
@@ -157,9 +179,36 @@ pub enum Match {
 pub struct Matched {
     /// What was found.
     pub result: Match,
-    /// Why a pin source counted as no pins (a file with the wrong permissions), in the
-    /// order met. Never a pin or a claim.
+    /// Why a pin source counted as no pins (a file with the wrong permissions), and each rule
+    /// that would have asked the directory but for its `issuer` list, in the order met.
+    ///
+    /// Never a pin or a claim, save an issuer's name a rule does not list: it is the
+    /// certificate's own text, cut to [`MAX_NOTED_ISSUER_CHARS`] characters, with control,
+    /// line separator and bidirectional formatting characters escaped.
     pub notes: Vec<String>,
+}
+
+/// An issuer's name as a note carries it: one line of bounded length.
+fn noted(name: &str) -> String {
+    let mut output = String::new();
+    for (count, character) in name.chars().enumerate() {
+        if count == MAX_NOTED_ISSUER_CHARS {
+            output.push_str("...");
+            break;
+        }
+        // Beyond the controls: the two line separators, and the characters that reorder text.
+        if character.is_control()
+            || matches!(
+                character,
+                '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+            )
+        {
+            output.extend(character.escape_unicode());
+        } else {
+            output.push(character);
+        }
+    }
+    output
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -168,6 +217,8 @@ enum Filter {
     Upper,
     Local,
     Domain,
+    /// What follows the last of these characters.
+    Last(char),
 }
 
 impl Filter {
@@ -175,6 +226,11 @@ impl Filter {
         match self {
             Self::Lower => Some(value.to_lowercase()),
             Self::Upper => Some(value.to_uppercase()),
+            Self::Last(separator) => value
+                .rsplit_once(separator)
+                .map(|(_, part)| part)
+                .filter(|part| !part.is_empty())
+                .map(str::to_owned),
             // A value with more than one `@` has no realm to strip: what is left of two is a name that holds an `@`.
             _ if value.matches('@').count() > 1 => None,
             Self::Local => Some(
@@ -237,12 +293,26 @@ fn parse(index: usize, template: &str) -> Result<Vec<Piece>, MatcherError> {
                         "upper" => Filter::Upper,
                         "local" => Filter::Local,
                         "domain" => Filter::Domain,
-                        _ => {
-                            return Err(fail(
-                                index,
-                                "a filter is not lower, upper, local or domain",
-                            ));
-                        }
+                        _ => match word.split_once(':').unwrap_or((word, "")) {
+                            ("last", separator) => {
+                                let mut characters = separator.chars();
+                                match (characters.next(), characters.next()) {
+                                    (Some(one), None) => Filter::Last(one),
+                                    _ => {
+                                        return Err(fail(
+                                            index,
+                                            "last takes a separator of one character, as last:.",
+                                        ));
+                                    }
+                                }
+                            }
+                            _ => {
+                                return Err(fail(
+                                    index,
+                                    "a filter is not lower, upper, local, domain or last",
+                                ));
+                            }
+                        },
                     });
                 }
                 if !text.is_empty() {
@@ -295,6 +365,7 @@ struct Compiled {
     pins: Option<String>,
     /// The realm `local` keeps, lower case.
     domain: Option<String>,
+    issuer: Option<Vec<String>>,
 }
 
 /// Whether `value` is `<something>@<domain>`, in any case.
@@ -347,6 +418,22 @@ impl Compiled {
                 "local strips the realm from a name: say which with domain, or require pins",
             ));
         }
+        if rule.issuer.as_ref().is_some_and(Vec::is_empty) {
+            return Err(fail(
+                index,
+                "an empty issuer list is a rule that applies to nobody",
+            ));
+        }
+        let takes_part = pieces.iter().any(|piece| {
+            matches!(piece, Piece::Field { filters, .. }
+                if filters.iter().any(|filter| matches!(filter, Filter::Last(_))))
+        });
+        if takes_part && rule.issuer.is_none() && rule.pins.is_none() {
+            return Err(fail(
+                index,
+                "last drops what ties a name to who gave it: list issuer, or require pins",
+            ));
+        }
         let filter = *by == "filter";
         if filter {
             let shape: String = pieces
@@ -366,7 +453,19 @@ impl Compiled {
             pieces,
             pins: rule.pins.clone(),
             domain,
+            issuer: rule.issuer.clone(),
         })
+    }
+
+    /// Why the issuer list leaves these claims out; `None` when the rule applies to them.
+    fn passed_over(&self, claims: &Claims) -> Option<String> {
+        let listed = self.issuer.as_ref()?;
+        let seen = claims.get("issuer.dn");
+        if seen.is_empty() {
+            return Some("the claims name no issuer".to_owned());
+        }
+        let other = seen.iter().find(|name| !listed.contains(name))?;
+        Some(format!("the issuer is not one it lists: {}", noted(other)))
     }
 
     /// Every lookup the claims render, none when a claim is missing or empty.
@@ -519,10 +618,12 @@ impl Matcher {
     ///
     /// A `by` other than `name`, `email`, `id` or `filter`; a template with an unmatched
     /// brace, a claim name that is not lowercase words, a filter that is not `lower`,
-    /// `upper`, `local` or `domain`, or no claim at all; a `filter` template that is not one
-    /// balanced parenthesised group; a rule naming a pin source; a template using `local`
-    /// with neither a `domain` nor `pins`; a `domain` that is empty, holds `@` or whitespace,
-    /// or is given to a template without `local`.
+    /// `upper`, `local`, `domain` or `last:<c>`, a `last` whose separator is missing or longer
+    /// than one character (`|`, `{` and `}` cannot be one), or no claim at all; a `filter`
+    /// template that is not one balanced parenthesised group; a rule naming a pin source; a
+    /// template using `local` with neither a `domain` nor `pins`, or `last` with neither
+    /// `issuer` nor `pins`; an empty `issuer` list; a `domain` that is empty, holds `@` or
+    /// whitespace, or is given to a template without `local`.
     pub fn new(config: MatcherConfig) -> Result<Self, MatcherError> {
         Self::builder(config).build()
     }
@@ -568,7 +669,14 @@ impl Matcher {
             }
         };
         let pins = PinSet::from_claims(claims);
-        for rule in &self.rules {
+        for (index, rule) in self.rules.iter().enumerate() {
+            if let Some(why) = rule.passed_over(claims) {
+                // Noted only when the rule had something to ask; too many candidates is that.
+                if !matches!(rule.candidates(claims), Ok(none) if none.is_empty()) {
+                    notes.push(format!("rule {index}: {why}"));
+                }
+                continue;
+            }
             let mut found: Vec<Person> = Vec::new();
             for candidate in rule.candidates(claims)? {
                 match asked(directory, candidate)? {

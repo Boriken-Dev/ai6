@@ -7,9 +7,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
+use agentic_peer::home;
 use cabuya::Error;
 use cabuya::auth::{self, Proof, Sealed, Trust};
 use coqui_peer::TrustStore;
+use coqui_peer::storage::Folder;
 use coqui_peer_tls as tls;
 use coqui_transport::{Channel as _, Failure};
 use coqui_transport_web::websocket::Frames;
@@ -101,7 +103,9 @@ fn remote_trust(args: &Dial) -> Result<tls::Trust, String> {
 }
 
 fn mtls_client(path: &std::path::Path, args: &Dial) -> Result<Arc<rustls::ClientConfig>, String> {
-    let identity = tls::Identity::open_or_create(path).map_err(|error| error.to_string())?;
+    let (folder, name) = Folder::of_file(path).map_err(|error| error.to_string())?;
+    let identity =
+        tls::Identity::open_or_create(&folder, &name).map_err(|error| error.to_string())?;
     let trust = remote_trust(args)?;
     // This builder turns resumption off, so a peer that lost trust cannot return on a session.
     let built = tls::ClientBuilder::new()
@@ -167,7 +171,7 @@ fn dial_setup(args: &Dial) -> Result<(DialProof, websocket::DialerBuilder), Stri
             let store = args
                 .trust_store
                 .as_deref()
-                .map(TrustStore::open)
+                .map(|dir| home::store(Some(dir)))
                 .transpose()
                 .map_err(|error| error.to_string())?
                 .map(Arc::new);

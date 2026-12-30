@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use agentic_peer::discovery::{self, Advertised, Advertisement};
-use agentic_peer::mcp_offer;
+use agentic_peer::{home, mcp_offer};
 use cabuya::Error;
 use cabuya::auth::{self, Method, Proof, Sealed, Trust};
 use cabuya::forward::{self, Target};
@@ -854,7 +854,7 @@ pub fn run(args: &Serve) -> Result<u8, String> {
                 return Err("give --allow-cert or --allow-cert-store, not both".to_owned());
             }
             Some(store) => {
-                tls::Pins::store(TrustStore::open(store).map_err(|error| error.to_string())?)
+                tls::Pins::store(home::store(Some(store)).map_err(|error| error.to_string())?)
             }
             None => tls::Pins::fixed(peers(&args.allow_cert)?),
         };
@@ -919,7 +919,7 @@ pub fn run(args: &Serve) -> Result<u8, String> {
     } else {
         args.allow_store
             .as_deref()
-            .map(TrustStore::open)
+            .map(|dir| home::store(Some(dir)))
             .transpose()
             .map_err(|error| error.to_string())?
             .map(Arc::new)

@@ -22,6 +22,8 @@ name one account. The `coqui_signin_rules` provider of the `coqui_sign_in_policy
   each a limit the caller changes or lifts.
 - **What a page may show** - `Offered` (the methods usable now, a later step, seconds left, whether a factor may be set
   up) and `Refusal` (why a step was refused, in words a program compares), as values any format carries.
+- **One answer to read** - `SignInReply` is what a host answers the first question and every step with (`done`,
+  `more`, `refused`), and `PasskeyChallenge` what it answers a passkey's first call with.
 - **Loadable** - `coqui-access-signin-plugin` is the `coqui_signin_rules` Guatiao provider.
 - **Shared vectors** - the `test-support` feature carries the cases every consumer runs.
 
@@ -57,6 +59,27 @@ The plugin (provider id `coqui_signin_rules`) takes the same rules as data:
 `{ "rule": [ { "networks": ["10.0.0.0/8"], "allow": [["password"], ["certificate"]] }, { "allow": [["certificate"]] } ] }`.
 A deployment with no policy uses `SignInRules::single_factor(methods)`.
 
+## What a sign-in answers
+
+A host keeps its routes, status codes and format, and says one shape, tagged by `kind`:
+
+```rust
+use coqui_access::guatiao::Value;
+use coqui_access_signin::{Refusal, SignInReply};
+
+let done = SignInReply::done_with(Value::from("host-session"));
+let refused = SignInReply::refused(Refusal::Failed);
+```
+
+| Answer | JSON |
+| --- | --- |
+| Signed in | `{"kind":"done","data":"host-session"}` |
+| Goes on | `{"kind":"more","methods":["totp"],"next":true,"ends_in_s":300,"token":"…"}` |
+| Refused | `{"kind":"refused","reason":"failed","ended":false}` |
+
+The Dart package `coqui_access` reads it (`package:coqui_access/sign_in.dart`), and the crate's example
+`sign_in_server` is a host to try it against: `cargo run -p coqui-access-signin --example sign_in_server`.
+
 ## API overview
 
 | Item | Purpose |
@@ -66,6 +89,8 @@ A deployment with no policy uses `SignInRules::single_factor(methods)`.
 | `SignInConfig`, `RuleDef` | The rules as plain data and provider configuration; `Describe`. |
 | `SignInLimits` | The bounds, each a `coqui_access::Limit` the caller changes or lifts. |
 | `SignInRulesError` | An invalid rule set. |
+| `Offered`, `Setup`, `Refusal` | What may be used now, and why a step was refused. |
+| `SignInReply`, `PasskeyChallenge` | What a host answers a sign-in with. |
 
 ## Features (Cargo)
 

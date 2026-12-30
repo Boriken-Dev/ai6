@@ -194,7 +194,8 @@ HarnessInfo::new(title, versions)
     pub audio_in_formats: Vec<String>, pub audio_out_formats: Vec<String>, pub max_audio_bytes: Option<u64>, pub voices: Vec<String>, pub styles: Vec<String> }
 #[non_exhaustive] pub struct ModelListing { pub known: bool, pub unknown_because: Option<String>, pub unknown_kind: Option<UnknownKind>, pub signed_out: bool, pub models: Vec<ModelInfo> }
 ModelListing::unknown(reason)  // no kind: the program lists only in a session, or cannot list
-ModelListing::unavailable(kind, reason);  ModelListing::of(models).signed_out()   // signed_out: it listed, and says nobody is signed in (Claude Code and Codex list their models signed out too)
+ModelListing::unavailable(kind, reason);  ModelListing::of(models).signed_out()   // signed_out: it listed, and says nobody is signed in (Claude Code and Codex list their models signed out too); `of` takes the models as they are
+ModelListing::read(list, rows, models)   // for a list a program or service answered, `rows` its entries: models with an empty or blank id are left out; none left is `unavailable(Failed)`, "{list} is empty" or "no entry of {list} has an id ({rows} read)", never a known empty list, so a host keeps the list it holds. A provider which truly offers no model says so with `unknown(its own words)`
 #[non_exhaustive] pub enum UnknownKind { NotInstalled, Failed }   // JSON `not_installed`, `failed`: the program is not found; it is there and could not be asked (the text says what)
 #[non_exhaustive] pub struct SessionQuery { pub session_id: String, pub working_directory: String, pub environment: Secret<Environment> }
 SessionQuery::new(session_id, working_directory).environment(env)
@@ -356,7 +357,7 @@ pub fn rfc3339_seconds(text: &str) -> Option<i64>   // `Z` or an offset, a fract
 
 ## Accounts (`coqui_acp_api::account`)
 
-A provider owns every fact about how its harness takes an account: kinds, variables, directories, files, login commands, renewal and endpoints. The host owns which accounts exist, their secrets at rest, who holds one, claims and limits. A credential crosses only as `Secret<Credentials>`: its schema is `writeOnly` and `x-sensitive`, its `Debug` names the keys and never a value, and wiping it zeroes both.
+A provider owns every fact about how its harness takes an account: kinds, variables, directories, files, login commands, renewal and endpoints. The host owns which accounts exist, their secrets at rest, who holds one, claims and limits. A credential crosses only as `Secret<Credentials>`: its schema is `writeOnly` and `x-sensitive`, its `Debug` names the keys and never a value, and wiping it zeroes both. An account's `settings` may hold a secret too: the `Debug` of `AccountGrant`, `AccountRef`, `LoginRequest` and `LoginOutcome` names the settings, and a request's `inputs`, and shows no value (`StandardSettings` shows no address), and a provider puts none in a log or an error.
 
 ```rust
 pub const HARNESS_LOGIN: &str = "harness-login";   // every catalog lists it: nothing handed over, nothing cleared
@@ -385,11 +386,12 @@ impl<'a> AccountStandards<'a> {
     pub fn applied_as(&self, settings: Option<&guatiao::Map>, standard: &str) -> StandardSettings;
 }
 #[non_exhaustive] pub struct StandardSettings { pub base_url: Option<String>, pub credential: Option<String> }   // Default, FromValue, ToValue, Schema
-#[non_exhaustive] pub struct EndpointSlot { pub key: Option<String>, pub purpose: String /* MODEL_API AUTH PROXY */, pub default: Option<String> }
+#[non_exhaustive] pub struct EndpointSlot { pub key: Option<String>, pub purpose: String /* MODEL_API AUTH PROXY SERVICE */, pub default: Option<String> }
 EndpointSlot::new(purpose).key(k).default_url(u)
 #[non_exhaustive] pub struct LoginMethodInfo { pub id: String, pub title: String, pub description: String, pub produces: String,
     pub inputs: Value, pub steps: Vec<String> /* OPEN_URL USER_CODE ASK PASTE_CODE */, pub remote: bool }
-#[non_exhaustive] pub struct LoginRequest { pub method: String, pub inputs: Value, pub state_dir: String, pub timeout_ms: u64 /* DEFAULT_LOGIN_TIMEOUT_MS: 600000 */ }
+#[non_exhaustive] pub struct LoginRequest { pub method: String, pub inputs: Value, pub settings: Value, pub state_dir: String, pub timeout_ms: u64 /* DEFAULT_LOGIN_TIMEOUT_MS: 600000 */ }
+LoginRequest::new(method, state_dir);  .inputs(v) .settings(v) .timeout_ms(n)   // settings: those of the account signed in again, as AccountGrant::settings; an empty object (or absent) for a first sign-in that has none
 #[non_exhaustive] pub struct LoginOutcome { pub kind: String, pub settings: Value, pub credentials: Secret<Credentials>,
     pub label: Option<String>, pub expires_at: Option<String>, pub checked: bool }
 #[non_exhaustive] pub struct RenewRequest { pub account: AccountGrant }
@@ -589,6 +591,7 @@ pub fn check_address(url: &str) -> Result<(), AddressError>;
 pub fn models_url(base: &str) -> String;
 pub fn openai_models(base: &str, key: &str) -> ModelListing;
 pub fn anthropic_models(base: &str, key: &str, bearer: bool) -> ModelListing;
+// both: every page, then `ModelListing::read` over all of them, so an empty page after one with rows is fine and a list with no id in it is a failed listing
 
 pub mod http {
     pub const WAIT: Duration; // 30 seconds

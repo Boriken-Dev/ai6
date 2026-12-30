@@ -1,4 +1,4 @@
-# coqui-access/providers/access/system/plugin at 41c797c6167194c0090be46ef8a889a498d10616, with what it inherits written out.
+# coqui-access/providers/access/system/plugin at b4f64b419fea9aa3fce235a227ec486dd51f9ff8, with what it inherits written out.
 [package]
 name = "coqui-access-system-plugin"
 description = "coqui-access-system as a library a host loads"

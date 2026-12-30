@@ -12,6 +12,24 @@ handshake trait that runs over byte streams and message transports alike.
 coqui-peer = "0.0.0-alpha.1"
 ```
 
+## Where it is kept
+
+The application supplies the storage by implementing `storage::Storage`, six methods over records of bytes under names:
+a database, a phone's key store, or anything else. The crate keeps the rules: a record that does not parse, or whose key
+does not hash to its name, is not trusted, and a storage that fails accepts nobody.
+
+| Storage | For |
+| --- | --- |
+| your own | an application with a database or a key store; test it with `storage::rules::check` (feature `storage-rules`) |
+| `storage::Memory` | tests, and records the application loads and saves itself |
+| `storage::Folder` (feature `folder`) | files; processes may share the folder |
+
+Processes that share a storage (a running host, and a command that accepts or removes a peer) see each other's writes at
+the next question, since the store keeps no answer in memory. Give such a storage a `lock`: under it a peer that is
+removed cannot write itself back by rotating its key in another process at that moment. The trait is synchronous, as the
+TLS verifier that asks it is. A host with an asynchronous database keeps a copy in memory, or implements
+`pair::PairingStore` itself.
+
 ## The waiting list
 
 A peer that proved its key and was turned away waits for an operator, within bounds: 16 entries a

@@ -4,7 +4,7 @@ What an agent needs around a proven link: pair once, then ACP, A2A, MCP or anyth
 
 ## Features
 
-- `home`: one identity and one trust store per user, shared by every program and capability, with each method's identity in a file of its own.
+- `home`: one identity and one trust store per user, shared by every program and capability, with each method's identity in a file of its own. A program that keeps its own home gives its storage instead: `home::identity_in(&storage, None)`.
 - `discovery`: DNS-SD records and per-user descriptors. What is found is a claim, and only the proof tests it.
 - `companion`: native messaging for a browser extension: framing, registering a native host, and a discovery answer.
 - `mcp_offer`: a peer's own MCP tools, offered to a program here through a stdio shim and a loopback port with a token.

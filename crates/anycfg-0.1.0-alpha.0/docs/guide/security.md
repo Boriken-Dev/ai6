@@ -28,6 +28,10 @@ A reader may consume one extra byte to identify an exceeded budget. This is inte
 
     The library cannot inspect an arbitrary `V` until a typed read walks it. The default `MergeValues::validate` is a no-op; implement it for recursive value models, and enforce parser recursion/expansion limits inside the selected codec.
 
+## Changing a file
+
+`FileUpdate` creates an empty lock file and, while it writes, a new file, both beside the one it changes and with names that start with a dot. The new file never has wider permissions than the one it replaces. A file that did not exist gets the system's default permissions: a program that writes secrets sets its own first.
+
 ## Safe errors
 
 A failure's message, fields, `Debug` and source chain quote no value from a document.

@@ -157,6 +157,50 @@ pub enum Refusal { Failed, Ended, NotOffered, TooManyAttempts, Unavailable,
   the others say nothing an account's owner does not know already. `Disabled` is given only after a right credential.
   `Ended`: the waiting sign-in is gone, begin again. `Unavailable`: try again, keep the step.
 
+## What a sign-in answers
+
+One shape for the first question and for every step, tagged by `kind` inside the map. It is what a client such as
+the Dart `package:coqui_access/sign_in.dart` reads.
+
+```rust
+pub enum SignInReply {                             // exhaustive, Clone, PartialEq; guatiao ToValue/FromValue/Schema
+    Done { data: Option<Value> },                  // "done"
+    More { offered: Offered, token: Option<String> },  // "more"; Offered's keys stand beside `kind`
+    Refused { reason: String, ended: bool, again_in_s: Option<u64> },   // "refused"
+}
+impl SignInReply {
+    pub const fn done() -> Self;
+    pub const fn done_with(data: Value) -> Self;   // the host's own, any value
+    pub const fn more(offered: Offered) -> Self;   // no token: the first question, or a step a cookie holds
+    pub fn waiting(token: impl Into<String>, offers: &[Offer], ends: i64, now: i64,
+                   usable: impl Fn(&Offer) -> bool) -> Self;            // from `flow::Next::More`
+    pub fn refused(refusal: Refusal) -> Self;      // `ended` is true for `Refusal::Ended` alone
+    pub fn refused_with(reason: impl Into<String>, ended: bool, again_in_s: Option<u64>) -> Self;
+}
+#[non_exhaustive]
+pub struct PasskeyChallenge { pub options: String, pub handle: Option<String> }  // Clone, PartialEq, Eq; same derives
+impl PasskeyChallenge {
+    pub fn new(options: impl Into<String>) -> Self;                     // `Challenge::options`, unread
+    pub fn handle(self, handle: impl Into<String>) -> Self;
+}
+```
+
+- `done`: signed in, and also the first question's answer when somebody is already. `data` is left out when there is
+  none, and is whatever value the host gave, not read and not renamed. A pairing's `approved` is another shape: it
+  carries the host's session beside `kind`.
+- `more`: the first step has `next` false; a page loaded again gets its waiting step, `next` true with `ends_in_s`.
+  `token` names the waiting sign-in, for a host that does not keep it in a cookie.
+- `refused`: `reason` is a `Refusal` word or one of the host's own, kept as it is. `ended`: the waiting sign-in is
+  gone with it. `again_in_s`: seconds to wait, for too many attempts or a busy server; both can be said at once.
+  Absent `ended` reads as false. The host picks the status code.
+- `PasskeyChallenge` has no `kind`: a passkey's first call answers it, or a `SignInReply` instead. `options` is the
+  provider's WebAuthn JSON as text; `handle` is what the host wants back with the answer.
+- `Debug` shows no token, handle, options or host data.
+- JSON: `{"kind":"done","data":{"session":"…"}}`, `{"kind":"more","methods":["totp"],"next":true,"ends_in_s":300,"token":"…"}`,
+  `{"kind":"refused","reason":"too_many_attempts","ended":true,"again_in_s":30}`, `{"options":"{…}","handle":"…"}`.
+- `Offered` here is not `coqui_access_kit::pairing::Offered`.
+- The crate's example `sign_in_server` (`examples/`) is a whole host on 127.0.0.1: a password, then a one-time code.
+
 ## Provider (`coqui_signin_rules`)
 
 Id `coqui_signin_rules`, name `Sign-in rules`, kind `SignInPolicy`, config `Described<SignInConfig>`.

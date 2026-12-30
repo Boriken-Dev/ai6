@@ -2119,11 +2119,15 @@ impl Default for VscodeConfig {
 }
 
 /// `[secrets]`: the bound on what a secret reference may read.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct SecretsConfig {
     /// The most bytes one secret may be (a password, a key); a larger one is refused. At least 1. Default `65536`.
     pub max_bytes: usize,
+    /// How long a secret that was read is used before it is read again when something is opened on its source: `0s` reads it at
+    /// every opening. With more, a secret that was replaced or withdrawn works for that long. For a vault on another machine. A
+    /// number of seconds or text with a unit. Default `0s`.
+    pub keep: Span,
     /// Whether a `file:` secret must belong to the account the node runs as and be closed to others. `false` reads one that
     /// does not, logged `non-default:`: its owner then chooses the secret a provider sends. Lowest layer only. Default `true`.
     pub check_access: bool,
@@ -2133,25 +2137,43 @@ pub struct SecretsConfig {
     /// Whether a sensitive setting may hold the secret itself instead of a reference. A literal is then in the configuration
     /// file and its backups, readable by whoever reads them; logged `non-default:`. Lowest layer only. Default `false`.
     pub allow_literal: bool,
-    /// The Guácara configuration file whose vaults a `secret:INSTANCE/ITEM#FIELD` reference names, an absolute path. Lowest
-    /// layer only. Default `None`: `guacara/guacara.cfg` in the node account's own configuration directory. The `bohio` command
-    /// reads it, when built with the feature `guacara`.
-    pub guacara: Option<PathBuf>,
-    /// Whether the provider libraries that file names are loaded: each runs as the node's own account, and must pass
-    /// `[providers] check_access`. `true` is logged `non-default:`. Lowest layer only. Default `false`: a vault that needs one
-    /// is refused, and the providers built in work.
-    pub guacara_libraries: bool,
+    /// `[secrets.vault.<name>]`: the vaults a `secret:NAME/ITEM#FIELD` reference is read from. Lowest layer only. Default
+    /// empty. The `bohio` command reads them, when built with the feature `guacara`.
+    pub vault: std::collections::BTreeMap<String, VaultTable>,
+}
+
+/// One `[secrets.vault.<name>]` table: the provider that reaches the vault, what opens it and that provider's own settings.
+#[derive(Clone, PartialEq, Deserialize)]
+pub struct VaultTable {
+    /// The provider's id: one built in (`file`, `system`, `bitwarden`, `remote`) or of a library `[providers] paths` names.
+    pub provider: String,
+    /// The secret of another vault that opens this one, as `secret:NAME/ITEM#FIELD`.
+    #[serde(default)]
+    pub unlock_with: Option<String>,
+    /// The provider's own settings, checked against its schema when the vault is first used. One the provider marks sensitive
+    /// is a reference, as a source's is.
+    #[serde(flatten)]
+    pub settings: toml::Table,
+}
+
+impl core::fmt::Debug for VaultTable {
+    // With `allow_literal` a secret may stand among the settings.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("VaultTable")
+            .field("provider", &self.provider)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for SecretsConfig {
     fn default() -> Self {
         Self {
             max_bytes: 65_536,
+            keep: Span(Duration::ZERO),
             check_access: true,
             group_readable: false,
             allow_literal: false,
-            guacara: None,
-            guacara_libraries: false,
+            vault: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -2724,14 +2746,13 @@ impl NodeConfig {
         if self.secrets.max_bytes == 0 {
             return Err(invalid("secrets.max_bytes", "must be at least 1"));
         }
-        // A service has no useful working directory. `/etc/..` counts as absolute on every platform, as for `providers.ld_so`.
-        if self
-            .secrets
-            .guacara
-            .as_ref()
-            .is_some_and(|path| !path.is_absolute() && !path.to_string_lossy().starts_with('/'))
-        {
-            return Err(invalid("secrets.guacara", "must be an absolute path"));
+        for name in self.secrets.vault.keys() {
+            if name.is_empty() || name.contains(['/', '#']) {
+                return Err(invalid(
+                    &format!("secrets.vault.{name}"),
+                    "is not a name a reference can hold: it must not be empty or hold `/` or `#`",
+                ));
+            }
         }
         if self
             .providers

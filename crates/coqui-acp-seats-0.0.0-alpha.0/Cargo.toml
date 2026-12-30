@@ -1,4 +1,4 @@
-# coqui-acp/crates/coqui-acp-seats at 1ca2ef2b7518c2a347c195bdb3c139977a953ae9, with what it inherits written out.
+# coqui-acp/crates/coqui-acp-seats at d2ec9189d8e6694b88dd7bd009a452a3f2f53d4e, with what it inherits written out.
 [package]
 name = "coqui-acp-seats"
 description = "The count of runs on each sign-in, shared by every process of one database: seats taken, renewed and released in one write on SQLite or PostgreSQL"
@@ -26,12 +26,12 @@ testing = []
 [dependencies]
 [dependencies.coqui-db]
 git = "https://github.com/Boriken-Dev/coqui-db"
-rev = "e3279c180c096e150cce3df21db9b344b9230fcf"
+rev = "3df085defc81597c36165dbdfddd05f723248583"
 default-features = false
 features = ["records"]
 [dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "bb8157dae8ffe2aee6a101d6c907fe87e28730f3"
+rev = "66e2cbd98226135d48e1f5af10fb2950e689efd2"
 features = ["derive"]
 [dev-dependencies]
 tempfile = "3"
@@ -39,7 +39,7 @@ tempfile = "3"
 path = "../coqui-acp-pool"
 [dev-dependencies.coqui-db]
 git = "https://github.com/Boriken-Dev/coqui-db"
-rev = "e3279c180c096e150cce3df21db9b344b9230fcf"
+rev = "3df085defc81597c36165dbdfddd05f723248583"
 default-features = false
 features = ["records", "testing"]
 [dev-dependencies.coqui-acp-seats]

@@ -1,7 +1,7 @@
 //! Secrets a provider needs (a BMC's password, a key) and how `bohio.cfg` names them.
 //!
 //! A setting a provider's schema marks sensitive never holds the secret: it holds a **reference**, and the node asks a
-//! [`SecretResolver`] for the value when it builds the source. The library reads no file and no environment variable, so
+//! [`SecretResolver`] for the value when it builds the source, and again when something is opened on it. The library reads no file and no environment variable, so
 //! the resolver is the embedder's (`Node::with_secrets`); the `bohio` command's reads `file:` and `credential:`
 //! references, and `secret:` ones when it is built with the feature `guacara`. A [`Secret`] prints as `[redacted]`, and nothing here logs, quotes or returns the text of one in an error.
 
@@ -52,7 +52,7 @@ impl SecretError {
     }
 }
 
-/// Turns a reference (`file:PATH`, `credential:NAME` or `secret:INSTANCE/ITEM#FIELD`) into its secret.
+/// Turns a reference (`file:PATH`, `credential:NAME` or `secret:NAME/ITEM#FIELD`) into its secret.
 pub trait SecretResolver: Send + Sync {
     /// The secret `reference` names, of at most `max_bytes` bytes (`[secrets] max_bytes`).
     ///

@@ -21,6 +21,7 @@ use bohio_client::{Error, Open, Sourced};
 use bohio_proto::info::Info;
 use cabuya::auth::{Identity, Method, Proof, Trust};
 use coqui_peer::PeerId;
+use coqui_peer::storage::Folder;
 
 use crate::node::error::{link_lost, provider_error};
 use crate::node::settings::NodeSettings;
@@ -118,6 +119,12 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The key in the file at `path`, made the first time.
+fn client_key(path: &Path) -> Result<Identity, cabuya::Error> {
+    let (folder, name) = Folder::of_file(path)?;
+    Identity::open_or_create(&folder, &name, Method::DEFAULT)
 }
 
 fn refuse(message: String) -> ProviderError {
@@ -224,7 +231,7 @@ impl Core {
 
     fn connect(&self, dialer: &Dialer) -> Result<Arc<Connection>, Unreachable> {
         let down = |text: String| Unreachable::Down(text);
-        let identity = Identity::open_or_create(Path::new(&dialer.identity), Method::DEFAULT)
+        let identity = client_key(&dialer.identity)
             .map_err(|error| down(format!("the client key cannot be used: {error}")))?;
         let client = identity.peer_id().to_string();
         let trust = dialer.server.map_or_else(
@@ -264,11 +271,9 @@ impl Core {
     pub(crate) fn client(&self) -> Option<String> {
         match &self.source {
             Source::Held(_) => None,
-            Source::Dial(dialer) => {
-                Identity::open_or_create(Path::new(&dialer.identity), Method::DEFAULT)
-                    .ok()
-                    .map(|identity| identity.peer_id().to_string())
-            }
+            Source::Dial(dialer) => client_key(&dialer.identity)
+                .ok()
+                .map(|identity| identity.peer_id().to_string()),
         }
     }
 
@@ -353,5 +358,29 @@ impl Core {
             Syntax::Windows => '\\',
             _ => '/',
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Path, client_key};
+
+    /// The body of a key file agentic-host wrote at revision 9a5f6983, made for this test alone, and the id of the key.
+    const KEY: &str = "MC4CAQAwBQYDK2VuBCIEIL0lnccmO28mzG7KCoZCU8Marbsl1zwDnWl6BCmdOpLq";
+    const ID: &str = "sha256:0f49e41b1bca4affcee35e60efd56be872bb895551d99cdd5bf04d197f2ff9ed";
+
+    #[test]
+    fn a_key_file_written_before_is_the_same_key() {
+        let dir = tempfile::tempdir().expect("a directory");
+        let path = dir.path().join("client-identity");
+        let label = "PRIVATE KEY";
+        let written = format!("-----BEGIN {label}-----\n{KEY}\n-----END {label}-----\n");
+        std::fs::write(&path, &written).expect("the key file");
+
+        let key = client_key(&path).expect("the key");
+        assert_eq!(key.peer_id().to_string(), ID);
+        assert_eq!(std::fs::read_to_string(&path).expect("the file"), written);
+
+        assert!(client_key(Path::new("")).is_err());
     }
 }

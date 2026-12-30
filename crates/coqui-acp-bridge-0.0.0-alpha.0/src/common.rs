@@ -16,6 +16,7 @@ use cabuya::Error;
 use cabuya::auth::{self, Identity, Method, Proof, ProofBuilder};
 use coqui_net_acl::{Acl, Action, IpNet, Rule};
 use coqui_peer::PeerId;
+use coqui_peer::storage::Folder;
 use coqui_peer_tls as tls;
 use coqui_transport_web::{Limits, websocket};
 
@@ -65,75 +66,22 @@ pub(crate) fn proof_identity(
 ) -> Result<Identity, String> {
     let identity = match (path, home) {
         (Some(path), _) if !create => {
-            auth::read_identity(path).and_then(|identity| match method.method {
+            read_identity(path).and_then(|identity| match method.method {
                 Some(named) => identity.of_method(named),
                 None => Ok(identity),
             })
         }
-        (None, Some(dir)) => identity_in(dir, method.method),
+        (None, Some(dir)) => home::identity_in(&Folder::at(dir), method.method),
         (path, _) => home::identity(path, method.method),
     };
     identity.map_err(|error| error.to_string())
 }
 
-/// This user's identity of `method`, in `dir`: with no method, the one the directory records, else the one it holds, else a new one
-/// of the default method, which it then records. The same as `agentic_peer::home::identity` for a directory it does not
-/// resolve.
-fn identity_in(dir: &Path, method: Option<Method>) -> Result<Identity, Error> {
-    let recorded = match std::fs::read_to_string(dir.join(home::METHOD_FILE)) {
-        Ok(text) => Some(text.trim().parse::<Method>().map_err(|_| {
-            Error::Identity(format!(
-                "{} names no method: write noise or webcrypto",
-                home::METHOD_FILE
-            ))
-        })?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(Error::Identity(format!(
-                "{} could not be read: {error}",
-                home::METHOD_FILE
-            )));
-        }
-    };
-    let chosen = match (method, recorded) {
-        (Some(method), _) | (None, Some(method)) => method,
-        (None, None) => {
-            let held: Vec<Method> = Method::ALL
-                .into_iter()
-                .filter(|method| dir.join(home::identity_file(*method)).exists())
-                .collect();
-            match held.as_slice() {
-                [] => Method::DEFAULT,
-                [only] => *only,
-                _ => {
-                    return Err(Error::Identity(format!(
-                        "this user has an identity of each method: name the one to use, or write it in {}",
-                        home::METHOD_FILE
-                    )));
-                }
-            }
-        }
-    };
-    let identity = Identity::open_or_create(&dir.join(home::identity_file(chosen)), chosen)?;
-    if recorded != Some(chosen) {
-        std::fs::create_dir_all(dir)
-            .and_then(|()| {
-                std::fs::write(
-                    dir.join(home::METHOD_FILE),
-                    format!(
-                        "{chosen}
-"
-                    ),
-                )
-            })
-            .map_err(|error| {
-                Error::Identity(format!(
-                    "{} could not be written: {error}",
-                    home::METHOD_FILE
-                ))
-            })?;
-    }
-    Ok(identity)
+/// The identity in the file at `path`, which has to be there.
+fn read_identity(path: &Path) -> Result<Identity, Error> {
+    let (folder, name) = Folder::of_file(path)?;
+    Identity::read(&folder, &name)?
+        .ok_or_else(|| Error::Identity("the identity file does not exist".to_owned()))
 }
 
 /// The trust store at `store`, else in `home`, else this user's own.
@@ -193,7 +141,8 @@ pub(crate) fn split_agent(agent: &[OsString]) -> Result<(&OsString, &[OsString])
 }
 
 pub(crate) fn read_tls_identity(path: &std::path::Path) -> Result<tls::Identity, String> {
-    tls::Identity::read(path)
+    let (folder, name) = Folder::of_file(path).map_err(|error| error.to_string())?;
+    tls::Identity::read(&folder, &name)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| "the TLS identity file does not exist".to_owned())
 }

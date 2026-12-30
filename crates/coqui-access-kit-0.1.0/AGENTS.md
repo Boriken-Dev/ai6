@@ -125,8 +125,11 @@ pub fn pick(fields: &BTreeMap<String, Vec<String>>, order: &[Pick]) -> Picked;
 
 ```rust
 pub const MAX_CANDIDATES: usize = 16;
-pub struct MatchRule { pub by: String, pub template: String, pub pins: Option<String>, pub domain: Option<String> }
-    // non_exhaustive; Describe, deny_unknown_fields; MatchRule::new(by, template), .pins(source_name), .domain(realm)
+pub const MAX_NOTED_ISSUER_CHARS: usize = 256;
+pub struct MatchRule { pub by: String, pub template: String, pub pins: Option<String>, pub domain: Option<String>,
+                       pub issuer: Option<Vec<String>> }
+    // non_exhaustive; Describe, deny_unknown_fields; MatchRule::new(by, template), .pins(source_name), .domain(realm),
+    // .issuer(issuer_dns)   (any IntoIterator of text; sets the list)
 pub fn default_rules() -> Vec<MatchRule>;    // name {san.upn}; email {san.email}; not the common name
 pub struct MatcherConfig { pub rule: Vec<MatchRule> }   // non_exhaustive; Describe; Default = default_rules(); an empty list matches nobody
 pub struct MatcherError;                                 // Display, Error, From -> ProviderError (bad value); never quotes a template
@@ -152,9 +155,21 @@ pub fn escape_filter_value(value: &str) -> String;
 - A rule using `local` must name `domain` (a realm: only claim values ending `@<domain>`, any case,
   count for it) or `pins`; `Matcher::new` refuses it otherwise, as it does a `domain` without `local`,
   or one that is empty or holds `@` or whitespace. Stripping the realm loses what ties a name to it.
-- Templates: `{claim}` and `{claim|filter|...}` (`lower`, `upper`, `local` = before the last `@` (a value with two or more has none),
-  `domain` = after), `{{` and `}}` for braces, claim names lowercase words with `.`, `_`, `-`. A
+- Templates: `{claim}` and `{claim|filter|...}`, filters applied in order (`lower`, `upper`, `local` = before the last `@` (a value with two or more has none),
+  `domain` = after, `last:<c>` = after the last `<c>`), `{{` and `}}` for braces, claim names lowercase words with `.`, `_`, `-`. A
   template names at least one claim. A `filter` template is one balanced parenthesised group.
+- **`last:<c>`** takes one separator character named by the rule (not `|`, `{` or `}`): `{subject.cn|last:.}` is
+  `1234567890` for `DOE.JOHN.1234567890`. A value without it, or ending in it, makes no candidate. It drops what ties a
+  name to who gave it, and `domain` cannot hold that, so a rule using it must have `issuer` or `pins`.
+- **`issuer`** (any rule): `issuer.dn` texts compared exactly, as `coqui-access-claims` writes them
+  (`CN=Example Issuing CA, O=Example, C=US`). The rule applies only when the claims hold an `issuer.dn` and every one is
+  listed; claims naming no issuer (not a certificate's) never. It proves nothing by itself: the certificate must have
+  been verified (`secure`, or a proxy that verifies). It is a name alone: two trusted authorities under one name are one
+  to it, and the text does not escape a `,` inside a value.
+- A rule passed over for its list, that would otherwise have asked the directory, adds a note to `Matched::notes`:
+  `rule N: the issuer is not one it lists: <issuer.dn>` or `rule N: the claims name no issuer` (N from 0). The name is
+  cut to `MAX_NOTED_ISSUER_CHARS` characters (`...` marks it) and its control, line separator and bidirectional
+  formatting characters are written `\u{..}`. Nothing else of a claim or a pin is ever in a note.
 - **In a `filter` rule every substituted value is escaped** with `escape_filter_value`: `*`, `(`,
   `)`, `\`, NUL, controls and every byte of a non-ASCII character become `\xx` (lowercase hex).
   The template's own text is the filter's structure and is never escaped. Names, emails and ids are
@@ -165,8 +180,9 @@ pub fn escape_filter_value(value: &str) -> String;
   skipped. A rule with `pins` asks the named source about the one account it found and counts
   `PinCheck::Holds` as a find; `Absent` and `Refused` (whose reason is added to `notes`) go on.
 - `build`/`new` refuse: a `by` other than the four, an unmatched brace, a claim name or filter that
-  is not valid, a template naming no claim (it would be one account for everybody), a `filter`
-  that is not one group, a rule naming a pin source that was not given.
+  is not valid (a `last` separator missing or longer than one character among them), a template naming
+  no claim (it would be one account for everybody), a `filter` that is not one group, `last` with
+  neither `issuer` nor `pins`, an empty `issuer` list, a rule naming a pin source that was not given.
 
 ## Pin sources (`coqui_access_kit::pins`)
 

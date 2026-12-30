@@ -4,9 +4,13 @@
 //! Each method's identity has its own file, so one key is never used by both, and the trust store holds keys of either, each
 //! under its method. The home records the method last named, or the first identity's, in [`METHOD_FILE`]; a program that
 //! names no method gets that one. A user with no identity gets [`Method::DEFAULT`]'s.
+//!
+//! The identities and the choice are records of a [`Storage`], so a program that keeps its own home gives [`identity_in`] its
+//! database or key store. This user's home is a [`Folder`], and there each record is the file of its name.
 
 use std::path::{Path, PathBuf};
 
+use coqui_peer::storage::{Access, Folder, Storage};
 use coqui_peer_webcrypto::TrustStore;
 
 use cabuya::Error;
@@ -105,76 +109,87 @@ pub fn methods() -> Result<Vec<Method>, Error> {
 ///
 /// # Errors
 ///
-/// [`Error::Identity`] when it cannot be read or written, when it is of another method than `method`, or when no method is
-/// named and this user has identities of both. The message never quotes the file.
+/// [`Error::Io`] when it cannot be read or written; [`Error::Identity`] when it is no key or one of another method than
+/// `method`, or when no method is named and this user has identities of both. The message never quotes the file.
 pub fn identity(path: Option<&Path>, method: Option<Method>) -> Result<Identity, Error> {
     if let Some(path) = path {
-        return match (Identity::read(path)?, method) {
+        let (folder, name) = Folder::of_file(path)?;
+        return match (Identity::read(&folder, &name)?, method) {
             (Some(found), Some(method)) => found.of_method(method),
             (Some(found), None) => Ok(found),
-            (None, method) => Identity::open_or_create(path, method.unwrap_or(Method::DEFAULT)),
+            (None, method) => {
+                Identity::open_or_create(&folder, &name, method.unwrap_or(Method::DEFAULT))
+            }
         };
     }
     let home =
         dir().ok_or_else(|| Error::Identity("no home directory for this user".to_owned()))?;
-    identity_in(&home, method)
+    identity_in(&Folder::at(home), method)
 }
 
 /// The method this user's home records, if it records one.
 ///
 /// # Errors
 ///
-/// [`Error::Identity`] when no directory can be worked out, or the file cannot be read or names no method.
+/// [`Error::Identity`] when no directory can be worked out or the file names no method; [`Error::Io`] when it cannot be read.
 pub fn chosen_method() -> Result<Option<Method>, Error> {
     let home =
         dir().ok_or_else(|| Error::Identity("no home directory for this user".to_owned()))?;
-    chosen_method_in(&home)
+    chosen_method_in(&Folder::at(home))
 }
 
-/// The method the home at `home` records in [`METHOD_FILE`], if it records one: [`chosen_method`] for any directory.
+/// The method the home kept in `home` records under [`METHOD_FILE`], if it records one: [`chosen_method`] for any storage.
 ///
 /// # Errors
 ///
-/// [`Error::Identity`] when the file cannot be read or names no method.
-pub fn chosen_method_in(home: &Path) -> Result<Option<Method>, Error> {
-    match std::fs::read_to_string(home.join(METHOD_FILE)) {
-        Ok(text) => text.trim().parse().map(Some).map_err(|_| {
+/// [`Error::Identity`] when the record names no method; [`Error::Io`], the storage's own, when it cannot be read.
+pub fn chosen_method_in<S: Storage + ?Sized>(home: &S) -> Result<Option<Method>, Error> {
+    let Some(record) = home.read(METHOD_FILE)? else {
+        return Ok(None);
+    };
+    core::str::from_utf8(&record)
+        .ok()
+        .and_then(|text| text.trim().parse().ok())
+        .map(Some)
+        .ok_or_else(|| {
             Error::Identity(format!(
                 "{METHOD_FILE} in the home names no method: write noise or webcrypto"
             ))
-        }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(Error::Identity(format!(
-            "{METHOD_FILE} could not be read: {error}"
-        ))),
-    }
+        })
 }
 
-fn choose(home: &Path, method: Method) -> Result<(), Error> {
+fn choose<S: Storage + ?Sized>(home: &S, method: Method) -> Result<(), Error> {
     if chosen_method_in(home).ok().flatten() == Some(method) {
         return Ok(());
     }
-    std::fs::create_dir_all(home)
-        .and_then(|()| std::fs::write(home.join(METHOD_FILE), format!("{method}\n")))
-        .map_err(|error| Error::Identity(format!("{METHOD_FILE} could not be written: {error}")))
+    let record = format!("{method}\n");
+    Ok(home.replace(METHOD_FILE, record.as_bytes(), Access::Default)?)
 }
 
-/// The identity of the home at `home`, made when absent, as [`identity`] with no path does for this user's: with `method`
-/// that method's; with none, the one the home records, else the one it holds, else a new one of [`Method::DEFAULT`]. The
-/// method used is recorded in [`METHOD_FILE`], so the next call with none gets it.
+/// The identity of the home kept in `home`, made when absent, as [`identity`] with no path does for this user's: with
+/// `method` that method's; with none, the one the home records, else the one it holds, else a new one of
+/// [`Method::DEFAULT`]. The method used is recorded under [`METHOD_FILE`], so the next call with none gets it.
+///
+/// The home in a directory is `Folder::at(directory)`; its records are named [`identity_file`] and [`METHOD_FILE`].
 ///
 /// # Errors
 ///
-/// [`Error::Identity`] when it cannot be read or written, when the recorded method names none, or when no method is named,
-/// none is recorded and the home holds identities of both.
-pub fn identity_in(home: &Path, method: Option<Method>) -> Result<Identity, Error> {
+/// [`Error::Io`], the storage's own, when a record cannot be read or written; [`Error::Identity`] when a record is no key of
+/// its method, when the recorded method names none, or when no method is named, none is recorded and the home holds
+/// identities of both.
+pub fn identity_in<S: Storage + ?Sized>(
+    home: &S,
+    method: Option<Method>,
+) -> Result<Identity, Error> {
     let method = match (method, chosen_method_in(home)?) {
         (Some(method), _) | (None, Some(method)) => method,
         (None, None) => {
-            let held: Vec<Method> = Method::ALL
-                .into_iter()
-                .filter(|method| home.join(identity_file(*method)).exists())
-                .collect();
+            let mut held = Vec::new();
+            for method in Method::ALL {
+                if home.read(identity_file(method))?.is_some() {
+                    held.push(method);
+                }
+            }
             match held.as_slice() {
                 [] => Method::DEFAULT,
                 [only] => *only,
@@ -186,19 +201,23 @@ pub fn identity_in(home: &Path, method: Option<Method>) -> Result<Identity, Erro
             }
         }
     };
-    let identity = Identity::open_or_create(&home.join(identity_file(method)), method)?;
+    let identity = Identity::open_or_create(home, identity_file(method), method)?;
     choose(home, method)?;
     Ok(identity)
 }
 
-/// The trust store at `path`, or this user's. It holds keys of both methods, each under its own.
+/// The trust store in the directory `path`, or this user's. It holds keys of both methods, each under its own, and its records
+/// are in the directory's `peers`. A store kept elsewhere is `TrustStore::open(storage)`.
+///
+/// Nothing is read or written until the store is used, so a directory that cannot be used is an error of the calls that need
+/// it.
 ///
 /// # Errors
 ///
-/// [`Error::Identity`] when it cannot be opened.
+/// [`Error::Identity`] when no directory can be worked out for this user.
 pub fn store(path: Option<&Path>) -> Result<TrustStore, Error> {
     let path = path.map_or_else(store_path, |path| Ok(path.to_owned()))?;
-    TrustStore::open(&path).map_err(|error| Error::Identity(error.to_string()))
+    Ok(TrustStore::open(Folder::at(path.join("peers"))))
 }
 
 #[cfg(test)]
@@ -210,6 +229,11 @@ mod tests {
             std::env::temp_dir().join(format!("agentic-peer-home-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    fn folder(name: &str) -> (Folder, PathBuf) {
+        let dir = fresh(name);
+        (Folder::at(&dir), dir)
     }
 
     #[test]
@@ -236,13 +260,13 @@ mod tests {
 
     #[test]
     fn a_user_keeps_the_method_they_have_and_chooses_when_they_have_both() {
-        let home = fresh("user");
+        let (home, home_dir) = folder("user");
         // Nothing yet: the default.
         let first = identity_in(&home, None).unwrap();
         assert_eq!(first.method(), Method::DEFAULT);
         assert_eq!(identity_in(&home, None).unwrap().peer_id(), first.peer_id());
         // An existing WebCrypto identity is kept whatever the default is.
-        let old = fresh("user-old");
+        let (old, old_dir) = folder("user-old");
         let kept = identity_in(&old, Some(Method::WebCrypto)).unwrap();
         assert_eq!(identity_in(&old, None).unwrap().peer_id(), kept.peer_id());
         // Naming the other method makes its own file and leaves the first alone.
@@ -257,13 +281,13 @@ mod tests {
         );
         // With both, the one named last, WebCrypto just above, is this home's.
         assert_eq!(identity_in(&old, None).unwrap().peer_id(), kept.peer_id());
-        std::fs::remove_dir_all(&home).unwrap();
-        std::fs::remove_dir_all(&old).unwrap();
+        std::fs::remove_dir_all(&home_dir).unwrap();
+        std::fs::remove_dir_all(&old_dir).unwrap();
     }
 
     #[test]
     fn a_home_remembers_the_method_named_last_and_the_first_one_made() {
-        let home = fresh("chosen");
+        let (home, home_dir) = folder("chosen");
         // The first identity made records its method.
         let first = identity_in(&home, Some(Method::WebCrypto)).unwrap();
         assert_eq!(identity_in(&home, None).unwrap().peer_id(), first.peer_id());
@@ -282,19 +306,16 @@ mod tests {
             identity_in(&home, None).unwrap().method(),
             Method::WebCrypto
         );
-        std::fs::remove_dir_all(&home).unwrap();
+        std::fs::remove_dir_all(&home_dir).unwrap();
 
         // A home from before the choice was kept, holding both, still refuses to pick.
-        let old = fresh("chosen-old");
-        Identity::open_or_create(
-            &old.join(identity_file(Method::WebCrypto)),
-            Method::WebCrypto,
-        )
-        .unwrap();
-        Identity::open_or_create(&old.join(identity_file(Method::Noise)), Method::Noise).unwrap();
+        let (old, old_dir) = folder("chosen-old");
+        for method in Method::ALL {
+            Identity::open_or_create(&old, identity_file(method), method).unwrap();
+        }
         assert!(identity_in(&old, None).is_err());
-        std::fs::write(old.join(METHOD_FILE), "something\n").unwrap();
+        std::fs::write(old_dir.join(METHOD_FILE), "something\n").unwrap();
         assert!(matches!(identity_in(&old, None), Err(Error::Identity(_))));
-        std::fs::remove_dir_all(&old).unwrap();
+        std::fs::remove_dir_all(&old_dir).unwrap();
     }
 }
