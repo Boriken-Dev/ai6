@@ -1057,7 +1057,15 @@ fn run_command(
     let Some((program, arguments)) = argv.split_first() else {
         return RenewEnd::NotRun("no command".to_owned());
     };
-    let mut command = Command::new(program);
+    // The harness the login is of, found where a Run of it is.
+    let path: BTreeMap<String, String> = std::env::var("PATH")
+        .map(|path| ("PATH".to_owned(), path))
+        .into_iter()
+        .chain(env.clone())
+        .collect();
+    let mut command = Command::new(crate::directorates::section_00::programs::start_name(
+        program, &path,
+    ));
     command
         .args(arguments)
         .current_dir(home)

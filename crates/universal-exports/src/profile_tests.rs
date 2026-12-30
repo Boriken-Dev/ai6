@@ -1,6 +1,6 @@
 //! What the user profile says a person holds: the action catalog, narrowed to them.
 
-use crate::controls::tests::{Served, served_with};
+use crate::controls::tests::{Served, served_configured, served_with};
 
 async fn profile(served: &Served, token: &str) -> serde_json::Value {
     reqwest::Client::new()
@@ -271,4 +271,49 @@ fn an_attribute_that_is_not_text_names_no_one() {
         crate::principals::shown_name(&trimmed).as_deref(),
         Some("ana vega")
     );
+}
+
+/// A service account's key has no sign-in: the profile still says what the account may do, here in
+/// the one Operation it holds a role on, and what only a sign-in has is refused by saying so.
+#[tokio::test]
+async fn a_service_accounts_key_reads_its_profile_and_is_told_what_needs_a_sign_in() {
+    let served = served_configured(
+        r#"
+        [role.filer]
+        actions = ["mission.read", "mission.create"]
+
+        [[rule]]
+        subject = "person:operator-007"
+        scope = "operation:G"
+        role = "filer"
+        "#,
+        None,
+        None,
+        crate::secret_prompts_tests::with_service_keys,
+    )
+    .await;
+    let get = |path: &str, token: &str| {
+        reqwest::Client::new()
+            .get(format!("{}{path}", served.base))
+            .bearer_auth(token)
+            .send()
+    };
+    let answer = get("/v1/user/profile", "ck_service").await.unwrap();
+    assert_eq!(answer.status(), 200);
+    let seen: serde_json::Value = answer.json().await.unwrap();
+    let operations = seen["operations"].as_array().unwrap();
+    assert_eq!(operations.len(), 1, "{operations:?}");
+    let mut actions = held(&seen, "operations", "operation_id", "G");
+    actions.sort();
+    assert_eq!(actions, ["mission.create", "mission.read"]);
+    assert!(seen.get("expires_at").is_none(), "the key does not end");
+    let signed_in = profile(&served, &served.operator).await;
+    assert!(signed_in["expires_at"].is_number());
+
+    let session = get("/v1/auth/session", "ck_service").await.unwrap();
+    assert_eq!(session.status(), 403);
+    let said = session.text().await.unwrap();
+    assert!(said.contains("an API key cannot do this"), "{said}");
+    let nobody = get("/v1/auth/session", "ck_nobody").await.unwrap();
+    assert_eq!(nobody.status(), 401);
 }

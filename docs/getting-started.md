@@ -106,7 +106,7 @@ In another terminal, as the same user:
 first start, with an empty roster, the Station writes what it needs to be kept, once, and says so in
 its log (`first start: seeded agents 007; charges m station:*`):
 
-- One [Agent](agents.md) for each harness it found on the `PATH`, named `007`, `008` and so on,
+- One [Agent](agents.md) for each harness it found on the `PATH` or in your `~/.local/bin`, named `007`, `008` and so on,
   on the harness's own login. With Claude Code alone that is `007`. A Run is given the `PATH` the
   Station was started with, so the Agent needs no setting for it.
 - [Charges](charges.md) for M and for every Station (`m` and `station:*`), kept by the first of
@@ -273,10 +273,10 @@ no harness process of a Run that ended.
   [Certificate trust across a fleet](certificate-trust.md) sets the root up.
 - Nothing here asks a person to approve, decide or release anything. The stricter choices, where a
   person is asked, are [profiles](profiles.md) you pick.
-- A Mission that cannot start, for the same reason several times in a row (no harness on the
-  Agent's `PATH`, a loadout that cannot be applied), is not failed: it goes on being tried, and
-  after `[scheduler] start_report_after` tries one Report tells the Operation's charge and a person
-  what to put right; it closes when the Mission starts.
+- A Mission that cannot start, for the same reason several times in a row (a loadout that cannot be
+  applied), is not failed: it goes on being tried, and after `[scheduler] start_report_after` tries one
+  Report tells the Operation's charge and a person what to put right; it closes when the Mission starts.
+  One whose harness is not installed where the Station looks says so at once, and starts by itself once it is.
 
 ## Not covered here
 

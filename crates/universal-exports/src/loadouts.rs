@@ -4,22 +4,85 @@ use std::collections::{BTreeMap, BTreeSet};
 use ai6::directorates::medical::exposure::brief_exposure;
 use ai6::wire::quartermaster::{
     LoadoutEntry, LoadoutEquipment, LoadoutPreview, LoadoutPreviewAsk, LoadoutUse, LoadoutUseKind,
-    LoadoutsListing,
+    LoadoutsListing, OpenLoadouts,
 };
 use ai6::{
-    Authorizer as _, ConfigProvider, ConfigRecord, ConfigScope, ConfigSnapshot, RegistryBackend,
+    Authorizer as _, ConfigProvider, ConfigRecord, ConfigScope, ConfigSnapshot, LoadoutCatalog,
+    RegistryBackend,
 };
+use ai6_diptel::OperationId;
 use axum::{
     Json,
-    extract::State,
+    extract::{Path, State},
     http::{HeaderMap, StatusCode},
 };
 
 use crate::{
-    ApiError, Gateway, known_operations, operation_tree, resource_action_allowed, unix_timestamp,
+    ApiError, Gateway, authorize_operation_action, bearer, known_operations, operation_tree,
+    resolve_user, resource_action_allowed, unix_timestamp,
 };
 
 const RESOURCE: &str = "config:loadout";
+
+/// Every catalog a Mission may be handed a loadout from: the shared one and each Station's own.
+pub(crate) fn catalogs(source: &dyn ConfigProvider) -> Result<Vec<LoadoutCatalog>, ApiError> {
+    source
+        .scopes()
+        .map_err(|_| ApiError::unavailable())?
+        .into_iter()
+        .filter_map(|scope| match scope {
+            ConfigScope::Global => Some(String::new()),
+            ConfigScope::Station(id) => Some(id),
+            _ => None,
+        })
+        .map(|station| {
+            source
+                .load(&station)
+                .map(|snapshot| snapshot.settings.loadouts)
+                .map_err(|_| ApiError::unavailable())
+        })
+        .collect()
+}
+
+/// `operation` and its ancestors, as `source`'s roster has them.
+pub(crate) fn lineage(
+    source: &dyn ConfigProvider,
+    operation: &str,
+) -> Result<Vec<String>, ApiError> {
+    let snapshot = source.load("").map_err(|_| ApiError::unavailable())?;
+    Ok(snapshot
+        .roster
+        .lineage(operation)
+        .into_iter()
+        .map(str::to_owned)
+        .collect())
+}
+
+/// `GET /v1/user/operations/{operation_id}/loadouts`: the loadouts the person may name in a Mission
+/// they file there, by name and description. What one holds is the catalog's to say, to whoever may
+/// read it.
+pub(crate) async fn open(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(operation_id): Path<String>,
+) -> Result<Json<OpenLoadouts>, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
+    authorize_operation_action(&gateway, person, &operation, "mission.create").await?;
+    let source = gateway.roster.clone().ok_or_else(ApiError::unavailable)?;
+    let operation_id = operation.to_string();
+    let answer = tokio::task::spawn_blocking(move || {
+        let lineage = lineage(source.as_ref(), &operation_id)?;
+        let loadouts = ai6::open_loadouts(&catalogs(source.as_ref())?, (&operation_id, &lineage));
+        Ok::<_, ApiError>(OpenLoadouts {
+            operation_id,
+            loadouts,
+        })
+    })
+    .await
+    .map_err(|_| ApiError::internal())??;
+    Ok(Json(answer))
+}
 
 /// Read the same equipment scope used by the record listings.
 async fn reader(gateway: &Gateway, headers: &HeaderMap) -> Result<ai6::Person, ApiError> {
@@ -104,12 +167,14 @@ pub(crate) async fn preview(
                 agent: Some(&asked.agent),
                 loadouts: &asked.loadouts,
                 exposed: asked.exposed,
-                author_may_read: true,
+                author_may_name: true,
                 now,
             },
         )
         .map_err(|refusal| match refusal {
-            ai6::LoadoutRefusal::Unreadable => {
+            ai6::LoadoutRefusal::Unreadable
+            | ai6::LoadoutRefusal::Closed { .. }
+            | ai6::LoadoutRefusal::Secrets { .. } => {
                 ApiError::refused(StatusCode::FORBIDDEN, refusal.to_string())
             }
             ai6::LoadoutRefusal::Role { .. } => ApiError::invalid(refusal.to_string()),

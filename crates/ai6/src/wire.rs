@@ -50,6 +50,7 @@ pub mod secrets;
 pub mod sign_in;
 pub mod sleepers;
 pub mod station_host;
+pub mod times;
 pub mod trials;
 pub mod vocabularies;
 pub use ai6_api::OpaqueJson;
@@ -533,6 +534,10 @@ pub struct BoardQueueEntry {
     /// Seconds until the next try, while it waits out a backoff.
     #[serde(default)]
     pub retry_in_secs: Option<f64>,
+    /// Whether nothing but a person's act starts it, as `waiting` says: it has no next try.
+    #[serde(default)]
+    #[map(default)]
+    pub needs_person: bool,
     /// Why it waits, when the Station knows.
     #[serde(default)]
     pub waiting: Option<String>,
@@ -661,7 +666,8 @@ pub struct BoardPending {
     /// started).
     pub state: String,
     /// `unplaced` (no Station has taken its brief), `waiting` (held back, with the reason),
-    /// `retrying` (a start failed and will be tried again), `recovering` (waiting to be resumed
+    /// `retrying` (a start failed and will be tried again), `needs_person` (a start failed for a
+    /// reason only a person's act ends, as `reason` says), `recovering` (waiting to be resumed
     /// after a restart), `queued`, `failed`, `filed` (a finished brief that ran no Run) or
     /// `already_implemented` (settled because its change was already on its branch).
     pub kind: String,

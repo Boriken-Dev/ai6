@@ -96,6 +96,25 @@ pub struct LoadoutEntry {
     pub equipment: LoadoutEquipment,
 }
 
+/// A loadout whoever may create a Mission in an Operation may name there.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize)]
+pub struct OpenLoadout {
+    /// Purpose-named catalog ID.
+    pub id: String,
+    /// What it is for, when its record says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// The loadouts open to an Operation: what to choose from, and nothing of what they hold.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize)]
+pub struct OpenLoadouts {
+    /// The Operation.
+    pub operation_id: String,
+    /// The loadouts, by ID.
+    pub loadouts: Vec<OpenLoadout>,
+}
+
 /// A use of one or more catalog entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize)]
 #[map(rename_all = "snake_case")]

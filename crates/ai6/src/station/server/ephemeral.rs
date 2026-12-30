@@ -161,8 +161,7 @@ fn fit_out(state: &DaemonState, theater: &Theater) -> Result<(), String> {
     let report = provision::probe(
         &client,
         &capabilities,
-        theater.requires.as_ref(),
-        theater.workdir.as_deref(),
+        theater,
         &state.station.limits().provision,
     );
     state.transports.set_report(&theater.id, report);

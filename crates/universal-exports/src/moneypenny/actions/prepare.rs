@@ -718,7 +718,10 @@ async fn green_ink(
         GreenInkDecision::Revoke => format!("Revoke the approval of {step}"),
     };
     if let Some(at) = seen.expires_at {
-        summary.push_str(&format!(". The request expires at Unix time {at:.0}"));
+        summary.push_str(&format!(
+            ". The request expires at {}",
+            ai6::wire::times::moment(at)
+        ));
     }
     let change = change.as_str();
     let revision = seen.revision;

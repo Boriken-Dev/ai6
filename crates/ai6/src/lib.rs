@@ -208,7 +208,7 @@ pub use directorates::q::ephemeral::{
     MadeTheater, MadeTheaters, TheaterMaker, TheaterProvider, TheaterRequest,
 };
 pub use directorates::q::loadout_check::{
-    Equip, LoadoutAsk, LoadoutRefusal, check_loadouts, equipment_for,
+    Equip, LoadoutAsk, LoadoutRefusal, check_loadouts, check_open, equipment_for, open_loadouts,
 };
 pub use directorates::q::mcp_listing::{
     McpServerInfo, McpTool, McpToolsAnswer, McpToolsRequest, OverlayReport,

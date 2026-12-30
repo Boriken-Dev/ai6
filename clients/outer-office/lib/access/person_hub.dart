@@ -352,11 +352,11 @@ class PersonOverview extends StatelessWidget {
                     ],
                   ),
           ),
-        if (session case final session?)
+        if (session?.expiresAt case final expiresAt?)
           OoFact(
             'Access expires',
-            ooRelativeTime(session.expiresAt),
-            exact: ooExactTime(session.expiresAt),
+            ooRelativeTime(expiresAt),
+            exact: ooExactTime(expiresAt),
           )
         else if (person != null)
           switch (person.lastSeen) {

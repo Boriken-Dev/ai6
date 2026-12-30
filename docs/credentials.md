@@ -557,8 +557,8 @@ name with its reason withheld.
 
 ### Values that are no secret
 
-`env` on a loadout gives each Run of the Agent values that are no secret, most often the
-`PATH` its harness and tools are found on:
+`env` on a loadout gives each Run it is assigned to values that are no secret, most often the
+`PATH` its tools are found on:
 
 ```toml
 [loadout.007]
@@ -566,9 +566,10 @@ secrets = ["anthropic", "forge"]
 env = { PATH = "/opt/tools/bin:/usr/bin:/bin", TZ = "UTC" }
 ```
 
-- A harness's environment is what AI6 gives it and nothing of the Station's own, so the `PATH` a
-  harness needs is one you set: here or in the Agent's own `[agent.<codename>.env]`; a loadout's value wins over
-  the Agent's for the same name, and a start or resume request's wins over both.
+- A harness's environment is what AI6 gives it and nothing of the Station's own but its `PATH`, for a Run that is
+  given none. Set another here or in the Agent's own `[agent.<codename>.env]`; a loadout's value wins over
+  the Agent's for the same name, and a start or resume request's wins over both. The harness itself needs no
+  `PATH`: the Station [finds it](missions.md) as it finds the Theater's harnesses, and starts it by its whole path.
 - **The platform's own variables are added.** A process on Windows cannot start without a few
   (`SystemRoot`: Claude Code exits at once without it), and none of them is secret, so the Station
   gives every harness the ones `[harness] os_env` names (`SystemRoot`, `windir`, `ComSpec` and

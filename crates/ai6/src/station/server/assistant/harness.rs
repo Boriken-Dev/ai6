@@ -108,7 +108,7 @@ impl StationHarness {
         let terminal = self
             .0
             .plugins
-            .terminal(&provider, None)
+            .harness_terminal(&provider)
             .map_err(|error| error.to_string())?;
         Ok((handler, TerminalBridge::agent_terminal(terminal), provider))
     }

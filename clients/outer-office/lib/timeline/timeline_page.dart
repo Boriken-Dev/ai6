@@ -496,8 +496,10 @@ class _OperationTimelinePageState extends State<OperationTimelinePage> {
                                 OoLinkLine(item.places),
                                 for (final entry in item.detail.entries)
                                   Text(
-                                    revealInvisible(
-                                      '${entry.key}: ${entry.value}',
+                                    localTimes(
+                                      revealInvisible(
+                                        '${entry.key}: ${entry.value}',
+                                      ),
                                     ),
                                   ),
                               ],

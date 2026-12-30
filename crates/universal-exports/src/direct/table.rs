@@ -678,6 +678,11 @@ pub(super) fn routes() -> Vec<Route> {
         route(Method::GET, "/v1/user/overlays", crate::mcp_tools::overlays),
         route(Method::GET, "/v1/loadouts", crate::loadouts::list),
         route(
+            Method::GET,
+            "/v1/user/operations/{operation_id}/loadouts",
+            crate::loadouts::open,
+        ),
+        route(
             Method::POST,
             "/v1/loadouts/preview",
             crate::loadouts::preview,

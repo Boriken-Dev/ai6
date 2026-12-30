@@ -279,6 +279,14 @@ pub(super) static MORE: &[ReadTool] = &[
         None
     ),
     read_tool!(
+        "open_loadouts",
+        "The loadouts a person who may file a Mission in an Operation may name there: names and \
+         descriptions, never what one holds. Needs mission.create on the Operation.",
+        OperationArgs,
+        |input, _| super::operation_path(&input.operation_id, "loadouts"),
+        None
+    ),
+    read_tool!(
         "loadout_preview",
         "The equipment allowed for a proposed Mission assignment at its clearance and exposure. \
          Needs config.read on config:loadout and mission.read on the Operation.",

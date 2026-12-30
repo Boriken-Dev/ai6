@@ -17,6 +17,6 @@
   },
   {
     "wire": {"reason": "turns_used", "used": 30, "limit": 30, "next_at": 5000.0},
-    "words": "the hour's turns are used (30 of 30); the next may start at 5000"
+    "words": "the hour's turns are used (30 of 30); the next may start at 5000 (Unix seconds)"
   }
 ]

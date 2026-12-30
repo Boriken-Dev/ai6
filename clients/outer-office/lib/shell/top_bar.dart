@@ -129,7 +129,9 @@ List<OoAttention> attentionItems(MissionBoard board, OoTokens tokens) {
         attention: entry.attention,
         scope: entry.scope,
         checkedAt: entry.checkedAt,
-        detail: entry.detail == null ? null : revealInvisible(entry.detail!),
+        detail: entry.detail == null
+            ? null
+            : localTimes(revealInvisible(entry.detail!)),
         at: entry.since,
         editor: entry.editor,
         kind: entry.kind,

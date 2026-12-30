@@ -624,6 +624,8 @@ fn family_example(record: ConfigRecord) -> Value {
             "runner_build": "any"
         }),
         ConfigRecord::Loadout => json!({
+            "description": "Reads and comments",
+            "operations": ["G"],
             "sandbox": "strict",
             "mcp": ["files"],
             "overlays": ["house"],

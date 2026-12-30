@@ -8,7 +8,7 @@ use ai6::McpToolsAnswer;
 use ai6::guatiao::value::types::Tag;
 use ai6::wire::quartermaster::{
     LoadoutEquipment, LoadoutPreview, LoadoutPreviewAsk, LoadoutUseKind, LoadoutsListing,
-    McpDefinition, McpToolsAsk, OverlayDefinition, OverlaysHeld, RosterListing,
+    McpDefinition, McpToolsAsk, OpenLoadouts, OverlayDefinition, OverlaysHeld, RosterListing,
 };
 use clap::Subcommand;
 use reqwest::{Client, Method, Url};
@@ -53,6 +53,12 @@ pub(crate) enum McpCommand {
 pub(crate) enum LoadoutsCommand {
     /// List catalog entries and their equipment.
     List,
+    /// List the loadouts a Mission filed in an Operation may name: names and descriptions.
+    /// Needs mission.create on the Operation.
+    Open {
+        #[arg(long)]
+        operation: String,
+    },
     /// Show equipment and where a catalog entry is used.
     Show { id: String },
     /// Preview the equipment a proposed assignment would receive.
@@ -172,6 +178,31 @@ pub(crate) async fn loadouts(
             println!("  exposure restrictions\t{}", joined(&restrictions));
         }
         equipment_lines(&preview.equipment);
+        return Ok(());
+    }
+    if let LoadoutsCommand::Open { operation } = &command {
+        let open: OpenLoadouts = exchange_typed(
+            client,
+            token,
+            Method::GET,
+            url(server, &["operations", operation, "loadouts"])?,
+            None,
+            None::<&()>,
+        )
+        .await?;
+        for loadout in &open.loadouts {
+            println!(
+                "{}\t{}",
+                crate::plain(&loadout.id),
+                crate::plain(loadout.description.as_deref().unwrap_or("-"))
+            );
+        }
+        if open.loadouts.is_empty() {
+            eprintln!(
+                "no loadout is open to {}: who may change the configuration opens one with its operations",
+                crate::plain(&open.operation_id)
+            );
+        }
         return Ok(());
     }
     let listing: LoadoutsListing = exchange_typed(

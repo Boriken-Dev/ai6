@@ -497,8 +497,7 @@ impl Entry {
         capabilities: &Capabilities,
         limits: &StationLimits,
     ) -> Option<ProbeReport> {
-        let requires = self.theater.requires.clone();
-        if requires.is_none() && capabilities.os.as_deref() == Some("windows") {
+        if self.theater.requires.is_none() && capabilities.os.as_deref() == Some("windows") {
             return None;
         }
         let mut probe = self.probe.lock().ok()?;
@@ -509,19 +508,14 @@ impl Entry {
             probe.reporting = true;
             let (client, state, capabilities) =
                 (client.clone(), self.probe.clone(), capabilities.clone());
-            let workdir = self.theater.workdir.clone();
+            let theater = self.theater.clone();
             let theater_id = self.theater.id.clone();
             let provision_limits = limits.provision.clone();
             let spawned = std::thread::Builder::new()
                 .name("ai6-theater-report".to_owned())
                 .spawn(move || {
-                    let report = provision::probe(
-                        &client,
-                        &capabilities,
-                        requires.as_ref(),
-                        workdir.as_deref(),
-                        &provision_limits,
-                    );
+                    let report =
+                        provision::probe(&client, &capabilities, &theater, &provision_limits);
                     for ambient in &report.ambient {
                         tracing::warn!(
                             "Theater {theater_id:?}: ambient credential on the Theater: {ambient}"

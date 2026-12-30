@@ -270,9 +270,7 @@ fn check_harness_installations(
         .agent_ids()
         .filter_map(|id| roster.agent(None, id).ok())
         .collect();
-    let environment: std::collections::BTreeMap<String, String> = std::env::var("PATH")
-        .map(|path| std::collections::BTreeMap::from([("PATH".to_owned(), path)]))
-        .unwrap_or_default();
+    let environment = std::collections::BTreeMap::new();
     let harnesses = crate::station::degraded::harnesses_of(plugins, &agents, &environment);
     for found in crate::station::degraded::missing_companions(&harnesses, &environment) {
         check.notices.push(

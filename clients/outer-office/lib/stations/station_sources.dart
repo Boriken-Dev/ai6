@@ -84,7 +84,7 @@ class _SourceRow extends StatelessWidget {
               '${poll.state == 'running' ? 'The last one failed' : 'Failed'} at '
               '${revealInvisible(failed.step)}'
               '${switch (failed.error) {
-                final error? => ': ${revealInvisible(error)}',
+                final error? => ': ${localTimes(revealInvisible(error))}',
                 null => '',
               }}',
               style: text.bodySmall?.copyWith(color: tokens.warning),

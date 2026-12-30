@@ -16,6 +16,8 @@ pub(crate) mod detached;
 pub(crate) mod egress;
 #[cfg(feature = "daemon")]
 pub mod elevation;
+#[cfg(feature = "daemon")]
+pub(crate) mod found_terminal;
 #[cfg(feature = "publisher")]
 pub(crate) mod gateway_link;
 #[cfg(feature = "station-tls")]

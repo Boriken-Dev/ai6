@@ -748,17 +748,36 @@ pub(super) async fn schedule_queued_once(state: &DaemonState) {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    // An entry waiting out a backoff is checked against the Registry when its wait ends.
+    let held: BTreeSet<String> = queued
+        .iter()
+        .filter(|mission| waits_for_a_person(state, mission))
+        .map(|mission| mission.mission_id.to_string())
+        .collect();
+    // An entry waiting out a backoff is checked against the Registry when its wait ends, and one
+    // held for a person as often as the longest backoff.
     let now = Instant::now();
-    let (waiting, ready): (Vec<Mission>, Vec<Mission>) = queued.into_iter().partition(|mission| {
-        state
-            .retry_after
-            .lock()
-            .ok()
-            .and_then(|retries| retries.get(mission.mission_id.as_str()).copied())
-            .is_some_and(|retry_at| retry_at > now)
-    });
-    let ready = without_settled(state, ready).await;
+    let (mut waiting, ready): (Vec<Mission>, Vec<Mission>) =
+        queued.into_iter().partition(|mission| {
+            state
+                .retry_after
+                .lock()
+                .ok()
+                .and_then(|retries| retries.get(mission.mission_id.as_str()).copied())
+                .is_some_and(|retry_at| retry_at > now)
+        });
+    let (still_held, ready): (Vec<Mission>, Vec<Mission>) = without_settled(state, ready)
+        .await
+        .into_iter()
+        .partition(|mission| held.contains(mission.mission_id.as_str()));
+    if let Ok(mut retries) = state.retry_after.lock() {
+        let next = now + state.station.limits().scheduler.retry_backoff_max.0;
+        retries.extend(
+            still_held
+                .iter()
+                .map(|mission| (mission.mission_id.to_string(), next)),
+        );
+    }
+    waiting.extend(still_held);
     let queued_ids = ready
         .iter()
         .chain(&waiting)
@@ -845,6 +864,11 @@ pub(super) async fn schedule_queued_once(state: &DaemonState) {
                 );
                 fail_unstartable(state, &mission_id, &error.error).await;
             }
+            Err(ApiErrorResponse(StatusCode::FAILED_DEPENDENCY, Json(error)))
+                if harness_gap(state, &mission).is_some() =>
+            {
+                hold_for_a_person(state, &mission, error.error).await;
+            }
             Err(ApiErrorResponse(_, Json(error))) => {
                 let wait = start_backoff(state, &mission, &error.error);
                 tracing::info!(
@@ -852,8 +876,8 @@ pub(super) async fn schedule_queued_once(state: &DaemonState) {
                     wait.as_secs(),
                     error.error
                 );
-                report_unstartable(state, &mission, &error.error);
-                hold_start(state, &mission_id, error.error, wait).await;
+                report_unstartable(state, &mission, &error.error, false);
+                hold_start(state, &mission_id, error.error, Some(wait)).await;
             }
         }
     }

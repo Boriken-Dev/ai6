@@ -30,6 +30,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../routes/oo_route.dart';
+import '../shell/oo_freshness.dart';
 import '../shell/oo_markdown.dart';
 import '../settings/oo_config.dart' show ControlSettings;
 import '../shell/oo_shell.dart' show OoPage;
@@ -1406,7 +1407,9 @@ class _ProposalCardState extends State<ProposalCard> {
               children: [
                 Expanded(
                   child: Text(
-                    revealInvisible(proposal['summary'] as String? ?? ''),
+                    localTimes(
+                      revealInvisible(proposal['summary'] as String? ?? ''),
+                    ),
                     style: theme.textTheme.titleSmall,
                   ),
                 ),

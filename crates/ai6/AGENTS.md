@@ -354,8 +354,8 @@ names where the harness keeps its own record of a Run on this host: `claude` (`c
 The `AgentHandler` kind method `program() -> Result<Option<String>, ProviderError>` (default: `None`)
 names the program the harness is started as, a bare name or a path: `claude`, `codex` and
 `antigravity` answer their `executable`, `acp` its `command`. Before a Station starts a harness on its
-own host it looks the program up with `section_00::programs::missing_program` on the Run's own
-environment; a refusal fails the Mission at once (`Mission.failure`), and its brief with that reason.
+own host it looks the program up with `section_00::programs::missing_program`; a refusal holds the Mission for a
+person (`424` from the start, `BoardQueueEntry.needs_person`) until the program is found, with one Report at once.
 A handler that answers `None` or an error is not looked up.
 
 The plan gate: `ai6::READ_CLEARANCE` (`"read"`, set only by AI6) and `clearance_reads_only(&str)`; the
@@ -2045,7 +2045,8 @@ Every five minutes it also runs `q::provision::probe` on each Theater whose tran
 `run` (not on a Windows host that declares no `requires`) and publishes the report: unmet
 requirements, programs found, free space, and each ambient credential as an `ambient_credential`
 notice in the Theater's `notices`.
-A harness the probe found and accepted is added to `harnesses`.
+A harness the probe found and accepted is added to `harnesses`. The Station's own host is probed with the
+`PATH` a start there looks on (`HarnessSearch::own().path()`).
 
 ### Ephemeral Theaters (`ai6::directorates::q::ephemeral`)
 
@@ -2116,8 +2117,8 @@ impl ProbeReport { pub fn failed(error: impl Into<String>) -> Self; pub fn is_fi
 #[non_exhaustive] pub struct ProvisionStep { pub name: String, pub status: StepStatus, pub detail: String }
 /// Never fails: an unprobeable Theater answers a report with only `error` set.
 /// A program name longer than `limits.name_bytes` fails the probe.
-pub fn probe(client: &TransportClient, capabilities: &Capabilities, requires: Option<&Requirements>,
-             dir: Option<&str>, limits: &ProvisionLimits) -> ProbeReport;
+pub fn probe(client: &TransportClient, capabilities: &Capabilities, theater: &Theater,
+             limits: &ProvisionLimits) -> ProbeReport;   // its `requires`, in its `workdir`
 /// CPUs (nproc), 1-minute load, MemTotal/MemAvailable; under cgroup v2 the container's
 /// cpu.max quota and memory.max (less memory.current) narrow them; macOS via sysctl (no
 /// available memory). Never cpu_percent. Err: no `run`, a Windows host, nothing recognised.
@@ -3299,7 +3300,7 @@ resume_station(station: &str) -> io::Result<Option<StationStop>>    // ends it; 
 station_stop(station: &str) -> io::Result<Option<StationStop>>      // in force now
 station_stops() -> io::Result<Vec<StationStop>>                     // every one in force; a check-in after silence ends a mark
 // mission_waits.rs: MissionWait { mission_id, kind, station, round, reason, failures, until, at }; MissionWaitKind { Placement, Start };
-//   MissionWait::new(mission_id, kind, station, round, reason).tried(failures, until). One per Mission and kind; `round` is its brief's
+//   MissionWait::new(mission_id, kind, station, round, reason).tried(failures, until: impl Into<Option<f64>>), no `until` for a start only a person's act changes. One per Mission and kind; `round` is its brief's
 //   `created`, so a wait of an earlier window of a standing Mission is told apart; `at` is stamped by the Registry; it goes with its Mission.
 //   File: mission-waits/MISSION.KIND.json; SQL: ai6_rec_mission_waits
 keep_mission_wait(wait: &MissionWait) -> io::Result<()>             // replaces it; the reason is cut to [registry.limits.timeline] text_bytes
@@ -3796,6 +3797,9 @@ impl ControlRecord { pub fn expired(&self, at: f64, station_seen: Option<f64>) -
 //   passed_over: Vec<PassedOver> (omitted when empty) and is_expired(); PassedOver { family, key: Option, position: Option }
 //   (Display, Error: a stored record a cancel was routed past because it could not be read; never its text);
 //   ProbeRequest { run: Option<String> } (the `?run=` of a probe); VerdictRequest and VerifyRequest gain run: Option<String>.
+// ai6::wire::times (no feature): moment(at) -> String, a time inside a sentence for a person: `1790000000 (Unix seconds)`;
+//   with_times(text, show) -> String, the sentence with each of them as `show` words it. Whoever shows the sentence
+//   says the time in the reader's zone (`ai6ctl`; Outer Office's `localTimes`). Write every such time with `moment`.
 // ai6::wire::vocabularies (no feature): vocabularies() -> Result<impl Serialize, DocError>, one object schema with an `enum`
 //   property for each list of words the app offers, orders and names, and vocabulary(name) for one of them; CONFIG_KINDS and
 //   ROSTER_KINDS, the record route kinds with their ConfigRecord. ai6::wire::app_routes: the app's pages (Page), the kind of
@@ -5812,7 +5816,10 @@ contains `loadouts: Vec<LoadoutEntry>` and `uses: Vec<LoadoutUse>`; an entry has
 `station`, record `revision` and `equipment: LoadoutEquipment` (MCP grants and denied tools, sandbox,
 overlays and secret reference scopes). `LoadoutEquipment::describe(&LoadoutCatalog, &Loadout)`
 projects the declaration without reading secret values. A use names its charge, Mission, role or
-assistant settings and chosen entries, with an optional `LoadoutPreview` of the assignment's
+assistant settings and chosen entries. `OpenLoadouts { operation_id, loadouts: Vec<OpenLoadout { id,
+description }> }` is what whoever may create a Mission there may name: `ai6::open_loadouts(catalogs, (operation,
+lineage))`, each one `ai6::check_open(catalogs, (operation, lineage), names)` passes
+(`LoadoutRefusal::{Closed, Secrets}` otherwise). A use comes with an optional `LoadoutPreview` of the assignment's
 catalog scope, effective clearance, exposure and equipment. `LoadoutPreviewAsk` names the Agent,
 Operation, entries, optional Station and exposure for a proposed assignment.
 
@@ -6131,6 +6138,9 @@ impl LoadoutCatalog {
     /// A 16-hex digest of what a Run handed `loadout` is given (servers, profile, accepted parts, overlays, secret
     /// names, env); another when any, or a server or profile it names, changes.
     pub fn revision(&self, loadout: &Loadout) -> Result<String, QError>;
+    pub fn names_secrets(&self, loadout: &Loadout) -> bool;   // its own, or an overlay's it issues
+    // Loadout::description() -> Option<&str>; operations() -> &[String]; is_open_to(operation, lineage) -> bool:
+    // the Operations (and those under them) whose Missions may name it by mission.create alone; empty is none
     pub fn sandbox_for(&self, loadout: &Loadout) -> Option<&SandboxProfile>;
     pub fn servers_for(&self, loadout: &Loadout) -> Result<Vec<&McpServer>, QError>;
     pub fn loadouts(&self) -> impl Iterator<Item = &Loadout>;
@@ -6777,10 +6787,19 @@ pub fn program_dirs(programs: &[&str], cwd: &Path, environment: &BTreeMap<String
                        // and any dir that is/holds HOME, cwd, cwd's parent or a credential dir
 pub fn install_dir(path: &Path) -> PathBuf;   // its dir, or the one above when that is `bin`
 pub fn find_program(program: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf>;
+/// Where a harness of this process's host is found, by every look of a Station: the environment's own PATH, this
+/// process's PATH, then `.local/bin` of its user's home.
+pub struct HarnessSearch;
+impl HarnessSearch {
+    pub fn own() -> Self;
+    pub fn path(&self) -> String;     // the directories of this process, as a PATH: its own, then the user's programs
+    pub fn find(&self, program: &str, environment: &BTreeMap<String, String>) -> Option<FoundHarness>;
+    pub fn missing(&self, agent: &str, program: &str, environment: &BTreeMap<String, String>) -> Option<String>;
+}
+pub struct FoundHarness { pub path: PathBuf, pub by_name: bool }   // by_name: the environment's PATH reaches it, so its name starts it
+pub fn start_name(program: &str, environment: &BTreeMap<String, String>) -> PathBuf;   // the name where that is enough, else the whole path
 pub fn missing_program(agent: &str, program: &str, environment: &BTreeMap<String, String>)
-    -> Option<String>; // why the harness cannot be found with `environment` alone: a path that is no
-                       // file, a name not on its PATH, or no PATH (on Unix then only /bin:/usr/bin,
-                       // where execvp looks); never the Station's own PATH
+    -> Option<String>; // why the harness is not found, with where was looked: HarnessSearch::own().missing
 pub fn canonical(path: &Path) -> PathBuf;     // links followed, no `\\?\`; as given on failure
 pub fn path_text(path: &Path) -> String;
 pub fn lies_under(path: &Path, base: &Path) -> bool;   // case ignored on Windows
@@ -8395,7 +8414,7 @@ pub fn pin_entry(path: &Path) -> io::Result<LibraryPin>;  // the digest entry fo
 pub fn publisher_entry(path: &Path, publisher: PublisherKey) -> io::Result<LibraryPin>; // the same, by publisher
 pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary; // strict verdicts; loads and writes nothing
 pub fn refused_by_first_pin(paths: &[PathBuf], pins: &PinSet) -> Vec<String>;  // `PATH: verdict` of each library the first pin leaves refused
-impl Plugins { pub fn harnesses_found(&self) -> Vec<String>; } // handler IDs available here whose program() is a file the PATH reaches
+impl Plugins { pub fn harnesses_found(&self) -> Vec<String>; } // handler IDs available here whose program() HarnessSearch finds
 pub struct PublisherSigner;                               // Debug shows the public key only
 impl PublisherSigner {
     pub fn generate(path: &Path) -> io::Result<Self>;     // PKCS#8 DER, 0600 on Unix, the directory's ACL on Windows; AlreadyExists when path exists

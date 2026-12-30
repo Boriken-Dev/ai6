@@ -7,6 +7,7 @@ import '../routes/oo_record_home.dart';
 import '../routes/oo_route.dart';
 import '../stations/station_health.dart';
 import '../theme/oo_icon.dart';
+import 'oo_freshness.dart';
 import 'oo_link.dart';
 import 'oo_search.dart';
 import 'oo_shell.dart';
@@ -32,7 +33,7 @@ Iterable<OoSearchEntry> boardSearch({
     group,
     icon ?? route.page.iconName,
     revealInvisible(title),
-    revealInvisible(detail),
+    localTimes(revealInvisible(detail)),
     () => open(route),
     keywords: keywords,
   );

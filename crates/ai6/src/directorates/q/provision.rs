@@ -27,10 +27,11 @@ use serde::{Deserialize, Serialize};
 use super::harness_accounts;
 use super::{CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE};
 use crate::directorates::m::placement::Resources;
-use crate::directorates::m::theaters::Theater;
+use crate::directorates::m::theaters::{Theater, TheaterAccess};
 use crate::directorates::q::transport::{
     Capabilities, Output, RunSpec, TransportClient, WriteSpec, describe,
 };
+use crate::directorates::section_00::programs::HarnessSearch;
 use crate::station::limits::ProvisionLimits;
 
 /// Seconds an install command may run unless the spec says otherwise.
@@ -553,8 +554,44 @@ const PLACE: &str = r#"chmod 755 "$1" && mv -f "$1" "$2"
 pub fn probe(
     client: &TransportClient,
     capabilities: &Capabilities,
+    theater: &Theater,
+    limits: &ProvisionLimits,
+) -> ProbeReport {
+    let place = Place::of(theater);
+    look_over(
+        client,
+        capabilities,
+        theater.requires.as_ref(),
+        &place,
+        limits,
+    )
+}
+
+/// Where a probe looks on a Theater.
+#[derive(Default)]
+struct Place<'a> {
+    /// The directory whose free space it reads.
+    dir: Option<&'a str>,
+    /// The `PATH` its programs are looked for on; `None` leaves the host's own.
+    path: Option<String>,
+}
+
+impl<'a> Place<'a> {
+    /// The Station's own host is looked over where a Run that starts there finds its harness.
+    fn of(theater: &'a Theater) -> Self {
+        Self {
+            dir: theater.workdir.as_deref(),
+            path: (theater.access == TheaterAccess::Local).then(|| HarnessSearch::own().path()),
+        }
+    }
+}
+
+/// [`probe`] for the programs `requires` names, in `place`.
+fn look_over(
+    client: &TransportClient,
+    capabilities: &Capabilities,
     requires: Option<&Requirements>,
-    dir: Option<&str>,
+    place: &Place<'_>,
     limits: &ProvisionLimits,
 ) -> ProbeReport {
     let names: Vec<String> = requires
@@ -571,7 +608,7 @@ pub fn probe(
             limits.name_bytes
         ));
     }
-    let mut report = match probe_programs(client, capabilities, &names, dir, limits) {
+    let mut report = match probe_programs(client, capabilities, &names, place, limits) {
         Ok(report) => report,
         Err(error) => return ProbeReport::failed(error),
     };
@@ -585,7 +622,7 @@ fn probe_programs(
     client: &TransportClient,
     capabilities: &Capabilities,
     names: &[String],
-    dir: Option<&str>,
+    place: &Place<'_>,
     limits: &ProvisionLimits,
 ) -> Result<ProbeReport, String> {
     if !capabilities.run {
@@ -599,10 +636,14 @@ fn probe_programs(
         "-c".to_owned(),
         [probe_script().as_str(), RESOURCES].concat(),
         "sh".to_owned(),
-        dir.unwrap_or(".").to_owned(),
+        place.dir.unwrap_or(".").to_owned(),
     ];
     argv.extend(names.iter().cloned());
-    let output = run(client, argv, limits.probe_timeout.0)?;
+    let env = place
+        .path
+        .clone()
+        .map(|path| BTreeMap::from([("PATH".to_owned(), path)]));
+    let output = run_in(client, argv, env, limits.probe_timeout.0)?;
     if output.code != Some(0) {
         return Err(format!("the probe failed: {}", failure(&output)));
     }
@@ -813,13 +854,8 @@ pub fn provision(
     let requires = theater.requires.as_ref().unwrap_or(&default_requires);
     let default_spec = ProvisionSpec::default();
     let spec = theater.provision.as_ref().unwrap_or(&default_spec);
-    let report = probe(
-        client,
-        &capabilities,
-        Some(requires),
-        theater.workdir.as_deref(),
-        limits,
-    );
+    let place = Place::of(theater);
+    let report = look_over(client, &capabilities, Some(requires), &place, limits);
     if let Some(error) = &report.error {
         return vec![ProvisionStep::new(
             "probe",
@@ -856,7 +892,7 @@ pub fn provision(
             program,
             &report,
             spec,
-            (check, timeout, theater.workdir.as_deref(), limits),
+            (check, timeout, &place, limits),
         ));
     }
     if let Some(runner) = &theater.runner {
@@ -877,7 +913,7 @@ fn install_step(
     program: &RequiredProgram,
     report: &ProbeReport,
     spec: &ProvisionSpec,
-    (check, timeout, dir, limits): (bool, Duration, Option<&str>, &ProvisionLimits),
+    (check, timeout, place, limits): (bool, Duration, &Place<'_>, &ProvisionLimits),
 ) -> ProvisionStep {
     let name = program.name();
     let Some(unmet) = report.unmet.iter().find(|unmet| unmet.name == name) else {
@@ -921,7 +957,7 @@ fn install_step(
         }
     }
     let only = Requirements::default().tool(program.clone());
-    let after = probe(client, capabilities, Some(&only), dir, limits);
+    let after = look_over(client, capabilities, Some(&only), place, limits);
     match (&after.error, after.unmet.first()) {
         (Some(error), _) => ProvisionStep::new(name, StepStatus::Failed, error.clone()),
         (None, Some(still)) => ProvisionStep::new(
@@ -1143,9 +1179,20 @@ fn script<'a>(body: &str, arguments: impl IntoIterator<Item = &'a str>) -> Vec<S
 }
 
 fn run(client: &TransportClient, argv: Vec<String>, timeout: Duration) -> Result<Output, String> {
+    run_in(client, argv, None, timeout)
+}
+
+/// [`run`] with `env` added to the host's own environment.
+fn run_in(
+    client: &TransportClient,
+    argv: Vec<String>,
+    env: Option<BTreeMap<String, String>>,
+    timeout: Duration,
+) -> Result<Output, String> {
     client
         .run(&RunSpec {
             argv,
+            env,
             timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
             ..RunSpec::default()
         })
@@ -1407,6 +1454,46 @@ done
         assert!(before.is_subset(&now), "before {before:?}, now {now:?}");
     }
 
+    /// Only the Station's own host is looked over on the Station's search: another host's `PATH` is
+    /// its own to say.
+    #[test]
+    fn the_stations_own_host_is_probed_where_a_start_there_looks() {
+        use crate::directorates::m::theaters::SshAccess;
+        use crate::directorates::q::transport::Transport;
+        use guatiao::Status;
+        use guatiao::library::ProviderError;
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct Asked(Arc<Mutex<Vec<Option<BTreeMap<String, String>>>>>);
+        impl Transport for Asked {
+            fn capabilities(&self) -> Result<Capabilities, ProviderError> {
+                Err(ProviderError::new(Status::GUATIAO_ERR_INTERNAL, "unused"))
+            }
+            fn run(&self, spec: &RunSpec) -> Result<Output, ProviderError> {
+                self.0.lock().unwrap().push(spec.env.clone());
+                Ok(Output {
+                    code: Some(0),
+                    ..Output::default()
+                })
+            }
+        }
+        let asked = Asked::default();
+        let client = TransportClient::new(Box::new(asked.clone()));
+        let runs = Capabilities {
+            run: true,
+            ..Capabilities::default()
+        };
+        let look = |theater: &Theater| {
+            probe(&client, &runs, theater, &ProvisionLimits::default());
+            asked.0.lock().unwrap().pop().unwrap()
+        };
+        let own = look(&Theater::new("local", TheaterAccess::Local)).expect("a PATH");
+        assert_eq!(own["PATH"], HarnessSearch::own().path());
+        let other = Theater::new("rocky", TheaterAccess::Ssh(SshAccess::new("rocky")));
+        assert_eq!(look(&other), None);
+    }
+
     #[test]
     fn the_full_probe_carries_resources() {
         use crate::directorates::q::transport::Transport;
@@ -1431,7 +1518,13 @@ done
             run: true,
             ..Capabilities::default()
         };
-        let report = probe(&client, &runs, None, None, &ProvisionLimits::default());
+        let report = look_over(
+            &client,
+            &runs,
+            None,
+            &Place::default(),
+            &ProvisionLimits::default(),
+        );
         assert_eq!(report.resources.unwrap().memory_total_mb, Some(256));
         assert_eq!(
             probe_resources(&client, &runs, &ProvisionLimits::default())

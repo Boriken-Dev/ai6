@@ -14,6 +14,7 @@
 //! provider: the home holds the one file they are sealed as, the provider is asked to renew them, and what it answers
 //! is written back to the file, for the round to put under the revision check.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
@@ -32,6 +33,7 @@ use coqui_acp_harness::LocalSpawner;
 use crate::directorates::q::logins::{CommandRenewer, LoginRenewer, RenewEnd};
 use crate::directorates::q::sign_in::{ADDRESS_CHANGED, SignedIn};
 use crate::directorates::q::{Account, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE, SIGN_IN_FILE};
+use crate::directorates::section_00::programs::HarnessSearch;
 use crate::station::plugins::Plugins;
 
 /// The programs of the harnesses whose logins AI6 makes and renews; the one named like its handler, on the `PATH`, for
@@ -71,10 +73,21 @@ impl HarnessPrograms {
         }
     }
 
+    /// What to start for `harness`: the program set, else where `search` finds it, else its bare name.
+    fn executable(&self, harness: Harness, search: &HarnessSearch) -> String {
+        if let Some(chosen) = self.chosen(harness) {
+            return chosen.to_owned();
+        }
+        search
+            .find(harness.program(), &BTreeMap::new())
+            .and_then(|found| found.path.into_os_string().into_string().ok())
+            .unwrap_or_else(|| harness.program().to_owned())
+    }
+
     /// `harness`'s account provider over its program, whose commands take `timeout` at the longest.
     fn provider(&self, harness: Harness, timeout: Duration) -> Box<dyn AccountProvider> {
         let limit = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
-        let executable = self.chosen(harness).unwrap_or(harness.program()).to_owned();
+        let executable = self.executable(harness, &HarnessSearch::own());
         match harness {
             Harness::Claude => Box::new(ClaudeAccounts::new(ClaudeSettings {
                 executable,
@@ -425,6 +438,33 @@ fn reason(error: &ProviderError) -> String {
 mod tests {
     use super::*;
     use crate::directorates::q::AccountKind;
+
+    #[test]
+    fn a_login_s_program_is_started_from_the_user_s_own_programs_when_the_path_lacks_it() {
+        let home = tempfile::tempdir().unwrap();
+        let programs = home.path().join(".local").join("bin");
+        std::fs::create_dir_all(&programs).unwrap();
+        let name = if cfg!(windows) {
+            "claude.exe"
+        } else {
+            "claude"
+        };
+        let program = programs.join(name);
+        std::fs::write(&program, "").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let empty = home.path().join("empty");
+        let search = HarnessSearch::new(Some(empty.display().to_string()), Some(home.path()));
+        let found = HarnessPrograms::DEFAULT.executable(Harness::Claude, &search);
+        assert_eq!(std::path::Path::new(&found), program);
+        let set = HarnessPrograms::DEFAULT.claude("/opt/claude");
+        assert_eq!(set.executable(Harness::Claude, &search), "/opt/claude");
+        let absent = HarnessPrograms::DEFAULT.executable(Harness::Codex, &search);
+        assert_eq!(absent, "codex");
+    }
 
     fn login(files: &[&str]) -> Account {
         Account::new("shared", AccountKind::HarnessLogin).files(files.iter().copied())

@@ -476,8 +476,8 @@ class PendingMission {
   /// `queued` or `failed`.
   final String state;
 
-  /// `unplaced`, `waiting`, `retrying`, `recovering`, `queued`, `failed`, `filed` or
-  /// `already_implemented`.
+  /// `unplaced`, `waiting`, `retrying`, `needs_person`, `recovering`, `queued`, `failed`, `filed`
+  /// or `already_implemented`.
   final String kind;
 
   /// Why it waits, why its last start failed, or why it failed. Text of a Station or an
@@ -518,7 +518,7 @@ class PendingMission {
       );
 
   /// What it is doing, in words, at [now] (Unix seconds): `Retrying: 3 starts failed, next try
-  /// in 160 s`.
+  /// today at 12:02, in 2 min`.
   String describe(double now) => switch (kind) {
     'unplaced' => 'Waiting for a Station to take it',
     'waiting' => 'Waiting: it has not started',
@@ -526,6 +526,7 @@ class PendingMission {
       'Retrying: $failures ${failures == 1 ? 'start' : 'starts'} failed'
           '${_next(now)}',
     'recovering' => 'Waiting to be resumed after a restart',
+    'needs_person' => 'Needs a person: it cannot start as things are',
     'failed' => 'Failed before it started',
     'filed' => name ?? stateLine(state, reason),
     'already_implemented' =>
@@ -536,9 +537,7 @@ class PendingMission {
   String _next(double now) {
     final at = retryAt;
     if (at == null) return '';
-    return at > now
-        ? ', next try in ${(at - now).round()} s'
-        : ', next try due';
+    return at > now ? ', next try ${ooMoment(at)}' : ', next try due';
   }
 }
 

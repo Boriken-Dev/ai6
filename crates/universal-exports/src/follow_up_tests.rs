@@ -382,3 +382,100 @@ async fn a_mission_asks_for_loadouts_its_person_may_read_and_its_role_accepts() 
     let (status, _) = create(&served, &served.operator, asking("open", " ")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn who_may_file_a_mission_names_the_loadouts_open_to_its_operation_and_no_other() {
+    use std::sync::Arc;
+
+    use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
+
+    let config = crate::controls::tests::CaseDir::new();
+    let source = Arc::new(
+        SqlProvider::open(&format!(
+            "sqlite:{}",
+            config.path().join("config.db").display()
+        ))
+        .unwrap(),
+    );
+    let put = |record, key: &str, value| {
+        source
+            .put(record, &ConfigScope::Global, key, &crate::rec(value))
+            .unwrap();
+    };
+    put(ConfigRecord::Operation, "G", json!({}));
+    put(ConfigRecord::Operation, "L", json!({}));
+    put(
+        ConfigRecord::Mcp,
+        "files",
+        json!({"command": ["serve-files"]}),
+    );
+    put(ConfigRecord::Secret, "forge", json!({"operations": ["G"]}));
+    put(
+        ConfigRecord::Loadout,
+        "tools",
+        json!({"description": "Reads files", "operations": ["G"], "mcp": ["files"]}),
+    );
+    put(ConfigRecord::Loadout, "unopened", json!({"mcp": ["files"]}));
+    put(
+        ConfigRecord::Loadout,
+        "elsewhere",
+        json!({"operations": ["L"]}),
+    );
+    put(
+        ConfigRecord::Loadout,
+        "with-secret",
+        json!({"operations": ["G"], "secrets": ["forge"]}),
+    );
+    let served = crate::controls::tests::served_with_roster(ROLES, Some(source.clone())).await;
+    let list = |token: String, operation: &'static str| {
+        let url = format!("{}/v1/user/operations/{operation}/loadouts", served.base);
+        async move {
+            let answer = reqwest::Client::new()
+                .get(url)
+                .bearer_auth(token)
+                .send()
+                .await
+                .unwrap();
+            (answer.status(), answer.text().await.unwrap())
+        }
+    };
+
+    // The names and what each is for, and nothing of what one holds.
+    let (status, listed) = list(served.viewer.clone(), "G").await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&listed).unwrap(),
+        json!({
+            "operation_id": "G",
+            "loadouts": [{"id": "tools", "description": "Reads files"}],
+        })
+    );
+    let (status, refused) = list(served.viewer.clone(), "L").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{refused}");
+    let catalog = reqwest::Client::new()
+        .get(format!("{}/v1/loadouts", served.base))
+        .bearer_auth(&served.viewer)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(catalog.status(), StatusCode::FORBIDDEN);
+
+    let asking =
+        |loadout: &str| json!({"title": "Review", "prompt": "Read it.", "loadouts": [loadout]});
+    let (status, created) = create(&served, &served.viewer, asking("tools")).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+    for (loadout, reason) in [
+        ("unopened", "is not open to Operation"),
+        ("elsewhere", "is not open to Operation"),
+        ("missing", "is not open to Operation"),
+        ("with-secret", "names a secret"),
+    ] {
+        let (status, refused) = create(&served, &served.viewer, asking(loadout)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{loadout}: {refused}");
+        let refused = refused.to_string();
+        assert!(
+            refused.contains(reason) && refused.contains("config.read"),
+            "{loadout}: {refused}"
+        );
+    }
+}

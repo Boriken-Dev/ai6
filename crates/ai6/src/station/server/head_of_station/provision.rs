@@ -82,8 +82,7 @@ pub(super) fn provision_theater(
             let report = provision::probe(
                 &client,
                 &capabilities,
-                theater.requires.as_ref(),
-                theater.workdir.as_deref(),
+                &theater,
                 &state.station.limits().provision,
             );
             state.transports.set_report(id, report);

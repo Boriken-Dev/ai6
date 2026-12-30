@@ -1131,6 +1131,7 @@ class _Upcoming extends StatelessWidget {
             PendingMission(station: null) => 'Unplaced brief',
             PendingMission(kind: 'retrying') => 'Mission retrying its start',
             PendingMission(kind: 'waiting') => 'Mission waiting for a place',
+            PendingMission(kind: 'needs_person') => 'Mission needs a person',
             _ => 'Queued Mission',
           },
           at: queuedAt(mission),
@@ -1143,7 +1144,7 @@ class _Upcoming extends StatelessWidget {
             'Operation ${OperationNames.of(mission.operationId)}',
             ?mission.pending?.name,
             mission.pending?.describe(now) ?? 'queued',
-            ?mission.pending?.reason,
+            if (mission.pending?.reason case final reason?) localTimes(reason),
             ?mission.pending?.agent,
             ?board
                 .missionBrief(mission.operationId, mission.missionId)

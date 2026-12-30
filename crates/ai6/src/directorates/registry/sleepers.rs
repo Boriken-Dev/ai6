@@ -267,7 +267,7 @@ impl Sleeper {
                 agent: self.agent.as_deref(),
                 loadouts: &self.loadouts,
                 exposed,
-                author_may_read,
+                author_may_name: author_may_read,
                 now: now as f64,
             },
         )

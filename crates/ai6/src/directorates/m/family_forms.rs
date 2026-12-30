@@ -267,6 +267,14 @@ pub(crate) struct TheaterForm {
 #[derive(Debug, Clone, Default, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
 pub(crate) struct LoadoutForm {
+    /// What it is for, in a line: whoever may name it reads this and its ID, and nothing else of it.
+    #[schema(title = "Description")]
+    description: Option<String>,
+    /// The Operations, each with those under it, where whoever may create a Mission may name it
+    /// without reading what it holds; nowhere when empty. One that names a secret is not opened by this.
+    #[schema(title = "Open to Operations", format = "record:operations")]
+    #[map(default)]
+    operations: Vec<String>,
     /// The sandbox profile its Runs run in.
     #[schema(title = "Sandbox", format = "record:sandboxes")]
     sandbox: Option<String>,

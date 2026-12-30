@@ -43,6 +43,8 @@ async fn queued_waiting_retrying_and_failed_missions_are_listed_with_their_reaso
                     {"mission_id": "m-wait", "operation_id": "G", "state": "queued",
                         "waiting": "its Agent is retired"},
                     {"mission_id": "m-plain", "operation_id": "G", "state": "queued"},
+                    {"mission_id": "m-person", "operation_id": "G", "state": "queued",
+                        "failures": 1, "needs_person": true, "waiting": "no harness"},
                     {"mission_id": "m-hidden", "operation_id": "L", "state": "queued"},
                 ],
                 "failed_starts": [
@@ -92,6 +94,9 @@ async fn queued_waiting_retrying_and_failed_missions_are_listed_with_their_reaso
 
     assert_eq!(entry(&missions, "m-wait")["pending"]["kind"], "waiting");
     assert_eq!(entry(&missions, "m-plain")["pending"]["kind"], "queued");
+    let person = entry(&missions, "m-person");
+    assert_eq!(person["pending"]["kind"], "needs_person");
+    assert!(person["pending"]["retry_at"].is_null());
     let failed = entry(&missions, "m-failed");
     assert_eq!(failed["pending"]["state"], "failed");
     assert_eq!(failed["pending"]["reason"], "no PATH");

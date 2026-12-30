@@ -36,9 +36,8 @@ use crate::factor_seal::FactorSealer;
 use crate::negotiate::{self, Proven};
 use crate::throttle::Counted;
 use crate::{
-    AccessProviders, ApiError, Gateway, Lifetime, LoginRequest, Signer, access_token_digest,
-    bearer, complete_login, require_login_origin, require_origin, resolve_user, sign_in,
-    unix_timestamp, waiting,
+    AccessProviders, ApiError, Gateway, Lifetime, LoginRequest, Signer, bearer, complete_login,
+    require_login_origin, require_origin, resolve_user, sign_in, unix_timestamp, waiting,
 };
 
 pub(crate) mod passkey;
@@ -744,11 +743,9 @@ struct Signed {
 async fn bearer_steps(gateway: &Gateway, headers: &HeaderMap) -> Result<Signed, ApiError> {
     let token = bearer(headers)?;
     let person = resolve_user(gateway, token).await?;
-    let registry = registry(gateway)?;
-    let digest = access_token_digest(token);
-    let record = blocking(move || registry.find_access_token(&digest))
+    let record = crate::sign_in_record(gateway, token)
         .await?
-        .ok_or_else(ApiError::unauthorized)?;
+        .ok_or_else(crate::needs_a_sign_in)?;
     let factors = record.factors().to_vec();
     if sign_in::from_station(&factors) {
         return Err(ApiError::forbidden());

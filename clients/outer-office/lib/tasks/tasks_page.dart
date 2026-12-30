@@ -516,7 +516,10 @@ class _AssistantProposalCardState extends State<AssistantProposalCard> {
               ],
             ),
             const SizedBox(height: 8),
-            Text(revealInvisible(proposal.summary), style: theme.titleSmall),
+            Text(
+              localTimes(revealInvisible(proposal.summary)),
+              style: theme.titleSmall,
+            ),
             const SizedBox(height: 4),
             Text(
               '${proposal.method} ${revealInvisible(proposal.path)}',

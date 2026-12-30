@@ -1128,7 +1128,7 @@ impl Runner {
         let provider = self
             .inner
             .plugins
-            .terminal(&terminal, None)
+            .harness_terminal(&terminal)
             .map_err(|error| error.to_string())?;
         let dir = self.inner.state_dir.join(RUNS_DIR).join(key);
         let hosted = {

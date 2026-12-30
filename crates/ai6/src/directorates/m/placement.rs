@@ -32,6 +32,7 @@ use crate::directorates::q::pool_pick;
 use crate::directorates::q::transport::Capabilities;
 use crate::directorates::registry::store::StationRecord;
 use crate::station::limits::AccountLimits;
+use crate::wire::times::moment;
 
 /// What placement needs to know about an Operation and the Agents posted to it.
 #[non_exhaustive]
@@ -1201,9 +1202,7 @@ pub fn no_account_headroom(
 ) -> PlacementRejection {
     let mut reason = format!("no account with headroom in pools {}", pools.join(", "));
     match frees_at {
-        Some(at) => reason.push_str(&format!(
-            "; the first limit resets at {at:.0} (Unix seconds)"
-        )),
+        Some(at) => reason.push_str(&format!("; the first limit resets at {}", moment(at))),
         None => reason.push_str("; each account is limited or at its max_concurrent"),
     }
     PlacementRejection {

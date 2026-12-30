@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use ai6::directorates::section_00::agent::AssistantMode;
 use ai6::directorates::section_00::assistant::SCRIPT_ENVIRONMENT;
 use ai6::directorates::section_00::programs::{
-    canonical, find_program, path_text, program_dirs, station_paths, variable,
+    HarnessSearch, canonical, path_text, program_dirs, start_name, station_paths, variable,
 };
 
 use crate::CodexConfig;
@@ -195,7 +195,9 @@ fn read_dirs(
     environment: &BTreeMap<String, String>,
     interpreters: &[String],
 ) -> Vec<PathBuf> {
-    let programs: Vec<&str> = std::iter::once(executable)
+    let harness = start_name(executable, environment);
+    let harness = path_text(&harness);
+    let programs: Vec<&str> = std::iter::once(harness.as_str())
         .chain(interpreters.iter().map(String::as_str))
         .collect();
     program_dirs(&programs, cwd, environment)
@@ -332,7 +334,9 @@ fn run_for(
     timeout: Duration,
     tree_scans: usize,
 ) -> std::io::Result<(bool, String)> {
-    let program = find_program(&argv[0], environment).unwrap_or_else(|| PathBuf::from(&argv[0]));
+    let program = HarnessSearch::own()
+        .find(&argv[0], environment)
+        .map_or_else(|| PathBuf::from(&argv[0]), |found| found.path);
     let mut command = std::process::Command::new(program);
     command
         .args(&argv[1..])

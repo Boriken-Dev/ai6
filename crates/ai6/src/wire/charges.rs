@@ -148,7 +148,8 @@ impl WakeBlocked {
                 limit,
                 next_at,
             } => format!(
-                "the hour's turns are used ({used} of {limit}); the next may start at {next_at:.0}"
+                "the hour's turns are used ({used} of {limit}); the next may start at {}",
+                super::times::moment(*next_at)
             ),
         }
     }

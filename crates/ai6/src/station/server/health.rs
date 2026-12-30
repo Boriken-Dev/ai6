@@ -13,6 +13,7 @@ use crate::directorates::q::sealing::{Trust, VaultError};
 use crate::directorates::registry::runs::{RunEnd, RunEndKind};
 use crate::station::issues::TrackerBuilder;
 use crate::station::sources::{PollHealth, SourceSetup, build_tracker, source_setups};
+use crate::wire::times::moment;
 
 /// The brief keys this Station gave back for making no progress, by Station, with when the
 /// Station may take them again.
@@ -513,15 +514,13 @@ pub(super) fn missed_polls(polls: &[(String, PollHealth)], now: f64, n: u64) -> 
 }
 
 /// The programs and files the loaded handlers of `agents` need from their harness's installation
-/// that are not there, as found on this Station's own `PATH`: a harness on another host is that
+/// that are not there, as this Station finds the harness: one on another host is that
 /// host's to find ([`crate::station::degraded::missing_companions`]).
 fn tool_hosts(
     state: &DaemonState,
     agents: &[crate::directorates::m::roster::Agent],
 ) -> Vec<Degradation> {
-    let environment: BTreeMap<String, String> = std::env::var("PATH")
-        .map(|path| BTreeMap::from([("PATH".to_owned(), path)]))
-        .unwrap_or_default();
+    let environment = BTreeMap::new();
     let harnesses = crate::station::degraded::harnesses_of(&state.plugins, agents, &environment);
     crate::station::degraded::missing_companions(&harnesses, &environment)
 }
@@ -668,10 +667,12 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
             scope,
             format!(
                 "every route of its Agent is out of quota; the first to come back is {} \
-                 (route {}) at {:.0} (Unix seconds), and the charge waits until then, or until a \
+                 (route {}) at {}, and the charge waits until then, or until a \
                  route or an account is added or changed, a limit is lifted, or a person asks it \
                  to retry",
-                back.account, back.route, back.at
+                back.account,
+                back.route,
+                moment(back.at)
             ),
             vec![
                 "what its charge decides for its area (Missions verifying, stuck work, Reports \

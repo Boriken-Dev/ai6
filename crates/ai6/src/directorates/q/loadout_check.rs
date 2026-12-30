@@ -10,10 +10,10 @@ use std::fmt;
 use crate::directorates::m::promotion::grant_is_backed;
 use crate::directorates::m::roster::Roster;
 use crate::directorates::medical::exposure::Restriction;
-use crate::directorates::q::{CREDENTIAL_VARIABLES, LoadoutCatalog};
+use crate::directorates::q::{CREDENTIAL_VARIABLES, Loadout, LoadoutCatalog};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::section_00::agent::clearance_runs_commands;
-use crate::wire::quartermaster::{LoadoutEquipment, LoadoutPreview};
+use crate::wire::quartermaster::{LoadoutEquipment, LoadoutPreview, OpenLoadout};
 
 /// What is asked to equip a Mission with.
 #[derive(Debug, Clone, Copy)]
@@ -29,9 +29,10 @@ pub struct LoadoutAsk<'a> {
     pub loadouts: &'a [String],
     /// Whether the Mission's text has been exposed to outside text.
     pub exposed: bool,
-    /// Whether whoever authors the assignment may read the loadouts (`config.read` on
-    /// `config:loadout`); the caller reads that off its own authorization.
-    pub author_may_read: bool,
+    /// Whether whoever authors the assignment may name the loadouts: they may read them
+    /// (`config.read` on `config:loadout`), which the caller reads off its own authorization, or
+    /// each is open to the Operation ([`check_open`]).
+    pub author_may_name: bool,
     /// Now, in Unix seconds, for the Agent's clearance grants.
     pub now: f64,
 }
@@ -41,6 +42,19 @@ pub struct LoadoutAsk<'a> {
 pub enum LoadoutRefusal {
     /// The author may not read the loadouts.
     Unreadable,
+    /// The author may not read the loadouts, and this one is not open to the Operation, or is not
+    /// declared: they are not told which.
+    Closed {
+        /// The loadout.
+        loadout: String,
+        /// The Operation.
+        operation: String,
+    },
+    /// The author may not read the loadouts, and this one, open to the Operation, names a secret.
+    Secrets {
+        /// The loadout.
+        loadout: String,
+    },
     /// The role does not accept a loadout.
     Role {
         /// The role.
@@ -56,6 +70,17 @@ impl fmt::Display for LoadoutRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Unreadable => f.write_str("naming a loadout needs config.read on config:loadout"),
+            Self::Closed { loadout, operation } => write!(
+                f,
+                "the loadout {loadout:?} is not open to Operation {operation:?}: naming it needs \
+                 config.read on config:loadout, or whoever holds config.manage there opens it with \
+                 the loadout's `operations`"
+            ),
+            Self::Secrets { loadout } => write!(
+                f,
+                "the loadout {loadout:?} names a secret: naming it needs config.read on \
+                 config:loadout"
+            ),
             Self::Role { role, loadout } => {
                 write!(f, "role {role:?} does not accept the loadout {loadout:?}")
             }
@@ -65,6 +90,68 @@ impl fmt::Display for LoadoutRefusal {
 }
 
 impl std::error::Error for LoadoutRefusal {}
+
+/// Each entry of `catalogs` called `id`: a Station's own one is what it would hand a Run.
+fn entries<'a>(
+    catalogs: &'a [LoadoutCatalog],
+    id: &'a str,
+) -> impl Iterator<Item = (&'a LoadoutCatalog, &'a Loadout)> {
+    catalogs
+        .iter()
+        .filter_map(move |catalog| Some((catalog, catalog.entry(id).ok()?)))
+}
+
+/// Whether whoever may create a Mission in `operation`, whose ancestors are `lineage`, may name
+/// `loadouts` without reading them. `catalogs` are the shared one and each Station's: which of them
+/// a Mission is handed is not known when it is filed, so every entry of the name has to be open.
+///
+/// # Errors
+///
+/// [`LoadoutRefusal::Closed`] or [`LoadoutRefusal::Secrets`] for the first that they may not.
+pub fn check_open(
+    catalogs: &[LoadoutCatalog],
+    (operation, lineage): (&str, &[String]),
+    loadouts: &[String],
+) -> Result<(), LoadoutRefusal> {
+    for id in loadouts {
+        let declared = entries(catalogs, id).next().is_some();
+        if !declared
+            || entries(catalogs, id).any(|(_, entry)| !entry.is_open_to(operation, lineage))
+        {
+            return Err(LoadoutRefusal::Closed {
+                loadout: id.clone(),
+                operation: operation.to_owned(),
+            });
+        }
+        if entries(catalogs, id).any(|(catalog, entry)| catalog.names_secrets(entry)) {
+            return Err(LoadoutRefusal::Secrets {
+                loadout: id.clone(),
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The loadouts [`check_open`] lets whoever may create a Mission in `operation` name, by ID: the ID
+/// and the description, and nothing of what they hold.
+pub fn open_loadouts(
+    catalogs: &[LoadoutCatalog],
+    (operation, lineage): (&str, &[String]),
+) -> Vec<OpenLoadout> {
+    let mut found = std::collections::BTreeMap::new();
+    for entry in catalogs.iter().flat_map(LoadoutCatalog::loadouts) {
+        let id = entry.id().to_owned();
+        if !found.contains_key(&id)
+            && check_open(catalogs, (operation, lineage), std::slice::from_ref(&id)).is_ok()
+        {
+            found.insert(id, entry.description().map(str::to_owned));
+        }
+    }
+    found
+        .into_iter()
+        .map(|(id, description)| OpenLoadout { id, description })
+        .collect()
+}
 
 /// Checks `ask` against `roster`, and against `catalog` when the caller can say which catalog
 /// the Station that runs it holds (`None` leaves that to the Station). Returns what the Agent is
@@ -79,7 +166,7 @@ pub fn check_loadouts(
     registry: &dyn RegistryBackend,
     ask: &LoadoutAsk<'_>,
 ) -> Result<Option<LoadoutPreview>, LoadoutRefusal> {
-    if !ask.loadouts.is_empty() && !ask.author_may_read {
+    if !ask.loadouts.is_empty() && !ask.author_may_name {
         return Err(LoadoutRefusal::Unreadable);
     }
     let role = ask.role.map(str::to_owned).or_else(|| {
@@ -224,4 +311,79 @@ pub fn equipment_for(
         restrictions,
         equipment,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn catalog(text: &str) -> LoadoutCatalog {
+        LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, text).unwrap()
+    }
+
+    #[test]
+    fn a_loadout_is_open_only_where_it_says_and_never_with_a_secret() {
+        let shared = catalog(
+            r#"
+            [loadout.review]
+            description = "Reads and comments"
+            operations = ["G"]
+            [loadout.plain]
+            [loadout.keyed]
+            operations = ["G"]
+            secrets = ["forge"]
+            [loadout.fetched]
+            operations = ["G"]
+            overlays = ["house"]
+            [loadout.per-station]
+            operations = ["G"]
+            [overlay.house]
+            path = "/overlays/house"
+            secrets = ["forge"]
+            "#,
+        );
+        // This Station's own entry of the name is not open: a Mission may be handed that one.
+        let station = catalog("[loadout.per-station]\nenv = { LANG = \"C\" }\n");
+        let catalogs = [shared, station];
+        let under = ["G".to_owned()];
+        let open = |operation: &str, lineage: &[String], id: &str| {
+            check_open(&catalogs, (operation, lineage), &[id.to_owned()])
+        };
+        assert_eq!(open("G", &[], "review"), Ok(()));
+        assert_eq!(open("G.sub", &under, "review"), Ok(()));
+        for (operation, id) in [
+            ("L", "review"),
+            ("G", "plain"),
+            ("G", "per-station"),
+            ("G", "undeclared"),
+        ] {
+            let refusal = open(operation, &[], id).unwrap_err();
+            assert!(
+                matches!(&refusal, LoadoutRefusal::Closed { loadout, .. } if loadout == id),
+                "{refusal:?}"
+            );
+            let said = refusal.to_string();
+            assert!(
+                said.contains("config.read on config:loadout") && said.contains("config.manage"),
+                "{said}"
+            );
+        }
+        for id in ["keyed", "fetched"] {
+            let refusal = open("G", &[], id).unwrap_err();
+            assert!(
+                refusal.to_string().contains("names a secret")
+                    && refusal.to_string().contains("config.read"),
+                "{refusal}"
+            );
+        }
+        let listed = open_loadouts(&catalogs, ("G.sub", &under));
+        assert_eq!(
+            listed,
+            [OpenLoadout {
+                id: "review".to_owned(),
+                description: Some("Reads and comments".to_owned()),
+            }]
+        );
+        assert!(open_loadouts(&catalogs, ("L", &[])).is_empty());
+    }
 }

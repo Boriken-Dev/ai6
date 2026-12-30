@@ -23,6 +23,7 @@ use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
 use ai6::source_http::{
     self, SourceHttp, Vendor, encode_segment, failure, header, next_link, read_json,
 };
+use ai6::wire::times::moment;
 use ai6::{
     IssueSpec, LANDING_CLOSED_COMPLETED, LANDING_COMMIT, LANDING_MERGED_PULL, LandedAnswer,
     LandedRequest, Landing, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch,
@@ -355,8 +356,11 @@ impl Github {
                 )))
             }
             403 if self.http.quota_exhausted(headers) => Err(failure(&format!(
-                "GitHub rate limit exhausted; the quota resets at epoch second {}",
-                self.http.quota_reset(headers).unwrap_or("unknown")
+                "GitHub rate limit exhausted; the quota resets at {}",
+                self.http
+                    .quota_reset(headers)
+                    .and_then(|at| at.parse().ok())
+                    .map_or_else(|| "a time it does not say".to_owned(), moment)
             ))),
             401 | 403 => Err(failure(&format!(
                 "GitHub refused the token in {}",

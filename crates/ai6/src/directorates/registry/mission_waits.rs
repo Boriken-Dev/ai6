@@ -97,11 +97,11 @@ impl MissionWait {
         }
     }
 
-    /// The failed tries in a row, and when the next one is.
+    /// The failed tries in a row, and when the next one is: `None` when a person has to act first.
     #[must_use]
-    pub fn tried(mut self, failures: u32, until: f64) -> Self {
+    pub fn tried(mut self, failures: u32, until: impl Into<Option<f64>>) -> Self {
         self.failures = failures;
-        self.until = Some(until);
+        self.until = until.into();
         self
     }
 

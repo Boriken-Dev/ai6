@@ -102,7 +102,7 @@ pub fn lies_under(path: &Path, base: &Path) -> bool {
 /// `environment` (the process's own when it has none), with Windows' executable extensions.
 pub fn find_program(program: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf> {
     let given = Path::new(program);
-    if given.components().count() > 1 || given.is_absolute() {
+    if names_a_path(program) {
         return given.is_file().then(|| given.to_path_buf());
     }
     let path = variable(environment, "PATH").or_else(|| std::env::var("PATH").ok())?;
@@ -128,45 +128,213 @@ pub fn find_program(program: &str, environment: &BTreeMap<String, String>) -> Op
 /// search path, which `execvp` uses then. Windows looks nowhere.
 pub const NO_PATH_SEARCH: &str = if cfg!(windows) { "" } else { "/bin:/usr/bin" };
 
-/// Why `agent`'s harness `program` cannot be started with `environment` and nothing else, or
-/// `None` when it can be found: a path must be a file; a bare name must be on the environment's
-/// own `PATH`, never the Station's, and with none only where a process given no `PATH` looks.
+/// Where an installer that needs no administrator puts a user's programs, under the home
+/// directory: a service's `PATH` often lacks it.
+const USER_PROGRAMS: [&str; 2] = [".local", "bin"];
+
+/// The directories of a `PATH` a reason names before it only counts the rest.
+const SHOWN_DIRS: usize = 8;
+
+/// Where a Station looks for a harness: on the `PATH` it was started with, then in the
+/// `.local/bin` of the user it runs as. Its first start, its health, its check of its own host and
+/// the start of a Run all look here, so what one finds the others find.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HarnessSearch {
+    path: Option<String>,
+    user_programs: Option<PathBuf>,
+}
+
+/// A harness as [`HarnessSearch::find`] found it.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FoundHarness {
+    /// The executable.
+    pub path: PathBuf,
+    /// Whether a process started with the environment finds it by its name too; otherwise it is
+    /// started by [`path`](Self::path).
+    pub by_name: bool,
+}
+
+impl HarnessSearch {
+    /// The search of this process, from its own environment.
+    #[must_use]
+    pub fn own() -> Self {
+        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        Self::new(
+            std::env::var("PATH").ok(),
+            std::env::var_os(home).map(PathBuf::from).as_deref(),
+        )
+    }
+
+    pub(crate) fn new(path: Option<String>, home: Option<&Path>) -> Self {
+        Self {
+            path,
+            user_programs: home
+                .filter(|home| home.is_absolute())
+                .map(|home| home.join(USER_PROGRAMS[0]).join(USER_PROGRAMS[1])),
+        }
+    }
+
+    /// The directories looked in, as one `PATH`.
+    #[must_use]
+    pub fn path(&self) -> String {
+        let own = self.path.as_deref().unwrap_or(NO_PATH_SEARCH);
+        let mut dirs: Vec<PathBuf> = std::env::split_paths(own)
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .collect();
+        dirs.extend(
+            self.user_programs
+                .clone()
+                .filter(|programs| !dirs.contains(programs)),
+        );
+        std::env::join_paths(dirs)
+            .ok()
+            .and_then(|joined| joined.into_string().ok())
+            .unwrap_or_else(|| own.to_owned())
+    }
+
+    /// Where the harness `program` is: itself when it names a path, else where a process started
+    /// with `environment` finds the name, else where this search finds it.
+    #[must_use]
+    pub fn find(
+        &self,
+        program: &str,
+        environment: &BTreeMap<String, String>,
+    ) -> Option<FoundHarness> {
+        let found = |by_name| move |path| FoundHarness { path, by_name };
+        find_by_name(program, environment)
+            .map(found(true))
+            .or_else(|| {
+                let mut searched = environment.clone();
+                searched.retain(|name, _| !name.eq_ignore_ascii_case("PATH"));
+                searched.insert("PATH".to_owned(), self.path());
+                find_program(program, &searched).map(found(false))
+            })
+    }
+
+    /// Why `agent`'s harness `program` cannot be started with `environment`, in words that name
+    /// where was looked and who can put it right, or `None` when [`find`](Self::find) finds it.
+    #[must_use]
+    pub fn missing(
+        &self,
+        agent: &str,
+        program: &str,
+        environment: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        if self.find(program, environment).is_some() {
+            return None;
+        }
+        if names_a_path(program) {
+            return Some(format!(
+                "Agent {agent:?}'s harness {program:?} is not a file on the Station's host; \
+                 whoever holds config.manage can correct the path in the Agent's handler settings"
+            ));
+        }
+        let mut looked = Vec::new();
+        let given = self.given_path(environment);
+        if let Some(path) = given {
+            looked.push(format!(
+                "on the PATH its env or a loadout gives it ({})",
+                shown_dirs(&path)
+            ));
+        }
+        looked.push(match &self.path {
+            Some(path) => format!("on the Station's own PATH ({})", shown_dirs(path)),
+            None => "on the Station's own PATH (it was started with none)".to_owned(),
+        });
+        if let Some(programs) = &self.user_programs {
+            looked.push(format!("in {}", path_text(programs)));
+        }
+        let last = looked.pop().unwrap_or_default();
+        let looked = match looked.is_empty() {
+            true => last,
+            false => format!("{} or {last}", looked.join(", ")),
+        };
+        let no_path = match self.given_path(environment) {
+            Some(_) => "",
+            None => " Neither the Agent's env nor a loadout gives it a PATH of its own.",
+        };
+        Some(format!(
+            "Agent {agent:?}'s harness {program:?} is not {looked}.{no_path} Whoever runs the \
+             Station's host can install it there, or whoever holds config.manage can name its \
+             whole path in the Agent's handler settings"
+        ))
+    }
+
+    /// The `PATH` `environment` has that is not the Station's own handed on.
+    fn given_path(&self, environment: &BTreeMap<String, String>) -> Option<String> {
+        variable(environment, "PATH").filter(|path| Some(path) != self.path.as_ref())
+    }
+}
+
+/// The directories of `path` for a reason, the first [`SHOWN_DIRS`] by name.
+fn shown_dirs(path: &str) -> String {
+    let dirs: Vec<String> = std::env::split_paths(path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| path_text(&dir))
+        .collect();
+    let mut shown = dirs[..dirs.len().min(SHOWN_DIRS)].join(", ");
+    if dirs.len() > SHOWN_DIRS {
+        shown.push_str(&format!(" and {} more", dirs.len() - SHOWN_DIRS));
+    }
+    shown
+}
+
+/// Where a process started with `environment` finds `program`: with no `PATH`, where the system
+/// looks then ([`NO_PATH_SEARCH`]), and nowhere on Windows.
+fn find_by_name(program: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf> {
+    if names_a_path(program) || variable(environment, "PATH").is_some() {
+        return find_program(program, environment);
+    }
+    if cfg!(windows) {
+        return None;
+    }
+    let mut searched = environment.clone();
+    searched.insert("PATH".to_owned(), NO_PATH_SEARCH.to_owned());
+    find_program(program, &searched)
+}
+
+fn names_a_path(program: &str) -> bool {
+    let given = Path::new(program);
+    given.components().count() > 1 || given.is_absolute()
+}
+
+/// Why `agent`'s harness `program` cannot be started with `environment`, or `None` when it can be
+/// found: [`HarnessSearch::missing`] of this process.
 pub fn missing_program(
     agent: &str,
     program: &str,
     environment: &BTreeMap<String, String>,
 ) -> Option<String> {
-    missing_command(agent, "harness", program, environment)
+    HarnessSearch::own().missing(agent, program, environment)
 }
 
-/// [`missing_program`] for any program of the Agent's launch, named as `what` (`harness`, or an
-/// MCP server's command).
+/// Why `program`, which the harness of `agent` starts itself (an MCP server's command, named as
+/// `what`), cannot be started with `environment`: a path must be a file, and a bare name must be on
+/// the `PATH` the harness runs with, since nothing but the harness looks for it.
 pub fn missing_command(
     agent: &str,
     what: &str,
     program: &str,
     environment: &BTreeMap<String, String>,
 ) -> Option<String> {
-    let given = Path::new(program);
-    if given.components().count() > 1 || given.is_absolute() {
-        return (!given.is_file())
+    if names_a_path(program) {
+        return (!Path::new(program).is_file())
             .then(|| format!("Agent {agent:?}'s {what} {program:?} is not a file"));
     }
-    match variable(environment, "PATH") {
-        Some(_) => find_program(program, environment)
-            .is_none()
-            .then(|| format!("Agent {agent:?}'s {what} {program:?} is not on its PATH")),
-        None => {
-            let mut searched = environment.clone();
-            searched.insert("PATH".to_owned(), NO_PATH_SEARCH.to_owned());
-            (cfg!(windows) || find_program(program, &searched).is_none()).then(|| {
-                format!(
-                    "Agent {agent:?} has no PATH in its environment (no `[loadout.{agent}] env`), \
-                     so its {what} {program:?} cannot be found"
-                )
-            })
-        }
+    if find_by_name(program, environment).is_some() {
+        return None;
     }
+    let where_looked = match HarnessSearch::own().given_path(environment) {
+        Some(_) => "is not on its PATH",
+        None => {
+            "is not on the Station's own PATH, and neither the Agent's env nor a loadout gives it \
+             another"
+        }
+    };
+    Some(format!(
+        "Agent {agent:?}'s {what} {program:?} {where_looked}"
+    ))
 }
 
 /// A file a harness needs from its own installation, which is not there: a program it starts from
@@ -199,25 +367,27 @@ impl std::fmt::Display for MissingCompanion {
     }
 }
 
-/// The executable `program` resolves to with `environment`, links followed: where it is looked
-/// for on the environment's own `PATH`, or with none where a process given no `PATH` looks. `None`
-/// when it cannot be seen from here (a bare name not on that `PATH`, which another host may hold).
+/// The executable the harness `program` is started from with `environment`, links followed, as
+/// [`HarnessSearch::find`] of this process finds it. `None` when it is not found here, where another
+/// host may hold it.
 pub fn resolve_program(program: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf> {
-    let found = match variable(environment, "PATH") {
-        Some(_) => find_program(program, environment),
-        None => {
-            let mut searched = environment.clone();
-            searched.insert("PATH".to_owned(), NO_PATH_SEARCH.to_owned());
-            find_program(program, &searched)
-        }
-    }?;
-    Some(canonical(&found))
+    HarnessSearch::own()
+        .find(program, environment)
+        .map(|found| canonical(&found.path))
+}
+
+/// What to start the harness `program` by with `environment`: the name given when that starts it, or
+/// is found nowhere, else the whole path [`HarnessSearch::find`] of this process gives.
+pub fn start_name(program: &str, environment: &BTreeMap<String, String>) -> PathBuf {
+    HarnessSearch::own()
+        .find(program, environment)
+        .filter(|found| !found.by_name)
+        .map_or_else(|| PathBuf::from(program), |found| found.path)
 }
 
 /// Whether `companion` sits beside the executable `program` resolves to with `environment`, as a
 /// harness that starts it from its own directory looks (links followed). `None` when it does, and
-/// when `program` cannot be seen from here (a bare name not on the environment's own `PATH`, which
-/// another host may hold): [`missing_program`] says that.
+/// when `program` is not found here ([`resolve_program`]): [`missing_program`] says that.
 pub fn missing_companion(
     program: &str,
     companion: &str,
@@ -321,40 +491,117 @@ pub fn denied_station_paths(
 mod tests {
     use super::*;
 
+    /// An empty file that counts as the program `name` in `dir`, which is made.
+    fn program_in(dir: &Path, name: &str) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        let file = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&file, "").unwrap();
+        file
+    }
+
+    fn path_of(dir: &Path) -> BTreeMap<String, String> {
+        BTreeMap::from([("PATH".to_owned(), dir.to_string_lossy().into_owned())])
+    }
+
     #[test]
-    fn a_harness_is_found_only_on_the_path_its_environment_gives() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = if cfg!(windows) {
-            "ai6-harness.exe"
-        } else {
-            "ai6-harness"
-        };
-        std::fs::write(dir.path().join(file), "").unwrap();
-        let with_path =
-            BTreeMap::from([("PATH".to_owned(), dir.path().to_string_lossy().into_owned())]);
-        assert_eq!(missing_program("007", "ai6-harness", &with_path), None);
-        let elsewhere = BTreeMap::from([(
-            "PATH".to_owned(),
-            std::env::temp_dir().display().to_string(),
-        )]);
-        assert_eq!(
-            missing_program("007", "ai6-harness", &elsewhere).as_deref(),
-            Some("Agent \"007\"'s harness \"ai6-harness\" is not on its PATH")
+    fn a_harness_is_found_on_the_path_given_then_the_stations_then_in_the_users_programs() {
+        let root = tempfile::tempdir().unwrap();
+        let (given, station, home) = (
+            root.path().join("given"),
+            root.path().join("station"),
+            root.path().join("home"),
         );
-        // The Station's own PATH is never searched in its place.
+        let search = HarnessSearch::new(
+            Some(station.to_string_lossy().into_owned()),
+            Some(home.as_path()),
+        );
+        let environment = path_of(&given);
+        let at = |environment: &BTreeMap<String, String>| search.find("ai6-harness", environment);
+        assert_eq!(at(&environment), None);
+
+        // The last place first: each later one goes before it.
+        let users = program_in(&home.join(".local").join("bin"), "ai6-harness");
+        for environment in [&environment, &BTreeMap::new(), &path_of(&station)] {
+            let found = at(environment).expect("in the user's programs");
+            assert_eq!(found.path, users);
+            assert!(!found.by_name, "its name alone does not start it");
+        }
+        let stations = program_in(&station, "ai6-harness");
+        assert_eq!(at(&environment).unwrap().path, stations);
+        assert!(at(&path_of(&station)).unwrap().by_name);
+        let own = program_in(&given, "ai6-harness");
+        let found = at(&environment).unwrap();
+        assert_eq!((found.path, found.by_name), (own.clone(), true));
+
+        // A path is that file, wherever the search looks.
+        let whole = own.to_string_lossy().into_owned();
+        assert_eq!(search.find(&whole, &BTreeMap::new()).unwrap().path, own);
+        assert_eq!(search.find(&format!("{whole}-gone"), &environment), None);
+    }
+
+    #[test]
+    fn a_missing_harness_names_where_was_looked_and_whether_the_agent_has_a_path() {
+        let root = tempfile::tempdir().unwrap();
+        let (given, station) = (root.path().join("given"), root.path().join("station"));
+        let shown = |dir: &Path| path_text(dir);
+        let search = HarnessSearch::new(
+            Some(station.to_string_lossy().into_owned()),
+            Some(root.path()),
+        );
+        let programs = shown(&root.path().join(".local").join("bin"));
+
+        // The Station's PATH handed on is not a PATH of the Agent's.
+        for environment in [BTreeMap::new(), path_of(&station)] {
+            let reason = search.missing("007", "ai6-harness", &environment).unwrap();
+            assert!(
+                reason.starts_with(&format!(
+                    "Agent \"007\"'s harness \"ai6-harness\" is not on the Station's own PATH \
+                     ({}) or in {programs}. Neither the Agent's env nor a loadout gives it a PATH",
+                    shown(&station)
+                )),
+                "{reason}"
+            );
+            assert!(!reason.contains("its PATH"), "{reason}");
+            assert!(reason.contains("config.manage"), "{reason}");
+        }
+        let reason = search
+            .missing("007", "ai6-harness", &path_of(&given))
+            .unwrap();
+        assert!(
+            reason.contains(&format!("gives it ({})", shown(&given)))
+                && reason.contains(&shown(&station))
+                && reason.contains(&programs)
+                && !reason.contains("Neither"),
+            "{reason}"
+        );
+        let gone = given.join("ai6-harness").to_string_lossy().into_owned();
+        let reason = search.missing("007", &gone, &BTreeMap::new()).unwrap();
+        assert!(reason.contains("is not a file"), "{reason}");
+        program_in(&station, "ai6-harness");
+        assert_eq!(search.missing("007", "ai6-harness", &path_of(&given)), None);
+    }
+
+    #[test]
+    fn a_command_the_harness_starts_itself_is_looked_for_on_its_path_alone() {
+        let root = tempfile::tempdir().unwrap();
+        let what = "MCP server \"files\" command";
+        let said = |environment: &BTreeMap<String, String>| {
+            missing_command("007", what, "ai6-command-nowhere", environment)
+        };
         assert_eq!(
-            missing_program("007", "ai6-harness-nowhere", &BTreeMap::new()).as_deref(),
+            said(&path_of(root.path())).as_deref(),
             Some(
-                "Agent \"007\" has no PATH in its environment (no `[loadout.007] env`), so its \
-                 harness \"ai6-harness-nowhere\" cannot be found"
+                "Agent \"007\"'s MCP server \"files\" command \"ai6-command-nowhere\" is not on \
+                 its PATH"
             )
         );
-        let full = dir.path().join(file).to_string_lossy().into_owned();
-        assert_eq!(missing_program("007", &full, &BTreeMap::new()), None);
+        let none = said(&BTreeMap::new()).unwrap();
         assert!(
-            missing_program("007", &format!("{full}-gone"), &BTreeMap::new())
-                .is_some_and(|reason| reason.ends_with("is not a file"))
+            none.contains("the Station's own PATH, and neither the Agent's env nor a loadout"),
+            "{none}"
         );
+        program_in(root.path(), "ai6-command-nowhere");
+        assert_eq!(said(&path_of(root.path())), None);
     }
 
     #[test]

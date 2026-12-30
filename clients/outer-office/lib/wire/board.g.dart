@@ -99,6 +99,7 @@ class WireBoardQueueEntry {
     required this.state,
     this.failures,
     this.retryInSecs,
+    this.needsPerson,
     this.waiting,
   });
 
@@ -120,6 +121,9 @@ class WireBoardQueueEntry {
   /// Seconds until the next try, while it waits out a backoff.
   final double? retryInSecs;
 
+  /// Whether nothing but a person's act starts it, as `waiting` says: it has no next try.
+  final bool? needsPerson;
+
   /// Why it waits, when the Station knows.
   final String? waiting;
 
@@ -130,6 +134,7 @@ class WireBoardQueueEntry {
     state: json['state'] as String,
     failures: json['failures'] == null ? null : (json['failures'] as num).toInt(),
     retryInSecs: json['retry_in_secs'] == null ? null : (json['retry_in_secs'] as num).toDouble(),
+    needsPerson: json['needs_person'] == null ? null : json['needs_person'] as bool,
     waiting: json['waiting'] == null ? null : json['waiting'] as String,
   );
 }
