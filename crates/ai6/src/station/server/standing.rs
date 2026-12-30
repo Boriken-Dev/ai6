@@ -1821,6 +1821,7 @@ mod tests {
             created: "2026-10-26T00:00:00Z".to_owned(),
             state: crate::directorates::registry::mission_issues::ReplyState::Ignored,
             operator: false,
+            dropped: None,
         };
         assert!(state.intake.store_issue_reply(&comment).unwrap());
         run_window(&state, FIRST + DAY, &mut warned).await;

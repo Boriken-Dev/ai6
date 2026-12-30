@@ -596,8 +596,8 @@ fn exercise(kind: Kind) -> Option<Exercise> {
             |registry| stop(registry, "a-1"),
         ),
         // A sign-in has a test of its own, and so has a final report, which only its Run's Station files. A referral is
-        // read by one name.
-        Kind::AccessToken | Kind::FinalReport | Kind::Referral => None,
+        // read by one name, and so is the opening of a Report.
+        Kind::AccessToken | Kind::FinalReport | Kind::Referral | Kind::ReportOpening => None,
         Kind::AgentLinkCode
         | Kind::Factor
         | Kind::ClearanceGrant
