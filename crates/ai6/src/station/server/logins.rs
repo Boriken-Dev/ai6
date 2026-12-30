@@ -544,6 +544,14 @@ impl crate::station::gateway_link::AccountDesk for Orders {
     }
 }
 
+/// Hands this Station the gateway's word that `account`'s login moved, with no link.
+#[cfg(all(test, feature = "publisher"))]
+pub(super) fn told(state: &DaemonState, account: &AccountRef) {
+    use crate::station::gateway_link::{AccountDesk as _, LinkHandle};
+    let (state, link) = (state.clone(), LinkHandle::new());
+    Orders { state, link }.login_moved(account);
+}
+
 /// Lets the gateway's orders about accounts reach this Station.
 #[cfg(feature = "publisher")]
 pub(super) fn take_orders(state: &DaemonState) {

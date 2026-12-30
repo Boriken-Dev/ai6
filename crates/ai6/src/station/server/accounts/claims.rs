@@ -2302,6 +2302,35 @@ secret = "codex-b"
         assert!(!Path::new(&home).parent().unwrap().exists());
     }
 
+    /// The Station's part of being told at once: no poll of this test's looks at the home.
+    #[cfg(feature = "publisher")]
+    #[tokio::test]
+    async fn a_station_told_that_a_login_moved_writes_it_over_its_runs_files() {
+        use crate::bounds::Limit;
+        use crate::directorates::q::logins::LoginFiles;
+        let root = tempfile::tempdir().unwrap();
+        let (state, other) = login_state(root.path(), &["own", "other"]);
+        run(&state, "login-told").await;
+        let home = calls("login-told")[0].2["HOME"].clone();
+        let file = Path::new(&home).join(LOGIN_FILE);
+        assert_eq!(fs::read_to_string(&file).unwrap(), LOGIN_TEXT);
+
+        let renewed = r#"{"refresh_token":"renewed-0451","expires_at":1790200000}"#;
+        let theirs = root.path().join("theirs");
+        let written = theirs.join(LOGIN_FILE);
+        fs::create_dir_all(written.parent().unwrap()).unwrap();
+        fs::write(&written, renewed).unwrap();
+        let login = LoginFiles::read(&theirs, &[LOGIN_FILE.to_owned()], Limit::UNBOUNDED).unwrap();
+        let account = AccountRef::new("free", "shared");
+        let name = crate::directorates::q::login_standing::sealed_name(&account);
+        let now = state.clock.now() as f64;
+        assert_eq!(other.replace(&name, &login.to_value(), 1, now).unwrap(), 2);
+        assert_eq!(fs::read_to_string(&file).unwrap(), LOGIN_TEXT);
+
+        super::super::super::logins::told(&state, &account);
+        assert_eq!(fs::read_to_string(&file).unwrap(), renewed);
+    }
+
     /// A reader that names one account for every copy, or cannot answer.
     struct Switch(std::sync::atomic::AtomicBool);
 
