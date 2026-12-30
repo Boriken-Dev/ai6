@@ -249,7 +249,8 @@ fn operation(id: &str, now: f64, reads: &Reads, lines: &mut Vec<Line>) {
                         .iter()
                         .map(|station| format!(
                             "{} last seen {}",
-                            station.station_id, station.seen as i64
+                            station.station_id,
+                            when(now, station.seen)
                         ))
                         .collect::<Vec<_>>()
                         .join(", ")
@@ -428,7 +429,9 @@ fn mission_lines(found: &BoardMission, run: Option<&str>, now: f64, lines: &mut 
                 "START",
                 format!(
                     "{} by handler {} on Station {}",
-                    start.at as i64, start.handler, start.station
+                    when(now, start.at),
+                    start.handler,
+                    start.station
                 ),
             ));
         }
@@ -959,10 +962,12 @@ mod tests {
             missions: missions.clone(),
             ..Reads::default()
         };
+        let text = said(&explain(Kind::Operation, "G", 2000.0, &unhealthy));
         assert!(
-            said(&explain(Kind::Operation, "G", 2000.0, &unhealthy))
-                .contains("no Station that hosts G is healthy: a last seen 1000")
+            text.contains("no Station that hosts G is healthy: a last seen "),
+            "{text}"
         );
+        assert!(text.contains(", 16 min 40 s ago"), "{text}");
         let full = Reads {
             stations: Some(vec![station("a", true, 2, 2, &["G"])]),
             missions,

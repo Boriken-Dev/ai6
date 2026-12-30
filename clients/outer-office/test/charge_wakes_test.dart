@@ -71,7 +71,7 @@ void main() {
     for (final one in said.cast<Map<String, dynamic>>()) {
       expect(
         WakeBlocked.fromJson(one['wire'] as Map<String, dynamic>)
-            .words((seconds) => '${seconds.round()}'),
+            .words((seconds) => '${seconds.round()} (Unix seconds)'),
         one['words'],
       );
     }
