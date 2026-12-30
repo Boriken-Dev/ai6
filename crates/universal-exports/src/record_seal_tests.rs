@@ -967,6 +967,38 @@ async fn a_setting_whose_declaration_leads_nowhere_is_hidden_and_sealed_and_keep
     }
 }
 
+/// Where the provider's schema says which setting is an address, a write that changes it asks for the hidden text again.
+#[tokio::test]
+async fn a_setting_whose_declaration_leads_nowhere_does_not_follow_a_changed_destination() {
+    let rig = rig_over(&roles(), None, false).await;
+    let source = |lost: &str, address: Option<&str>, folder: &str| {
+        let mut source = json!({"provider": "sender", "lost": lost, "folder": folder});
+        if let Some(address) = address {
+            source["address"] = json!(address);
+        }
+        json!({"path": "/srv/g", "sources": {"issues": source}})
+    };
+    rig.seed(ConfigRecord::Operation, "G", &source(EARLIER, None, "a"));
+    // The default written out is the same address.
+    let kept = source("<redacted>", Some("https://forge.example"), "b");
+    let (status, answer) = save(&rig, "operation/G", &kept, true, None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let stored = rig.stored(ConfigRecord::Operation, "G");
+    assert_eq!(stored["sources"]["issues"]["lost"], EARLIER);
+    let moved = |lost: &str| source(lost, Some("https://moved.example"), "b");
+    let (status, answer) = save(&rig, "operation/G", &moved("<redacted>"), true, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    for said in ["sources.issues.lost", "sources.issues.address"] {
+        assert!(answer.contains(said), "{answer}");
+    }
+    assert!(!answer.contains(EARLIER), "{answer}");
+    assert_eq!(rig.stored(ConfigRecord::Operation, "G"), stored);
+    let (status, answer) = save(&rig, "operation/G", &moved(FIRST), true, None).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let stored = rig.stored(ConfigRecord::Operation, "G");
+    assert_eq!(stored["sources"]["issues"]["lost"], FIRST);
+}
+
 /// With nobody to seal it, what stands in such a setting is stored as it is typed, as it was before; what is known for a
 /// credential beside it is refused.
 #[tokio::test]

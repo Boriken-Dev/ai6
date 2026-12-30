@@ -227,8 +227,8 @@ fn settings_of(account: &Map) -> Option<&Map> {
 /// An account whose provider, kind or a setting that may say where a credential goes changed, while it keeps a
 /// stored one: by `<redacted>`, or by the reference to the secret the gateway moved it into, sent back as it is.
 /// `definition` is then as it was sent. A credential's own setting is not compared ([`pool_bearing`], as
-/// `reports` give the kinds), and one that is hidden only because its declaration leads nowhere is kept whatever
-/// changes ([`nowhere_kept`]).
+/// `reports` give the kinds), and one that is hidden only because its declaration leads nowhere is kept unless a setting
+/// changes that the kind's schema marks as a destination ([`nowhere_kept`]).
 pub(crate) fn keep_redacted_pool(
     definition: &mut StoredRecord,
     pool: &str,
@@ -262,10 +262,20 @@ pub(crate) fn keep_redacted_pool(
             named(account, "kind").unwrap_or_default(),
             reports,
         );
-        let nowhere = nowhere_kept(
-            (&described_by(sent_kind.as_ref().as_slice()), sent),
-            (&described_by(bearing.schema.as_ref().as_slice()), settings),
-        );
+        let chosen: Vec<&str> = ["provider", "kind"]
+            .into_iter()
+            .filter(|key| named(account, key) != named(before, key))
+            .collect();
+        let sent_schema = sent_kind.as_ref();
+        let redirected = redirected(sent_schema.as_slice(), !chosen.is_empty(), (sent, settings));
+        let nowhere = if redirected.is_some() {
+            Vec::new()
+        } else {
+            nowhere_kept(
+                (&described_by(sent_schema.as_slice()), sent),
+                (&described_by(bearing.schema.as_ref().as_slice()), settings),
+            )
+        };
         let credentials = held_paths(sent, &[])
             .into_iter()
             .filter(|path| !nowhere.contains(path))
@@ -276,10 +286,7 @@ pub(crate) fn keep_redacted_pool(
                     .map(|moved| moved.key.clone()),
             )
             .map(|path| format!("{at}settings.{path}"));
-        let chosen = ["provider", "kind"]
-            .into_iter()
-            .filter(|key| named(account, key) != named(before, key))
-            .map(|key| format!("{at}{key}"));
+        let chosen = chosen.into_iter().map(|key| format!("{at}{key}"));
         let (credential_names, held) = if bearing.known {
             (bearing.listed, Vec::new())
         } else {
@@ -293,6 +300,7 @@ pub(crate) fn keep_redacted_pool(
         };
         let changed = changed_beside_credentials(&[compared], &held, sent, settings, &[])
             .into_iter()
+            .chain(redirected.into_iter().flatten())
             .map(|path| format!("{at}settings.{path}"));
         diverted.note(credentials, chosen.chain(changed));
         credentials_of.insert(name, (bearing.schema, credential_names));
@@ -330,6 +338,31 @@ pub(crate) fn keep_redacted_pool(
     Ok(())
 }
 
+/// The settings that one of `schemas` marks as saying where a credential goes and whose value, as written or by its
+/// default, `sent` changes from `stored`; none where no such setting changes, and an empty list where the provider
+/// itself is another (`chosen`) and a schema marks any. Without a mark nothing tells.
+fn redirected(
+    schemas: &[&Value],
+    chosen: bool,
+    (sent, stored): (&Map, &Map),
+) -> Option<Vec<String>> {
+    let marked: Vec<FieldRef<'_>> = schemas
+        .iter()
+        .filter_map(|schema| SchemaRef::new(schema))
+        .flat_map(|schema| schema.fields().collect::<Vec<_>>())
+        .filter(|field| crate::naming::says_where(field, 0))
+        .collect();
+    let changed: Vec<String> = marked
+        .iter()
+        .filter(|field| {
+            let at = |held: &Map| held.get(field.key()).or_else(|| field.default()).cloned();
+            at(sent) != at(stored)
+        })
+        .map(|field| field.key().to_owned())
+        .collect();
+    (!changed.is_empty() || (chosen && !marked.is_empty())).then_some(changed)
+}
+
 /// What `schemas` alone say of settings.
 fn described_by<'a>(schemas: &'a [&'a Value]) -> SecretBearing<'a> {
     SecretBearing {
@@ -340,7 +373,7 @@ fn described_by<'a>(schemas: &'a [&'a Value]) -> SecretBearing<'a> {
 
 /// The places of `sent` that hold `<redacted>` only because the declaration of their setting leads nowhere, in the
 /// settings sent and in those `stored` alike, dotted: what stands there was never said to be a credential, so a write
-/// that changes an address beside it keeps it.
+/// that changes a setting beside it keeps it, but for one its provider's schema marks as a destination ([`redirected`]).
 fn nowhere_kept(
     (sent_by, sent): (&SecretBearing<'_>, &Map),
     (stored_by, stored): (&SecretBearing<'_>, &Map),
@@ -708,7 +741,7 @@ pub(crate) fn redact_reported(
 /// A place that sends `<redacted>` while its provider, or a setting that may say where a credential goes, changed.
 /// `definition` is then as it was sent. A credential's own setting is none of those: one the provider's schema
 /// marks, or, of a provider no host reports, one whose name says so. A setting hidden only because its declaration leads
-/// nowhere is kept whatever changes, in an entry of a list too.
+/// nowhere is kept, in an entry of a list too, unless a setting changes that its provider's schema marks as a destination.
 pub(crate) fn keep_redacted_settings(
     record: ai6::ConfigRecord,
     definition: &mut StoredRecord,
@@ -753,8 +786,14 @@ pub(crate) fn keep_redacted_settings(
                     format!("{place}.{path}")
                 }
             };
+            let another = record != ai6::ConfigRecord::Agent && *providers != takers(held);
+            let mut settings = held.settings.clone();
+            held.own.iter().for_each(|own| {
+                settings.remove(own);
+            });
+            let redirected = redirected(bearing.schemas, another, (&settings, before));
             // An Agent's handlers are compared with what each is given ([`changed_beside_table`]).
-            let changed = if record != ai6::ConfigRecord::Agent && *providers != takers(held) {
+            let mut changed = if another {
                 vec![if place.is_empty() {
                     "the provider".to_owned()
                 } else {
@@ -782,9 +821,11 @@ pub(crate) fn keep_redacted_settings(
             };
             let kept_anyway: Vec<String> = nowhere
                 .iter()
+                .filter(|_| redirected.is_none())
                 .filter_map(|path| path.strip_prefix(&held.steps[..]))
                 .map(|path| path.join("."))
                 .collect();
+            changed.extend(redirected.into_iter().flatten().map(at));
             diverted.note(
                 held_paths(held.settings, &held.own)
                     .into_iter()
@@ -1195,6 +1236,8 @@ pub(crate) fn redact_family(record: ai6::ConfigRecord, definition: &mut StoredRe
                     None if reference && ["provider", "key", "secret"].contains(&&**name) => {
                         walk(inner, None, false);
                     }
+                    // What an instance of `inline` reads is the text itself.
+                    None if reference && &**name == "value" => walk(inner, None, true),
                     None => walk(
                         inner,
                         kind.map(Kind::values),
@@ -1236,8 +1279,6 @@ pub(crate) fn placeholders(definition: &StoredRecord) -> Vec<Vec<String>> {
             }
         } else if TryAsRef::<str>::try_as_ref(value) == Some(REDACTED) {
             found.push(path.clone());
-                    // What an instance of `inline` reads is the text itself.
-                    None if reference && &**name == "value" => walk(inner, None, true),
         }
     }
     let mut found = Vec::new();

@@ -184,6 +184,14 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
             "x-section": "operation"},
         "page": {"type": "integer", "default": 50, "x-section": "operation"}
     }}});
+    // It says as much of where its settings go, and of one setting nothing.
+    let sender = json!({"id": "sender", "name": "sender", "version": "0", "digest": "",
+    "kinds": ["ai6_source"], "schema": {"type": "object", "properties": {
+        "address": {"type": "string", "x-destination": true, "default": "https://forge.example",
+            "x-section": "operation"},
+        "folder": {"type": "string", "x-section": "operation"},
+        "lost": {"$ref": "#/$defs/Nowhere", "x-section": "operation"}
+    }}});
     // A handler as `acp` is: its environment is an open table, whose keys no schema declares.
     let acp = json!({"id": "acp", "name": "acp", "version": "0", "digest": "",
         "kinds": ["ai6_agent_handler"], "schema": {"type": "object", "properties": {
@@ -201,6 +209,7 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
                 "providers": [account, secret("vault"), secret("other"), far, handler,
                     marked("vaulted", "ai6_safehouse", "operation"),
                     marked("tracker", "ai6_source", "operation"),
+                    sender,
                     marked("link", "host_exec", "theater"),
                     forge, acp,
                     marked("marked", "ai6_agent_handler", "agent")]}))
