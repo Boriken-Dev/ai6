@@ -226,6 +226,7 @@ fn kept(registry: &dyn TestRegistry, tag: &str, finish: bool) -> Kept {
             created: "t".to_owned(),
             state: ReplyState::Pending,
             operator: false,
+            dropped: None,
         })
         .unwrap();
     registry

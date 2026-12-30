@@ -55,7 +55,7 @@ use serde::Serialize;
 use self::detail::HeldBriefAsked;
 use self::detail::{
     ApprovalDecided, BriefText, Control, Delivered, Detail, GreenInkAsked, GreenInkOption, Health,
-    Lane, Retry, RunDetail, Timer, Triage,
+    Lane, PersonWords, QuestionWords, Retry, RunDetail, Timer, Triage,
 };
 use super::attach::{self, RunPort};
 use super::{DaemonState, StationRole, routes, unix_now, verification};
@@ -66,6 +66,7 @@ use crate::directorates::m::placement::unmet_labels;
 use crate::directorates::m::roster::Operation;
 use crate::directorates::medical::exposure::ExposureGate;
 use crate::directorates::registry::approvals::Decision;
+use crate::directorates::registry::assessments::DECISION_KIND;
 use crate::directorates::registry::cables::CablePrincipal;
 use crate::directorates::registry::charges::{
     ChargeApproval, ChargeError, ChargeFailing, ChargeLogEntry, ChargeRecord, ChargeUpdate,
@@ -242,8 +243,9 @@ impl ChargeDesk {
 /// One event of a charge's area, waiting for its turn.
 #[derive(Debug, Serialize)]
 struct ChargeEvent {
-    /// `verifying`, `cable`, `health`, `stuck`, `control`, `request` (an Operation's ask of a
-    /// Station), `resources` (a Station's answer), `reports` (the open Reports to assess), `retry`
+    /// `verifying`, `cable`, `health`, `stuck`, `control`, `question_words` (what a person wrote on
+    /// a question the charge referred), `request` (an Operation's ask of a Station), `resources` (a
+    /// Station's answer), `reports` (the open Reports to assess), `retry`
     /// (its last turn failed), `triage` (the triage Agent's reason for waking the charge's own Agent)
     /// or `timer`.
     kind: &'static str,
@@ -1553,6 +1555,75 @@ fn green_ink_requests(
         .collect()
 }
 
+/// What people wrote on the questions the Operation's charge referred and it has not answered, each
+/// told once. Blocks on the Registry.
+fn question_words(state: &DaemonState, scope: &ChargeScope, operation: &str) -> Vec<ChargeEvent> {
+    let now = state.clock.now() as f64;
+    let Ok(pending) = state.intake.pending_approvals(operation, now) else {
+        // `green_ink_requests` reads the same and says why it could not.
+        return Vec::new();
+    };
+    let by = format!("charge:{scope}");
+    pending
+        .into_iter()
+        .filter(|request| request.scope.kind == DECISION_KIND)
+        .filter_map(|request| {
+            let words = request.words_to_answer();
+            if words.is_empty() {
+                return None;
+            }
+            let referral = match state.intake.referral(operation, &request.id) {
+                Ok(referral) => referral.filter(|referral| referral.by == by)?,
+                Err(error) => {
+                    tracing::warn!("charge {scope}: a question it referred is unreadable: {error}");
+                    return None;
+                }
+            };
+            let detail = Detail::QuestionWords(QuestionWords {
+                request: request.id.clone(),
+                report: referral.report,
+                question: request.reason.clone(),
+                recommended: referral.recommended,
+                revision: request.revision,
+                words: words
+                    .iter()
+                    .map(|entry| PersonWords {
+                        kind: entry.kind,
+                        by: entry.by.clone(),
+                        at: entry.at,
+                        text: entry.text.clone(),
+                    })
+                    .collect(),
+                expires_at: request.expires_at,
+                tool: "answer_question",
+            });
+            Some(
+                ChargeEvent::new("question_words", true, detail).keyed(format!(
+                    "question-words:{}:{}",
+                    request.id,
+                    request.thread.len()
+                )),
+            )
+        })
+        .collect()
+}
+
+/// Marks what people wrote on the questions of `events` as told to the charge. Blocks on the
+/// Registry.
+fn told_question_words(state: &DaemonState, operation: &str, requests: &[String]) {
+    let now = state.clock.now() as f64;
+    for request in requests {
+        let told = crate::Amendment::Told { at: now };
+        match state.intake.amend_approval(operation, request, &told, now) {
+            // Decided or expired meanwhile: nothing is left to mark.
+            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
+                tracing::warn!("question {request:?} was told but not marked: {error}");
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The briefs vetting holds for a duplicate, the rate or work its tracker proves landed, which the
 /// Operation's charge settles where its settings and the profile in use give them to it; each is
 /// told once. Screening and review holds stay with a person and never reach it. Blocks on the
@@ -1790,6 +1861,7 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
             live.open_work.store(true, Ordering::Release);
         }
         found.extend(green_ink_requests(state, &live.scope, operation));
+        found.extend(question_words(state, &live.scope, operation));
         #[cfg(feature = "cables-mcp")]
         found.extend(held_briefs(state, operation));
     }
@@ -2575,6 +2647,21 @@ async fn run_turn(
         update = update.ran_on(ran_on);
     }
     update.context_tokens = outcome.context_tokens;
+    let asked: Vec<String> = events
+        .iter()
+        .filter_map(|event| match &event.detail {
+            Detail::QuestionWords(words) => Some(words.request.clone()),
+            _ => None,
+        })
+        .collect();
+    if let ChargeScope::Operation(operation) = &live.scope
+        && !asked.is_empty()
+    {
+        let (state, operation) = (state.clone(), operation.clone());
+        let _ =
+            tokio::task::spawn_blocking(move || told_question_words(&state, &operation, &asked))
+                .await;
+    }
     let mut seen = record.seen.clone();
     seen.extend(events.iter().filter_map(|event| event.key.clone()));
     update = update.seen(seen).took_controls(

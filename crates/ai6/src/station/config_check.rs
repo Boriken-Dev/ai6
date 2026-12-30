@@ -6,10 +6,11 @@ use super::elevation;
 use super::plugins::{LibraryCheck, PluginPolicy, Plugins, check_libraries_under};
 use crate::bootstrap::{Bootstrap, Located};
 use crate::directorates::m::charges::{ChargeScope, EVERY_STATION_SCOPE, M_SCOPE, coverage_gaps};
-use crate::directorates::m::config::ConfigSnapshot;
+use crate::directorates::m::config::{ConfigProvider, ConfigRecord, ConfigScope, ConfigSnapshot};
 use crate::directorates::m::policies::check::{PolicyCheck, StationEvalInput, evaluate_candidate};
 use crate::directorates::m::policies::facts::RecordFacts;
 use crate::directorates::m::policies::{BootstrapKeys, SystemFile};
+use crate::directorates::m::provider_secrets::refuse_inline;
 use crate::directorates::q::LoadoutCatalog;
 use crate::station::settings_status::{NoticeKind, SettingsClass, SettingsNotice};
 
@@ -116,6 +117,34 @@ pub fn check_station(
         Err(error) => check.errors.push(error),
     }
     check
+}
+
+/// An error for each record of `provider`, global or `station`'s own, that writes a secret with the `inline`
+/// provider: a Station still loads it, and a save of it is refused.
+#[must_use]
+pub fn inline_secrets(provider: &dyn ConfigProvider, station: &str) -> Vec<String> {
+    let mut scopes = vec![ConfigScope::Global];
+    if !station.is_empty() {
+        scopes.push(ConfigScope::Station(station.to_owned()));
+    }
+    let mut found = Vec::new();
+    for scope in &scopes {
+        for family in ConfigRecord::ALL {
+            // A family that is not listed was already said by the load.
+            let Ok(definitions) = provider.definitions(family, scope) else {
+                continue;
+            };
+            for (key, definition) in &definitions.records {
+                if let Some(Err(why)) =
+                    guatiao::TryAsRef::<guatiao::Map>::try_as_ref(definition.value())
+                        .map(|settings| refuse_inline(family, settings))
+                {
+                    found.push(format!("{family} {key}: {why}"));
+                }
+            }
+        }
+    }
+    found
 }
 
 /// A notice for each Operation with a checkout path and no `repository` address: its branches
@@ -377,6 +406,50 @@ mod tests {
                 .unwrap();
         }
         theaters
+    }
+
+    /// A record of the configuration that writes a secret with `inline` is an error that names the record and the
+    /// setting; it still loads.
+    #[test]
+    fn a_record_that_holds_an_inline_secret_is_an_error_that_names_the_setting() {
+        use crate::directorates::m::config::FileProvider;
+
+        const PLANTED: &str = "pl4nted-inline-0451";
+        let config = tempfile::tempdir().unwrap();
+        let typed = format!("{{ provider = 'inline', value = '{PLANTED}' }}");
+        for (file, text) in [
+            (
+                "agents.toml",
+                format!(
+                    "[agent.007]\nhandler = 'claude'\nhandler_settings = {{ mode = {typed} }}\n\
+                     [agent.008]\nhandler = 'claude'\nhandler_settings = {{ mode = {{ secret = 'a' }} }}\n"
+                ),
+            ),
+            (
+                "operations.toml",
+                format!(
+                    "[operation.G.sources.jira]\nurl = 'https://a.example'\npassword = {typed}\n"
+                ),
+            ),
+        ] {
+            std::fs::write(config.path().join(file), text).unwrap();
+        }
+        let provider = FileProvider::new(config.path());
+        let snapshot = provider.load("").unwrap();
+        assert!(snapshot.refused.is_empty(), "{:?}", snapshot.refused);
+        let mut found = inline_secrets(&provider, "station-a");
+        found.sort();
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            found[0]
+                .starts_with("agent 007: handler_settings.mode: a record takes no `inline` secret"),
+            "{found:?}"
+        );
+        assert!(
+            found[1].starts_with("operation G: sources.jira.password: "),
+            "{found:?}"
+        );
+        assert!(!format!("{found:?}").contains(PLANTED), "{found:?}");
     }
 
     #[test]

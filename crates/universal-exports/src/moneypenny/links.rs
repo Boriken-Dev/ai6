@@ -279,7 +279,7 @@ impl Links {
     }
 
     /// The gateway's own peer id, `sha256:HEX` of its link key, which a relay may pin.
-    fn peer_id(&self) -> String {
+    pub(crate) fn peer_id(&self) -> String {
         self.identity.peer_id().to_string()
     }
 

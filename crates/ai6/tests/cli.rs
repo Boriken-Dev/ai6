@@ -1192,11 +1192,32 @@ fn sleepers_are_listed_authorized_and_revoked() {
 
 #[test]
 fn a_sleeper_whose_standing_mission_was_deleted_says_so_until_it_is_renewed() {
-    use ai6::directorates::registry::backend::*;
     let config = tempfile::tempdir().unwrap();
-    let file = bootstrap(config.path(), "");
+    let root = config.path().join("state").join("registry");
+    let registry = ai6::directorates::registry::store::FileRegistry::open(&root);
+    renews_a_deleted_standing_mission(config.path(), "", &registry, Some(&root.join("audit")));
+}
+
+#[test]
+fn a_sleeper_whose_standing_mission_was_deleted_is_renewed_on_sqlite() {
+    let config = tempfile::tempdir().unwrap();
+    let location = format!("sqlite:{}", config.path().join("registry.db").display());
+    let registry = ai6::directorates::registry::sql::SqlRegistry::open(&location).unwrap();
+    let settings = "[registry]\nlocation = \"sqlite:registry.db\"\n";
+    renews_a_deleted_standing_mission(config.path(), settings, &registry, None);
+}
+
+/// Deletes the standing Mission of a sleeper of `registry`, which `settings` names, and renews it.
+/// Where `audit` is the directory of the audit log, not made yet, first with none that can be written.
+fn renews_a_deleted_standing_mission(
+    config: &std::path::Path,
+    settings: &str,
+    registry: &dyn ai6::directorates::registry::backend::RegistryBackend,
+    audit: Option<&std::path::Path>,
+) {
+    let file = bootstrap(config, settings);
     std::fs::write(
-        config.path().join("operations.toml"),
+        config.join("operations.toml"),
         "[operation.G]\n[operation.G.sleepers.deps]\nschedule = \"0 3 * * *\"\n\
          title = \"Update dependencies\"\nstanding = true\n",
     )
@@ -1216,9 +1237,6 @@ fn a_sleeper_whose_standing_mission_was_deleted_says_so_until_it_is_renewed() {
     assert!(run(&["authorize", "G", "deps"]).0);
     assert!(run(&["fire", "G", "deps"]).0);
     assert!(!run(&["renew", "G", "deps"]).0, "its Mission is there");
-    let registry = ai6::directorates::registry::store::FileRegistry::open(
-        config.path().join("state").join("registry"),
-    );
     let brief = registry.claim_new(None).unwrap().unwrap();
     registry
         .finish(&brief, &ai6::MissionOutcome::bare(true), true, None, None)
@@ -1231,6 +1249,13 @@ fn a_sleeper_whose_standing_mission_was_deleted_says_so_until_it_is_renewed() {
     for refused in [["authorize", "G", "deps"], ["fire", "G", "deps"]] {
         let (ok, said) = run(&refused);
         assert!(!ok && said.contains(&named), "{said}");
+    }
+
+    if let Some(audit) = audit {
+        std::fs::write(audit, b"not a directory").unwrap();
+        assert!(!run(&["renew", "G", "deps"]).0, "it cannot be recorded");
+        assert!(run(&["list"]).1.contains(&named), "nothing was renewed");
+        std::fs::remove_file(audit).unwrap();
     }
 
     let (ok, said) = run(&["renew", "G", "deps"]);
@@ -1386,7 +1411,9 @@ fn a_sleeper_is_run_now_only_when_authorized_and_a_standing_one_is_not_run_over_
 
 #[test]
 fn identity_and_peers_work_on_a_state_directory_with_the_source_address_shown() {
-    use ai6::station::identity::{Identity, PeerId, TrustStore, TrustStoreExt};
+    use ai6::station::identity::{
+        Identity, PeerId, Policy, TrustStoreExt, open_identity, open_peers,
+    };
 
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state");
@@ -1409,20 +1436,14 @@ fn identity_and_peers_work_on_a_state_directory_with_the_source_address_shown() 
     assert!(shown.starts_with("sha256:"), "{shown}");
     let own = shown.trim().parse::<PeerId>().unwrap();
     assert_eq!(run(&["identity"]).1, shown, "the identity is kept");
-    assert_eq!(
-        Identity::read(&state.join("identity.pem"))
-            .unwrap()
-            .unwrap()
-            .fingerprint(),
-        own
-    );
+    assert_eq!(open_identity(&state).unwrap().fingerprint(), own);
 
     let (ok, none) = run(&["peer", "waiting"]);
     assert!(ok && none.contains("No Stations are waiting"));
 
     let stranger = Identity::generate().unwrap();
     let source: std::net::SocketAddr = "192.0.2.7:4000".parse().unwrap();
-    TrustStore::open(&state)
+    open_peers(&state, &Policy::default())
         .unwrap()
         .record_waiting_certificate(stranger.certificate_der(), Some(source));
     let (ok, waiting) = run(&["peer", "waiting"]);

@@ -398,6 +398,27 @@ void main() {
     );
   });
 
+  testWidgets('a Report says who rejected the last question about it', (
+    tester,
+  ) async {
+    final gateway = Gateway({
+      'operation:G': [
+        {
+          ...report('r1', 'Drop the old API'),
+          'rejected': {
+            'request': 'gi-0',
+            'by': 'ana',
+            'at': 1_700_000_050.0,
+            'note': 'keep it',
+          },
+        },
+      ],
+    });
+    await openAt(tester, await gateway.board(), '/reports?report_id=r1');
+    expect(find.text('Rejected before by'), findsOneWidget);
+    expect(find.text('keep it'), findsOneWidget);
+  });
+
   testWidgets(
     'a Report whose text carries a surface draws it beside the text',
     (tester) async {

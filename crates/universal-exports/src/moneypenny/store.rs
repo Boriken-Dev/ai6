@@ -287,6 +287,9 @@ pub(crate) struct Conversation {
     pub(crate) cut_off: Option<String>,
     /// Where each entry is kept for good; `None` without a Registry.
     pub(crate) log: Option<super::log::Sink>,
+    /// The end of her words that could begin a secret, not yet logged: secrets are taken out of
+    /// one row at a time.
+    unlogged: String,
     /// Rows an own agent's conversation may log a minute, and the minute so far.
     pub(crate) log_cap: ai6::Limit,
     log_window: Option<(Instant, usize)>,
@@ -389,6 +392,7 @@ impl Conversation {
             shared_bases: VecDeque::new(),
             cut_off: None,
             log: None,
+            unlogged: String::new(),
             log_cap: ai6::Limit::UNBOUNDED,
             log_window: None,
             agent: None,
@@ -476,6 +480,33 @@ impl Conversation {
         entry = entry.spent(self.spent_tokens, self.spent_micro_usd);
         if let Some(log) = &self.log {
             log.send(entry);
+        }
+    }
+
+    /// Logs a piece of her words, but for an end that could begin a secret, which is logged with
+    /// the words after it.
+    fn record_words(&mut self, more: &str) {
+        self.unlogged.push_str(more);
+        let secrets = self.secrets();
+        let cut = ai6::directorates::q::outbound::cut_before_secret(
+            &self.unlogged,
+            secrets
+                .iter()
+                .map(String::as_str)
+                .filter(|secret| secret.len() >= super::log::SHORTEST_SECRET),
+        );
+        let rest = self.unlogged.split_off(cut);
+        let words = std::mem::replace(&mut self.unlogged, rest);
+        if !words.is_empty() {
+            self.record(AssistantLogEvent::Moneypenny, &words, true);
+        }
+    }
+
+    /// Logs what [`Self::record_words`] kept back: no more of those words follows.
+    fn record_held_words(&mut self) {
+        if !self.unlogged.is_empty() {
+            let words = std::mem::take(&mut self.unlogged);
+            self.record(AssistantLogEvent::Moneypenny, &words, true);
         }
     }
 
@@ -594,10 +625,16 @@ impl Conversation {
     fn push_logged(&mut self, entry: Entry, event: AssistantLogEvent, bounds: Bounds) {
         self.updated_at = entry.at;
         if self.log.is_some() {
+            // What was kept back of her words is logged before what came after them.
+            self.record_held_words();
             // The person's own words, and what the gateway says of itself, ran on no turn.
             let harness = self.reporting.is_some()
                 || !matches!(entry.role, Role::Person | Role::Error | Role::Notice);
-            self.record(event, &entry.text, harness);
+            if matches!(event, AssistantLogEvent::Moneypenny) {
+                self.record_words(&entry.text);
+            } else {
+                self.record(event, &entry.text, harness);
+            }
         }
         let _ = self.events.send(Event::Entry {
             entry: Box::new(entry.clone()),
@@ -635,7 +672,7 @@ impl Conversation {
         if !self.extend_last(more) {
             return false;
         }
-        self.record(AssistantLogEvent::Moneypenny, more, true);
+        self.record_words(more);
         let _ = self.events.send(Event::Append {
             text: more.to_owned(),
         });
@@ -686,6 +723,7 @@ impl Conversation {
         self.busy = busy;
         if !busy {
             self.stopping = false;
+            self.record_held_words();
         }
         let _ = self.events.send(Event::Busy { busy });
     }

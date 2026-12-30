@@ -170,7 +170,13 @@ async fn the_charge_assesses_reports_and_what_resolves_them_closes_them() {
     .await;
 
     let tools = TOOLS.lock().unwrap().clone();
-    for name in ["reports", "read_report", "assess_report", "reopen_report"] {
+    for name in [
+        "reports",
+        "read_report",
+        "assess_report",
+        "reopen_report",
+        "answer_question",
+    ] {
         assert!(tools.iter().any(|tool| tool == name), "{name}: {tools:?}");
     }
     let listed = answers("reports").remove(0)["text"].to_string();
@@ -308,6 +314,83 @@ async fn the_charge_assesses_reports_and_what_resolves_them_closes_them() {
     );
     assert_eq!(report(&state, "r-decide").state, ReportState::Open);
     assert_eq!(audits(&state, "report.reopen"), 2);
+    charges::close_all(&state).await;
+    state.stopping.store(true, Ordering::Release);
+}
+
+/// How many wakes of the charge `tag` carried what a person wrote as `text`.
+fn told_words(tag: &str, text: &str) -> usize {
+    calls(&key(tag))
+        .iter()
+        .filter(|call| call.text.contains("\"question_words\"") && call.text.contains(text))
+        .count()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_charge_is_told_once_what_a_person_wrote_on_its_question_also_after_a_restart() {
+    use crate::station::server::charges::decide::DecisionDesk;
+    use crate::station::server::reports::{AnswerCall, AssessCall};
+
+    let root = tempfile::tempdir().unwrap();
+    let tag = "a12";
+    let state = station(root.path(), tag, "test", "", "");
+    let (operation, agent) = names(tag);
+    file(&state, tag, "r-asked", None);
+    charges::tend(&state, false, true).await;
+    let desk = || {
+        let run = "run-of-the-charge".to_owned();
+        DecisionDesk::new(state.clone(), operation.clone(), agent.clone(), run)
+    };
+    let call = AssessCall {
+        report: "r-asked".to_owned(),
+        assessment: "decision".to_owned(),
+        reason: "it is a person's call".to_owned(),
+        question: Some("May we drop the old API?".to_owned()),
+        ..AssessCall::default()
+    };
+    desk().assess(call).unwrap();
+    let now = state.clock.now() as f64;
+    let request = state
+        .intake
+        .pending_approvals(&operation, now)
+        .unwrap()
+        .remove(0);
+    let writes = |revision: u32, text: &str| {
+        let words = crate::Amendment::Say {
+            by: "person-1".to_owned(),
+            revision,
+            text: text.to_owned(),
+            at: now,
+        };
+        let store = &state.intake;
+        store
+            .amend_approval(&operation, &request.id, &words, now)
+            .unwrap();
+    };
+    writes(1, "who still calls it?");
+    tend_until(&state, "the charge was told", || {
+        told_words(tag, "who still calls it?") > 0
+    })
+    .await;
+    tend_for(&state, 20).await;
+    assert_eq!(told_words(tag, "who still calls it?"), 1, "once");
+    charges::close_all(&state).await;
+    tend_for(&state, 20).await;
+    assert_eq!(told_words(tag, "who still calls it?"), 1, "still once");
+
+    // Its answer sends the question back to the person, and their next words reach it too.
+    let answer = AnswerCall {
+        request: request.id.clone(),
+        text: Some("nobody since May".to_owned()),
+        ..AnswerCall::default()
+    };
+    let answered: Value = serde_json::from_str(&desk().answer_question(&answer).unwrap()).unwrap();
+    assert_eq!(answered["waits_for"], "person", "{answered}");
+    writes(1, "and the mobile app?");
+    tend_until(&state, "the charge was told again", || {
+        told_words(tag, "and the mobile app?") > 0
+    })
+    .await;
     charges::close_all(&state).await;
     state.stopping.store(true, Ordering::Release);
 }

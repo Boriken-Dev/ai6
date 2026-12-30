@@ -21,6 +21,7 @@ use super::bona_fides::{Origin, Provenance, now_secs};
 use super::brief_data::{BriefData, OriginEvent, OriginManual, SleeperOrigin};
 use super::limits::SleeperLimits;
 use super::mission_ids::{MissionEntry, MissionHandle};
+use super::newer::{self, Kind};
 use super::store::{
     Brief, FileRegistry, Reentry, hex_digest, invalid_data, safe_component, unix_time,
     validate_station_id,
@@ -1355,7 +1356,7 @@ impl SleeperStore for FileRegistry {
         name: &str,
     ) -> io::Result<Option<SleeperAuthorization>> {
         match fs::read(self.sleeper_path(operation, name)) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
+            Ok(bytes) => newer::read(Kind::Sleeper, &format!("{operation}/{name}"), &bytes)
                 .map(Some)
                 .map_err(|e| invalid_data(e.to_string())),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),

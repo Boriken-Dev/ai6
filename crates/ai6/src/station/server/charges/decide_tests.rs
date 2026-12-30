@@ -356,9 +356,8 @@ fn past_expiry(state: &mut DaemonState) -> (Report, ApprovalStatus, Referral) {
     assessing::settle(state);
     assessing::settle(state);
     let report = state.intake.report("r-1").unwrap().unwrap();
-    let request = report
-        .links
-        .iter()
+    let mut newest_first = report.links.iter().rev();
+    let request = newest_first
         .find(|link| link.kind == ReportLinkKind::Decision)
         .unwrap()
         .id
@@ -647,6 +646,96 @@ fn the_charge_assigns_an_agent_and_its_loadouts() {
         Some(&["review-tools".to_owned(), "read-only".to_owned()][..])
     );
     assert_eq!(brief.data.loadouts, None, "no request: the charge chose");
+}
+
+/// The request that waits about `r-1`.
+fn question_of(state: &DaemonState) -> crate::ApprovalRequest {
+    let now = state.clock.now() as f64;
+    state
+        .intake
+        .pending_approvals("G", now)
+        .unwrap()
+        .into_iter()
+        .find(|request| request.scope.target == "report:r-1")
+        .unwrap()
+}
+
+#[tokio::test]
+async fn what_a_person_rejected_between_two_passes_reaches_the_charge() {
+    let root = tempfile::tempdir().unwrap();
+    let mut state = with_switch(root.path(), "enact_recommendation");
+    let own = desk(&state, "007");
+    own.assess(refers(Some("approve"), None)).unwrap();
+    let request = question_of(&state);
+    let now = state.clock.now() as f64;
+    let note = Some("clients still call it".to_owned());
+    let reject = crate::Ruling::reject("person-1", 1, now, note);
+    state
+        .intake
+        .decide_approval("G", &request.id, &reject)
+        .unwrap();
+
+    // No pass has closed the Report: the charge opens it itself, and reads what was decided.
+    let opened = own.reopen("r-1", "I ask in other words").unwrap();
+    let opened: serde_json::Value = serde_json::from_str(&opened).unwrap();
+    assert_eq!(opened["rejected"]["by"], "person-1", "{opened}");
+    assert_eq!(opened["rejected"]["note"], "clients still call it");
+
+    // Asked again, it waits for a person whatever the charge asks of its expiry, and says so.
+    let asked = own
+        .assess(refers(Some("approve"), Some(OnExpiry::EnactRecommendation)))
+        .unwrap();
+    let asked: serde_json::Value = serde_json::from_str(&asked).unwrap();
+    assert_eq!(asked["on_expiry"], "park", "{asked}");
+    assert_eq!(asked["rejected"]["by"], "person-1", "{asked}");
+    let read = ReportDesk::new(state.clone())
+        .read(&own.reader(), None, "r-1")
+        .unwrap();
+    assert!(read.contains("clients still call it"), "{read}");
+    let (report, status, _) = past_expiry(&mut state);
+    assert_eq!(report.state, ReportState::Assessed);
+    let ApprovalStatus::Decided(approval) = status else {
+        panic!("it is not asked again");
+    };
+    assert_eq!(approval.decision, Decision::Expired);
+}
+
+#[tokio::test]
+async fn a_charge_at_desk_clearance_answers_and_neither_asks_nor_opens_again() {
+    let root = tempfile::tempdir().unwrap();
+    let state = with_switch(root.path(), "park");
+    let advising = desk(&state, "008");
+    desk(&state, "007")
+        .assess(refers(Some("approve"), None))
+        .unwrap();
+    let why = refused(advising.reopen("r-1", "again"));
+    assert!(why.contains("your clearance is desk"), "{why}");
+    let report = state.intake.report("r-1").unwrap().unwrap();
+    assert_eq!(report.state, ReportState::Assessed);
+
+    let request = question_of(&state);
+    let now = state.clock.now() as f64;
+    let words = crate::Amendment::Say {
+        by: "person-1".to_owned(),
+        revision: 1,
+        text: "who calls it?".to_owned(),
+        at: now,
+    };
+    state
+        .intake
+        .amend_approval("G", &request.id, &words, now)
+        .unwrap();
+    let mut call = AnswerCall {
+        request: request.id.clone(),
+        text: Some("nobody".to_owned()),
+        question: Some("May we drop it in May?".to_owned()),
+        ..AnswerCall::default()
+    };
+    let why = refused(advising.answer_question(&call));
+    assert!(why.contains("your clearance is desk"), "{why}");
+    call.question = None;
+    let answered = advising.answer_question(&call).unwrap();
+    assert!(answered.contains("\"waits_for\":\"person\""), "{answered}");
 }
 
 /// What a refused assessment says: the desk answers it as a refusal in its reply.

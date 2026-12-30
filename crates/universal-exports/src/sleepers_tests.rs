@@ -455,6 +455,16 @@ async fn a_deleted_standing_mission_is_named_everywhere_and_only_renew_starts_an
         )
         .await;
     assert_eq!(status, 403);
+    // The audit log cannot be written, its directory being a file: nothing is renewed.
+    let audit = fixture.served.directory.path().join("audit");
+    let kept = fixture.served.directory.path().join("audit-kept");
+    std::fs::rename(&audit, &kept).unwrap();
+    std::fs::write(&audit, b"not a directory").unwrap();
+    let (status, _) = fixture.post("G/sleepers/deps/renew", json!({})).await;
+    assert_eq!(status, 500);
+    assert_eq!(fixture.list().await["deleted_mission"], json!(handle));
+    std::fs::remove_file(&audit).unwrap();
+    std::fs::rename(&kept, &audit).unwrap();
     let (status, body) = fixture.post("G/sleepers/deps/renew", json!({})).await;
     assert_eq!((status, &body["state"]), (200, &json!("renewed")), "{body}");
     assert!(fixture.list().await["deleted_mission"].is_null());

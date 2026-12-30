@@ -114,6 +114,24 @@ static ENDINGS: Mutex<BTreeMap<String, AgentEvent>> = Mutex::new(BTreeMap::new()
 /// turn, as Codex says a limit twice.
 static ECHOED_END: Mutex<BTreeMap<String, AgentEvent>> = Mutex::new(BTreeMap::new());
 
+/// The charges, by Run name, whose stand-in is in a turn of its own when it is next resumed.
+static OWN_TURN: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// What the stand-in `key` says of a turn it began by itself, once: its words, a tool that failed, and that turn's end.
+fn own_turn(key: &str) -> Vec<AgentEvent> {
+    if !OWN_TURN.lock().unwrap().remove(key) {
+        return Vec::new();
+    }
+    vec![
+        event(
+            "text",
+            Some("the build in the background is over".to_owned()),
+        ),
+        event(crate::TOOL_FAILED_EVENT, Some("no such file".to_owned())),
+        event(crate::OWN_TURN_EVENT, None),
+    ]
+}
+
 /// What a turn of the stand-in `key` says before it ends: a line and `completed`, or `failed`.
 fn answer(key: &str, run: &str) -> [AgentEvent; 2] {
     if let Some(ending) = ENDINGS.lock().unwrap().get(key).cloned() {
@@ -335,24 +353,31 @@ fn resume_as(
                 "no conversation found",
             )),
             Some("fail") => Ok(ChargeRun {
-                key: request.mission_id.to_string(),
                 run,
-                events: Mutex::new(VecDeque::from([event(
-                    "failed",
-                    Some("no conversation found".to_owned()),
-                )])),
+                events: Mutex::new(
+                    own_turn(request.mission_id.as_str())
+                        .into_iter()
+                        .chain([event("failed", Some("no conversation found".to_owned()))])
+                        .collect(),
+                ),
+                key: request.mission_id.to_string(),
                 environment: request.environment,
                 holding: Default::default(),
                 _terminal: terminal,
             }
             .into_object()),
-            _ => Ok(ChargeRun::answering(
-                request.mission_id.to_string(),
-                run,
-                request.environment,
-                terminal,
-            )
-            .into_object()),
+            _ => {
+                let own = own_turn(request.mission_id.as_str());
+                let mut resumed = ChargeRun::answering(
+                    request.mission_id.to_string(),
+                    run,
+                    request.environment,
+                    terminal,
+                );
+                let events = resumed.events.get_mut().unwrap();
+                *events = own.into_iter().chain(events.drain(..)).collect();
+                Ok(resumed.into_object())
+            }
         }
     }
 }
@@ -1231,6 +1256,70 @@ async fn a_restarted_station_resumes_the_charge_run() {
     assert_eq!(kept.fence, 1, "the same Station renews under its own token");
     assert!(kept.logbook.iter().any(|entry| entry.kind == "resumed"));
     assert_no_mission(&after, tag);
+    charges::close_all(&after).await;
+}
+
+/// A harness a resume finds in a turn of its own says that turn's words first: they are on the charge's ledger, and
+/// the wake is answered by the turn after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resumed_charges_turn_does_not_end_at_one_its_harness_began_by_itself() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "own1";
+    let before = station(root.path(), tag, "test", "", "");
+    charges::tend(&before, false, true).await;
+    control(&before, tag, "first");
+    tend_until(&before, "the first turn", || turns(&before, tag) == 1).await;
+    drop(before);
+
+    OWN_TURN.lock().unwrap().insert(key(tag));
+    let after = station(root.path(), tag, "test", "", "");
+    charges::tend(&after, false, true).await;
+    control(&after, tag, "after the restart");
+    tend_until(&after, "a turn after the restart", || {
+        turns(&after, tag) == 2
+    })
+    .await;
+    let kept = record(&after, tag);
+    let run = kept.provider_id.clone().unwrap();
+    let said = logged(&kept, "turn");
+    assert!(
+        said.contains("the turn ended completed")
+            && said.ends_with(&format!("It said: noted on {run}")),
+        "only what answers the wake: {said}"
+    );
+    let of = ledger::Standing::of(&key(tag), Some(&names(tag).0)).unwrap();
+    let held = after.intake.run_ledger(&of.ledger).unwrap().unwrap().text();
+    let own = held.find("the build in the background is over");
+    let answer = held.rfind(&format!("noted on {run}"));
+    assert!(own.is_some() && own < answer, "both are kept: {held}");
+    charges::close_all(&after).await;
+}
+
+/// Words of a turn the harness began by itself do not say it took the wake: a resumed Run that ends after them has not
+/// answered, and a fresh one is given it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_resumed_charge_that_ends_after_a_turn_of_its_own_starts_fresh_with_the_wake() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "own2";
+    let env = "MOCK_CHARGE_RESUME = \"fail\"\n";
+    let before = station(root.path(), tag, "test", "", env);
+    charges::tend(&before, false, true).await;
+    control(&before, tag, "first");
+    tend_until(&before, "the first turn", || turns(&before, tag) == 1).await;
+    drop(before);
+
+    OWN_TURN.lock().unwrap().insert(key(tag));
+    let after = station(root.path(), tag, "test", "", env);
+    charges::tend(&after, false, true).await;
+    control(&after, tag, "after the restart");
+    tend_until(&after, "a turn after the restart", || {
+        turns(&after, tag) == 2
+    })
+    .await;
+    let all = calls(&key(tag));
+    let hows: Vec<&str> = all.iter().map(|call| call.how).collect();
+    assert_eq!(hows, ["start", "resume", "start"], "{all:?}");
+    assert!(all[2].text.contains("after the restart"), "{all:?}");
     charges::close_all(&after).await;
 }
 

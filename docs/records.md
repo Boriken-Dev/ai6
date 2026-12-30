@@ -338,7 +338,7 @@ it.
 | `links_per_mission` | 32 | **Linked issues per Mission.** Linked issues one Mission holds at once; unlinked ones do not count. |
 | `outbox_records` | 1,000 | **Outbox entries kept.** Outbox entries kept; settled ones are dropped oldest first. |
 | `entry_bytes` | 128 KiB | **Largest outbox entry.** Bytes of one outbox entry's text and payload. |
-| `replies_per_mission` | 200 | **Stored replies per Mission.** Replies from a linked issue one Mission stores; delivered ones make room first. |
+| `replies_per_mission` | 200 | **Stored replies per Mission.** Replies from a linked issue one Mission stores; the oldest delivered ones make room, and a standing Sleeper's next window is told when one it had not read went. |
 | `reply_bytes` | 64 KiB | **Longest stored reply.** Bytes of one stored reply, cut past it. |
 <!-- schema:record.registry.limits.issues:end -->
 

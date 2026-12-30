@@ -44,11 +44,11 @@ use ai6::micro_usd;
 use ai6::station::settings_status::lines;
 use ai6::station::settings_status::{SettingsNotice, allowed_tool};
 use ai6::{
-    AgentEvent, AgentMessage, AgentSession, Bucket, BucketStatus, CacheLifetime, DENIED_EVENT,
-    LIMIT_EVENT, LimitHit, LimitKind, Refill, RunNetwork, SessionChange, SessionCommand, Spend,
-    UsageReport, UsageSource, UsageSupport, infer_limit,
+    AgentEvent, AgentMessage, AgentSession, Bucket, BucketStatus, CANCELLED_EVENT, CacheLifetime,
+    DENIED_EVENT, LIMIT_EVENT, LimitHit, LimitKind, OWN_TURN_EVENT, Refill, RunNetwork,
+    SessionChange, SessionCommand, Spend, UsageReport, UsageSource, UsageSupport, infer_limit,
 };
-use coqui_acp_claude::harness::event::{Content, Event as ClaudeEvent, TurnEnd};
+use coqui_acp_claude::harness::event::{Content, Event as ClaudeEvent, Stop, TurnEnd};
 use coqui_acp_claude::harness::mode::Mode as NeutralMode;
 use coqui_acp_claude::{
     ClaudeLaunch, ClaudeSession as Session, ClaudeSettings as DriverSettings, Error as ClaudeError,
@@ -210,10 +210,12 @@ fn models_of(listed: &InitializeAnswer) -> Answer<Vec<ModelInfo>> {
     if !listed.succeeded() {
         return Answer::unknown("Claude Code refused the request to list its models");
     }
-    let Some(models) = listed.models() else {
+    let Some((models, rows)) = listed.models().zip(listed.models().map(Iterator::count)) else {
         return Answer::unknown("this Claude Code does not list its models");
     };
-    Answer::known(
+    Answer::listed(
+        "Claude Code's model list",
+        rows,
         models
             .filter_map(|model| {
                 let id = model.value.text()?;

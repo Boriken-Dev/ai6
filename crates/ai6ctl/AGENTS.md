@@ -474,14 +474,16 @@ signed by the token's person and audited with the step, never the Agent's reason
 
 - `ai6ctl green-ink list --operation <ID> --expired` (`approval.decide`): the requests that
   expired undecided, the newest first, from `GET .../green-ink/expired`. Header
-  `REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRED_UNIX\tREASON\tRECOMMENDED\tRECOMMENDED_BY\tPARKED_BECAUSE`, the last
-  two for a question a charge referred, `-` otherwise. `ai6ctl green-ink rearm <REQUEST_ID>
+  `REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRED_UNIX\tREASON\tRECOMMENDED\tRECOMMENDED_BY\tPARKED_BECAUSE\tREJECTED_BEFORE`, the last
+  three for a question a charge referred, `-` otherwise. `ai6ctl green-ink rearm <REQUEST_ID>
   --operation <ID> [--expires-in <SECONDS>] [--note <TEXT>]` opens one again and prints it as
   `list` does; `ai6ctl green-ink revoke` takes `--reason <TEXT>`, kept on the record.
 - `ai6ctl green-ink list --operation <ID>` (`approval.decide`): the steps waiting for a
   decision, oldest first, from `GET .../green-ink`. Header
-  `REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON\tRECOMMENDED_BY\tRECOMMENDED_WHY\tPARKS_BECAUSE`;
-  the reason is the Agent's untrusted text, and the last three are a charge's of a question it referred (`-` otherwise).
+  `REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON\tRECOMMENDED_BY\tRECOMMENDED_WHY\tPARKS_BECAUSE\tREJECTED_BEFORE\tNO_REWORK`;
+  the reason is the Agent's untrusted text, `RECOMMENDED_BY` to `PARKS_BECAUSE` are a charge's of a question it referred
+  (`-` otherwise), `REJECTED_BEFORE` is `BY at UNIX: NOTE` of the last question about the same Report a person rejected,
+  and `NO_REWORK` says why `rework` and `say` are refused for it, `-` when they are not.
 - Every green ink decision (`approve`, `reject`, `rework`, `say`, `answer`) names the revision read:
   `--revision N`, or, when it is omitted, the request is read, its revision shown on stderr and
   sent; a revision after the first is signed only at a terminal (asked `[y/N]`) or with `--revision`.
@@ -562,7 +564,9 @@ needs), a missing item or a rejected or expired control, `2` for invalid argumen
   Station channel bearer or a terminal-attachment token. `login --first-start` reads the Station token file of a
   first-start gateway itself (owner-only, never printed or taken from a flag) and asks `POST
   /v1/station/first-start-access-tokens` for the sign-in of the account that owns the file; a gateway that is not a
-  first start refuses it (403) and the way in is the password.
+  first start refuses it (403) and the way in is the password. Any other refusal, such as the `401` of a second
+  install's gateway, names the token file that was read and `AI6_CONFIG` (or `--config`) as the way to name that
+  install's `ai6.cfg`.
 - `mission <ID>` and `run <ID>` still show; a Mission or Run literally named
   `cancel`, `retry`, `resume` or `interrupt` is shown with `ai6ctl missions` or
   `ai6ctl runs` instead.

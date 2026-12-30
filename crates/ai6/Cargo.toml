@@ -176,7 +176,7 @@ schemars = { workspace = true, optional = true }
 sha2.workspace = true
 data-encoding = { workspace = true, features = ["std"] }
 coqui-net-acl = { workspace = true }
-coqui-peer = { workspace = true, features = ["serde"] }
+coqui-peer = { workspace = true, features = ["serde", "folder"] }
 # Ed25519 for publisher signatures on provider libraries; already built for rustls.
 ring = { version = "0.17.14", optional = true }
 base64 = { workspace = true, optional = true }
@@ -232,6 +232,9 @@ libc = "0.2.170"
 rustix = { version = "1.1.5", features = ["process", "termios"] }
 
 [dev-dependencies]
+# What the older side of a link proves with in `tests/older_links`.
+coqui-peer-noise.workspace = true
+coqui-peer-webcrypto.workspace = true
 guacara-secrets-memory.workspace = true
 agentic-host = { workspace = true, features = ["contract", "testing"] }
 coqui-acp-env = { workspace = true, features = ["testing"] }
@@ -256,12 +259,12 @@ coqui-db = { workspace = true, features = ["testing"] }
 rustls.workspace = true
 # The access plugins are libraries to load, never to link: depending on them has Cargo build
 # each one beside the test binaries, where the plugin tests scan for them.
-coqui-access-key-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
-coqui-access-ldap-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
-coqui-access-password-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
-coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
-coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
-coqui-roles-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
+coqui-access-key-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b4f64b419fea9aa3fce235a227ec486dd51f9ff8" }
+coqui-access-ldap-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b4f64b419fea9aa3fce235a227ec486dd51f9ff8" }
+coqui-access-password-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b4f64b419fea9aa3fce235a227ec486dd51f9ff8" }
+coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b4f64b419fea9aa3fce235a227ec486dd51f9ff8" }
+coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b4f64b419fea9aa3fce235a227ec486dd51f9ff8" }
+coqui-roles-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b4f64b419fea9aa3fce235a227ec486dd51f9ff8" }
 # Built beside the test binaries for the same reason: the assistant desk's tests load it to
 # clone and commit real repositories.
 ai6-safehouse-git = { path = "../providers/safehouses/git" }
@@ -270,4 +273,4 @@ ai6-safehouse-git = { path = "../providers/safehouses/git" }
 ai6-agent-claude = { path = "../providers/agents/claude" }
 # The host's own accounts, which the `package` example lays out and the first run signs in by. On Unix
 # it links the system's libpam, as universal-exports's tests do.
-coqui-access-system-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
+coqui-access-system-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b4f64b419fea9aa3fce235a227ec486dd51f9ff8" }

@@ -82,6 +82,12 @@ Carry `gateway.key.cert` back and leave it beside `gateway.key`: the certificate
 `FILE` is read from `FILE.cert`. Both files must be readable by the gateway's user. A gateway that
 also grants [Bohío nodes](bohio-node.md) needs `--purpose host-grants` too.
 
+**A second gateway on the same Registry uses the same key and certificate.** Copy `gateway.key` and
+`gateway.key.cert` to its host over a trusted channel, readable by its gateway's user alone, and do
+step 4 there too. Never certify a second key as `gateway`: a Station takes one key for the gateway,
+so it refuses the requests signed with the other, and a higher serial for the second ends the first.
+[Several gateways](credentials.md#secret-providers) says what else they share.
+
 <a id="step-3"></a>
 ## 3. Pin the root on each Station
 
@@ -216,7 +222,7 @@ saw it refuses a lower one from then on.
   record again.
 - **A Station's**: below.
 - **One that must stop before it expires**:
-  [revoke it](credentials.md#logins-kept-in-the-registry).
+  [revoke it](credentials.md#secret-providers).
 
 ### Renew a Station's certificate without interrupting it
 
@@ -268,12 +274,17 @@ Station at a time.
    Universal Exports. With several gateways, check that each pins the issuer and accepts the new
    certificate. Keep both serials valid through the overlap, until every Station and gateway has the
    new one and requests under the old one have finished. **Only then** revoke the previous serial,
-   from the certifying host:
+   from the certifying host, which must reach the Registry for this one command
+   (`REGISTRY_CONFIG` is an `ai6.cfg` there whose `[registry]` names it):
 
    ```sh
    ai6 secret-trust revoke --config REGISTRY_CONFIG --root root.key \
      --subject station:hq-1 --serial 1 --publish
    ```
+
+   Open the Registry to that host for the time of the command, and never carry `root.key` to a
+   Station instead. A revocation counts once it is in the Registry: `--out FILE` writes a copy to
+   look at or keep, and no command stores that file later.
 
    `revoke --publish` writes `station.certificate.revoke.intent` to the audit log before it
    publishes and `station.certificate.revoked` after, and removes a kept `cert.prev` copy of that

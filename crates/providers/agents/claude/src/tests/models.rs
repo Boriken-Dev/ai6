@@ -72,6 +72,25 @@ fn an_answer_without_models_or_a_refusal_is_unknown_never_empty() {
 }
 
 #[test]
+fn a_list_with_no_model_in_it_is_unknown_and_says_which() {
+    for (models, why) in [
+        (json!([]), "is empty"),
+        (
+            json!([{"displayName": "no value"}, {"value": " "}]),
+            "2 read",
+        ),
+    ] {
+        let answer = json!({"type": "control_response", "response": {"subtype": "success",
+            "response": {"models": models}}});
+        let models = models_of(&InitializeAnswer::deserialize(answer).unwrap());
+        assert!(
+            matches!(&models, Answer::Unknown { reason } if reason.contains(why)),
+            "{models:?}"
+        );
+    }
+}
+
+#[test]
 fn what_the_command_line_takes_is_known_and_what_claude_code_has_no_such_thing_as_is_declared() {
     let options = start_options_of(Answer::unknown("it did not answer"));
     assert!(matches!(&options.models, Answer::Unknown { reason } if reason == "it did not answer"));

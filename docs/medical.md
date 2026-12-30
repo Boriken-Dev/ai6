@@ -82,7 +82,7 @@ A Run is **exposed** once it has read input someone else could have written:
 | `product:OPERATION` | It read a brief or a product of that Operation through a [compartment](compartments.md#agents) |
 | `tool:NAME` | It called a tool the Operation lists (default `WebFetch` and `WebSearch`) |
 | `cable:SENDER` | It read a Cable from another Operation or from an exposed Run |
-| `issue:TRACKER` | It was given a reply from a linked issue of that tracker instance, or read an issue's text with `issue_read` |
+| `issue:TRACKER` | It was given a reply from a linked issue of that tracker instance, read an issue's text with `issue_read`, or is a [standing Sleeper's window](missions.md#sleepers) told of new comments on its source issue, which marks it before its credentials are issued |
 | `review` | It read review text written by someone else |
 
 This is for an Agent doing work: [Moneypenny's conversations carry no exposure](assistant.md#what-she-reads-and-what-that-gives-up),

@@ -12,6 +12,7 @@ use ai6::TimelineDetailKey;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ai6::directorates::registry::assessments;
 use ai6::directorates::registry::backend::*;
 use ai6::wire::green_ink::{
     ApproveRequest, ClassRequest, Listed, REVISION_MISSING, RearmRequest, RejectRequest,
@@ -73,6 +74,8 @@ pub(crate) enum Refusal {
     Stale(Box<RevisionConflict>),
     /// The decision names no revision (`400`).
     NoRevision,
+    /// The request takes no words, for this reason (`400`).
+    NoWords(&'static str),
 }
 
 /// A refusal in a sentence, as a client that reads a `400` as JSON shows it.
@@ -98,14 +101,15 @@ impl axum::response::IntoResponse for Refusal {
         match self {
             Self::Api(error) => error.into_response(),
             Self::Stale(conflict) => (StatusCode::CONFLICT, Json(*conflict)).into_response(),
-            Self::NoRevision => {
-                let why = SaidWhy {
-                    error: REVISION_MISSING,
-                };
-                (StatusCode::BAD_REQUEST, Json(why)).into_response()
-            }
+            Self::NoRevision => said_why(REVISION_MISSING),
+            Self::NoWords(why) => said_why(why),
         }
     }
+}
+
+fn said_why(error: &'static str) -> axum::response::Response {
+    let said = (StatusCode::BAD_REQUEST, Json(SaidWhy { error }));
+    axum::response::IntoResponse::into_response(said)
 }
 
 /// `error` as the Registry gave it for a decision on a revision.
@@ -264,12 +268,30 @@ fn with_referrals<T: Clone>(
         if let Some(referred) = &referred {
             told(request(&mut record), referred);
         }
-        Listed { record, referred }
+        let words_refused = match status(record.clone()) {
+            ApprovalStatus::Pending(request) => words_refused(registry, &request),
+            ApprovalStatus::Decided(_) => None,
+        };
+        Listed {
+            record,
+            referred,
+            words_refused,
+        }
     });
     Reading {
         rows: rows.collect(),
         unreadable: reading.unreadable,
     }
+}
+
+/// Why `request` takes no words of a person, when it takes none.
+fn words_refused(registry: &dyn RegistryBackend, request: &ApprovalRequest) -> Option<String> {
+    assessments::words_refused(registry, request)
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "who answers a question was not read");
+            None
+        })
+        .map(str::to_owned)
 }
 
 /// Says in `request`'s own words what its charge recommends and what its expiry does, which is
@@ -393,7 +415,8 @@ pub(crate) async fn document(
             .with("recommended_by", referred.by.clone())
             .with("parks_because", referred.parks_because.clone())
             .with("parked_at", referred.parked_at)
-            .with("parked_because", referred.parked_because.clone());
+            .with("parked_because", referred.parked_because.clone())
+            .serialized("rejected", &referred.rejected);
         if let Some(reason) = &referred.reason {
             body.push_str(&format!(
                 "\n\n## Recommended by {}\n\n{reason}\n",
@@ -508,7 +531,8 @@ pub(crate) async fn expired(
 
 /// `POST /v1/user/operations/{operation_id}/green-ink/{request_id}/rearm`: re-opens a request
 /// that expired undecided or was rejected, under `approval.decide`. Its Mission's Station takes it up and the
-/// person deciding it signs as for any other. Audited as `green_ink.rearmed`, on the timeline.
+/// person deciding it signs as for any other. `409`, saying why, for a question whose Report no
+/// longer waits for it. Audited as `green_ink.rearmed`, on the timeline.
 pub(crate) async fn rearm(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -541,6 +565,16 @@ pub(crate) async fn rearm(
         Some(_) => return Err(ApiError::from(GatewayError::Conflict)),
         None => return Err(ApiError::not_found()),
     };
+    let (store, asked) = (registry.clone(), lapsed.request.clone());
+    let over =
+        tokio::task::spawn_blocking(move || assessments::question_over(store.as_ref(), &asked))
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map_err(registry_error)?;
+    if let Some(over) = over {
+        let why = format!("the question is over: {over}");
+        return Err(ApiError::refused(StatusCode::CONFLICT, why));
+    }
     let first_wait = lapsed.request.expires_at - lapsed.request.requested_at;
     let target = step_target(&lapsed.request);
     // Audited first: a re-arming that cannot be recorded is not made.
@@ -556,6 +590,7 @@ pub(crate) async fn rearm(
     let rearming = Rearming::new(person.id.clone(), now, note);
     let (store, key) = (registry.clone(), operation.to_string());
     let reopened = tokio::task::spawn_blocking(move || {
+        assessments::asked_again_after_rejection(store.as_ref(), &lapsed)?;
         store.rearm_approval(
             &key,
             &request_id,
@@ -877,6 +912,15 @@ async fn speak(
         None => return Err(ApiError::not_found().into()),
     };
     StaleRevision::unless_current(&current, revision)?;
+    let (store, asked) = (registry.clone(), current.clone());
+    let refused =
+        tokio::task::spawn_blocking(move || assessments::words_refused(store.as_ref(), &asked))
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map_err(registry_error)?;
+    if let Some(why) = refused {
+        return Err(Refusal::NoWords(why));
+    }
     let (action, event) = match kind {
         ThreadKind::Rework => ("green_ink.reworked", "reworked"),
         _ => ("green_ink.said", "said"),
@@ -1544,7 +1588,7 @@ mod tests {
         assert!(
             served
                 .registry
-                .park_referral("G", &lapsed, now - 40.0, now, "the switch is re_ask")
+                .park_referral("G", &lapsed, now - 40.0, now, "the switch is re_ask", None)
                 .unwrap()
         );
 
@@ -1571,6 +1615,38 @@ mod tests {
         );
         let person = rows.iter().find(|row| row["id"] != waits.as_str()).unwrap();
         assert!(person.get("referred").is_none(), "{person}");
+
+        // A charge answers what a person writes on its question; on another nobody would.
+        assert!(row.get("words_refused").is_none(), "{row}");
+        let why = "nobody answers it: approve or reject it, and your note goes with it";
+        assert_eq!(person["words_refused"], why, "{person}");
+        let person = person["id"].as_str().unwrap().to_owned();
+        for (request, status) in [(&waits, 200), (&person, 400)] {
+            for (act, body) in [
+                (
+                    "say",
+                    serde_json::json!({ "text": "who calls it?", "revision": 1 }),
+                ),
+                (
+                    "rework",
+                    serde_json::json!({ "note": "say who", "revision": 1 }),
+                ),
+            ] {
+                let path = format!("G/green-ink/{request}/{act}");
+                let post = reqwest::Method::POST;
+                let answer = call(&served, &served.operator, post, &path, Some(body)).await;
+                assert_eq!(answer.status(), status, "{act} {request}");
+                if status == 400 {
+                    let said: serde_json::Value = answer.json().await.unwrap();
+                    assert_eq!(said["error"], why, "{act}");
+                }
+            }
+        }
+        let path = format!("G/green-ink/{person}/reject");
+        let body = serde_json::json!({ "reason": "say who first", "revision": 1 });
+        let post = reqwest::Method::POST;
+        let answer = call(&served, &served.operator, post, &path, Some(body)).await;
+        assert_eq!(answer.status(), 200);
 
         let expired = read("G/green-ink/expired").await;
         assert_eq!(expired[0]["request"]["id"], lapsed.as_str(), "{expired}");
@@ -1599,6 +1675,104 @@ mod tests {
         for says in ["Recommended by charge:operation:G", "the switch is re_ask"] {
             assert!(document.contains(says), "{document}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_question_whose_report_a_person_opened_is_over_and_says_so() {
+        use ai6::directorates::registry::assessments::{
+            Assessment, Context, Verdict, assess, reopen,
+        };
+        use ai6::directorates::registry::logbook::Severity;
+        use ai6::directorates::registry::reports::{Report, ReportFiler, ReportScope};
+        use ai6::{OnExpiry, Recommended, Referring};
+
+        // Who signs may assess Reports too, which opening one again takes.
+        let signs = r#"actions = ["mission.read", "approval.decide""#;
+        let assesses = format!(r#"{signs}, "mission.control""#);
+        let served = served_with(&ROLES.replace(signs, &assesses)).await;
+        let now = crate::unix_timestamp().unwrap_or_default();
+        let settings = Default::default();
+        let scope = ReportScope::Operation("G".to_owned());
+        let filer = ReportFiler::BuiltIn;
+        let report = Report::new(
+            "r-1",
+            scope,
+            "finding",
+            Severity::Info,
+            "t",
+            "x",
+            filer,
+            1.0,
+        );
+        served.registry.file_report(&report).unwrap();
+        let ask = |at: f64| {
+            let question = "May we drop it?".to_owned();
+            let by = "charge:operation:G";
+            let decision = Assessment::new("r-1", Verdict::Decision { question }, "ask", by, at);
+            let enact = OnExpiry::EnactRecommendation;
+            let why = Some("nobody calls it");
+            let referring = Referring::new(Some(Recommended::Approve), why, None, enact).unwrap();
+            let reads = |_: &ReportScope| true;
+            let context = Context::within(&settings, &reads);
+            assess(&served.registry, &decision.referring(referring), &context).unwrap();
+            let pending = served.registry.pending_approvals("G", at).unwrap();
+            pending.into_iter().next().unwrap().id
+        };
+        let post = async |path: String, body: serde_json::Value| {
+            let answer = reqwest::Client::new()
+                .post(format!("{}{path}", served.base))
+                .bearer_auth(&served.operator)
+                .json(&body)
+                .send()
+                .await
+                .unwrap();
+            let status = answer.status().as_u16();
+            // A refusal is plain text.
+            let body = answer.text().await.unwrap();
+            let read = serde_json::from_str(&body);
+            (status, read.unwrap_or(serde_json::Value::String(body)))
+        };
+        let ink =
+            |request: &str, act: &str| format!("/v1/user/operations/G/green-ink/{request}/{act}");
+
+        // A person rejects it, and its charge asks again: the earlier ruling is on the question.
+        let first = ask(now - 50.0);
+        let reject = serde_json::json!({ "reason": "clients call it", "revision": 1 });
+        assert_eq!(post(ink(&first, "reject"), reject).await.0, 200);
+        let store = &served.registry;
+        reopen(
+            store,
+            "r-1",
+            "charge:operation:G",
+            "other words",
+            now - 40.0,
+        )
+        .unwrap();
+        let second = ask(now + 1.0);
+        let list = reqwest::Method::GET;
+        let listed = call(&served, &served.operator, list, "G/green-ink", None).await;
+        let listed: serde_json::Value = listed.json().await.unwrap();
+        assert_eq!(listed[0]["id"], second.as_str());
+        let rejected = &listed[0]["referred"]["rejected"];
+        assert_eq!(rejected["by"], "operator-007", "{listed}");
+        assert_eq!(rejected["note"], "clients call it");
+        assert_eq!(listed[0]["referred"]["on_expiry"], "park");
+
+        // A person opens the Report: the question leaves the inbox, and is not asked again.
+        let reason = serde_json::json!({ "reason": "look again" });
+        let (status, body) = post("/v1/reports/r-1/reopen".to_owned(), reason).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["rejected"]["by"], "operator-007", "{body}");
+        let opening = store.opening("r-1").unwrap().unwrap();
+        assert_eq!(opening.by, "operator-007");
+        let list = reqwest::Method::GET;
+        let listed = call(&served, &served.operator, list, "G/green-ink", None).await;
+        let listed: serde_json::Value = listed.json().await.unwrap();
+        assert_eq!(listed, serde_json::json!([]));
+        let (status, body) = post(ink(&second, "rearm"), serde_json::json!({})).await;
+        assert_eq!(status, 409, "{body}");
+        let said = body.as_str().unwrap();
+        assert!(said.contains("the question is over"), "{said}");
     }
 
     #[tokio::test]

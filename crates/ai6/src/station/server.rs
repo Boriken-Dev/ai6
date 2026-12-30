@@ -89,6 +89,8 @@ mod review;
 mod routes;
 #[cfg(test)]
 mod runner_build_tests;
+#[cfg(test)]
+mod runner_refusal_tests;
 mod scheduler;
 #[cfg(test)]
 mod secret_prompt_tests;
@@ -130,6 +132,8 @@ mod web_run_tests;
 #[cfg(feature = "cables-mcp")]
 mod window_delta;
 mod window_limits;
+#[cfg(test)]
+mod window_outcome_tests;
 mod workspace_notes;
 
 pub use secret_prompts::{ActiveClaim, PromptRelay, PromptRelayBuilder, RelayError};

@@ -70,9 +70,14 @@ fn models_of(answer: &Reply<ModelList>) -> Answer<Vec<ModelInfo>> {
     let Some(models) = answer.result().and_then(ModelList::models) else {
         return Answer::unknown("this Codex does not list its models");
     };
-    Answer::known(
-        models
-            .filter(|model| model.hidden.copied() != Some(true))
+    let shown: Vec<_> = models
+        .filter(|model| model.hidden.copied() != Some(true))
+        .collect();
+    Answer::listed(
+        "Codex's list of models to choose from",
+        shown.len(),
+        shown
+            .into_iter()
             .filter_map(|model| {
                 let id = model.model.text().or_else(|| model.id.text())?;
                 Some(ModelInfo {

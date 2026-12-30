@@ -7,17 +7,24 @@
 //!
 //! The recommendation is a charge's text: data for the person who decides, never an instruction.
 //!
-//! The file Registry keeps one file for each in `referrals/`, named by the request's ID.
+//! Beside them stands when a person last opened a Report ([`Opening`]): what a person rejected
+//! before that is no longer in the way of what a charge asks again.
+//!
+//! The file Registry keeps one file for each in `referrals/`, named by the request's ID, and in
+//! `report-openings/`, named by the Report's. Both go with their Report.
 
 use std::fs;
 use std::io;
 
 use serde::{Deserialize, Serialize};
 
-use super::approvals::{Approval, ApprovalStatus, Decision, OnExpiry, validate_note};
+use super::approvals::{
+    Approval, ApprovalStatus, Decision, EXPIRY_SIGNER, OnExpiry, validate_note,
+};
 use super::assessments::DECISION_KIND;
 use super::limits::ApprovalLimits;
-use super::store::{FileRegistry, invalid_data, validate_registry_key};
+use super::reports::{Report, ReportLinkKind};
+use super::store::{AuditRecord, FileRegistry, invalid_data, validate_registry_key};
 
 /// What a charge recommends the person who decides its question to do.
 #[non_exhaustive]
@@ -131,6 +138,62 @@ pub fn not_enacted_under(switch: OnExpiry) -> Option<String> {
     })
 }
 
+/// A person's rejection of a question about a Report.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Rejection {
+    /// The rejected request's ID.
+    pub request: String,
+    /// Who rejected it.
+    pub by: String,
+    /// When, as Unix seconds.
+    pub at: f64,
+    /// Their note.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+impl Rejection {
+    /// The rejection `approval` is, when a person made it.
+    pub fn of(approval: &Approval) -> Option<Self> {
+        (approval.decision == Decision::Rejected && approval.signer != EXPIRY_SIGNER).then(|| {
+            Self {
+                request: approval.request.id.clone(),
+                by: approval.signer.clone(),
+                at: approval.at,
+                note: approval.note.clone(),
+            }
+        })
+    }
+}
+
+/// When a person last opened a Report again.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Opening {
+    /// The Report.
+    pub report: String,
+    /// Who opened it.
+    pub by: String,
+    /// When, as Unix seconds.
+    pub at: f64,
+}
+
+impl Opening {
+    /// `report`, opened by the person `by` at `at`.
+    pub fn new(report: impl Into<String>, by: impl Into<String>, at: f64) -> Self {
+        Self {
+            report: report.into(),
+            by: by.into(),
+            at,
+        }
+    }
+
+    pub(super) fn validate(&self) -> io::Result<()> {
+        validate_registry_key(&self.report)
+    }
+}
+
 /// What a charge said of the question of one green ink request.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -160,6 +223,9 @@ pub struct Referral {
     /// Why it was parked then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parked_because: Option<String>,
+    /// What a person last rejected about the same Report before this was asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejected: Option<Rejection>,
 }
 
 impl Referral {
@@ -183,7 +249,16 @@ impl Referral {
             parks_because: referring.parks_because.clone(),
             parked_at: None,
             parked_because: None,
+            rejected: None,
         }
+    }
+
+    /// The same question with its expiry only parking it, because of `why`.
+    #[must_use]
+    pub fn parking(mut self, why: impl Into<String>) -> Self {
+        self.on_expiry = OnExpiry::Park;
+        self.parks_because = Some(why.into());
+        self
     }
 
     /// Why the question is parked since `expired`, its request's expiry; `None` while it is not,
@@ -237,7 +312,8 @@ pub trait ReferralStore {
 
     /// Says that the request, which expired at `expired_at`, was parked at `at` and why. Answers
     /// whether this call is the one that did: `false` when it was parked since that expiry, or no
-    /// charge referred it.
+    /// charge referred it. The audit entry `said` is written with it, as in
+    /// [`rearm_approval_said`](super::approvals::ApprovalStore::rearm_approval_said).
     ///
     /// # Errors
     ///
@@ -249,7 +325,23 @@ pub trait ReferralStore {
         expired_at: f64,
         at: f64,
         why: &str,
+        said: Option<&AuditRecord>,
     ) -> io::Result<bool>;
+
+    /// Keeps that a person opened a Report again, in place of the last time one did.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` for a Report that is not a Registry key; I/O errors otherwise.
+    fn keep_opening(&self, opening: &Opening) -> io::Result<()>;
+
+    /// When a person last opened `report` again; `None` while none has.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` for a Report that is not a Registry key; `InvalidData` for a stored record
+    /// that does not decode; I/O errors otherwise.
+    fn opening(&self, report: &str) -> io::Result<Option<Opening>>;
 }
 
 /// What the charge said of the question `status` is about, as it stands: a parking is part of it
@@ -305,6 +397,22 @@ impl FileRegistry {
         let bytes = serde_json::to_vec(referral).map_err(io::Error::other)?;
         self.write_atomic(&self.referral_path(&referral.request), &bytes)
     }
+
+    fn opening_path(&self, report: &str) -> std::path::PathBuf {
+        let directory = self.root.join("report-openings");
+        directory.join(format!("{report}.json"))
+    }
+
+    /// Removes what was said of the questions of `report`, which is gone, and when it was opened.
+    /// The caller holds the Registry lock.
+    pub(super) fn remove_referrals_locked(&self, report: &Report) {
+        for link in &report.links {
+            if link.kind == ReportLinkKind::Decision && validate_registry_key(&link.id).is_ok() {
+                let _ = fs::remove_file(self.referral_path(&link.id));
+            }
+        }
+        let _ = fs::remove_file(self.opening_path(&report.id));
+    }
 }
 
 impl ReferralStore for FileRegistry {
@@ -333,15 +441,38 @@ impl ReferralStore for FileRegistry {
         expired_at: f64,
         at: f64,
         why: &str,
+        said: Option<&AuditRecord>,
     ) -> io::Result<bool> {
         let _lock = self.lock()?;
         let parked = self
             .referral(operation, request)?
             .and_then(|referral| parked(referral, expired_at, at, why));
         if let Some(parked) = &parked {
+            if let Some(said) = said {
+                self.say_locked(said)?;
+            }
             self.write_referral(parked)?;
         }
         Ok(parked.is_some())
+    }
+
+    fn keep_opening(&self, opening: &Opening) -> io::Result<()> {
+        opening.validate()?;
+        let bytes = serde_json::to_vec(opening).map_err(io::Error::other)?;
+        let _lock = self.lock()?;
+        self.write_atomic(&self.opening_path(&opening.report), &bytes)
+    }
+
+    fn opening(&self, report: &str) -> io::Result<Option<Opening>> {
+        validate_registry_key(report)?;
+        let bytes = match fs::read(self.opening_path(report)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|error| invalid_data(format!("invalid opening of a report: {error}")))
     }
 }
 
@@ -353,6 +484,7 @@ mod tests {
     backend_tests!(
         a_referral_is_kept_with_its_request_and_parked_once_for_each_expiry,
         a_referrals_reason_is_bounded,
+        when_a_person_opened_a_report_is_kept_as_the_last_time,
     );
 
     fn referral(request: &str) -> Referral {
@@ -369,26 +501,72 @@ mod tests {
     fn a_referral_is_kept_with_its_request_and_parked_once_for_each_expiry(store: &dyn Store) {
         let registry = store.handle();
         assert_eq!(registry.referral("G", "q-1").unwrap(), None);
-        assert!(!registry.park_referral("G", "q-1", 5.0, 6.0, "why").unwrap());
-        let kept = referral("q-1");
+        let park = |operation: &str, expired: f64, at: f64, why: &str| {
+            let said = said(operation, expired, at);
+            let registry = store.handle();
+            registry.park_referral(operation, "q-1", expired, at, why, Some(&said))
+        };
+        assert!(!park("G", 5.0, 6.0, "why").unwrap());
+        let mut kept = referral("q-1");
+        kept.rejected = Some(Rejection {
+            request: "q-0".to_owned(),
+            by: "ana".to_owned(),
+            at: 4.5,
+            note: Some("not yet".to_owned()),
+        });
         registry.keep_referral(&kept).unwrap();
         // Read by another handle, as another process reads it.
         let registry = store.handle();
         assert_eq!(registry.referral("G", "q-1").unwrap(), Some(kept));
         assert_eq!(registry.referral("H", "q-1").unwrap(), None);
-        assert!(!registry.park_referral("H", "q-1", 5.0, 6.0, "why").unwrap());
+        assert!(!park("H", 5.0, 6.0, "why").unwrap());
+        assert!(registry.audit_records().unwrap().is_empty(), "nothing done");
 
-        assert!(registry.park_referral("G", "q-1", 5.0, 6.0, "why").unwrap());
-        assert!(!registry.park_referral("G", "q-1", 5.0, 7.0, "no").unwrap());
+        assert!(park("G", 5.0, 6.0, "why").unwrap());
+        assert!(!park("G", 5.0, 7.0, "no").unwrap());
+        assert_eq!(registry.audit_records().unwrap(), [said("G", 5.0, 6.0)]);
         let parked = registry.referral("G", "q-1").unwrap().unwrap();
         assert_eq!(
             (parked.parked_at, parked.parked_because.as_deref()),
             (Some(6.0), Some("why"))
         );
         // Asked again and expired again, it is parked for that expiry too.
-        assert!(registry.park_referral("G", "q-1", 8.0, 9.0, "two").unwrap());
+        assert!(park("G", 8.0, 9.0, "two").unwrap());
         let parked = registry.referral("G", "q-1").unwrap().unwrap();
         assert_eq!(parked.parked_because.as_deref(), Some("two"));
+
+        // Parked is not done where the entry of it cannot be written.
+        let mut bad = said("G", 11.0, 12.0);
+        bad.actor = String::new();
+        let refused = registry.park_referral("G", "q-1", 11.0, 12.0, "three", Some(&bad));
+        assert!(refused.is_err());
+        let still = registry.referral("G", "q-1").unwrap().unwrap();
+        assert_eq!(still, parked);
+    }
+
+    fn said(operation: &str, expired: f64, at: f64) -> AuditRecord {
+        let target = "q-1 report:r-1".to_owned();
+        AuditRecord::of_expiry(
+            "approval.expired.park",
+            operation,
+            "q-1",
+            expired,
+            target,
+            at,
+        )
+    }
+
+    fn when_a_person_opened_a_report_is_kept_as_the_last_time(store: &dyn Store) {
+        let registry = store.handle();
+        assert_eq!(registry.opening("r-1").unwrap(), None);
+        for (by, at) in [("ana", 5.0), ("ben", 6.25)] {
+            let opening = Opening::new("r-1", by, at);
+            registry.keep_opening(&opening).unwrap();
+            assert_eq!(store.handle().opening("r-1").unwrap(), Some(opening));
+        }
+        assert_eq!(registry.opening("r-2").unwrap(), None);
+        let bad = registry.keep_opening(&Opening::new("../r", "ana", 5.0));
+        assert_eq!(bad.unwrap_err().kind(), io::ErrorKind::InvalidInput);
     }
 
     fn a_referrals_reason_is_bounded(store: &dyn Store) {

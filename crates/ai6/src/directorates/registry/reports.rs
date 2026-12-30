@@ -1926,8 +1926,9 @@ impl FileRegistry {
                 let stale = other.state == ReportState::Closed && other.updated < before;
                 let gone = stale && fs::remove_file(path).is_ok();
                 if gone {
-                    // What a Report held before goes with it.
+                    // What a Report held before goes with it, and what was said of its questions.
                     let _ = fs::remove_dir_all(self.versions_root().join(&other.id));
+                    self.remove_referrals_locked(other);
                 }
                 !gone
             });

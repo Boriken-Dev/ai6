@@ -18,8 +18,9 @@ use std::time::Duration;
 
 use ai6::directorates::q::terminal::{AgentTerminal, ExitInfo, STREAM_COLS, Spec, TerminalRun};
 use ai6::directorates::section_00::acp::{
-    AcpOptions, AcpRun, DEFAULT_MAX_TOOL_KINDS, DEFAULT_TEXT_FLUSH_BYTES, Elicitor, Exchange,
-    GateDecider, GateElicitor, THEATER_SERVED_ENV, TerminalIo, UNBOUNDED_LINE_BYTES, UNBOUNDED_MS,
+    AcpOptions, AcpRun, DEFAULT_MAX_TOOL_KINDS, DEFAULT_TEXT_FLUSH_BYTES, DEFAULT_TEXT_FLUSH_MS,
+    Elicitor, Exchange, GateDecider, GateElicitor, THEATER_SERVED_ENV, TerminalIo,
+    UNBOUNDED_LINE_BYTES, UNBOUNDED_MS,
 };
 use ai6::directorates::section_00::agent::{
     AgentHandler, AgentHandlerOffers, AgentResume, AgentStart, AssistantMode,
@@ -163,6 +164,14 @@ pub struct AcpSettings {
     #[schema(section = "agent")]
     #[map(default = DEFAULT_TEXT_FLUSH_BYTES)]
     pub text_flush_bytes: usize,
+    /// Milliseconds agent text waits for more before it is delivered mid-message, so a short
+    /// answer is read as it is written: the earlier of this and `text_flush_bytes` delivers it.
+    /// Any value: 0 delivers each piece as it arrives (a row of the log and of the Run ledger for
+    /// each), and a very large one leaves it to the size and the turn's end. White space alone
+    /// waits for the words after it.
+    #[schema(section = "agent")]
+    #[map(default = DEFAULT_TEXT_FLUSH_MS)]
+    pub text_flush_ms: u64,
     /// The tool calls whose kind is kept, by which a later message about one that does not say
     /// its kind is judged; past it the oldest is forgotten, and such a message is of unknown kind.
     #[schema(section = "agent")]
@@ -597,6 +606,7 @@ impl AcpHandler {
                 Box::new(move || lost_agent(&process, &diagnostics, exit_wait_ms))
             }),
             text_flush_bytes: settings.text_flush_bytes,
+            text_flush_ms: settings.text_flush_ms,
             max_tool_kinds: settings.max_tool_kinds,
             extensions: None,
             ..AcpOptions::default()

@@ -110,7 +110,7 @@ Three are built in, so they work before anything loads:
 | --- | --- | --- | --- |
 | `file` | a path, relative to `dir` | `dir`, default the Station's secrets directory (`[station.secrets] dir`) | one trailing newline is dropped |
 | `env` | an environment variable of the Station | none | reported: every process the Station starts inherits it |
-| `inline` | none | none | the value is the field `value`; reported: it sits in the configuration |
+| `inline` | none | none | the value is the field `value`; reported: it sits in the configuration. A setting of a record takes none ([A credential typed into a provider's settings](access.md#a-credential-typed-into-a-providers-settings)) |
 
 A fourth, `registry`, keeps a value in the Registry, encrypted under a **scope key**: `key` is the
 value's name, and a new value goes under the field `scope` (`global`, `operation:<id>` or
@@ -242,7 +242,8 @@ check-in in its `settings`.
 
 **Revoking a certificate.** A serial floor retires a key only when the root certifies the subject's next one; to retire
 one with no successor, before it expires, the root signs a revocation (`ai6 secret-trust revoke --root root.key
---subject station:ID --serial N --publish`; `--subject m` revokes M's certificate, `--out FILE` writes it instead). It is
+--subject station:ID --serial N --publish`; `--subject m` revokes M's certificate; `--out FILE` writes a copy to a file,
+which no command stores later, so the host with the root's key must reach the Registry). It is
 kept in the Registry as `secret-revoked/SUBJECT/N`. Each Station and the gateway read those records (at most every
 `revocation_refresh` seconds, default 5), take only the ones a pinned root signed, and from then on refuse that
 certificate: a scope key record or request M's revoked key signed, a revoked Station's answers, and wrapping, sealing or
@@ -660,7 +661,8 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   removed. A value that reaches the store another way (a record written in a configuration directory, or stored before
   this) is read as before and reported, and the next write of the pool through the gateway moves it. A moved credential is
   shown as its reference, a value still in a record as `<redacted>`, a write that sends `<redacted>` back keeps the
-  stored value, and the placeholder is never stored in a credential's place. A stored value or a moved credential's
+  stored value, and the placeholder is never stored in a credential's place. A setting whose provider's schema declares it
+  by a reference that leads nowhere is shown as `<redacted>` too, and stays in the record as it is. A stored value or a moved credential's
   reference is kept only while nothing else in the account's settings but numbers and durations changes (a port
   counts as part of an address), and its provider and kind stay ([reading a credential back](access.md)). A secret the gateway made is marked
   (`moved_from = "pool:<pool>/<account>/<setting>"`): when a write no longer names it, or its pool is removed, it is

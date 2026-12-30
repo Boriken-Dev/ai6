@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ai6::StoredRecord;
 use ai6::directorates::m::provider_secrets::{
-    REDACTED, SecretBearing, Zeroizing, changed_beside_credentials, held_paths, is_secret,
+    NOWHERE, REDACTED, SecretBearing, Zeroizing, changed_beside_credentials, credential_name,
+    declared, held_paths, inline_places, is_inline, is_secret, keep_redacted_at,
     keep_redacted_beside,
 };
 use ai6::directorates::q::inline_seal::moved_secrets;
@@ -117,10 +118,20 @@ pub(crate) fn redact_pool(definition: &mut StoredRecord, reports: &ai6::provider
     for (provider, kind, settings) in pool_settings(definition) {
         let bearing = pool_bearing(provider.as_deref(), &kind, &[&*settings], reports);
         SecretBearing {
-            schema: bearing.schema.as_ref(),
+            schemas: bearing.schema.as_ref().as_slice(),
             listed: &bearing.listed,
+            own: &[],
         }
         .redact(settings);
+    }
+    hide_inline(definition);
+}
+
+/// Replaces the text of every `inline` secret `definition` holds by `<redacted>`, whatever setting it is in. A record
+/// takes none now; one written before may hold it.
+fn hide_inline(definition: &mut StoredRecord) {
+    if let Some(record) = TryAsMut::<Map>::try_as_mut(definition.value_mut()) {
+        SecretBearing::default().redact(record);
     }
 }
 
@@ -212,7 +223,8 @@ fn settings_of(account: &Map) -> Option<&Map> {
 /// An account whose provider, kind or a setting that may say where a credential goes changed, while it keeps a
 /// stored one: by `<redacted>`, or by the reference to the secret the gateway moved it into, sent back as it is.
 /// `definition` is then as it was sent. A credential's own setting is not compared ([`pool_bearing`], as
-/// `reports` give the kinds).
+/// `reports` give the kinds), and one that is hidden only because its declaration leads nowhere is kept whatever
+/// changes ([`nowhere_kept`]).
 pub(crate) fn keep_redacted_pool(
     definition: &mut StoredRecord,
     pool: &str,
@@ -235,8 +247,24 @@ pub(crate) fn keep_redacted_pool(
             continue;
         };
         let at = format!("account.{name}.");
+        let bearing = pool_bearing(
+            named(before, "provider"),
+            named(before, "kind").unwrap_or_default(),
+            &[sent, settings],
+            reports,
+        );
+        let sent_kind = ai6::providers::account_kind_schema(
+            named(account, "provider"),
+            named(account, "kind").unwrap_or_default(),
+            reports,
+        );
+        let nowhere = nowhere_kept(
+            (&described_by(sent_kind.as_ref().as_slice()), sent),
+            (&described_by(bearing.schema.as_ref().as_slice()), settings),
+        );
         let credentials = held_paths(sent, &[])
             .into_iter()
+            .filter(|path| !nowhere.contains(path))
             .chain(
                 kept_moved
                     .iter()
@@ -248,20 +276,16 @@ pub(crate) fn keep_redacted_pool(
             .into_iter()
             .filter(|key| named(account, key) != named(before, key))
             .map(|key| format!("{at}{key}"));
-        let bearing = pool_bearing(
-            named(before, "provider"),
-            named(before, "kind").unwrap_or_default(),
-            &[sent, settings],
-            reports,
-        );
         let (credential_names, held) = if bearing.known {
             (bearing.listed, Vec::new())
         } else {
             by_name(bearing.listed)
         };
+        let schema = bearing.schema.as_ref();
         let compared = SecretBearing {
-            schema: bearing.schema.as_ref(),
+            schemas: schema.as_slice(),
             listed: &credential_names,
+            own: &[],
         };
         let changed = changed_beside_credentials(&[compared], &held, sent, settings, &[])
             .into_iter()
@@ -290,14 +314,94 @@ pub(crate) fn keep_redacted_pool(
             .and_then(|account| account.get_mut("settings"))
             .and_then(TryAsMut::<Map>::try_as_mut)
         {
+            let schema = schema.as_ref();
             let compared = SecretBearing {
-                schema: schema.as_ref(),
+                schemas: schema.as_slice(),
                 listed,
+                own: &[],
             };
             keep_redacted_beside(&[compared], settings, before);
         }
     }
     Ok(())
+}
+
+/// What `schemas` alone say of settings.
+fn described_by<'a>(schemas: &'a [&'a Value]) -> SecretBearing<'a> {
+    SecretBearing {
+        schemas,
+        ..SecretBearing::default()
+    }
+}
+
+/// The places of `sent` that hold `<redacted>` only because the declaration of their setting leads nowhere, in the
+/// settings sent and in those `stored` alike, dotted: what stands there was never said to be a credential, so a write
+/// that changes an address beside it keeps it.
+fn nowhere_kept(
+    (sent_by, sent): (&SecretBearing<'_>, &Map),
+    (stored_by, stored): (&SecretBearing<'_>, &Map),
+) -> Vec<String> {
+    let fields = stored_by.nowhere_fields(stored);
+    sent_by
+        .nowhere_paths(sent)
+        .into_iter()
+        .filter(|path| fields.iter().any(|field| path.starts_with(field)))
+        .map(|path| path.join("."))
+        .collect()
+}
+
+/// The settings of the providers `definition` holds that are hidden only because their declaration leads nowhere, by the
+/// keys and list positions that lead to each in the record: every such setting, or with `texts` each text in one.
+pub(crate) fn nowhere_places(
+    record: ai6::ConfigRecord,
+    definition: &StoredRecord,
+    reports: &ai6::providers::Reports,
+    texts: bool,
+) -> Vec<Vec<String>> {
+    let mut found = Vec::new();
+    each_bearing(
+        record,
+        &mut definition.clone(),
+        reports,
+        &mut |held, bearing| {
+            let places = if texts {
+                bearing.nowhere_paths(held.settings)
+            } else {
+                bearing.nowhere_fields(held.settings)
+            };
+            found.extend(
+                places
+                    .into_iter()
+                    .map(|path| [held.steps.clone(), path].concat()),
+            );
+        },
+    );
+    found
+}
+
+/// The settings of the pool `definition` that are hidden only because their declaration leads nowhere, as a finding
+/// names each below the pool's ID.
+pub(crate) fn nowhere_in_pool(
+    definition: &StoredRecord,
+    reports: &ai6::providers::Reports,
+) -> Vec<String> {
+    accounts(definition)
+        .filter_map(|(name, account)| {
+            let schema = ai6::providers::account_kind_schema(
+                named(account, "provider"),
+                named(account, "kind").unwrap_or_default(),
+                reports,
+            );
+            let found =
+                described_by(schema.as_ref().as_slice()).nowhere_paths(settings_of(account)?);
+            Some(
+                found
+                    .into_iter()
+                    .map(move |path| format!("{name}.{}{NOWHERE}", path.join("."))),
+            )
+        })
+        .flatten()
+        .collect()
 }
 
 /// The Guatiao kind of a safe house.
@@ -379,14 +483,14 @@ pub(crate) fn each_described(
 }
 
 /// Calls `visit` with the settings of each provider `definition` holds and which of them hold a credential: those the
-/// schema of any provider that may take them marks, and every text when one of those is a provider no host reports.
-/// Of settings the record names no provider for, any reported one of the kind may take them, and a text none of them
-/// declares counts as well.
+/// schema of any provider that may take them marks, a key none of those schemas declares whose name says so, and every
+/// text when one of those is a provider no host reports. Of settings the record names no provider for, any reported one
+/// of the kind may take them, and a text none of them declares counts as well.
 fn each_bearing(
     record: ai6::ConfigRecord,
     definition: &mut StoredRecord,
     reports: &ai6::providers::Reports,
-    visit: &mut dyn FnMut(&mut ai6::providers::HeldSettings<'_>, &[SecretBearing<'_>]),
+    visit: &mut dyn FnMut(&mut ai6::providers::HeldSettings<'_>, &SecretBearing<'_>),
 ) {
     each_described(record, definition, reports, &mut |held, described| {
         let Described {
@@ -405,21 +509,31 @@ fn each_bearing(
             text_keys(&undeclared(held.settings, schemas))
         };
         listed.retain(|key| !held.own.contains(&key.as_str()));
-        let mut bearings: Vec<SecretBearing<'_>> = schemas
-            .iter()
-            .map(|schema| SecretBearing {
-                schema: Some(*schema),
-                listed: &[],
-            })
-            .collect();
-        if bearings.is_empty() || !listed.is_empty() {
-            bearings.push(SecretBearing {
-                schema: None,
-                listed: &listed,
-            });
-        }
-        visit(held, &bearings);
+        let own = held.own.clone();
+        let bearing = SecretBearing {
+            schemas,
+            listed: &listed,
+            own: &own,
+        };
+        visit(held, &bearing);
     });
+}
+
+/// Why `definition`, a record of `record`, is not stored while it writes a secret with the `inline` provider,
+/// wherever in it.
+pub(crate) fn inline_refusal(
+    record: ai6::ConfigRecord,
+    definition: &StoredRecord,
+) -> Option<String> {
+    let settings = TryAsRef::<Map>::try_as_ref(definition.value())?;
+    ai6::directorates::m::provider_secrets::refuse_inline(record, settings).err()
+}
+
+/// Where `definition` writes a secret with the `inline` provider.
+pub(crate) fn inline_secrets(definition: &StoredRecord) -> Vec<String> {
+    TryAsRef::<Map>::try_as_ref(definition.value())
+        .map(inline_places)
+        .unwrap_or_default()
 }
 
 /// `definition`, a record of a family other than `unex` and pools, as it is shown: every credential its
@@ -429,11 +543,10 @@ pub(crate) fn redact_settings(
     definition: &mut StoredRecord,
     reports: &ai6::providers::Reports,
 ) {
-    each_bearing(record, definition, reports, &mut |held, bearings| {
-        for bearing in bearings {
-            bearing.redact(held.settings);
-        }
+    each_bearing(record, definition, reports, &mut |held, bearing| {
+        bearing.redact(held.settings);
     });
+    hide_inline(definition);
 }
 
 /// `definition` with every credential its providers' settings hold as a text `<redacted>`: as [`redact_settings`], but
@@ -443,16 +556,31 @@ pub(crate) fn hide_credentials(
     definition: &mut StoredRecord,
     reports: &ai6::providers::Reports,
 ) {
-    each_bearing(record, definition, reports, &mut |held, bearings| {
-        for bearing in bearings {
-            let listed = by_name(bearing.listed.to_vec()).0;
-            SecretBearing {
-                schema: bearing.schema,
-                listed: &listed,
-            }
-            .redact(held.settings);
+    each_bearing(record, definition, reports, &mut |held, bearing| {
+        SecretBearing {
+            listed: &by_name(bearing.listed.to_vec()).0,
+            ..*bearing
         }
+        .redact(held.settings);
     });
+    hide_inline(definition);
+}
+
+/// [`hide_credentials`] but of a setting whose declaration leads nowhere, which stays: for a judgement of whose
+/// credentials a record holds, never for showing.
+pub(crate) fn hide_known_credentials(
+    record: ai6::ConfigRecord,
+    definition: &mut StoredRecord,
+    reports: &ai6::providers::Reports,
+) {
+    each_bearing(record, definition, reports, &mut |held, bearing| {
+        SecretBearing {
+            listed: &by_name(bearing.listed.to_vec()).0,
+            ..*bearing
+        }
+        .redact_known(held.settings);
+    });
+    hide_inline(definition);
 }
 
 /// The credentials written as a text in the settings of the providers `definition` holds, each by the keys and list
@@ -465,30 +593,57 @@ pub(crate) fn written_credentials(
     reports: &ai6::providers::Reports,
 ) -> Vec<(Vec<String>, Zeroizing<String>)> {
     let mut found: BTreeMap<Vec<String>, Zeroizing<String>> = BTreeMap::new();
+    each_written(record, definition, reports, &mut |held, bearing| {
+        found.extend(
+            bearing
+                .literal_paths(held.settings)
+                .into_iter()
+                .filter(|(_, value)| value.as_str() != REDACTED)
+                .map(|(path, value)| ([held.steps.clone(), path].concat(), value)),
+        );
+    });
+    found.into_iter().collect()
+}
+
+/// Calls `visit` with the settings of each provider `definition` holds whose secrets a Station reads, and what of them
+/// is a credential: of a provider no host reports, what its setting's name says.
+fn each_written(
+    record: ai6::ConfigRecord,
+    definition: &StoredRecord,
+    reports: &ai6::providers::Reports,
+    visit: &mut dyn FnMut(&mut ai6::providers::HeldSettings<'_>, &SecretBearing<'_>),
+) {
     each_bearing(
         record,
         &mut definition.clone(),
         reports,
-        &mut |held, bearings| {
-            if !ai6::providers::READS_SECRETS.contains(&held.kind) {
-                return;
-            }
-            for bearing in bearings {
+        &mut |held, bearing| {
+            if ai6::providers::READS_SECRETS.contains(&held.kind) {
                 let listed = by_name(bearing.listed.to_vec()).0;
-                let bearing = SecretBearing {
-                    schema: bearing.schema,
-                    listed: &listed,
-                };
-                found.extend(
-                    bearing
-                        .literal_paths(held.settings)
-                        .into_iter()
-                        .filter(|(_, value)| value.as_str() != REDACTED)
-                        .map(|(path, value)| ([held.steps.clone(), path].concat(), value)),
+                visit(
+                    held,
+                    &SecretBearing {
+                        listed: &listed,
+                        ..*bearing
+                    },
                 );
             }
         },
     );
+}
+
+/// The settings of `definition` that hold a credential written in the record, by the keys and list positions that lead
+/// to each: those of [`written_credentials`], each `inline` secret as the setting it is, and with a setting whose
+/// declaration leads nowhere, that it does.
+pub(crate) fn credential_places(
+    record: ai6::ConfigRecord,
+    definition: &StoredRecord,
+    reports: &ai6::providers::Reports,
+) -> Vec<String> {
+    let mut found: BTreeSet<String> = inline_secrets(definition).into_iter().collect();
+    each_written(record, definition, reports, &mut |held, bearing| {
+        found.extend(bearing.told_places(&held.steps.join("."), held.settings));
+    });
     found.into_iter().collect()
 }
 
@@ -530,11 +685,14 @@ pub(crate) fn redact_reported(
     definition: &mut StoredRecord,
     reports: &ai6::providers::Reports,
 ) {
-    each_bearing(record, definition, reports, &mut |held, bearings| {
-        for bearing in bearings.iter().filter(|bearing| bearing.schema.is_some()) {
-            bearing.redact(held.settings);
+    each_bearing(record, definition, reports, &mut |held, bearing| {
+        SecretBearing {
+            listed: &[],
+            ..*bearing
         }
+        .redact(held.settings);
     });
+    hide_inline(definition);
 }
 
 /// Puts the text, or the reference to a secret, that `stored` holds back wherever `definition` sends `<redacted>` in the
@@ -545,7 +703,8 @@ pub(crate) fn redact_reported(
 ///
 /// A place that sends `<redacted>` while its provider, or a setting that may say where a credential goes, changed.
 /// `definition` is then as it was sent. A credential's own setting is none of those: one the provider's schema
-/// marks, or, of a provider no host reports, one whose name says so.
+/// marks, or, of a provider no host reports, one whose name says so. A setting hidden only because its declaration leads
+/// nowhere is kept whatever changes, in an entry of a list too.
 pub(crate) fn keep_redacted_settings(
     record: ai6::ConfigRecord,
     definition: &mut StoredRecord,
@@ -558,23 +717,25 @@ pub(crate) fn keep_redacted_settings(
         record,
         &mut stored.clone(),
         reports,
-        &mut |held, bearings| {
+        &mut |held, bearing| {
             if let Some(place) = held.place.clone() {
-                let listed = bearings
-                    .iter()
-                    .flat_map(|bearing| bearing.listed.iter().cloned())
-                    .collect();
+                let listed = bearing.listed.to_vec();
                 kept.insert(place, (takers(held), held.settings.clone(), listed));
             }
         },
     );
+    let fields = nowhere_places(record, stored, reports, false);
+    let nowhere: Vec<Vec<String>> = nowhere_places(record, definition, reports, true)
+        .into_iter()
+        .filter(|path| fields.iter().any(|field| path.starts_with(field)))
+        .collect();
     let mut diverted = Diverted::default();
     let mut credentials_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
     each_bearing(
         record,
         &mut definition.clone(),
         reports,
-        &mut |held, bearings| {
+        &mut |held, bearing| {
             let Some(place) = held.place.as_deref() else {
                 return;
             };
@@ -596,21 +757,15 @@ pub(crate) fn keep_redacted_settings(
                     format!("the provider of {place}")
                 }]
             } else {
-                let mut listed: Vec<String> = bearings
-                    .iter()
-                    .flat_map(|bearing| bearing.listed.iter().cloned())
-                    .collect();
+                let mut listed = bearing.listed.to_vec();
                 listed.extend(held_back.iter().cloned());
                 let (credential_names, unsure) = by_name(listed);
-                let compared: Vec<SecretBearing<'_>> = bearings
-                    .iter()
-                    .map(|bearing| SecretBearing {
-                        schema: bearing.schema,
-                        listed: &credential_names,
-                    })
-                    .collect();
+                let compared = SecretBearing {
+                    listed: &credential_names,
+                    ..*bearing
+                };
                 let changed = changed_beside_credentials(
-                    &compared,
+                    &[compared],
                     &unsure,
                     held.settings,
                     before,
@@ -621,30 +776,38 @@ pub(crate) fn keep_redacted_settings(
                 changed.extend(changed_beside_table(record, place, definition, stored));
                 changed
             };
+            let kept_anyway: Vec<String> = nowhere
+                .iter()
+                .filter_map(|path| path.strip_prefix(&held.steps[..]))
+                .map(|path| path.join("."))
+                .collect();
             diverted.note(
-                held_paths(held.settings, &held.own).into_iter().map(at),
+                held_paths(held.settings, &held.own)
+                    .into_iter()
+                    .filter(|path| !kept_anyway.contains(path))
+                    .map(at),
                 changed,
             );
         },
     );
     diverted.check()?;
-    each_bearing(record, definition, reports, &mut |held, bearings| {
+    each_bearing(record, definition, reports, &mut |held, bearing| {
         let Some(place) = held.place.as_ref() else {
             return;
         };
         if let Some((_, before, _)) = kept.get(place)
             && let Some(listed) = credentials_of.get(place)
         {
-            let compared: Vec<SecretBearing<'_>> = bearings
-                .iter()
-                .map(|bearing| SecretBearing {
-                    schema: bearing.schema,
-                    listed,
-                })
-                .collect();
-            keep_redacted_beside(&compared, held.settings, before);
+            let compared = SecretBearing { listed, ..*bearing };
+            keep_redacted_beside(&[compared], held.settings, before);
         }
     });
+    if let (Some(sent), Some(stored)) = (
+        TryAsMut::<Map>::try_as_mut(definition.value_mut()),
+        TryAsRef::<Map>::try_as_ref(stored.value()),
+    ) {
+        keep_redacted_at(sent, stored, &nowhere);
+    }
     Ok(())
 }
 
@@ -867,29 +1030,19 @@ pub(crate) fn keep_inherited(
     } else {
         Vec::new()
     };
-    let bearings: Vec<SecretBearing<'_>> = if schemas.is_empty() {
-        vec![SecretBearing {
-            schema: None,
-            listed: &listed,
-        }]
-    } else {
-        schemas
-            .iter()
-            .map(|schema| SecretBearing {
-                schema: Some(*schema),
-                listed: &[],
-            })
-            .collect()
+    let bearing = SecretBearing {
+        schemas: &schemas,
+        listed: &listed,
+        own: &[],
     };
     let mut shown = kept;
-    for bearing in &bearings {
-        bearing.redact(&mut shown);
-    }
+    bearing.redact_known(&mut shown);
     let at = |path: String| format!("workspace.settings.{path}");
-    let mut changed: Vec<String> = changed_beside_credentials(&bearings, &[], &after, &before, &[])
-        .into_iter()
-        .map(at)
-        .collect();
+    let mut changed: Vec<String> =
+        changed_beside_credentials(&[bearing], &[], &after, &before, &[])
+            .into_iter()
+            .map(at)
+            .collect();
     if chosen != was_chosen {
         changed.push("workspace.provider".to_owned());
     }
@@ -970,12 +1123,13 @@ pub(crate) fn redact_unex_as(definition: &mut StoredRecord, live: Option<&Stored
         listed.extend(self::listed(live));
     }
     let bearing = SecretBearing {
-        schema: None,
         listed: &listed,
+        ..SecretBearing::default()
     };
     for (_, config) in configs(definition.value_mut()) {
         bearing.redact(config);
     }
+    hide_inline(definition);
 }
 
 /// The schema of a family's record with its references inlined, read once; none for a family that has no
@@ -1002,71 +1156,6 @@ pub(crate) fn family_schema(record: ai6::ConfigRecord) -> std::sync::Arc<Option<
     schema
 }
 
-/// Whether a setting called `name` says it holds a credential: its last word does (`bind_password`,
-/// `GITHUB_TOKEN`, `apiKey`), so what only speaks of one (`context_tokens`, `token_budget`,
-/// `password_file`) does not.
-pub(crate) fn credential_name(name: &str) -> bool {
-    let mut words = vec![String::new()];
-    let mut lower = false;
-    for letter in name.chars() {
-        if !letter.is_alphanumeric() || (lower && letter.is_uppercase()) {
-            words.push(String::new());
-        }
-        lower = letter.is_lowercase();
-        if letter.is_alphanumeric()
-            && let Some(word) = words.last_mut()
-        {
-            word.extend(letter.to_lowercase());
-        }
-    }
-    // `TOKEN_2` is a token as `TOKEN` is.
-    words.retain(|word| !word.is_empty() && !word.chars().all(|letter| letter.is_ascii_digit()));
-    let Some((last, before)) = words.split_last() else {
-        return false;
-    };
-    let ends = |endings: &[&str]| endings.iter().any(|ending| last.ends_with(ending));
-    ends(&[
-        "password",
-        "passwd",
-        "passphrase",
-        "secret",
-        "token",
-        "credential",
-        "credentials",
-        "authorization",
-        "apikey",
-        "privatekey",
-        "secretkey",
-    ]) || (last == "key"
-        && before.last().is_some_and(|word| {
-            ["api", "private", "secret", "access", "session"].contains(&word.as_str())
-        }))
-        || (last == "session" && before.is_empty())
-}
-
-/// The field `kind` declares under `key`; of a value that may have several shapes, one that says it is a
-/// secret wins.
-fn declared<'a>(kind: Kind<'a>, key: &str) -> Option<FieldRef<'a>> {
-    let mut found = None;
-    let mut take = |field: Option<FieldRef<'a>>| {
-        if let Some(field) = field
-            && (found.is_none() || is_secret(&field))
-        {
-            found = Some(field);
-        }
-    };
-    match kind {
-        Kind::Variant { .. } => kind
-            .arms()
-            .for_each(|arm| take(arm.fields().find(|field| field.key() == key))),
-        Kind::Union(_) => kind
-            .alternatives()
-            .for_each(|kind| take(declared(kind, key))),
-        _ => take(kind.fields().find(|field| field.key() == key)),
-    }
-    found
-}
-
 /// A record of any family as the history keeps it: a text is `<redacted>` when the family's schema marks the
 /// field it sits in as a secret, or when it is shaped like a credential (a host's token, a private key, a
 /// signed token). Where the schema declares no field (an environment, a provider's settings, whose schema is
@@ -1090,7 +1179,13 @@ pub(crate) fn redact_family(record: ai6::ConfigRecord, definition: &mut StoredRe
             let Some(fields) = TryAsMut::<Map>::try_as_mut(value) else {
                 return;
             };
+            // An `inline` secret names nothing: it holds the text.
+            let inline = is_inline(fields);
             for (name, inner) in fields.iter_mut() {
+                if inline {
+                    walk(inner, None, &**name != "provider");
+                    continue;
+                }
                 match kind.and_then(|kind| declared(kind, name)) {
                     Some(field) => walk(inner, Some(field.kind()), is_secret(&field)),
                     None if reference && ["provider", "key", "secret"].contains(&&**name) => {
@@ -1184,8 +1279,8 @@ pub(crate) fn keep_redacted_unex(
     names.extend(listed(stored));
     let (credential_names, unsure) = by_name(names);
     let compared = [SecretBearing {
-        schema: None,
         listed: &credential_names,
+        ..SecretBearing::default()
     }];
     let mut diverted = Diverted::default();
     for (at, config) in configs(definition.clone().value_mut()) {

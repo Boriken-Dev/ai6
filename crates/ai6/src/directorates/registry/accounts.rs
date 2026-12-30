@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use super::account_logins::{self, SharedLogin};
 use super::limits::AccountLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, invalid_data};
 use crate::directorates::medical::usage::utc_day;
 use crate::directorates::q::{AccountPool, PoolStrategy, pool_pick};
@@ -1187,7 +1188,11 @@ impl FileRegistry {
             }
             Err(error) => return Err(error),
         };
-        let mut state = parse_state(&bytes, &self.current_limits().accounts)?;
+        let mut state = parse_state(
+            &account_key(account),
+            &bytes,
+            &self.current_limits().accounts,
+        )?;
         self.name_logins(&mut state)?;
         Ok(state)
     }
@@ -1254,10 +1259,14 @@ impl FileRegistry {
                     .extension()
                     .is_some_and(|extension| extension == "json")
                 {
-                    let mut state =
-                        parse_state(&fs::read(&path)?, &self.current_limits().accounts)?;
-                    self.name_logins(&mut state)?;
-                    states.push(state);
+                    let read = newer::listed(Kind::Account, &path, |bytes| {
+                        let pool = pool.file_name().unwrap_or_default().to_string_lossy();
+                        let key = format!("{pool}/{}", newer::key_of(&path));
+                        let mut state = parse_state(&key, bytes, &self.current_limits().accounts)?;
+                        self.name_logins(&mut state)?;
+                        Ok(state)
+                    });
+                    states.extend(read);
                 }
             }
         }
@@ -1300,12 +1309,16 @@ pub(super) fn limited_until(
         .min(now + horizon.as_secs_f64())
 }
 
+fn account_key(account: &AccountRef) -> String {
+    format!("{}/{}", account.pool, account.account)
+}
+
 /// A stored account, refused past the size limit.
-fn parse_state(bytes: &[u8], limits: &AccountLimits) -> io::Result<AccountState> {
+fn parse_state(key: &str, bytes: &[u8], limits: &AccountLimits) -> io::Result<AccountState> {
     if !limits.record_bytes.allows(bytes.len()) {
         return Err(invalid_data("account record exceeds the size limit"));
     }
-    serde_json::from_slice(bytes)
+    newer::read(Kind::Account, key, bytes)
         .map_err(|error| invalid_data(format!("invalid account record: {error}")))
 }
 

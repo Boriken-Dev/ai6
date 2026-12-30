@@ -1435,7 +1435,7 @@ pub struct IssueLimits {
     #[map(default = IssueLimits::default().entry_bytes)]
     #[builder(rank = "descending")]
     pub entry_bytes: Limit,
-    /// Replies from a linked issue one Mission stores; delivered ones make room first.
+    /// Replies from a linked issue one Mission stores; the oldest delivered ones make room, and a standing Sleeper's next window is told when one it had not read went.
     #[schema(title = "Stored replies per Mission")]
     #[map(default = IssueLimits::default().replies_per_mission)]
     #[builder(rank = "descending")]

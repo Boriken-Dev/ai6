@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, hex_digest, invalid_data, unix_time, validate_registry_key};
 
 /// What a change made to a document comes to.
@@ -155,7 +156,7 @@ pub(super) fn validate_factor_key(key: &str) -> io::Result<()> {
 /// A document as the file Registry writes it.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Stored {
+pub(super) struct Stored {
     key: String,
     text: String,
     /// The revision of the write that made it; 0 for a document from before there were any.
@@ -179,8 +180,18 @@ impl FileRegistry {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        // A file that is not a document this Registry wrote is not one.
-        Ok(serde_json::from_slice::<Stored>(&bytes).ok())
+        // Not the same as none: a person whose second factor cannot be read still has one.
+        serde_json::from_slice::<Stored>(&bytes)
+            .map(Some)
+            .map_err(|_| {
+                let key = newer::key_of(path);
+                invalid_data(format!("the second factor document {key} cannot be read"))
+            })
+    }
+
+    /// As [`read_factor`](Self::read_factor), for a list of a family.
+    fn listed_factor(&self, path: &std::path::Path) -> Option<Stored> {
+        newer::listed_as(Kind::Factor, &newer::key_of(path), self.read_factor(path))?
     }
 
     /// The keys of `family`'s documents, read with no lock (a document is replaced whole): the
@@ -195,7 +206,7 @@ impl FileRegistry {
         let mut keys = Vec::new();
         for entry in entries {
             let path = entry?.path();
-            if let Some(stored) = self.read_factor(&path)?
+            if let Some(stored) = self.listed_factor(&path)
                 && self.factor_path(family, &stored.key) == path
             {
                 keys.push(stored.key);
@@ -236,7 +247,7 @@ impl FactorStore for FileRegistry {
         let mut found = Vec::new();
         for entry in entries {
             let path = entry?.path();
-            if let Some(stored) = self.read_factor(&path)?
+            if let Some(stored) = self.listed_factor(&path)
                 && self.factor_path(family, &stored.key) == path
             {
                 found.push((stored.key, stored.text));
@@ -263,7 +274,7 @@ impl FactorStore for FileRegistry {
         let mut moved = Vec::new();
         for entry in entries {
             let path = entry?.path();
-            if let Some(stored) = self.read_factor(&path)?
+            if let Some(stored) = self.listed_factor(&path)
                 && (stored.revision > since || since == 0)
                 && self.factor_path(family, &stored.key) == path
             {
@@ -372,7 +383,7 @@ impl FactorStore for FileRegistry {
         let mut removed = 0;
         for entry in entries {
             let path = entry?.path();
-            let Some(stored) = self.read_factor(&path)? else {
+            let Some(stored) = self.listed_factor(&path) else {
                 continue;
             };
             if self.factor_path(family, &stored.key) == path && !keep(&stored.key, &stored.text) {

@@ -38,7 +38,7 @@ use crate::directorates::registry::sources::{
     FinishedSourceBrief, Ingest, IntakeRoles, Source, SourceBatch, SourceFacts, SourcePoll,
     reportable,
 };
-use crate::directorates::registry::store::one_line_within;
+use crate::directorates::registry::store::{one_line_within, window_run};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::registry::tracker::Tracker;
 use crate::station::issues::{
@@ -2337,7 +2337,7 @@ fn verifying_run(registry: &dyn RegistryBackend, operation: &str, name: &str) ->
     let id = registry
         .entered_mission_id(&MissionEntry::standing(operation, name))
         .ok()??;
-    let run = registry.latest_run(&id).ok()??;
+    let run = window_run(registry, &id, &id).ok()??;
     let since = run
         .result
         .as_ref()
@@ -4665,6 +4665,7 @@ title = \"Update dependencies\"
         let mission = registry.list_new().unwrap()[0].key().to_owned();
         let new = NewRun::builder("run-1", &mission, "station-a")
             .operation("G")
+            .window(window_label(MARK))
             .number(1, None)
             .build();
         let opened = registry
@@ -5672,7 +5673,7 @@ Branch: `agent/br-1`"
         );
         assert_eq!(
             (stored[1].state, stored[1].body.as_str()),
-            (ReplyState::Ignored, ""),
+            (ReplyState::Withheld, ""),
             "someone not permitted is recorded without their text"
         );
         let events = registry.timeline_events("G").unwrap();

@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::limits::ClearanceLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, invalid_data, safe_component, validate_registry_key};
 use crate::directorates::m::roster::ClearanceLevel;
 
@@ -322,9 +323,9 @@ impl ClearanceStore for FileRegistry {
         let mut grants = Vec::new();
         for entry in entries {
             let path = entry?.path();
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok(grant) = parse_grant(&bytes, &self.current_limits().clearance)
-                && grant.operation == operation
+            if let Some(grant) = newer::listed(Kind::ClearanceGrant, &path, |bytes| {
+                parse_grant(bytes, &self.current_limits().clearance)
+            }) && grant.operation == operation
                 && path.file_stem().and_then(|stem| stem.to_str())
                     == Some(safe_component(&grant.agent).as_str())
             {

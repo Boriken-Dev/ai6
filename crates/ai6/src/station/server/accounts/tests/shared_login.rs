@@ -6,10 +6,16 @@ use crate::station::server::usage_reads::{self, Read};
 
 /// The pools `one`, with the account `a`, and `two`, with the account `b`.
 fn pools(a: &str, b: &str) -> String {
+    // Only a real harness takes an account of a kind that a provider defines.
+    let handler = if a.contains(PROVIDER) {
+        "claude"
+    } else {
+        "mock-pooled"
+    };
     format!(
-        "[pool.one]\nhandler = \"mock-pooled\"\nallow_inline_credentials = true\n\
+        "[pool.one]\nhandler = \"{handler}\"\nallow_inline_credentials = true\n\
          [pool.one.account.a]\n{a}\n\
-         [pool.two]\nhandler = \"mock-pooled\"\nallow_inline_credentials = true\n\
+         [pool.two]\nhandler = \"{handler}\"\nallow_inline_credentials = true\n\
          [pool.two.account.b]\n{b}\n"
     )
 }

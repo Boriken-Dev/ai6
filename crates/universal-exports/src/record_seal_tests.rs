@@ -88,6 +88,77 @@ impl Place {
     }
 }
 
+/// A record of each family that reads a secret, or holds a provider's settings that none is read into, with a value in
+/// one of them, and the place of that value.
+type Holding = (
+    ConfigRecord,
+    &'static str,
+    fn(Value) -> (Value, &'static str),
+);
+
+const INLINE: [Holding; 9] = [
+    (ConfigRecord::SecretProvider, "v", |value| {
+        (json!({"provider": "vault", "unlock": value}), "unlock")
+    }),
+    (ConfigRecord::Pool, "gw", |value| {
+        (
+            json!({"handler": "claude", "allow_inline_credentials": true, "account": {"a": {
+                "provider": "gateway_accounts", "kind": "test-gateway",
+                "settings": {"base_url": ADDRESS, "api_key": value}}}}),
+            "account.a.settings.api_key",
+        )
+    }),
+    (ConfigRecord::Operation, "G", |value| {
+        (
+            json!({"sources": {"desk": {"provider": "tracker", "opener": value}}}),
+            "sources.desk.opener",
+        )
+    }),
+    (ConfigRecord::Operation, "H", |value| {
+        (
+            json!({"workspace": {"provider": "vaulted", "settings": {"token": value}}}),
+            "workspace.settings.token",
+        )
+    }),
+    (ConfigRecord::Theater, "box", |value| {
+        (
+            json!({"access": {"transport": {"provider": "link", "config": {"opener": value}}}}),
+            "access.transport.config.opener",
+        )
+    }),
+    (ConfigRecord::Agent, "007", |value| {
+        (
+            json!({"handler": "marked", "handler_settings": {"opener": value}}),
+            "handler_settings.opener",
+        )
+    }),
+    // In a setting nothing says is a credential.
+    (ConfigRecord::Agent, "009", |value| {
+        (
+            json!({"handler": "marked", "handler_settings": {"remote": value}}),
+            "handler_settings.remote",
+        )
+    }),
+    (ConfigRecord::Agent, "008", |value| {
+        (
+            json!({"route": [{"handler": "claude"},
+                {"handler": "acp", "handler_settings": {"env": {"MODE": value}}}]}),
+            "route.1.handler_settings.env.MODE",
+        )
+    }),
+    (ConfigRecord::Unex, "settings", |value| {
+        (
+            json!({"directory": "ldap", "directory_config": {"url": ADDRESS, "bind_password": value}}),
+            "directory_config.bind_password",
+        )
+    }),
+];
+
+/// The secret `text` as the `inline` provider's.
+fn inline(text: &str) -> Value {
+    json!({"provider": "inline", "value": text})
+}
+
 /// A rig whose Station can seal, on SQLite and, where a server is named, on PostgreSQL.
 async fn on_every_store() -> Vec<(Rig, Option<OwnSchema>)> {
     let roles = roles();
@@ -131,13 +202,36 @@ async fn save(
     (answer.status(), answer.text().await.unwrap())
 }
 
+/// Saves with a yes to what stood in the record before, which `approves` names.
+async fn approved(rig: &Rig, place: &Place, definition: &Value, approves: &str) -> Value {
+    let answer = reqwest::Client::new()
+        .put(format!(
+            "{}/v1/user/roster/{}?confirm=true&approves={approves}",
+            rig.served.base,
+            place.path()
+        ))
+        .bearer_auth(&rig.served.operator)
+        .json(definition)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    answer.json().await.unwrap()
+}
+
+/// Saves and says yes to all that is asked, so the record is stored.
 async fn saved(rig: &Rig, place: &Place, definition: &Value) -> Value {
     let (status, answer) = save(rig, &place.path(), definition, true, None).await;
     assert_eq!(status, StatusCode::OK, "{}: {answer}", place.path());
-    for planted in [EARLIER, FIRST, SECOND] {
-        assert!(!answer.contains(planted), "{answer}");
+    let mut answer: Value = serde_json::from_str(&answer).unwrap();
+    if let Some(approves) = answer["approves"].as_str() {
+        answer = approved(rig, place, definition, approves).await;
     }
-    serde_json::from_str(&answer).unwrap()
+    assert_ne!(answer["applied"], false, "{answer}");
+    for planted in [EARLIER, FIRST, SECOND] {
+        assert!(!answer.to_string().contains(planted), "{answer}");
+    }
+    answer
 }
 
 /// The versions the history shows of a record, newest first.
@@ -188,12 +282,13 @@ fn asked(rig: &Rig) -> usize {
 /// Everything the configuration store, its history, the audit and the Registry's files hold in the clear.
 fn readable(rig: &Rig) -> String {
     let mut seen = crate::controls::tests::text_below(rig.served.directory.path());
-    for place in &PLACES {
-        let held = rig.source.definitions(place.record, &ConfigScope::Global);
+    let places = PLACES.iter().map(|place| (place.record, place.key));
+    for (record, key) in places.chain(INLINE.map(|(record, key, _)| (record, key))) {
+        let held = rig.source.definitions(record, &ConfigScope::Global);
         seen.push_str(&format!("{:?}", held.unwrap().records));
         let kept = rig
             .source
-            .versions(place.record, &ConfigScope::Global, place.key)
+            .versions(record, &ConfigScope::Global, key)
             .unwrap();
         for version in kept {
             seen.push_str(&version.definition.text());
@@ -333,7 +428,7 @@ async fn of_two_saves_at_once_the_record_names_the_credential_of_one() {
 async fn a_held_save_stores_and_asks_nothing_until_it_is_confirmed() {
     for (rig, _schema) in on_every_store().await {
         for place in &PLACES {
-            // What the gateway's own record loosens holds the whole apply; each place needs one of its own.
+            // What the gateway's own record asks to have confirmed holds the whole apply: each place needs one of its own.
             let unex = json!({"secret_fields": ["bind_password"],
                 "directory_config": {"url": "ldaps://dc", "bind_password": "of the gateway"}});
             let records = json!([
@@ -385,19 +480,7 @@ async fn a_held_save_stores_and_asks_nothing_until_it_is_confirmed() {
         assert_eq!((asked(&rig), secrets(&rig)), (requests, held));
         assert_nothing_readable(&rig);
         let approves = answer["approves"].as_str().unwrap();
-        let path = format!(
-            "{}/v1/user/roster/{}?confirm=true&approves={approves}",
-            rig.served.base,
-            place.path()
-        );
-        let answer = reqwest::Client::new()
-            .put(path)
-            .bearer_auth(&rig.served.operator)
-            .json(&typed)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(answer.status(), StatusCode::OK);
+        approved(&rig, place, &typed, approves).await;
         assert_eq!(rig.sealed(&place.opener(&place.stored(&rig))), SECOND);
         assert_nothing_readable(&rig);
     }
@@ -518,6 +601,148 @@ async fn an_older_version_put_back_names_its_credential_again_or_is_refused() {
     }
 }
 
+#[tokio::test]
+async fn no_record_takes_an_inline_secret_and_nothing_keeps_its_text() {
+    for (rig, _schema) in on_every_store().await {
+        for (record, key, holding) in &INLINE {
+            for typed in [
+                inline(FIRST),
+                json!({"provider": "inline", "key": "k", "value": FIRST}),
+            ] {
+                let (definition, place) = holding(typed);
+                let path = format!("{}/{key}", record.name());
+                let refusals = rig.refusals();
+                let (status, answer) = save(&rig, &path, &definition, true, None).await;
+                assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {answer}");
+                for said in [place, "takes no `inline` secret", "name a stored secret"] {
+                    assert!(answer.contains(said), "{path}: {answer}");
+                }
+                assert!(!answer.contains(FIRST), "{path}: {answer}");
+                assert_eq!(rig.refusals(), refusals + 1, "{path}: it is audited");
+                for dry_run in [true, false] {
+                    let answer = reqwest::Client::new()
+                        .post(format!("{}/v1/user/resources/apply", rig.served.base))
+                        .bearer_auth(&rig.served.operator)
+                        .json(&json!({"dry_run": dry_run, "confirm": true, "records": [
+                            {"kind": record.name(), "key": key, "definition": definition}]}))
+                        .send()
+                        .await
+                        .unwrap();
+                    let answer = answer.text().await.unwrap();
+                    assert!(
+                        answer.contains("takes no `inline` secret") && !answer.contains(FIRST),
+                        "{path}: {answer}"
+                    );
+                }
+                let held = rig.source.definitions(*record, &ConfigScope::Global);
+                assert!(
+                    held.unwrap().records.iter().all(|(held, _)| held != key),
+                    "{path}: nothing is stored"
+                );
+            }
+        }
+        assert_nothing_readable(&rig);
+        assert_eq!(asked(&rig), 0, "and nothing is sealed");
+    }
+}
+
+/// A record that holds an `inline` secret from before is read without its text, on its page, in its history and in what
+/// the Station's policy says of it.
+#[tokio::test]
+async fn an_inline_secret_stored_before_is_shown_nowhere_and_its_place_is_said() {
+    for (rig, _schema) in on_every_store().await {
+        for (record, key, holding) in &INLINE {
+            let (definition, place) = holding(inline(EARLIER));
+            rig.seed(*record, key, &definition);
+            let read = async |path: String| {
+                let answer = reqwest::Client::new()
+                    .get(format!("{}/v1/user/{path}", rig.served.base))
+                    .bearer_auth(&rig.served.operator)
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(answer.status(), StatusCode::OK, "{path}");
+                answer.text().await.unwrap()
+            };
+            let family = record.name();
+            let page = read(format!("roster/{family}")).await;
+            let history = read(format!("resources/{family}/{key}/history")).await;
+            for shown in [&page, &history] {
+                assert!(!shown.contains(EARLIER), "{family}/{key}: {shown}");
+                assert!(shown.contains("inline"), "{family}/{key}: {shown}");
+            }
+            // The gateway's own record and a pool's have a rule of their own, beside this one.
+            if ![ConfigRecord::Unex, ConfigRecord::Pool].contains(record) {
+                assert!(
+                    page.contains(&format!("{family}.{key}.{place}")),
+                    "{family}/{key}: {page}"
+                );
+            }
+        }
+    }
+}
+
+/// A key of an open table, which no schema declares, is a credential when its name says so: typed, it is sealed when
+/// the record is saved; stored before, it is shown to nobody and said until the record is saved.
+#[tokio::test]
+async fn a_credential_in_an_open_table_is_sealed_by_its_name() {
+    let agent = |key: Value| {
+        json!({"handler": "acp", "handler_settings": {"command": "agent", "token_file": "a/file",
+            "env": {"OPENAI_API_KEY": key, "LOG_LEVEL": "debug", "TOKEN_BUDGET": "9"}}})
+    };
+    let roles = format!(
+        "{}\n[role.readers]\nactions = [\"config.read\", \"roster.read\"]\n\
+         [[rule]]\nsubject = \"person:viewer-007\"\nscope = \"config:agent\"\nrole = \"readers\"\n\
+         [[rule]]\nsubject = \"person:viewer-007\"\nscope = \"config:roster\"\nrole = \"readers\"\n",
+        roles()
+    );
+    let mut rigs = vec![(rig_over(&roles, None, true).await, None)];
+    if let Some(schema) = OwnSchema::new() {
+        let rig = rig_over(&roles, Some(&schema.location()), true).await;
+        rigs.push((rig, Some(schema)));
+    }
+    for (rig, _schema) in rigs {
+        rig.seed(ConfigRecord::Agent, "007", &agent(json!(EARLIER)));
+        let page = async || -> Value {
+            let page = reqwest::Client::new()
+                .get(format!("{}/v1/user/roster/agent", rig.served.base))
+                .bearer_auth(&rig.served.viewer);
+            page.send().await.unwrap().json().await.unwrap()
+        };
+        let shown = page().await;
+        assert_eq!(
+            shown["records"][0]["definition"],
+            agent(json!("<redacted>")),
+            "{shown}"
+        );
+        let said = shown["records"][0]["settings_differ"].to_string();
+        assert!(
+            said.contains("agent.007.handler_settings.env.OPENAI_API_KEY"),
+            "{shown}"
+        );
+        assert!(!said.contains("TOKEN_BUDGET") && !said.contains("token_file"));
+
+        let (status, answer) = save(&rig, "agent/007", &agent(json!(FIRST)), true, None).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(!answer.contains(FIRST), "{answer}");
+        let stored = rig.stored(ConfigRecord::Agent, "007");
+        let reference = stored["handler_settings"]["env"]["OPENAI_API_KEY"].clone();
+        assert_eq!(rig.sealed(&reference), FIRST);
+        assert_eq!(stored, agent(reference), "the rest is as it was typed");
+        assert_nothing_readable(&rig);
+
+        // What is sent back as it was shown keeps the credential, and nothing is left to say.
+        let (status, answer) = save(&rig, "agent/007", &stored, true, None).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(rig.stored(ConfigRecord::Agent, "007"), stored);
+        let shown = page().await;
+        assert!(
+            shown["records"][0].get("settings_differ").is_none(),
+            "{shown}"
+        );
+    }
+}
+
 /// A gateway over configuration files takes no edit, so a typed credential reaches neither the files nor a request.
 #[tokio::test]
 async fn a_configuration_of_files_takes_no_typed_credential() {
@@ -555,4 +780,208 @@ async fn a_configuration_of_files_takes_no_typed_credential() {
             .iter()
             .all(|row| !format!("{row:?}").contains(FIRST))
     );
+}
+
+/// What the page of `path`'s family shows of its record: the definition, and what is said of its settings.
+async fn page(rig: &Rig, path: &str) -> (Value, String) {
+    let (family, key) = path.split_once('/').unwrap();
+    let page: Value = reqwest::Client::new()
+        .get(format!("{}/v1/user/roster/{family}", rig.served.base))
+        .bearer_auth(&rig.served.operator)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let records = page["records"].as_array().unwrap();
+    let record = records.iter().find(|record| record["key"] == key).unwrap();
+    (
+        record["definition"].clone(),
+        record["settings_differ"].to_string(),
+    )
+}
+
+/// A record: its family, its key, the record around its provider's settings, and where they stand in it.
+type LostPlace = (ConfigRecord, &'static str, fn(Value) -> Value, &'static str);
+
+/// The records whose provider declares `lost` by a `$ref` that leads nowhere, and where each holds its settings.
+fn lost_places() -> Vec<LostPlace> {
+    let mut places: Vec<_> = PLACES
+        .iter()
+        .map(|place| (place.record, place.key, place.around, place.settings))
+        .collect();
+    places.push((
+        ConfigRecord::SecretProvider,
+        "v",
+        |mut settings| {
+            settings["provider"] = json!("vault");
+            settings["server"] = settings["remote"].take();
+            settings.as_object_mut().unwrap().remove("remote");
+            settings
+        },
+        "",
+    ));
+    places
+}
+
+/// Nothing says what a setting declared by a reference that leads nowhere holds: it is on no page and in no version, what
+/// is said names it with the reason, and a save seals it. Sent back as it was shown it is kept, also beside a changed
+/// address and in a route, as it was while it was shown.
+#[tokio::test]
+async fn a_setting_whose_declaration_leads_nowhere_is_hidden_and_sealed_and_keeps_what_it_holds() {
+    for (rig, _schema) in on_every_store().await {
+        for (record, key, around, settings) in lost_places() {
+            let path = format!("{}/{key}", record.name());
+            let holding = |remote: &str| around(json!({"lost": EARLIER, "remote": remote}));
+            for remote in ["https://older.example", ADDRESS] {
+                rig.seed(record, key, &holding(remote));
+            }
+            let lost = |record: &Value| record.pointer(settings).unwrap()["lost"].clone();
+            let (shown, said) = page(&rig, &path).await;
+            assert_eq!(lost(&shown), "<redacted>", "{path}: {shown}");
+            assert!(
+                said.contains("lost") && said.contains("leads nowhere"),
+                "{path}: {said}"
+            );
+            let answer = reqwest::Client::new()
+                .get(format!(
+                    "{}/v1/user/resources/{path}/history",
+                    rig.served.base
+                ))
+                .bearer_auth(&rig.served.operator)
+                .send()
+                .await
+                .unwrap();
+            let versions = answer.text().await.unwrap();
+            assert!(
+                versions.contains("https://older.example") && versions.contains("<redacted>"),
+                "{path}: {versions}"
+            );
+            for text in [&shown.to_string(), &said, &versions] {
+                assert!(!text.contains(EARLIER), "{path}: {text}");
+            }
+
+            let mut sent = shown.clone();
+            let table = sent.pointer_mut(settings).unwrap();
+            let address = if table.get("server").is_some() {
+                "server"
+            } else {
+                "remote"
+            };
+            table[address] = json!("https://moved.example");
+            let (status, answer) = save(&rig, &path, &sent, true, None).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+            let stored = rig.stored(record, key);
+            assert_eq!(rig.sealed(&lost(&stored)), EARLIER, "{path}");
+            assert_eq!(
+                stored.pointer(settings).unwrap()[address],
+                "https://moved.example"
+            );
+
+            let (shown, said) = page(&rig, &path).await;
+            assert_eq!(shown, stored, "a reference is shown");
+            assert_eq!(said, "null");
+            let before = asked(&rig);
+            let (status, answer) = save(&rig, &path, &shown, true, None).await;
+            assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+            assert_eq!(rig.stored(record, key), stored);
+            assert_eq!(asked(&rig), before);
+
+            // It takes any value, as it did.
+            for typed in [json!(7), json!({"row": [{"name": FIRST}], "on": true})] {
+                let mut sent = stored.clone();
+                sent.pointer_mut(settings).unwrap()["lost"] = typed;
+                let (status, answer) = save(&rig, &path, &sent, true, None).await;
+                assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+            }
+            let stored = rig.stored(record, key);
+            let held = lost(&stored);
+            assert_eq!(rig.sealed(&held["row"][0]["name"]), FIRST, "{path}");
+            assert_eq!(held["on"], true);
+        }
+        assert!(!readable(&rig).contains(FIRST));
+    }
+}
+
+/// With nobody to seal it, what stands in such a setting is stored as it is typed, as it was before; what is known for a
+/// credential beside it is refused.
+#[tokio::test]
+async fn a_setting_whose_declaration_leads_nowhere_is_stored_where_nothing_can_be_sealed() {
+    let rig = rig_over(&roles(), None, false).await;
+    for (record, key, around, settings) in lost_places() {
+        let path = format!("{}/{key}", record.name());
+        let typed = around(json!({"lost": FIRST, "remote": ADDRESS}));
+        let (status, answer) = save(&rig, &path, &typed, true, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+        assert_eq!(rig.stored(record, key), typed);
+        let (shown, _) = page(&rig, &path).await;
+        assert_eq!(shown.pointer(settings).unwrap()["lost"], "<redacted>");
+        let (status, answer) = save(&rig, &path, &shown, true, None).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+        assert_eq!(rig.stored(record, key), typed);
+
+        let marked = if record == ConfigRecord::SecretProvider {
+            "unlock"
+        } else {
+            "opener"
+        };
+        let mut both = typed.clone();
+        both.pointer_mut(settings).unwrap()[marked] = json!(SECOND);
+        let (status, _) = save(&rig, &path, &both, true, None).await;
+        assert!(!status.is_success(), "{path}");
+        assert_eq!(rig.stored(record, key), typed);
+    }
+}
+
+/// An account's provider reads a credential where its kind marks one and a setting everywhere else, so such a setting stays
+/// one in the record: hidden, said, and kept by a save.
+#[tokio::test]
+async fn an_accounts_setting_whose_declaration_leads_nowhere_stays_in_the_record_and_is_hidden() {
+    for (rig, _schema) in on_every_store().await {
+        let pool = |lost: &str, base: &str| {
+            json!({"handler": "claude", "account": {"a": {
+                "provider": "gateway_accounts", "kind": "test-gateway",
+                "settings": {"base_url": base, "lost": lost, "api_key": {"secret": "team"}}}}})
+        };
+        rig.seed(
+            ConfigRecord::Secret,
+            "team",
+            &json!({"provider": "file", "key": "team"}),
+        );
+        let (status, answer) = save(&rig, "pool/gw", &pool(FIRST, ADDRESS), true, None).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(rig.stored(ConfigRecord::Pool, "gw"), pool(FIRST, ADDRESS));
+        let (shown, said) = page(&rig, "pool/gw").await;
+        assert_eq!(shown, pool("<redacted>", ADDRESS));
+        assert!(
+            said.contains("gw.a.lost") && said.contains("leads nowhere"),
+            "{said}"
+        );
+        assert!(!said.contains(FIRST), "{said}");
+        for base in [ADDRESS, "https://moved.example"] {
+            let sent = pool("<redacted>", base);
+            let (status, answer) = save(&rig, "pool/gw", &sent, true, None).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            assert_eq!(rig.stored(ConfigRecord::Pool, "gw"), pool(FIRST, base));
+        }
+    }
+}
+
+/// AI6's own records declare every field: none is hidden from the history for a reference that leads nowhere.
+#[test]
+fn no_family_of_records_declares_a_field_by_a_reference_that_leads_nowhere() {
+    use ai6::guatiao::{List, Map, TryAsRef, Value};
+    fn left(value: &Value) -> bool {
+        if let Some(table) = TryAsRef::<Map>::try_as_ref(value) {
+            return table.iter().any(|entry| {
+                entry.key() != "$defs" && (entry.key() == "$ref" || left(entry.value()))
+            });
+        }
+        TryAsRef::<List>::try_as_ref(value).is_some_and(|items| items.iter().any(left))
+    }
+    for record in ConfigRecord::ALL {
+        let schema = crate::config_secrets::family_schema(record);
+        assert!(!Option::as_ref(&schema).is_some_and(left), "{record}");
+    }
 }

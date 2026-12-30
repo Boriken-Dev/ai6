@@ -349,7 +349,7 @@ class _RecordEditorState extends State<_RecordEditor> {
         _problems = const {};
         _failure = null;
       });
-      previous?.disposeAfterFrame();
+      previous?.dispose();
       _changedModel();
     } on StateError catch (error) {
       if (mounted) setState(() => _failure = error.message);

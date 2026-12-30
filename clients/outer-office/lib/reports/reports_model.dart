@@ -161,6 +161,7 @@ class ReportSummary {
     this.assessment,
     this.resolution,
     this.referral,
+    this.rejected,
   });
 
   factory ReportSummary.fromJson(Map<String, dynamic> json) => ReportSummary(
@@ -214,6 +215,7 @@ class ReportSummary {
             json['resolution'] as Map<String, dynamic>,
           ),
     referral: QuestionReferral.of(json),
+    rejected: QuestionRejection.of(json),
   );
 
   final String id;
@@ -285,6 +287,9 @@ class ReportSummary {
 
   /// What its charge says of the question it referred, with one Report assessed `decision`.
   final QuestionReferral? referral;
+
+  /// The last question about it a person rejected, with one Report.
+  final QuestionRejection? rejected;
 
   /// The Operation ID of an Operation scope; null for a Station's or M's.
   String? get operationId => scope.startsWith('operation:')

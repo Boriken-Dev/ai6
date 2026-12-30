@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::limits::IssueLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, invalid_data, safe_component, validate_registry_key};
 use crate::wire::{OpaqueJson, Ordered};
 
@@ -160,6 +161,18 @@ pub enum ReplyState {
     Delivered,
     /// Not delivered: the Mission is not running.
     Ignored,
+    /// Stored without its text, only so that it is not looked at again: it was a decision, or its
+    /// author may not write to the Mission.
+    Withheld,
+}
+
+/// The comments with text a Mission no longer keeps, dropped to make room for newer ones.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DroppedReplies {
+    /// How many, since the Mission's first.
+    pub count: u64,
+    /// The [`IssueReply::mark`] of the newest of them.
+    pub last: String,
 }
 
 /// A comment from a permitted author on a linked issue. Untrusted text.
@@ -187,6 +200,24 @@ pub struct IssueReply {
     /// exposes nothing.
     #[serde(default)]
     pub operator: bool,
+    /// On the oldest comment kept, what was dropped before it. Set by the store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dropped: Option<DroppedReplies>,
+}
+
+impl IssueReply {
+    /// What names the comment in a Run's `comments_through`.
+    #[must_use]
+    pub fn mark(&self) -> String {
+        format!("{}\t{}", self.created, self.id)
+    }
+
+    /// Whether there is anything to read: a comment of an author who may not write to the Mission, and a decision's
+    /// command, are kept without their text so that neither is taken up twice.
+    #[must_use]
+    pub fn has_text(&self) -> bool {
+        self.state != ReplyState::Withheld && !self.body.trim().is_empty()
+    }
 }
 
 /// Where a proposal to create issues is.
@@ -923,6 +954,36 @@ pub(super) fn settle_question_in(
     Ok(true)
 }
 
+/// Drops the oldest reply with nothing left to do, and `false` when there is none: a pending one never makes room. One
+/// without text goes first while those hold more than half the places, so comments nobody may act on do not push out
+/// ones a window has yet to read; the newest of them stay, since a poll reads the last comments again. One with text
+/// is counted on the oldest reply kept.
+fn drop_oldest(replies: &mut Vec<IssueReply>) -> bool {
+    let settled =
+        |held: &IssueReply| !matches!(held.state, ReplyState::Pending | ReplyState::Reopening);
+    let textless = replies.iter().filter(|held| !held.has_text()).count();
+    let crowded = textless * 2 > replies.len();
+    let Some(index) = replies
+        .iter()
+        .position(|held| settled(held) && crowded && !held.has_text())
+        .or_else(|| replies.iter().position(settled))
+    else {
+        return false;
+    };
+    let mut dropped = replies.first_mut().and_then(|first| first.dropped.take());
+    let gone = replies.remove(index);
+    if gone.has_text() {
+        dropped = Some(DroppedReplies {
+            count: dropped.map_or(0, |before| before.count) + 1,
+            last: gone.mark(),
+        });
+    }
+    if let Some(first) = replies.first_mut() {
+        first.dropped = dropped;
+    }
+    true
+}
+
 pub(super) fn store_reply_in(
     tables: &mut dyn IssueTables,
     reply: &IssueReply,
@@ -946,21 +1007,12 @@ pub(super) fn store_reply_in(
         stored.body.truncate(end);
     }
     replies.push(stored);
-    // The oldest delivered or ignored replies make room; a pending one never does.
     if let Some(most) = limits.replies_per_mission.get() {
         while replies.len() > most as usize {
-            match replies
-                .iter()
-                .position(|held| matches!(held.state, ReplyState::Delivered | ReplyState::Ignored))
-            {
-                Some(index) => {
-                    replies.remove(index);
-                }
-                None => {
-                    return Err(invalid_data(
-                        "the Mission holds too many undelivered replies",
-                    ));
-                }
+            if !drop_oldest(&mut replies) {
+                return Err(invalid_data(
+                    "the Mission holds too many undelivered replies",
+                ));
             }
         }
     }
@@ -1462,7 +1514,8 @@ impl FileTables<'_> {
 impl IssueTables for FileTables<'_> {
     fn links(&mut self, mission: &str) -> io::Result<Vec<IssueLink>> {
         match fs::read(self.links_path(mission)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| invalid_data(e.to_string())),
+            Ok(bytes) => newer::read(Kind::IssueLinks, mission, &bytes)
+                .map_err(|e| invalid_data(e.to_string())),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
             Err(error) => Err(error),
         }
@@ -1476,12 +1529,11 @@ impl IssueTables for FileTables<'_> {
             Err(error) => return Err(error),
         };
         for entry in entries {
-            let path = entry?.path();
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok(links) = serde_json::from_slice::<Vec<IssueLink>>(&bytes)
-            {
-                all.extend(links);
-            }
+            all.extend(
+                listed::<Vec<IssueLink>>(Kind::IssueLinks, &entry?.path())
+                    .into_iter()
+                    .flatten(),
+            );
         }
         Ok(all)
     }
@@ -1500,12 +1552,7 @@ impl IssueTables for FileTables<'_> {
             Err(error) => return Err(error),
         };
         for entry in entries {
-            let path = entry?.path();
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok(entry) = serde_json::from_slice::<OutboxEntry>(&bytes)
-            {
-                all.push(entry);
-            }
+            all.extend(listed::<OutboxEntry>(Kind::IssueOutbox, &entry?.path()));
         }
         all.sort_by(|a, b| a.at.total_cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
         Ok(all)
@@ -1529,11 +1576,14 @@ impl IssueTables for FileTables<'_> {
     }
 
     fn questions(&mut self, mission: &str) -> io::Result<Vec<IssueQuestion>> {
-        read_list(&self.mission_file("issue-questions", mission))
+        read_list(
+            Kind::IssueQuestions,
+            &self.mission_file("issue-questions", mission),
+        )
     }
 
     fn all_questions(&mut self) -> io::Result<Vec<IssueQuestion>> {
-        read_all(&self.0.root().join("issue-questions"))
+        read_all(Kind::IssueQuestions, &self.0.root().join("issue-questions"))
     }
 
     fn put_questions(&mut self, mission: &str, questions: &[IssueQuestion]) -> io::Result<()> {
@@ -1541,11 +1591,14 @@ impl IssueTables for FileTables<'_> {
     }
 
     fn replies(&mut self, mission: &str) -> io::Result<Vec<IssueReply>> {
-        read_list(&self.mission_file("issue-replies", mission))
+        read_list(
+            Kind::IssueReplies,
+            &self.mission_file("issue-replies", mission),
+        )
     }
 
     fn all_replies(&mut self) -> io::Result<Vec<IssueReply>> {
-        read_all(&self.0.root().join("issue-replies"))
+        read_all(Kind::IssueReplies, &self.0.root().join("issue-replies"))
     }
 
     fn put_replies(&mut self, mission: &str, replies: &[IssueReply]) -> io::Result<()> {
@@ -1561,11 +1614,7 @@ impl IssueTables for FileTables<'_> {
             Err(error) => return Err(error),
         };
         for entry in entries {
-            if let Ok(bytes) = fs::read(entry?.path())
-                && let Ok(proposal) = serde_json::from_slice::<IssueProposal>(&bytes)
-            {
-                all.push(proposal);
-            }
+            all.extend(listed::<IssueProposal>(Kind::IssueProposal, &entry?.path()));
         }
         all.sort_by(|a, b| a.at.total_cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
         Ok(all)
@@ -1585,14 +1634,20 @@ impl FileRegistry {
     /// the caller holds: its links, the questions and replies, and the issue proposals it made.
     pub(super) fn purge_issues_locked(&self, mission: &str) -> io::Result<IssuesPurged> {
         let tables = FileTables(self);
-        let count = |path: PathBuf| -> io::Result<u64> {
-            let list: Vec<serde::de::IgnoredAny> = read_list(&path)?;
+        let count = |kind: Kind, path: PathBuf| -> io::Result<u64> {
+            let list: Vec<serde::de::IgnoredAny> = read_list(kind, &path)?;
             super::store::remove_existing(&path)?;
             Ok(list.len() as u64)
         };
-        let links = count(tables.links_path(mission))?;
-        let questions = count(tables.mission_file("issue-questions", mission))?;
-        let replies = count(tables.mission_file("issue-replies", mission))?;
+        let links = count(Kind::IssueLinks, tables.links_path(mission))?;
+        let questions = count(
+            Kind::IssueQuestions,
+            tables.mission_file("issue-questions", mission),
+        )?;
+        let replies = count(
+            Kind::IssueReplies,
+            tables.mission_file("issue-replies", mission),
+        )?;
         let mut proposals = 0;
         let directory = self.root().join("issue-proposals");
         let entries = match fs::read_dir(&directory) {
@@ -1602,8 +1657,7 @@ impl FileRegistry {
         };
         for entry in entries {
             let path = entry?.path();
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok(proposal) = serde_json::from_slice::<IssueProposal>(&bytes)
+            if let Some(proposal) = listed::<IssueProposal>(Kind::IssueProposal, &path)
                 && proposal.mission_id == mission
             {
                 proposals += u64::from(super::store::remove_existing(&path)?);
@@ -1648,15 +1702,30 @@ impl FileTables<'_> {
     }
 }
 
-fn read_list<T: for<'de> Deserialize<'de>>(path: &std::path::Path) -> io::Result<Vec<T>> {
+/// The record in one file of a folder, for the list of them all.
+fn listed<T: for<'de> Deserialize<'de>>(kind: Kind, path: &std::path::Path) -> Option<T> {
+    newer::listed(kind, path, |bytes| {
+        Ok(newer::read(kind, &newer::key_of(path), bytes)?)
+    })
+}
+
+fn read_list<T: for<'de> Deserialize<'de>>(
+    kind: Kind,
+    path: &std::path::Path,
+) -> io::Result<Vec<T>> {
     match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| invalid_data(e.to_string())),
+        Ok(bytes) => {
+            newer::read(kind, &newer::key_of(path), &bytes).map_err(|e| invalid_data(e.to_string()))
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
         Err(error) => Err(error),
     }
 }
 
-fn read_all<T: for<'de> Deserialize<'de>>(directory: &std::path::Path) -> io::Result<Vec<T>> {
+fn read_all<T: for<'de> Deserialize<'de>>(
+    kind: Kind,
+    directory: &std::path::Path,
+) -> io::Result<Vec<T>> {
     let mut all = Vec::new();
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
@@ -1664,9 +1733,7 @@ fn read_all<T: for<'de> Deserialize<'de>>(directory: &std::path::Path) -> io::Re
         Err(error) => return Err(error),
     };
     for entry in entries {
-        if let Ok(list) = read_list::<T>(&entry?.path()) {
-            all.extend(list);
-        }
+        all.extend(listed::<Vec<T>>(kind, &entry?.path()).into_iter().flatten());
     }
     Ok(all)
 }
@@ -1961,12 +2028,14 @@ pub fn outbox_counts(entries: &[OutboxEntry]) -> BTreeMap<String, usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::directorates::registry::suite::{Store, backend_tests};
+    use crate::directorates::registry::suite::{Store, TestRegistry, backend_tests};
 
     backend_tests!(
         a_proposal_is_decided_once_and_is_created_when_every_issue_is_made,
         a_question_blocks_one_per_item_and_settles_once,
         replies_are_stored_once_delivered_once_and_bounded_by_the_limit,
+        a_dropped_comment_leaves_a_word_on_the_oldest_kept,
+        comments_without_text_do_not_push_out_one_with_text,
         cursors_and_held_entries_follow_their_decisions,
         a_source_link_is_kept_per_mission_and_relinking_reactivates_it,
         links_are_bounded_per_mission,
@@ -2109,6 +2178,7 @@ mod tests {
             created: "t".to_owned(),
             state: ReplyState::Pending,
             operator: false,
+            dropped: None,
         }
     }
 
@@ -2185,6 +2255,61 @@ mod tests {
                 .unwrap()
         );
         assert_eq!(registry.pending_issue_replies().unwrap().len(), 1);
+    }
+
+    /// A Registry that keeps `most` replies of a Mission.
+    fn keeping(store: &dyn Store, most: u64) -> std::sync::Arc<dyn TestRegistry> {
+        let mut limits = crate::directorates::registry::limits::RegistryLimits::default();
+        limits.issues.replies_per_mission = crate::Limit::at(most);
+        store.handle_with(limits)
+    }
+
+    fn a_dropped_comment_leaves_a_word_on_the_oldest_kept(store: &dyn Store) {
+        let registry = keeping(store, 3);
+        let keep = |id: u32| {
+            let mut told = reply("m1", &format!("c{id}"), "words");
+            told.state = ReplyState::Delivered;
+            assert!(registry.store_issue_reply(&told).unwrap());
+            registry.issue_replies("m1").unwrap()
+        };
+        for id in 1..=3 {
+            assert!(keep(id).iter().all(|held| held.dropped.is_none()));
+        }
+        for id in 4..=6 {
+            let kept = keep(id);
+            assert_eq!(kept.len(), 3);
+            assert_eq!(kept[0].id, format!("c{}", id - 2));
+            let word = kept[0].dropped.as_ref().expect("what went is said");
+            assert_eq!(word.count, u64::from(id - 3));
+            assert_eq!(word.last, format!("t\tc{}", id - 3));
+            assert!(kept[1..].iter().all(|held| held.dropped.is_none()));
+        }
+    }
+
+    fn comments_without_text_do_not_push_out_one_with_text(store: &dyn Store) {
+        let registry = keeping(store, 6);
+        let store_one = |id: &str, body: &str| {
+            let mut settled = reply("m1", id, body);
+            settled.state = ReplyState::Ignored;
+            assert!(registry.store_issue_reply(&settled).unwrap());
+        };
+        store_one("asked", "please look at the parser");
+        for id in 1..=20 {
+            store_one(&format!("n{id}"), "");
+        }
+        let ids = |registry: &std::sync::Arc<dyn TestRegistry>| -> Vec<String> {
+            let kept = registry.issue_replies("m1").unwrap();
+            assert!(kept.iter().all(|held| held.dropped.is_none()), "{kept:?}");
+            kept.into_iter().map(|held| held.id).collect()
+        };
+        assert_eq!(ids(&registry), ["asked", "n16", "n17", "n18", "n19", "n20"]);
+        assert!(
+            !registry
+                .store_issue_reply(&reply("m1", "n20", "approve"))
+                .unwrap(),
+            "the last one read is known, so it is not taken up twice"
+        );
+        assert_eq!(ids(&registry).len(), 6);
     }
 
     fn cursors_and_held_entries_follow_their_decisions(store: &dyn Store) {

@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::AtomicUsize;
 use std::time::Duration;
 
-use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
+use cabuya::auth::{self, Identity, Method, Proof, Trust};
 use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::{Limits as MuxLimits, LinkState, Mux, Side};
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
@@ -19,7 +19,7 @@ use rustls::pki_types::PrivatePkcs8KeyDer;
 
 use super::*;
 use crate::station::limits::GatewayLink;
-use crate::station::older_links;
+use crate::station::older_links::{self, Proven};
 use crate::wire::link::{
     DIPTEL, Enrolment, Handed, Hello, LinkDocument, ORDERS, Offer, Publish, Reply, Transport,
     Welcome, decode, encode,
@@ -264,7 +264,10 @@ impl FakeLink {
             .build()
             .unwrap();
         let limits = MuxLimits::default();
-        let Ok(established) = auth::prove(
+        let older = self.older_mux.load(Ordering::SeqCst);
+        let Ok((peer, sealed)) = Proven::prove(
+            older,
+            Side::Answered,
             &proof,
             channel,
             WAIT,
@@ -272,11 +275,12 @@ impl FakeLink {
         ) else {
             return;
         };
-        let peer = established.peer.to_string();
+        let peer = peer.to_string();
         let stopping = Arc::clone(self);
-        let sealed = Sealed::new(channel, established.session)
-            .with_check(move || !stopping.ending.load(Ordering::SeqCst))
-            .with_check_every(Duration::from_millis(50));
+        let sealed = sealed.with_check(
+            move || !stopping.ending.load(Ordering::SeqCst),
+            Duration::from_millis(50),
+        );
         let Ok(Some(hello)) = sealed.receive(Some(WAIT)) else {
             return;
         };
@@ -328,7 +332,7 @@ impl FakeLink {
         let mut options = Options::default();
         options.limits.max_message = MAX_MESSAGE;
         options.recheck = Duration::from_millis(50);
-        if self.older_mux.load(Ordering::SeqCst) {
+        if older {
             let ((), streams) = older_links::older(&sealed, Side::Answered, |near| {
                 self.hold(near, options, &peer, &host);
             });

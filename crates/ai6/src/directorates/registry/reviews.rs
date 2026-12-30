@@ -12,6 +12,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, safe_component};
 use crate::directorates::m::review::{Ballot, ReviewGate, ReviewPolicy, Reviewer, Vote};
 
@@ -561,7 +562,7 @@ impl MissionReviewStore for FileRegistry {
         gate: ReviewGate,
     ) -> io::Result<Option<MissionReview>> {
         match fs::read(self.review_path(mission_id, gate)) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
+            Ok(bytes) => newer::read(Kind::MissionReview, mission_id, &bytes)
                 .map(Some)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -591,6 +592,19 @@ impl MissionReviewStore for FileRegistry {
         self.write_atomic(&self.review_path(&review.mission_id, review.gate), &bytes)?;
         Ok(Some(written))
     }
+}
+
+/// A review of the output of `mission`, for tests of what reads reviews.
+#[cfg(test)]
+pub(super) fn review_for_test(mission: &str) -> MissionReview {
+    use crate::directorates::m::review::{PanelSeat, ReviewPolicy};
+    MissionReview::open(
+        (mission, "G", ReviewGate::Output),
+        ("one", &ReviewPolicy::new(vec![PanelSeat::agent("r1")])),
+        "007",
+        ReviewMaterial::default(),
+        1.0,
+    )
 }
 
 #[cfg(test)]

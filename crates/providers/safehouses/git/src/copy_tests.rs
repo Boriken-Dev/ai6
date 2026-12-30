@@ -16,8 +16,8 @@ use ai6::directorates::q::safehouse::{
 
 use crate::carry::Held;
 use crate::place_tests::{
-    ACT, Ground, PLANTS, Plant, STOP, change_every_kind, commit_all, git, hook, init, set, text,
-    try_git, work_of_every_kind,
+    ACT, Ground, PLANTS, Plant, STOP, change_every_kind, commit_all, git, hook, init, set,
+    side_by_side, text, try_git, work_of_every_kind,
 };
 use crate::worktree::{Runner, Worktree};
 
@@ -494,31 +494,15 @@ fn started<K: Kind>(new: fn() -> K, plant: &Plant, late: bool, expected: &[Strin
     false
 }
 
-/// [`started`] for every plant, some at a time.
+/// [`started`] for every plant.
 fn nothing_planted_runs<K: Kind>(new: fn() -> K, late: bool) {
     let expected = new();
     let expected = without_ids(&expected.everything(), expected.ground().root.path());
     let plants: Vec<&Plant> = plants().collect();
-    let ran: Vec<&str> = std::thread::scope(|scope| {
-        let hands: Vec<_> = (0..4)
-            .map(|hand| {
-                let (plants, expected) = (&plants, &expected);
-                scope.spawn(move || {
-                    plants
-                        .iter()
-                        .skip(hand)
-                        .step_by(4)
-                        .filter(|plant| started(new, plant, late, expected))
-                        .map(|plant| plant.name)
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        hands
-            .into_iter()
-            .flat_map(|hand| hand.join().unwrap())
-            .collect()
+    let ran = side_by_side(&plants, |plant| {
+        started(new, plant, late, &expected).then_some(plant.name)
     });
+    let ran: Vec<&str> = ran.into_iter().flatten().collect();
     assert!(ran.is_empty(), "the Station started: {ran:?}");
 }
 
@@ -749,18 +733,11 @@ fn a_save_stopped_halfway_leaves_a_clone_that_works() {
         assert!(files.contains("ours.md"), "command {at}: {files}");
         stopped
     };
-    // Four at a time, until one had no command left to stop.
+    // Four counts at a time, until one had no command left to stop.
     let mut next = 0;
     loop {
-        let more: Vec<bool> = std::thread::scope(|scope| {
-            let hands: Vec<_> = (next..next + 4)
-                .map(|at| {
-                    let stopped = &stopped;
-                    scope.spawn(move || stopped(at))
-                })
-                .collect();
-            hands.into_iter().map(|hand| hand.join().unwrap()).collect()
-        });
+        let counts: Vec<usize> = (next..next + 4).collect();
+        let more = side_by_side(&counts, |at| stopped(*at));
         next += 4;
         if more.contains(&false) {
             break;

@@ -829,12 +829,13 @@ The charge has these tools for them, beside its Mission tools; `reports` and `re
 | `source_items` | The Operation's open items, the longest waiting first, as data |
 | `source_item` | One item: its title, text, labels, link and any earlier decision, as data |
 | `assess_report` | Assesses a Report: `mission`, `duplicate`, `related`, `no_action`, `awaiting`, `later` or `decision`, with a reason, optionally its credibility, priority and judgement ([Assessing](reports.md#assessing)); with `decision`, what the charge recommends, why, and what the question's expiry does ([A question a charge refers](reports.md#a-question-a-charge-refers)) |
-| `reopen_report` | Opens an assessed or closed Report again, with the reason (an answer arrived, a condition is met) |
+| `reopen_report` | Opens an assessed or closed Report again, with the reason (an answer arrived, a condition is met). It answers with the last question about it a person rejected, if there is one |
+| `answer_question` | Answers what a person wrote on a question the charge referred (a `question_words` event), and may ask it again in other words with a new recommendation ([What a person writes on it](reports.md#a-question-a-charge-refers)) |
 
 A decision is audited, kept on the Report apart from the item's words, and put on the Operation's
 timeline. `mission` queues the item as a brief on the next pass of the Station that polls the
 Source; the brief is vetted and placed as any is, and the Mission is linked to the item. A charge at
-`desk` clearance decides nothing: a person does. An Operation with no charge Agent holds its items
+`desk` clearance decides nothing and opens nothing again: a person does. An Operation with no charge Agent holds its items
 open for a person, who decides them with `ai6ctl reports assess` or `PUT /v1/reports/{id}/assessment`
 (`mission.control`). Telling the charge is a notice, not the record: if the Cable cannot be sent the
 item stays open and `source_items` lists it. See [Items are Reports](missions.md#items-are-reports).

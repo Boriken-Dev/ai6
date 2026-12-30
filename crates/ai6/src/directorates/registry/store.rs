@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 
 use crate::bounds::TimeLimit;
 
+use super::newer::{self, Kind};
 use crate::bounds::Limit;
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::m::placement::ResourceLimits;
@@ -543,7 +544,7 @@ pub struct StationSettings {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct StationSettingsFile {
+pub(super) struct StationSettingsFile {
     station: String,
     max_concurrent_missions: usize,
     min_free_memory_mb: u64,
@@ -699,7 +700,7 @@ pub struct HeadquartersLease {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct HeadquartersLeaseFile {
+pub(super) struct HeadquartersLeaseFile {
     station: String,
     expires: f64,
     term: u64,
@@ -739,7 +740,7 @@ impl HeadquartersLease {
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct LeaseRecord {
+pub(super) struct LeaseRecord {
     station: String,
     expires: f64,
     number: u32,
@@ -869,9 +870,12 @@ impl FileRegistry {
     }
 
     /// Writes `bytes` to `path` atomically, retrying a refused rename for
-    /// `[registry.limits.files] rename_retry`.
+    /// `[registry.limits.files] rename_retry`. Fields a newer version stored there are kept, where
+    /// [`KINDS`](super::newer::KINDS) says so of the record.
     pub(super) fn write_atomic(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        write_atomic_within(path, bytes, self.current_limits().files.rename_retry)
+        let limits = self.current_limits();
+        let bytes = newer::over_file(&self.root, path, bytes, &limits);
+        write_atomic_within(path, &bytes, limits.files.rename_retry)
     }
 
     /// Takes the Registry's directory lock, waiting up to `[registry.limits.files]
@@ -901,6 +905,41 @@ impl FileRegistry {
     /// Returns the configured Registry root.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Puts what `change` makes of each stored text of `kind` in the place of it, given the file's
+    /// place in the root; how many there are.
+    #[cfg(test)]
+    pub(super) fn change_stored(
+        &self,
+        kind: Kind,
+        change: &mut dyn FnMut(&str, &str) -> String,
+    ) -> usize {
+        let entry = newer::KINDS.iter().find(|entry| entry.kind == kind);
+        let mut left: Vec<PathBuf> = entry
+            .into_iter()
+            .flat_map(|entry| entry.files)
+            .map(|name| self.root.join(name))
+            .collect();
+        let mut count = 0;
+        while let Some(path) = left.pop() {
+            if path.is_dir() {
+                left.extend(
+                    fs::read_dir(&path)
+                        .unwrap()
+                        .map(|file| file.unwrap().path()),
+                );
+            } else if path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
+                let place = path.strip_prefix(&self.root).unwrap().display().to_string();
+                let text = fs::read_to_string(&path).unwrap();
+                fs::write(&path, change(&place, &text)).unwrap();
+                count += 1;
+            }
+        }
+        count
     }
 
     #[cfg(test)]
@@ -1150,7 +1189,9 @@ impl FileRegistry {
             match read_cable(&path, self.current_limits().cables.record_bytes) {
                 Ok(Some(cable)) => cables.push(cable),
                 Ok(None) => {}
-                Err(error) if error.kind() == io::ErrorKind::InvalidData => {}
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                    newer::left_out(Kind::Cable, &newer::key_of(&path));
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -1190,7 +1231,7 @@ impl FileRegistry {
 /// given, and the entry it was given for when that entry can come again.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct IssuedId {
+pub(super) struct IssuedId {
     mission_id: String,
     handle: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1910,12 +1951,20 @@ pub trait BriefStore {
 
     /// Replaces the outcome of a brief filed as lost, because its Station was dark, with the one
     /// the Station settled for its Mission afterwards: `ok` files it as done, otherwise as failed.
-    /// `false`, changing nothing, when `key` is not filed as lost.
+    /// `false`, changing nothing, when `key` is not filed as lost, or when `run`, the Run the
+    /// outcome is of, did not answer the window the brief was filed for, as for
+    /// [`BriefStore::finish_run`]. Without `run` the outcome is the Mission's as it stands.
     ///
     /// # Errors
     ///
-    /// Returns an error for an invalid key or Registry I/O failures.
-    fn refile_lost(&self, key: &str, outcome: &MissionOutcome, ok: bool) -> io::Result<bool>;
+    /// Returns an error for an invalid key or Run ID or Registry I/O failures.
+    fn refile_lost(
+        &self,
+        key: &str,
+        outcome: &MissionOutcome,
+        ok: bool,
+        run: Option<&str>,
+    ) -> io::Result<bool>;
 
     /// The briefs of `operation`, newest first, at most `limit` of them. Every brief is read to
     /// find them, up to `[registry.limits.briefs] records` per state.
@@ -2035,13 +2084,24 @@ impl BriefStore for FileRegistry {
         Ok(None)
     }
 
-    fn refile_lost(&self, key: &str, outcome: &MissionOutcome, ok: bool) -> io::Result<bool> {
+    fn refile_lost(
+        &self,
+        key: &str,
+        outcome: &MissionOutcome,
+        ok: bool,
+        run: Option<&str>,
+    ) -> io::Result<bool> {
         validate_registry_key(key)?;
         let _registry_lock = self.lock()?;
         let Some(filed) = self.filed_in("failed", key)? else {
             return Ok(false);
         };
         if !filed.outcome.as_ref().is_some_and(MissionOutcome::is_lost) {
+            return Ok(false);
+        }
+        if let Some(run) = run
+            && !self.run_answers(run, key, &filed.brief)?
+        {
             return Ok(false);
         }
         let failed = self.root.join("failed");
@@ -3048,6 +3108,14 @@ impl BriefStore for FileRegistry {
 }
 
 impl FileRegistry {
+    /// [`run_answers_window`] of the Run `run` as it is stored. The caller holds the lock.
+    fn run_answers(&self, run: &str, key: &str, brief: &Brief) -> io::Result<bool> {
+        let limits = &self.current_limits().runs;
+        super::runs::validate_run_id(run, limits)?;
+        let record = super::runs::read_run(&self.run_path(run), limits)?;
+        Ok(run_answers_window(record.as_ref(), key, brief))
+    }
+
     /// [`BriefStore::finish`], and with `run` also [`BriefStore::finish_run`]: the Run is read
     /// under the same lock that files the outcome.
     fn finish_checked(
@@ -3061,11 +3129,9 @@ impl FileRegistry {
     ) -> io::Result<bool> {
         let _registry_lock = self.lock()?;
         if let Some(run) = run {
-            super::runs::validate_run_id(run, &self.current_limits().runs)?;
             let key = brief.key();
             let queued_for = self.read_claimed(&key)?;
-            let record = super::runs::read_run(&self.run_path(run), &self.current_limits().runs)?;
-            if !run_answers_window(record.as_ref(), &key, queued_for.as_ref().unwrap_or(brief)) {
+            if !self.run_answers(run, &key, queued_for.as_ref().unwrap_or(brief))? {
                 return Ok(false);
             }
         }
@@ -3090,21 +3156,47 @@ impl FileRegistry {
     }
 }
 
+/// The window the Runs of `brief` record: the one it is queued for now, for a standing Sleeper's.
+/// Any other brief is queued for one window in its life, and its Runs record none.
+pub fn recorded_window(brief: &Brief) -> Option<&str> {
+    let origin = brief.data.sleeper.as_ref()?;
+    origin.standing.then_some(origin.window.as_str())
+}
+
 /// Whether `run` is a Run of the Mission `key` that answered the window `brief` is queued for
-/// now. Only a standing Sleeper's Runs record a window: any other brief is queued for one window
-/// in its life, and its Runs name none.
+/// now.
 pub(crate) fn run_answers_window(
     run: Option<&super::runs::RunRecord>,
     key: &str,
     brief: &Brief,
 ) -> bool {
-    let standing = brief
-        .data
-        .sleeper
-        .as_ref()
-        .is_some_and(|origin| origin.standing);
-    let window = super::sleepers::window_of(brief).filter(|_| standing);
-    run.is_some_and(|run| run.mission_id == key && run.window.as_deref() == window)
+    run.is_some_and(|run| run.mission_id == key && run.window.as_deref() == recorded_window(brief))
+}
+
+/// The latest Run of the Mission `mission_id`, when it answered the window the brief `key` is
+/// queued or was filed for; the latest one whatever it answered when no such brief is kept.
+///
+/// Until a standing Mission's new window has a Run, its latest Run is the last window's, and
+/// neither its state nor how it ended is the new window's: ask this, not
+/// [`RunStore::latest_run`](super::runs::RunStore::latest_run), before a claim is filed, given up
+/// or named by its Run.
+///
+/// # Errors
+///
+/// Returns an error for an invalid key or when the Registry cannot be read.
+pub fn window_run<R>(
+    registry: &R,
+    key: &str,
+    mission_id: &str,
+) -> io::Result<Option<super::runs::RunRecord>>
+where
+    R: BriefStore + super::runs::RunStore + ?Sized,
+{
+    let run = registry.latest_run(mission_id)?;
+    Ok(match registry.filed_brief(key)? {
+        Some(filed) => run.filter(|run| run_answers_window(Some(run), mission_id, &filed.brief)),
+        None => run,
+    })
 }
 
 /// Where a claimed brief's cancel request is kept.
@@ -3258,6 +3350,7 @@ impl StationStore for FileRegistry {
                 continue;
             };
             let Ok(record) = serde_json::from_slice::<StationRecord>(&bytes) else {
+                newer::left_out(Kind::Station, &newer::key_of(&path));
                 continue;
             };
             if now - record.seen <= window {
@@ -3380,7 +3473,7 @@ impl StationStore for FileRegistry {
 /// A named lease as the file Registry keeps it, in `leases/<hex of the name>.json`.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct NamedLeaseFile {
+pub(super) struct NamedLeaseFile {
     holder: String,
     expires: f64,
     term: u64,
@@ -3766,7 +3859,7 @@ impl AccessTokenStore for FileRegistry {
         validate_token_id(token_id)?;
         let token_path = self.access_token_path(token_id);
         let _registry_lock = self.lock()?;
-        let Some(record) = self.stored_access_token(&token_path, token_id)? else {
+        let Some(record) = self.access_token_to_revoke(&token_path, token_id)? else {
             return Ok(false);
         };
         if record.revoked_at().is_some() {
@@ -3775,7 +3868,7 @@ impl AccessTokenStore for FileRegistry {
         let now = unix_time()?;
         if let Some(sign_in) = record.sign_in() {
             let path = self.access_token_path(sign_in);
-            let cookie = self.stored_access_token(&path, sign_in)?;
+            let cookie = self.access_token_to_revoke(&path, sign_in)?;
             if let Some(cookie) = cookie.filter(|cookie| cookie.revoked_at().is_none()) {
                 let cookie = revoked_token(&cookie, now)?;
                 let bytes = serde_json::to_vec(&cookie).map_err(io::Error::other)?;
@@ -3841,7 +3934,7 @@ impl FileRegistry {
             else {
                 continue;
             };
-            let Some(record) = self.stored_access_token(&path, &token_id)? else {
+            let Some(record) = self.access_token_to_revoke(&path, &token_id)? else {
                 continue;
             };
             if record.person_id() == person_id && record.revoked_at().is_none() {
@@ -3883,7 +3976,7 @@ impl FileRegistry {
             else {
                 continue;
             };
-            let Some(record) = self.stored_access_token(&path, &token_id)? else {
+            let Some(record) = self.access_token_to_revoke(&path, &token_id)? else {
                 continue;
             };
             if record.person_id() != person_id
@@ -3928,12 +4021,36 @@ impl FileRegistry {
             .join(format!("{token_id}.json"))
     }
 
-    /// The valid record stored at `path` as `token_id`, under the caller's Registry lock.
+    /// The valid record stored at `path` as `token_id`, under the caller's Registry lock; none for
+    /// one that holds what this version does not know, which lets nobody in.
     fn stored_access_token(
         &self,
         path: &Path,
         token_id: &str,
     ) -> io::Result<Option<crate::AccessTokenRecord>> {
+        let read = self.read_access_token(path, token_id)?;
+        Ok(read.and_then(|(record, holds_more)| (!holds_more).then_some(record)))
+    }
+
+    /// As [`stored_access_token`](Self::stored_access_token), to end the sign-in: also one that
+    /// holds what this version does not know.
+    fn access_token_to_revoke(
+        &self,
+        path: &Path,
+        token_id: &str,
+    ) -> io::Result<Option<crate::AccessTokenRecord>> {
+        Ok(self
+            .read_access_token(path, token_id)?
+            .map(|(record, _)| record))
+    }
+
+    /// The valid record stored at `path` as `token_id`, and whether it holds fields this version
+    /// does not know.
+    fn read_access_token(
+        &self,
+        path: &Path,
+        token_id: &str,
+    ) -> io::Result<Option<(crate::AccessTokenRecord, bool)>> {
         let bytes = match fs::read(path) {
             Ok(bytes)
                 if self
@@ -3948,13 +4065,17 @@ impl FileRegistry {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let Ok(record) = serde_json::from_slice::<crate::AccessTokenRecord>(&bytes) else {
+        let read =
+            newer::read_noting::<crate::AccessTokenRecord>(Kind::AccessToken, token_id, &bytes);
+        let Ok((record, holds_more)) = read else {
+            newer::left_out(Kind::AccessToken, token_id);
             return Ok(None);
         };
         let Ok(record) = validate_access_token_record(&record) else {
+            newer::left_out(Kind::AccessToken, token_id);
             return Ok(None);
         };
-        Ok((record.token_id() == token_id).then_some(record))
+        Ok((record.token_id() == token_id).then_some((record, holds_more)))
     }
 }
 /// Builds a [`FileRegistry`]: set what differs from the defaults, then [`build`](Self::build).
@@ -4517,9 +4638,11 @@ impl FileRegistry {
         {
             return None;
         }
-        let entry = serde_json::from_slice::<AuditRecord>(&fs::read(path).ok()?).ok()?;
-        entry.validate().ok()?;
-        Some(entry)
+        newer::listed(Kind::Audit, path, |bytes| {
+            let entry: AuditRecord = newer::read(Kind::Audit, &newer::key_of(path), bytes)?;
+            entry.validate()?;
+            Ok(entry)
+        })
     }
 
     /// Removes the records before `before`; the caller holds the Registry lock.
@@ -4559,7 +4682,41 @@ impl FileRegistry {
     }
 }
 
+impl AuditRecord {
+    /// The entry of what the expiry of request `request` at `expired_at` did, as `action`. It has
+    /// one ID for each expiry, so an act met twice is said once.
+    pub fn of_expiry(
+        action: &str,
+        operation: impl Into<String>,
+        request: &str,
+        expired_at: f64,
+        target: String,
+        at: f64,
+    ) -> Self {
+        Self {
+            id: format!("{action}-{request}-{}", (expired_at * 1_000.0) as u64),
+            actor: super::approvals::EXPIRY_SIGNER.to_owned(),
+            action: action.to_owned(),
+            operation: operation.into(),
+            resource: None,
+            target,
+            at,
+        }
+    }
+}
+
 impl FileRegistry {
+    /// Writes the entry of an act before the act itself, unless a try that stopped between the two
+    /// left it there; the caller holds the Registry lock.
+    pub(super) fn say_locked(&self, said: &AuditRecord) -> io::Result<()> {
+        let said = said.within_bound();
+        said.validate()?;
+        match self.record_audit_locked(&said) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            written => written,
+        }
+    }
+
     /// Writes an audit entry; the caller holds the Registry lock.
     pub(super) fn record_audit_locked(&self, entry: &AuditRecord) -> io::Result<()> {
         let directory = self.root.join("audit");
@@ -4741,13 +4898,11 @@ impl AgentRoleStore for FileRegistry {
                 continue;
             }
             let bytes = fs::read(&path)?;
-            let Ok(role) = serde_json::from_slice::<AgentRole>(&bytes) else {
-                continue;
-            };
-            if role.validate().is_ok()
-                && path.file_stem().and_then(|stem| stem.to_str()) == Some(role.id.as_str())
-            {
-                roles.push(role);
+            match serde_json::from_slice::<AgentRole>(&bytes) {
+                Ok(role) if role.validate().is_ok() && role.id == newer::key_of(&path) => {
+                    roles.push(role);
+                }
+                _ => newer::left_out(Kind::AgentRole, &newer::key_of(&path)),
             }
         }
         roles.sort_by(|left, right| left.id.cmp(&right.id));
@@ -5443,6 +5598,23 @@ pub(super) fn asks_differently(filed: &Brief, new: &Brief) -> bool {
 }
 
 #[cfg(test)]
+pub(super) fn access_token_for_test(now: f64) -> crate::AccessTokenRecord {
+    let secret = "ai6_device_secret_0123456789abcdef";
+    let digest = data_encoding::HEXLOWER.encode(&Sha256::digest(
+        [b"ai6-access-token\0".as_slice(), secret.as_bytes()].concat(),
+    ));
+    crate::AccessTokenRecord::try_new(
+        "e747dbba-9a28-4463-a1ab-e31ed79d8991",
+        digest,
+        "person-007",
+        now,
+        now + 3_600.0,
+        None,
+    )
+    .unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn a_station_id_that_is_no_charge_scope_is_refused() {
@@ -5580,22 +5752,6 @@ mod tests {
             code_tag: None,
             event: None,
         }
-    }
-
-    fn access_token(now: f64) -> crate::AccessTokenRecord {
-        let secret = "ai6_device_secret_0123456789abcdef";
-        let digest = data_encoding::HEXLOWER.encode(&Sha256::digest(
-            [b"ai6-access-token\0".as_slice(), secret.as_bytes()].concat(),
-        ));
-        crate::AccessTokenRecord::try_new(
-            "e747dbba-9a28-4463-a1ab-e31ed79d8991",
-            digest,
-            "person-007",
-            now,
-            now + 3_600.0,
-            None,
-        )
-        .unwrap()
     }
 
     backend_tests!(
@@ -6640,7 +6796,7 @@ mod tests {
         let key = lease.key().to_owned();
         let done = MissionOutcome::bare(true);
         assert!(
-            !registry.refile_lost(&key, &done, true).unwrap(),
+            !registry.refile_lost(&key, &done, true, None).unwrap(),
             "a claimed brief is not filed lost"
         );
         let lapsed = lapse(registry.as_ref(), &key, "operation-01");
@@ -6651,14 +6807,14 @@ mod tests {
         let filed = registry.filed_brief(&key).unwrap().unwrap();
         assert_eq!(filed.state, "failed");
 
-        assert!(registry.refile_lost(&key, &done, true).unwrap());
+        assert!(registry.refile_lost(&key, &done, true, None).unwrap());
         let filed = registry.filed_brief(&key).unwrap().unwrap();
         assert_eq!(
             (filed.state.as_str(), filed.outcome),
             ("done", Some(done.clone()))
         );
         assert!(
-            !registry.refile_lost(&key, &done, false).unwrap(),
+            !registry.refile_lost(&key, &done, false, None).unwrap(),
             "a brief that was settled stays settled"
         );
     }
@@ -7066,7 +7222,7 @@ mod tests {
     fn access_tokens_are_shared_by_registries_and_revocation_is_immediate(store: &dyn Store) {
         let issuer = store.handle();
         let verifier = store.handle();
-        let record = access_token(unix_time().unwrap());
+        let record = access_token_for_test(unix_time().unwrap());
         issuer.store_access_token(&record).unwrap();
         assert_eq!(
             issuer.store_access_token(&record).unwrap_err().kind(),
@@ -7098,7 +7254,7 @@ mod tests {
         let registry = store.handle();
         let verifier = store.handle();
         let now = unix_time().unwrap();
-        let record = access_token(now);
+        let record = access_token_for_test(now);
         let id = record.token_id();
         let digest = record.digest();
         let first = record.expires_at();
@@ -7168,7 +7324,10 @@ mod tests {
         let registry = store.handle();
         let now = unix_time().unwrap();
         let minute = Duration::from_secs(60);
-        let asked = access_token(now).into_builder().asked_ttl(minute).build();
+        let asked = access_token_for_test(now)
+            .into_builder()
+            .asked_ttl(minute)
+            .build();
         let id = asked.token_id();
         assert_eq!(registry.asked_ttl(id).unwrap(), None, "not stored yet");
         registry.store_access_token(&asked).unwrap();
@@ -7669,7 +7828,7 @@ mod tests {
     fn access_tokens_are_stored_by_digest() {
         let root = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(root.path());
-        let record = access_token(unix_time().unwrap());
+        let record = access_token_for_test(unix_time().unwrap());
         registry.store_access_token(&record).unwrap();
         let stored: serde_json::Value = serde_json::from_slice(
             &fs::read(

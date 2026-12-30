@@ -3,6 +3,7 @@
 use std::io;
 
 use super::SqlRegistry;
+use crate::directorates::registry::newer::{self, Kind};
 use crate::directorates::registry::principals::{
     PrincipalRecord, PrincipalStore, merged, parse_principal, principal_bytes, sorted,
 };
@@ -13,12 +14,16 @@ impl PrincipalStore for SqlRegistry {
         let limits = &self.current_limits().principals;
         seen.validate(limits)?;
         self.write(|tx, revision| {
-            let existing = tx
+            let stored = tx
                 .query_opt(
                     "SELECT record FROM ai6_principals WHERE id = $1",
                     &[seen.id.as_str().into()],
                 )?
-                .map(|row| parse_principal(row.text(0)?.as_bytes(), limits))
+                .map(|row| row.text(0))
+                .transpose()?;
+            let existing = stored
+                .as_ref()
+                .map(|text| parse_principal(&seen.id, text.as_bytes(), limits))
                 .transpose()?;
             let fresh = existing.is_none();
             let Some(next) = merged(existing, seen, limits) else {
@@ -34,6 +39,8 @@ impl PrincipalStore for SqlRegistry {
             }
             let text =
                 String::from_utf8(principal_bytes(&next, limits)?).map_err(io::Error::other)?;
+            let text =
+                newer::over_row(Kind::Principal, &seen.id, stored, text, limits.record_bytes);
             tx.execute(
                 "INSERT INTO ai6_principals (id, record, revision) VALUES ($1, $2, $3) \
                  ON CONFLICT (id) DO UPDATE SET record = excluded.record, \
@@ -51,19 +58,27 @@ impl PrincipalStore for SqlRegistry {
                 &[id.into()],
             )
         })?;
-        row.map(|row| parse_principal(row.text(0)?.as_bytes(), &self.current_limits().principals))
-            .transpose()
+        row.map(|row| {
+            parse_principal(
+                id,
+                row.text(0)?.as_bytes(),
+                &self.current_limits().principals,
+            )
+        })
+        .transpose()
     }
 
     fn principals(&self) -> io::Result<Vec<PrincipalRecord>> {
-        let rows = self.read_lone(|tx| tx.query("SELECT record FROM ai6_principals", &[]))?;
+        let rows = self.read_lone(|tx| tx.query("SELECT record, id FROM ai6_principals", &[]))?;
         let mut people = Vec::with_capacity(rows.len());
         for row in rows {
-            if let Ok(person) =
-                parse_principal(row.text(0)?.as_bytes(), &self.current_limits().principals)
-            {
-                people.push(person);
-            }
+            let id = row.text(1)?;
+            let read = parse_principal(
+                &id,
+                row.text(0)?.as_bytes(),
+                &self.current_limits().principals,
+            );
+            people.extend(newer::listed_as(Kind::Principal, &id, read));
         }
         Ok(sorted(people))
     }

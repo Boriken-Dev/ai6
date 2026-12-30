@@ -11,15 +11,21 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use agentic_peer::home;
+use ai6::private_file::open_link_key;
 use cabuya::auth::{self, Identity, Method};
 use cabuya::pairing;
 #[cfg(unix)]
 use clap::Parser as _;
 #[cfg(unix)]
 use coqui_acp_bridge::serve::{self, Serve};
-use coqui_peer_webcrypto::{PeerId, TrustStore};
+use coqui_peer_webcrypto::PeerId;
 use coqui_transport_web::websocket::{Frames, Listener, ServerTls};
 use coqui_transport_web::{Channel as _, Limits};
+
+#[cfg(unix)]
+#[path = "../../ai6/tests/written_state/mod.rs"]
+mod written_state;
 
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -40,7 +46,7 @@ fn free_addr() -> SocketAddr {
 
 fn identity(dir: &Path, name: &str) -> (std::path::PathBuf, String) {
     let path = dir.join(name);
-    let made = Identity::open_or_create(&path, Method::Noise).unwrap();
+    let made = open_link_key(&path, Method::Noise).unwrap();
     (path, made.peer_id().to_string())
 }
 
@@ -183,6 +189,46 @@ fn an_agent_whose_key_is_pinned_carries_acp_lines_both_ways() {
     );
 }
 
+/// A person's link home written before keys and trust were kept through a storage: the key the agent
+/// knows and the agent the store trusts are still those.
+#[cfg(unix)]
+#[test]
+fn a_store_written_before_still_accepts_its_agent_and_no_removed_one() {
+    use written_state::{PERSON, Written};
+    let written = Written::new(PERSON);
+    let (own, store) = (
+        written.path().join("identity-noise"),
+        written.path().join("peers"),
+    );
+    let dial = |server: &Path| {
+        let address = free_addr();
+        serve_echo(server, &written.id("identity-noise").to_string(), address);
+        let mut dial = start(&[
+            "dial",
+            &format!("ws://{address}/"),
+            "--identity",
+            own.to_str().unwrap(),
+            "--trust-store",
+            store.to_str().unwrap(),
+        ]);
+        dial.say(INITIALIZE);
+        dial
+    };
+
+    let accepted = dial(&written.path().join("agent"));
+    let echoed = accepted.lines.recv_timeout(WAIT);
+    assert_eq!(echoed.expect("the agent answered"), INITIALIZE);
+    let (status, _, said) = accepted.finish();
+    assert!(status.success(), "{said:?}");
+
+    let (removed, out, said) = dial(&written.path().join("removed-agent")).finish();
+    assert!(!removed.success(), "{said:?}");
+    assert!(out.is_empty(), "{out:?}");
+    // What the store refuses it writes down as waiting, or nothing: what was there stays as it was.
+    let store = home::store(Some(&store)).unwrap();
+    assert_eq!(store.accepted().unwrap(), written.ids("accepted"));
+}
+
 #[cfg(unix)]
 #[test]
 fn an_agent_proving_another_key_than_the_pinned_one_is_refused_and_nothing_reaches_it() {
@@ -237,7 +283,7 @@ fn pairing_desk(identity: Identity, store: &Path) -> (SocketAddr, String) {
     let address = listener.local_addr().unwrap();
     let desk = pairing::desk().unwrap();
     let pin = desk.show_pin().unwrap().pin.as_str().to_owned();
-    let store = TrustStore::open(store).unwrap();
+    let store = home::store(Some(store)).unwrap();
     thread::spawn(move || {
         loop {
             let Ok(pending) = listener.next(Some(Duration::from_millis(50))) else {
@@ -272,7 +318,7 @@ fn pair_and_check(by_file: bool) -> (tempfile::TempDir, String, String) {
     let keys = tempfile::tempdir().unwrap();
     let (server_path, server_id) = identity(keys.path(), "server");
     let (client_path, _client_id) = identity(keys.path(), "client");
-    let server_identity = Identity::open_or_create(&server_path, Method::Noise).unwrap();
+    let server_identity = open_link_key(&server_path, Method::Noise).unwrap();
     let desk_store = keys.path().join("desk-peers");
     let (address, pin) = pairing_desk(server_identity, &desk_store);
     let store = keys.path().join("peers");
@@ -303,7 +349,7 @@ fn pair_and_check(by_file: bool) -> (tempfile::TempDir, String, String) {
     );
 
     // The key is kept, and the PIN is in no file the command wrote nor anything it said.
-    let kept = TrustStore::open(&store).unwrap();
+    let kept = home::store(Some(&store)).unwrap();
     assert!(kept.is_accepted(&server_id.parse::<PeerId>().unwrap()));
     // The one file with the PIN is the test's own, which hands it to the command.
     for (path, text) in files_under(keys.path()) {
@@ -334,7 +380,7 @@ fn a_key_that_pairing_kept_is_the_one_a_later_dial_may_name_by_the_store() {
     let (keys, server_id, _pin) = pair_and_check(true);
     // The same agent key, now served by the bridge to the client that paired.
     let (server_path, same_id) = (keys.path().join("server"), server_id.clone());
-    let client_id = Identity::open_or_create(&keys.path().join("client"), Method::Noise)
+    let client_id = open_link_key(&keys.path().join("client"), Method::Noise)
         .unwrap()
         .peer_id()
         .to_string();
@@ -364,7 +410,7 @@ fn a_trust_store_that_does_not_hold_the_agent_refuses_it() {
     let address = free_addr();
     serve_echo(&server_path, &client_id, address);
     let empty = keys.path().join("empty-peers");
-    drop(TrustStore::open(&empty).unwrap());
+    std::fs::create_dir(&empty).unwrap();
     let dial = start(&[
         "dial",
         &format!("ws://{address}/"),

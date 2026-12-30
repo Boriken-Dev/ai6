@@ -3,3 +3,4 @@
 # two revisions agree, so each line is a fact about the tree and not a standing exemption.
 #
 #   <repository> <revision of the Dart package> <revision of the Rust crates>
+Boriken-Dev/guatiao 2a46d9bf58be1a592510c432d629303ddfe3eb9d 66e2cbd98226135d48e1f5af10fb2950e689efd2

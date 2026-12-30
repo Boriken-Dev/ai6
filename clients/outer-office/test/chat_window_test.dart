@@ -2,12 +2,14 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:caney/shell.dart' show ShellWords;
+import 'package:caney/testing.dart' show TestWindowOpening;
 import 'package:caney/windows.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
 import 'package:outer_office/assistant/chat_float.dart';
 import 'package:outer_office/assistant/chat_layout.dart';
+import 'package:outer_office/assistant/chat_region.dart';
 import 'package:outer_office/assistant/chat_window.dart';
 import 'package:outer_office/settings/oo_config.dart';
 
@@ -68,20 +70,6 @@ class FakeWindows extends AppWindowList {
   }
 }
 
-/// Windows that draw a frame of the app, [frame], before they answer, as Windows does.
-class _WindowsThatDraw extends FakeWindows {
-  _WindowsThatDraw(this.frame);
-
-  final void Function() frame;
-
-  @override
-  AppWindowHandle? open(WindowRequest request) {
-    final handle = super.open(request);
-    if (opened.length < 5) frame();
-    return handle;
-  }
-}
-
 MoneypennyChat _chat({
   ChatPreferences? preferences,
   bool outlives = false,
@@ -91,7 +79,7 @@ MoneypennyChat _chat({
     controller: AssistantController(token: 't', connect: FakeChannel.new),
     preferences: preferences,
     windowOutlivesPage: outlives,
-    openWindow: chatWindowOpener(app: (home) => home),
+    openWindow: chatWindowOpener(app: (home) => MaterialApp(home: home)),
   );
   if (disposeAfter) addTearDown(chat.dispose);
   return chat;
@@ -157,38 +145,104 @@ void main() {
     expect(chat.layout, ChatLayout.popped);
   });
 
-  testWidgets('a frame drawn while the window opens opens no second one', (
-    tester,
-  ) async {
-    late MoneypennyChat chat;
-    late BuildContext context;
-    final windows = _WindowsThatDraw(() => chat.syncWindow(context));
-    context = await _page(tester, windows);
-    chat = _chat()..windowContext = context;
-    chat.open(focus: false);
-    chat.togglePopOut();
-    expect(windows.opened, hasLength(1));
+  group('where the system draws a frame while it makes a window', () {
+    /// The page with [chat] in it, over the platform's own windows.
+    Future<AppWindows> page(WidgetTester tester, MoneypennyChat chat) async {
+      late AppWindows windows;
+      await tester.pumpWidget(
+        WindowsHost.wrap(
+          MaterialApp(
+            home: Builder(
+              builder: (context) {
+                windows = AppWindows.of(context);
+                return ChatShell(chat: chat, child: const SizedBox());
+              },
+            ),
+          ),
+        ),
+      );
+      return windows;
+    }
 
-    // Bringing her back closes that one, and no other is left.
-    chat.togglePopOut();
-    chat.syncWindow(context);
-    expect(windows.opened.single.isClosed, isTrue);
-    expect(chat.layout, ChatLayout.docked);
-  });
-
-  testWidgets(
-    'a window that is not wanted any more once it is open is closed',
-    (tester) async {
-      late MoneypennyChat chat;
-      final windows = _WindowsThatDraw(() => chat.togglePopOut());
-      final context = await _page(tester, windows);
-      chat = _chat()..windowContext = context;
+    testWidgets('that frame opens no second one', (tester) async {
+      final opening = TestWindowOpening();
+      addTearDown(opening.dispose);
+      final chat = _chat();
+      final windows = await page(tester, chat);
       chat.open(focus: false);
+      await tester.pump();
       chat.togglePopOut();
-      expect(windows.opened.single.isClosed, isTrue);
+      await tester.pumpAndSettle();
+      expect(opening.count, 1);
+      expect(windows.windows, hasLength(1));
+      expect(chat.layout, ChatLayout.popped);
+
+      chat.togglePopOut();
+      await tester.pumpAndSettle();
+      expect(windows.windows, isEmpty);
       expect(chat.layout, ChatLayout.docked);
-    },
-  );
+      expect(opening.count, 1);
+    });
+
+    testWidgets('asked for in a frame of the page it opens once', (
+      tester,
+    ) async {
+      final opening = TestWindowOpening();
+      addTearDown(opening.dispose);
+      final chat = _chat();
+      final windows = await page(tester, chat);
+      chat.open(focus: false);
+      await tester.pump();
+      WidgetsBinding.instance.addPostFrameCallback((_) => chat.togglePopOut());
+      WidgetsBinding.instance.scheduleFrame();
+      await tester.pumpAndSettle();
+      expect(opening.count, 1);
+      expect(windows.windows, hasLength(1));
+      chat.togglePopOut();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('a window not wanted any more once it is made is closed', (
+      tester,
+    ) async {
+      final chat = _chat();
+      final opening = TestWindowOpening(onOpening: chat.togglePopOut);
+      addTearDown(opening.dispose);
+      final windows = await page(tester, chat);
+      chat.open(focus: false);
+      await tester.pump();
+      chat.togglePopOut();
+      await tester.pumpAndSettle();
+      expect(opening.count, 1);
+      expect(windows.windows, isEmpty);
+      expect(chat.layout, ChatLayout.docked);
+    });
+
+    testWidgets('one the person closes while it is made leaves her where she '
+        'was', (tester) async {
+      late AppWindows windows;
+      final opening = TestWindowOpening(
+        onOpening: () => windows.windows.single.close(),
+      );
+      addTearDown(opening.dispose);
+      final chat = _chat();
+      windows = await page(tester, chat);
+      chat.open(focus: false);
+      await tester.pump();
+      chat.togglePopOut();
+      await tester.pumpAndSettle();
+      expect(windows.windows, isEmpty);
+      expect(chat.layout, ChatLayout.docked);
+
+      // The next one is a window like any other.
+      opening.onOpening = null;
+      chat.togglePopOut();
+      await tester.pumpAndSettle();
+      expect(windows.windows, hasLength(1));
+      chat.togglePopOut();
+      await tester.pumpAndSettle();
+    });
+  });
 
   testWidgets('the draft survives opening and closing the window, and closing '
       'it brings the chat back where it was', (tester) async {

@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::factors::{FactorStore, validate_factor_key};
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, hex_digest, invalid_data};
 
 /// The most bytes in a mail's kind.
@@ -441,7 +442,11 @@ impl FileRegistry {
 
     fn read_mail(path: &Path) -> io::Result<Option<GatewayMail>> {
         match fs::read(path) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Ok(bytes) => Ok(newer::listed_as(
+                Kind::Mail,
+                &newer::key_of(path),
+                serde_json::from_slice(&bytes).map_err(io::Error::other),
+            )),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }

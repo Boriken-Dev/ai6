@@ -394,6 +394,45 @@ async fn a_green_ink_proposal_shows_what_the_dialog_shows_and_is_refused_for_wha
 }
 
 #[tokio::test]
+async fn a_question_nobody_answers_is_approved_or_rejected_and_never_sent_back() {
+    let served = served(AssistantConfig::default()).await;
+    let now = crate::unix_timestamp().ok().unwrap();
+    let request = ai6::ApprovalRequest::try_new(
+        "G",
+        ai6::MissionId::try_new("report-1").unwrap(),
+        ai6::RunId::try_new("report").unwrap(),
+        "M",
+        ai6::ActionScope::try_new("decision", "report:1").unwrap(),
+        "May we drop it?",
+        "one",
+        &Default::default(),
+    )
+    .unwrap()
+    .expiring(now, Duration::from_secs(3600));
+    served.registry.request_approval(&request).unwrap();
+    let (mut app, job) = accepted(&served, &served.operator, "Decide.").await;
+    let propose = |change: &'static str, body: serde_json::Value| {
+        let request = json!({"operation_id": "G", "request_id": request.id, "change": change,
+                             "body": body});
+        call_tool(&served, &job.mcp_token, "propose_green_ink", request)
+    };
+    for (change, body) in [
+        ("rework", json!({"note": "why"})),
+        ("say", json!({"text": "why"})),
+    ] {
+        let answer = propose(change, body).await;
+        assert_eq!(answer["isError"], true, "{answer}");
+        assert!(
+            answer.to_string().contains("approve or reject it"),
+            "{answer}"
+        );
+    }
+    let answer = propose("reject", json!({"reason": "why"})).await;
+    assert_eq!(answer["isError"], false, "{answer}");
+    finish(&served, &mut app, &job).await;
+}
+
+#[tokio::test]
 async fn a_green_ink_proposal_is_signed_only_while_the_request_is_what_the_person_was_shown() {
     let served = served(AssistantConfig::default()).await;
     let steady = waiting(&served, "steady", Vec::new());
@@ -1342,6 +1381,7 @@ async fn a_proposal_that_types_a_credential_is_not_made() {
     };
     for (token, refused) in [
         (json!(planted), true),
+        (json!({"provider": "inline", "value": planted}), true),
         (json!({"secret": "team-0451"}), false),
     ] {
         for (tool, input) in [

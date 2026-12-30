@@ -149,6 +149,8 @@ impl BriefMendStore for SqlRegistry {
     // A key is looked up as it is stored, so a row whose key itself is broken is reached too.
     fn glance_at_brief(&self, key: &str) -> io::Result<Option<BriefGlance>> {
         self.read(|tx| {
+            // An earlier schema is refused as one, not said to hold no such brief.
+            tx.records()?;
             let Some((state, plain, claimed_by)) = plain_of(tx, key)? else {
                 return Ok(None);
             };

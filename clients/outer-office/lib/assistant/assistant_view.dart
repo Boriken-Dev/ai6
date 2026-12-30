@@ -1750,7 +1750,7 @@ class _FormViewState extends State<_FormView> {
     if (oldWidget.schema != widget.schema ||
         oldWidget.form != widget.form ||
         oldWidget.value != widget.value) {
-      _model.disposeAfterFrame();
+      _model.dispose();
       _model = ooFormModel(
         schema: widget.schema,
         form: widget.form,

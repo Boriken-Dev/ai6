@@ -253,6 +253,7 @@ pub(super) fn make_earlier(location: &str) {
             tx.batch("DROP TABLE ai6_rec_account_logins")?;
             tx.batch("DROP TABLE ai6_rec_mission_waits")?;
             tx.batch("DROP TABLE ai6_rec_referrals")?;
+            tx.batch("DROP TABLE ai6_rec_report_openings")?;
             make_old(
                 tx,
                 &[
@@ -283,6 +284,7 @@ pub(super) fn make_version_3(location: &str) {
             tx.batch("DROP TABLE ai6_rec_account_logins")?;
             tx.batch("DROP TABLE ai6_rec_mission_waits")?;
             tx.batch("DROP TABLE ai6_rec_referrals")?;
+            tx.batch("DROP TABLE ai6_rec_report_openings")?;
             let made = [
                 "ai6_records_stops",
                 "ai6_records_lifetimes",

@@ -39,8 +39,7 @@ use ai6::directorates::registry::assessments::{
 use ai6::directorates::registry::backend::*;
 use ai6::directorates::registry::knowledge::ReportQuery;
 use ai6::directorates::registry::reports::{
-    ReportClearance, ReportFiler, ReportFilter, ReportLinkKind, ReportScope, ReportState,
-    is_known_kind,
+    ReportClearance, ReportFiler, ReportFilter, ReportScope, ReportState, is_known_kind,
 };
 use ai6::wire::assistant_events::RouteView;
 pub(crate) use ai6::wire::reports::FiledReport;
@@ -548,6 +547,19 @@ pub(crate) struct SightRefused<'a> {
 pub(crate) struct RevisionConflict {
     pub(crate) error: String,
     pub(crate) revision: u64,
+}
+
+/// [`shown`], with what was asked about `report` and what a person last rejected of it, as one
+/// Report is answered.
+fn shown_alone(
+    registry: &dyn RegistryBackend,
+    reader: &PersonReader,
+    report: &ai6::directorates::registry::reports::Report,
+    now: f64,
+) -> ReportView {
+    let mut view = shown(registry, reader, report);
+    assessments::show_questions(registry, &mut view, report, now);
+    view
 }
 
 /// `report` as `reader` may see it, with its source's reliability beside the content.
@@ -1132,7 +1144,7 @@ pub(crate) async fn show(
         if report.is_known() && sight(&reader, &report, &reader.rules()) != ReportSight::Content {
             return Err(missing());
         }
-        let shown = shown(registry.as_ref(), &reader, &report);
+        let shown = shown_alone(registry.as_ref(), &reader, &report, now);
         if shown.sight() == ReportSight::Markings {
             return Err(refused_with(
                 StatusCode::FORBIDDEN,
@@ -1142,39 +1154,9 @@ pub(crate) async fn show(
                 },
             ));
         }
-        Ok(Json(with_referral(registry.as_ref(), shown, now)))
+        Ok(Json(shown))
     })
     .await
-}
-
-/// `view` with what its charge said of the question it referred, when it is assessed `decision`
-/// and its content is shown.
-fn with_referral(registry: &dyn RegistryBackend, mut view: ReportView, now: f64) -> ReportView {
-    let ReportView::Content(content) = &mut view else {
-        return view;
-    };
-    let asked = content
-        .assessment
-        .as_ref()
-        .is_some_and(|assessment| assessment.verdict == "decision");
-    let request = content
-        .links
-        .iter()
-        .rev()
-        .find(|link| link.kind == ReportLinkKind::Decision);
-    if let (true, Some(request), Some(operation)) = (asked, request, content.scope.operation()) {
-        content.referred = registry
-            .approval(operation, &request.id, now)
-            .and_then(|status| match status {
-                Some(status) => ai6::referral_of(registry, &status),
-                None => Ok(None),
-            })
-            .unwrap_or_else(|error| {
-                tracing::warn!(%error, "what a charge said of a referred question was not read");
-                None
-            });
-    }
-    view
 }
 
 /// The order a Report's fields come in as frontmatter: what it is, who said it and how far to
@@ -1597,7 +1579,7 @@ pub(crate) async fn assess(
             agent: "person",
         };
         match assessments::assess(registry.as_ref(), &assessment, &context) {
-            Ok(report) => Ok(Json(shown(registry.as_ref(), &reader, &report))),
+            Ok(report) => Ok(Json(shown_alone(registry.as_ref(), &reader, &report, at))),
             Err(error) => Err(store_refusal(&error)),
         }
     })
@@ -1709,14 +1691,14 @@ pub(crate) async fn reopen(
     let at = unix_timestamp()?;
     blocking(move || {
         controlled(registry.as_ref(), &reader, &id)?;
-        match assessments::reopen(
+        match assessments::reopen_by_person(
             registry.as_ref(),
             &id,
             &reader.person.id,
             &request.reason,
             at,
         ) {
-            Ok(report) => Ok(Json(shown(registry.as_ref(), &reader, &report))),
+            Ok(report) => Ok(Json(shown_alone(registry.as_ref(), &reader, &report, at))),
             Err(error) if error.to_string().contains("open already") => {
                 Err(refused(StatusCode::CONFLICT, error.to_string()))
             }

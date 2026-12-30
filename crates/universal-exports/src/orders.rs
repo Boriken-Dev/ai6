@@ -186,8 +186,7 @@ fn settle_claim(
             "its Station still answers: use `mission cancel`",
         )));
     }
-    let run = registry
-        .latest_run(key)?
+    let run = ai6::directorates::registry::store::window_run(registry, key, key)?
         .and_then(|record| record.provider_id);
     let outcome = ai6::MissionOutcome::Failed(ai6::Ended {
         mission_id: Some(key.to_owned()),
@@ -197,7 +196,7 @@ fn settle_claim(
         station: Some(lease.station().to_owned()),
         ..ai6::Ended::default()
     });
-    if !finish_claimed(registry, &lease, false, &outcome)? {
+    if !finish_claimed(registry, &lease, false, &outcome, None)? {
         return Ok(Err(refused("the Mission has no claim")));
     }
     Ok(Ok(SettledMission {
@@ -224,18 +223,26 @@ pub(crate) fn station_answers(
 }
 
 /// Files the claim `lease` holds with `outcome`, done when `ok`; `false` when no brief is
-/// claimed under it any more.
+/// claimed under it any more, or when `run`, the Run the outcome is of, did not answer the
+/// window it is claimed for.
 pub(crate) fn finish_claimed(
     registry: &dyn RegistryBackend,
     lease: &ai6::Lease,
     ok: bool,
     outcome: &ai6::MissionOutcome,
+    run: Option<&str>,
 ) -> std::io::Result<bool> {
     let Some(brief) = registry.read_claimed(lease.key())? else {
         return Ok(false);
     };
-    registry.finish(&brief, outcome, ok, None, Some(lease.station()))?;
-    Ok(true)
+    let station = Some(lease.station());
+    match run {
+        Some(run) => registry.finish_run(&brief, outcome, ok, None, station, run),
+        None => {
+            registry.finish(&brief, outcome, ok, None, station)?;
+            Ok(true)
+        }
+    }
 }
 
 #[cfg(test)]

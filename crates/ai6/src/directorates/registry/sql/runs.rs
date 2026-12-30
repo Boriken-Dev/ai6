@@ -787,13 +787,14 @@ impl RunStore for SqlRegistry {
     fn settle_results(
         &self,
         mission_id: &str,
+        window: Option<&str>,
         latest: &RunResult,
         earlier: &RunResult,
     ) -> io::Result<usize> {
         self.write(|tx, _| {
             hold(tx)?;
             let all = mission_records(tx, mission_id)?;
-            let changed = settle_results(all, latest, earlier, &self.current_limits().runs);
+            let changed = settle_results(all, window, latest, earlier, &self.current_limits().runs);
             for record in &changed {
                 put_run(tx, record, &self.current_limits().runs)?;
             }

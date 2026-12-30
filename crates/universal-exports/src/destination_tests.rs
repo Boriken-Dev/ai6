@@ -138,7 +138,8 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
             "base_url": {"type": "string"},
             "timeout": {"type": "integer"},
             "port": {"type": "integer"},
-            "allow_http": {"type": "boolean"}
+            "allow_http": {"type": "boolean"},
+            "lost": {"$ref": "#/$defs/Nowhere"}
         }}}]});
     let secret = |id: &str| {
         json!({"id": id, "name": id, "version": "0", "digest": "", "kinds": ["ai6_secret"],
@@ -148,7 +149,8 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
             "tokens": {"type": "array", "items": {"type": "string", "x-sensitive": true}},
             "server": {"type": "string"},
             "port": {"type": "integer"},
-            "tries": {"type": "integer"}
+            "tries": {"type": "integer"},
+            "lost": {"$ref": "#/$defs/Nowhere"}
         }}})
     };
     // A safe house and a handler made for these tests: no provider of this repository marks a secret in an
@@ -159,7 +161,8 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
             "token": {"type": "string", "x-sensitive": true, "x-section": section},
             "opener": {"type": "string", "x-sensitive": true, "x-section": section},
             "password_note": {"type": "string", "x-section": section},
-            "remote": {"type": "string", "x-section": section}
+            "remote": {"type": "string", "x-section": section},
+            "lost": {"$ref": "#/$defs/Nowhere", "x-section": section}
         }}})
     };
     // Its schema says which setting names a variable and which say where the variable's value goes.
@@ -172,6 +175,13 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
             "x-section": "operation"},
         "page": {"type": "integer", "default": 50, "x-section": "operation"}
     }}});
+    // A handler as `acp` is: its environment is an open table, whose keys no schema declares.
+    let acp = json!({"id": "acp", "name": "acp", "version": "0", "digest": "",
+        "kinds": ["ai6_agent_handler"], "schema": {"type": "object", "properties": {
+            "command": {"type": "string", "x-section": "agent"},
+            "token_file": {"type": "string", "x-section": "agent"},
+            "env": {"type": "object", "additionalProperties": {"type": "string"}, "x-section": "agent"}
+    }}});
     let handler = json!({"id": "claude", "name": "claude", "version": "0", "digest": "",
         "kinds": ["ai6_agent_handler"], "schema": {"type": "object", "properties": {}}});
     served
@@ -183,7 +193,7 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
                     marked("vaulted", "ai6_safehouse", "operation"),
                     marked("tracker", "ai6_source", "operation"),
                     marked("link", "host_exec", "theater"),
-                    forge,
+                    forge, acp,
                     marked("marked", "ai6_agent_handler", "agent")]}))
             .unwrap(),
         )

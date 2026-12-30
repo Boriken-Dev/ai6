@@ -12,6 +12,9 @@
 //! - A charge's turn (the Cable server it is given names a `verify_mission` tool): it decides every
 //!   Mission whose ID the prompt names `done`, as a charge that has read the work would.
 //!
+//! Resumed, it first ends a turn of its own, as Claude Code 2.1.358 does for a background task the last
+//! run left unfinished: a `result` that answers no message, before the one that waits is started.
+//!
 //! A line it receives and sends is appended to `standin-state/log.txt`, so a failed test can say
 //! what it was asked. It signs in to nothing.
 #![allow(clippy::print_stdout, reason = "a program of the stream-json dialect")]
@@ -57,6 +60,10 @@ fn uuid() -> String {
 
 struct Session {
     id: String,
+    /// The conversation is one of before, which this program was started with.
+    resumed: bool,
+    /// The `uuid` of the message being answered.
+    asked: Value,
     started: bool,
     turns: u64,
 }
@@ -98,8 +105,26 @@ impl Session {
                 line.extend(extra.clone());
             }
         }
+        result["user_message_uuids"] = json!([self.asked]);
         emit(&assistant);
         emit(&result);
+    }
+
+    /// Says where the message being answered is: `queued`, then `started`.
+    fn message_is(&self, state: &str) {
+        emit(
+            &json!({"type": "command_lifecycle", "command_uuid": self.asked, "state": state,
+            "uuid": uuid(), "session_id": self.id}),
+        );
+    }
+
+    /// The end of a turn nobody asked for, with nothing said in it.
+    fn end_own_turn(&self) {
+        emit(
+            &json!({"type": "result", "subtype": "success", "is_error": false, "num_turns": 0,
+            "result": "", "stop_reason": null, "origin": {"kind": "task-notification"},
+            "uuid": uuid(), "session_id": self.id}),
+        );
     }
 }
 
@@ -114,6 +139,7 @@ fn main() {
         return;
     }
     log(&format!("start {args:?}"));
+    let resumed = args.iter().any(|arg| arg.starts_with("--resume="));
     let id = args
         .iter()
         .find_map(|arg| {
@@ -123,6 +149,8 @@ fn main() {
         .map_or_else(uuid, str::to_owned);
     let mut session = Session {
         id,
+        resumed,
+        asked: Value::Null,
         started: false,
         turns: 0,
     };
@@ -140,7 +168,10 @@ fn main() {
                     Session::answer(id, &json!({}));
                 }
             }
-            Some("user") => turn(&mut session, &text_of(&message)),
+            Some("user") => {
+                session.asked = message["uuid"].clone();
+                turn(&mut session, &text_of(&message));
+            }
             _ => {}
         }
     }
@@ -165,13 +196,19 @@ fn text_of(message: &Value) -> String {
 
 fn turn(session: &mut Session, prompt: &str) {
     session.turns += 1;
+    session.message_is("queued");
     if !session.started {
         session.started = true;
         emit(&json!({"type": "system", "subtype": "init",
             "cwd": std::env::current_dir().unwrap_or_default().to_string_lossy(),
             "session_id": session.id, "tools": [], "mcp_servers": [], "model": MODEL,
-            "permissionMode": "default", "claude_code_version": VERSION, "uuid": uuid()}));
+            "permissionMode": "default", "claude_code_version": VERSION, "uuid": uuid(),
+            "capabilities": ["msg_lifecycle_v1"]}));
+        if session.resumed {
+            session.end_own_turn();
+        }
     }
+    session.message_is("started");
     let cable = std::env::var("AI6_CABLE_MCP_URL")
         .ok()
         .zip(std::env::var("AI6_CABLE_MCP_TOKEN").ok());

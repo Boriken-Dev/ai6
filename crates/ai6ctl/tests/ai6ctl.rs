@@ -730,6 +730,11 @@ async fn green_ink_shows_what_a_charge_recommends_and_why_a_question_is_parked()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs_f64();
+    let mut rejection = ai6::Rejection::default();
+    rejection.request = "green-ink-earlier".to_owned();
+    rejection.by = "ana".to_owned();
+    rejection.at = 1_000.0;
+    rejection.note = Some("keep\nit".to_owned());
     let refer = |key: &str, asked_at: f64| {
         let request = ai6::ApprovalRequest::try_new(
             "operation-01",
@@ -748,7 +753,8 @@ async fn green_ink_shows_what_a_charge_recommends_and_why_a_question_is_parked()
         let why = Some("clients still\ncall it");
         let referring = Referring::new(reject, why, enact, OnExpiry::Park).unwrap();
         let by = "charge:operation:operation-01";
-        let referral = Referral::new(request.id.clone(), "operation-01", key, by, &referring);
+        let mut referral = Referral::new(request.id.clone(), "operation-01", key, by, &referring);
+        referral.rejected = Some(rejection.clone());
         registry.keep_referral(&referral).unwrap();
         registry.request_approval(&request).unwrap();
         request.id
@@ -762,7 +768,8 @@ async fn green_ink_shows_what_a_charge_recommends_and_why_a_question_is_parked()
                 &lapsed,
                 now - 60.0,
                 now,
-                "the switch is off"
+                "the switch is off",
+                None,
             )
             .unwrap()
     );
@@ -777,19 +784,72 @@ async fn green_ink_shows_what_a_charge_recommends_and_why_a_question_is_parked()
     let row: Vec<&str> = waiting[1].split('\t').collect();
     assert_eq!(
         row.len(),
-        12,
+        14,
         "a text of its own makes no column: {waiting:?}"
     );
     assert_eq!((row[0], row[6], row[7]), (waits.as_str(), "park", "reject"));
     assert_eq!(row[9], "charge:operation:operation-01");
     assert!(row[10].contains("clients still"), "{waiting:?}");
     assert!(row[11].contains("default_on_expiry"), "{waiting:?}");
+    assert_eq!(row[12], "ana at 1000: keep\u{fffd}it");
+    assert_eq!(row[13], "-", "its charge answers");
 
     let expired = run(&["--expired"]).await;
     let row: Vec<&str> = expired[1].split('\t').collect();
     assert_eq!((row[0], row[7]), (lapsed.as_str(), "reject"));
     assert_eq!(row[8], "charge:operation:operation-01");
     assert_eq!(row[9], "the switch is off");
+    assert_eq!(row[10], "ana at 1000: keep\u{fffd}it");
+
+    // A question about a Report that no charge of the Operation referred: nobody would answer.
+    let request = ai6::ApprovalRequest::try_new(
+        "operation-01",
+        ai6::MissionId::try_new("report-person").unwrap(),
+        ai6::RunId::try_new("report").unwrap(),
+        "M",
+        ai6::ActionScope::try_new("decision", "report:person").unwrap(),
+        "May we keep it?",
+        "person",
+        &Default::default(),
+    )
+    .unwrap()
+    .expiring(now, Duration::from_secs(60));
+    registry.request_approval(&request).unwrap();
+    let waiting = run(&[]).await;
+    let row = waiting
+        .iter()
+        .find(|row| row.starts_with(&request.id))
+        .unwrap();
+    assert!(
+        row.ends_with("approve or reject it, and your note goes with it"),
+        "{row}"
+    );
+    for args in [
+        [
+            "green-ink",
+            "rework",
+            &request.id,
+            "--operation",
+            "operation-01",
+            "--note",
+            "why",
+        ]
+        .as_slice(),
+        [
+            "green-ink",
+            "say",
+            &request.id,
+            "--operation",
+            "operation-01",
+            "why",
+        ]
+        .as_slice(),
+    ] {
+        let output = ai6ctl(server.clone(), Some(token.clone()), args).await;
+        assert!(!output.status.success());
+        let said = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(said.contains("approve or reject it"), "{said}");
+    }
     let _ = shutdown.send(());
 }
 
@@ -1460,7 +1520,7 @@ async fn green_ink_is_listed_signed_refused_and_revoked_and_class_authorisations
     assert_eq!(
         waiting[0],
         "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON\t\
-         RECOMMENDED_BY\tRECOMMENDED_WHY\tPARKS_BECAUSE"
+         RECOMMENDED_BY\tRECOMMENDED_WHY\tPARKS_BECAUSE\tREJECTED_BEFORE\tNO_REWORK"
     );
     assert_eq!(waiting.len(), 3, "{waiting:?}");
     let main_row = waiting
@@ -1471,7 +1531,7 @@ async fn green_ink_is_listed_signed_refused_and_revoked_and_class_authorisations
         main_row.starts_with(&format!(
             "{}\tmission-007\t007\tpush\torigin:refs/heads/main\t",
             main.id
-        )) && main_row.ends_with("\tpark\t-\tthe release branch is green\t-\t-\t-"),
+        )) && main_row.ends_with("\tpark\t-\tthe release branch is green\t-\t-\t-\t-\t-"),
         "a request that names no mode is parked, with nothing recommended: {main_row}"
     );
 

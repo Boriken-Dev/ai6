@@ -63,7 +63,8 @@ pub(super) fn sync_run_record(state: &DaemonState, mission_id: &str) -> bool {
         Ok(_) | Err(RunError::Ended) => {
             agents::count_mission(state, mission_id, hold.number);
             if is_terminal_state(mission.state) {
-                standing::settle_earlier_runs(state, mission_id, mission.state);
+                let over = RunResult::new(ai6_diptel::word_of(&mission.state));
+                standing::settle_window(state, mission_id, Some(&hold.id), &over);
             }
             true
         }

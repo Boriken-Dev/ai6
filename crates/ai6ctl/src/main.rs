@@ -1965,6 +1965,9 @@ struct WaitingStep {
     /// What the charge that referred the question says of it.
     #[serde(default)]
     referred: Option<Referred>,
+    /// Why `rework` and `say` are refused for it, when they are.
+    #[serde(default)]
+    words_refused: Option<String>,
 }
 
 /// What a charge says of a question it referred. Its words are data, printed plain.
@@ -1977,6 +1980,32 @@ struct Referred {
     parks_because: Option<String>,
     #[serde(default)]
     parked_because: Option<String>,
+    /// The last question about the same Report a person rejected.
+    #[serde(default)]
+    rejected: Option<RejectedBefore>,
+}
+
+/// Who rejected an earlier question, when and their note.
+#[derive(Debug, Deserialize)]
+struct RejectedBefore {
+    by: String,
+    at: f64,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+/// An earlier rejection of what `referred` asks about, as `BY at UNIX: NOTE`, or `-`.
+fn rejected_before(referred: Option<&Referred>) -> String {
+    referred
+        .and_then(|referred| referred.rejected.as_ref())
+        .map_or_else(
+            || "-".to_owned(),
+            |rejected| {
+                let note = rejected.note.as_deref().map(plain);
+                let note = note.map_or_else(String::new, |note| format!(": {note}"));
+                format!("{} at {:.0}{note}", plain(&rejected.by), rejected.at)
+            },
+        )
 }
 
 /// The value, printed plain, or `-`.
@@ -6417,7 +6446,7 @@ fn unix_now() -> f64 {
 
 fn print_waiting(steps: &[WaitingStep]) {
     println!(
-        "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON\tRECOMMENDED_BY\tRECOMMENDED_WHY\tPARKS_BECAUSE"
+        "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tON_EXPIRY\tRECOMMENDED\tREASON\tRECOMMENDED_BY\tRECOMMENDED_WHY\tPARKS_BECAUSE\tREJECTED_BEFORE\tNO_REWORK"
     );
     for step in steps {
         let referred = step.referred.as_ref();
@@ -6437,7 +6466,7 @@ fn print_waiting(steps: &[WaitingStep]) {
             plain(&step.reason)
         };
         println!(
-            "{}\t{}\t{}\t{kind}\t{target}\t{:.0}\t{}\t{}\t{reason}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{kind}\t{target}\t{:.0}\t{}\t{}\t{reason}\t{}\t{}\t{}\t{}\t{}",
             plain(&step.id),
             plain(&step.mission),
             plain(&step.agent),
@@ -6447,19 +6476,21 @@ fn print_waiting(steps: &[WaitingStep]) {
             or_dash(referred.map(|referred| referred.by.as_str())),
             or_dash(referred.and_then(|referred| referred.reason.as_deref())),
             or_dash(referred.and_then(|referred| referred.parks_because.as_deref())),
+            rejected_before(referred),
+            or_dash(step.words_refused.as_deref()),
         );
     }
 }
 
 fn print_expired(lapsed: &[Decided]) {
     println!(
-        "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRED_UNIX\tREASON\tRECOMMENDED\tRECOMMENDED_BY\tPARKED_BECAUSE"
+        "REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRED_UNIX\tREASON\tRECOMMENDED\tRECOMMENDED_BY\tPARKED_BECAUSE\tREJECTED_BEFORE"
     );
     for decided in lapsed {
         let referred = decided.referred.as_ref();
         let step = &decided.request;
         println!(
-            "{}\t{}\t{}\t{}\t{}\t{:.0}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{:.0}\t{}\t{}\t{}\t{}\t{}",
             plain(&step.id),
             plain(&step.mission),
             plain(&step.agent),
@@ -6470,6 +6501,7 @@ fn print_expired(lapsed: &[Decided]) {
             or_dash(step.recommended.as_deref()),
             or_dash(referred.map(|referred| referred.by.as_str())),
             or_dash(referred.and_then(|referred| referred.parked_because.as_deref())),
+            rejected_before(referred),
         );
     }
 }

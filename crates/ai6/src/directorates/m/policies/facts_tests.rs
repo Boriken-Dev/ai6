@@ -849,6 +849,32 @@ fn a_credential_written_as_a_value_in_a_records_provider_settings_is_a_fact_nami
         ]
     );
 
+    // One the `inline` provider holds is said wherever it stands: a record takes it in any setting.
+    let inline = guatiao::Map::from_iter([
+        ("provider", guatiao::Value::from("inline")),
+        ("value", guatiao::Value::from("held-text")),
+    ]);
+    let mut maker = crate::directorates::m::theaters::EphemeralAccess::new("maker");
+    maker.config = ChosenSettings::new().with("mode", inline.clone());
+    theaters
+        .insert(Theater::new("made", TheaterAccess::Ephemeral(maker)))
+        .unwrap();
+    let mut transport = TransportAccess::new("remote-shell");
+    transport.config = ChosenSettings::new().with("mode", inline);
+    theaters
+        .insert(Theater::new("other", TheaterAccess::Transport(transport)))
+        .unwrap();
+    let facts = RecordFacts::of(&Roster::builder().build().unwrap(), &theaters, None);
+    assert_eq!(
+        facts.inline_credentials,
+        [
+            "theater.box.passphrase",
+            "theater.made.mode",
+            "theater.other.mode"
+        ]
+    );
+    assert!(!format!("{facts:?}").contains("held-text"));
+
     let clean = StationFacts::default().with_record_credentials(
         &Roster::builder().build().unwrap(),
         &Theaters::default(),

@@ -2217,7 +2217,8 @@ failed turn that leaves nothing in either service's journal is in the log, with 
 
 Text is kept as it was sent, since that is what an audit needs. Secrets do not reach the log:
 the person's access token and her tool token are no part of an entry, and wherever either
-appears in text or arguments it is replaced with `[redacted]`. A credential she types into a provider's settings in a
+appears in text or arguments it is replaced with `[redacted]`, also where it
+arrives across two pieces of an answer. A credential she types into a provider's settings in a
 record she proposes is `<redacted>` in the call's arguments, and the proposal is not made
 ([A credential typed into a provider's settings](access.md#a-credential-typed-into-a-providers-settings)); one a person
 writes in a message to her is text, and is kept. A writer of its own stores

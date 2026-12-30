@@ -693,12 +693,16 @@ pub(crate) async fn refused_by_policy(
 }
 
 /// Why `definition` names settings that are not those of the provider it chose, against what the
-/// hosts report; `None` when it is fine, or when the family has no form to judge it by.
+/// hosts report, or why it holds a secret a record does not take; `None` when it is fine, or when the family has no
+/// form to judge it by.
 pub(super) async fn provider_refusal(
     gateway: &Gateway,
     record: ConfigRecord,
     definition: &StoredRecord,
 ) -> Result<Option<String>, ApiError> {
+    if let Some(refused) = crate::config_secrets::inline_refusal(record, definition) {
+        return Ok(Some(refused));
+    }
     // Kept once made: a form reads its record's type many times over, and an apply judges many records.
     let schema = crate::config_secrets::family_schema(record);
     let Some(schema) = Option::as_ref(&schema) else {

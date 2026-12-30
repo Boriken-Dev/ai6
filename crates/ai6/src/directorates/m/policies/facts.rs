@@ -12,7 +12,7 @@ use guatiao::{FromValue, Map, Schema, ToValue, TryAsRef, Value};
 use crate::bounds::Seconds;
 use crate::directorates::m::assistant::{AssistantSettings, NetworkPolicy};
 use crate::directorates::m::config::{SignInProvider, UnexRecord};
-use crate::directorates::m::provider_secrets::SecretBearing;
+use crate::directorates::m::provider_secrets::{SecretBearing, inline_places, is_inline};
 use crate::directorates::m::roster::Roster;
 use crate::directorates::m::source_instance::Reopen;
 use crate::directorates::m::theaters::{TheaterAccess, Theaters};
@@ -361,7 +361,8 @@ impl PoolFacts {
 }
 
 /// The texts under `value`, a provider's configuration, that hold a credential written as a value: a
-/// setting named like one (or listed in `listed`) that is a text and not a reference to a secret. `path` leads to
+/// setting named like one (or listed in `listed`) that is a text and not a reference to a secret, and any setting that
+/// writes one with the `inline` provider. `path` leads to
 /// `value`; each found is `path.key`, a name and never the text. `broad` also takes a setting called `key` or
 /// ending `_key` for one (the `unex` record's), which a Source's or a transport's settings have for other things.
 fn inline_texts(
@@ -377,6 +378,10 @@ fn inline_texts(
         let reference = (entries.len() == 2 && text_at("provider") && text_at("key"))
             || (entries.len() == 1 && text_at("secret"));
         if reference {
+            return;
+        }
+        if is_inline(entries) {
+            found.push(path.to_owned());
             return;
         }
         for entry in entries.iter() {
@@ -600,14 +605,23 @@ impl RecordFacts {
             }
         }
         for theater in theaters.reachable() {
-            if let TheaterAccess::Transport(access) = &theater.access {
-                inline_texts(
+            match &theater.access {
+                TheaterAccess::Transport(access) => inline_texts(
                     &format!("theater.{}", theater.id),
                     access.config.value(),
                     &[],
                     false,
                     &mut found,
-                );
+                ),
+                // No secret is read into these settings, so only one written with `inline` is looked for.
+                TheaterAccess::Ephemeral(access) => found.extend(
+                    table(&access.config)
+                        .map(inline_places)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|place| format!("theater.{}.{place}", theater.id)),
+                ),
+                _ => {}
             }
         }
         let ids: Vec<String> = roster.agent_ids().map(str::to_owned).collect();
@@ -644,7 +658,8 @@ fn table(settings: &ChosenSettings) -> Option<&Map> {
     TryAsRef::<Map>::try_as_ref(settings.value())
 }
 
-/// Adds to `found` each text of `settings`, those `place` holds, that `schema` marks a secret.
+/// Adds to `found` each setting of `settings`, those `place` holds, that `schema` marks a secret, or does not declare
+/// and that is named as one, and that holds it as a text; of one whose declaration leads nowhere, with that.
 fn marked_texts(
     place: &str,
     schema: Option<&Value>,
@@ -655,15 +670,10 @@ fn marked_texts(
         return;
     };
     let bearing = SecretBearing {
-        schema: Some(schema),
-        listed: &[],
+        schemas: &[schema],
+        ..SecretBearing::default()
     };
-    found.extend(
-        bearing
-            .literal_paths(settings)
-            .iter()
-            .map(|(path, _)| format!("{place}.{}", path.join("."))),
-    );
+    found.extend(bearing.told_places(place, settings));
 }
 
 /// The facts about Station sealing trust and identity status.

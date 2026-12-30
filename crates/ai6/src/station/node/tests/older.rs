@@ -9,7 +9,7 @@ use std::thread;
 use bohio_client::Open;
 use bohio_client::connect::Opener;
 use bohio_client::relay::{Relay, relay_with};
-use cabuya::auth::{self, Sealed};
+use cabuya::auth;
 use cabuya::mux::{Limits as MuxLimits, LinkState, Mux, Side};
 use coqui_transport::{Channel, Failure};
 use coqui_transport_web::Limits as TransportLimits;
@@ -17,7 +17,7 @@ use coqui_transport_web::websocket::{Frames, Listener, ServerTls};
 
 use super::*;
 use crate::station::node::gateway::{self, NodeGateway, ThroughGateway};
-use crate::station::older_links;
+use crate::station::older_links::{self, Proven};
 use crate::wire::link::{
     BOHIO_NODE, DOCUMENT_PATH, GUATIAO_MEDIA_TYPE, LinkDocument, NODE_OFFER_PATH, NodeHello, Offer,
     Relayed, Transport, Welcome, decode, encode,
@@ -85,8 +85,7 @@ fn an_older_client_reads_what_the_node_grants_it() {
     let socket = TcpStream::connect(node.tcp_address().unwrap()).unwrap();
     let channel = bohio_client::link::stream(socket, &settings).unwrap();
     let length = settings.record_length(proof.method());
-    let established = auth::prove_out(&proof, &channel, WAIT, length).unwrap();
-    let sealed = Sealed::new(&channel, established.session);
+    let (_, sealed) = Proven::prove(true, Side::Dialed, &proof, &channel, WAIT, length).unwrap();
     let (opener, opens) = Opener::pair(&settings);
     let ((), streams) = older_links::older(&sealed, Side::Dialed, |near| {
         thread::scope(|scope| {
@@ -127,8 +126,8 @@ fn an_older_node_answers_what_this_station_asks_it() {
         let (behind, settings) = (&behind, &settings);
         let serving = scope.spawn(move || {
             let length = settings.record_length(answering.method());
-            let established = auth::prove(&answering, &answered, WAIT, length).unwrap();
-            let sealed = Sealed::new(&answered, established.session);
+            let (_, sealed) =
+                Proven::prove(true, Side::Answered, &answering, &answered, WAIT, length).unwrap();
             let ((), streams) = older_links::older(&sealed, Side::Answered, |near| {
                 Mux::run(near, Side::Answered, settings.limits(), None, |mux| {
                     thread::scope(|scope| {
@@ -262,9 +261,9 @@ fn reached_through_a_gateway(older: bool) -> usize {
         .unwrap();
     let limits = MuxLimits::default();
     let length = proof.method().record_length(MAX_MESSAGE);
-    let established = auth::prove(&proof, &channel, WAIT, length).unwrap();
-    assert_eq!(established.peer, id, "the node proves its node key");
-    let sealed = Sealed::new(&channel, established.session);
+    let (peer, sealed) =
+        Proven::prove(older, Side::Answered, &proof, &channel, WAIT, length).unwrap();
+    assert_eq!(peer, id, "the node proves its node key");
     let hello: NodeHello = decode(&sealed.receive(Some(WAIT)).unwrap().unwrap()).unwrap();
     assert_eq!(hello.station, "hq");
     let welcome = Welcome {

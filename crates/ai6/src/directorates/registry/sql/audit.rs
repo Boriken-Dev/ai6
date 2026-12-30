@@ -148,7 +148,26 @@ fn asked(query: &AuditQuery) -> io::Result<Filter> {
     Ok(filter)
 }
 
+/// Writes the entry of an act in the transaction of the act, unless one of its ID is there.
+pub(super) fn say(tx: &mut Tx<'_>, said: &AuditRow) -> io::Result<()> {
+    let records = tx.records()?;
+    if records.get(&TABLE, &[said.id.as_str().into()])?.is_none() {
+        records.insert(&TABLE, said)?;
+    }
+    Ok(())
+}
+
 impl SqlRegistry {
+    /// `entry` as a row, checked against the bounds of the log.
+    pub(super) fn audit_row(&self, entry: &AuditRecord) -> io::Result<AuditRow> {
+        let entry = entry.within_bound();
+        entry.validate()?;
+        if !bounded(entry.as_ref(), self.current_limits().audit.record_bytes)? {
+            return Err(invalid_data("audit entry exceeds the size limit"));
+        }
+        AuditRow::of(&entry)
+    }
+
     /// Removes the entries before `before`, their copies in the table the move kept with them,
     /// and answers how many entries went.
     fn remove_audit_before(&self, tx: &mut Tx<'_>, before: Timestamp) -> io::Result<u64> {
@@ -203,12 +222,7 @@ impl AuditStore for SqlRegistry {
         let limits = &self.current_limits().audit;
         let mut rows = Vec::with_capacity(entries.len());
         for entry in entries {
-            let entry = entry.within_bound();
-            entry.validate()?;
-            if !bounded(entry.as_ref(), limits.record_bytes)? {
-                return Err(invalid_data("audit entry exceeds the size limit"));
-            }
-            rows.push(AuditRow::of(&entry)?);
+            rows.push(self.audit_row(entry)?);
         }
         // The retention is counted from the newest entry; an instant before the year 0 has
         // nothing before it to remove.

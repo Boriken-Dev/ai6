@@ -882,6 +882,52 @@ api_key = "sk-inline-canary-7"
         );
     }
 
+    /// A setting its kind declares by a reference that leads nowhere is no credential: a pool that allows none written in
+    /// the record takes it and its provider is given it as a setting. The view hides it, and a finding says why.
+    #[test]
+    fn a_setting_whose_declaration_leads_nowhere_reaches_the_accounts_provider_and_is_shown_nowhere()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "claude",
+            false,
+            r#"
+[pool.gw.account.lost]
+provider = "test_gateway_accounts"
+kind = "test-gateway"
+secret = "gw-lost"
+[pool.gw.account.lost.settings]
+base_url = "http://127.0.0.1:1"
+lost = "planted-lost-0451"
+"#,
+        );
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        handed_over(&state, "lost").expect("it is a setting like any other");
+        let (catalog, broker) = super::super::super::credentials::listing_broker(&state).unwrap();
+        let pool = catalog.pool("gw").unwrap();
+        let account = pool.get("lost").unwrap();
+        super::super::super::provided::usage(&state, &broker, pool, account, "usage-lost", None)
+            .expect("the provider answers");
+        let asked = account_testing::asked_of("gw/lost");
+        assert_eq!(asked[0].lost.as_deref(), Some("planted-lost-0451"));
+        assert!(!asked[0].credentials.contains_key("lost"));
+
+        let (settings, _) = super::super::super::provided::view(&state, account).unwrap();
+        assert_eq!(settings.get_str("lost"), Some("<redacted>"));
+        assert_eq!(settings.get_str("base_url"), Some("http://127.0.0.1:1"));
+        let said = super::super::super::provided::inline_credential_facts(
+            &state.plugins,
+            state.station.credentials.catalog(),
+        );
+        let [said] = &said[..] else {
+            panic!("{said:?}");
+        };
+        assert!(
+            said.starts_with("gw.lost.lost (") && said.contains("leads nowhere"),
+            "{said}"
+        );
+    }
+
     #[test]
     fn an_http_address_beyond_this_machine_is_a_finding_of_the_default_policy() {
         let root = tempfile::tempdir().unwrap();

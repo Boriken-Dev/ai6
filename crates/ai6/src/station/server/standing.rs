@@ -11,7 +11,7 @@ use crate::directorates::registry::bona_fides::Origin;
 use crate::directorates::registry::outcome::MissionOutcome;
 use crate::directorates::registry::runs::{RunRecord, RunResult, RunStatus, RunUpdate};
 use crate::directorates::registry::sleepers::{window_label, window_of};
-use crate::directorates::registry::store::{AuditRecord, Brief};
+use crate::directorates::registry::store::{AuditRecord, Brief, recorded_window};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::{AgentResume, AgentStart, RunId};
 
@@ -464,40 +464,66 @@ pub(super) fn attempt_failed(state: &DaemonState, brief: &Brief, outcome: &Missi
 pub(super) fn recovered_failed(state: &DaemonState, key: &str) {
     if let Ok(Some(filed)) = state.intake.filed_brief(key) {
         // The Mission is failed, so no Run of it may go on reporting work or a retry.
-        settle_failed_runs(state, &filed.brief.key(), filed.outcome.as_ref());
+        let reason = filed.outcome.as_ref().and_then(MissionOutcome::reason);
+        fail_runs(state, &filed.brief.key(), None, reason.map(str::to_owned));
         if let Some(outcome) = &filed.outcome {
             attempt_failed(state, &filed.brief, outcome);
         }
     }
 }
 
-/// Gives the Runs of a Mission the Registry filed failed the results that say so: the latest
-/// `failed` with the outcome's reason, the earlier ones `abandoned`.
-fn settle_failed_runs(state: &DaemonState, mission_id: &str, outcome: Option<&MissionOutcome>) {
-    let reason = outcome.and_then(MissionOutcome::reason).map(str::to_owned);
-    fail_runs(state, mission_id, reason);
+/// Ends the results of a Mission's closed Runs that still report work, because its window failed:
+/// the window's latest `failed` with `reason`, the earlier ones `abandoned`. `run` is as for
+/// [`settle_window`].
+pub(super) fn fail_runs(
+    state: &DaemonState,
+    mission_id: &str,
+    run: Option<&str>,
+    reason: Option<String>,
+) {
+    let latest = RunResult::new(MissionState::Failed).reason(reason);
+    settle_window(state, mission_id, run, &latest);
 }
 
-/// Ends the results of a Mission's closed Runs that still report work, because the Mission is
-/// failed: the latest `failed` with `reason`, the earlier ones `abandoned`.
-pub(super) fn fail_runs(state: &DaemonState, mission_id: &str, reason: Option<String>) {
-    if let Err(error) = state.intake.settle_results(
-        mission_id,
-        &RunResult::new(MissionState::Failed).reason(reason),
-        &RunResult::new(MissionState::Abandoned).reason(Some(SUPERSEDED.to_owned())),
-    ) {
+/// Gives the closed Runs of a Mission that still report work the results of a window that is
+/// over: `latest` to the last Run of that window, `abandoned` to those before it. The window is
+/// [`window_answered`]'s.
+pub(super) fn settle_window(
+    state: &DaemonState,
+    mission_id: &str,
+    run: Option<&str>,
+    latest: &RunResult,
+) {
+    let settled = window_answered(state, mission_id, run).and_then(|window| {
+        let earlier = RunResult::new(MissionState::Abandoned).reason(Some(SUPERSEDED.to_owned()));
+        state
+            .intake
+            .settle_results(mission_id, window.as_deref(), latest, &earlier)
+    });
+    if let Err(error) = settled {
         tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
     }
 }
 
-/// Ends the results of the earlier Runs of a Mission that is over, which a lost or replaced Run
-/// left reporting `queued` or `working`; the Run that ended it already says how.
-pub(super) fn settle_earlier_runs(state: &DaemonState, mission_id: &str, over: MissionState) {
-    let latest = RunResult::new(ai6_diptel::word_of(&over));
-    let earlier = RunResult::new(MissionState::Abandoned).reason(Some(SUPERSEDED.to_owned()));
-    if let Err(error) = state.intake.settle_results(mission_id, &latest, &earlier) {
-        tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
+/// The window the closed Runs of a Mission are settled for, as they record it: the one `run`
+/// answered, or without a Run the one the Mission's brief is for.
+pub(super) fn window_answered(
+    state: &DaemonState,
+    mission_id: &str,
+    run: Option<&str>,
+) -> std::io::Result<Option<String>> {
+    if let Some(run) = run
+        && let Some(record) = state.intake.run(run)?
+    {
+        return Ok(record.window);
     }
+    Ok(match state.intake.filed_brief(mission_id)? {
+        Some(filed) => recorded_window(&filed.brief).map(str::to_owned),
+        None => state
+            .intake
+            .latest_run(mission_id)?
+            .and_then(|record| record.window),
+    })
 }
 
 /// A run a later window takes the place of.
@@ -844,11 +870,22 @@ mod tests {
 
     /// [`standing_state`], the Sleeper's prompt saying how [`testing::MockStandingHandler`] goes.
     fn order_state(root: &std::path::Path, prompt: &str, resume: bool) -> DaemonState {
+        equipped_state(root, prompt, resume, "[]")
+    }
+
+    /// [`order_state`], whose Sleeper names `loadouts`, a TOML list.
+    fn equipped_state(
+        root: &std::path::Path,
+        prompt: &str,
+        resume: bool,
+        loadouts: &str,
+    ) -> DaemonState {
         let mut state = test_state(
             root,
             &format!(
                 "[operation.G.sleepers.nightly]\nschedule = \"0 3 * * *\"\ntitle = \"Tidy\"\n\
-                 prompt = \"{prompt}\"\nagent = \"007\"\nstanding = true\nresume = {resume}\n"
+                 prompt = \"{prompt}\"\nagent = \"007\"\nstanding = true\nresume = {resume}\n\
+                 loadouts = {loadouts}\n"
             ),
             "[agent.007]\nhandler = \"mock-standing\"\n",
         );
@@ -888,18 +925,16 @@ mod tests {
 
     /// Fires the window at `window` and runs its run to its end; the standing Mission.
     async fn run_window(state: &DaemonState, window: i64, warned: &mut BTreeSet<String>) -> String {
-        assert_eq!(
-            fire_due_sleepers(
-                state.intake.as_ref(),
-                &state.roster,
-                "test",
-                window + 60,
-                warned
-            ),
-            1,
-            "window {}",
-            window_label(window)
+        let none = Default::default();
+        let catalog = state.station.credentials.catalog().unwrap_or(&none);
+        let fired = crate::station::sources::fire_due_sleepers_with(
+            state.intake.as_ref(),
+            (&state.roster, catalog),
+            "test",
+            window + 60,
+            warned,
         );
+        assert_eq!(fired, 1, "window {}", window_label(window));
         run_attempt(state).await
     }
 
@@ -1748,6 +1783,67 @@ mod tests {
             gate.is_exposed(),
             "a source a Run read itself stays: {sources:?}"
         );
+        stop(&state);
+    }
+
+    /// A window told of other people's comments starts exposed, so what an exposed Run may not hold
+    /// is not issued to it.
+    #[cfg(feature = "cables-mcp")]
+    #[tokio::test]
+    async fn a_window_told_of_comments_is_exposed_before_its_credentials_are_issued() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = equipped_state(root.path(), "Tidy the tree.", false, "[\"007\"]");
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .loadouts(
+                crate::directorates::q::LoadoutCatalog::from_text(
+                    crate::bootstrap::format::Format::Toml,
+                    "[loadout.007]\nsecrets = [\"forge-token\"]\n",
+                )
+                .unwrap()
+                .into_builder()
+                .default_secret_provider("fake-secrets")
+                .build(),
+            )
+            .build();
+        let mut warned = BTreeSet::new();
+        let mission = run_window(&state, FIRST, &mut warned).await;
+        let comment = crate::directorates::registry::mission_issues::IssueReply {
+            id: "c-1".to_owned(),
+            mission_id: mission.clone(),
+            tracker: "gh".to_owned(),
+            item: "o/r#1".to_owned(),
+            author_id: "1".to_owned(),
+            author: "ann".to_owned(),
+            body: "please also fix the docs".to_owned(),
+            created: "2026-10-26T00:00:00Z".to_owned(),
+            state: crate::directorates::registry::mission_issues::ReplyState::Ignored,
+            operator: false,
+            dropped: None,
+        };
+        assert!(state.intake.store_issue_reply(&comment).unwrap());
+        run_window(&state, FIRST + DAY, &mut warned).await;
+
+        let briefed: Vec<String> = testing::BRIEFS
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(of, _)| *of == mission)
+            .map(|(_, context)| context.join("\n"))
+            .collect();
+        let withheld = "withheld these secrets from its environment: forge-token";
+        assert!(!briefed[0].contains(withheld), "{}", briefed[0]);
+        assert!(briefed[1].contains("please also fix the docs"));
+        assert!(briefed[1].contains(withheld), "{}", briefed[1]);
+        let ran = runs(&state, &mission);
+        let sources = |run: &RunRecord| -> Vec<String> {
+            let exposures = run.exposure.iter();
+            exposures.map(|each| each.source.clone()).collect()
+        };
+        assert_eq!(sources(&ran[0]), [""; 0]);
+        assert_eq!(sources(&ran[1]), ["issue:gh"]);
         stop(&state);
     }
 

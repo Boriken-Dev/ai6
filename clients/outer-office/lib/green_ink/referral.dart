@@ -1,8 +1,56 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../held/held_briefs_page.dart' show revealInvisible;
+import '../shell/oo_freshness.dart';
 import '../widgets/oo_fact.dart';
 import '../widgets/oo_principals.dart';
+
+/// A question a person rejected: who, when and their note.
+@immutable
+class QuestionRejection {
+  const QuestionRejection({required this.by, required this.at, this.note});
+
+  /// `person:ID`, or the ID alone.
+  final String by;
+
+  /// Unix seconds.
+  final double at;
+  final String? note;
+
+  /// The `rejected` of `json`, when there is one.
+  static QuestionRejection? of(Map<String, dynamic> json) {
+    final rejected = json['rejected'];
+    if (rejected is! Map<String, dynamic>) return null;
+    return QuestionRejection(
+      by: rejected['by'] as String,
+      at: (rejected['at'] as num).toDouble(),
+      note: rejected['note'] as String?,
+    );
+  }
+}
+
+/// Who rejected an earlier question about the same Report, when and why.
+class RejectionFacts extends StatelessWidget {
+  const RejectionFacts(this.rejection, {super.key});
+
+  final QuestionRejection rejection;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      OoFact.of(
+        'Rejected before by',
+        Wrap(
+          spacing: 6,
+          children: [OoPrincipalBadge(rejection.by), OoTime(rejection.at)],
+        ),
+      ),
+      if (rejection.note case final note?)
+        OoFact.of('Their note', SelectableText(revealInvisible(note))),
+    ],
+  );
+}
 
 /// What the charge that referred a question says of it: what it recommends the person who decides
 /// to do, why, and what becomes of the question if no one decides it.
@@ -15,6 +63,7 @@ class QuestionReferral {
     this.reason,
     this.parksBecause,
     this.parkedBecause,
+    this.rejected,
   });
 
   /// `charge:operation:ID`.
@@ -35,6 +84,9 @@ class QuestionReferral {
   /// Why it is parked now, when it is.
   final String? parkedBecause;
 
+  /// The last question about the same Report a person rejected.
+  final QuestionRejection? rejected;
+
   /// The `referred` of `json`, which a gateway of an earlier build does not send.
   static QuestionReferral? of(Map<String, dynamic> json) {
     final referred = json['referred'];
@@ -46,6 +98,7 @@ class QuestionReferral {
       reason: referred['reason'] as String?,
       parksBecause: referred['parks_because'] as String?,
       parkedBecause: referred['parked_because'] as String?,
+      rejected: QuestionRejection.of(referred),
     );
   }
 
@@ -93,6 +146,7 @@ class ReferralFacts extends StatelessWidget {
         if (referral.parksBecause case final why?)
           OoFact('Parked then because', revealInvisible(why)),
       ],
+      if (referral.rejected case final rejected?) RejectionFacts(rejected),
     ],
   );
 }

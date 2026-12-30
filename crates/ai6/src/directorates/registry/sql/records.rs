@@ -4,6 +4,7 @@ use std::io;
 
 use super::{SqlRegistry, bounded_json};
 use crate::directorates::m::roster::AgentRole;
+use crate::directorates::registry::newer::{self, Kind};
 use crate::directorates::registry::store::{AgentRoleStore, invalid_data, validate_registry_key};
 
 impl AgentRoleStore for SqlRegistry {
@@ -57,11 +58,10 @@ impl AgentRoleStore for SqlRegistry {
         })?;
         let mut roles = Vec::with_capacity(rows.len());
         for row in rows {
-            if let Ok(role) = serde_json::from_str::<AgentRole>(&row.text(1)?)
-                && role.validate().is_ok()
-                && role.id == row.text(0)?
-            {
-                roles.push(role);
+            let id = row.text(0)?;
+            match serde_json::from_str::<AgentRole>(&row.text(1)?) {
+                Ok(role) if role.validate().is_ok() && role.id == id => roles.push(role),
+                _ => newer::left_out(Kind::AgentRole, &id),
             }
         }
         Ok(roles)

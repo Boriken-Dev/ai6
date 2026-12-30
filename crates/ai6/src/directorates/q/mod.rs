@@ -8,6 +8,8 @@ mod sandbox;
 mod secrets;
 
 pub mod ephemeral;
+#[cfg(feature = "daemon")]
+pub(crate) mod guacara;
 pub mod host;
 pub mod inline_seal;
 pub mod loadout_check;
@@ -24,8 +26,6 @@ pub mod outbound;
 pub mod overlays;
 pub mod provision;
 pub mod safehouse;
-#[cfg(feature = "daemon")]
-pub(crate) mod guacara;
 #[cfg(feature = "daemon")]
 pub mod sealing;
 pub mod secret_kind;

@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::limits::ContextLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, hex_digest, invalid_data, safe_component};
 use crate::bounds::Limit;
 
@@ -249,8 +250,10 @@ impl FileRegistry {
             if path.extension().is_none_or(|extension| extension != "json") {
                 continue;
             }
-            if let Ok(Some(record)) = read_record(&path) {
-                records.push((path, record));
+            match read_record(&path) {
+                Ok(Some(record)) => records.push((path, record)),
+                Ok(None) => {}
+                Err(_) => newer::left_out(Kind::Context, &newer::key_of(&path)),
             }
         }
         Ok(records)
@@ -260,9 +263,11 @@ impl FileRegistry {
 /// A context's record (`.json`), without its content.
 fn read_record(path: &Path) -> io::Result<Option<RunContext>> {
     match fs::read(path) {
-        Ok(bytes) if bytes.len() <= 64 * 1024 => serde_json::from_slice::<RunContext>(&bytes)
-            .map(Some)
-            .map_err(|error| invalid_data(format!("invalid Run context: {error}"))),
+        Ok(bytes) if bytes.len() <= 64 * 1024 => {
+            newer::read::<RunContext>(Kind::Context, &newer::key_of(path), &bytes)
+                .map(Some)
+                .map_err(|error| invalid_data(format!("invalid Run context: {error}")))
+        }
         Ok(_) => Err(invalid_data("a Run context's record is too large")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),

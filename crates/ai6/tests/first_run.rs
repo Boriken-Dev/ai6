@@ -400,6 +400,21 @@ fn stopped_run(host: &Host, file: &str) -> u32 {
     })
 }
 
+/// The work is where the Operation says: a branch of the repository it was registered for.
+fn assert_committed(host: &Host, file: &str) {
+    let work = Command::new("git")
+        .arg("-C")
+        .arg(&host.repository)
+        .args(["log", "--all", "--name-only", "--format="])
+        .output()
+        .unwrap();
+    let work = String::from_utf8_lossy(&work.stdout).into_owned();
+    assert!(
+        work.lines().any(|held| held == file),
+        "the repository holds no {file} on any branch: {work:?}"
+    );
+}
+
 #[test]
 fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_killed_station() {
     let host = Host::new();
@@ -470,18 +485,7 @@ fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_kille
     until(&host, "the first Mission to be verified", || {
         settled(&host, &token, &first)
     });
-    // Its work is where the Operation says: a branch of the repository it was registered for.
-    let work = Command::new("git")
-        .arg("-C")
-        .arg(&host.repository)
-        .args(["log", "--all", "--name-only", "--format="])
-        .output()
-        .unwrap();
-    let work = String::from_utf8_lossy(&work.stdout).into_owned();
-    assert!(
-        work.lines().any(|file| file == "first.txt"),
-        "the repository holds no first.txt on any branch: {work:?}"
-    );
+    assert_committed(&host, "first.txt");
 
     // 4. A second Mission: its Run is killed in the middle and it recovers by itself.
     let second = file_mission(
@@ -496,6 +500,8 @@ fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_kille
         "the second Mission to recover and be verified",
         || settled(&host, &token, &second),
     );
+    // The stand-in ends a turn of its own when it is resumed: the Mission ends at the work, not there.
+    assert_committed(&host, "second.txt");
 
     // 5. A third: the Station is killed in the middle; started again, it goes on.
     let third = file_mission(
@@ -511,6 +517,7 @@ fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_kille
     until(&host, "the third Mission to go on and be verified", || {
         settled(&host, &token, &third)
     });
+    assert_committed(&host, "third.txt");
 
     // 6. Nothing is left behind.
     for mission in [&first, &second, &third] {

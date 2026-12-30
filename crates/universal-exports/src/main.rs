@@ -403,8 +403,22 @@ fn install_logging() {
         .init();
 }
 
+/// The stack Linux gives a main thread. Windows gives one 1 MB, which a debug build overflows.
+const COMMAND_STACK: usize = 8 * 1024 * 1024;
+
+fn main() -> ExitCode {
+    std::thread::Builder::new()
+        // The name a panic's message gives.
+        .name("main".to_owned())
+        .stack_size(COMMAND_STACK)
+        .spawn(command_line)
+        .expect("the thread of the command line starts")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn command_line() -> ExitCode {
     install_logging();
     let cli = Cli::parse();
     if let Some(Command::Config { command }) = &cli.command {
@@ -2286,8 +2300,9 @@ fn provider_config(
             let mut built = settings.value().clone();
             if let Some(map) = ai6::guatiao::TryAsMut::<ai6::guatiao::Map>::try_as_mut(&mut built) {
                 ai6::directorates::m::provider_secrets::SecretBearing {
-                    schema: plugins.config_schema(provider),
+                    schemas: plugins.config_schema(provider).as_slice(),
                     listed: &record.secret_fields,
+                    own: &[],
                 }
                 .resolve(map, &|reference| {
                     read_reference(plugins, catalog, reference)

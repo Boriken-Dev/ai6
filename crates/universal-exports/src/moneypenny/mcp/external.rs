@@ -116,6 +116,9 @@ pub(crate) struct Session {
     /// Whether it made a proposal, which its end then withdraws.
     #[serde(default)]
     proposed: bool,
+    /// A newer version stored it with a field this one does not know: it can be ended, and lets nobody in.
+    #[serde(skip)]
+    newer: bool,
 }
 
 impl Session {
@@ -125,7 +128,9 @@ impl Session {
 }
 
 fn parse(text: &str) -> Option<Session> {
-    serde_json::from_str(text).ok()
+    let (mut session, newer) = ai6::directorates::registry::read_past::<Session>(text)?;
+    session.newer = newer;
+    Some(session)
 }
 
 /// Runs `work` on the blocking pool against the Registry.
@@ -196,6 +201,7 @@ impl Assistant {
             sign_in: crate::access_token_digest(bearer),
             expires_at,
             proposed: false,
+            newer: false,
         };
         let id = session.id().to_owned();
         let text = serde_json::to_string(&session).map_err(|_| ApiError::internal())?;
@@ -312,7 +318,7 @@ impl Assistant {
         let _ = on_registry(gateway, move |registry| {
             registry.factor_update(SESSIONS, &key, &mut |held| {
                 Ok(match held.and_then(parse) {
-                    Some(mut session) if !session.proposed => {
+                    Some(mut session) if !session.proposed && !session.newer => {
                         session.proposed = true;
                         FactorChange::Put(serde_json::to_string(&session)?)
                     }
@@ -330,7 +336,7 @@ impl Assistant {
         let held = on_registry(gateway, move |registry| registry.factor_get(SESSIONS, &key))
             .await?
             .and_then(|text| parse(&text))
-            .filter(|session| session.digest == digest);
+            .filter(|session| session.digest == digest && !session.newer);
         let Some(session) = held else {
             return Ok(Found::Unknown);
         };

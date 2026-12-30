@@ -11,6 +11,7 @@ use crate::directorates::q::secret_kind::{
     SecretAsk, SecretLeaseAsk, SecretLeased, SecretProvider, SecretProviderOffers, SecretRead,
 };
 use crate::directorates::q::{LoadoutCatalog, SecretError, SecretLeaseRequest};
+use crate::directorates::registry::sources::{Source, SourceBatch, SourcePoll};
 use crate::station::plugins::Plugins;
 
 const PLANTED: &str = "pl4nted-s3cret-value";
@@ -151,6 +152,10 @@ struct DoorVaultConfig {
     /// Where it is.
     #[schema(title = "Address")]
     address: Option<String>,
+    /// Declared by a definition the schema does not hold.
+    #[schema(title = "Lost")]
+    #[map(default)]
+    lost: crate::station::plugins::account_testing::Lost,
 }
 
 /// A vault whose own credential is marked in the lesser of the two ways: it answers with it.
@@ -166,7 +171,10 @@ struct DoorVault(String);
 
 impl From<DoorVaultConfig> for DoorVault {
     fn from(config: DoorVaultConfig) -> Self {
-        Self(config.way_in)
+        Self(match <&str>::try_from(&config.lost.0) {
+            Ok(lost) => format!("{}+{lost}", config.way_in),
+            Err(_) => config.way_in,
+        })
     }
 }
 
@@ -208,13 +216,36 @@ impl SecretProvider for Greedy {
 
 impl SecretProviderOffers for Greedy {}
 
+/// A Source that marks `way_in` a secret and quotes it in what it says of a poll that failed.
+#[derive(guatiao::Provider, Debug, Clone)]
+#[provider(
+    Source,
+    id = "test-quoting-source",
+    name = "Quoting source",
+    crate = ::guatiao,
+    config = DoorVaultConfig
+)]
+struct QuotingSource(String);
+
+impl From<DoorVaultConfig> for QuotingSource {
+    fn from(config: DoorVaultConfig) -> Self {
+        Self(config.way_in)
+    }
+}
+
+impl Source for QuotingSource {
+    fn poll(&self, _request: SourcePoll) -> Result<SourceBatch, ProviderError> {
+        Err(refused(&format!("GET /items?key={} answered 401", self.0)))
+    }
+}
+
 mod library {
-    use super::{DoorVault, Greedy, ListVault, TestVault};
+    use super::{DoorVault, Greedy, ListVault, QuotingSource, TestVault};
 
     guatiao::local_providers!(
         id = "ai6-test-secret-library",
         version = "0.0.0",
-        providers = [TestVault, ListVault, DoorVault, Greedy]
+        providers = [TestVault, ListVault, DoorVault, Greedy, QuotingSource]
     );
 }
 
@@ -410,6 +441,84 @@ fn a_credential_marked_only_write_only_works_as_it_is_and_is_a_finding() {
     assert!(line.contains("secret_provider.door.way_in"), "{line}");
     assert!(line.contains("saving the record"), "{line}");
     assert!(!line.contains(PLANTED), "{line}");
+}
+
+/// What a setting declared by a reference that leads nowhere holds reaches its provider as it is written, and from the
+/// secret a save moved it into; a finding names the written one and says why.
+#[test]
+fn a_provider_is_given_a_setting_whose_declaration_leads_nowhere() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("kept"), PLANTED).unwrap();
+    let (desk, catalog) = desk_of(
+        "[loadout.007]\nsecrets = ['typed', 'moved']\n\
+         [secret_provider.door]\nprovider = 'test-door-vault'\nway_in = { secret = 'way' }\n\
+         lost = 'pl4nted-s3cret-value'\n\
+         [secret_provider.shut]\nprovider = 'test-door-vault'\nway_in = { secret = 'way' }\n\
+         lost = { secret = 'kept' }\n\
+         [secret.way]\nprovider = 'file'\nkey = 'kept'\n\
+         [secret.kept]\nprovider = 'file'\nkey = 'kept'\nmoved_from = 'secret_provider:global/shut/lost'\n\
+         [secret.typed]\nprovider = 'door'\nkey = 'x'\n\
+         [secret.moved]\nprovider = 'shut'\nkey = 'x'\n",
+    );
+    let desk = desk.into_builder().secrets_dir(dir.path()).build();
+    let plugins = plugins();
+    assert_eq!(desk.check_providers(&plugins), Vec::<String>::new());
+    let broker = desk.broker(
+        &plugins,
+        &catalog,
+        crate::bounds::TimeLimit::UNBOUNDED,
+        None,
+    );
+    let names = ["typed".to_owned(), "moved".to_owned()];
+    let lease = broker
+        .lease_names(catalog.entry("007").unwrap(), &names, request())
+        .unwrap();
+    for name in ["typed", "moved"] {
+        assert_eq!(
+            lease.expose(name, str::to_owned).unwrap(),
+            format!("{PLANTED}+{PLANTED}"),
+            "{name}"
+        );
+    }
+    let (roster, theaters) = Default::default();
+    let written = super::super::provided::written_credential_facts(
+        &plugins,
+        Some(&catalog),
+        (&roster, &theaters),
+    );
+    let [written] = &written[..] else {
+        panic!("{written:?}");
+    };
+    assert!(
+        written.starts_with("secret_provider.door.lost (") && written.contains("leads nowhere"),
+        "{written}"
+    );
+
+    // A handler and a Source are given one as a secret provider is, a table of settings too.
+    desk.serve_records(&plugins);
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join("operations.toml"),
+        "[operation.G.sources.desk]\nprovider = 'test-door-vault'\nway_in = 'w'\nlost = { rows = [{ name = 'n' }] }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        config.path().join("agents.toml"),
+        "[agent.007]\nhandler = 'test-door-vault'\nhandler_settings = { way_in = 'w', lost = { provider = 'p', key = 'k' } }\n",
+    )
+    .unwrap();
+    let files = crate::FileProvider::new(config.path());
+    let snapshot = crate::directorates::m::config::ConfigProvider::load(&files, "").unwrap();
+    assert!(snapshot.refused.is_empty(), "{:?}", snapshot.refused);
+    let source = &snapshot.roster.operation("G").unwrap().sources["desk"].settings;
+    let handler = &snapshot.roster.agent(None, "007").unwrap().handler_settings;
+    for settings in [source, handler] {
+        let given = plugins
+            .settings_for_runner("test-door-vault", settings)
+            .unwrap()
+            .settings;
+        assert_eq!(given.get("lost"), settings.get("lost"));
+    }
 }
 
 #[test]
@@ -748,8 +857,11 @@ fn a_records_settings_are_given_the_secrets_they_name() {
     );
     let desk = desk.into_builder().secrets_dir(dir.path()).build();
     let plugins = plugins();
-    let given =
-        |settings: &ChosenSettings| plugins.settings_for_runner("test-door-vault", settings);
+    let given = |settings: &ChosenSettings| {
+        plugins
+            .settings_for_runner("test-door-vault", settings)
+            .map(|given| given.settings)
+    };
 
     let sources = &snapshot.roster.operation("G").unwrap().sources;
     let agent = |id: &str| snapshot.roster.agent(None, id).unwrap();
@@ -789,6 +901,55 @@ fn a_records_settings_are_given_the_secrets_they_name() {
     let written = agent("009").routes[0].handler_settings.value().clone();
     let loose = ChosenSettings::from_value(&written).unwrap();
     assert_eq!(given(&loose).unwrap(), loose);
+}
+
+/// What a Source says of a poll that failed has the secrets read for it replaced before it is cut to the desk's
+/// limit, so no part of one is kept either.
+#[test]
+fn a_failed_poll_quotes_no_secret_its_settings_name() {
+    use crate::directorates::m::roster::Roster;
+    use crate::directorates::registry::store::FileRegistry;
+    use crate::station::limits::SourceLimits;
+    use crate::station::sources::{PollBoard, SourceDesk, build_source};
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("kept"), PLANTED).unwrap();
+    let config = tempfile::tempdir().unwrap();
+    std::fs::write(
+        config.path().join("operations.toml"),
+        "[operation.G]\nintake = 'direct'\n[operation.G.sources.desk]\n\
+         provider = 'test-quoting-source'\nway_in = { secret = 'kept' }\n",
+    )
+    .unwrap();
+    let roster = Roster::read_dir(config.path()).unwrap();
+    let (desk, _) = desk_of("[secret.kept]\nprovider = 'file'\nkey = 'kept'\n");
+    let desk = desk.into_builder().secrets_dir(dir.path()).build();
+    let plugins = plugins();
+    desk.serve_records(&plugins);
+
+    let half = "GET /items?key=".len() + PLANTED.len() / 2;
+    for (bytes, whole) in [(4096, true), (half as u64, false)] {
+        let board = Arc::new(PollBoard::default());
+        let limits = SourceLimits {
+            error_bytes: crate::Limit::at(bytes),
+            ..SourceLimits::default()
+        };
+        let registry = tempfile::tempdir().unwrap();
+        SourceDesk::new("station-a", limits)
+            .board(board.clone())
+            .run_with(
+                &roster,
+                &FileRegistry::open(registry.path()),
+                &|provider, settings| build_source(&plugins, provider, settings),
+                &|_, _| Err("no tracker".to_owned()),
+            );
+        let polls = board.snapshot();
+        assert_eq!(polls.len(), 1, "{polls:?}");
+        let error = &polls[0].1.failed.as_ref().expect("the poll failed").error;
+        assert!(!error.contains(&PLANTED[..4]), "{error}");
+        assert!(error.contains("GET /items"), "{error}");
+        assert_eq!(error.contains("[redacted] answered 401"), whole, "{error}");
+    }
 }
 
 /// A credential typed into a setting whose schema marks it, under a name that says nothing, is a finding in every record

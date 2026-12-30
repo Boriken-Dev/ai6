@@ -69,6 +69,7 @@ pub(super) struct View {
 fn moving(steps: Vec<String>, goes: Map) -> Naming {
     Naming {
         secret: None,
+        written: None,
         steps,
         told: Some(Told {
             goes: Goes {

@@ -4,7 +4,8 @@
 use std::io;
 
 use super::db::Tx;
-use super::{SqlRegistry, from_json, to_json};
+use super::{SqlRegistry, to_json};
+use crate::bounds::Limit;
 use crate::directorates::registry::mission_issues::{
     IssueLink, IssueProposal, IssueQuestion, IssueReply, IssueSnapshot, IssueTables, LinkState,
     MissionIssueStore, OutboxEntry, OutboxSettle, OutboxState, QuestionState, ReplyState, adopt_in,
@@ -13,6 +14,8 @@ use crate::directorates::registry::mission_issues::{
     set_branch_in, set_snapshot_in, set_status_in, settle_in, settle_question_in, store_reply_in,
     unlink_in,
 };
+use crate::directorates::registry::newer::{self, Kind};
+use crate::directorates::registry::store::invalid_data;
 
 /// The two tables, inside one transaction at `revision`.
 struct SqlTables<'a, 'b> {
@@ -27,44 +30,27 @@ impl IssueTables for SqlTables<'_, '_> {
                 "SELECT links FROM ai6_mission_issues WHERE mission_id = $1",
                 &[mission.into()],
             )?
-            .map(|row| from_json(&row.text(0)?, "linked issues"))
+            .map(|row| from_row(Kind::IssueLinks, mission, &row.text(0)?))
             .transpose()
             .map(Option::unwrap_or_default)
     }
 
     fn all_links(&mut self) -> io::Result<Vec<IssueLink>> {
-        let rows = self.tx.query("SELECT links FROM ai6_mission_issues", &[])?;
-        let mut all = Vec::new();
-        for row in rows {
-            if let Ok(links) = from_json::<Vec<IssueLink>>(&row.text(0)?, "linked issues") {
-                all.extend(links);
-            }
-        }
-        Ok(all)
+        self.all(Kind::IssueLinks, "ai6_mission_issues", "links")
     }
 
     fn put_links(&mut self, mission: &str, links: &[IssueLink]) -> io::Result<()> {
-        self.tx.execute(
-            "INSERT INTO ai6_mission_issues (mission_id, links, revision) VALUES ($1, $2, $3) \
-             ON CONFLICT (mission_id) DO UPDATE SET links = excluded.links, \
-             revision = excluded.revision",
-            &[
-                mission.into(),
-                to_json(&links)?.into(),
-                self.revision.into(),
-            ],
-        )?;
-        Ok(())
+        self.put(
+            Kind::IssueLinks,
+            "ai6_mission_issues",
+            "links",
+            mission,
+            links,
+        )
     }
 
     fn outbox(&mut self) -> io::Result<Vec<OutboxEntry>> {
-        let rows = self.tx.query("SELECT record FROM ai6_issue_outbox", &[])?;
-        let mut all = Vec::with_capacity(rows.len());
-        for row in rows {
-            if let Ok(entry) = from_json::<OutboxEntry>(&row.text(0)?, "outbox entry") {
-                all.push(entry);
-            }
-        }
+        let mut all: Vec<OutboxEntry> = self.records(Kind::IssueOutbox, "ai6_issue_outbox")?;
         all.sort_by(|a, b| a.at.total_cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
         Ok(all)
     }
@@ -74,6 +60,12 @@ impl IssueTables for SqlTables<'_, '_> {
             .ok()
             .and_then(|value| value.as_str().map(str::to_owned))
             .unwrap_or_default();
+        let text = self.kept(
+            Kind::IssueOutbox,
+            "SELECT record FROM ai6_issue_outbox WHERE id = $1",
+            &entry.id,
+            to_json(entry)?,
+        )?;
         self.tx.execute(
             "INSERT INTO ai6_issue_outbox (id, state, record, revision) VALUES ($1, $2, $3, $4) \
              ON CONFLICT (id) DO UPDATE SET state = excluded.state, record = excluded.record, \
@@ -81,7 +73,7 @@ impl IssueTables for SqlTables<'_, '_> {
             &[
                 entry.id.as_str().into(),
                 state.into(),
-                to_json(entry)?.into(),
+                text.into(),
                 self.revision.into(),
             ],
         )?;
@@ -95,39 +87,49 @@ impl IssueTables for SqlTables<'_, '_> {
     }
 
     fn questions(&mut self, mission: &str) -> io::Result<Vec<IssueQuestion>> {
-        self.list("ai6_issue_questions", "questions", mission)
+        self.list(
+            Kind::IssueQuestions,
+            "ai6_issue_questions",
+            "questions",
+            mission,
+        )
     }
 
     fn all_questions(&mut self) -> io::Result<Vec<IssueQuestion>> {
-        self.all("ai6_issue_questions", "questions")
+        self.all(Kind::IssueQuestions, "ai6_issue_questions", "questions")
     }
 
     fn put_questions(&mut self, mission: &str, questions: &[IssueQuestion]) -> io::Result<()> {
-        self.put("ai6_issue_questions", "questions", mission, questions)
+        self.put(
+            Kind::IssueQuestions,
+            "ai6_issue_questions",
+            "questions",
+            mission,
+            questions,
+        )
     }
 
     fn replies(&mut self, mission: &str) -> io::Result<Vec<IssueReply>> {
-        self.list("ai6_issue_replies", "replies", mission)
+        self.list(Kind::IssueReplies, "ai6_issue_replies", "replies", mission)
     }
 
     fn all_replies(&mut self) -> io::Result<Vec<IssueReply>> {
-        self.all("ai6_issue_replies", "replies")
+        self.all(Kind::IssueReplies, "ai6_issue_replies", "replies")
     }
 
     fn put_replies(&mut self, mission: &str, replies: &[IssueReply]) -> io::Result<()> {
-        self.put("ai6_issue_replies", "replies", mission, replies)
+        self.put(
+            Kind::IssueReplies,
+            "ai6_issue_replies",
+            "replies",
+            mission,
+            replies,
+        )
     }
 
     fn proposals(&mut self) -> io::Result<Vec<IssueProposal>> {
-        let rows = self
-            .tx
-            .query("SELECT record FROM ai6_issue_proposals", &[])?;
-        let mut all = Vec::with_capacity(rows.len());
-        for row in rows {
-            if let Ok(proposal) = from_json::<IssueProposal>(&row.text(0)?, "issue proposal") {
-                all.push(proposal);
-            }
-        }
+        let mut all: Vec<IssueProposal> =
+            self.records(Kind::IssueProposal, "ai6_issue_proposals")?;
         all.sort_by(|a, b| a.at.total_cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
         Ok(all)
     }
@@ -137,6 +139,12 @@ impl IssueTables for SqlTables<'_, '_> {
             .ok()
             .and_then(|value| value.as_str().map(str::to_owned))
             .unwrap_or_default();
+        let text = self.kept(
+            Kind::IssueProposal,
+            "SELECT record FROM ai6_issue_proposals WHERE id = $1",
+            &proposal.id,
+            to_json(proposal)?,
+        )?;
         self.tx.execute(
             "INSERT INTO ai6_issue_proposals (id, mission_id, state, record, revision) \
              VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO UPDATE SET state = excluded.state, \
@@ -145,7 +153,7 @@ impl IssueTables for SqlTables<'_, '_> {
                 proposal.id.as_str().into(),
                 proposal.mission_id.as_str().into(),
                 state.into(),
-                to_json(proposal)?.into(),
+                text.into(),
                 self.revision.into(),
             ],
         )?;
@@ -153,9 +161,45 @@ impl IssueTables for SqlTables<'_, '_> {
     }
 }
 
+/// A stored record of `kind`; a malformed one is `InvalidData`.
+fn from_row<T: serde::de::DeserializeOwned>(kind: Kind, key: &str, text: &str) -> io::Result<T> {
+    newer::read(kind, key, text.as_bytes())
+        .map_err(|error| invalid_data(format!("invalid {}: {error}", kind.name())))
+}
+
 impl SqlTables<'_, '_> {
+    /// `text`, which takes the place of what `select` finds under `key`, with the fields `kind`
+    /// keeps of that.
+    fn kept(&mut self, kind: Kind, select: &str, key: &str, text: String) -> io::Result<String> {
+        let stored = self
+            .tx
+            .query_opt(select, &[key.into()])?
+            .map(|row| row.text(0))
+            .transpose()?;
+        Ok(newer::over_row(kind, key, stored, text, Limit::UNBOUNDED))
+    }
+
+    /// Every record of a table with one in each row.
+    fn records<T: serde::de::DeserializeOwned>(
+        &mut self,
+        kind: Kind,
+        table: &str,
+    ) -> io::Result<Vec<T>> {
+        let rows = self
+            .tx
+            .query(&format!("SELECT record, id FROM {table}"), &[])?;
+        let mut all = Vec::with_capacity(rows.len());
+        for row in rows {
+            let key = row.text(1)?;
+            let read = from_row(kind, &key, &row.text(0)?);
+            all.extend(newer::listed_as(kind, &key, read));
+        }
+        Ok(all)
+    }
+
     fn list<T: serde::de::DeserializeOwned>(
         &mut self,
+        kind: Kind,
         table: &str,
         column: &str,
         mission: &str,
@@ -165,42 +209,46 @@ impl SqlTables<'_, '_> {
                 &format!("SELECT {column} FROM {table} WHERE mission_id = $1"),
                 &[mission.into()],
             )?
-            .map(|row| from_json(&row.text(0)?, "issue records"))
+            .map(|row| from_row(kind, mission, &row.text(0)?))
             .transpose()
             .map(Option::unwrap_or_default)
     }
 
     fn all<T: serde::de::DeserializeOwned>(
         &mut self,
+        kind: Kind,
         table: &str,
         column: &str,
     ) -> io::Result<Vec<T>> {
         let rows = self
             .tx
-            .query(&format!("SELECT {column} FROM {table}"), &[])?;
+            .query(&format!("SELECT {column}, mission_id FROM {table}"), &[])?;
         let mut all = Vec::new();
         for row in rows {
-            if let Ok(list) = from_json::<Vec<T>>(&row.text(0)?, "issue records") {
-                all.extend(list);
-            }
+            let mission = row.text(1)?;
+            let read = from_row::<Vec<T>>(kind, &mission, &row.text(0)?);
+            all.extend(newer::listed_as(kind, &mission, read).into_iter().flatten());
         }
         Ok(all)
     }
 
     fn put<T: serde::Serialize>(
         &mut self,
+        kind: Kind,
         table: &str,
         column: &str,
         mission: &str,
         list: &[T],
     ) -> io::Result<()> {
+        let select = format!("SELECT {column} FROM {table} WHERE mission_id = $1");
+        let text = self.kept(kind, &select, mission, to_json(&list)?)?;
         self.tx.execute(
             &format!(
                 "INSERT INTO {table} (mission_id, {column}, revision) VALUES ($1, $2, $3) \
                  ON CONFLICT (mission_id) DO UPDATE SET {column} = excluded.{column}, \
                  revision = excluded.revision"
             ),
-            &[mission.into(), to_json(&list)?.into(), self.revision.into()],
+            &[mission.into(), text.into(), self.revision.into()],
         )?;
         Ok(())
     }
@@ -298,7 +346,7 @@ impl MissionIssueStore for SqlRegistry {
                 "SELECT record FROM ai6_issue_outbox WHERE id = $1",
                 &[id.into()],
             )?
-            .map(|row| from_json(&row.text(0)?, "outbox entry"))
+            .map(|row| from_row(Kind::IssueOutbox, id, &row.text(0)?))
             .transpose()
         })
     }
@@ -351,7 +399,7 @@ impl MissionIssueStore for SqlRegistry {
                 "SELECT record FROM ai6_issue_proposals WHERE id = $1",
                 &[id.into()],
             )?
-            .map(|row| from_json(&row.text(0)?, "issue proposal"))
+            .map(|row| from_row(Kind::IssueProposal, id, &row.text(0)?))
             .transpose()
         })
     }

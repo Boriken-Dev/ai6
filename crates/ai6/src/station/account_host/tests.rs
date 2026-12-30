@@ -903,6 +903,65 @@ fn the_other_metadata_and_translated_addresses_are_never_reached() {
     }
 }
 
+/// A login kind as Claude's and Codex's are declared: one address a setting names, and every other
+/// host its token goes to as a fixed one.
+fn login_kind(endpoints: Vec<coqui_acp_api::EndpointSlot>) -> coqui_acp_api::AccountKindInfo {
+    let mut info = coqui_acp_api::AccountKindInfo::new("k", "K");
+    info.endpoints = endpoints;
+    info
+}
+
+#[test]
+fn every_address_of_a_login_with_several_auth_ones_is_the_accounts_own_when_its_provider_is_trusted()
+ {
+    use coqui_acp_api::{AUTH, EndpointSlot, MODEL_API};
+    let info = login_kind(vec![
+        EndpointSlot::new(MODEL_API)
+            .key("base_url")
+            .default_url("https://api.invalid"),
+        EndpointSlot::new(AUTH).default_url("https://sign-in.invalid/authorize"),
+        EndpointSlot::new(AUTH).default_url("https://token.invalid/oauth"),
+        EndpointSlot::new(AUTH)
+            .key("issuer")
+            .default_url("https://issuer.invalid"),
+    ]);
+    let settings = crate::provider_settings::ChosenSettings::from_serde(&serde_json::json!({
+        "base_url": "https://mine.invalid",
+        "issuer": "https://my-issuer.invalid"
+    }))
+    .unwrap();
+    let chosen = ["https://mine.invalid", "https://my-issuer.invalid"];
+    assert_eq!(super::account_addresses(&info, &settings, false), chosen);
+    let mut trusted = super::account_addresses(&info, &settings, true);
+    trusted.sort();
+    assert_eq!(
+        trusted,
+        [
+            "https://api.invalid",
+            "https://issuer.invalid",
+            "https://mine.invalid",
+            "https://my-issuer.invalid",
+            "https://sign-in.invalid/authorize",
+            "https://token.invalid/oauth",
+        ],
+        "no slot of a purpose hides another of the same purpose"
+    );
+}
+
+#[test]
+fn a_service_a_login_s_token_goes_to_is_the_accounts_own_only_when_its_provider_is_trusted() {
+    use coqui_acp_api::{EndpointSlot, SERVICE};
+    let info = login_kind(vec![
+        EndpointSlot::new(SERVICE).default_url("https://connectors.invalid"),
+    ]);
+    let none = crate::provider_settings::ChosenSettings::new();
+    assert!(super::account_addresses(&info, &none, false).is_empty());
+    assert_eq!(
+        super::account_addresses(&info, &none, true),
+        ["https://connectors.invalid"]
+    );
+}
+
 #[test]
 fn only_the_settings_a_kind_marks_as_an_address_are_the_accounts_origins() {
     use coqui_acp_api::{AccountKindInfo, EndpointSlot};

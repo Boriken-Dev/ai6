@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::limits::AgentLinkLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, invalid_data, validate_registry_key};
 use crate::bounds::Limit;
 
@@ -41,6 +42,10 @@ pub struct AgentLinkRecord {
     /// When the person revoked the link, as Unix seconds; `None` while it stands.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked_at: Option<f64>,
+    /// Whether the stored record holds fields this version does not know. What they limit is
+    /// unknown here, so the link gives no tools.
+    #[serde(skip)]
+    pub(super) newer: bool,
 }
 
 impl AgentLinkRecord {
@@ -62,6 +67,7 @@ impl AgentLinkRecord {
             confirmed_at: None,
             last_seen: None,
             revoked_at: None,
+            newer: false,
         }
     }
 
@@ -76,10 +82,17 @@ impl AgentLinkRecord {
         self.confirmed_at.is_none()
     }
 
-    /// Whether the link may be given tools: the person confirmed it and has not revoked it. A
-    /// pending link connects and is given none; the conversation reads this and nothing else.
+    /// Whether the link may be given tools: the person confirmed it and has not revoked it, and
+    /// this version knows all its record says. A pending link connects and is given none; the
+    /// conversation reads this and nothing else.
     pub fn may_use_tools(&self) -> bool {
-        !self.pending() && !self.revoked()
+        !self.pending() && !self.revoked() && !self.newer
+    }
+
+    /// Whether a newer version stored what this one does not know: the link is listed and can be
+    /// revoked, and is given no tools.
+    pub fn is_newer(&self) -> bool {
+        self.newer
     }
 
     /// Whether the link was never confirmed and has waited longer than `ttl` at `now`: it no
@@ -388,7 +401,9 @@ impl FileRegistry {
 
     fn read_agent_link(&self, link_id: &str) -> io::Result<Option<AgentLinkRecord>> {
         match fs::read(self.agent_link_path(link_id)) {
-            Ok(bytes) => parse_agent_link(&bytes, &self.current_limits().agent_links).map(Some),
+            Ok(bytes) => {
+                parse_agent_link(link_id, &bytes, &self.current_limits().agent_links).map(Some)
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
@@ -406,10 +421,13 @@ impl FileRegistry {
         let (mut links, mut unreadable) = (Vec::new(), 0);
         for entry in entries {
             let path = entry?.path();
-            match fs::read(&path)
-                .ok()
-                .and_then(|bytes| parse_agent_link(&bytes, &self.current_limits().agent_links).ok())
-            {
+            match newer::listed(Kind::AgentLink, &path, |bytes| {
+                parse_agent_link(
+                    &newer::key_of(&path),
+                    bytes,
+                    &self.current_limits().agent_links,
+                )
+            }) {
                 Some(link)
                     if path.file_stem().and_then(|stem| stem.to_str())
                         == Some(link.link_id.as_str()) =>
@@ -660,14 +678,17 @@ pub(super) fn agent_link_bytes(
 
 /// A stored link, checked against the size limit and its bounds.
 pub(super) fn parse_agent_link(
+    key: &str,
     bytes: &[u8],
     limits: &AgentLinkLimits,
 ) -> io::Result<AgentLinkRecord> {
     if !limits.record_bytes.allows(bytes.len()) {
         return Err(invalid_data("the agent link exceeds the size limit"));
     }
-    let link: AgentLinkRecord = serde_json::from_slice(bytes)
-        .map_err(|error| invalid_data(format!("invalid agent link: {error}")))?;
+    let (mut link, holds_more): (AgentLinkRecord, bool) =
+        newer::read_noting(Kind::AgentLink, key, bytes)
+            .map_err(|error| invalid_data(format!("invalid agent link: {error}")))?;
+    link.newer = holds_more;
     link.validate(limits)
         .map_err(|error| invalid_data(error.to_string()))?;
     Ok(link)

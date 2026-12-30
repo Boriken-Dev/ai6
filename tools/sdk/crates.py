@@ -12,7 +12,7 @@ Usage:
   crates.py check DEPS_DIR     fail, naming what is missing, changed or stale
   crates.py use DEPS_DIR [--out DIR] [--repo-config]
                                write a cargo config that replaces every source by DEPS_DIR/crates,
-                               and print how to use it
+                               into DIR or the user's own cache, and print how to use it
   crates.py offline DEPS_DIR --cargo-home DIR [--mode auto|on|off] [--dry-run]
                                write DIR/config.toml so that cargo builds from DEPS_DIR/crates, or
                                say why not (AI6_OFFLINE picks the mode; the bootstrap runs this)
@@ -37,6 +37,7 @@ import os
 import posixpath
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -1029,17 +1030,55 @@ def config_text(lock: Lock, crates: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
+def user_cache() -> Path:
+    """The user's own cache directory, as the system names it."""
+    if os.name == "nt":
+        named, default = "LOCALAPPDATA", Path.home() / "AppData" / "Local"
+    elif sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches"
+    else:
+        named, default = "XDG_CACHE_HOME", Path.home() / ".cache"
+    given = Path(os.environ.get(named) or default)
+    # An XDG directory that is not absolute is to be ignored.
+    return given if given.is_absolute() else default
+
+
+def own_folder(path: Path) -> None:
+    """Makes `path`, one level, for this user alone, or refuses the one that is there.
+
+    What is in it says where cargo takes its sources from. Windows gives a folder under the user's
+    profile an access list of its own, and has no mode to read here.
+    """
+    path.mkdir(mode=0o700, exist_ok=True)
+    held = path.lstat()
+    if not stat.S_ISDIR(held.st_mode):
+        raise Problem(f"{path} is not a directory; remove it, or name another with --out")
+    if os.name == "nt":
+        return
+    if held.st_uid != os.geteuid():
+        raise Problem(f"{path} belongs to another user; name another directory with --out")
+    if held.st_mode & 0o022:
+        raise Problem(f"others may write {path}; run `chmod go-w` on it, or name another with --out")
+
+
 def use(deps_dir: Path, lock: Lock, lock_path: Path, out: Path | None, repo_config: bool) -> None:
     crates = (deps_dir / "crates").resolve()
     found = problems(lock, read_dir(crates))
     if found:
         raise Problem("; ".join(found[:5]) + f" ({len(found)} in all); run sync first")
-    if out is None:
-        out = Path(tempfile.gettempdir()) / f"ai6-crates-{sha256(lock_path.read_bytes())[:12]}"
-    out = out.resolve()
+    in_cache = out is None
+    if in_cache:
+        cache = user_cache()
+        cache.mkdir(parents=True, exist_ok=True)
+        out = cache.resolve() / "ai6" / f"crates-{sha256(lock_path.read_bytes())[:12]}"
+    else:
+        out = out.resolve()
     if out == ROOT or ROOT in out.parents:
         raise Problem(f"{out} is inside the repository; --out names a directory outside it")
     home = out / "cargo-home"
+    if in_cache:
+        for folder in (out.parent, out, home):
+            own_folder(folder)
     config = home / "config.toml"
     if config.is_file() and not config.read_text(encoding="utf-8").startswith(CONFIG_MARK):
         raise Problem(f"{config} is not one this command wrote; it was left alone")

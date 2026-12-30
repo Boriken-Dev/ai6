@@ -1191,8 +1191,22 @@ fn install_logging() {
         .init();
 }
 
+/// The stack Linux gives a main thread. Windows gives one 1 MB, which a debug build overflows.
+const COMMAND_STACK: usize = 8 * 1024 * 1024;
+
+fn main() -> ExitCode {
+    std::thread::Builder::new()
+        // The name a panic's message gives.
+        .name("main".to_owned())
+        .stack_size(COMMAND_STACK)
+        .spawn(command_line)
+        .expect("the thread of the command line starts")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
 #[tokio::main]
-async fn main() -> ExitCode {
+async fn command_line() -> ExitCode {
     install_logging();
     let command = Cli::parse().command;
     let opens = command.opens();
@@ -1883,6 +1897,12 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
         }
     }
     let mut check = ai6::station::config_check::check_station(&located, &snapshot, station);
+    check
+        .errors
+        .extend(ai6::station::config_check::inline_secrets(
+            provider.as_ref(),
+            station,
+        ));
     // The Registry holds the nodes' records; one that cannot be read leaves the note out.
     if let Ok(docs) =
         ai6::directorates::registry::node_grants::NodeGrantStore::host_documents(&*registry)
@@ -2154,6 +2174,8 @@ fn provider_failure(location: &str, error: &std::io::Error) -> OpenFailure {
 struct OpenFailure {
     message: String,
     retryable: bool,
+    /// Whether it is a database nobody has made yet.
+    unmade: bool,
 }
 
 impl OpenFailure {
@@ -2163,6 +2185,7 @@ impl OpenFailure {
         Self {
             message,
             retryable: error.kind() == std::io::ErrorKind::ConnectionRefused,
+            unmade: error.kind() == std::io::ErrorKind::NotFound,
         }
     }
 }
@@ -2172,6 +2195,7 @@ impl From<String> for OpenFailure {
         Self {
             message,
             retryable: false,
+            unmade: false,
         }
     }
 }
@@ -3761,28 +3785,32 @@ fn sleeper_command(
             let by = std::env::var("USER")
                 .or_else(|_| std::env::var("USERNAME"))
                 .unwrap_or_else(|_| "operator".to_owned());
-            let renewed = registry
-                .renew_standing_mission(&operation, &name, &by, now)
+            let not_deleted = || {
+                format!(
+                    "sleeper {name} of Operation {operation} has no standing Mission that was \
+                     deleted"
+                )
+            };
+            let gone = registry
+                .deleted_standing_mission(&operation, &name)
                 .map_err(|e| e.to_string())?
-                .ok_or_else(|| {
-                    format!(
-                        "sleeper {name} of Operation {operation} has no standing Mission that was \
-                         deleted"
-                    )
-                })?;
+                .ok_or_else(not_deleted)?;
+            // Audited first: a renewal that cannot be recorded is not made. The new Mission has no
+            // handle until it is.
             let audit = ai6::directorates::registry::store::AuditRecord {
                 id: format!("sleeper.renew-{}", uuid::Uuid::new_v4().simple()),
                 actor: format!("operator:{by}"),
                 action: "sleeper.renew".to_owned(),
                 operation: operation.clone(),
                 resource: None,
-                target: format!(
-                    "{name} {} in place of {}",
-                    renewed.successor.handle, renewed.deleted.handle
-                ),
+                target: format!("{name} in place of {}", gone.handle),
                 at: now as f64,
             };
             registry.record_audit(&audit).map_err(|e| e.to_string())?;
+            let renewed = registry
+                .renew_standing_mission(&operation, &name, &by, now)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(not_deleted)?;
             Ok(format!(
                 "Sleeper {name} of Operation {operation} has a new standing Mission, {}, in place \
                  of {}, which was deleted\n",
@@ -4969,16 +4997,25 @@ async fn peer_command(
     let dir = located.identity_dir().map_err(|error| error.to_string())?;
     let state_dir = located.state_dir().map_err(|error| error.to_string())?;
     // The pairing files are this host's own: nothing here asks the Registry.
-    let provider = open_provider(&station_provider_location(&located)?, &located.value, opens)?;
-    let station_record = provider
-        .load(&station_in(&located, &state_dir))
-        .map_err(|error| error.to_string())?;
-    let policy = station_record.settings.tls_policy()?;
-    let peers_limits = station_record.settings.station.limits().peers;
+    let location = station_provider_location(&located)?;
+    let provider = match open_provider(&location, &located.value, opens) {
+        Ok(provider) => Some(provider),
+        // Two hosts may pair before a Station first starts on them: no record says anything yet.
+        Err(failure) if failure.unmade && is_sql_location(&location) => None,
+        Err(failure) => return Err(failure.message),
+    };
+    let settings = match &provider {
+        Some(provider) => {
+            let loaded = provider.load(&station_in(&located, &state_dir));
+            loaded.map_err(|error| error.to_string())?.settings
+        }
+        None => ai6::Settings::default(),
+    };
+    let policy = settings.tls_policy()?;
+    let peers_limits = settings.station.limits().peers;
     let peers = identity::open_peers(&dir, &policy).map_err(|error| error.to_string())?;
     // What a pin is judged by before it is dialed: the policy of this host's own configuration.
-    let effective =
-        ai6::station::config_check::command_policy(&located, Some(provider.as_ref())).get();
+    let effective = ai6::station::config_check::command_policy(&located, provider.as_deref()).get();
     match command {
         PeerCommand::Accept { id } => {
             let id = id
@@ -5724,6 +5761,7 @@ mod tests {
         OpenFailure {
             message: "no route".to_owned(),
             retryable: true,
+            unmade: false,
         }
     }
 

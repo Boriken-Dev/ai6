@@ -11,7 +11,8 @@
 //!
 //! A look runs on a thread of its own, never on the check-in beat, and asks up to `[accounts]
 //! model_probes` handlers at once, waiting `model_probe_timeout` for each; a handler that does
-//! not answer in time leaves what the last look found for its account or route.
+//! not answer in time leaves what the last look found for its account or route, and one that answers
+//! but whose list of models failed leaves the models held for it.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +23,7 @@ use super::{DaemonState, accounts, credentials};
 use crate::bounds::{Limit, TimeLimit};
 use crate::directorates::m::roster::{Agent, AgentRoute};
 use crate::directorates::q::{Account, AccountPool};
-use crate::directorates::section_00::agent::{AgentHandler, StartOptions};
+use crate::directorates::section_00::agent::{AgentHandler, Answer, StartOptions};
 use crate::wire::ModelFound as Found;
 
 /// The last look, kept for the next check-in.
@@ -185,7 +186,8 @@ pub(super) fn look(state: &DaemonState) {
 
 /// What each probe found, in the order given, with up to `width` asked at once and each waited
 /// for within `timeout`: one that does not answer in time keeps what `before` found for its
-/// source, or is unknown. `None` when `width` asks none.
+/// source, or is unknown, and one whose list of models alone failed keeps the models `before` has.
+/// `None` when `width` asks none.
 fn ask_all(
     probes: Vec<Probe>,
     width: Limit,
@@ -232,10 +234,10 @@ fn ask_all(
             .into_iter()
             .zip(sources)
             .map(|(answer, source)| {
+                let held = before.iter().find(|found| found.source == source);
+                let answer = answer.map(|found| found.or_held_models(held));
                 answer.unwrap_or_else(|| {
-                    let mut kept = before
-                        .iter()
-                        .find(|found| found.source == source)
+                    let mut kept = held
                         .cloned()
                         .unwrap_or_else(|| Found::unknown(source.clone(), now));
                     if !kept.options.any_known() {
@@ -270,6 +272,19 @@ pub(super) fn within<T: Send + 'static>(
 }
 
 impl Found {
+    /// The same find, with the models of `held` when the handler answered and its list of models
+    /// failed. A handler that told nothing at all keeps its reason: its account may be gone.
+    fn or_held_models(mut self, held: Option<&Self>) -> Self {
+        if let Answer::Unknown { reason } = &self.options.models
+            && self.options.any_known()
+            && let Some(held) = held.filter(|held| held.options.models.is_known())
+        {
+            tracing::warn!(source = %self.source, %reason, "the models were not listed: the last list is kept");
+            self.options.models = held.options.models.clone();
+        }
+        self
+    }
+
     /// A source no answer came for, with nothing found before.
     fn unknown(source: String, at: f64) -> Self {
         Self {
@@ -415,5 +430,57 @@ fn of_route(state: &DaemonState, agent: &Agent, route: &AgentRoute, now: f64) ->
         handler: route.handler.clone(),
         options,
         at: now,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::directorates::section_00::agent::ModelInfo;
+
+    fn found(
+        models: Answer<Vec<ModelInfo>>,
+        efforts: Answer<Vec<crate::directorates::section_00::agent::ChoiceInfo>>,
+    ) -> Found {
+        let mut found = Found::unknown("pool/a".to_owned(), 1.0);
+        found.options.models = models;
+        found.options.efforts = efforts;
+        found
+    }
+
+    fn asked(answer: Found, before: &[Found]) -> Found {
+        let probe: Probe = ("pool/a".to_owned(), Box::new(move || answer));
+        let limits = crate::station::limits::AccountLimits::default();
+        ask_all(
+            vec![probe],
+            limits.model_probes,
+            limits.model_probe_timeout,
+            before,
+            2.0,
+        )
+        .unwrap()
+        .remove(0)
+    }
+
+    #[test]
+    fn a_failed_list_of_models_leaves_the_one_held_and_a_handler_that_told_nothing_does_not() {
+        let listed = Answer::known(vec![ModelInfo {
+            id: "m".to_owned(),
+            name: None,
+            description: None,
+            efforts: Vec::new(),
+        }]);
+        let held = [found(listed.clone(), Answer::NotSupported)];
+        let failed = found(
+            Answer::listed("the program's list", 0, Vec::new()),
+            Answer::known(Vec::new()),
+        );
+        assert!(!asked(failed.clone(), &[]).options.models.is_known());
+        assert_eq!(asked(failed, &held).options.models, listed);
+        let nothing = found(
+            Answer::unknown("no such handler"),
+            Answer::unknown("no such handler"),
+        );
+        assert_eq!(asked(nothing.clone(), &held).options, nothing.options);
     }
 }

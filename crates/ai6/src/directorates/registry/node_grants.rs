@@ -1147,7 +1147,8 @@ pub trait NodeGrantStore: FactorStore {
     /// The store's own errors.
     fn drop_lapsed_host_answers(&self, now: f64) -> io::Result<usize> {
         self.factor_retain(ANSWERS, &mut |_, text| {
-            serde_json::from_str::<HostAnswer>(text).is_ok_and(|answer| now <= answer.expires_at)
+            // One a newer version answered lapses at its own time too.
+            super::read_past::<HostAnswer>(text).is_some_and(|(answer, _)| now <= answer.expires_at)
         })
     }
 }
@@ -1418,6 +1419,19 @@ mod tests {
         assert!(held[1].permits(15.0) && !held[1].permits(21.0));
         assert_eq!(registry.drop_lapsed_host_answers(50.0).unwrap(), 1);
         assert_eq!(registry.host_answers().unwrap().len(), 1);
+
+        // One a newer version answered permits nothing here, and goes at its own end.
+        let newer = r#"{"person":"bo","station":"a","allowed":true,"at":10.0,"expires_at":70.0,"with":"a badge"}"#;
+        registry
+            .factor_update(ANSWERS, "newer", &mut |_| {
+                Ok(FactorChange::Put(newer.to_owned()))
+            })
+            .unwrap();
+        assert_eq!(registry.host_answers().unwrap().len(), 1);
+        assert_eq!(registry.drop_lapsed_host_answers(60.0).unwrap(), 0);
+        assert!(registry.factor_get(ANSWERS, "newer").unwrap().is_some());
+        assert_eq!(registry.drop_lapsed_host_answers(80.0).unwrap(), 1);
+        assert_eq!(registry.factor_get(ANSWERS, "newer").unwrap(), None);
     }
 
     fn a_second_handle_reads_the_grants_the_first_made(store: &dyn Store) {

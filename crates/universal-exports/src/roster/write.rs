@@ -32,7 +32,7 @@ pub(crate) async fn records(
             | ConfigRecord::Theater
             | ConfigRecord::Agent
     );
-    let policy = if provides || record == ConfigRecord::Assistant {
+    let policy = if provides || matches!(record, ConfigRecord::Assistant | ConfigRecord::Pool) {
         let gateway = gateway.clone();
         tokio::task::spawn_blocking(move || gateway.effective_policy().ok())
             .await
@@ -60,6 +60,9 @@ pub(crate) async fn records(
                 settings_differ: match &policy {
                     Some(policy) if provides => {
                         written_credentials(policy, (record, &key), &definition, &reports)
+                    }
+                    Some(policy) if record == ConfigRecord::Pool => {
+                        hidden_settings(policy, &key, &definition, &reports)
                     }
                     Some(policy) => definition
                         .read::<AssistantSettings>()
@@ -102,9 +105,9 @@ fn written_credentials(
     definition: &StoredRecord,
     reports: &ai6::providers::Reports,
 ) -> Vec<String> {
-    let written = crate::config_secrets::written_credentials(record, definition, reports)
+    let written = crate::config_secrets::credential_places(record, definition, reports)
         .into_iter()
-        .map(|(path, _)| format!("{}.{key}.{}", record.name(), path.join(".")))
+        .map(|place| format!("{}.{key}.{place}", record.name()))
         .collect();
     let facts =
         ai6::directorates::m::policies::StationFacts::default().with_written_credentials(written);
@@ -112,6 +115,32 @@ fn written_credentials(
     findings
         .into_iter()
         .filter(|finding| finding.key == "records.inline_credentials")
+        .map(|finding| finding.line())
+        .collect()
+}
+
+/// What `policy` says of the settings of the accounts of the pool `key` that are shown as `<redacted>` though their
+/// kind's schema marks no secret there: its declaration leads nowhere.
+fn hidden_settings(
+    policy: &ai6::directorates::m::policies::EffectivePolicy,
+    key: &str,
+    definition: &StoredRecord,
+    reports: &ai6::providers::Reports,
+) -> Vec<String> {
+    let hidden: Vec<String> = crate::config_secrets::nowhere_in_pool(definition, reports)
+        .into_iter()
+        .map(|place| format!("{key}.{place}"))
+        .collect();
+    if hidden.is_empty() {
+        return Vec::new();
+    }
+    let facts = ai6::directorates::m::policies::StationFacts::default()
+        .with_inline_pool_credentials(hidden);
+    policy
+        .judge_facts(&facts)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|finding| finding.key == "pools.inline_credentials")
         .map(|finding| finding.line())
         .collect()
 }

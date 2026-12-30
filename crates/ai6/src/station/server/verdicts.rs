@@ -204,6 +204,7 @@ fn settle(state: &DaemonState, mission_id: &str, verdict: &MissionVerdict) {
         #[cfg(feature = "publisher")]
         telemetry: review::published(state, mission_id),
     };
+    let hold = run_hold(state, mission_id);
     publish_finished_event(state, mission_id, event, Some(finished));
     file_settled(state, mission_id);
     // A run a redispatch replaced may still report `verifying`.
@@ -212,13 +213,8 @@ fn settle(state: &DaemonState, mission_id: &str, verdict: &MissionVerdict) {
     } else {
         RunResult::new(MissionState::Failed).reason(Some(verdict.by.clone()))
     };
-    if let Err(error) = state.intake.settle_results(
-        mission_id,
-        &latest,
-        &RunResult::new(MissionState::Abandoned).reason(Some(RunResult::SUPERSEDED.to_owned())),
-    ) {
-        tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
-    }
+    let run = hold.as_ref().map(|hold| hold.id.as_str());
+    super::standing::settle_window(state, mission_id, run, &latest);
 }
 
 /// Missions a verdict settled whose brief the Registry could not be told about yet.

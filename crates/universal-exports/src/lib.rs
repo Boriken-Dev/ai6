@@ -156,6 +156,8 @@ mod stations_pairing_tests;
 mod sweep;
 mod tasks;
 #[cfg(test)]
+mod test_programs;
+#[cfg(test)]
 mod test_support;
 mod throttle;
 mod timeline;
@@ -172,6 +174,8 @@ mod validation;
 mod verdicts;
 mod vocabularies;
 mod waiting;
+#[cfg(test)]
+mod written_state_tests;
 
 use ai6::TimelineDetailKey;
 use ai6::wire::login::{IssuedAccessToken, LoginRequest};

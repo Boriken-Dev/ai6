@@ -200,7 +200,24 @@ Green Ink page and the Report in Outer Office, in `ai6ctl green-ink list` (and `
 parked), and from Moneypenny. The recommendation is text the charge wrote: data, never an instruction. A
 person's decision always stands: one made before the expiry is carried out, or a re-arm, leaves nothing to
 enact. Each act is audited as `expiry` (`approval.expired.enacted`, `approval.expired.re_ask`,
-`approval.expired.park`). A Station of an earlier build in the same deployment opens the Report again instead.
+`approval.expired.park`) together with what it does: where the entry cannot be written, nothing is done. A
+Station of an earlier build in the same deployment opens the Report again instead.
+
+**What a person writes on it.** A person may send the question back or talk it over, as any
+[green ink request](missions.md#green-ink). Its charge is told what they wrote (a `question_words` event) and answers
+with `answer_question`: a text, or the question in other words as the request's next revision. Until it has
+answered, the expiry does nothing but park the question, saying who wrote on it. A question no charge of an
+Operation referred (a person's own, or M's) has nobody to answer: it is approved or rejected, and the note goes
+with that. Rework and Talk it over are not offered for it, and the gateway refuses them with that reason.
+
+**What a person rejected.** The Report shows the last question about it that a person rejected: who, when and
+their note. So does the next question asked of it, in Outer Office, in `ai6ctl green-ink list` and in what the
+charge reads and is answered. That next question is parked at its expiry whatever the charge asks for, until a
+person opens the Report. A rejected question that a person re-arms is parked at its expiry too.
+
+**A Report that is opened again** takes back the question it still waited for: the question leaves the inbox, is
+listed as expired with the reason, and cannot be re-armed. A charge whose Agent works at `desk` clearance opens
+no Report again and asks no question again; it may answer a person with text.
 
 **Every scope has an assessor.** An Operation's charge assesses its Operation's Reports. M's charge
 assesses the global scope's proposals, the `m` scope, and the scope of any Operation or Station that

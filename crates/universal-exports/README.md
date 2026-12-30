@@ -322,6 +322,8 @@ From the repository root, run:
 
 ```console
 cargo fmt --all --check
+# The programs some tests start from another package: no test starts Cargo itself.
+cargo build -p ai6 -p ai6-agent-acp -p ai6-terminal-pipe -p ai6-safehouse-git --features ai6/cli
 cargo test -p universal-exports --all-features
 cargo clippy -p universal-exports --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc -p universal-exports --no-deps --all-features

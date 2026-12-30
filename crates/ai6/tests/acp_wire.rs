@@ -8,7 +8,7 @@ use ai6::directorates::m::identity::{MissionId, RunId};
 use ai6::directorates::q::terminal::AgentTerminal;
 use ai6::directorates::section_00::acp::{
     AcpFacade, AcpOptions, AcpRun, LAUNCH_META_KEY, LaunchMeta, PermissionDecider,
-    PermissionDecision, PermissionRequest, ResumeMeta, duplex,
+    PermissionDecision, PermissionRequest, ResumeMeta, UNBOUNDED_MS, duplex,
 };
 use ai6::directorates::section_00::agent::{
     AgentHandler, AgentHandlerOffers, AgentResume, AgentStart,
@@ -561,6 +561,12 @@ struct Script {
     rate_limited: bool,
     /// The refusal also says how long to wait.
     says_wait: bool,
+    /// Sent as the answer's chunks in place of the usual two.
+    pieces: Vec<String>,
+    /// How long the agent waits before each of `pieces` after the first.
+    pace: Duration,
+    /// The agent writes no piece after the first until this is sent, or ten seconds pass.
+    gate: Option<Arc<Mutex<std::sync::mpsc::Receiver<()>>>>,
 }
 
 #[derive(Default)]
@@ -694,7 +700,20 @@ fn agent_request(
                         .unwrap();
                     return;
                 }
-                for part in ["he", "llo"] {
+                let parts = if script.pieces.is_empty() {
+                    vec!["he".to_owned(), "llo".to_owned()]
+                } else {
+                    script.pieces.clone()
+                };
+                for (at, part) in parts.into_iter().enumerate() {
+                    if at > 0 {
+                        std::thread::sleep(script.pace);
+                    }
+                    if at == 1
+                        && let Some(gate) = &script.gate
+                    {
+                        let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(10));
+                    }
                     update(
                         &cx,
                         json!({"sessionUpdate": "agent_message_chunk",
@@ -821,6 +840,118 @@ fn an_external_agents_turn_becomes_text_cost_and_completion() {
         .find(|(method, _)| method == "session/prompt")
         .unwrap();
     assert_eq!(prompt.1["prompt"][0]["text"], "go");
+}
+
+fn texts(events: &[AgentEvent]) -> Vec<String> {
+    events
+        .iter()
+        .filter(|event| event.kind == "text")
+        .filter_map(|event| event.text.clone())
+        .collect()
+}
+
+#[test]
+fn the_first_piece_of_a_short_answer_arrives_before_the_second_is_written() {
+    let (go_on, gate) = std::sync::mpsc::channel();
+    let script = Script {
+        pieces: vec!["Reading the file. ".to_owned(), "Done.".to_owned()],
+        gate: Some(Arc::new(Mutex::new(gate))),
+        ..Script::default()
+    };
+    let (run, _) = connect_agent(script, external("go"));
+    let run = run.unwrap();
+    // Sooner than the agent gives up waiting for the reader.
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let first = loop {
+        assert!(
+            Instant::now() < deadline,
+            "the first piece did not arrive while the agent had written no other"
+        );
+        if let Some(event) = run.next_event(100).unwrap()
+            && event.kind == "text"
+        {
+            break event.text.unwrap();
+        }
+    };
+    assert_eq!(first, "Reading the file. ");
+    go_on.send(()).unwrap();
+    assert_eq!(texts(&until(&run, &["completed"])), ["Done."]);
+}
+
+#[test]
+fn a_long_answer_is_a_few_pieces_and_not_one_for_each_word() {
+    let words: Vec<String> = (0..300).map(|n| format!("word{n} ")).collect();
+    let script = Script {
+        pieces: words.clone(),
+        pace: Duration::from_millis(10),
+        ..Script::default()
+    };
+    let begun = Instant::now();
+    let (run, _) = connect_agent(script, external("go"));
+    let pieces = texts(&until(&run.unwrap(), &["completed"]));
+    let took = begun.elapsed();
+    assert_eq!(pieces.concat(), words.concat());
+    let most = usize::try_from(took.as_millis() / 500).unwrap() + 2;
+    let count = pieces.len();
+    println!("{count} pieces for {} words over {took:?}", words.len());
+    assert!(
+        (2..=most).contains(&count),
+        "{count} pieces for {} words written over {took:?}; from 2 to {most} wanted",
+        words.len()
+    );
+}
+
+/// The text pieces and tools of a turn in which the agent writes `script`'s pieces, in order.
+fn said(script: Script, size: usize, age_ms: u64) -> Vec<String> {
+    let mut options = external("go");
+    options.text_flush_bytes = size;
+    options.text_flush_ms = age_ms;
+    let (run, _) = connect_agent(script, options);
+    until(&run.unwrap(), &["completed"])
+        .into_iter()
+        .filter_map(|event| match event.kind.as_str() {
+            "text" => event.text,
+            "tool" => Some("<tool>".to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn in_pieces(pieces: &[&str]) -> Script {
+    Script {
+        pieces: pieces.iter().map(|&piece| piece.to_owned()).collect(),
+        pace: Duration::from_millis(30),
+        ..Script::default()
+    }
+}
+
+#[test]
+fn text_that_waits_by_no_age_goes_at_its_size_before_a_tool_and_at_the_turns_end() {
+    let words = ["one ", "two ", "three"];
+    assert_eq!(
+        said(in_pieces(&words), 1 << 16, UNBOUNDED_MS),
+        ["one two three"]
+    );
+    assert_eq!(
+        said(in_pieces(&words), 6, UNBOUNDED_MS),
+        ["one two ", "three"]
+    );
+    let with_a_tool = Script {
+        run_unasked: Some("edit"),
+        ..in_pieces(&["Looking."])
+    };
+    assert_eq!(
+        said(with_a_tool, 1 << 16, UNBOUNDED_MS),
+        ["Looking.", "<tool>"]
+    );
+}
+
+#[test]
+fn white_space_alone_is_never_a_piece_of_its_own() {
+    // The Station drops a piece of white space alone, which would join the words around it.
+    let script = in_pieces(&["One.", "\n\n", "Two."]);
+    assert_eq!(said(script.clone(), 1 << 16, 0), ["One.", "\n\nTwo."]);
+    assert_eq!(said(script, 0, UNBOUNDED_MS), ["One.", "\n\nTwo."]);
 }
 
 #[test]

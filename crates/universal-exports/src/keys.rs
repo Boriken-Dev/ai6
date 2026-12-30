@@ -124,7 +124,7 @@ pub(crate) async fn resolve(gateway: &Gateway, token: &str) -> Result<Option<Per
         // An account behind a personal key whose record is gone has nobody to act as.
         return Ok(account.filter(|account| !account.name.starts_with(PERSONAL_PREFIX)));
     };
-    if record.expired_at(now) {
+    if !record.admits_at(now) {
         return Ok(None);
     }
     let Ok(mut person) = person_by_id(gateway, record.owner.clone()).await else {

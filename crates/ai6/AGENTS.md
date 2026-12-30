@@ -1504,9 +1504,23 @@ interpreters may never read; the state and secrets directories always are, sent 
 stored text back at the same place. A caller asks first what else the write changes:
 
 ```rust
-pub fn is_secret(field: &guatiao::schema::read::FieldRef<'_>) -> bool   // guatiao's `FieldRef::is_secret`, but a `$ref` that leads nowhere is one only by a mark beside it
+pub fn is_secret(field: &guatiao::schema::read::FieldRef<'_>) -> bool   // guatiao's `FieldRef::is_secret`: a mark, or a `$ref` that leads nowhere
+pub fn leads_nowhere(field: &guatiao::schema::read::FieldRef<'_>) -> bool   // secret for that alone: hidden and, where it can be, sealed; what is refused or routed is judged as if it were none
+pub const NOWHERE: &str   // what is said after such a setting's name
 pub fn in_place(schema: &guatiao::Value) -> Cow<'_, guatiao::Value>   // each `$ref` to a definition of the schema's own replaced by it: ask `is_secret` of its fields
 pub fn holds_literal(value: &guatiao::Value) -> bool   // a text that is no part of a secret reference, at any depth
+pub fn credential_name(name: &str) -> bool   // its last word says a credential: `bind_password`, `GITHUB_TOKEN`, `apiKey`; not `token_budget`
+pub fn declared<'a>(kind: Kind<'a>, key: &str) -> Option<FieldRef<'a>>   // the field a schema declares under `key`; of several shapes, one that is a secret wins
+// What of a provider's settings is a credential: what any of `schemas` marks, a key none of them declares whose name says so
+// (`credential_name`; with no schema nothing is judged by name), the keys in `listed` and their tables, but none in `own`.
+#[derive(Default)] pub struct SecretBearing<'a> { pub schemas: &'a [&'a guatiao::Value], pub listed: &'a [String], pub own: &'a [&'a str] }
+    // literals, literal_paths, declared_literal_paths (without those judged by name), literal_places (an `inline` secret as the
+    // setting it is), redact, resolve; those leave out what only leads nowhere, but for redact: redact_known (without it),
+    // nowhere_paths (the texts there), nowhere_fields (the settings), told_places (every place by name, with NOWHERE after such a one)
+pub fn keep_redacted_at(sent: &mut guatiao::Map, stored: &guatiao::Map, paths: &[Vec<String>])   // `<redacted>` at one of `paths` becomes the stored text, whatever else changed
+pub fn is_inline(table: &guatiao::Map) -> bool   // `{ provider = "inline", value }`
+pub fn inline_places(config: &guatiao::Map) -> Vec<String>   // dotted paths, at any depth
+pub fn refuse_inline(record: ConfigRecord, settings: &guatiao::Map) -> Result<(), String>   // names the setting, never the text
 pub fn held_paths(sent: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_destinations(sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_beside_credentials(credentials: &[SecretBearing<'_>], held: &[String], sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
@@ -1610,10 +1624,10 @@ pub struct SignInPolicyProvider { provider: String /* default "coqui_signin_rule
 /// that stands, else the latest revoked), `revoke_agent_link(id, at)` (a revoked link keeps its
 /// first time and its record), `touch_agent_link(id, at, within)`. Files `agent-links/ID.json`;
 /// SQL table `ai6_agent_links` (step `017.agent_links`); limits at `[registry.limits.agent_links]`
-/// (`AgentLinkLimits`: record_bytes, links (standing ones), text_bytes, revoked_keep 90 days, pending_ttl 1 day); `AgentLinkRecord::may_use_tools()` (confirmed and not revoked) and `lapsed(now, ttl)` (pending too long: no longer counts, removed by the next bind); files `agent-link-codes/DIGEST.json`, table `ai6_agent_link_codes` (step `018.agent_link_codes`).
+/// (`AgentLinkLimits`: record_bytes, links (standing ones), text_bytes, revoked_keep 90 days, pending_ttl 1 day); `AgentLinkRecord::may_use_tools()` (confirmed, not revoked and not `is_newer()`: a newer version stored it with a field this one does not know, so it is listed and revocable and gives no tools) and `lapsed(now, ttl)` (pending too long: no longer counts, removed by the next bind); files `agent-link-codes/DIGEST.json`, table `ai6_agent_link_codes` (step `018.agent_link_codes`).
 /// Personal API keys. The Registry holds the record (`ApiKeyRecord`: id = the key provider's
 /// account ID, account, owner, owner_name, name, scopes `ACTION@SCOPE`, created_at, expires_at,
-/// last_used_at); the secret and its hash are the key provider's. `ApiKeyStore`: `put_api_key`,
+/// last_used_at; `admits_at(now)`: not ended, and stored with no field this version does not know); the secret and its hash are the key provider's. `ApiKeyStore`: `put_api_key`,
 /// `api_key`, `api_keys(owner?)`, `remove_api_key`, `touch_api_key(id, at, within)`; limits at
 /// `[registry.limits.api_keys]` (`ApiKeyLimits`).
 /// The people seen signing in, for display only. `PrincipalRecord` (id = the directory's person
@@ -2410,7 +2424,8 @@ pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcom
                              // ticket /* item key, number or code */, text /* words, without case, in title, name, body, outcome */, scan: Limit }
                              // has Default (everything, unbounded) and `matches(&FiledBrief, named_uid)`
                              // finish_run(brief, outcome, ok, transcript, station, run) -> bool: as finish, and false unless `run` is a Run of the brief's Mission that answered the window the brief is queued for now (checked in the filing transaction)
-                             // refile_lost(key, outcome, ok) -> bool: replaces the outcome of a brief filed as lost (its Station was dark) with the one the Station settled; false when not filed as lost
+                             // refile_lost(key, outcome, ok, run: Option<&str>) -> bool: replaces the outcome of a brief filed as lost (its Station was dark) with the one the Station settled; false when not filed as lost, or when `run` is named and did not answer the window the brief is of now (checked in the filing transaction)
+                             // A standing Sleeper's Mission has one Run per window, and its latest Run is the last window's until the new one opens its own: store::recorded_window(&brief) -> Option<&str> is the window a brief is of, store::window_run(registry, key, mission_id) -> io::Result<Option<RunRecord>> the Run that answered it (the latest Run when there is no brief). Ask it, not latest_run, for whose outcome a brief gets
                              // request_cancel(key, at) -> io::Result<bool>: keeps the first time a cancel of the
                              //   claimed brief was asked (false: not claimed); finishing forgets it, a lapse back to
                              //   the queue keeps it. cancel_requests() -> io::Result<BTreeMap<key, at>>: claimed ones.
@@ -3528,9 +3543,10 @@ pub trait RunStore {
     fn update_run(&self, id: &str, station: &str, fence: u64, update: RunUpdate) -> Result<RunRecord, RunError>
     fn lose_run(&self, id: &str, reason: &str) -> Result<RunRecord, RunError>
     fn latest_run(&self, mission_id: &str) -> io::Result<Option<RunRecord>>  // highest run
-    fn settle_results(&self, mission_id: &str, latest: &RunResult, earlier: &RunResult) -> io::Result<usize>
+    fn settle_results(&self, mission_id: &str, window: Option<&str>, latest: &RunResult, earlier: &RunResult) -> io::Result<usize>
         // gives each CLOSED Run of the Mission whose result is not an end (done, failed, abandoned, blown) a result:
-        // `latest` to the highest run, `earlier` to the rest; answers how many changed; for a Mission being ended or queued again
+        // `latest` to the highest run of `window` (None: a Mission with no windows), `earlier` to those before it, and none to a
+        // later window's; all are earlier ones when no Run answered `window`. Answers how many changed; for a Mission being ended or queued again
     fn record_verdict(&self, operation, mission_id, &MissionVerdict) -> Result<RunRecord, RunError>
         // `record_verdict_on` with no Run named
     fn record_verdict_on(&self, operation, mission_id, run: Option<&str>, &MissionVerdict) -> Result<RunRecord, RunError>
@@ -4179,7 +4195,7 @@ pub trait AgentRecordStore {
     // FileRegistry: agent-records/<agent>.json under the Registry lock; SQL: ai6_agent_records
     fn record_agent_outcome(&self, report: &AgentOutcomeReport) -> io::Result<AgentRecord>  // a seen key counts nothing
     fn agent_record(&self, agent: &str) -> io::Result<Option<AgentRecord>>
-    fn agent_records(&self) -> io::Result<Vec<AgentRecord>>   // by codename; unreadable ones skipped
+    fn agent_records(&self) -> io::Result<Vec<AgentRecord>>   // by codename; unreadable ones left out and named in the log
 }
 ```
 
@@ -4538,12 +4554,14 @@ pub trait ApprovalStore {
     fn rearm_approval(&self, operation, id, rearming: &Rearming, expires_at: f64) -> io::Result<ApprovalRequest>;
         // only an expired or rejected request (a rejection stands until this reopens it);
         // AlreadyExists otherwise
-    fn enact_expired_approval(&self, operation, id, at: f64, expires_at: f64) -> io::Result<Approval>;
-        // an expired request that asked for OnExpiry::EnactRecommendation becomes an approval of its
+    fn rearm_approval_said(&self, operation, id, rearming: &Rearming, expires_at: f64, said: Option<&AuditRecord>) -> io::Result<ApprovalRequest>;
+        // rearm_approval, with `said` written in the same change; the request waits for a person again (`awaiting`)
+    fn enact_expired_approval(&self, operation, id, at: f64, expires_at: f64, said: &AuditRecord) -> io::Result<Approval>;
+        // `said` (`AuditRecord::of_expiry`) is written in the same change. InvalidInput while a person's words on it are unanswered. An expired request that asked for OnExpiry::EnactRecommendation becomes an approval of its
         // `recommended` option signed "expiry" until expires_at (the Agent is still to be told); again returns it;
         // AlreadyExists while waiting or decided otherwise, InvalidInput when it did not ask for it.
         // The caller decides whether it may: the Registry only checks the request asked
-    fn settle_expired_approval(&self, operation, id, ruling: &Ruling) -> io::Result<Option<Approval>>;
+    fn settle_expired_approval(&self, operation, id, ruling: &Ruling, said: &AuditRecord) -> io::Result<Option<Approval>>;
         // a request that stands expired at the ruling's revision is settled as it says; the signer must be EXPIRY_SIGNER
         // (InvalidInput). None when it does not stand expired any more (re-armed, decided, or settled by another call)
     fn rejected_approvals(&self, operation, since: f64) -> io::Result<Vec<Approval>>;   // rejected at since or later, newest first, at most expired_listed
@@ -4847,7 +4865,8 @@ pub struct OutboxEntry { pub id: String, operation, mission_id, tracker, item: S
 pub enum QuestionState { Open, Answered, Expired, Withdrawn }
 pub struct IssueQuestion { pub id: String /* q-… when empty */, mission_id, tracker, item, entry: String, asked_at: f64, expires_at: f64, state: QuestionState }
 pub enum ReplyState { Pending, Reopening, Delivered, Ignored }
-pub struct IssueReply { pub id /* the tracker's comment ID */, mission_id, tracker, item, author_id, author, body /* untrusted */, created: String, state: ReplyState }
+pub struct IssueReply { pub id /* the tracker's comment ID */, mission_id, tracker, item, author_id, author, body /* untrusted */, created: String, state: ReplyState, operator: bool, dropped: Option<DroppedReplies { count: u64, last: String }> /* on the oldest one kept: the comments with text that made room for newer ones, and the newest one's mark */ }
+    // IssueReply::mark() is what RunRecord.comments_through names; has_text() is false for one kept without its text
 pub struct OutboxResult { pub comment_id: Option<String>, url: Option<String>, created_item: Option<String>,
     created_code: Option<(String, Option<String>)> /* the created issue's code and tag */, dropped: Vec<String>,
     attached_to: Option<String> }
@@ -4903,7 +4922,8 @@ work, the policy in force judges each value against its default (the `station` s
 label)` says whether a label would start work.
 
 `IssueLink` also carries `branch: Option<String>` (`MissionIssueStore::set_issue_branch(mission, Option<&str>)`, `None` once the Mission ends), and `snapshot: Option<IssueSnapshot { title, body, state, labels, priority }>`, what the issue said when last read (untrusted; `set_issue_snapshot`). `[registry.limits.issues]` adds
-`replies_per_mission` 200 and `reply_bytes` 64 KiB; `[sources]` adds `reply_every` 60 s.
+`replies_per_mission` 200 (past it the oldest settled reply makes room, one without text first while those hold more
+than half the places) and `reply_bytes` 64 KiB; `[sources]` adds `reply_every` 60 s.
 `OnTimeout` is `resume`, `fail` or `wait`. New green ink kinds `issue-close`, `issue-assign` and
 `issue-comment` (`ISSUE_CLOSE`, `ISSUE_ASSIGN`, `ISSUE_COMMENT`; `licensed` adds `issue-close` to
 `00`'s unattended kinds); new exposure source `issue:TRACKER` (`issue_source`) and restriction
@@ -4920,6 +4940,9 @@ six bytes are not matched) and credential shapes (`ghp_`/`gho_`/`ghs_`, `github_
 `[redacted]` instead. `Refusal::rule()` names the rule, never a value. Mentions come back in backticks.
 `check_person(text, max_bytes)` is what a person's own text passes: empty, too long, invisible
 characters and credential shapes are refused; links and mentions are theirs.
+`cut_before_secret(text, secrets) -> usize` is for a cleaner that takes secret values out of one piece of a
+text still being written at a time: the length of the start of `text` that holds each of `secrets` whole or not at
+all and does not end with the beginning of one; clean that, and read the rest with what comes next.
 
 On the Station, the issue tools live on the Run's Cable MCP endpoint (`issues`, `issue_read`,
 `issue_comment`, `issue_request_info`, `issue_update`, `issue_link`; `station::server::issues`):
@@ -5598,7 +5621,8 @@ pub struct AcpOptions {          // Default: timeouts 20000 / 30000 / 2000 ms, n
     pub fail_on_disconnect: bool,                     // true: a connection lost mid-turn is `failed`
     pub limit_phrases: Vec<String>,                   // empty: no failure is a limit
     pub disconnect_detail: Option<DisconnectDetail>,  // what became of a lost agent
-    pub text_flush_bytes: usize,                      // DEFAULT_TEXT_FLUSH_BYTES (65536); any value
+    pub text_flush_bytes: usize,                      // DEFAULT_TEXT_FLUSH_BYTES (65536): agent text delivered at this size; any value
+    pub text_flush_ms: u64,                           // DEFAULT_TEXT_FLUSH_MS (500): or this long after the first of it; 0: each piece, UNBOUNDED_MS: never by age; white space alone waits for words
     pub max_tool_kinds: usize,                        // DEFAULT_MAX_TOOL_KINDS (4096); any value
     pub extensions: Option<Arc<dyn ExtensionHandler>> }  // the agent's `_` notifications but `_ai6/event`
 pub type DisconnectDetail = Box<dyn FnOnce() -> Option<String> + Send>;  // asked at most once
@@ -6557,7 +6581,8 @@ Answer<Vec<ChoiceInfo>>, config: Answer<Vec<ConfigInfo { id, name, description?,
 sessions: Answer<SessionList { sessions: Vec<SessionInfo { id, title?, directory?, updated_at? }>, incomplete? }> }`
 (`StartOptions::unknown(reason)`, `any_known()`); `Answer<T>` is `Known { value }`, `Unknown { reason }` or
 `NotSupported` (serde and Guatiao tag `state`: `known`, `unknown`, `not_supported`; `Answer::known`, `::unknown`,
-`is_known`, `value`). `Unknown` is a question the harness can answer and did not; `NotSupported` is only ever the
+`is_known`, `value`; `Answer::<Vec<ModelInfo>>::listed(list, rows, models)` is a list that was read: unknown, naming `list`, when
+none of its `rows` entries is a model). `Unknown` is a question the harness can answer and did not; `NotSupported` is only ever the
 handler declaring, or an ACP agent not advertising the question, never inferred from a missing report. The handler
 kind's floor hash became 2096905737 there (it has moved since, below), so every handler library is rebuilt.
 `section_00::listing::ask(program, args, environment, wait, |harness| ...)` runs a
@@ -6731,6 +6756,7 @@ pub fn missing_companion(program: &str, companion: &str, environment: &BTreeMap<
 pub fn resolve_program(program: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf>;   // the executable as found, links followed; None when not seen from here
 pub fn missing_files(program: &Path, files: &[String]) -> Vec<MissingCompanion>;   // MissingCompanion { program, expected, beside }: `beside` is false for a file of the installation
 // ai6::TOOL_FAILED_EVENT = "tool-failed": a handler's event for a tool call that failed; its text is the error, which a failed charge turn quotes
+// ai6::OWN_TURN_EVENT = "own_turn": the harness ended a turn nobody asked for (what a resume left unfinished, the end of a background task). It ends neither the Run nor the turn that waits; its words came as events before it, its report is what it spent, and a charge's turn does not count them as its answer
 pub fn program_dirs(programs: &[&str], cwd: &Path, environment: &BTreeMap<String, String>)
     -> Vec<PathBuf>;   // install dirs on the environment's PATH, links followed; leaves out `/`
                        // and any dir that is/holds HOME, cwd, cwd's parent or a credential dir
@@ -7402,7 +7428,14 @@ pub fn assess(store: &dyn RegistryBackend, &Assessment, &Context) -> io::Result<
     // handling mark of `compartments` on both (audited `report.cross`); `awaiting.via` must be reachable from the
     // Report's mark. A `decision` files a green ink request (kind `decision`, target `report:ID`, filed under
     // `Context::agent`) and links it. Errors: NotFound, InvalidInput (message "only an open report" when not open)
-pub fn reopen(store, id, by, why, at) -> io::Result<Report>;      // Assessed or Closed -> Open, audited `report.reopen`
+pub fn reopen(store, id, by, why, at) -> io::Result<Report>;      // Assessed or Closed -> Open, audited `report.reopen`; a question it still waited for is withdrawn (expired and parked)
+pub fn reopen_by_person(store, id, by, why, at) -> io::Result<Report>;   // reopen, kept as an `Opening`: a charge's next question may again do what it asks of its expiry
+pub fn last_rejection(store, &Report, now) -> io::Result<Option<Rejection>>;   // the last question about it a person rejected
+pub fn show_questions(store, &mut ReportView, &Report, now);      // fills `referred` and `rejected` of one Report's content
+pub fn question_over(store, &ApprovalRequest) -> io::Result<Option<&'static str>>;   // why nothing waits for it any more
+pub fn words_refused(store, &ApprovalRequest) -> io::Result<Option<&'static str>>;   // why it takes no rework and no message: nobody answers it
+pub fn answer_question(store, operation, &QuestionAnswer { request, by, text, again: Option<AskedAgain>, at, request_ttl }) -> io::Result<ApprovalRequest>;
+    // the charge's answer to a person's words, or the question's next revision, or both; audited first
 pub fn reopen_due(store, ReportFilter, now) -> io::Result<Vec<Report>>;  // awaiting deadlines and later times that came
 pub fn sweep(store, now, &ReportSettings) -> io::Result<Swept { closed, reopened }>; // every scope
 pub fn sweep_matching(store, ReportFilter, now, &ReportSettings) -> io::Result<Swept>;
@@ -7433,10 +7466,16 @@ impl Referring<'_> { pub fn new(recommended: Option<Recommended>, reason: Option
     // `switch` = the charge's `default_on_expiry`: the mode when `asked` is None, and the only thing that lets EnactRecommendation stand
 pub fn not_enacted_under(switch: OnExpiry) -> Option<String>;   // why a recommendation is not enacted under it
 #[non_exhaustive] pub struct Referral { pub request, operation, report, by: String, pub recommended: Option<Recommended>, pub reason: Option<String>,
-    pub on_expiry: OnExpiry, pub parks_because: Option<String>, pub parked_at: Option<f64>, pub parked_because: Option<String> }
+    pub on_expiry: OnExpiry, pub parks_because: Option<String>, pub parked_at: Option<f64>, pub parked_because: Option<String>,
+    pub rejected: Option<Rejection> /* the last question about the Report a person rejected */ }
+#[non_exhaustive] pub struct Rejection { pub request: String, pub by: String, pub at: f64, pub note: Option<String> }   // Default; of(&Approval)
+#[non_exhaustive] pub struct Opening { pub report: String, pub by: String, pub at: f64 }   // new(report, by, at): when a person last opened a Report
 pub trait ReferralStore { fn keep_referral(&self, &Referral) -> io::Result<()>;   // reason within [registry.limits.approvals] note_bytes
     fn referral(&self, operation, request) -> io::Result<Option<Referral>>;
-    fn park_referral(&self, operation, request, expired_at: f64, at: f64, why: &str) -> io::Result<bool>; }   // true for the one call that parked it since that expiry
+    fn park_referral(&self, operation, request, expired_at: f64, at: f64, why: &str, said: Option<&AuditRecord>) -> io::Result<bool>;
+        // true for the one call that parked it since that expiry, which writes `said` in the same change
+    fn keep_opening(&self, &Opening) -> io::Result<()>;   fn opening(&self, report) -> io::Result<Option<Opening>>; }   // the last one
+    // both go with their Report when it is removed
 pub fn referral_of<R: ReferralStore + ?Sized>(registry: &R, status: &ApprovalStatus) -> io::Result<Option<Referral>>;
     // for showing: the parking only while the question still stands expired since then
 ```
@@ -7444,7 +7483,7 @@ pub fn referral_of<R: ReferralStore + ?Sized>(registry: &R, status: &ApprovalSta
 The Station runs `sweep_under` on every scheduler beat and `mission_settled` whenever a Mission's brief is
 finished (`station::server::assessing`), telling the charge of a Report that is open again by Cable from
 `report:clock` (ID, kind and former assessment only). The Operation's charge assesses with
-`assess_report` and `reopen_report` (and reads with `reports` and `read_report`, opened for it); both go
+`assess_report` and `reopen_report`, answers a person with `answer_question` (and reads with `reports` and `read_report`, opened for it); both go
 through the same sight check as a reader of the Report's content.
 
 ## Source items (`ai6::directorates::registry::source_items`)
@@ -8522,7 +8561,8 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   rule (`station::config_check::check_charge_coverage`): an `error charge: M has no charge`, and an `error charge:
   Station ID has no charge` when the Station checked has neither `station:ID` nor `station:*`; a `note charge:` when
   the Agent of M's charge (on a `control` Station) or of this Station's needs a handler no provider library
-  found is named for (`ai6_agent_<handler>`). A record whose absence would drop
+  found is named for (`ai6_agent_<handler>`). A record that writes a secret with the `inline` provider is an `error` that
+  names it (`station::config_check::inline_secrets(provider, station) -> Vec<String>`). A record whose absence would drop
   a check (`tls`, `access`, `plugin`, `station`, `registry`, `roster`, and an `unex` record that sets `authorizer`,
   `sign_in_policy` or `proxy_user_header`) is never left out: the load fails and says `the FAMILY record is not
   left out: why`. A loadout that is left out takes its Agent.
@@ -8601,7 +8641,8 @@ end does not reset the stall clock (`Watchdog::record_event`).
 
 A standing window's brief carries the source-issue comments stored after the one the latest
 `RunRecord.comments_through` of a run that ended done names, oldest first and at most `[sources] replies_read`;
-the mark stops at the last one shown, and the text counts the rest (`station/server/window_delta.rs`). `[operation.X.issues] writes` is `final` (one
+the mark stops at the last one shown, and the text counts the rest (`station/server/window_delta.rs`). A comment kept
+without its text takes no place among them, and the text says so when the Registry dropped some before a window read them. `[operation.X.issues] writes` is `final` (one
 Agent comment per Mission, the default), `any` or `none`; a post that is only a file path is refused
 (`Refusal::BarePath`). A brief held only for the rate returns to the queue once `[vetting] rate_window`
 has rolled.

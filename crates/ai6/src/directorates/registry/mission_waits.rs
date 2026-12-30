@@ -14,6 +14,7 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 
+use super::newer::{self, Kind};
 use super::store::{
     Brief, FileRegistry, invalid_data, unix_time, validate_registry_key, validate_station_id,
 };
@@ -42,6 +43,7 @@ impl MissionWaitKind {
         }
     }
 
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
     pub(super) fn named(name: &str) -> io::Result<Self> {
         Self::ALL
             .into_iter()
@@ -195,7 +197,7 @@ impl FileRegistry {
         kind: MissionWaitKind,
     ) -> io::Result<Option<MissionWait>> {
         match fs::read(self.mission_wait_path(mission_id, kind)) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
+            Ok(bytes) => newer::read(Kind::MissionWait, mission_id, &bytes)
                 .map(Some)
                 .map_err(|error| invalid_data(format!("invalid Mission wait: {error}"))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -249,9 +251,14 @@ impl MissionWaitStore for FileRegistry {
         let mut waits = Vec::new();
         for entry in entries {
             // One that ended since the listing, or cannot be read, hides no other.
-            if let Ok(bytes) = fs::read(entry?.path())
-                && let Ok(wait) = serde_json::from_slice::<MissionWait>(&bytes)
-                && wait.kind == kind
+            let path = entry?.path();
+            if let Some(wait) = newer::listed(Kind::MissionWait, &path, |bytes| {
+                Ok(newer::read::<MissionWait>(
+                    Kind::MissionWait,
+                    &newer::key_of(&path),
+                    bytes,
+                )?)
+            }) && wait.kind == kind
                 && wait.station == station
             {
                 waits.push(wait);

@@ -259,6 +259,9 @@ struct Written {
     /// The keys and list positions that lead to it in the record.
     path: Vec<String>,
     value: Zeroizing<String>,
+    /// Whether it counts as one only because its setting's declaration leads nowhere: it is sealed where it can be, and
+    /// refused nowhere.
+    nowhere: bool,
 }
 
 /// The credentials written in `definition`, the record `key` of `record` in `scope`. The `Err` is why a pool's cannot be
@@ -270,6 +273,10 @@ fn written(
     reports: &ai6::providers::Reports,
 ) -> Result<Vec<Written>, String> {
     let scope = scope_label(scope);
+    let nowhere = match record {
+        ConfigRecord::Pool => Vec::new(),
+        _ => crate::config_secrets::nowhere_places(record, definition, reports, true),
+    };
     Ok(match record {
         ConfigRecord::Pool => pieces::inline_credentials(definition, reports)?
             .into_iter()
@@ -277,6 +284,7 @@ fn written(
                 place: SecretPlace::of_account(&scope, key, &found.account, &found.key),
                 path: found.path,
                 value: found.value,
+                nowhere: false,
             })
             .collect(),
         _ => crate::config_secrets::written_credentials(record, definition, reports)
@@ -288,6 +296,7 @@ fn written(
                     key: key.to_owned(),
                     steps: path.clone(),
                 },
+                nowhere: nowhere.contains(&path),
                 path,
                 value,
             })
@@ -295,7 +304,8 @@ fn written(
     })
 }
 
-/// Whether a credential is still written in `definition`, a record a write moves them out of, or that cannot be told.
+/// Whether a credential is still written in `definition`, a record a write moves them out of, or that cannot be told. A
+/// value that could not be sealed and that only a declaration that leads nowhere makes one is none.
 pub(crate) fn still_written(
     record: ConfigRecord,
     definition: &StoredRecord,
@@ -304,7 +314,7 @@ pub(crate) fn still_written(
     moves(record, definition)
         && !matches!(
             written((record, ""), &ConfigScope::Global, definition, reports),
-            Ok(left) if left.is_empty()
+            Ok(left) if left.iter().all(|left| left.nowhere)
         )
 }
 
@@ -410,7 +420,8 @@ fn references(value: &ai6::guatiao::Value, into: &mut BTreeSet<String>) {
 }
 
 /// Where a credential is written as a text in the settings of a provider that `definition`, the record `key` of
-/// `record`, chose, as an answer names it: never the text. A pool's are not looked for.
+/// `record`, chose, as an answer names it: never the text. A pool's are not looked for, nor what counts as one only
+/// because its declaration leads nowhere.
 pub(crate) fn written_places(
     (record, key): (ConfigRecord, &str),
     definition: &StoredRecord,
@@ -422,6 +433,7 @@ pub(crate) fn written_places(
     written((record, key), &ConfigScope::Global, definition, reports)
         .unwrap_or_default()
         .iter()
+        .filter(|found| !found.nowhere)
         .map(|found| spoken(&found.place))
         .collect()
 }
@@ -432,7 +444,9 @@ pub(crate) fn written_places(
 /// A refusal that is the record's (a kind no Station reports, an account that signs in holding a value, no Station
 /// to ask, a credential scope the pool does not name an Operation for, a literal that would remain) comes back as its
 /// reason, for the caller to audit and answer 422 with; one that is the person's or the gateway's (no `config.manage`
-/// on `config:secrets` and `config:secret`: 403, no Registry: 503) is the error.
+/// on `config:secrets` and `config:secret`: 403, no Registry: 503) is the error. Where every value found counts as a
+/// credential only because its setting's declaration leads nowhere, none of those refuses: it is `Ok(Ok(None))`, and the
+/// record is stored as it was typed.
 pub(crate) async fn prepare(
     gateway: &Gateway,
     person: &Person,
@@ -461,9 +475,16 @@ pub(crate) async fn prepare(
             sealing.scope
         )));
     }
-    let registry = Sealer::of(gateway)?;
+    let nowhere = found.iter().all(|found| found.nowhere);
+    let registry = match Sealer::of(gateway) {
+        Err(_) if nowhere => return Ok(Ok(None)),
+        registry => registry?,
+    };
     for resource in [SECRETS, SECRET_RECORDS] {
         if !resource_action_allowed(gateway, person.clone(), resource.to_owned(), MANAGE).await? {
+            if nowhere {
+                return Ok(Ok(None));
+            }
             return Err(ApiError::refused(
                 StatusCode::FORBIDDEN,
                 format!(
@@ -601,6 +622,9 @@ pub(crate) async fn prepare(
         }
         Err((reason, asked)) => {
             audit_asked(gateway, person, &asked).await?;
+            if nowhere {
+                return Ok(Ok(None));
+            }
             Ok(Err(format!(
                 "{reason}. Nothing was stored: a credential is never stored unsealed, so name a secret as {{ secret = \"<name>\" }} or make a Station answerable"
             )))

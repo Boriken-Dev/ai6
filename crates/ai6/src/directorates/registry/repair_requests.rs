@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::factors::{FactorChange, FactorStore};
+use super::newer::{self, Kind};
 
 /// The family the requests are kept in; each key is a request's ID.
 const FAMILY: &str = "repair_requests";
@@ -234,17 +235,19 @@ pub trait RepairRequestStore: FactorStore {
             .transpose()
     }
 
-    /// Every request, oldest first.
+    /// Every request, oldest first; one that cannot be read is left out and named in the log.
     ///
     /// # Errors
     ///
-    /// As [`repair_request`](Self::repair_request).
+    /// The store's own errors.
     fn repair_requests(&self) -> io::Result<Vec<RepairRequest>> {
         let mut found = self
             .factor_documents(FAMILY)?
             .into_iter()
-            .map(|(_, text)| decode(&text))
-            .collect::<io::Result<Vec<_>>>()?;
+            .filter_map(|(id, text)| {
+                newer::listed_as(Kind::Factor, &format!("{FAMILY}/{id}"), decode(&text))
+            })
+            .collect::<Vec<_>>();
         found.sort_by(|one, other| one.asked_at.total_cmp(&other.asked_at));
         Ok(found)
     }
@@ -354,8 +357,29 @@ mod tests {
     backend_tests!(
         a_decision_is_for_the_arguments_asked_and_is_used_once,
         a_request_nobody_decided_or_took_lapses,
-        a_second_handle_reads_the_requests_the_first_filed
+        a_second_handle_reads_the_requests_the_first_filed,
+        one_request_that_cannot_be_read_is_left_out_alone
     );
+
+    fn one_request_that_cannot_be_read_is_left_out_alone(store: &dyn Store) {
+        let registry = store.handle();
+        registry
+            .put_repair_request(&install("r-ours", 10.0))
+            .unwrap();
+        let newer = serde_json::to_string(&install("r-newer", 11.0))
+            .unwrap()
+            .replacen('{', r#"{"only_after":"a second approval","#, 1);
+        registry
+            .factor_update(FAMILY, "r-newer", &mut |_| {
+                Ok(FactorChange::Put(newer.clone()))
+            })
+            .unwrap();
+        let listed = registry.repair_requests().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "r-ours");
+        // It is not acted on either.
+        assert!(registry.repair_request("r-newer").is_err());
+    }
 
     fn install(id: &str, now: f64) -> RepairRequest {
         RepairRequest::ask(

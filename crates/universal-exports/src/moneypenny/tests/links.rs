@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use cabuya::auth::{Identity, Method, Proof, Sealed, Trust, prove_out};
+use cabuya::auth::{Identity, Method, Proof, Trust};
 use cabuya::mux::{Limits, LinkState, Mux, Side};
 use coqui_transport_web::websocket::{Dialer, Frames};
 use coqui_transport_web::{Channel as _, Dialer as _, Kind};
@@ -133,28 +133,9 @@ impl Relay {
     }
 }
 
+/// The scripted ACP agent, which another package builds.
 pub(super) fn fake_agent_bin() -> std::path::PathBuf {
-    static BUILT: std::sync::Once = std::sync::Once::new();
-    BUILT.call_once(|| {
-        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-        let status = std::process::Command::new(cargo)
-            .args([
-                "build",
-                "--offline",
-                "-p",
-                "ai6-agent-acp",
-                "--bin",
-                "ai6-acp-fake-agent",
-            ])
-            .status()
-            .expect("cargo build ai6-acp-fake-agent");
-        assert!(status.success(), "cargo build ai6-acp-fake-agent failed");
-    });
-    built_binary("ai6-acp-fake-agent").unwrap_or_else(|| {
-        panic!(
-            "ai6-acp-fake-agent is not built; build the stand-in first: cargo build -p ai6-agent-acp --bin ai6-acp-fake-agent"
-        )
-    })
+    crate::test_programs::program("ai6-acp-fake-agent")
 }
 
 /// The target directories a test may have been built into: `CARGO_TARGET_DIR`, then the `target/`
@@ -187,35 +168,12 @@ fn profile_directory() -> Option<std::path::PathBuf> {
         .map(std::path::Path::to_path_buf)
 }
 
-/// The binary `name` that Cargo built, wherever Cargo put this test binary (its layout changes
-/// between releases, so no test counts parent directories). It looks, in order, at
-/// `CARGO_BIN_EXE_<name>`; `CARGO_TARGET_DIR`, then the `target/` of every directory above this
-/// package, each under `debug/`; and the first `debug` or `release` directory above the test
-/// binary. `None` when it has not been built.
-pub(super) fn built_binary(name: &str) -> Option<std::path::PathBuf> {
-    let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
-    if let Some(path) = std::env::var_os(format!("CARGO_BIN_EXE_{name}"))
-        .map(std::path::PathBuf::from)
-        .filter(|path| path.is_file())
-    {
-        return Some(path);
-    }
-    let found = target_directories()
-        .iter()
-        .map(|target| target.join("debug").join(&file))
-        .find(|path| path.is_file());
-    if found.is_some() {
-        return found;
-    }
-    Some(profile_directory()?.join(&file)).filter(|path| path.is_file())
-}
-
 /// The newest library whose file name contains `fragment` (a plugin Cargo built because a
-/// dev-dependency names it), looked for the way `built_binary` looks: in `debug/deps/` (Cargo
-/// before 1.100 puts every library there) and `debug/build/<package>/<hash>/out/` (newer Cargo puts
-/// the ones a dependency builds there) of each place, never in the directory the test binary sits
-/// in. The newest, since a target directory that outlived a Guatiao move holds older builds, which
-/// declare another ABI.
+/// dev-dependency names it): in `debug/deps/` (Cargo before 1.100 puts every library there) and
+/// `debug/build/<package>/<hash>/out/` (newer Cargo puts the ones a dependency builds there) of
+/// each target directory and of the test binary's own profile, never in the directory the test
+/// binary sits in. The newest, since a target directory that outlived a Guatiao move holds older
+/// builds, which declare another ABI.
 pub(super) fn built_library(fragment: &str) -> Option<std::path::PathBuf> {
     use std::path::PathBuf;
     let mut profiles: Vec<PathBuf> = target_directories()
@@ -283,7 +241,9 @@ fn hold(
     };
     std::thread::sleep(delay);
     let limits = Limits::default();
-    let Ok(established) = prove_out(
+    let Ok((_, sealed)) = older_links::Proven::prove(
+        seen.older.load(Ordering::SeqCst),
+        Side::Dialed,
         &proof,
         &channel,
         Duration::from_secs(10),
@@ -291,7 +251,6 @@ fn hold(
     ) else {
         return;
     };
-    let sealed = Sealed::new(&channel, established.session);
     let mut child = agent_bin.map(|(bin, envs)| {
         let mut cmd = Command::new(bin);
         cmd.envs(envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))

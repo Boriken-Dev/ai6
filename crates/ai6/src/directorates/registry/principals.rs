@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::limits::PrincipalLimits;
+use super::newer::{self, Kind};
 use super::store::{FileRegistry, hex_digest, invalid_data};
 
 /// A person the gateway has seen sign in.
@@ -185,7 +186,7 @@ impl FileRegistry {
 
     fn read_principal(&self, id: &str) -> io::Result<Option<PrincipalRecord>> {
         match fs::read(self.principal_path(id)) {
-            Ok(bytes) => parse_principal(&bytes, &self.current_limits().principals).map(Some),
+            Ok(bytes) => parse_principal(id, &bytes, &self.current_limits().principals).map(Some),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
@@ -227,10 +228,14 @@ impl PrincipalStore for FileRegistry {
         let mut people = Vec::new();
         for entry in entries {
             let path = entry?.path();
-            if let Ok(bytes) = fs::read(&path)
-                && let Ok(person) = parse_principal(&bytes, &self.current_limits().principals)
-                && path.file_stem().and_then(|stem| stem.to_str())
-                    == Some(PrincipalRecord::key(&person.id).as_str())
+            if let Some(person) = newer::listed(Kind::Principal, &path, |bytes| {
+                parse_principal(
+                    &newer::key_of(&path),
+                    bytes,
+                    &self.current_limits().principals,
+                )
+            }) && path.file_stem().and_then(|stem| stem.to_str())
+                == Some(PrincipalRecord::key(&person.id).as_str())
             {
                 people.push(person);
             }
@@ -261,13 +266,14 @@ pub(super) fn principal_bytes(
 
 /// A stored principal, checked against the size limit and its bounds.
 pub(super) fn parse_principal(
+    key: &str,
     bytes: &[u8],
     limits: &PrincipalLimits,
 ) -> io::Result<PrincipalRecord> {
     if !limits.record_bytes.allows(bytes.len()) {
         return Err(invalid_data("the principal exceeds the size limit"));
     }
-    let person: PrincipalRecord = serde_json::from_slice(bytes)
+    let person: PrincipalRecord = newer::read(Kind::Principal, key, bytes)
         .map_err(|error| invalid_data(format!("invalid principal: {error}")))?;
     person
         .validate(limits)

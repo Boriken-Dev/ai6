@@ -32,7 +32,8 @@ pub struct AcpSettings {
     pub tool_profile_commands: Vec<String>,     // [] listed when it lets her run an interpreter
     pub tool_profile_web: Vec<String>,          // [] listed when it lets her reach a host
     pub limit_phrases: Vec<String>,             // "rate limited", "rate limit exceeded", "usage-exhausted", "usage limit", "quota exceeded", "spending-limit", "run out of credits", "402 payment required"
-    pub text_flush_bytes: usize,                // 65536: agent text delivered mid-message
+    pub text_flush_bytes: usize,                // 65536: agent text delivered mid-message at this size
+    pub text_flush_ms: u64,                     // 500: or this long after the first of it (0: each piece)
     pub max_tool_kinds: usize,                  // 4096: tool calls whose kind is kept
     pub describe_options: usize,                // 64: options `models` keeps of the agent's answer
     pub describe_values: usize,                 // 1024: values per option

@@ -15,6 +15,7 @@ use ai6::RegistryBackend;
 use ai6::directorates::m::theaters::{NodeAccess, Theater, TheaterAccess, Theaters};
 use ai6::directorates::q::transport::{RunSpec, TransportClient};
 use ai6::directorates::registry::store::FileRegistry;
+use ai6::private_file::open_link_key;
 use ai6::station::node::key;
 use ai6::station::node::theater::RegistryNodes;
 use ai6::station::plugins::Plugins;
@@ -22,7 +23,7 @@ use bohio::config::{ListenConfig, NodeConfig, Span};
 use bohio::listen::Listening;
 use bohio::node::{MemoryGrants, MemoryKeys, Node};
 use bohio::policy::{Grant, Permission};
-use cabuya::auth::{Identity, Method};
+use cabuya::auth::Method;
 use coqui_peer::PeerId;
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -61,8 +62,7 @@ impl Machine {
 
     /// Serves the node where it last listened, with the key it had.
     fn come(&mut self) {
-        let identity =
-            Identity::open_or_create(&self.home.path().join("node.key"), Method::DEFAULT).unwrap();
+        let identity = open_link_key(&self.home.path().join("node.key"), Method::DEFAULT).unwrap();
         self.id = identity.peer_id();
         let mut config = NodeConfig::default();
         config.link.recheck = Span(Duration::from_millis(300));
@@ -418,11 +418,11 @@ fn a_grant_taken_away_ends_a_running_command_and_leaves_the_theater_unreachable_
             "a command cut short was said to have succeeded"
         );
         wait_until("the end of the process", || !alive(pid));
-        let why = why_not(&client);
-        assert!(
-            why.contains("bohio peer approve") && why.contains(&station.id.to_string()),
-            "the reason names the key to approve: {why}"
-        );
+        // A look in the moment the link ends may only learn that it is down; the next one asks the node again.
+        wait_until("the reason that names the key to approve", || {
+            let why = why_not(&client);
+            why.contains("bohio peer approve") && why.contains(&station.id.to_string())
+        });
         assert!(says(&client, "never").is_err());
     }
 }
