@@ -1829,18 +1829,21 @@ mod tests {
         let (source, location) = sql_source(&directory);
         let store = SqlProvider::open(&location).unwrap();
         let roles = CONFIG_ROLES.replace("config:charge", "config:secret_provider");
-        let served = served_with_roster(&format!("{ROLES}{roles}"), Some(source.clone())).await;
-        let planted = "hunter2-planted";
-        let put = async |path: &str, definition: serde_json::Value| {
-            let answer = call(
-                &served,
-                &served.operator,
-                reqwest::Method::PUT,
-                path,
-                Some(definition),
+        // The viewer holds the right to the secrets as well, the operator to the providers alone.
+        let both = ["config:secret_provider", "config:secret"].map(|scope| {
+            format!(
+                "[[rule]]\nsubject = \"person:viewer-007\"\nscope = \"{scope}\"\nrole = \"config-managers\"\n"
             )
-            .await;
+        });
+        let roles = format!("{ROLES}{roles}\n{}", both.concat());
+        let served = served_with_roster(&roles, Some(source.clone())).await;
+        let planted = "hunter2-planted";
+        let put_as = async |token: &str, path: &str, definition: serde_json::Value| {
+            let answer = call(&served, token, reqwest::Method::PUT, path, Some(definition)).await;
             (answer.status(), answer.text().await.unwrap())
+        };
+        let put = async |path: &str, definition: serde_json::Value| {
+            put_as(&served.operator, path, definition).await
         };
         let path = "roster/secret_providers/vault";
         let written =
@@ -1889,11 +1892,15 @@ mod tests {
         // Neither another provider nor another record is given it.
         let mut switched = shown.clone();
         switched["provider"] = json!("other");
-        for (path, sent, said) in [
-            (path, switched, "the provider"),
-            ("roster/secret_providers/second", shown, "<redacted>"),
+        let second = "roster/secret_providers/second";
+        // A new one says who is asked, which takes the right to the secrets.
+        let (status, answer) = put(second, shown.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        for (token, path, sent, said) in [
+            (&served.operator, path, switched, "the provider"),
+            (&served.viewer, second, shown, "<redacted>"),
         ] {
-            let (status, answer) = put(path, sent).await;
+            let (status, answer) = put_as(token, path, sent).await;
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {answer}");
             assert!(answer.contains(said), "{answer}");
         }

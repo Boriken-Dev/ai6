@@ -50,7 +50,7 @@ const ROLES: &str = r#"
     [role.stations]
     actions = ["station.read"]
 
-    [role.chief]
+    [role.keeper]
     actions = ["pool.manage", "pool.read", "station.read", "config.manage"]
 
     [[rule]]
@@ -66,7 +66,7 @@ const ROLES: &str = r#"
     [[rule]]
     subject = "person:viewer-007"
     scope = "*"
-    role = "chief"
+    role = "keeper"
 "#;
 
 /// The policy, which a test may turn off for everybody.
@@ -225,6 +225,19 @@ impl Site {
         loop {
             let offers = self.offers(base, &self.served.viewer).await.unwrap();
             if offers.services[0].methods[0].stations == ["worker"] {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "{offers:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Waits until the gateway at `base` knows that the link of `worker` is gone.
+    async fn unlinked(&self, base: &str) {
+        let deadline = std::time::Instant::now() + WAIT;
+        loop {
+            let offers = self.offers(base, &self.served.viewer).await.unwrap();
+            if offers.services[0].methods[0].stations.is_empty() {
                 return;
             }
             assert!(std::time::Instant::now() < deadline, "{offers:?}");
@@ -686,7 +699,20 @@ async fn a_person_who_may_no_longer_ends_the_sign_in() {
     let mut screen = Screen::start(&base, &site.served.operator, device()).await;
     screen.until(|state| state.form.is_some()).await;
     site.off.store(true, Ordering::SeqCst);
-    assert_eq!(screen.refused().await, "forbidden");
+    // The gateway of the screen and the one of the Station's link both look: whichever is first ends it.
+    loop {
+        match screen.told().await {
+            SignInTold::Refused { code, .. } => {
+                assert_eq!(code, "forbidden");
+                break;
+            }
+            SignInTold::State(state) if state.ended() => {
+                assert_eq!(state.stage, SignInStage::Cancelled);
+                break;
+            }
+            SignInTold::State(_) => {}
+        }
+    }
     assert_eq!(next(&worker.words, "to end it"), SignInWord::Cancel);
     // Nor is one started.
     let mut screen = Screen::start(&base, &site.served.operator, device()).await;
@@ -738,6 +764,7 @@ async fn a_station_that_loses_the_gateway_ends_its_sign_ins_and_starts_none() {
         panic!("{ended:?}");
     };
     assert!(reason.contains("link"), "{reason}");
+    site.unlinked(&base).await;
     let mut screen = Screen::start(&base, &site.served.operator, device()).await;
     assert_eq!(screen.refused().await, "unavailable");
 }
@@ -793,14 +820,14 @@ async fn the_other_holders_of_a_login_are_told_at_once_and_only_a_holder_may_say
 
 #[test]
 fn mail_shows_nothing_of_what_it_carries() {
-    let word = crate::relay::Sealed::new(encode(&answer()).unwrap());
+    let bytes = encode(&answer()).unwrap();
+    // Its length alone, neither as text nor as the numbers of its bytes.
+    let told = format!("word: [{} bytes] }}", bytes.len());
+    let word = crate::relay::Sealed::new(bytes);
     let mail = crate::relay::MailBody::SignInWord {
         id: "s".to_owned(),
         word,
     };
     let shown = format!("{mail:?}");
-    assert!(
-        !shown.contains(TYPED) && !shown.contains("bytes"),
-        "{shown}"
-    );
+    assert!(shown.ends_with(&told) && !shown.contains(TYPED), "{shown}");
 }

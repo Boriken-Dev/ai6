@@ -397,35 +397,35 @@ async fn who_may_file_a_mission_names_the_loadouts_open_to_its_operation_and_no_
         ))
         .unwrap(),
     );
-    let put = |record, key: &str, value| {
-        source
-            .put(record, &ConfigScope::Global, key, &crate::rec(value))
-            .unwrap();
-    };
-    put(ConfigRecord::Operation, "G", json!({}));
-    put(ConfigRecord::Operation, "L", json!({}));
-    put(
-        ConfigRecord::Mcp,
-        "files",
-        json!({"command": ["serve-files"]}),
-    );
-    put(ConfigRecord::Secret, "forge", json!({"operations": ["G"]}));
-    put(
-        ConfigRecord::Loadout,
-        "tools",
-        json!({"description": "Reads files", "operations": ["G"], "mcp": ["files"]}),
-    );
-    put(ConfigRecord::Loadout, "unopened", json!({"mcp": ["files"]}));
-    put(
-        ConfigRecord::Loadout,
-        "elsewhere",
-        json!({"operations": ["L"]}),
-    );
-    put(
-        ConfigRecord::Loadout,
-        "with-secret",
-        json!({"operations": ["G"], "secrets": ["forge"]}),
-    );
+    // Together: an MCP server alone is no catalog, and a loadout is read beside what it names.
+    let records = [
+        (ConfigRecord::Operation, "G", json!({})),
+        (ConfigRecord::Operation, "L", json!({})),
+        (
+            ConfigRecord::Mcp,
+            "files",
+            json!({"command": ["serve-files"]}),
+        ),
+        (ConfigRecord::Secret, "forge", json!({"operations": ["G"]})),
+        (
+            ConfigRecord::Loadout,
+            "tools",
+            json!({"description": "Reads files", "operations": ["G"], "mcp": ["files"]}),
+        ),
+        (ConfigRecord::Loadout, "unopened", json!({"mcp": ["files"]})),
+        (
+            ConfigRecord::Loadout,
+            "elsewhere",
+            json!({"operations": ["L"]}),
+        ),
+        (
+            ConfigRecord::Loadout,
+            "with-secret",
+            json!({"operations": ["G"], "secrets": ["forge"]}),
+        ),
+    ]
+    .map(|(record, key, value)| (record, key.to_owned(), crate::rec(value)));
+    source.put_all(&ConfigScope::Global, &records).unwrap();
     let served = crate::controls::tests::served_with_roster(ROLES, Some(source.clone())).await;
     let list = |token: String, operation: &'static str| {
         let url = format!("{}/v1/user/operations/{operation}/loadouts", served.base);
