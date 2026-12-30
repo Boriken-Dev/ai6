@@ -23,6 +23,7 @@ use crate::directorates::m::approvals::{
 };
 use crate::directorates::m::mission::{Mission, MissionState};
 use crate::directorates::registry::agent_records::AgentOutcome;
+use super::assessing::default_on_expiry;
 use crate::directorates::registry::approvals::{
     Amendment, Approval, ApprovalAnswers, ApprovalForm, ApprovalLink, ApprovalOption,
     ApprovalRequest, ApprovalStatus, Awaiting, Decision, EXPIRY_SIGNER, OnExpiry, QUESTION_KIND,
@@ -38,7 +39,6 @@ use coqui_acp_provider::{AgentEvent, AgentMessage, AgentSession};
 pub(super) use self::checks::*;
 pub(super) use self::classes::*;
 pub(super) use self::delivery::*;
-pub(super) use self::questions::default_on_expiry;
 #[cfg(test)]
 use self::test_support::*;
 mod checks;
