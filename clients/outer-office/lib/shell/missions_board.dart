@@ -2,6 +2,7 @@ import '../routes/oo_filters.dart' show OoTabs;
 import '../widgets/oo_menu_name.dart';
 import 'operation_names.dart';
 
+import 'package:caney/windows.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../assistant/pages.dart' show openLink;
@@ -15,7 +16,6 @@ import 'mission_pending.dart';
 import '../terminal/run_terminal_host.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
-import 'app_window.dart';
 import 'oo_empty.dart';
 import 'oo_freshness.dart';
 import 'oo_document_view.dart';
@@ -843,35 +843,68 @@ void openRunPage(BuildContext context, RunSummary run, MissionBoard board) {
   );
 }
 
-/// How a native window is opened: [openAppWindow], or a test's stand-in.
-typedef RunWindowOpener = void Function(
-  BuildContext context, {
-  required Size size,
-  required String Function() title,
-  required Listenable retitle,
-  required WidgetBuilder builder,
-});
-
 /// What a Run's window is called: without the Run's ID while the access is refused.
 String _runTitle(RunSummary run, MissionBoard board) =>
     board.accessRefused ? 'Run' : 'Run ${run.runId}';
 
-void openRunWindow(
-  BuildContext context,
-  RunSummary run,
-  MissionBoard board, {
-  RunWindowOpener open = openAppWindow,
-}) => open(
-  context,
-  size: const Size(900, 680),
-  title: () => '${_runTitle(run, board)} | Outer Office',
-  retitle: board,
-  builder: (_) => boardThemedApp(
-    board,
-    title: 'Run',
-    home: RunWindow(run: run, board: board),
-  ),
-);
+/// What a Run's window is called to caney.
+const runWindowKind = 'run';
+
+String _runWindowTitle(RunSummary run, MissionBoard board) =>
+    '${_runTitle(run, board)} | Outer Office';
+
+/// The request of [run]'s own window. Its [args] are written to this computer to open it again
+/// the next time: the two IDs and nothing else.
+class RunWindowRequest extends WindowRequest {
+  RunWindowRequest(this.run, MissionBoard board)
+    : super(
+        kind: runWindowKind,
+        title: _runWindowTitle(run, board),
+        size: const Size(900, 680),
+        args: {'operation': run.operationId, 'run': run.runId},
+        builder: (_) => boardThemedApp(
+          board,
+          title: 'Run',
+          home: RunWindow(run: run, board: board),
+        ),
+      );
+
+  final RunSummary run;
+
+  /// The request a window with [args] had, for the Runs the person on [board] may read; null
+  /// where that Run is none of them.
+  static RunWindowRequest? again(
+    Map<String, String> args,
+    MissionBoard board,
+  ) => switch (board.runs
+      .where(
+        (run) =>
+            run.operationId == args['operation'] && run.runId == args['run'],
+      )
+      .firstOrNull) {
+    final run? => RunWindowRequest(run, board),
+    null => null,
+  };
+}
+
+/// Opens [run] in a window of its own, or over the page where there can be none.
+void openRunWindow(BuildContext context, RunSummary run, MissionBoard board) {
+  final windows = AppWindows.maybeOf(context);
+  if (windows?.open(RunWindowRequest(run, board)) == null) {
+    openRunPage(context, run, board);
+  }
+}
+
+/// Names the open windows of Runs as [board] has it now: without the Run's ID while the access is
+/// refused.
+void nameRunWindows(AppWindows windows, MissionBoard board) {
+  for (final window in windows.windows) {
+    if (window.request case RunWindowRequest(:final run)) {
+      final title = _runWindowTitle(run, board);
+      if (window.title != title) window.setTitle(title);
+    }
+  }
+}
 
 class RunWindow extends StatelessWidget {
   const RunWindow({required this.run, required this.board, super.key});

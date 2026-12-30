@@ -13,7 +13,8 @@ import 'package:flutter/services.dart';
 import 'package:caney/appearance.dart' show AppearanceChoice;
 import 'package:caney/sign_in.dart' show PasskeyAuthenticator;
 import 'package:caney/shell.dart' show ShellLayout;
-import 'package:caney/windows.dart' show AppWindows, MainWindow, WindowsHost;
+import 'package:caney/windows.dart'
+    show AppWindows, MainWindow, WindowPlaces, WindowsHost;
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -121,6 +122,7 @@ import 'sso/negotiator.dart' show platformNegotiator;
 import 'sso/single_sign_on.dart';
 import 'shell/oo_search.dart' show OoSearch, OoSearchController, OoShortcuts;
 import 'shell/top_bar.dart' hide OoSearch;
+import 'shell/window_store.dart';
 import 'settings/settings_status.dart';
 import 'theme/oo_art.dart';
 import 'theme/oo_code.dart';
@@ -278,13 +280,21 @@ Future<void> _startDesktop() async {
     // Device storage unavailable: the deployment defaults stand.
   }
   _loadCodeFontAfterFirstFrame();
+  // The preview's windows are of a sample, and nobody's to come back to.
+  final places = _demoMode
+      ? null
+      : WindowPlaces(const WindowStore(), rememberOpen: true);
+  // Before the first window is made, which otherwise opens in its own size.
+  await places?.load();
   WindowsHost.run(
     OuterOfficeApp(
       board: board,
       desktopWindows: true,
       chatSettings: config.chat,
+      places: places,
     ),
     mainWindow: const MainWindow(size: Size(1280, 820), title: ooAppName),
+    places: places,
   );
 }
 

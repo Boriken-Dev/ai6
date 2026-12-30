@@ -10,6 +10,7 @@ class OuterOfficeApp extends StatefulWidget {
     required this.board,
     required this.desktopWindows,
     this.chatSettings = const ChatSettings(),
+    this.places,
     super.key,
   });
 
@@ -18,6 +19,9 @@ class OuterOfficeApp extends StatefulWidget {
 
   /// Moneypenny's chat sizes and timing, `ai6.cfg`'s `[oo.chat]`.
   final ChatSettings chatSettings;
+
+  /// The windows of last time, opened again once the person is signed in; null opens none.
+  final WindowPlaces? places;
 
   @override
   State<OuterOfficeApp> createState() => _OuterOfficeAppState();
@@ -53,6 +57,7 @@ class _OuterOfficeAppState extends State<OuterOfficeApp>
       board: widget.board,
       desktopWindows: widget.desktopWindows,
       chatSettings: widget.chatSettings,
+      places: widget.places,
       router: router,
     ),
     pages: (context, pageId) =>
@@ -90,12 +95,14 @@ class _AccessGate extends StatefulWidget {
     required this.board,
     required this.desktopWindows,
     required this.chatSettings,
+    required this.places,
     required this.router,
   });
 
   final MissionBoard board;
   final bool desktopWindows;
   final ChatSettings chatSettings;
+  final WindowPlaces? places;
   final OoRouterDelegate router;
 
   @override
@@ -107,6 +114,7 @@ class _AccessGateState extends State<_AccessGate> {
   void Function()? _unwatch;
   StreamSubscription<AwayTarget>? _clicks;
   bool _signedIn = false;
+  AppWindows? _windows;
 
   bool get _hasAccess =>
       widget.board.accessToken != null && !widget.board.accessRefused;
@@ -116,6 +124,7 @@ class _AccessGateState extends State<_AccessGate> {
     super.initState();
     _signedIn = _hasAccess;
     widget.board.addListener(_closeDialogsAtSignOut);
+    widget.board.addListener(_tendRunWindows);
     _clicks = widget.board.away.targets.listen(_openTarget);
   }
 
@@ -123,13 +132,14 @@ class _AccessGateState extends State<_AccessGate> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     // The page and every window of the app: a notice is shown only while none is looked at.
-    final windows = AppWindows.maybeOf(context);
+    final windows = _windows = AppWindows.maybeOf(context);
     if (windows != null) widget.board.away.attach(windows.attended);
   }
 
   @override
   void dispose() {
     widget.board.removeListener(_closeDialogsAtSignOut);
+    widget.board.removeListener(_tendRunWindows);
     unawaited(_clicks?.cancel());
     _drop();
     super.dispose();
@@ -158,6 +168,28 @@ class _AccessGateState extends State<_AccessGate> {
       );
     }
     _signedIn = signedIn;
+  }
+
+  /// Keeps the names of the Runs' windows, and opens those of last time as soon as the Runs of the
+  /// person who signed in are known: a window of a Run they may not read is forgotten.
+  /// Moneypenny's comes back with her layout.
+  void _tendRunWindows() {
+    final windows = _windows;
+    if (windows == null) return;
+    final board = widget.board;
+    nameRunWindows(windows, board);
+    final places = widget.places;
+    if (places == null ||
+        !_hasAccess ||
+        board.freshness(BoardSource.board) != OoFreshness.live) {
+      return;
+    }
+    places.openAgain(
+      windows,
+      (last) => last.kind == runWindowKind
+          ? RunWindowRequest.again(last.args, board)
+          : null,
+    );
   }
 
   /// The conversation with Moneypenny for the signed-in token: made once the profile says this
