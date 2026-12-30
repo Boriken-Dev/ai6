@@ -625,6 +625,10 @@ impl Gateway {
                 axum::routing::delete(station_link::unlink),
             )
             .route(
+                "/v1/user/stations/{station_id}/certificate",
+                post(station_link::renew_certificate),
+            )
+            .route(
                 "/v1/user/stations/{station_id}/host/grants",
                 get(node_grants::list).post(node_grants::create),
             )

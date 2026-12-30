@@ -535,6 +535,53 @@ pub(crate) async fn unlink(
     }
 }
 
+/// `POST /v1/user/stations/{station_id}/certificate`: asks the Station that holds M's key to renew
+/// this Station's certificate, which it does at its next check-in. Needs `station.enroll` on the
+/// Station; audited as `station.certificate.renew`. 409, saying why, for a Station that has none
+/// to renew.
+pub(crate) async fn renew_certificate(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    RoutePath(station_id): RoutePath<String>,
+) -> Result<StatusCode, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    authorize_resource_action(
+        &gateway,
+        person.clone(),
+        format!("station:{station_id}"),
+        "station.enroll",
+    )
+    .await?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let at = unix_timestamp()?;
+    let actor = crate::actor_of(&person);
+    let audit = ai6::AuditRecord {
+        id: Uuid::new_v4().to_string(),
+        actor: actor.clone(),
+        action: "station.certificate.renew".to_owned(),
+        operation: String::new(),
+        resource: Some(format!("station:{station_id}")),
+        target: station_id.clone(),
+        at,
+    };
+    tokio::task::spawn_blocking(move || {
+        use ai6::directorates::q::sealing::{VaultError, ask_station_renewal};
+        registry
+            .record_audit(&audit)
+            .map_err(|_| ApiError::internal())?;
+        ask_station_renewal(registry.as_ref(), &station_id, &actor, at).map_err(|error| match error
+        {
+            VaultError::Uncertified(..) => {
+                ApiError::refused(StatusCode::CONFLICT, error.to_string())
+            }
+            _ => ApiError::internal(),
+        })
+    })
+    .await
+    .map_err(|_| ApiError::internal())??;
+    Ok(StatusCode::ACCEPTED)
+}
+
 /// `GET /v1/links`: how the Station link can be dialled, as a guatiao value in its wire form: the
 /// transports this gateway offers, WebTransport first when it listens for it, and the WebSocket
 /// always. It says nothing a Station could not learn by dialling, so it asks for no proof.

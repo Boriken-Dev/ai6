@@ -72,8 +72,9 @@ MissionRunSummary _run(
 
 Future<void> _runs(
   WidgetTester tester,
-  List<MissionRunSummary> attempts,
-) async {
+  List<MissionRunSummary> attempts, {
+  MissionWait? wait,
+}) async {
   tester.view
     ..physicalSize = const Size(900, 1600)
     ..devicePixelRatio = 1;
@@ -88,10 +89,11 @@ Future<void> _runs(
       home: Scaffold(
         body: MissionRunsTab(
           board: board,
-          mission: const MissionGroup(
+          mission: MissionGroup(
             operationId: 'G',
             missionId: 'm1',
-            runs: [],
+            runs: const [],
+            wait: wait,
           ),
           attempts: attempts,
           pages: const [OoPage.missions],
@@ -278,6 +280,54 @@ void main() {
         matching: find.text('done (not verified) · 3 files changed'),
       ),
       findsOneWidget,
+    );
+  });
+
+  testWidgets('a Run that ended and waits for its check says so though the '
+      'Registry still calls it active', (tester) async {
+    await _runs(
+      tester,
+      [_run(1, status: 'active', state: 'verifying')],
+      wait: const MissionWait(
+        runId: 'run-1',
+        kind: 'check',
+        by: 'person',
+        words: 'run 1 ended and waits for a check by a person: why',
+      ),
+    );
+    expect(
+      find.text('Run 1 · run-1 · ended, waits for a check'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('active'), findsNothing);
+  });
+
+  test('a start on an earlier fetch of its base says how old and why', () {
+    final run = MissionRunSummary.fromJson({
+      'number': 1,
+      'run_id': 'run-1',
+      'station': 'hq',
+      'status': 'ended',
+      'starts': [
+        {
+          'at': 1790000000,
+          'handler': 'claude',
+          'station': 'hq',
+          'history': 'fresh',
+          'prompt': {'excerpt': 'p', 'chars': 1, 'sha256': 'x'},
+          'workspace': {
+            'stale_base': {
+              'base': 'origin/main',
+              'committed_at': 1790000000,
+              'reason': 'it did not answer',
+            },
+          },
+        },
+      ],
+    });
+    expect(
+      run.starts.single.oldBase,
+      allOf(contains('origin/main'), contains('it did not answer')),
     );
   });
 

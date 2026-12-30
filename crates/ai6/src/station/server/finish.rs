@@ -15,6 +15,8 @@ pub(super) struct FinishOutcome {
     pub(super) failure: Option<String>,
     #[cfg(feature = "publisher")]
     pub(super) telemetry: Option<Arc<RunTelemetry>>,
+    /// Held from before the live Run is taken away until the Mission's state has moved.
+    pub(super) finishing: Option<health::Finishing>,
 }
 
 pub(super) fn finish_operation(
@@ -23,6 +25,7 @@ pub(super) fn finish_operation(
     run: &Arc<Mutex<guatiao::library::Object<dyn AgentSession>>>,
     grader: Option<&crate::directorates::registry::trials::TrialGrader>,
 ) -> Option<FinishOutcome> {
+    let finishing = health::Finishing::of(state, mission_id);
     let operation = state.runs.lock().ok().and_then(|mut runs| {
         if runs
             .get(mission_id)
@@ -111,6 +114,7 @@ pub(super) fn finish_operation(
         failure,
         #[cfg(feature = "publisher")]
         telemetry: operation.telemetry,
+        finishing: Some(finishing),
     })
 }
 
@@ -232,6 +236,7 @@ pub(super) fn publish_finished_event(
     if cover_blown {
         medical::report_incident(state, mission_id, IncidentKind::Blown);
     }
+    drop(finished.finishing);
 }
 
 /// A failed Run's words, with what its login did under it when that may be why.
@@ -539,6 +544,7 @@ mod tests {
             failure: None,
             #[cfg(feature = "publisher")]
             telemetry: None,
+            finishing: None,
         };
 
         let event = apply_finish_outcome(event, &finished);
@@ -563,6 +569,7 @@ mod tests {
             failure: None,
             #[cfg(feature = "publisher")]
             telemetry: None,
+            finishing: None,
         };
 
         let event = apply_finish_outcome(event, &finished);

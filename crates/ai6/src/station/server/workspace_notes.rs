@@ -4,9 +4,11 @@
 use super::DaemonState;
 use crate::TimelineDetailKey;
 use crate::directorates::m::mission::Mission;
+use crate::directorates::q::login_standing::span;
 use crate::directorates::registry::runs::{WorkspaceNotes, WorkspaceRollover};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::station::safehouse::SafeHouse;
+use crate::wire::times::with_times;
 
 /// The timeline action of a safe house opened on a detached `HEAD`.
 pub(super) const DETACHED_ACTION: &str = "safe-house.detached";
@@ -15,6 +17,9 @@ pub(super) const DETACHED_ACTION: &str = "safe-house.detached";
 /// kept one could not be re-attached.
 pub(super) const ROLLED_OVER_ACTION: &str = "safe-house.rolled-over";
 
+/// The timeline action of a safe house that starts from an earlier fetch of its base.
+pub(super) const OLD_BASE_ACTION: &str = "safe-house.old-base";
+
 /// The timeline action of a Run whose work is not checkpointed, since no address is known.
 pub(super) const UNSAVED_ACTION: &str = "safe-house.not-checkpointed";
 
@@ -22,6 +27,16 @@ pub(super) const UNSAVED_ACTION: &str = "safe-house.not-checkpointed";
 pub(super) fn notes_of(safe_house: Option<&SafeHouse>) -> WorkspaceNotes {
     WorkspaceNotes::new(safe_house.is_some_and(SafeHouse::is_detached))
         .rolled_over(safe_house.and_then(SafeHouse::rollover).cloned())
+        .stale_base(safe_house.and_then(SafeHouse::stale_base).cloned())
+}
+
+/// What the Agent is told when its work starts from an earlier fetch of the base; `now` is the
+/// Station's time.
+pub(super) fn told_of_base(notes: &WorkspaceNotes, now: f64) -> Option<String> {
+    let words = with_times(&notes.old_base()?, |at| format!("{} ago", span(now - at)));
+    Some(format!(
+        "{words}. Newer work may exist on that branch: say so in your report when it matters."
+    ))
 }
 
 /// Why a detached source matters, for a timeline line.
@@ -65,6 +80,13 @@ pub(super) fn tell(state: &DaemonState, mission: &Mission, notes: &WorkspaceNote
     if let Some(rollover) = &notes.rolled_over {
         events.push((ROLLED_OVER_ACTION, rolled_over_reason(rollover)));
     }
+    if let Some(words) = notes.old_base() {
+        let bytes = state.intake.limits().timeline.text_bytes;
+        events.push((
+            OLD_BASE_ACTION,
+            crate::directorates::m::review::one_line(&words, bytes),
+        ));
+    }
     for (action, reason) in events {
         let mission_id = mission.mission_id.as_str();
         tracing::warn!("Mission {mission_id:?}: {reason}");
@@ -104,6 +126,7 @@ mod tests {
     use super::*;
     use crate::directorates::q::safehouse::{
         ChangeLog, SafeHouseInfo, SafeHouseProvider, SafeHouseReport, SafeHouseRun, SafeHouseSpec,
+        StaleBase,
     };
     use crate::directorates::registry::runs::{PromptRecord, RolloverCause, RunHistory, RunStart};
     use guatiao::library::{Object, ProviderError};
@@ -112,6 +135,7 @@ mod tests {
     /// A provider whose safe houses report `detached` as told.
     struct Source {
         detached: bool,
+        stale_base: Option<StaleBase>,
     }
 
     struct Run(SafeHouseInfo);
@@ -126,6 +150,7 @@ mod tests {
                 supports_history: true,
                 isolated: false,
                 detached: self.detached,
+                stale_base: self.stale_base.clone(),
             })
             .into_object())
         }
@@ -154,6 +179,13 @@ mod tests {
     }
 
     fn house(detached: bool) -> SafeHouse {
+        house_of(&Source {
+            detached,
+            stale_base: None,
+        })
+    }
+
+    fn house_of(source: &Source) -> SafeHouse {
         let spec = SafeHouseSpec {
             operation_id: "G".to_owned(),
             mission_id: "mission-1".to_owned(),
@@ -170,7 +202,7 @@ mod tests {
             repository: None,
             allow_rewritten_base: false,
         };
-        SafeHouse::open(&Source { detached }, &spec).unwrap()
+        SafeHouse::open(source, &spec).unwrap()
     }
 
     #[test]
@@ -289,6 +321,41 @@ mod tests {
         let events = state.intake.timeline_events("G").unwrap();
         let reason = &events[0].detail[TimelineDetailKey::Reason];
         assert!(reason.contains("[290 more characters cut]"), "{reason}");
+    }
+
+    #[test]
+    fn a_base_that_could_not_be_fetched_is_told_to_the_timeline_and_to_the_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", "");
+        let mission = state
+            .missions
+            .lock()
+            .unwrap()
+            .get("mission-1")
+            .unwrap()
+            .clone();
+        let old = house_of(&Source {
+            detached: false,
+            stale_base: Some(StaleBase {
+                base: "origin/main".to_owned(),
+                committed_at: 1_790_000_000,
+                reason: "git ls-remote timed out".to_owned(),
+            }),
+        });
+        let notes = notes_of(Some(&old));
+        assert!(!notes.is_empty());
+        tell(&state, &mission, &notes);
+        let events = state.intake.timeline_events("G").unwrap();
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0].action, OLD_BASE_ACTION);
+        let reason = &events[0].detail[TimelineDetailKey::Reason];
+        for part in ["origin/main", "1790000000 (Unix seconds)", "timed out"] {
+            assert!(reason.contains(part), "{part:?} missing from {reason}");
+        }
+
+        let told = told_of_base(&notes, 1_790_000_000.0 + 3.0 * 86_400.0).expect("told");
+        assert!(told.contains("made 3d ago"), "{told}");
+        assert_eq!(told_of_base(&notes_of(Some(&house(false))), 0.0), None);
     }
 
     #[test]

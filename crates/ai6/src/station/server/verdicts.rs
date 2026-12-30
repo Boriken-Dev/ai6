@@ -203,6 +203,7 @@ fn settle(state: &DaemonState, mission_id: &str, verdict: &MissionVerdict) {
         failure: None,
         #[cfg(feature = "publisher")]
         telemetry: review::published(state, mission_id),
+        finishing: None,
     };
     let hold = run_hold(state, mission_id);
     publish_finished_event(state, mission_id, event, Some(finished));

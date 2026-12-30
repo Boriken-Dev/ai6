@@ -21,7 +21,12 @@ use crate::place_tests::{
 };
 use crate::worktree::{Runner, Worktree};
 
-fn spec(source: &Path, state: &Path, mission: &str, address: Option<&Path>) -> SafeHouseSpec {
+pub(crate) fn spec(
+    source: &Path,
+    state: &Path,
+    mission: &str,
+    address: Option<&Path>,
+) -> SafeHouseSpec {
     SafeHouseSpec {
         operation_id: "G".to_owned(),
         mission_id: mission.to_owned(),
@@ -40,7 +45,7 @@ fn spec(source: &Path, state: &Path, mission: &str, address: Option<&Path>) -> S
     }
 }
 
-fn clone_spec(source: &Path, path: &Path) -> SafeHouseSpec {
+pub(crate) fn clone_spec(source: &Path, path: &Path) -> SafeHouseSpec {
     SafeHouseSpec {
         base: "main".to_owned(),
         branch: "main".to_owned(),
@@ -56,11 +61,11 @@ fn clone_spec(source: &Path, path: &Path) -> SafeHouseSpec {
     }
 }
 
-fn open(spec: &SafeHouseSpec) -> Worktree {
+pub(crate) fn open(spec: &SafeHouseSpec) -> Worktree {
     Worktree::open(spec, Runner::default()).unwrap()
 }
 
-fn saving(remote: &str, branch: Option<&str>) -> CheckpointSpec {
+pub(crate) fn saving(remote: &str, branch: Option<&str>) -> CheckpointSpec {
     CheckpointSpec {
         remote: remote.to_owned(),
         message: "saved".to_owned(),
@@ -238,7 +243,7 @@ fn work(ground: &Ground, dir: &Path) {
     fs::write(dir.join("loose.txt"), "loose\n").unwrap();
 }
 
-fn ground() -> Ground {
+pub(crate) fn ground() -> Ground {
     let ground = Ground::new();
     // A file two sides can change apart, on the remote's branch too.
     let lines: String = (1..=20).map(|line| format!("line {line}\n")).collect();
@@ -253,7 +258,7 @@ fn ground() -> Ground {
 }
 
 /// The remote's `main` moves on, in a file the work changes elsewhere.
-fn move_remote_on(ground: &Ground) {
+pub(crate) fn move_remote_on(ground: &Ground) {
     let theirs = ground.at("theirs");
     git(&theirs, &["fetch", "--quiet", "origin"]);
     git(
@@ -541,7 +546,9 @@ fn nothing_a_checkout_names_runs_when_a_trial_clones_it() {
         if marker.exists() {
             fs::remove_file(&marker).unwrap();
         }
-        let house = open(&spec);
+        // One that names another repository's objects may borrow them.
+        let lender = [text(&beside.join("other"))];
+        let house = Worktree::open_with(&spec, Runner::default(), &lender).unwrap();
         assert_eq!(house.base, spec.base);
         assert!(house.path.join("many.txt").exists());
         assert!(!marker.exists(), "{} ran", plant.name);
@@ -1051,7 +1058,7 @@ fn push_large(repo: &Path, remote: &Path) {
 
 /// Makes `link` lead to the directory `to`, by what anybody may make: Windows asks no right for a
 /// junction.
-fn link_to_dir(to: &Path, link: &Path) {
+pub(crate) fn link_to_dir(to: &Path, link: &Path) {
     #[cfg(unix)]
     std::os::unix::fs::symlink(to, link).unwrap();
     #[cfg(windows)]
@@ -1066,7 +1073,7 @@ fn link_to_dir(to: &Path, link: &Path) {
 }
 
 /// Makes `link` another name of the file `to`: a link, or where one asks a right a hard link.
-fn link_to_file(to: &Path, link: &Path) {
+pub(crate) fn link_to_file(to: &Path, link: &Path) {
     #[cfg(unix)]
     std::os::unix::fs::symlink(to, link).unwrap();
     #[cfg(windows)]
@@ -1483,7 +1490,7 @@ fn a_clone_is_as_git_makes_it() {
 }
 
 /// A repository beside `ground`'s with a commit of its own, which lists `address` as its remote.
-fn another(ground: &Ground, name: &str, address: Option<&str>) -> PathBuf {
+pub(crate) fn another(ground: &Ground, name: &str, address: Option<&str>) -> PathBuf {
     let other = ground.at(name);
     init(&other, &[]);
     fs::write(other.join("theirs.md"), "of another repository\n").unwrap();
@@ -1494,7 +1501,7 @@ fn another(ground: &Ground, name: &str, address: Option<&str>) -> PathBuf {
     other
 }
 
-fn borrow(repo: &Path, objects: &str) -> PathBuf {
+pub(crate) fn borrow(repo: &Path, objects: &str) -> PathBuf {
     let list = repo.join(".git/objects/info/alternates");
     fs::create_dir_all(list.parent().unwrap()).unwrap();
     fs::write(&list, format!("# borrowed\n{objects}\n")).unwrap();

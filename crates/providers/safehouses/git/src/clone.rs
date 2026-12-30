@@ -25,9 +25,11 @@ use ai6::directorates::q::safehouse::{
     SafeHouseSpec,
 };
 
+use crate::borrowed::Lenders;
 use crate::carry::{Desk, carry_tree};
 use crate::dir::Dir;
 use crate::place::{Dirs, Of, Place, top_of, write};
+use crate::taken::Taken;
 use crate::worktree::{
     Failure, Limits, Runner, Worktree, fail, git, git_limited, git_path, is_remote_name,
     publish_checks,
@@ -440,6 +442,7 @@ impl Worktree {
         spec: &SafeHouseSpec,
         clone: &SafeHouseClone,
         run: Runner,
+        alternates: &[String],
     ) -> Result<Self, Failure> {
         let target = Path::new(&clone.path);
         if target.exists() {
@@ -519,9 +522,17 @@ impl Worktree {
             max_bytes: clone.max_bytes,
             ..run.limits()
         };
+        // What a trial's checkout may borrow from.
+        let lenders = Lenders {
+            address: spec.repository.as_deref().unwrap_or_default(),
+            named: alternates,
+        };
         let filled = fs::create_dir_all(&objects)
             .map_err(|error| fail(&objects, error))
-            .and_then(|()| fill_clone(&repo, spec, clone, kind, (&parent, own.path()), &limits));
+            .and_then(|()| {
+                let within = (&*parent, own.path());
+                fill_clone(&repo, spec, (clone, kind, &lenders), within, &limits)
+            });
         let (address, base) = filled.map_err(made)?;
         Dir::make(&git_dir, &git_dir)
             .and_then(|to| carry_tree(&new, &to, &["objects"]))
@@ -540,6 +551,7 @@ impl Worktree {
             admin: None,
             top: None,
             address,
+            stale_base: None,
             alternates: Vec::new(),
             run,
         })
@@ -676,16 +688,15 @@ impl Worktree {
             let mut args = vec!["push", "--quiet", "--no-recurse-submodules"];
             args.extend(more);
             args.extend([spec.remote.as_str(), target]);
-            // What was borrowed may have changed since.
-            lenders.only(&desk.place)?;
-            let pushed = desk.place.run(&args, &env).map(drop);
+            let taken = lenders.take(&desk.place)?;
+            let pushed = desk.place.run_on(&taken, &args, &env).map(drop);
             desk.give_back("update by push")?;
             pushed
         };
         let Err(refused) = push(&mut desk, &[], &target) else {
             return Ok(saved(branch, head));
         };
-        if let Some(head) = self.replay(&mut desk, spec, (remote, branch), &env)?
+        if let Some(head) = self.replay(&mut desk, spec, (remote, branch, &lenders), &env)?
             && push(&mut desk, &[], &target).is_ok()
         {
             return Ok(saved(branch, head));
@@ -741,7 +752,7 @@ impl Worktree {
         &self,
         desk: &mut Desk,
         spec: &CheckpointSpec,
-        (remote, branch): ((&str, &str), &str),
+        (remote, branch, lenders): ((&str, &str), &str, &Lenders<'_>),
         env: &[(&str, String)],
     ) -> Result<Option<String>, Failure> {
         let head = format!("refs/heads/{branch}");
@@ -772,13 +783,20 @@ impl Worktree {
             desk.give_back("fetch")?;
             return Ok(None);
         };
-        if desk.place.run(&["rebase", "--quiet", &tip], env).is_ok() {
+        let taken = lenders.take(&desk.place)?;
+        let rebase = ["rebase", "--quiet", &tip];
+        if desk.place.run_on(&taken, &rebase, env).is_ok() {
+            taken.give_back(&desk.place)?;
             desk.give_back("rebase")?;
             return commit_at(&desk.place, "HEAD").map(Some);
         }
         // One that was stopped leaves the lock of the Station's own index.
         let _ = fs::remove_file(desk.place.git_dir().join("index.lock"));
-        if desk.place.run(&["rebase", "--abort"], env).is_err() {
+        if desk
+            .place
+            .run_on(&taken, &["rebase", "--abort"], env)
+            .is_err()
+        {
             // What it was doing is not the clone's to have: its refs and index stay.
             *desk = self.desk(remote, false)?;
         }
@@ -840,32 +858,35 @@ impl Worktree {
 fn fill_clone(
     repo: &Repo<'_>,
     spec: &SafeHouseSpec,
-    clone: &SafeHouseClone,
-    kind: RepoKind,
+    (clone, kind, lenders): (&SafeHouseClone, RepoKind, &Lenders<'_>),
     (parent, own): (&Path, &Path),
     limits: &Limits,
 ) -> Result<(Option<String>, String), Failure> {
     let trial = spec.trial == Some(true);
-    // The checkout a trial starts from is one Runs write, so it is read as any of theirs.
-    let checkout = trial
-        .then(|| top_of(Path::new(&spec.source)))
-        .and_then(Result::ok)
-        .map(|top| -> Result<Place, Failure> {
-            let dirs = Dirs::at(&top)?;
+    // The checkout a trial starts from is one Runs write, so it is read as any of theirs, or not
+    // at all. A repository with no working tree is cloned as it is.
+    let source = Path::new(&spec.source);
+    let top = match trial.then(|| top_of(source)) {
+        Some(Err(why)) if fs::symlink_metadata(source.join(".git")).is_ok() => return Err(why),
+        top => top.and_then(Result::ok),
+    };
+    let checkout = top
+        .map(|top| -> Result<(Place, Taken), Failure> {
+            let dirs = Dirs::at(&top, &repo.run)?;
             let place = Place::open_on(&dirs, &top, &top, repo.run, Of::Copy(None))?.with_refs()?;
             let info = place.dir().join("objects").join("info");
             fs::create_dir_all(&info).map_err(|error| fail(&info, error))?;
-            let objects = place.objects();
+            let taken = lenders.take(&place)?;
             write(
                 &info.join("alternates"),
-                &format!("{}\n", objects.to_string_lossy()),
+                &format!("{}\n", taken.objects().to_string_lossy()),
             )?;
-            Ok(place)
+            Ok((place, taken))
         })
         .transpose()?;
     let source = checkout.as_ref().map_or_else(
         || spec.source.clone(),
-        |place| place.git_dir().to_string_lossy().into_owned(),
+        |(place, _)| place.git_dir().to_string_lossy().into_owned(),
     );
     let mut args = hardened(repo.git_dir, filter_drivers(&repo.run), true);
     args.extend(
@@ -1046,7 +1067,7 @@ mod tests {
         };
         let drivers = || {
             let place = Place::open_on(
-                &Dirs::at(&repository).unwrap(),
+                &Dirs::at(&repository, &run).unwrap(),
                 &repository,
                 &repository,
                 run,

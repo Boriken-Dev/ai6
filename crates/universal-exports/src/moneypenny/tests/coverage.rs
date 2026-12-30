@@ -1286,6 +1286,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         ),
     ),
     (
+        "POST",
+        "/v1/user/stations/{station_id}/certificate",
+        Cover::Exempt(
+            "the charges of M and of the Station renew a certificate by themselves; a person asks for it with `ai6ctl stations renew-certificate`",
+        ),
+    ),
+    (
         "GET",
         "/v1/user/stations/{station_id}/host/grants",
         Cover::Exempt(

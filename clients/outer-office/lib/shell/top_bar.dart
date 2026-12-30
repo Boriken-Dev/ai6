@@ -15,7 +15,7 @@ import 'oo_shell.dart';
 export 'oo_search.dart' show OoSearch;
 
 /// One thing that needs the person: a blocked Run, a green ink request or Mission
-/// proposal waiting for a decision, a held brief, a dark Station, a Station's refused
+/// proposal waiting for a decision, a Mission only a person can check, a held brief, a dark Station, a Station's refused
 /// configuration, a Report waiting for an assessment or a charge whose last turn failed or
 /// whose lease lapsed, as the gateway's attention summary lists it, with whether it still
 /// holds, what was checked and when.
@@ -88,7 +88,7 @@ OoIconName attentionIcon(String kind) => switch (kind) {
   'held_brief' || 'mission_proposal' => OoIconName.briefings,
   'blocked_run' => OoIconName.interrupt,
   'login_needs_person' => OoIconName.pools,
-  'report' => OoIconName.reports,
+  'report' || 'check_waits' => OoIconName.reports,
   'charge_failed' || 'charge_lapsed' || 'charge_missing' => OoIconName.timeline,
   _ => OoIconName.stations,
 };

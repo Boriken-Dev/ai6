@@ -135,9 +135,9 @@ provider's schema:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `settings.base` | `HEAD` | Revision a safe house starts from |
+| `settings.base` | `HEAD` | Revision a safe house starts from. One that names a branch of the remote `origin` (`origin/main`) is asked for and fetched first, [below](#a-base-on-a-remote) |
 | `settings.branch` | `{id}-{slug}` | Branch name template; `{id}`, `{slug}` and `{operation}` are filled in |
-| `settings.isolate` | `true` | Each Mission has a copy (a Git worktree) with a branch of its own. The Station makes, reads, saves and removes it through a git directory of its own, so nothing the checkout's or the copy's configuration, hooks, attributes or submodules name is started by the Station; the Run's own Git goes by them as usual. An object a partial clone lacks, or a Git LFS file the checkout does not have, is fetched from the Operation's `repository`, and is an error without one. The server a project's `.lfsconfig` names is not asked: run `git lfs fetch` in the checkout, or set `lfs.url` in the Station user's own Git configuration. `false` works in `source` itself instead of a separate copy: no branch of its own, no checkpoints, never removed. The Station reads the work there through a git directory of its own, so nothing the checkout's configuration, hooks or submodules name is started; its line-ending, ignore, file-mode and diff-layout settings hold. A changed Git LFS file shows as its pointer; one of another filter that only the checkout defines shows as the file holds it |
+| `settings.isolate` | `true` | Each Mission has a copy (a Git worktree) with a branch of its own. The Station makes, reads, saves and removes it through a git directory of its own, so nothing the checkout's or the copy's configuration, hooks, attributes or submodules name is started by the Station; the Run's own Git goes by them as usual. An object a partial clone lacks, or a Git LFS file the checkout does not have, is fetched from the Operation's `repository`, and is an error without one. The server a project's `.lfsconfig` names is not asked: run `git lfs fetch` in the checkout, or set `lfs.url` in the Station user's own Git configuration. `false` works in `source` itself instead of a separate copy: no branch of its own, no checkpoints, never removed. The Station reads the work there through a git directory of its own, so nothing the checkout's configuration, hooks or submodules name is started; its line-ending, ignore, file-mode and diff-layout settings hold. A changed Git LFS file shows as its pointer; one of another filter that only the checkout defines shows as the file holds it. Either way every Run of the Operation can write the repository of `source` (its objects, branches and Git LFS files), which later Missions start from: give work that must not reach another Mission's an Operation with a checkout of its own, made with `git clone --no-local` |
 | `settings.checkpoint_remote` | none | A Git remote each running Mission's safe house is checkpointed to, on its own branch, so a later run on another Station starts from its work. An address (URL or path) is used as written; a bare name such as `origin` stands for the address of the Operation's record (`repository`, else its first repository Source's page), and with none the save is skipped, which the Mission's timeline says (`safe-house.not-checkpointed`), since the copy's own configuration, which a Run can write, would otherwise choose where it goes. Unset pushes nothing |
 | `settings.checkpoint_secs` | `300` | Seconds between checkpoints while a Run runs. Must be above zero |
 | `settings.allow_rewritten_base` | `false` | `git` refuses to publish work whose base branch was force-pushed since the Mission began (the branch no longer holds the commit the work started from), or whose own history no longer descends from that commit, and the refusal names the commits. `true` publishes such work anyway, and the Station reports it |
@@ -151,6 +151,17 @@ it (not registered with the repository, another branch, a base that is no longer
 the provider's words, where the abandoned safe house was, how many changes it had reported and
 whether it is still on disk. Nothing of it is removed. `ai6ctl mission` prints both as `WORKSPACE`
 lines under the start.
+
+#### A base on a remote
+
+With `settings.base = "origin/main"`, a new safe house starts from what the branch holds now. The Station
+asks the Operation's `repository`, with the credential it reads the repository with (none for a public one),
+and fetches the branch when it moved. Nothing the checkout configures is used for it. The remote has
+20 seconds to answer, and a fetch the time of any Git command of the Station. When it does not answer in that
+time, or refuses, or the Operation has no `repository`, the Mission starts from the commit the checkout last
+fetched: the timeline (`safe-house.old-base`), the Run's start record and the Agent's prompt say which base it is,
+how old its commit is and why it could not be fetched. A branch that was never fetched leaves nothing to start from, and the Mission
+says so. A base that is a branch, a tag or a commit of the checkout itself asks no remote.
 
 Two providers ship: `git` (a worktree on its own branch; commits are audited) and `copy`
 (a plain copy of the directory, always kept, no history).

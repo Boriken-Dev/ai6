@@ -304,15 +304,18 @@ class FreshnessNote extends StatelessWidget {
   }
 }
 
+/// How a Run or a Mission stands that ended and whose result nobody has checked yet.
+const endedUnchecked = 'ended, waits for a check';
+
 /// A blocked reason in words: `issue` is a person's to answer, so it says where.
 String reasonWords(String reason) => reason == 'issue'
     ? 'Waiting on the issue'
     : localTimes(reason.replaceAll('-', ' '));
 
-/// A Mission's state with why, for a row or heading: a verifying one says it waits on a person.
+/// A Mission's state with why, for a row or heading: a verifying one has ended and waits to be
+/// checked.
 String stateLine(String state, String? reason) => [
-  state,
-  if (state == 'verifying') 'waiting for a decision',
+  state == 'verifying' ? endedUnchecked : state,
   if (reason != null) reasonWords(reason),
 ].join(' · ');
 

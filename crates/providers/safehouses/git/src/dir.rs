@@ -26,6 +26,15 @@ pub(crate) struct Dir {
     held: Vec<fs::File>,
 }
 
+/// What a name in a directory is, itself and not where it leads.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Dir,
+    File,
+    Link,
+    Other,
+}
+
 fn no_directory() -> io::Error {
     io::Error::other("a link or no directory, so nothing is read or written there")
 }
@@ -167,11 +176,11 @@ fn regular(file: fs::File) -> io::Result<fs::File> {
 
 #[cfg(unix)]
 mod unix {
-    use super::{Dir, OsStr, OsString, Path, PathBuf, fs, io, no_directory, no_file};
+    use super::{Dir, Kind, OsStr, OsString, Path, PathBuf, fs, io, no_directory, no_file};
     use rustix::fd::AsFd;
     use rustix::fs::{
-        AtFlags, CWD, FileType, Mode, OFlags, fchmod, fstat, mkdirat, openat, renameat, statat,
-        unlinkat,
+        AtFlags, CWD, FileType, Mode, OFlags, fchmod, fstat, linkat, mkdirat, openat, renameat,
+        statat, unlinkat,
     };
     use rustix::io::Errno;
     use std::os::unix::ffi::OsStrExt;
@@ -195,7 +204,8 @@ mod unix {
             Self::opened(CWD, path.as_os_str(), path.to_owned())
         }
 
-        pub(super) fn child(&self, name: &OsStr) -> io::Result<Self> {
+        /// The directory `name`, and no link to one.
+        pub(crate) fn child(&self, name: &OsStr) -> io::Result<Self> {
             Self::opened(&self.held, name, self.path.join(name))
         }
 
@@ -286,21 +296,57 @@ mod unix {
         }
 
         pub(super) fn names(&self) -> io::Result<Vec<OsString>> {
-            let mut names = Vec::new();
+            Ok(self.list()?.into_iter().map(|(name, _)| name).collect())
+        }
+
+        /// What is in it.
+        pub(crate) fn list(&self) -> io::Result<Vec<(OsString, Kind)>> {
+            let mut listed = Vec::new();
             for entry in rustix::fs::Dir::read_from(&self.held)? {
-                let name = entry?.file_name().to_bytes().to_vec();
-                if name != b"." && name != b".." {
-                    names.push(OsStr::from_bytes(&name).to_owned());
+                let entry = entry?;
+                let name = OsStr::from_bytes(entry.file_name().to_bytes()).to_owned();
+                if name == "." || name == ".." {
+                    continue;
                 }
+                let kind = match entry.file_type() {
+                    // Not every file system says it in the list.
+                    FileType::Unknown => {
+                        match statat(&self.held, &*name, AtFlags::SYMLINK_NOFOLLOW) {
+                            Ok(there) => FileType::from_raw_mode(there.st_mode),
+                            Err(Errno::NOENT) => continue,
+                            Err(error) => return Err(error.into()),
+                        }
+                    }
+                    kind => kind,
+                };
+                let kind = match kind {
+                    FileType::Directory => Kind::Dir,
+                    FileType::RegularFile => Kind::File,
+                    FileType::Symlink => Kind::Link,
+                    _ => Kind::Other,
+                };
+                listed.push((name, kind));
             }
-            Ok(names)
+            Ok(listed)
+        }
+
+        /// Gives the regular file `name` that name in `to` as well, on one file system.
+        pub(crate) fn name_in(&self, name: &OsStr, to: &Self) -> io::Result<()> {
+            linkat(&self.held, name, &to.held, name, AtFlags::empty())?;
+            // It names what `name` was then, a link itself included.
+            let there = statat(&to.held, name, AtFlags::SYMLINK_NOFOLLOW)?;
+            if FileType::from_raw_mode(there.st_mode).is_file() {
+                return Ok(());
+            }
+            to.remove_file(name)?;
+            Err(no_file())
         }
     }
 }
 
 #[cfg(windows)]
 mod windows {
-    use super::{Dir, OsStr, OsString, Path, fs, io, no_directory};
+    use super::{Dir, Kind, OsStr, OsString, Path, fs, io, no_directory, regular};
     use std::os::windows::fs::OpenOptionsExt;
 
     const FILE_SHARE_READ: u32 = 0x1;
@@ -332,7 +378,8 @@ mod windows {
             })
         }
 
-        pub(super) fn child(&self, name: &OsStr) -> io::Result<Self> {
+        /// The directory `name`, and no link to one.
+        pub(crate) fn child(&self, name: &OsStr) -> io::Result<Self> {
             let path = self.path.join(name);
             let mut held = Vec::with_capacity(self.held.len() + 1);
             for above in &self.held {
@@ -428,9 +475,38 @@ mod windows {
         }
 
         pub(super) fn names(&self) -> io::Result<Vec<OsString>> {
+            Ok(self.list()?.into_iter().map(|(name, _)| name).collect())
+        }
+
+        /// What is in it.
+        pub(crate) fn list(&self) -> io::Result<Vec<(OsString, Kind)>> {
             fs::read_dir(&self.path)?
-                .map(|entry| entry.map(|entry| entry.file_name()))
+                .map(|entry| {
+                    let entry = entry?;
+                    let kind = entry.file_type()?;
+                    let kind = if kind.is_symlink() {
+                        Kind::Link
+                    } else if kind.is_dir() {
+                        Kind::Dir
+                    } else if kind.is_file() {
+                        Kind::File
+                    } else {
+                        Kind::Other
+                    };
+                    Ok((entry.file_name(), kind))
+                })
                 .collect()
+        }
+
+        /// Gives the regular file `name` that name in `to` as well, on one volume.
+        pub(crate) fn name_in(&self, name: &OsStr, to: &Self) -> io::Result<()> {
+            // While it is open so, nobody puts another in its place.
+            let held = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(self.path.join(name))?;
+            regular(held).and_then(|_held| fs::hard_link(self.path.join(name), to.path.join(name)))
         }
     }
 }

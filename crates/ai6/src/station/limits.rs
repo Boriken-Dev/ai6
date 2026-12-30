@@ -337,6 +337,12 @@ pub struct SchedulerLimits {
     #[schema(title = "A Mission lease lasts")]
     #[map(default = SchedulerLimits::default().lease)]
     pub lease: Seconds,
+    /// Seconds before its end that a Station holding M's key renews its own certificate by itself,
+    /// or half of the certificate's life when that is shorter. It also renews one that names no
+    /// prompt key, at its next check-in. `0` leaves both to a charge or a person.
+    #[schema(title = "Renew this Station's certificate before its end")]
+    #[map(default = SchedulerLimits::default().renew_certificate_before)]
+    pub renew_certificate_before: Seconds,
     /// Times a brief is placed before it is filed as failed.
     #[schema(title = "Tries to place a brief")]
     #[map(default = SchedulerLimits::default().intake_runs)]
@@ -409,6 +415,7 @@ impl Default for SchedulerLimits {
             start_report_after: 8,
             check_in: Seconds::new(15),
             lease: Seconds::new(180),
+            renew_certificate_before: Seconds::new(7 * 24 * 60 * 60),
             intake_runs: 3,
             role_catalog_bytes: Limit::at(512 * KIB),
             provider_catalog_bytes: Limit::at(512 * KIB),

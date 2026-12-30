@@ -229,6 +229,29 @@ impl CableTools {
     }
 }
 
+#[derive(Deserialize, JsonSchema)]
+struct RenewCertificateArgs {
+    /// The Station: its ID. A Station's charge leaves it out or names its own.
+    station: Option<String>,
+    /// Why, from what you found; it goes on the audit record.
+    reason: String,
+}
+
+#[tool_router(router = certificate_router, vis = "pub(super)")]
+impl CableTools {
+    /// Have a Station's certificate renewed.
+    #[tool(
+        description = "Put a Station back in order whose certificate ended, ends soon or names no prompt key (health, flag certificate-due): the Station that holds M's key signs it a new one with the same name, keys and purposes, and its prompt key, at its next check-in, and the Station takes it by itself. M's charge does this for any Station, a Station's charge for its own. Nobody is asked. A Station that is unknown, or whose certificate was revoked, is refused. Audited with you as the actor."
+    )]
+    async fn renew_station_certificate(
+        &self,
+        Parameters(args): Parameters<RenewCertificateArgs>,
+    ) -> String {
+        self.with_area(move |desk| desk.renew_certificate(args.station.as_deref(), &args.reason))
+            .await
+    }
+}
+
 #[tool_router(router = station_assess_router, vis = "pub(super)")]
 impl CableTools {
     /// Assess a Report of your Station.

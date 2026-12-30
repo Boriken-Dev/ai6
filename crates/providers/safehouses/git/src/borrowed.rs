@@ -11,12 +11,15 @@
 //! have had it borrow from ([`Lenders`]).
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::carry::config_file;
-use crate::dir::open_in;
+use crate::dir::{Dir, Kind};
 use crate::place::{Allowance, Place};
+use crate::taken::{Taken, is_fan};
 use crate::worktree::{Failure, fail, git_path};
 
 /// Those a repository may borrow from when its work is pushed to `address`: one that lists the
@@ -32,6 +35,18 @@ impl Lenders<'_> {
     /// Refuses when `place`'s repository reads objects of a repository that is none of these,
     /// saying which file names what.
     pub(crate) fn only(&self, place: &Place) -> Result<(), Failure> {
+        self.look(place, None)
+    }
+
+    /// The objects `place`'s repository reads, as they are now, or the refusal of
+    /// [`Self::only`]: each file is taken through the directory that was looked at.
+    pub(crate) fn take(&self, place: &Place) -> Result<Taken, Failure> {
+        let mut taken = Taken::new(&place.run)?;
+        self.look(place, Some(&mut taken))?;
+        Ok(taken)
+    }
+
+    fn look(&self, place: &Place, taken: Option<&mut Taken>) -> Result<(), Failure> {
         let mut look = Look {
             place,
             lenders: self,
@@ -42,6 +57,7 @@ impl Lenders<'_> {
                 .filter_map(|dir| dir.canonicalize().ok())
                 .collect(),
             seen: BTreeSet::new(),
+            taken,
         };
         look.at(&place.objects(), None)
     }
@@ -75,32 +91,60 @@ struct Look<'a> {
     /// Where objects may lie, every link in it followed.
     within: Vec<PathBuf>,
     seen: BTreeSet<PathBuf>,
+    /// Where they are put, when they are to be read.
+    taken: Option<&'a mut Taken>,
 }
 
 impl Look<'_> {
     /// Looks at `path`, a place objects are read from, which `by` names, and at all it leads to.
     fn at(&mut self, path: &Path, by: Option<&Path>) -> Result<(), Failure> {
-        self.allowance.take(path, 0)?;
-        let real = match path.canonicalize() {
-            Ok(real) => real,
-            // Git reads nothing there either.
-            Err(error) if is_absent(&error) => return Ok(()),
-            Err(error) => return Err(fail(path, error)),
+        let Some(real) = self.led(path, by)? else {
+            return Ok(());
         };
-        if !self.may_be(&real)? {
-            return Err(refused(path, &real, by));
-        }
         if !real.is_dir() || !self.seen.insert(real.clone()) {
             return Ok(());
         }
-        // `pack`, `info` and those of single objects, and what is in them.
-        let mut below = Vec::new();
-        self.links(&real, &mut below)?;
-        for dir in below {
-            self.links(&dir, &mut Vec::new())?;
+        #[cfg(test)]
+        crate::place_tests::meanwhile("a store is read");
+        let Some(dir) = self.held(&real)? else {
+            return Ok(());
+        };
+        let to = self.taken.as_mut().map(|taken| taken.store()).transpose()?;
+        let mut lists = None;
+        let mut listed = dir.list().map_err(|error| fail(&real, error))?;
+        // Git writes a pack before it removes the single objects that are in it.
+        listed.sort_by_key(|(name, _)| name == "pack");
+        for (name, kind) in listed {
+            let path = dir.path().join(&name);
+            self.allowance.take(&path, 0)?;
+            let below = match kind {
+                Kind::Dir => match dir.child(&name) {
+                    Ok(below) => Some(below),
+                    Err(error) if error.kind() == ErrorKind::NotFound => None,
+                    Err(error) => return Err(fail(&path, error)),
+                },
+                Kind::Link => match self.led(&path, Some(&path))? {
+                    Some(real) if real.is_dir() => self.held(&real)?,
+                    _ => None,
+                },
+                Kind::File | Kind::Other => None,
+            };
+            let Some(below) = below else {
+                continue;
+            };
+            let holds = Holds::of(&name);
+            let to = to.as_ref().map(|to| to.join(&name));
+            self.files(
+                &below,
+                to.as_deref().filter(|_| holds != Holds::Nothing),
+                holds,
+            )?;
+            if holds == Holds::Lists {
+                lists = below.read("alternates".as_ref())?;
+            }
         }
         let list = real.join("info").join("alternates");
-        let Some(file) = open_in(&real, &list)? else {
+        let Some(file) = lists else {
             return Ok(());
         };
         let text = self.allowance.bytes(&list, &file)?;
@@ -123,20 +167,104 @@ impl Look<'_> {
         Ok(())
     }
 
-    /// Looks at each link in `dir`, and adds the directories there to `below`.
-    fn links(&mut self, dir: &Path, below: &mut Vec<PathBuf>) -> Result<(), Failure> {
-        for entry in fs::read_dir(dir).map_err(|error| fail(dir, error))? {
-            let entry = entry.map_err(|error| fail(dir, error))?;
-            let kind = entry
-                .file_type()
-                .map_err(|error| fail(&entry.path(), error))?;
-            self.allowance.take(dir, 0)?;
-            if kind.is_symlink() {
-                self.at(&entry.path(), Some(&entry.path()))?;
-            } else if kind.is_dir() {
-                below.push(entry.path());
+    /// Where `path`, which `by` names, leads, when objects may lie there, or `None` when it leads
+    /// nowhere.
+    fn led(&mut self, path: &Path, by: Option<&Path>) -> Result<Option<PathBuf>, Failure> {
+        self.allowance.take(path, 0)?;
+        let real = match path.canonicalize() {
+            Ok(real) => real,
+            // Git reads nothing there either.
+            Err(error) if is_absent(&error) => return Ok(None),
+            Err(error) => return Err(fail(path, error)),
+        };
+        if self.may_be(&real)? {
+            Ok(Some(real))
+        } else {
+            Err(refused(path, &real, by))
+        }
+    }
+
+    /// The directory `real`, which [`Self::led`] answered, opened through no link that came since.
+    fn held(&self, real: &Path) -> Result<Option<Dir>, Failure> {
+        match self.within.iter().find(|dir| real.starts_with(dir)) {
+            Some(within) => Dir::open(within, real),
+            None => Ok(None),
+        }
+    }
+
+    /// Looks at each link in `dir`, a directory of an object directory, and takes the files Git
+    /// reads there into `to`.
+    fn files(&mut self, dir: &Dir, to: Option<&Path>, holds: Holds) -> Result<(), Failure> {
+        let mut made = None;
+        // One that is gone was packed meanwhile, into a pack that may not have been listed.
+        for _ in 0..REPACKED {
+            let mut gone = false;
+            let mut listed = dir.list().map_err(|error| fail(dir.path(), error))?;
+            // Git finds a pack by its index.
+            listed.sort_by_key(|(name, _)| Path::new(name).extension() == Some("idx".as_ref()));
+            for (name, kind) in listed {
+                let path = dir.path().join(&name);
+                self.allowance.take(&path, 0)?;
+                let led = match kind {
+                    Kind::Link => self.led(&path, Some(&path))?,
+                    _ => None,
+                };
+                let Some(to) = to.filter(|_| holds.reads(&name)) else {
+                    continue;
+                };
+                if kind == Kind::Dir {
+                    if holds != Holds::Lists {
+                        continue;
+                    }
+                    // A list of commits may be several files.
+                    let below = dir.child(&name).map_err(|error| fail(&path, error))?;
+                    fs::create_dir_all(to).map_err(|error| fail(to, error))?;
+                    self.files(&below, Some(&to.join(&name)), Holds::Objects)?;
+                    continue;
+                }
+                if made.is_none() {
+                    fs::create_dir_all(to).map_err(|error| fail(to, error))?;
+                    made = Some(Dir::make(to, to)?);
+                }
+                let Some(to) = &made else {
+                    continue;
+                };
+                let there = to.path().join(&name);
+                if fs::symlink_metadata(&there).is_ok() {
+                    continue;
+                }
+                let index = Path::new(&name).extension() == Some("idx".as_ref());
+                if index && fs::symlink_metadata(there.with_extension("pack")).is_err() {
+                    gone = true;
+                    continue;
+                }
+                let opened = match &led {
+                    Some(real) => match (real.parent(), real.file_name()) {
+                        (Some(above), Some(own)) => match self.held(above)? {
+                            Some(above) => above.read(own)?,
+                            None => None,
+                        },
+                        _ => None,
+                    },
+                    None => None,
+                };
+                let Some(taken) = self.taken.as_mut() else {
+                    continue;
+                };
+                gone |= match (kind, opened) {
+                    (Kind::File, _) => !taken.take(dir, &name, to)?,
+                    (Kind::Link, Some(file)) => {
+                        taken.take_open(&path, file, to, &name)?;
+                        false
+                    }
+                    _ => false,
+                };
+            }
+            if !gone || holds != Holds::Packs {
+                break;
             }
         }
+        // An index whose pack never came is left out, as Git does; what is missing then Git says.
         Ok(())
     }
 
@@ -161,6 +289,47 @@ impl Look<'_> {
             self.within.push(lender.join("objects"));
         }
         Ok(may)
+    }
+}
+
+/// How often a list of packs is read again, when some went as they were taken.
+const REPACKED: u8 = 5;
+
+/// What Git reads in a directory of an object directory.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    Objects,
+    Packs,
+    /// Of the commits, and of where more objects are, which are read here.
+    Lists,
+    Nothing,
+}
+
+impl Holds {
+    fn of(name: &OsStr) -> Self {
+        if name == "pack" {
+            Self::Packs
+        } else if name == "info" {
+            Self::Lists
+        } else if is_fan(name) {
+            Self::Objects
+        } else {
+            Self::Nothing
+        }
+    }
+
+    /// Whether Git reads the file `name` there, which is not one it is still writing. An index over
+    /// several packs is left out: it names packs that may be gone, and Git does without.
+    fn reads(self, name: &OsStr) -> bool {
+        let name = name.as_encoded_bytes();
+        match self {
+            Self::Objects => !name.starts_with(b"tmp_"),
+            Self::Packs => ![&b"tmp_"[..], b".", b"multi-pack-index"]
+                .iter()
+                .any(|other| name.starts_with(other)),
+            Self::Lists => matches!(name, b"commit-graph" | b"commit-graphs"),
+            Self::Nothing => false,
+        }
     }
 }
 

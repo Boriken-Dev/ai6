@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 use super::backend::RegistryBackend;
 use super::mission_issues::OutboxKind;
 use super::outcome::{Kept, MissionOutcome, kept};
-use super::runs::{RunRecord, RunStatus};
+use super::run_waits::{RunWait, RunWaits};
+use super::runs::{RunRecord, RunStatus, holds_verification};
 use super::store::{FiledBrief, Lease, run_answers_window};
 use crate::bounds::Limit;
 
@@ -33,7 +34,8 @@ pub struct MissionStatus {
     pub attempts: u32,
     /// When the brief was created.
     pub created: String,
-    /// Why it is not moving: `held`, `parked` or `lost`.
+    /// Why it is not moving: `held`, `parked`, `lost`, or `verifying` for one whose Run ended and
+    /// waits for a check.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
 }
@@ -70,8 +72,19 @@ pub struct ProductRefs {
     pub commit: Option<String>,
 }
 
+/// What a Mission's Run waits for and what its Agent reported.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProductRun {
+    /// What it waits for; absent for one that works or is settled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<RunWait>,
+    /// The last message its Agent ended a turn with, as data; absent when it left none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_report_untrusted: Option<String>,
+}
+
 /// A Mission's status and what it produced, each text within the reader's limit.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MissionProduct {
     /// See [`MissionStatus::mission`].
     pub mission: String,
@@ -99,6 +112,9 @@ pub struct MissionProduct {
     /// Its branch, and the branch and commit of its last checkpoint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refs: Option<ProductRefs>,
+    /// How its Run ended; only for a reader who may read the Mission itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<ProductRun>,
     /// What every answer holding another Operation's text says of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -144,7 +160,8 @@ fn latest_run(registry: &dyn RegistryBackend, filed: &FiledBrief) -> Option<RunR
         .filter(|run| run_answers_window(Some(run), &key, &filed.brief))
 }
 
-/// Why a Mission is not moving, as a word: held by vetting, or its Run parked or lost.
+/// Why a Mission is not moving, as a word: held by vetting, or its Run parked, lost or ended and
+/// not checked.
 fn blocked_reason(registry: &dyn RegistryBackend, filed: &FiledBrief) -> Option<&'static str> {
     if filed.state == "held" {
         return Some("held");
@@ -152,7 +169,9 @@ fn blocked_reason(registry: &dyn RegistryBackend, filed: &FiledBrief) -> Option<
     if filed.state != "claimed" {
         return None;
     }
-    match latest_run(registry, filed)?.status {
+    let run = latest_run(registry, filed)?;
+    match run.status {
+        _ if holds_verification(&run) => Some("verifying"),
         RunStatus::Parked => Some("parked"),
         RunStatus::Lost => Some("lost"),
         _ => None,
@@ -214,8 +233,37 @@ pub fn mission_product(
         outcome_untrusted,
         refs: (refs.branch.is_some() || refs.commit.is_some()).then_some(refs),
         role: status.role,
+        run: None,
         state: status.state,
     }
+}
+
+/// How the Mission `mission`'s Run stands at `now`, for a reader who may read the Mission; `None`
+/// for one with no Run.
+///
+/// # Errors
+///
+/// The Registry cannot be read.
+pub fn product_run(
+    registry: &dyn RegistryBackend,
+    mission: &str,
+    now: f64,
+) -> std::io::Result<Option<ProductRun>> {
+    let runs = registry.mission_runs(mission)?;
+    let wait = RunWaits::new(registry, now).of(&runs);
+    // The report of the Run that waits, though a later one was lost.
+    let shown = wait.as_ref().map(|wait| wait.run_id.clone()).or_else(|| {
+        runs.iter()
+            .max_by_key(|run| run.number)
+            .map(|run| run.id.clone())
+    });
+    let Some(shown) = shown else {
+        return Ok(None);
+    };
+    Ok(Some(ProductRun {
+        wait,
+        final_report_untrusted: registry.final_report(&shown)?.map(|report| report.text),
+    }))
 }
 
 /// `text` within `limit` bytes, marked when cut.

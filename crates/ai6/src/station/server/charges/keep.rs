@@ -1073,6 +1073,44 @@ impl AreaDesk {
         reply(&Restarted { restarted: &name })
     }
 
+    /// Asks for a new certificate of `station`, or of the charge's own Station when none is named:
+    /// the Station that holds M's key signs it at its next check-in. M's charge names any Station, a
+    /// Station's only its own.
+    pub(in crate::station::server) fn renew_certificate(
+        &self,
+        station: Option<&str>,
+        reason: &str,
+    ) -> Result<String, String> {
+        self.admit()?;
+        let station = match (&self.scope, station) {
+            (ChargeScope::Station(own), None) => own.as_str(),
+            (ChargeScope::Station(own), Some(named)) if named == own => own.as_str(),
+            (ChargeScope::Station(_), Some(_)) => return Err("that is not your Station".to_owned()),
+            (_, None) => return Err("name the Station".to_owned()),
+            (_, Some(named)) => {
+                self.require_m("renews another Station's certificate")?;
+                named
+            }
+        };
+        self.audit(
+            "station.certificate.renew",
+            None,
+            &format!("{station}: {}", reason.trim()),
+        )?;
+        crate::directorates::q::sealing::ask_station_renewal(
+            self.state.intake.as_ref(),
+            station,
+            &self.actor(),
+            unix_now(),
+        )
+        .map_err(|error| error.to_string())?;
+        reply(&RenewalAsked {
+            asked: station,
+            next: "the Station that holds M's key signs it at its next check-in; the audit log then \
+                   says station.certificate.renewed, or not-renewed and why",
+        })
+    }
+
     /// Files a `charge-proposal` Report for a person: the charge `target` with its record as it
     /// would be with `agent`, which someone with `config.manage` on `config:charge` applies. It
     /// changes nothing: M never writes configuration. M's charge only.
@@ -1367,6 +1405,13 @@ struct CancelAsked<'a> {
     mission: &'a str,
     #[serde(skip_serializing_if = "<[PassedOver]>::is_empty")]
     passed_over: &'a [PassedOver],
+}
+
+/// A new certificate asked for.
+#[derive(Serialize)]
+struct RenewalAsked<'a> {
+    asked: &'a str,
+    next: &'static str,
 }
 
 /// A charge restarted.

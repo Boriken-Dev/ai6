@@ -346,11 +346,22 @@ impl Gateway {
         if let Some(registry) = self.registry.clone() {
             missions = tokio::task::spawn_blocking(move || {
                 let shown = missions.iter().map(|mission| mission.mission_id.as_str());
-                let mut attempts = registry
+                let records = registry
                     .find_runs(&ai6::RunQuery::new().missions(shown))
-                    .map(runs_by_mission)
                     .unwrap_or_default();
+                let mut by_mission = HashMap::<String, Vec<ai6::RunRecord>>::new();
+                for record in &records {
+                    by_mission
+                        .entry(record.mission_id.clone())
+                        .or_default()
+                        .push(record.clone());
+                }
+                let waits = ai6::RunWaits::new(registry.as_ref(), unix_now());
+                let mut attempts = runs_by_mission(records);
                 for mission in &mut missions {
+                    mission.wait = by_mission
+                        .get(&mission.mission_id)
+                        .and_then(|runs| waits.of(runs));
                     mission.usage = registry
                         .mission_usage(Some(&mission.operation_id), &mission.mission_id)
                         .ok()

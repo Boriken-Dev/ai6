@@ -11,11 +11,11 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ai6::directorates::q::sealing::{
-    CERTIFICATE_FILE, PREVIOUS_CERTIFICATE_FILE, Revocation, SEALING_KEY_FILE, SIGNING_KEY_FILE,
-    SealingKey, SigningKey, StationCertificate, StationCredential, StationIdentity, TRUST_FILE,
-    TrustFile, Vault, clear_previous_station_certificate, create_private_file, publish_revocation,
-    publish_station_rotation, station_certificate, station_certificate_revision, station_subject,
-    write_sealing_file,
+    CERTIFICATE_FILE, PREVIOUS_CERTIFICATE_FILE, Purpose, Revocation, SEALING_KEY_FILE,
+    SIGNING_KEY_FILE, SealingKey, SigningKey, StationCertificate, StationCredential,
+    StationIdentity, TRUST_FILE, TrustFile, Vault, clear_previous_station_certificate,
+    create_private_file, publish_revocation, publish_station_rotation, station_certificate,
+    station_certificate_revision, station_subject, write_sealing_file,
 };
 use ai6::directorates::registry::backend::RegistryBackend;
 
@@ -113,7 +113,12 @@ pub(crate) fn activate_with(
                         old.serial
                     ));
                 }
-                if new.purposes != old.purposes {
+                // A prompt key comes with its purpose, so adding one adds that too.
+                let mut kept = old.purposes.clone();
+                if new.prompt.is_some() {
+                    kept.insert(Purpose::SecretPrompts);
+                }
+                if new.purposes != kept {
                     return Err(
                         "the replacement must preserve the current certificate's purposes"
                             .to_owned(),
@@ -715,6 +720,42 @@ mod tests {
         assert_eq!(
             fs::read_to_string(state.join(CERTIFICATE_FILE)).unwrap(),
             first.to_json()
+        );
+    }
+
+    /// The replacement `certify-station --prompt-key` makes for a Station that had none.
+    #[test]
+    fn a_replacement_may_add_the_prompt_key() {
+        use ai6::directorates::q::sealing::PromptKey;
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, state, root, key, answers) = setup_station(dir.path(), "a");
+        let now = 1_700_000_000.0;
+        let window = (now - 60.0, now + 3600.0);
+        let first = issue(&root, "a", &key, &answers, 1, window);
+        write_sealing_file(&state.join(CERTIFICATE_FILE), first.to_json().as_bytes()).unwrap();
+        publish_station_certificate(registry.as_ref(), &first, "a", now).unwrap();
+        let second = StationCertificate {
+            certificate: Certificate::issue_prompt_station(
+                &root,
+                "a",
+                &key.public_key().to_text(),
+                &answers.public_key(),
+                PromptKey::generate().public_key(),
+                false,
+                2,
+                window,
+            ),
+            issuer: None,
+        };
+        let candidate = dir.path().join("second.cert");
+        write_sealing_file(&candidate, second.to_json().as_bytes()).unwrap();
+        activate_with(&registry, &state, "a", &candidate, false, now, |_, _, _| {
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            station_certificate(registry.as_ref(), "a").unwrap(),
+            Some(second)
         );
     }
 

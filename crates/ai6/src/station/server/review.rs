@@ -1465,6 +1465,7 @@ async fn finish_passed(state: &DaemonState, mission_id: &str) {
             failure,
             #[cfg(feature = "publisher")]
             telemetry: published(&worker, &id),
+            finishing: None,
         }
     })
     .await;

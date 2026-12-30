@@ -263,6 +263,13 @@ pub(in crate::station::server) enum Health {
         by: String,
         lanes: Vec<Lane>,
     },
+    /// A Station whose certificate is to be renewed.
+    CertificateDue {
+        station: String,
+        serial: u64,
+        why: String,
+        tool: &'static str,
+    },
     /// A Station that stopped checking in.
     StationDark { station: String, last_check_in: f64 },
 }

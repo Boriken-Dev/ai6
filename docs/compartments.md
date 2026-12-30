@@ -235,6 +235,9 @@ ai6ctl missions --compartment KESTREL
 ai6ctl missions products ai6-41
 ```
 
+A reader who may read the Mission itself is also told what its Run waits for and its Agent's final report; through a
+compartment it is only that the Mission is `verifying`, `parked`, `held` or `lost`.
+
 Outer Office has a **Compartments** page: settings through the form, a **Setting differs from default** chip, covers and
 read-ins as lists, with **Cover…** offering only the Operations where the person holds
 `compartment.cover`. An Operation shows the compartments that give the person something there, and

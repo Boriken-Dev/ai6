@@ -1248,6 +1248,83 @@ fn current_window() -> (f64, f64) {
     (NOW - 100.0, NOW + DAY)
 }
 
+/// Only a certificate that names no prompt key is said, with the command and who can run it.
+#[test]
+fn a_station_says_when_its_certificate_names_no_prompt_key_and_how_it_gets_one() {
+    let authority = Authority::new();
+    let dir = tempfile::tempdir().unwrap();
+    let registry = registry(dir.path());
+    let vault = authority.station(&registry, "d", None);
+    let unmended = |vault: &Vault| {
+        let standing = vault.certificate_standing(std::time::Duration::ZERO, NOW);
+        assert_eq!(standing.due, None, "nobody holds M's key");
+        standing.unmended
+    };
+    assert_eq!(unmended(&vault), None, "it holds no prompt key");
+
+    let answers = Arc::new(SigningKey::generate());
+    let prompt = Arc::new(PromptKey::generate());
+    let sealing = vault.key.public_key().to_text();
+    let publish = |serial, names: bool| {
+        let certificate = if names {
+            Certificate::issue_prompt_station(
+                &authority.root,
+                "d",
+                &sealing,
+                &answers.public_key(),
+                prompt.public_key(),
+                true,
+                serial,
+                current_window(),
+            )
+        } else {
+            Certificate::issue_station(
+                &authority.root,
+                "d",
+                &sealing,
+                &answers.public_key(),
+                true,
+                serial,
+                current_window(),
+            )
+        };
+        crate::directorates::q::sealing::publish_station_certificate(
+            registry.as_ref(),
+            &StationCertificate {
+                certificate,
+                issuer: None,
+            },
+            "d",
+            NOW,
+        )
+        .unwrap();
+    };
+    publish(2, false);
+    let vault = vault
+        .into_builder()
+        .identity(
+            crate::directorates::q::sealing::StationIdentity::new(Arc::clone(&answers), None)
+                .prompt(Arc::clone(&prompt)),
+        )
+        .build();
+    let missing = unmended(&vault).expect("said");
+    for part in [
+        "certify-station --station d --prompt-key p256:",
+        "rotate-station",
+        "Whoever holds the root key",
+    ] {
+        assert!(missing.contains(part), "{part:?} missing from {missing}");
+    }
+    assert_eq!(
+        vault.prompt_parts(NOW).err(),
+        Some(missing),
+        "a Run that asks is told the same"
+    );
+
+    publish(3, true);
+    assert_eq!(unmended(&vault), None);
+}
+
 #[test]
 fn a_station_certificate_with_a_prompt_key_verifies_from_the_root_and_through_m() {
     let authority = Authority::new();
