@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:http/http.dart' as http;
 
 import '../main.dart';
+import '../settings/gateway_address.dart';
 import '../sso/negotiator.dart';
 import 'oo_freshness.dart' show ooClock;
 import 'sign_in_passkeys.dart';
@@ -63,9 +64,17 @@ class OoSignInBackend extends SignInBackend {
       }
       board.cancelPendingSignIn();
     }
-    final response = await board.gatewayClient.get(
-      board.apiOrigin.resolve('/v1/auth/methods'),
-    );
+    final http.Response response;
+    try {
+      response = await board.gatewayClient.get(
+        board.apiOrigin.resolve('/v1/auth/methods'),
+      );
+    } on Object catch (error) {
+      if (isCertificateRefusal(error)) {
+        throw const SignInDenied('certificate');
+      }
+      rethrow;
+    }
     // A gateway that does not answer the route (a proxy that does not pass it) still takes a
     // password; a try then finds out.
     if (response.statusCode != 200) {
@@ -207,8 +216,10 @@ class OoSignInBackend extends SignInBackend {
     try {
       final response = await board.signInStep(body);
       return _answer(response, later: body['pending'] != null, proxy: proxy);
-    } on Object {
-      return const SignInDenied('unreachable');
+    } on Object catch (error) {
+      return SignInDenied(
+        isCertificateRefusal(error) ? 'certificate' : 'unreachable',
+      );
     }
   }
 

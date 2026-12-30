@@ -7,6 +7,7 @@ import '../main.dart';
 import '../settings/connection_settings.dart';
 import '../settings/oo_settings_section.dart';
 import '../theme/oo_tokens.dart';
+import '../platform/oo_platform.dart';
 
 /// The appearance choices, applied and stored at once, and the note that says Moneypenny is off
 /// on a deployment that does not serve her.
@@ -71,7 +72,7 @@ class OperatorPreferences extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       OperatorAppearance(board: board),
-      if (!kIsWeb && !board.demo) ...[
+      if (!kIsWeb && !board.demo && OoPlatform.current.editsConfigFile) ...[
         const SizedBox(height: 18),
         ConnectionSettings(),
       ],

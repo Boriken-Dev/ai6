@@ -8,6 +8,7 @@ import 'assistant_controller.dart';
 import 'export.dart' as exporting;
 import 'pages.dart';
 import 'transcripts.dart';
+import '../platform/oo_platform.dart';
 
 /// Saves [controller]'s conversation as Markdown with [saveText] and says where it went, in
 /// the notices of the window of [context].
@@ -68,14 +69,16 @@ List<ShellMenuItem> assistantMenu(
           icon: Icons.add_comment_outlined,
           onPressed: controller.connected ? controller.startOver : null,
         ),
-      ShellMenuItem(
-        label: 'Export conversation',
-        icon: Icons.download_outlined,
-        onPressed: controller.entries.isEmpty
-            ? null
-            : () =>
-                  unawaited(exportConversation(context, controller, saveText)),
-      ),
+      if (OoPlatform.current.savesFiles)
+        ShellMenuItem(
+          label: 'Export conversation',
+          icon: Icons.download_outlined,
+          onPressed: controller.entries.isEmpty
+              ? null
+              : () => unawaited(
+                  exportConversation(context, controller, saveText),
+                ),
+        ),
       if (transcripts != null && conversation != null)
         ShellMenuItem(
           label: 'Conversation log',

@@ -166,6 +166,7 @@ class _AccessGateState extends State<_AccessGate> {
       widget.router.navigatorKey?.currentState?.popUntil(
         (route) => route.settings is Page,
       );
+      widget.router.forgetHistory();
     }
     _signedIn = signedIn;
   }
@@ -208,16 +209,18 @@ class _AccessGateState extends State<_AccessGate> {
     final chat = _chat = moneypennyChatFor(
       board,
       board.personalChatSettings ?? widget.chatSettings,
-      openWindow: chatWindowOpener(
-        app: (home) => boardThemedApp(
-          board,
-          title: chatWindowTitle,
-          home: home,
-          // Input in her window keeps the sign-in alive, as input in the page does.
-          around: (child) =>
-              OoActivity(onActivity: board.markActive, child: child),
-        ),
-      ),
+      openWindow: !OoPlatform.current.windows
+          ? null
+          : chatWindowOpener(
+              app: (home) => boardThemedApp(
+                board,
+                title: chatWindowTitle,
+                home: home,
+                // Input in her window keeps the sign-in alive, as input in the page does.
+                around: (child) =>
+                    OoActivity(onActivity: board.markActive, child: child),
+              ),
+            ),
       windowOutlivesPage: widget.desktopWindows,
     );
     // Connected from sign-in, not from the first time the chat is shown, so the stored

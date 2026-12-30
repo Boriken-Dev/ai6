@@ -1,0 +1,34 @@
+/// What a person typed as the gateway's address: its [origin], or the [problem] with it.
+({Uri? origin, String? problem}) parseGatewayAddress(String typed) {
+  ({Uri? origin, String? problem}) no(String problem) =>
+      (origin: null, problem: problem);
+  final text = typed.trim();
+  if (text.isEmpty) return no('Enter the address of your gateway.');
+  // A name, or a name and a port, is taken for https.
+  final uri = Uri.tryParse(text.contains('://') ? text : 'https://$text');
+  if (uri == null || uri.host.isEmpty || uri.host.contains('%')) {
+    return no('That is not an address.');
+  }
+  if (uri.scheme != 'https' && uri.scheme != 'http') {
+    return no('The address starts with https:// or http://.');
+  }
+  if (uri.userInfo.isNotEmpty) {
+    return no('Leave the account out of the address.');
+  }
+  if ((uri.path.isNotEmpty && uri.path != '/') ||
+      uri.hasQuery ||
+      uri.hasFragment) {
+    return no('Enter the address alone, with nothing after the port.');
+  }
+  return (origin: Uri.parse(uri.origin), problem: null);
+}
+
+/// What a refused certificate is said as.
+const certificateRefusedWords =
+    "This device does not trust the gateway's certificate, so nothing was sent. It may be "
+    'signed by an authority the device does not know, be for another address, or have run out.';
+
+/// Whether [error] is the refusal of a server's certificate. Told by its words, so that this
+/// compiles for the web too.
+bool isCertificateRefusal(Object error) =>
+    '$error'.contains('CERTIFICATE_VERIFY_FAILED');

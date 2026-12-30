@@ -175,10 +175,58 @@ extension MissionBoardBoardSignIn on MissionBoard {
     }
   }
 
+  /// Writes to or clears the [tokenStore]. A store that fails leaves the sign-in in memory.
+  void _keep(Future<void> Function(TokenStore store) change) {
+    final store = tokenStore;
+    if (store == null) return;
+    unawaited(
+      change(store).catchError((Object error) {
+        debugPrint('Outer Office: the token store: ${error.runtimeType}');
+      }),
+    );
+  }
+
+  /// Comes back with the token the [tokenStore] kept: the gateway is asked to renew it, and only
+  /// its `401` forgets it. A gateway that cannot be reached leaves it for the next start.
+  Future<void> restoreSignIn() async {
+    final store = tokenStore;
+    if (store == null || demo || accessToken != null) return;
+    resuming = true;
+    notifyListeners();
+    try {
+      final token = await store.read(apiOrigin);
+      if (token == null) return;
+      final response = await _client
+          .post(
+            apiOrigin.resolve('/v1/auth/renew'),
+            headers: {'authorization': 'Bearer $token'},
+          )
+          .timeout(limits.terminal.connectTimeout);
+      if (response.statusCode == 200) {
+        await _signedIn({
+          ...jsonDecode(response.body) as Map<String, dynamic>,
+          'token': token,
+        });
+      } else if (response.statusCode == 401) {
+        await store.delete();
+        loginError = 'Your sign-in ended. Sign in again.';
+      }
+    } on Object catch (error) {
+      _tokenTimer?.cancel();
+      accessToken = null;
+      loading = false;
+      if (isCertificateRefusal(error)) loginError = certificateRefusedWords;
+    } finally {
+      resuming = false;
+      notifyListeners();
+    }
+  }
+
   /// Takes the token of a gateway's answer and reads the board with it.
   Future<void> _signedIn(Map<String, dynamic> body) async {
     await runtimeReady;
     final token = accessToken = body['token'] as String;
+    _keep((store) => store.write(apiOrigin, token));
     _preferencesReady = false;
     unawaited(_readDescriptions(token));
     if (deploymentConfig != null) {

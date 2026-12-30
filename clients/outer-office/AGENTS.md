@@ -1,6 +1,6 @@
 # Outer Office — contributor notes
 
-Outer Office (short name OO) is the AI6 operator app (Flutter desktop and web); Moneypenny
+Outer Office (short name OO) is the AI6 operator app (Flutter desktop, web and Android); Moneypenny
 is the AI assistant inside it. It talks only to Universal Exports, AI6's authenticated
 public API. Build defines and stored preference keys use the short name (`OO_API`,
 `OO_DEMO`, `oo.pre_sign_in_look`); the directory and Dart package keep the long one.
@@ -272,6 +272,14 @@ whose origin is not `https://` and the relying party ID is refused before the pr
 - Attachment credentials remain in memory and one-use cookies stay out of URLs and UI. A browser app and Universal Exports must share an HTTPS origin; desktop connections require a public HTTPS gateway origin.
 
 A table (`OoDataTable`, `lib/widgets/oo_data_table.dart`) turns to cards below 900 wide (or by the person's choice) and is the one piece every list page uses: its header, rows, cards, keyboard place and keys are caney's `ItemTable` (its `AGENTS.md`, "A table of rows"): a card is its card, a field a label and its cell, its actions (`OoColumn.actions`, `cardActions`) together at its end. The keyboard's place is a row's id, so a poll that brings a row above it leaves it where it was, and the keys scroll it into view; Space selects, Enter opens, and a press with Ctrl or the middle button opens the row's `address` (a `Uri`, from `OoRoute.addressAt`: Missions, Runs and Reports have one) in another tab from the click. A cell with nothing returns null (an empty box or text counts), and what a person types into a cell is kept by the page, never by the cell, since the table builds only the rows in view and keeps none (`test/data_table_cursor_test.dart`). Routes, facets, presets, the search, Add filter, density, Columns, the bulk bar and the Sort menu on cards are the app's. Density and Columns are of a table and are not drawn on cards; the sort a header gives is the **Sort** menu, unless the page sorts itself (`narrowed`, as Missions and Runs do). `leading` is for small controls such as refresh: on cards they stand in the count's row. A page's own scope row (the Operation picker and refresh) stays above the table. The table keeps the list it narrowed and sorted until the rows (by identity, element by element), the route, the columns' ids, the facets' ids or the default sort change, so a row that changes in place without being replaced is not seen by it (a page replaces the row), and neither is what a sort key or the search text reads beside the row (a lookup that loads later) unless the page names it in `beside` (`OoPrincipals.revision`, `OperationNames.known`), as Audit, Reports and the access rules do: then the order follows at once. A thumbnail of a picture is decoded at the size it is drawn (`ResizeImage` with `cover`); the picture opened full size is not. A rule of the policy is read as one sentence for every operator (`ruleSentence`, `SettingFinding.sentence`). At 420: scope row, then search and Add filter, then count with Sort and the view choice; at 1400 one wrapped row with density, the view choice and Columns, and the header sorts.
+
+## Android
+
+`_startAndroid` (`lib/main.dart`) runs `GatewayApp` (`lib/shell/gateway_app.dart`): no `ai6.cfg`, the gateway's address in the
+preference `oo.gateway`, the token in the keystore through `TokenStore` (`lib/settings/token_store.dart`, `MainActivity.kt` and
+`SealedValue.kt`), and `OoRouterDelegate.popRoute` for the system's Back. What Android has no way to do is a field of
+`OoPlatform` (`lib/platform/oo_platform.dart`), never a test of `defaultTargetPlatform`, which is Android in every widget test.
+`android:enableOnBackInvokedCallback` is false, since Back has to reach the router's own history.
 
 ## Verification
 

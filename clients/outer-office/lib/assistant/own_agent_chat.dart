@@ -12,6 +12,7 @@ import 'assistant_controller.dart';
 import 'own_agent_page.dart' show AgentLink, OwnAgentApi;
 import 'provider_chat.dart';
 import '../widgets/oo_inline.dart';
+import '../platform/oo_platform.dart';
 
 /// Where a proposal made in an own agent's conversation says it came from.
 const proposedByOwnAgent = 'Proposed by your agent, outside AI6';
@@ -567,11 +568,12 @@ class LostLinkBar extends StatelessWidget {
                   icon: const Icon(Icons.help_outline, size: 18),
                   label: const Text('Reconnect instructions'),
                 ),
-                OutlinedButton.icon(
-                  onPressed: onDownload,
-                  icon: const Icon(Icons.download_outlined, size: 18),
-                  label: const Text('Download'),
-                ),
+                if (OoPlatform.current.savesFiles)
+                  OutlinedButton.icon(
+                    onPressed: onDownload,
+                    icon: const Icon(Icons.download_outlined, size: 18),
+                    label: const Text('Download'),
+                  ),
                 PopupMenuButton<AssistantRunner>(
                   tooltip: 'New conversation from this one',
                   enabled: from != null && controller.connected,

@@ -99,6 +99,9 @@ import 'settings/oo_config.dart';
 import 'settings/oo_schema.dart';
 import 'widgets/oo_data_table.dart' show OoDensity, OoTablePreferences;
 import 'settings/oo_config_file.dart';
+import 'settings/gateway_address.dart';
+import 'settings/token_store.dart';
+import 'platform/oo_platform.dart';
 import 'settings/settings_folder.dart';
 import 'shell/demo_documents.dart';
 import 'shell/oo_markdown.dart' show OoDocument;
@@ -122,6 +125,7 @@ import 'shell/overview_page.dart';
 import 'shell/run_phone_bar.dart';
 import 'shell/runs_page.dart';
 import 'shell/sign_in_page.dart';
+import 'shell/gateway_app.dart';
 import 'sso/negotiator.dart' show platformNegotiator;
 import 'sso/single_sign_on.dart';
 import 'shell/oo_search.dart' show OoSearch, OoSearchController, OoShortcuts;
@@ -181,7 +185,48 @@ void main() {
     unawaited(_startWeb());
     return;
   }
+  if (defaultTargetPlatform == TargetPlatform.android) {
+    unawaited(_startAndroid());
+    return;
+  }
   unawaited(_startDesktop());
+}
+
+/// A phone or a tablet: one window, no `ai6.cfg` a person can write, so the gateway's address
+/// is asked for unless the build names one, and the token is kept in the keystore.
+Future<void> _startAndroid() async {
+  OoPlatform.current = OoPlatform.android;
+  final preferences = await SharedPreferences.getInstance();
+  _loadCodeFontAfterFirstFrame();
+  WindowsHost.run(
+    GatewayApp(
+      preferences: preferences,
+      tokens: _demoMode ? null : const KeystoreTokenStore(),
+      fixed: _apiOverride.isEmpty ? null : Uri.parse(_apiOverride),
+      board: (origin, tokens, changeGateway) async {
+        const config = OoConfig.none;
+        final appearance = AppearancePreferences(Future.value(preferences));
+        final board = MissionBoard(
+          apiOrigin: origin,
+          demo: _demoMode,
+          look: config.choice,
+          deploymentConfig: _demoMode ? null : config,
+          appearance: appearance,
+          pollInterval: config.limits.refresh.runs,
+          limits: config.limits,
+          tokenStore: tokens,
+          changeGateway: changeGateway,
+        );
+        try {
+          await appearance.restore(board);
+        } on Object {
+          // Device storage unavailable: the defaults stand.
+        }
+        unawaited(board.restoreSignIn());
+        return board;
+      },
+    ),
+  );
 }
 
 /// The licences of the fonts the app ships, for its licence page: Roboto, Cinzel and the
@@ -446,6 +491,8 @@ class MissionBoard extends ChangeNotifier
     this.chatPreferences,
     this.attachChannel,
     this.signInSocket,
+    this.tokenStore,
+    this.changeGateway,
     http.Client? client,
     Duration? pollInterval = RefreshSettings.defaultRuns,
     OoLimits limits = const OoLimits(),
@@ -1153,6 +1200,13 @@ class MissionBoard extends ChangeNotifier
   /// Whether the app is asking the gateway to resume a sign-in, so nothing asks for a password
   /// yet.
   bool resuming = false;
+
+  /// Where the token is kept between starts; null keeps it in memory alone.
+  final TokenStore? tokenStore;
+
+  /// Goes back to asking for the gateway's address; null where the address is not the person's
+  /// to choose.
+  final VoidCallback? changeGateway;
 
   /// When [accessToken] stops being accepted and when renewing it stops, Unix seconds, as the
   /// gateway last said; with no end, renewing never stops.
@@ -2978,6 +3032,7 @@ class MissionBoard extends ChangeNotifier
 
   void _clearBoard() {
     singleSignOn.signedOut();
+    _keep((store) => store.delete());
     // What the profile kept of this person's own agents goes with the sign-in.
     if (_personId case final person?) {
       unawaited(forgetAgentsOf(person));
