@@ -1,4 +1,4 @@
-//! `ai6ctl stations unlink` against a stand-in gateway that records what it was asked.
+//! `ai6ctl stations unlink` and `renew-certificate` against a stand-in gateway that records what it was asked.
 
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -17,6 +17,7 @@ async fn stand_in(State(seen): State<Seen>, method: Method, uri: Uri) -> impl In
         .push((method.to_string(), uri.path().to_owned()));
     match (method.as_str(), uri.path()) {
         ("DELETE", "/v1/user/stations/worker/link") => StatusCode::NO_CONTENT,
+        ("POST", "/v1/user/stations/worker/certificate") => StatusCode::ACCEPTED,
         _ => StatusCode::NOT_FOUND,
     }
 }
@@ -74,4 +75,22 @@ async fn unlink_removes_the_enrolment_through_the_gateway_and_says_when_there_is
     let (ok, _, err) = ai6ctl(&server, &["stations", "unlink", "nobody"]).await;
     assert!(!ok, "a Station with no enrolment is not a success");
     assert!(!err.is_empty());
+}
+
+#[tokio::test]
+async fn renew_certificate_asks_the_gateway_and_says_who_signs_it() {
+    let (server, seen) = serve().await;
+    let (ok, out, err) = ai6ctl(&server, &["stations", "renew-certificate", "worker"]).await;
+    assert!(ok, "{err}");
+    assert!(
+        out.contains("asked for a new certificate of Station worker"),
+        "{out}"
+    );
+    assert_eq!(
+        seen.lock().unwrap().as_slice(),
+        [(
+            "POST".to_owned(),
+            "/v1/user/stations/worker/certificate".to_owned()
+        )]
+    );
 }

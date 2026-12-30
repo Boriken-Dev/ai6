@@ -19,6 +19,13 @@ pub(crate) enum StationsCommand {
         /// The Station whose link key is removed.
         station: String,
     },
+    /// Have a Station's certificate renewed (needs station.enroll on it): the Station that holds M's
+    /// key signs a new one at its next check-in, for the same keys and with the prompt key, also
+    /// when the old one has ended.
+    RenewCertificate {
+        /// The Station whose certificate is renewed.
+        station: String,
+    },
     /// Forget a Station that has gone dark (needs station.configure on it); its charge record
     /// may be removed afterwards. A Station that checks in again is known again.
     Forget {
@@ -122,6 +129,23 @@ pub(crate) async fn run_unlink(
     let target = url(server, &["stations", station, "link"])?;
     exchange_unit(client, token, Method::DELETE, target, None::<&()>).await?;
     println!("removed the link key of Station {}", plain(station));
+    Ok(())
+}
+
+/// `ai6ctl stations renew-certificate STATION`: asks for a new certificate of the Station.
+pub(crate) async fn run_renew_certificate(
+    client: &Client,
+    server: &Url,
+    token: &str,
+    station: &str,
+) -> Result<(), String> {
+    let target = url(server, &["stations", station, "certificate"])?;
+    exchange_unit(client, token, Method::POST, target, None::<&()>).await?;
+    println!(
+        "asked for a new certificate of Station {}: the Station that holds M's key signs it at its \
+         next check-in, and the audit log says station.certificate.renewed, or not-renewed and why",
+        plain(station)
+    );
     Ok(())
 }
 

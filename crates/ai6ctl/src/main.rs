@@ -2297,6 +2297,10 @@ async fn execute(
                 Some(stations_pairing::StationsCommand::Unlink { station }) => {
                     stations_pairing::run_unlink(&client, &server, &token, &station).await?;
                 }
+                Some(stations_pairing::StationsCommand::RenewCertificate { station }) => {
+                    stations_pairing::run_renew_certificate(&client, &server, &token, &station)
+                        .await?;
+                }
                 Some(stations_pairing::StationsCommand::Forget { station }) => {
                     stations_pairing::run_forget(&client, &server, &token, &station).await?;
                 }
