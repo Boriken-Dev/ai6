@@ -1,0 +1,12 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+
+linter:
+  rules:
+    - prefer_single_quotes
+    - unawaited_futures
+    - directives_ordering
+    - always_declare_return_types
