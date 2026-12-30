@@ -139,6 +139,7 @@ kinds! {
     Charge, "charge", ["charges"], [], Newer::Refused(PLACES_WORK);
     Report, "Report", ["reports", "report-sources", "report-clearances", "report-versions"], [], Newer::Refused(TOLD_TO);
     Referral, "referral", ["referrals"], [], Newer::Past(keep::<super::referrals::Referral>);
+    ReportOpening, "opening of a Report", ["report-openings"], [], Newer::Past(replaced);
     Cable, "Cable", ["cables"], [], Newer::Refused(TOLD_TO);
     Mail, "mail between gateways", ["mail"], ["ai6_gateway_mail"], Newer::Refused("it is an order to one gateway, read once and removed");
     Sealed, "sealed value", ["sealed"], ["ai6_sealed_values"], Newer::Refused(SEALED);
