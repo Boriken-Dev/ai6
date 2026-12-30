@@ -942,6 +942,7 @@ crate::guatiao::local_providers!(
         super::review::testing::MockReviewerHandler,
         super::preflight::tests::MockDeciderHandler,
         super::placement_tests::MockProgramHandler,
+        super::runner_refusal_tests::MockQuotingHandler,
         super::standing::testing::MockStandingHandler,
         super::charge_tests::MockChargeHandler,
         super::charge_tests::MockCompactingChargeHandler,
@@ -1771,7 +1772,12 @@ pub(super) async fn start_test_runner(state_dir: &Path) -> tokio::sync::oneshot:
 /// A Station whose own host runs a runner, with Mission `mission-1` queued for the drip
 /// harness and its Mission book on disk, as a restarted Station finds it.
 pub(super) fn runner_station(root: &Path, runner_dir: &Path) -> DaemonState {
-    let mut state = test_state(root, "", "[agent.007]\nhandler = \"mock-drip\"\n");
+    runner_station_of(root, runner_dir, "[agent.007]\nhandler = \"mock-drip\"\n")
+}
+
+/// [`runner_station`] with the Agents of `agents`.
+pub(super) fn runner_station_of(root: &Path, runner_dir: &Path, agents: &str) -> DaemonState {
+    let mut state = test_state(root, "", agents);
     let book = root.join("missions.json");
     let mut missions = MissionStore::open(&book).unwrap();
     if missions.get("mission-1").is_none() {

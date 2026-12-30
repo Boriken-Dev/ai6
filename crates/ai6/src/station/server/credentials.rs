@@ -396,8 +396,8 @@ impl Finder {
         let instance = within.last().cloned().unwrap_or_default();
         let within = RefCell::new(within);
         SecretBearing {
-            schema,
-            listed: &[],
+            schemas: schema.as_slice(),
+            ..SecretBearing::default()
         }
         .resolve(&mut settings, &|reference| {
             let user = SecretUser::Record(ConfigRecord::SecretProvider, &instance);

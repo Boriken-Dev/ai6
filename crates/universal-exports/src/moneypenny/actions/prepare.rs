@@ -250,6 +250,11 @@ async fn no_credential(
         .filter_map(|(kind, key, definition)| {
             let record = ai6::directorates::m::config::family_of_kind(kind)?;
             let definition = ai6::StoredRecord::from_serde(definition).ok()?;
+            let inline = crate::config_secrets::inline_secrets(&definition);
+            if !inline.is_empty() {
+                let place = |place| format!("{}.{key}.{place}", record.name());
+                return Some(inline.into_iter().map(place).collect());
+            }
             Some(crate::inline_seal::written_places(
                 (record, key),
                 &definition,

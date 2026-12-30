@@ -182,7 +182,7 @@ differs from one made with the network only in the paths its panic messages name
 
 | Command | Does |
 | --- | --- |
-| `crates.py use [DEPS_DIR] [--out DIR] [--repo-config]` | Checks `crates/`, writes a cargo config outside the repository that replaces crates.io and each git source by `crates/`, and prints how to use it. Nothing is unpacked. `--repo-config` also writes this checkout's `.cargo/config.toml` |
+| `crates.py use [DEPS_DIR] [--out DIR] [--repo-config]` | Checks `crates/`, writes a cargo config outside the repository that replaces crates.io and each git source by `crates/`, and prints how to use it. Nothing is unpacked. The config goes in `DIR`, or in `ai6/crates-<digest of Cargo.lock>` under the user's own cache (`%LOCALAPPDATA%`, `~/Library/Caches`, `$XDG_CACHE_HOME` or `~/.cache`); on Linux and macOS that folder is refused when another user owns it or others may write it. `--repo-config` also writes this checkout's `.cargo/config.toml` |
 | `crates.py check [DEPS_DIR]` | Fails, naming what is missing, changed or stale |
 | `crates.py sync [DEPS_DIR]` | Makes `crates/` match `Cargo.lock`: fetches what is missing or changed, checks each `.crate` against the lock's checksum before unpacking it, removes what is gone |
 | `crates.py refresh [DEPS_DIR]` | `sync`, then a commit there, `DEPS_REF` in its Dockerfiles, and `app deps` in `sdk.lock` in a commit here |

@@ -102,9 +102,9 @@ fn written_credentials(
     definition: &StoredRecord,
     reports: &ai6::providers::Reports,
 ) -> Vec<String> {
-    let written = crate::config_secrets::written_credentials(record, definition, reports)
+    let written = crate::config_secrets::credential_places(record, definition, reports)
         .into_iter()
-        .map(|(path, _)| format!("{}.{key}.{}", record.name(), path.join(".")))
+        .map(|place| format!("{}.{key}.{place}", record.name()))
         .collect();
     let facts =
         ai6::directorates::m::policies::StationFacts::default().with_written_credentials(written);

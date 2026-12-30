@@ -120,11 +120,13 @@ pub fn inline_credentials(
             }
             (legacy, schema) => {
                 let listed = legacy.clone().unwrap_or_default();
+                // A Station reads the credentials of an account where its kind marks them and nowhere else.
                 SecretBearing {
-                    schema: schema.as_ref(),
+                    schemas: schema.as_ref().as_slice(),
                     listed: &listed,
+                    own: &[],
                 }
-                .literal_paths(settings)
+                .declared_literal_paths(settings)
             }
         };
         for (path, value) in literals {

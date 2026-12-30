@@ -49,6 +49,7 @@ pub(super) fn named_by_settings(
                 if !settings.is_empty() {
                     found.push(Naming {
                         secret: None,
+                        written: None,
                         steps: at(&[]),
                         told: Some(Told {
                             goes,
@@ -69,6 +70,7 @@ pub(super) fn named_by_settings(
             for (steps, name, default) in named {
                 let naming = Naming {
                     secret: Some(name),
+                    written: None,
                     steps: at(&steps),
                     told: Some(Told {
                         goes: goes.clone(),

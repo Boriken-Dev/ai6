@@ -405,7 +405,7 @@ impl Gateway {
 /// What the gateway says, once, when it refuses the shared Station token.
 const SHARED_TOKEN_REFUSED: &str = "the shared Station token was refused: this gateway pins a \
      root, so a Station proves itself with its certificate; certify it with `ai6 secret-trust \
-     certify-station`, or set AI6_EXPORTS_SHARED_STATION_TOKEN=on to accept the token: \
+     certify-station`, or set AI6_EXPORTS_SHARED_STATION_TOKEN=on until the Station is certified: \
      https://boriken-dev.github.io/ai6/certificate-trust/#step-6";
 
 /// The one place a Station is authenticated. Every request under `/v1/station/` passes through
@@ -523,6 +523,7 @@ mod tests {
         const PAGE: &str = include_str!("../../../docs/certificate-trust.md");
         const ADDRESS: &str = "https://boriken-dev.github.io/ai6/certificate-trust/#";
         assert!(SHARED_TOKEN_REFUSED.contains("certificate-trust/#step-6"));
+        assert!(SHARED_TOKEN_REFUSED.contains("=on until the Station is certified"));
         let sources = [
             ("station_auth.rs", include_str!("station_auth.rs")),
             ("secret_prompts.rs", include_str!("secret_prompts.rs")),
