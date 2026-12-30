@@ -1,0 +1,21 @@
+[package]
+name = "ai6-test-bohio-ssh"
+description = "Test only: Bohío's ssh provider as a library a Station loads"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Nothing links this crate: it is only the file the tests have a Station load.
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+bohio-api.workspace = true
+bohio-ssh.workspace = true
+
+# The entry symbols `providers!` writes are `no_mangle`, which `unsafe_code = "forbid"` refuses.
+[lints.rust]
+missing_docs = "warn"

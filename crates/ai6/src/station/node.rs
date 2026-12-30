@@ -22,6 +22,7 @@
 //! * [`serve`]: the listeners and the node's threads.
 //! * [`shared_port`]: a Bohío link told apart by its first byte on the Station's own ports.
 //! * [`theater`]: another Station's host as a Theater, over that Station's node.
+//! * `made`: the node made in this process for a Theater that is reached by its own sources.
 
 use std::fmt;
 
@@ -35,6 +36,7 @@ pub mod host;
 pub mod key;
 pub mod local;
 pub mod lock;
+pub(crate) mod made;
 pub mod refresh;
 pub mod repair;
 pub mod roots;

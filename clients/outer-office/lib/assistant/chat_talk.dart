@@ -1,9 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../charges/attachment.dart';
-import '../theme/oo_tokens.dart';
+import '../charges/charge_talk.dart';
 
-/// A Run the chat may talk to instead of Moneypenny: a charge's, or a Mission's live Run.
+/// How the head of a chat marks who one talks to.
+enum ChatMark { ready, working, away }
+
+/// What the one talked to does now, in a word or two, and its mark.
+typedef ChatDoing = ({String words, ChatMark mark});
+
+/// Somebody the chat may talk to instead of Moneypenny: a charge, or a Mission's live Run.
 @immutable
 class TalkOption {
   const TalkOption({
@@ -13,6 +19,10 @@ class TalkOption {
     required this.target,
     this.agent,
     this.canInterrupt = false,
+    this.canTalk = true,
+    this.about = '',
+    this.last,
+    this.lastAt,
   });
 
   /// Tells it from the others in a list: `charge:operation:G`, `mission:G/m1`.
@@ -32,6 +42,16 @@ class TalkOption {
   /// Whether the person holds the action that interrupts a turn on it.
   final bool canInterrupt;
 
+  /// Whether the person may talk to it; one they only see is listed without a way in.
+  final bool canTalk;
+
+  /// What it does now, in a few words.
+  final String about;
+
+  /// The last thing it answered this person and when, as Unix seconds.
+  final String? last;
+  final double? lastAt;
+
   @override
   bool operator ==(Object other) => other is TalkOption && other.id == id;
 
@@ -39,11 +59,17 @@ class TalkOption {
   int get hashCode => id.hashCode;
 }
 
-/// What the chat reads to offer Runs and to attach to one. An option is offered only for a
-/// Run the person holds the right to attach to.
+/// What the chat reads to offer who to talk to, and to talk to one of them.
 abstract interface class TalkSource {
-  /// The Runs the person may talk to, grouped by [TalkOption.group] in order.
+  /// Who there is to talk to, in the order they are listed.
   Future<List<TalkOption>> options();
+
+  /// How often [options] is read again while somebody is signed in; null, never by itself.
+  Duration? get refreshEvery;
+
+  /// The conversation of this person with [option], kept while no Run of it is live; null for one
+  /// that has none, a Mission's Run.
+  ChargeTalk? conversation(TalkOption option);
 
   /// The person's access token; null while there is none, when nothing can be attached.
   String? get token;
@@ -68,128 +94,4 @@ class RunTalkScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(RunTalkScope old) => old.open != open;
-}
-
-const _moneypenny = 'moneypenny';
-
-/// "Talking to": who the chat's messages go to. Moneypenny first, then each Run [source]
-/// offers under its group. It shows nothing while the person has no Run to choose and is
-/// talking to Moneypenny. [onPick] gets the Run chosen, or null for Moneypenny.
-class TalkingToPicker extends StatefulWidget {
-  const TalkingToPicker({
-    required this.source,
-    required this.talking,
-    required this.onPick,
-    super.key,
-  });
-
-  final TalkSource source;
-  final TalkOption? talking;
-  final ValueChanged<TalkOption?> onPick;
-
-  @override
-  State<TalkingToPicker> createState() => _TalkingToPickerState();
-}
-
-class _TalkingToPickerState extends State<TalkingToPicker> {
-  List<TalkOption> _options = const [];
-  bool _disposed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  @override
-  void dispose() {
-    _disposed = true;
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    try {
-      final options = await widget.source.options();
-      if (!_disposed) setState(() => _options = options);
-    } on Object {
-      // No list: the person can still talk to Moneypenny.
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final talking = widget.talking;
-    if (_options.isEmpty && talking == null) return const SizedBox.shrink();
-    final tokens = OoTokens.of(context);
-    final text = Theme.of(context).textTheme;
-    final groups = <String>[];
-    for (final option in _options) {
-      if (!groups.contains(option.group)) groups.add(option.group);
-    }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-      child: Row(
-        spacing: 8,
-        children: [
-          Text(
-            'Talking to',
-            style: text.labelMedium?.copyWith(color: tokens.muted),
-          ),
-          Flexible(
-            child: PopupMenuButton<String>(
-              key: const ValueKey('talking-to'),
-              tooltip: 'Choose who to talk to',
-              onOpened: _load,
-              onSelected: (id) => widget.onPick(
-                id == _moneypenny
-                    ? null
-                    : _options.firstWhere((option) => option.id == id),
-              ),
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  key: const ValueKey('talking-to-moneypenny'),
-                  value: _moneypenny,
-                  child: const Text('Moneypenny'),
-                ),
-                for (final group in groups) ...[
-                  PopupMenuItem<String>(
-                    enabled: false,
-                    child: Text(group, style: text.labelSmall),
-                  ),
-                  for (final option in _options.where(
-                    (option) => option.group == group,
-                  ))
-                    PopupMenuItem(
-                      key: ValueKey('talking-to-${option.id}'),
-                      value: option.id,
-                      child: Text(option.label),
-                    ),
-                ],
-              ],
-              child: Chip(
-                avatar: Icon(
-                  Icons.forum_outlined,
-                  size: 16,
-                  color: tokens.accent,
-                ),
-                label: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        talking?.label ?? 'Moneypenny',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const Icon(Icons.arrow_drop_down, size: 20),
-                  ],
-                ),
-                visualDensity: VisualDensity.compact,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }

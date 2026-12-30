@@ -243,6 +243,11 @@ pub const AI6_ACCOUNT_PROVIDER_KIND: &str = "ai6_account_provider";
 /// Guácara's kind of secret provider, which AI6 uses as one of its own (`ai6_secret`).
 pub const GUACARA_KIND: &str = "guacara_secrets";
 
+/// The word for a provider of any of Bohío's source kinds (`bohio_exec`, `bohio_files`, `bohio_terminal`,
+/// `bohio_desktop`), which a Theater's `access = { sources = { … } }` chooses: a Station adds it to the kinds such a
+/// provider serves.
+pub const BOHIO_SOURCE_KIND: &str = "bohio_source";
+
 /// The switch of a `[secret_provider.<name>]` record that lets a provider which asks another machine ask the Guácara on
 /// this one where its settings name no address.
 pub const ASK_THIS_MACHINE: &str = "ask_this_machine";
@@ -315,8 +320,15 @@ pub fn check_provider_settings<D: Serialize + ?Sized>(
 }
 
 /// The Guatiao kinds of the providers a Station reads the secrets for that a record's settings name in the place of a
-/// credential: a secret provider, an Operation's Source, a Theater's transport and an Agent's handler.
-pub const READS_SECRETS: [&str; 4] = ["ai6_secret", "ai6_source", "host_exec", "ai6_agent_handler"];
+/// credential: a secret provider, an Operation's Source, a Theater's transport, a source of a Theater's own node and an
+/// Agent's handler.
+pub const READS_SECRETS: [&str; 5] = [
+    "ai6_secret",
+    "ai6_source",
+    "host_exec",
+    BOHIO_SOURCE_KIND,
+    "ai6_agent_handler",
+];
 
 /// The settings of one provider a record chose; [`each_settings`] gives them.
 #[non_exhaustive]

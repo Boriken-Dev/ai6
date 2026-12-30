@@ -211,6 +211,7 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
                     marked("tracker", "ai6_source", "operation"),
                     sender,
                     marked("link", "host_exec", "theater"),
+                    marked("gate", "bohio_source", "theater"),
                     forge, acp,
                     marked("marked", "ai6_agent_handler", "agent")]}))
             .unwrap(),

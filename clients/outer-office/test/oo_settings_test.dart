@@ -43,6 +43,7 @@ Map<String, Object?> _held(OoConfig config) {
     'chat.layout': chat.layout,
     'chat.follow_at_once': chat.followAtOnce,
     'chat.last_conversation': chat.lastConversation,
+    'chat.read': chat.read,
     'chat.min_width': chat.minWidth,
     'chat.max_width': chat.maxWidth,
     'chat.side': chat.side,

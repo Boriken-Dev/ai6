@@ -257,6 +257,11 @@ pub struct OoChat {
     /// The conversation the person last opened. Default: none.
     #[schema(title = "Last conversation", advanced)]
     pub last_conversation: Option<String>,
+    /// How far the person has read what each charge said to them, each a charge's scope, a space and
+    /// a Unix time in seconds; the app writes it. Default: none.
+    #[schema(title = "Read up to", advanced)]
+    #[map(default)]
+    pub read: Vec<String>,
     /// How narrow the docked chat may be dragged.
     #[schema(title = "Narrowest docked chat")]
     #[map(with = more_than_zero, default = OoChat::default().min_width)]
@@ -336,6 +341,7 @@ impl Default for OoChat {
             layout: OoChatLayout::default(),
             follow_at_once: false,
             last_conversation: None,
+            read: Vec::new(),
             min_width: 320.0,
             max_width: 720.0,
             side: OoChatSide::default(),

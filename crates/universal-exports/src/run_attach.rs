@@ -231,6 +231,18 @@ impl Subject {
     }
 }
 
+/// Records that `person` sent the charge of `scope` a message, as a prompt on the attach socket is.
+pub(crate) async fn audit_message(
+    gateway: &Gateway,
+    person: &Person,
+    scope: &str,
+) -> Result<(), ApiError> {
+    Subject::of((Some(scope.to_owned()), None))
+        .ok_or_else(ApiError::not_found)?
+        .audit(gateway, person, "prompt")
+        .await
+}
+
 fn frame(message: &AttachmentOutput) -> Message {
     Message::Text(serde_json::to_string(message).unwrap_or_default().into())
 }

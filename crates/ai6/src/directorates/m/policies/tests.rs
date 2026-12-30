@@ -251,6 +251,10 @@ fn cases() -> Vec<Case> {
                 s.oversight.missions_page = 5;
                 s.transports.host_probe_wait = Seconds::new(1);
                 s.transports.node_offers_wait = Seconds::new(1);
+                s.transports.sources_idle = Seconds::new(1);
+                s.transports.sources_opens_per_minute = 1;
+                s.transports.sources_at_once = 1;
+                s.transports.sources_secret_wait = Seconds::new(1);
                 s.sources.error_bytes = Limit::UNBOUNDED;
                 s.accounts.login_read_timeout = Seconds::new(1);
                 s.accounts.login_read_bytes = Limit::UNBOUNDED;

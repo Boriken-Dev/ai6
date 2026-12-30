@@ -32,6 +32,47 @@ pub(crate) struct TheaterAccessForm {
     /// A machine reached through a Bohio node that is no Station's.
     #[schema(title = "Bohio node")]
     node: Option<NodeForm>,
+    /// What the loaded providers of Bohio's kinds reach, through a node the Station makes for this Theater.
+    #[schema(title = "Bohio sources")]
+    sources: Option<SourcesForm>,
+}
+
+/// The sources of a Theater, and which of them serves what: Bohio's own `[source]` and `[access]` tables.
+#[derive(Debug, Clone, Default, ToValue, FromValue, Schema, Form)]
+#[map(deny_unknown_fields)]
+pub(crate) struct SourcesForm {
+    /// The sources, each a provider with its settings, by the name the lists below give it.
+    #[schema(title = "Sources")]
+    source: BTreeMap<String, SourceForm>,
+    /// The sources that open terminals, the first by default; none when empty.
+    #[schema(title = "Terminals from")]
+    #[map(default)]
+    terminal: Vec<String>,
+    /// The sources that run commands, the first by default; none when empty.
+    #[schema(title = "Commands from")]
+    #[map(default)]
+    exec: Vec<String>,
+    /// The sources that hold files, the first by default; none when empty.
+    #[schema(title = "Files from")]
+    #[map(default)]
+    fs: Vec<String>,
+    /// The sources that show a screen, the first by default; none when empty.
+    #[schema(title = "Screen from")]
+    #[map(default)]
+    desktop: Vec<String>,
+}
+
+/// One source: the provider and then its settings beside it.
+#[derive(Debug, Clone, Default, ToValue, FromValue, Schema, Form)]
+#[map(deny_unknown_fields)]
+pub(crate) struct SourceForm {
+    /// The provider that reaches it, from those the Stations report.
+    #[schema(title = "Provider", format = "provider:bohio_source")]
+    provider: String,
+    /// That provider's settings, written beside the provider.
+    #[schema(title = "Provider settings", format = "flat-settings-of:provider")]
+    #[map(default)]
+    settings: ChosenSettings,
 }
 
 /// Where a Bohio node is, the id it proves, and the Theater that carries the link to it.

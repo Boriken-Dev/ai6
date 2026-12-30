@@ -2,6 +2,56 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::directorates::section_00::hub::HubFrame;
+
+/// What a person sends a charge: `POST /v1/user/charges/{scope}/messages`, answered with a
+/// [`WakeAnswer`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChargeMessage {
+    /// What they say.
+    pub text: String,
+}
+
+/// A message of the person's that no turn has taken yet.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WaitingMessage {
+    /// Its ID, the `control` of the answer that took it.
+    pub id: String,
+    /// When they sent it, as Unix seconds.
+    pub at: f64,
+    /// What it says.
+    pub text: String,
+}
+
+/// `GET /v1/user/charges/{scope}/conversation`: one page of what the person and the charge said to
+/// each other.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChargeConversation {
+    /// The charge's scope.
+    pub scope: String,
+    /// The page's turns, oldest first, as the frames attaching to the Run shows them.
+    pub frames: Vec<HubFrame>,
+    /// The `before` that asks for the page before this one; absent when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<u64>,
+    /// Their messages that wait for the charge's next Run, oldest first; on the newest page only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<WaitingMessage>,
+    /// Why nothing takes them now; absent when nothing stops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blocked: Option<WakeBlocked>,
+}
+
+/// The last thing a charge answered a person.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LastMessage {
+    /// When its turn ended, as Unix seconds.
+    pub at: f64,
+    /// The start of what it said, or how the turn ended when it said nothing.
+    pub text: String,
+}
+
 /// The part of a charge's view that acknowledging reads: which charge it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChargeScope {

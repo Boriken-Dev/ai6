@@ -51,12 +51,16 @@ class ChargeSummary {
     this.lastWake,
     this.contextTokens,
     this.lastTurn,
+    this.lastMessage,
+    this.lastMessageAt,
+    this.blocked,
     this.leaseExpires,
     this.logbook = const [],
   });
 
   factory ChargeSummary.fromJson(Map<String, dynamic> json) {
     final route = json['route'] as Map<String, dynamic>?;
+    final last = json['last_message'] as Map<String, dynamic>?;
     return ChargeSummary(
       scope: json['scope'] as String,
       agent: json['agent'] as String?,
@@ -73,6 +77,11 @@ class ChargeSummary {
       lastWake: (json['last_wake'] as num?)?.toDouble(),
       contextTokens: (json['context_tokens'] as num?)?.toInt(),
       lastTurn: json['last_turn'] as String?,
+      lastMessage: last?['text'] as String?,
+      lastMessageAt: (last?['at'] as num?)?.toDouble(),
+      blocked: json['blocked'] is Map<String, dynamic>
+          ? WakeBlocked.fromJson(json['blocked'] as Map<String, dynamic>)
+          : null,
       turnsLastHour: (json['turns_last_hour'] as num?)?.toInt() ?? 0,
       canConverse: json['can_converse'] as bool? ?? false,
       canInterrupt: json['can_interrupt'] as bool? ?? false,
@@ -129,6 +138,13 @@ class ChargeSummary {
 
   /// What its last turn recorded: what woke it, and the start of what it said.
   final String? lastTurn;
+
+  /// The last thing it answered this person, and when, as Unix seconds.
+  final String? lastMessage;
+  final double? lastMessageAt;
+
+  /// Why a message sent now would wait; null when nothing stops its turn.
+  final WakeBlocked? blocked;
   final int turnsLastHour;
 
   /// Whether the person may attach to it, type to it and answer it.

@@ -119,6 +119,9 @@ MissionBoard _board(
         return json({'scope': 'operation:G', 'state': wakeState});
       }
       if (path == '/v1/user/charges') return json(charges);
+      if (path.endsWith('/conversation')) {
+        return json({'scope': 'operation:G', 'frames': const <Object>[]});
+      }
       if (path.startsWith('/v1/user/charges/')) {
         final scope = Uri.decodeComponent(path.substring(17));
         return json({
@@ -510,7 +513,7 @@ void main() {
           find.textContaining('quiet', findRichText: true),
           findsOneWidget,
         );
-        expect(find.text('Idle'), findsOneWidget);
+        expect(find.byTooltip('Ready'), findsOneWidget);
         expect(find.byType(WorkingRow), findsNothing);
 
         // A turn: the tools it calls fold into one row, as in the chat.
@@ -528,11 +531,11 @@ void main() {
         expect(find.text('Using tools… (3)'), findsOneWidget);
         // The turn is the chat's typing state.
         expect(find.byType(WorkingRow), findsOneWidget);
-        expect(find.text('Answering…'), findsOneWidget);
+        expect(find.byTooltip('Answering…'), findsOneWidget);
         expect(find.byTooltip('Stop'), findsOneWidget);
         expect(find.byTooltip('Send'), findsNothing);
-        expect(find.text('bo attached'), findsOneWidget);
-        expect(find.text('bo detached'), findsOneWidget);
+        expect(find.text('bo joined'), findsOneWidget);
+        expect(find.text('bo left'), findsOneWidget);
         expect(find.text('Interrupted by ana'), findsOneWidget);
         // No attach-only row: a notice is not a frame row.
         expect(find.textContaining('Turn begun'), findsNothing);
@@ -551,18 +554,16 @@ void main() {
 
         socket.frame(10, 'closed', {'reason': 'the charge was removed'});
         await _flush(tester);
-        expect(
-          find.text('This Run closed: the charge was removed'),
-          findsOneWidget,
-        );
-        expect(find.text('This Run has closed'), findsOneWidget);
-        // Nothing is sent to a Run that has gone.
+        expect(find.text('It stopped: the charge was removed'), findsOneWidget);
+        expect(find.byTooltip('Away'), findsOneWidget);
+        // The Run is gone and the conversation is not: the box still takes a message.
         await tester.enterText(_field, 'hi');
+        await tester.pump();
         expect(
           tester
               .widget<IconButton>(find.byKey(const Key('composer-send')))
               .onPressed,
-          isNull,
+          isNotNull,
         );
       },
     );
@@ -626,7 +627,7 @@ void main() {
   testWidgets('a prompt is sent as the person typed it, and is theirs', (
     tester,
   ) async {
-    final socket = await _attach(tester);
+    final socket = await _attach(tester, person: 'bo');
     socket.attached();
     socket.frame(1, 'ready', {'busy': false});
     await _flush(tester);
@@ -635,10 +636,12 @@ void main() {
     expect(socket.ofType('prompt').single['text'], 'what is G-1 doing?');
     expect(_textOf(tester, _field), '');
     // The Station echoes it back stamped with who sent it: another person's is named.
-    socket.frame(2, 'prompt', {'from': 'ana', 'text': 'what is G-1 doing?'});
+    socket.frame(2, 'prompt', {'from': 'bo', 'text': 'what is G-1 doing?'});
+    socket.frame(3, 'prompt', {'from': 'ana', 'text': 'and G-2?'});
     await _flush(tester);
+    expect(find.text('what is G-1 doing?'), findsOneWidget);
+    expect(find.text('You'), findsOneWidget);
     expect(find.text('ana'), findsOneWidget);
-    expect(find.text('You'), findsNothing);
   });
 
   testWidgets("a person's own prompt reads as theirs", (tester) async {
@@ -725,7 +728,7 @@ void main() {
     expect(find.textContaining('needs charge.converse'), findsOneWidget);
   });
 
-  testWidgets('a dropped socket offers Reconnect from the last seq', (
+  testWidgets('a dropped socket comes back by itself from the last seq', (
     tester,
   ) async {
     final sockets = <FakeAttach>[];
@@ -750,9 +753,9 @@ void main() {
 
     await first.drop();
     await _flush(tester);
-    expect(find.text('Disconnected'), findsOneWidget);
-    expect(find.byType(ChatProblemLine), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('attach-reconnect')));
+    expect(find.byTooltip('Away'), findsOneWidget);
+    expect(find.byKey(const ValueKey('attach-reconnect')), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
     await _flush(tester);
 
     final second = sockets.last;
@@ -781,7 +784,8 @@ void main() {
     await socket.drop();
     await _flush(tester);
     expect(find.text('You may no longer attach to that Run.'), findsOneWidget);
-    expect(find.text('Not attached'), findsOneWidget);
+    expect(find.byTooltip('You cannot talk to it now'), findsOneWidget);
+    expect(tester.widget<Composer>(find.byType(Composer)).enabled, isFalse);
     expect(find.byKey(const ValueKey('attach-reconnect')), findsNothing);
   });
 
@@ -1171,203 +1175,18 @@ void main() {
     });
   });
 
-  group('the chat\'s "Talking to" picker', () {
-    /// A chat for a person who holds `charge.converse` on Operation G's and the Station's
-    /// charges, and `mission.control` on Operation G but only `mission.read` on H.
-    Future<(MoneypennyChat, List<FakeAttach>)> open(WidgetTester tester) async {
-      final sockets = <FakeAttach>[];
-      final board = _board(
-        [
-          _charge('m', converse: false),
-          _charge('operation:G'),
-          _charge('station:worker', interrupt: true),
-        ],
-        attach: () {
-          sockets.add(FakeAttach());
-          return sockets.last;
-        },
-      );
-      board.userSession = const UserSessionSummary(
-        personId: 'ana',
-        name: 'ana',
-        displayName: null,
-        groups: [],
-        expiresAt: 0,
-        operations: [
-          UserOperationAccess(
-            operationId: 'G',
-            actions: ['mission.read', 'mission.control'],
-          ),
-          UserOperationAccess(operationId: 'H', actions: ['mission.read']),
-        ],
-      );
-      RunSummary run(String operation, String mission, String state) =>
-          RunSummary(
-            operationId: operation,
-            missionId: mission,
-            runId: '$mission-run',
-            state: state,
-            sequence: 1,
-            stationId: 'hq',
-            agent: '009',
-          );
-      board.runs = [
-        run('G', 'm1', 'working'),
-        run('H', 'm2', 'working'),
-        run('G', 'm3', 'done'),
-      ];
-      final chat = _chat(board);
-      await _show(
-        tester,
-        _Host(
-          chat: chat,
-          page: (_, _) => const Center(child: Text('the page')),
-        ),
-      );
-      return (chat, sockets);
-    }
-
-    Future<void> choose(WidgetTester tester, String id) async {
-      await tester.tap(find.byKey(const ValueKey('talking-to')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(ValueKey('talking-to-$id')));
-      await _flush(tester);
-    }
-
-    testWidgets('lists only what the person may attach to', (tester) async {
-      await open(tester);
-      await tester.tap(find.byKey(const ValueKey('talking-to')));
-      await tester.pumpAndSettle();
-      for (final id in [
-        'moneypenny',
-        'charge:operation:G',
-        'charge:station:worker',
-        'mission:G/m1',
-      ]) {
-        expect(
-          find.byKey(ValueKey('talking-to-$id')),
-          findsOneWidget,
-          reason: id,
-        );
-      }
-      // No charge.converse on M's, no mission.control on H, and a finished Mission has
-      // no Run to talk to.
-      for (final id in ['charge:m', 'mission:H/m2', 'mission:G/m3']) {
-        expect(
-          find.byKey(ValueKey('talking-to-$id')),
-          findsNothing,
-          reason: id,
-        );
-      }
-      expect(find.text('Charges'), findsOneWidget);
-      expect(find.text('Mission Runs'), findsOneWidget);
-      expect(find.textContaining('Session'), findsNothing);
-      expect(find.textContaining('Watch'), findsNothing);
-    });
-
-    testWidgets('while the chat talks to a Run, her menu says only where the '
-        'panel sits', (tester) async {
-      final (chat, _) = await open(tester);
-      await choose(tester, 'charge:operation:G');
-      expect(chat.talking, isNotNull);
-      await tester.tap(find.byTooltip('Moneypenny menu'));
-      await tester.pumpAndSettle();
-      expect(find.text('Dock on the left'), findsOneWidget);
-      expect(find.text('Float over the page'), findsOneWidget);
-      for (final hers in ['New conversation', 'Export conversation']) {
-        expect(find.text(hers, findRichText: true), findsNothing, reason: hers);
-      }
-      expect(find.byTooltip('New conversation'), findsNothing);
-      expect(find.byType(PopupMenuDivider), findsNothing);
-      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
-      await tester.pumpAndSettle();
-    });
-
-    testWidgets(
-      'choosing a charge attaches; Moneypenny detaches and keeps her draft',
-      (tester) async {
-        final (chat, sockets) = await open(tester);
-        chat.message.text = 'half a thought';
-        await tester.pumpAndSettle();
-        expect(
-          sockets,
-          isEmpty,
-          reason: 'nothing attaches until one is chosen',
-        );
-
-        await choose(tester, 'charge:operation:G');
-        expect(sockets.single.sent.single, {
-          'type': 'hello',
-          'token': 'user-token',
-          'charge': 'operation:G',
-        });
-        sockets.single.attached();
-        sockets.single.frame(1, 'event', {
-          'kind': 'text',
-          'text': 'Hello from G.',
-        });
-        sockets.single.frame(2, 'ready', {'busy': false});
-        await _flush(tester);
-        expect(find.byType(AttachView), findsOneWidget);
-        expect(find.text('Hello from G.', findRichText: true), findsOneWidget);
-        // Her conversation is under it, out of view, and her draft is not in the Run's box.
-        expect(find.widgetWithText(TextField, 'half a thought'), findsNothing);
-        expect(find.byTooltip('New conversation'), findsNothing);
-
-        await choose(tester, 'moneypenny');
-        expect(sockets.single.ofType('detach'), hasLength(1));
-        expect(sockets.single.closed, isTrue);
-        expect(find.byType(AttachView), findsNothing);
-        expect(
-          find.widgetWithText(TextField, 'half a thought'),
-          findsOneWidget,
-        );
-        expect(chat.message.text, 'half a thought');
-        expect(find.byTooltip('New conversation'), findsOneWidget);
-      },
+  testWidgets("the Charges page's Live tab opens the chat on that charge", (
+    tester,
+  ) async {
+    final socket = await _attach(tester);
+    expect(socket.sent.single['charge'], 'operation:G');
+    expect(
+      find.descendant(
+        of: find.byType(ChatPanel),
+        matching: find.text('Operation G'),
+      ),
+      findsOneWidget,
     );
-
-    testWidgets(
-      "a Mission's live Run is chosen the same way, and a refusal shows in the chat",
-      (tester) async {
-        final (_, sockets) = await open(tester);
-        await choose(tester, 'mission:G/m1');
-        expect(sockets.single.sent.single, {
-          'type': 'hello',
-          'token': 'user-token',
-          'mission': {'operation': 'G', 'mission': 'm1'},
-        });
-        sockets.single.receive({
-          'type': 'error',
-          'code': 'forbidden',
-          'message': 'You may no longer attach to that Run.',
-        });
-        await sockets.single.drop();
-        await _flush(tester);
-        expect(
-          find.descendant(
-            of: find.byType(ChatPanel),
-            matching: find.text('You may no longer attach to that Run.'),
-          ),
-          findsOneWidget,
-        );
-        expect(find.byType(ChatProblemLine), findsOneWidget);
-      },
-    );
-
-    testWidgets("the Charges page's Live tab opens the chat on that charge", (
-      tester,
-    ) async {
-      final socket = await _attach(tester);
-      expect(socket.sent.single['charge'], 'operation:G');
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('talking-to')),
-          matching: find.text('Operation G'),
-        ),
-        findsOneWidget,
-      );
-    });
   });
 
   test('a charge is told as the gateway lists it', () {

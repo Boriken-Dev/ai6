@@ -1010,6 +1010,10 @@ impl StationRuntime {
             || self.accounts.script_time != other.accounts.script_time
             || self.transports.host_probe_wait != other.transports.host_probe_wait
             || self.transports.node_offers_wait != other.transports.node_offers_wait
+            || self.transports.sources_idle != other.transports.sources_idle
+            || self.transports.sources_opens_per_minute != other.transports.sources_opens_per_minute
+            || self.transports.sources_at_once != other.transports.sources_at_once
+            || self.transports.sources_secret_wait != other.transports.sources_secret_wait
             || self.providers != other.providers
             || self.node != other.node
     }

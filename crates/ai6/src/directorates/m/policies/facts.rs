@@ -27,7 +27,7 @@ use crate::directorates::q::{AccountKind, AccountPool, LoadoutCatalog};
 use crate::directorates::registry::bona_fides::{PinSet, Require};
 use crate::directorates::section_00::gate::GATE_PROGRAM_ENV;
 use crate::provider_settings::ChosenSettings;
-use crate::providers::asked_at;
+use crate::providers::{BOHIO_SOURCE_KIND, asked_at};
 
 /// What an assistant's network setting reaches, `limited` with no host reaching nothing.
 #[non_exhaustive]
@@ -551,27 +551,39 @@ impl RecordFacts {
     }
 
     /// As [`written_in_secret_providers`](Self::written_in_secret_providers), those in the settings of the Operations'
-    /// Sources, of the `theaters`' transports and of the Agents' handlers and their routes', named as [`of`](Self::of)
-    /// names them.
+    /// Sources, of the `theaters`' transports and sources and of the Agents' handlers and their routes', named as
+    /// [`of`](Self::of) names them. `schema_of` is asked with the provider's kind, one of
+    /// [`READS_SECRETS`](crate::providers::READS_SECRETS), and its ID.
     #[must_use]
     pub fn written_in_records<'s>(
         roster: &Roster,
         theaters: &Theaters,
-        schema_of: impl Fn(&str) -> Option<&'s Value>,
+        schema_of: impl Fn(&str, &str) -> Option<&'s Value>,
     ) -> Vec<String> {
+        let handler_schema = |id: &str| schema_of("ai6_agent_handler", id);
         let mut found = Vec::new();
         for operation in roster.operations() {
             for (name, source) in &operation.sources {
                 let place = format!("operation.{}.sources.{name}", operation.id);
-                let schema = schema_of(source.provider.as_deref().unwrap_or(name));
+                let schema = schema_of("ai6_source", source.provider.as_deref().unwrap_or(name));
                 marked_texts(&place, schema, table(&source.settings), &mut found);
             }
         }
         for theater in theaters.reachable() {
-            if let TheaterAccess::Transport(access) = &theater.access {
-                let place = format!("theater.{}", theater.id);
-                let schema = schema_of(&access.provider);
-                marked_texts(&place, schema, table(&access.config), &mut found);
+            match &theater.access {
+                TheaterAccess::Transport(access) => {
+                    let place = format!("theater.{}", theater.id);
+                    let schema = schema_of("host_exec", &access.provider);
+                    marked_texts(&place, schema, table(&access.config), &mut found);
+                }
+                TheaterAccess::Sources(access) => {
+                    for source in access.each() {
+                        let place = format!("theater.{}.source.{}", theater.id, source.name);
+                        let schema = schema_of(BOHIO_SOURCE_KIND, &source.provider);
+                        marked_texts(&place, schema, Some(&source.settings), &mut found);
+                    }
+                }
+                _ => {}
             }
         }
         let ids: Vec<String> = roster.agent_ids().map(str::to_owned).collect();
@@ -584,14 +596,14 @@ impl RecordFacts {
             {
                 marked_texts(
                     &own,
-                    schema_of(handler),
+                    handler_schema(handler),
                     table(&agent.handler_settings),
                     &mut found,
                 );
             }
             for (index, route) in agent.routes.iter().enumerate() {
                 let place = format!("agent.{}.route[{index}].handler_settings", agent.id);
-                let schema = schema_of(&route.handler);
+                let schema = handler_schema(&route.handler);
                 marked_texts(&place, schema, table(&route.handler_settings), &mut found);
             }
         }
@@ -636,6 +648,17 @@ impl RecordFacts {
                     false,
                     &mut found,
                 ),
+                TheaterAccess::Sources(access) => {
+                    for source in access.each() {
+                        inline_texts(
+                            &format!("theater.{}.source.{}", theater.id, source.name),
+                            &Value::from(source.settings),
+                            &[],
+                            false,
+                            &mut found,
+                        );
+                    }
+                }
                 // No secret is read into these settings, so only one written with `inline` is looked for.
                 TheaterAccess::Ephemeral(access) => found.extend(
                     table(&access.config)

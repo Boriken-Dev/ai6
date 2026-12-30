@@ -411,6 +411,7 @@ it.
 | `entry_bytes` | 2 KiB | **Longest logbook entry.** Bytes of one logbook entry's text, or of a control's note; a longer entry is cut. |
 | `seen` | 1,024 | **Events remembered per charge.** Events a charge remembers being told of, so it is not told twice; past it the oldest go. |
 | `controls` | 32 | **Controls waiting per charge.** Controls waiting for a charge's Station; past it a control is refused. |
+| `message_bytes` | 16 KiB | **Longest message to a charge.** Bytes of one message a person sends a charge, kept until its turn; past it the message is refused. |
 <!-- schema:record.registry.limits.charges:end -->
 
 `[registry.limits.principals]`: the people seen signing in.
@@ -890,6 +891,7 @@ pending_per_station = 8
 | `poll_wait` | 1 | **A Station's poll waits.** Seconds a Station's poll waits when it names no wait. |
 | `recheck_every` | 30 | **Sign-in and role checked every.** Seconds between looks at whether an attached person's sign-in and right to converse stand; one who no longer holds them stops receiving. |
 | `detach_wait` | 30 | **Detach waits for the Station.** Seconds a detach waits for the Station to answer the prompts the person made just before it, so a prompt followed at once by a detach is not lost; one still unanswered when it ends is told as an error. `none` waits until the Station answers. |
+| `conversation_turns` | 20 | **Turns on a page of a charge's chat.** Turns one page of a person's conversation with a charge holds. |
 <!-- schema:record.unex.attach:end -->
 
 `[login]` (the tries allowed are the flat `login_tries_per_address` and `login_tries_per_name`)
@@ -1177,6 +1179,10 @@ provider applied before it was a key; the provider's API header lists them with 
 | `report_every` | 300 | **Look a Theater over every.** Seconds between looks over a Theater for its requirements and ambient credentials. |
 | `host_probe_wait` | 10 | **Longest look at a host's system.** Seconds the `uname` that names a Theater's system may take, more than 0. A Theater that does not answer in time has no known system for now. Read as the Station starts. |
 | `node_offers_wait` | 10 | **Longest wait for a node's offers.** Seconds a Bohío node is given to say what it offers this Station, more than 0. Read as the Station starts. |
+| `sources_idle` | 120 | **Keep an unused Theater's own node.** Seconds after which the node this Station made for a Theater with `sources` ends when nothing was asked of it and nothing runs there, more than 0; the next use makes it again. Read as the Station starts. |
+| `sources_opens_per_minute` | 60,000 | **Uses of a Theater's own node in a minute.** How many commands, terminals and transfers the Station may begin in a minute on a Theater with `sources`, at least 1. Read as the Station starts. |
+| `sources_at_once` | 256 | **Uses of a Theater's own node at once.** How many commands, terminals and transfers may be open at once on a Theater with `sources`, at least 1. Read as the Station starts. |
+| `sources_secret_wait` | 10 | **Longest wait for a source's secret.** Seconds the reading of a secret that a Theater's `sources` name may take, more than 0: it is read whenever something is opened there, which fails when it takes longer. Read as the Station starts. |
 <!-- schema:record.station.transports:end -->
 
 `[recovery]`

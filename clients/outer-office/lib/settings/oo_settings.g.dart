@@ -194,6 +194,16 @@ const ooSettingsJson = r'''
             "description": "The conversation the person last opened. Default: none.",
             "x-advanced": true
           },
+          "read": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "Read up to",
+            "description": "How far the person has read what each charge said to them, each a charge's scope, a space and a Unix time in seconds; the app writes it. Default: none.",
+            "x-advanced": true,
+            "default": []
+          },
           "min_width": {
             "type": "number",
             "minimum": 1e-6,
@@ -340,6 +350,7 @@ const ooSettingsJson = r'''
         "default": {
           "layout": "collapsed",
           "follow_at_once": false,
+          "read": [],
           "min_width": 320,
           "max_width": 720,
           "side": "right",
@@ -942,6 +953,7 @@ class OoSettingsChat {
     this.layout,
     this.followAtOnce,
     this.lastConversation,
+    this.read = const [],
     this.minWidth,
     this.maxWidth,
     this.side,
@@ -967,6 +979,8 @@ class OoSettingsChat {
   final bool? followAtOnce;
 
   final String? lastConversation;
+
+  final List<String> read;
 
   final double? minWidth;
 
@@ -1008,6 +1022,7 @@ class OoSettingsChat {
     layout: json['layout'] == null ? null : json['layout'] as String,
     followAtOnce: json['follow_at_once'] == null ? null : json['follow_at_once'] as bool,
     lastConversation: json['last_conversation'] == null ? null : json['last_conversation'] as String,
+    read: json['read'] == null ? const [] : [for (final item0 in json['read'] as List<dynamic>) item0 as String],
     minWidth: json['min_width'] == null ? null : (json['min_width'] as num).toDouble(),
     maxWidth: json['max_width'] == null ? null : (json['max_width'] as num).toDouble(),
     side: json['side'] == null ? null : json['side'] as String,

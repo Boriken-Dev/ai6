@@ -3,9 +3,9 @@
 //! The Station is a scripted one at the other end of a real link: it shows a page, a code and a form, and ends as the
 //! first word it is given says.
 
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ai6::directorates::q::pool_draft::{pool_with, stand_in};

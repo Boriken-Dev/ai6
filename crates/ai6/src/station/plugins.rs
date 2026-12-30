@@ -2,6 +2,7 @@
 
 #[cfg(test)]
 pub(crate) mod account_testing;
+mod bohio_sources;
 mod sources;
 pub use sources::BundleLimits;
 #[cfg(test)]
@@ -21,8 +22,9 @@ use coqui_acp_api::AccountProvider;
 use coqui_peer::PeerId;
 use coqui_peer::storage::{Access, Folder, Storage as _};
 use guatiao::library::{
-    Checked, Declared, Instance, InstantiateError, Kind, KindMismatch, LoadError, Order, Placement,
-    ProviderError, Registry, Role, SearchPath, Verify, bundle_binary, probe, scan_path_with,
+    Checked, Declared, Instance, InstantiateError, Kind, KindMismatch, LoadError, LoadReport,
+    Order, Placement, ProviderError, Registry, Role, SearchPath, Skipped, Verify, bundle_binary,
+    probe, scan_path_with,
 };
 use guatiao::schema::read::{Kind as SchemaKind, SchemaRef};
 use guatiao::{FromValue as _, Status, ToValue as _, Value};
@@ -44,8 +46,8 @@ use crate::directorates::registry::bona_fides::{
 };
 use crate::provider_settings::ChosenSettings;
 use crate::providers::{
-    ACCOUNT_PROVIDER_KIND, AI6_ACCOUNT_PROVIDER_KIND, FoundLibrary, GUACARA_KIND, ProviderEntry,
-    SignInEntry, lacks_an_address,
+    ACCOUNT_PROVIDER_KIND, AI6_ACCOUNT_PROVIDER_KIND, BOHIO_SOURCE_KIND, FoundLibrary,
+    GUACARA_KIND, ProviderEntry, SignInEntry, lacks_an_address,
 };
 use crate::station::settings_status::{NoticeKind, SettingsNotice};
 
@@ -71,6 +73,10 @@ use crate::directorates::registry::tracker::Tracker;
 use crate::directorates::section_00::agent::AgentHandler;
 use crate::directorates::section_00::programs::HarnessSearch;
 use crate::station::found_terminal::FoundTerminal;
+#[cfg(feature = "host-node")]
+use crate::station::node::made::{
+    MadeLimits, MadeNode, Recipe, SecretReader, SourceSecrets, SourceSpec,
+};
 #[cfg(feature = "host-node")]
 use crate::station::node::theater::StationHost;
 use agentic_host::{ExecSource, FilesSource, TerminalSource};
@@ -155,13 +161,15 @@ pub struct LibraryCheck {
 }
 
 /// What a scan builds with from the `station` record's tables, read as the Station starts: the
-/// limits of the script account providers and how long the Theaters' host probes wait.
+/// limits of the script account providers, how long the Theaters' host probes wait and the limits
+/// of the nodes made for Theaters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ScanLimits {
     script_operations: u64,
     script_time: std::time::Duration,
     host_probe_wait: std::time::Duration,
     node_offers_wait: std::time::Duration,
+    made: MadeLimits,
 }
 
 impl ScanLimits {
@@ -171,6 +179,12 @@ impl ScanLimits {
             script_time: limits.accounts.script_time.0,
             host_probe_wait: limits.transports.host_probe_wait.0,
             node_offers_wait: limits.transports.node_offers_wait.0,
+            made: MadeLimits {
+                idle: limits.transports.sources_idle.0,
+                opens_per_minute: limits.transports.sources_opens_per_minute,
+                streams: limits.transports.sources_at_once,
+                secret_wait: limits.transports.sources_secret_wait.0,
+            },
         }
     }
 }
@@ -468,7 +482,7 @@ pub(crate) trait RecordSecrets: Send + Sync {
 }
 
 /// What stands for the words of who was given a secret, where they could quote it.
-const WITHHELD: &str =
+pub(crate) const WITHHELD: &str =
     "its settings name a secret; the reason is withheld, since it may quote the credential";
 
 /// A record's settings as its provider is given them.
@@ -565,6 +579,8 @@ impl Given {
 /// Source and secret provider libraries, and the built-in secret providers.
 pub struct Plugins {
     registry: ManuallyDrop<Registry>,
+    /// The providers of Bohío's source kinds, lent to the node made for a Theater.
+    bohio_sources: ManuallyDrop<Registry>,
     summary: PluginScanSummary,
     /// The configuration each provider is built with when its caller gives none.
     defaults: BTreeMap<String, Value>,
@@ -581,7 +597,7 @@ pub struct Plugins {
     #[cfg(feature = "host-node")]
     host_run: std::sync::OnceLock<Arc<dyn crate::station::node::host::HostRun>>,
     /// What reads the secrets the configuration's records name; none until a Station serves.
-    record_secrets: std::sync::RwLock<Option<Arc<dyn RecordSecrets>>>,
+    record_secrets: SecretReader,
     /// Transports a test stands in for a provider with, by the provider ID a Theater names.
     #[cfg(test)]
     stand_ins: std::sync::Mutex<BTreeMap<String, StandIn>>,
@@ -622,12 +638,15 @@ impl Plugins {
         // Every plugin is loaded verified, whatever the profile: a Windows module answers for the
         // path it was loaded from, so a file loaded unchecked and then replaced could answer for
         // its successor.
-        let checking = {
-            let judge = Arc::clone(&judge);
-            registry.set_verify(Some(Verify::new(Placement::Held, move |checked| {
-                judge.check(checked)
-            })))
-        };
+        let mut bohio_registry = Registry::new("ai6", env!("CARGO_PKG_VERSION"));
+        let checking = [&mut registry, &mut bohio_registry]
+            .into_iter()
+            .try_for_each(|registry| {
+                let judge = Arc::clone(&judge);
+                registry.set_verify(Some(Verify::new(Placement::Held, move |checked| {
+                    judge.check(checked)
+                })))
+            });
         if let Err(unsupported) = checking {
             summary.failed.push(format!(
                 "no provider library is loaded: this platform cannot hold a checked file ({unsupported})"
@@ -676,37 +695,23 @@ impl Plugins {
             )
         };
         let report = scan_path_with(&mut registry, &search, Order::Ascending, declares_ai6_kind);
+        let bohio_report = scan_path_with(
+            &mut bohio_registry,
+            &search,
+            Order::Ascending,
+            bohio_sources::declares_kind,
+        );
         summary.absorb(judge.take());
-        summary.loaded.extend(
-            report
-                .loaded
-                .iter()
-                .map(|(path, _)| path.display().to_string()),
-        );
-        // A source file is added below, not mapped as a library: it is no skip.
-        summary.skipped.extend(
-            report
-                .skipped
-                .iter()
-                .filter(|(_, reason)| !matches!(reason, guatiao::library::Skipped::Source { .. }))
-                .map(|(path, reason)| format!("{}: {reason:?}", path.display())),
-        );
-        for (path, error) in &report.failed {
-            // A library the pin set did not accept is in `refused`, with what a person needs to
-            // approve it.
-            if let LoadError::Refused { reason, .. } = error
-                && summary.refused.iter().any(|line| line.contains(reason))
-            {
-                continue;
-            }
-            summary.failed.push(format!("{}: {error}", path.display()));
-        }
-        summary.unreadable.extend(
-            report
-                .unreadable
-                .iter()
-                .map(|(path, reason)| format!("{}: {reason}", path.display())),
-        );
+        // What one scan leaves for the other is skipped by neither, and what both leave is said once.
+        let left = |reason: &Skipped| matches!(reason, Skipped::Filtered { .. });
+        summary.take(&report, |path, reason| {
+            !left(reason)
+                || bohio_report
+                    .skipped
+                    .iter()
+                    .any(|(skipped, reason)| skipped == path && left(reason))
+        });
+        summary.take(&bohio_report, |_, reason| !left(reason));
         let kinds = if scripts.is_empty() {
             None
         } else {
@@ -732,6 +737,7 @@ impl Plugins {
         summary.absorb(judge.take());
         Self {
             registry: ManuallyDrop::new(registry),
+            bohio_sources: ManuallyDrop::new(bohio_registry),
             summary,
             defaults: BTreeMap::new(),
             _kinds: kinds.map(|(dir, _)| dir),
@@ -741,7 +747,7 @@ impl Plugins {
             station_nodes: std::sync::OnceLock::new(),
             #[cfg(feature = "host-node")]
             host_run: std::sync::OnceLock::new(),
-            record_secrets: std::sync::RwLock::default(),
+            record_secrets: SecretReader::default(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -753,6 +759,7 @@ impl Plugins {
     fn unloaded(registry: Registry, summary: PluginScanSummary) -> Self {
         Self {
             registry: ManuallyDrop::new(registry),
+            bohio_sources: ManuallyDrop::new(Registry::new("ai6", env!("CARGO_PKG_VERSION"))),
             summary,
             defaults: BTreeMap::new(),
             _kinds: None,
@@ -762,7 +769,7 @@ impl Plugins {
             station_nodes: std::sync::OnceLock::new(),
             #[cfg(feature = "host-node")]
             host_run: std::sync::OnceLock::new(),
-            record_secrets: std::sync::RwLock::default(),
+            record_secrets: SecretReader::default(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -886,6 +893,7 @@ impl Plugins {
         register_builtins(&mut registry);
         Self {
             registry: ManuallyDrop::new(registry),
+            bohio_sources: ManuallyDrop::new(Registry::new("ai6", env!("CARGO_PKG_VERSION"))),
             summary: PluginScanSummary::default(),
             defaults: BTreeMap::new(),
             _kinds: None,
@@ -895,7 +903,7 @@ impl Plugins {
             station_nodes: std::sync::OnceLock::new(),
             #[cfg(feature = "host-node")]
             host_run: std::sync::OnceLock::new(),
-            record_secrets: std::sync::RwLock::default(),
+            record_secrets: SecretReader::default(),
             #[cfg(test)]
             stand_ins: std::sync::Mutex::default(),
             #[cfg(test)]
@@ -915,9 +923,17 @@ impl Plugins {
             .iter()
             .map(|check| (check.path.as_str(), check.digest.as_str()))
             .collect();
-        self.registry
+        let own = self
+            .registry
             .all_ranked()
-            .map(|provider| {
+            .map(|provider| (&*self.registry, provider));
+        let bohio = self
+            .bohio_sources
+            .all_ranked()
+            .map(|provider| (&*self.bohio_sources, provider));
+        own.chain(bohio)
+            .map(|(registry, provider)| {
+                let of_bohio = std::ptr::eq(registry, &*self.bohio_sources);
                 let held = |value: &Value| guatiao_serde::SerdeValue::from(value.clone());
                 let schema = provider.config_schema().map(held);
                 let form = guatiao_intake::provider_form(
@@ -953,14 +969,19 @@ impl Plugins {
                     id: provider.id().to_string(),
                     name: provider.display_name().to_string(),
                     version: provider.version().to_string(),
-                    kinds: provider.kinds().to_vec(),
+                    kinds: provider
+                        .kinds()
+                        .iter()
+                        .cloned()
+                        .chain(of_bohio.then(|| BOHIO_SOURCE_KIND.to_owned()))
+                        .collect(),
                     library: provider
                         .from()
                         .to_str()
                         .and_then(|path| digests.get(path))
                         .map(|digest| (*digest).to_string())
                         .or_else(|| {
-                            let loaded = self.registry.library_of(provider)?;
+                            let loaded = registry.library_of(provider)?;
                             loaded.digest().ok().flatten()
                         }),
                     unavailable: provider
@@ -968,7 +989,11 @@ impl Plugins {
                         .err()
                         .map(str::to_string)
                         .or(unreadable)
-                        .or_else(|| self.shadows_a_default(provider.id())),
+                        .or_else(|| {
+                            (!of_bohio)
+                                .then(|| self.shadows_a_default(provider.id()))
+                                .flatten()
+                        }),
                     schema,
                     form,
                     schema_omitted: false,
@@ -1201,6 +1226,18 @@ impl Plugins {
     /// The JSON Schema of provider `id`'s configuration, as its library describes it.
     pub fn config_schema(&self, id: &str) -> Option<&Value> {
         self.registry
+            .providers_of(id)
+            .find_map(|provider| provider.config_schema())
+    }
+
+    /// As [`config_schema`](Self::config_schema), of the provider `id` that serves `kind`, one of
+    /// [`READS_SECRETS`](crate::providers::READS_SECRETS): a source of a Theater's own node may have the ID of another
+    /// provider.
+    pub fn config_schema_of(&self, kind: &str, id: &str) -> Option<&Value> {
+        if kind != BOHIO_SOURCE_KIND {
+            return self.config_schema(id);
+        }
+        self.bohio_sources
             .providers_of(id)
             .find_map(|provider| provider.config_schema())
     }
@@ -1601,6 +1638,10 @@ impl Plugins {
             let theater = crate::directorates::m::theaters::Theater::new(id, access.clone());
             return Ok(self.node_transport(id, self.node_host(&theater, &[])?));
         }
+        #[cfg(feature = "host-node")]
+        if let TheaterAccess::Sources(sources) = access {
+            return self.sources_transport(id, sources);
+        }
         let (provider, settings) = access.transport().map_err(|error| error.to_string())?;
         #[cfg(test)]
         if let Some(make) = self
@@ -1664,6 +1705,101 @@ impl Plugins {
             Arc::new(environment),
             reach,
         ))))
+    }
+
+    /// The transport of Theater `id` over a node made in this process for it, which serves `access` from the loaded
+    /// providers of Bohío's kinds. Neither the node nor what it reaches is asked for anything here.
+    #[cfg(feature = "host-node")]
+    fn sources_transport(
+        &self,
+        id: &str,
+        access: &crate::directorates::m::theaters::SourcesAccess,
+    ) -> Result<crate::directorates::q::transport::TransportClient, String> {
+        let lists = access.lists()?;
+        let served = |names: &Option<Vec<String>>| names.iter().any(|names| !names.is_empty());
+        let nodes = self.nodes()?;
+        let made = self.made_for(id, access)?;
+        let host = Arc::new(StationHost::of_sources(id, made, Arc::clone(nodes))?);
+        let mut offered = Sources::from_environment("bohio", host);
+        offered.exec = offered.exec.filter(|_| served(&lists.exec));
+        offered.files = offered.files.filter(|_| served(&lists.fs));
+        offered.terminal = offered.terminal.filter(|_| served(&lists.terminal));
+        // The node names no system, so the Theater's own `uname` does; no forward is granted, so there is no way through.
+        let environment =
+            TheaterEnvironment::new(id, offered, false).uname_wait(self.limits.host_probe_wait);
+        Ok(TransportClient::new(Box::new(HostTransport::new(
+            Arc::new(environment),
+            None,
+        ))))
+    }
+
+    /// The node of Theater `id` that serves `access`, not made yet.
+    #[cfg(feature = "host-node")]
+    pub(crate) fn made_for(
+        &self,
+        id: &str,
+        access: &crate::directorates::m::theaters::SourcesAccess,
+    ) -> Result<Arc<MadeNode>, String> {
+        use crate::directorates::m::provider_secrets::{is_secret, names_a_secret};
+        let nodes = self.nodes()?;
+        let mut secrets = SourceSecrets::new(
+            id,
+            Arc::clone(&self.record_secrets),
+            self.limits.made.secret_wait,
+        );
+        let mut sources = Vec::new();
+        for source in access.each() {
+            let schema = self.config_schema_of(BOHIO_SOURCE_KIND, &source.provider);
+            let mut settings = source.settings;
+            let fields = schema.and_then(SchemaRef::new);
+            for field in fields.iter().flat_map(|schema| schema.fields()) {
+                let (true, Some(written)) = (is_secret(&field), settings.get(field.key())) else {
+                    continue;
+                };
+                let reference = SecretRef::from_value(written).map_err(|_| {
+                    format!(
+                        "source.{}.{}: is a secret: the record names one, `{{ secret = \"<name>\" }}`, and never holds it",
+                        source.name,
+                        field.key()
+                    )
+                })?;
+                let asked = secrets.stand_for(&source.name, field.key(), reference);
+                settings.set(field.key(), Value::from(asked.as_str()));
+            }
+            // Settings that still name a secret are judged once it is read into them, by the node that is made.
+            let whole = Value::from(settings.clone());
+            if let Some(schema) = schema
+                && !names_a_secret(&whole)
+            {
+                crate::provider_settings::check_settings(&source.provider, schema, &whole)
+                    .map_err(|why| format!("source.{}: {why}", source.name))?;
+            }
+            sources.push(SourceSpec {
+                name: source.name,
+                provider: source.provider,
+                settings,
+                schema: schema.cloned(),
+            });
+        }
+        let wanted = sources
+            .iter()
+            .map(|source| source.provider.clone())
+            .collect();
+        let lent = bohio_sources::lend(&self.bohio_sources, &wanted)?;
+        let station = nodes.key_file();
+        let station = crate::private_file::open_link_key(&station, cabuya::auth::Method::DEFAULT)
+            .map_err(|error| format!("{}: {error}", station.display()))?;
+        MadeNode::new(
+            Recipe {
+                sources,
+                access: access.lists()?,
+                secrets: Arc::new(secrets),
+                lend: Box::new(move || lent.sources()),
+                limits: self.limits.made,
+            },
+            station,
+            nodes.timeout(),
+        )
     }
 
     /// The machine of `theater`'s node, its link carried by the nodes of `carriers`, the nearest to
@@ -2148,6 +2284,14 @@ fn declares_ai6_kind(declared: &Declared) -> Result<(), String> {
     }
 }
 
+/// Whether a library is one the Station loads: it serves one of AI6's own kinds, or a source kind of Bohío's.
+fn declares_a_kind(declared: &Declared) -> Result<(), String> {
+    if bohio_sources::declares_one(declared) {
+        return Ok(());
+    }
+    declares_ai6_kind(declared)
+}
+
 /// Whether `kind` is one the Station serves.
 fn is_ai6_kind(kind: &str) -> bool {
     kind.starts_with(KIND_PREFIX)
@@ -2382,6 +2526,42 @@ impl Judge {
 }
 
 impl PluginScanSummary {
+    /// Takes what a scan did onto this summary, of the skips those that `told` says yes to.
+    fn take(&mut self, report: &LoadReport, told: impl Fn(&Path, &Skipped) -> bool) {
+        self.loaded.extend(
+            report
+                .loaded
+                .iter()
+                .map(|(path, _)| path.display().to_string()),
+        );
+        // A source file is added by itself, not mapped as a library: it is no skip.
+        for (path, reason) in &report.skipped {
+            let line = format!("{}: {reason:?}", path.display());
+            if told(path, reason)
+                && !matches!(reason, Skipped::Source { .. })
+                && !self.skipped.contains(&line)
+            {
+                self.skipped.push(line);
+            }
+        }
+        for (path, error) in &report.failed {
+            // A library the pin set did not accept is in `refused`, with what a person needs to
+            // approve it.
+            if let LoadError::Refused { reason, .. } = error
+                && self.refused.iter().any(|line| line.contains(reason))
+            {
+                continue;
+            }
+            self.failed.push(format!("{}: {error}", path.display()));
+        }
+        for (path, reason) in &report.unreadable {
+            let line = format!("{}: {reason}", path.display());
+            if !self.unreadable.contains(&line) {
+                self.unreadable.push(line);
+            }
+        }
+    }
+
     /// Takes what a check recorded onto this summary, leaving out what it already holds.
     fn absorb(&mut self, judged: PluginScanSummary) {
         for check in judged.checked {
@@ -2570,7 +2750,7 @@ fn check_candidate(candidate: &Path, policy: &PluginPolicy, summary: &mut Plugin
         // A source file runs code the Station maps, so it is checked as a library is.
         Ok(probed) if declares_source(&probed.declared) => None,
         Ok(probed) if !probed.entry => Some("no Guatiao entry symbol".to_owned()),
-        Ok(probed) => declares_ai6_kind(&probed.declared).err(),
+        Ok(probed) => declares_a_kind(&probed.declared).err(),
     };
     if let Some(reason) = not_ai6 {
         summary.skipped.push(format!("{shown}: {reason}"));
@@ -2610,7 +2790,7 @@ fn declared_in(bytes: &[u8]) -> Result<Declared, String> {
     if !probed.entry {
         return Err("no Guatiao entry symbol".to_owned());
     }
-    declares_ai6_kind(&probed.declared)?;
+    declares_a_kind(&probed.declared)?;
     Ok(probed.declared)
 }
 
@@ -2712,7 +2892,7 @@ fn provider_library_name(path: &Path) -> std::io::Result<String> {
     } else {
         let probed = probe(path)?;
         if !declares_source(&probed.declared)
-            && (!probed.entry || declares_ai6_kind(&probed.declared).is_err())
+            && (!probed.entry || declares_a_kind(&probed.declared).is_err())
         {
             return Err(not_one());
         }
@@ -2829,7 +3009,7 @@ fn stray_libraries(dir: &Path, pins: &PinSet) -> Vec<PathBuf> {
             // A plugin or source file is judged by the scan itself, with the reason in `refused`.
             if let Ok(probed) = probe(path)
                 && (declares_source(&probed.declared)
-                    || (probed.entry && declares_ai6_kind(&probed.declared).is_ok()))
+                    || (probed.entry && declares_a_kind(&probed.declared).is_ok()))
             {
                 return false;
             }

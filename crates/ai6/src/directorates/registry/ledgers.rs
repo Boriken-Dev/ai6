@@ -18,6 +18,10 @@ use super::contexts::run_key;
 use super::newer::{self, Kind};
 use super::store::{FileRegistry, invalid_data};
 use crate::bounds::Limit;
+use crate::directorates::section_00::hub::{
+    HubEvent, HubFrame, HubHarnessEvent, HubPrompt, HubTurn, HubTurnState,
+};
+use coqui_acp_history::{Body, Stop, StopReason};
 
 /// How a body line that opens a turn starts, in the format's canonical spelling.
 const TURN_START: &str = r#"{"method":"session/prompt""#;
@@ -108,6 +112,222 @@ impl RunLedger {
             mid_turn: seed.mid_turn,
             lines,
         })
+    }
+}
+
+/// The key of the ledger of the standing Run of the charge of `scope`, an Operation's.
+#[must_use]
+pub fn charge_ledger(scope: &str) -> String {
+    standing_ledger(&charge_run_key(scope))
+}
+
+/// The key of the ledger of the standing Run whose credentials are kept under `run`. A Mission's key
+/// holds only letters, digits, `_`, `.` and `-`, so no Mission's ledger can be named like a charge's.
+pub(crate) fn standing_ledger(run: &str) -> String {
+    format!("charge:{run}")
+}
+
+/// The name the Run and credentials of the charge of `scope` go under: `charge--` and the scope,
+/// made safe for a file name.
+pub(crate) fn charge_run_key(scope: &str) -> String {
+    let safe: String = scope
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("charge--{safe}")
+}
+
+/// One page of what a person and a charge said to each other.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ConversationPage {
+    /// The page's turns, oldest first, as the frames attaching to the Run shows them. A frame's
+    /// `seq` is its line in the ledger, counted from 1 with the lines cut from the front.
+    pub frames: Vec<HubFrame>,
+    /// What the page before this one is asked with; absent when there is none.
+    pub before: Option<u64>,
+}
+
+/// The `_meta` of a line, for who typed it.
+#[derive(Deserialize)]
+struct TypedMeta {
+    #[serde(rename = "dev.coqui.ai6/from")]
+    from: String,
+}
+
+/// A line, for who typed it.
+#[derive(Deserialize)]
+struct TypedLine {
+    #[serde(rename = "_meta")]
+    meta: TypedMeta,
+}
+
+/// The parts of an ACP update this ledger writes that a person is shown.
+#[derive(Deserialize)]
+#[serde(tag = "sessionUpdate", rename_all = "snake_case")]
+enum Shown {
+    AgentMessageChunk {
+        content: ShownText,
+    },
+    ToolCall {
+        title: String,
+    },
+    #[serde(other)]
+    Unshown,
+}
+
+#[derive(Deserialize)]
+struct ShownText {
+    #[serde(default)]
+    text: String,
+}
+
+fn typed_by(line: &str, person: &str) -> bool {
+    opens_turn(line)
+        && serde_json::from_str::<TypedLine>(line).is_ok_and(|line| line.meta.from == person)
+}
+
+fn moment(at: Option<&str>) -> f64 {
+    at.and_then(|at| {
+        time::OffsetDateTime::parse(at, &time::format_description::well_known::Rfc3339).ok()
+    })
+    .map_or(0.0, |at| at.unix_timestamp() as f64)
+}
+
+impl RunLedger {
+    /// The newest `turns` turns that `person` began, before the line `before` when it is given:
+    /// what they typed and what was answered. Nobody else's turn and no wake of the Station's is
+    /// in it.
+    ///
+    /// # Errors
+    ///
+    /// The format's error when a line of those turns is not one it accepts.
+    pub fn conversation(
+        &self,
+        person: &str,
+        before: Option<u64>,
+        turns: Limit,
+    ) -> Result<ConversationPage, coqui_acp_history::HistoryError> {
+        let end = before.map_or(self.lines.len(), |before| {
+            usize::try_from(before.saturating_sub(self.cut + 1))
+                .unwrap_or(usize::MAX)
+                .min(self.lines.len())
+        });
+        let mut starts = Vec::new();
+        let mut older = false;
+        for index in (0..end).rev() {
+            if typed_by(&self.lines[index], person) {
+                if !turns.allows(starts.len() + 1) {
+                    older = true;
+                    break;
+                }
+                starts.push(index);
+            }
+        }
+        starts.reverse();
+        let mut page = ConversationPage::default();
+        if older {
+            page.before = starts.first().map(|first| self.line_number(*first));
+        }
+        for start in starts {
+            let past = (start + 1..self.lines.len())
+                .find(|index| opens_turn(&self.lines[*index]))
+                .unwrap_or(self.lines.len());
+            let turn = Self {
+                lines: self.lines[start..past].to_vec(),
+                ..self.without_lines()
+            };
+            for (offset, line) in turn.document()?.lines.into_iter().enumerate() {
+                let at = moment(line.at.as_deref());
+                for event in shown(line.body, person) {
+                    let mut frame = HubFrame::new(at, event);
+                    frame.seq = self.line_number(start + offset);
+                    page.frames.push(frame);
+                }
+            }
+        }
+        Ok(page)
+    }
+
+    fn line_number(&self, index: usize) -> u64 {
+        self.cut + index as u64 + 1
+    }
+
+    fn without_lines(&self) -> Self {
+        Self {
+            mission: self.mission.clone(),
+            operation: self.operation.clone(),
+            header: self.header.clone(),
+            lines: Vec::new(),
+            cut: self.cut,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+/// What a line of a turn `person` began is as attaching shows it.
+fn shown(body: Body, person: &str) -> Vec<HubEvent> {
+    let turn = |state| {
+        HubEvent::Turn(HubTurn {
+            state,
+            by: person.to_owned(),
+        })
+    };
+    let told = |kind: &str, text: Option<String>, tools: Vec<String>| {
+        HubEvent::Event(HubHarnessEvent {
+            kind: kind.to_owned(),
+            text,
+            tools,
+        })
+    };
+    match body {
+        Body::Prompt { prompt } => {
+            let text = prompt
+                .into_iter()
+                .filter_map(|block| serde_json::from_value::<ShownText>(block).ok())
+                .map(|block| block.text)
+                .collect::<Vec<_>>()
+                .join("\n");
+            vec![
+                HubEvent::Prompt(HubPrompt {
+                    from: person.to_owned(),
+                    text,
+                }),
+                turn(HubTurnState::Begun),
+            ]
+        }
+        Body::Update { update } => match serde_json::from_value(update) {
+            Ok(Shown::AgentMessageChunk { content }) => {
+                vec![told("text", Some(content.text), Vec::new())]
+            }
+            Ok(Shown::ToolCall { title }) => vec![told("tool", None, vec![title])],
+            _ => Vec::new(),
+        },
+        Body::TurnEnd { stop, error } => {
+            let mut events = Vec::new();
+            match stop {
+                Stop::Error => events.push(told(
+                    "failed",
+                    Some(error.unwrap_or_else(|| "The turn failed.".to_owned())),
+                    Vec::new(),
+                )),
+                Stop::Acp(StopReason::Cancelled) => events.push(told(
+                    "cancelled",
+                    Some("The turn was interrupted.".to_owned()),
+                    Vec::new(),
+                )),
+                _ => {}
+            }
+            events.push(turn(HubTurnState::Ended));
+            events
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -382,6 +602,7 @@ mod tests {
         the_ledger_written_to_longest_ago_goes_past_the_bound,
         a_ledger_write_without_its_parts_is_refused,
         a_ledger_is_cut_where_the_rule_says_after_every_write,
+        a_conversation_is_one_persons_turns_page_by_page,
     );
 
     const HEADER: &str = r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"ai6"}}"#;
@@ -434,6 +655,69 @@ mod tests {
         );
         assert!(read.text().starts_with(&format!("{marked}\n")));
         assert!(store.handle().run_ledger("m-2").unwrap().is_none());
+    }
+
+    fn typed(person: &str, text: &str) -> String {
+        let line = prompt(text);
+        format!(
+            r#"{},"_meta":{{"dev.coqui.ai6/from":"{person}"}}}}"#,
+            &line[..line.len() - 1]
+        )
+    }
+
+    fn words(page: &ConversationPage) -> Vec<String> {
+        page.frames
+            .iter()
+            .filter_map(|frame| match &frame.event {
+                HubEvent::Prompt(prompt) => Some(format!("{}: {}", prompt.from, prompt.text)),
+                HubEvent::Event(event) => event.text.clone(),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn a_conversation_is_one_persons_turns_page_by_page(store: &dyn Store) {
+        assert_eq!(charge_ledger("operation:G"), "charge:charge--operation-G");
+        let registry = store.handle();
+        let key = charge_ledger("operation:G");
+        let mut lines = Vec::new();
+        for (who, question) in [("ana", "one"), ("bo", "two"), ("ana", "three")] {
+            lines.push(typed(who, question));
+            lines.push(said(&format!("answer to {question}")));
+            lines.push(END.to_owned());
+        }
+        // A wake of the Station's names nobody.
+        lines.extend([prompt("a timer"), said("nothing new"), END.to_owned()]);
+        registry
+            .append_run_ledger(&write(&key, HEADER, &lines, 1.0))
+            .unwrap();
+        let ledger = store.handle().run_ledger(&key).unwrap().unwrap();
+
+        let newest = ledger.conversation("ana", None, Limit::at(1)).unwrap();
+        assert_eq!(words(&newest), ["ana: three", "answer to three"]);
+        assert_eq!(newest.before, Some(7), "the line its first turn begins at");
+        assert_eq!(newest.frames[0].seq, 7);
+        let older = ledger
+            .conversation("ana", newest.before, Limit::at(1))
+            .unwrap();
+        assert_eq!(words(&older), ["ana: one", "answer to one"]);
+        assert_eq!(older.before, None);
+        let kinds: Vec<&str> = older.frames.iter().map(HubFrame::kind).collect();
+        assert_eq!(kinds, ["prompt", "turn", "event", "turn"]);
+
+        assert_eq!(
+            words(&ledger.conversation("bo", None, Limit::at(20)).unwrap()),
+            ["bo: two", "answer to two"]
+        );
+        for nobody in ["eve", "station", ""] {
+            assert!(
+                ledger
+                    .conversation(nobody, None, Limit::at(20))
+                    .unwrap()
+                    .frames
+                    .is_empty()
+            );
+        }
     }
 
     fn a_ledger_past_its_bound_drops_whole_turns_from_the_front(store: &dyn Store) {

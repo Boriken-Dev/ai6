@@ -232,6 +232,11 @@ impl StationLimits {
                 "transports.node_offers_wait",
                 self.transports.node_offers_wait,
             ),
+            ("transports.sources_idle", self.transports.sources_idle),
+            (
+                "transports.sources_secret_wait",
+                self.transports.sources_secret_wait,
+            ),
         ] {
             if seconds.0.is_zero() {
                 return Err(format!("station.{key}: seconds past 0"));
@@ -247,6 +252,12 @@ impl StationLimits {
             if count == 0 {
                 return Err(format!("station.{key}: at least 1"));
             }
+        }
+        if self.transports.sources_opens_per_minute == 0 || self.transports.sources_at_once == 0 {
+            return Err(
+                "station.transports.sources_opens_per_minute and sources_at_once: at least 1"
+                    .to_owned(),
+            );
         }
         if self.oversight.missions_page == 0 {
             return Err("station.oversight.missions_page: at least 1".to_owned());
@@ -738,6 +749,30 @@ pub struct TransportLimits {
     #[map(default = TransportLimits::default().node_offers_wait)]
     #[builder(rank = "descending")]
     pub node_offers_wait: Seconds,
+    /// Seconds after which the node this Station made for a Theater with `sources` ends when nothing was asked of it
+    /// and nothing runs there, more than 0; the next use makes it again. Read as the Station starts.
+    #[schema(title = "Keep an unused Theater's own node", format = "seconds")]
+    #[map(default = TransportLimits::default().sources_idle)]
+    #[builder(rank = "descending")]
+    pub sources_idle: Seconds,
+    /// How many commands, terminals and transfers the Station may begin in a minute on a Theater with `sources`, at
+    /// least 1. Read as the Station starts.
+    #[schema(title = "Uses of a Theater's own node in a minute")]
+    #[map(default = TransportLimits::default().sources_opens_per_minute)]
+    #[builder(rank = "descending")]
+    pub sources_opens_per_minute: u32,
+    /// How many commands, terminals and transfers may be open at once on a Theater with `sources`, at least 1. Read as
+    /// the Station starts.
+    #[schema(title = "Uses of a Theater's own node at once")]
+    #[map(default = TransportLimits::default().sources_at_once)]
+    #[builder(rank = "descending")]
+    pub sources_at_once: usize,
+    /// Seconds the reading of a secret that a Theater's `sources` name may take, more than 0: it is read whenever
+    /// something is opened there, which fails when it takes longer. Read as the Station starts.
+    #[schema(title = "Longest wait for a source's secret", format = "seconds")]
+    #[map(default = TransportLimits::default().sources_secret_wait)]
+    #[builder(rank = "descending")]
+    pub sources_secret_wait: Seconds,
 }
 
 impl Default for TransportLimits {
@@ -748,6 +783,10 @@ impl Default for TransportLimits {
             report_every: Seconds::new(300),
             host_probe_wait: Seconds::new(10),
             node_offers_wait: Seconds::new(10),
+            sources_idle: Seconds::new(120),
+            sources_opens_per_minute: 60_000,
+            sources_at_once: 256,
+            sources_secret_wait: Seconds::new(10),
         }
     }
 }
@@ -2969,6 +3008,10 @@ mod tests {
             defaults.transports.node_offers_wait.0,
             Duration::from_secs(10)
         );
+        assert_eq!(defaults.transports.sources_idle, Seconds::new(120));
+        assert_eq!(defaults.transports.sources_opens_per_minute, 60_000);
+        assert_eq!(defaults.transports.sources_at_once, 256);
+        assert_eq!(defaults.transports.sources_secret_wait, Seconds::new(10));
         assert_eq!(defaults.charges.said_bytes, Limit::at(1_024));
         assert_eq!(defaults.safehouses.rollover_reason_chars, Limit::at(240));
         assert_eq!(defaults.sources.error_bytes, Limit::at(1_024));
@@ -2995,7 +3038,8 @@ mod tests {
              [accounts]\nscript_operations = 7\nscript_time = 9\nerror_bytes = 11\n\
              usage_result_chars = 12\nlogin_read_retry = 13\nlogin_read_keep = 14\n[peers]\njoin_timeout = 120\n\
              [oversight]\nmissions_page = 5\n[ledger]\nsubagents = 2\nsubagent_text_bytes = 3\n\
-             [transports]\nhost_probe_wait = 4\nnode_offers_wait = 6\n\
+             [transports]\nhost_probe_wait = 4\nnode_offers_wait = 6\nsources_idle = 7\n\
+             sources_opens_per_minute = 8\nsources_at_once = 9\nsources_secret_wait = 5\n\
              [charges]\nsaid_bytes = 8\n[safehouses]\nrollover_reason_chars = 9\n",
         )
         .unwrap();
@@ -3016,12 +3060,20 @@ mod tests {
         assert_eq!(set.ledger.subagent_text_bytes, Limit::at(3));
         assert_eq!(set.transports.host_probe_wait.0, Duration::from_secs(4));
         assert_eq!(set.transports.node_offers_wait.0, Duration::from_secs(6));
+        assert_eq!(set.transports.sources_idle, Seconds::new(7));
+        assert_eq!(set.transports.sources_opens_per_minute, 8);
+        assert_eq!(set.transports.sources_at_once, 9);
+        assert_eq!(set.transports.sources_secret_wait, Seconds::new(5));
         assert_eq!(set.charges.said_bytes, Limit::at(8));
         assert_eq!(set.safehouses.rollover_reason_chars, Limit::at(9));
 
         for zero in [
             "[harness]\ninterrupt_grace = 0",
             "[accounts]\nscript_operations = 0",
+            "[transports]\nsources_idle = 0",
+            "[transports]\nsources_opens_per_minute = 0",
+            "[transports]\nsources_at_once = 0",
+            "[transports]\nsources_secret_wait = 0",
             "[accounts]\nscript_time = 0",
             "[accounts]\nlogin_read_retry = 0",
             "[accounts]\nlogin_read_keep = 0",
