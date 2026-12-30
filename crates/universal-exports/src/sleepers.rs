@@ -391,24 +391,29 @@ pub(crate) async fn renew_sleeper(
         name.clone(),
         crate::actor_of(&person),
     );
+    let (person_of, operation_of) = (person.clone(), operation.clone());
     let renewed = tokio::task::spawn_blocking(move || {
+        let Some(gone) = store.deleted_standing_mission(&key, &sleeper_name)? else {
+            return Ok(None);
+        };
+        // Audited first: a renewal that cannot be recorded is not made. The new Mission has no
+        // handle until it is.
+        let target = format!("{sleeper_name} in place of {}", gone.handle);
+        store.record_audit(&record(
+            &person_of,
+            &operation_of,
+            "sleeper.renew",
+            target,
+            at,
+        ))?;
         store.renew_standing_mission(&key, &sleeper_name, &by, at as i64)
     })
     .await
     .map_err(|_| ApiError::internal())?
-    .map_err(|_| ApiError::internal())?;
-    let Some(renewed) = renewed else {
+    .map_err(|_: std::io::Error| ApiError::internal())?;
+    if renewed.is_none() {
         return Err(not_deleted());
-    };
-    let target = format!(
-        "{name} {} in place of {}",
-        renewed.successor.handle, renewed.deleted.handle
-    );
-    audit(
-        registry,
-        record(&person, &operation, "sleeper.renew", target, at),
-    )
-    .await?;
+    }
     Ok(Json(SleeperState {
         operation_id: operation.to_string(),
         name,

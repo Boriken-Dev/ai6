@@ -3761,28 +3761,32 @@ fn sleeper_command(
             let by = std::env::var("USER")
                 .or_else(|_| std::env::var("USERNAME"))
                 .unwrap_or_else(|_| "operator".to_owned());
-            let renewed = registry
-                .renew_standing_mission(&operation, &name, &by, now)
+            let not_deleted = || {
+                format!(
+                    "sleeper {name} of Operation {operation} has no standing Mission that was \
+                     deleted"
+                )
+            };
+            let gone = registry
+                .deleted_standing_mission(&operation, &name)
                 .map_err(|e| e.to_string())?
-                .ok_or_else(|| {
-                    format!(
-                        "sleeper {name} of Operation {operation} has no standing Mission that was \
-                         deleted"
-                    )
-                })?;
+                .ok_or_else(not_deleted)?;
+            // Audited first: a renewal that cannot be recorded is not made. The new Mission has no
+            // handle until it is.
             let audit = ai6::directorates::registry::store::AuditRecord {
                 id: format!("sleeper.renew-{}", uuid::Uuid::new_v4().simple()),
                 actor: format!("operator:{by}"),
                 action: "sleeper.renew".to_owned(),
                 operation: operation.clone(),
                 resource: None,
-                target: format!(
-                    "{name} {} in place of {}",
-                    renewed.successor.handle, renewed.deleted.handle
-                ),
+                target: format!("{name} in place of {}", gone.handle),
                 at: now as f64,
             };
             registry.record_audit(&audit).map_err(|e| e.to_string())?;
+            let renewed = registry
+                .renew_standing_mission(&operation, &name, &by, now)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(not_deleted)?;
             Ok(format!(
                 "Sleeper {name} of Operation {operation} has a new standing Mission, {}, in place \
                  of {}, which was deleted\n",
