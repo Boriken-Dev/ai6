@@ -1,3 +1,5 @@
+import 'dart:async' show unawaited;
+
 import 'package:caney/shell.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 
@@ -8,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/oo_decor.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
+import '../widgets/oo_phone.dart';
 
 export '../theme/oo_theme.dart' show ooIconRailWidth, ooRailWidth;
 
@@ -267,7 +270,10 @@ class OoPageHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (page.purpose.isEmpty) return const SizedBox.shrink();
+    // A phone's top bar has the name, and the purpose behind it.
+    if (page.purpose.isEmpty || onPhone(context)) {
+      return const SizedBox.shrink();
+    }
     final text = Theme.of(context).textTheme;
     final tokens = OoTokens.of(context);
     final titled = MediaQuery.sizeOf(context).width >= OoBreakpoints.wide;
@@ -479,6 +485,34 @@ class _TopBar extends StatelessWidget {
   final List<Widget> actions;
   final Widget Function(bool expanded)? search;
 
+  /// The page's [name], which on a phone opens what the page is for.
+  Widget _purposed(BuildContext context, bool phone, Widget name) {
+    if (!phone || page.purpose.isEmpty) return name;
+    return Tooltip(
+      message: 'About ${page.label}',
+      child: InkWell(
+        key: const ValueKey('page-purpose'),
+        borderRadius: BorderRadius.circular(8),
+        onTap: () => unawaited(showOoHint(context, page.label, page.purpose)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: ooTouch),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(child: name),
+              const SizedBox(width: 6),
+              Icon(
+                Icons.info_outline,
+                size: 16,
+                color: OoTokens.of(context).muted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
@@ -501,17 +535,21 @@ class _TopBar extends StatelessWidget {
             if (!wide)
               Flexible(
                 // A long name shrinks to fit between the buttons rather than being cut off.
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    page.label,
-                    style: TextStyle(
-                      fontFamily: ooDisplayFamily,
-                      fontWeight: FontWeight.w700,
-                      fontSize: phone ? 18 : 20,
-                      letterSpacing: 1.2,
-                      color: tokens.text,
+                child: _purposed(
+                  context,
+                  phone,
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      page.label,
+                      style: TextStyle(
+                        fontFamily: ooDisplayFamily,
+                        fontWeight: FontWeight.w700,
+                        fontSize: phone ? 18 : 20,
+                        letterSpacing: 1.2,
+                        color: tokens.text,
+                      ),
                     ),
                   ),
                 ),

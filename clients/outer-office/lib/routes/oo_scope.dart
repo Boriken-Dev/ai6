@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart' show ReadForbidden;
 import '../shell/oo_link.dart';
+import '../shell/oo_shell.dart' show OoBreakpoints;
+import '../theme/oo_icon.dart';
 import 'oo_route.dart';
 
 /// The picker's value for every Operation the person may read: a route without
@@ -86,8 +88,12 @@ class OoOperationPicker extends StatelessWidget {
     required this.scope,
     required this.onRoute,
     this.narrower = const [],
+    this.compact = false,
     super.key,
   });
+
+  /// Only its icon, for a phone, where a chip says which Operation is shown.
+  final bool compact;
 
   final OoScope scope;
   final ValueChanged<OoRoute> onRoute;
@@ -96,6 +102,25 @@ class OoOperationPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final operation = scope.operation;
+    if (compact) {
+      final shown = scope.all ? allOperations : operation;
+      return PopupMenuButton<String>(
+        tooltip: 'Operation',
+        icon: const OoIcon(OoIconName.operations),
+        onSelected: _choose,
+        itemBuilder: (context) => [
+          for (final (value, label) in [
+            (allOperations, 'All Operations'),
+            for (final id in scope.readable) (id, OperationNames.of(id)),
+          ])
+            CheckedPopupMenuItem(
+              value: value,
+              checked: value == shown,
+              child: Text(label),
+            ),
+        ],
+      );
+    }
     return DropdownButton<String>(
       value: operation ?? (scope.unreadable ? null : allOperations),
       hint: const Text('Operation'),
@@ -111,19 +136,22 @@ class OoOperationPicker extends StatelessWidget {
           ),
       ],
       onChanged: (chosen) {
-        if (chosen == null) return;
-        final all = chosen == allOperations;
-        if (all ? scope.all : chosen == operation) return;
-        var route = scope.route;
-        for (final field in narrower) {
-          route = route.without(field);
-        }
-        onRoute(
-          all
-              ? route.without('operation_id')
-              : route.withField('operation_id', chosen),
-        );
+        if (chosen != null) _choose(chosen);
       },
+    );
+  }
+
+  void _choose(String chosen) {
+    final all = chosen == allOperations;
+    if (all ? scope.all : chosen == scope.operation) return;
+    var route = scope.route;
+    for (final field in narrower) {
+      route = route.without(field);
+    }
+    onRoute(
+      all
+          ? route.without('operation_id')
+          : route.withField('operation_id', chosen),
     );
   }
 }
@@ -159,7 +187,11 @@ class OoReadFailures extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 24),
+    padding: EdgeInsets.symmetric(
+      horizontal: MediaQuery.sizeOf(context).width < OoBreakpoints.phone
+          ? 12
+          : 24,
+    ),
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [

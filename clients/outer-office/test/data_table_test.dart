@@ -709,7 +709,7 @@ void _narrowCardTests() {
   });
 
   testWidgets(
-    'at 420 the search and Add filter share a row, the count the next',
+    'at 420 the count, the search, Add filter and the refresh share a row',
     (tester) async {
       await _phone(
         tester,
@@ -723,18 +723,15 @@ void _narrowCardTests() {
           ),
         ],
       );
-      final search = tester.getRect(find.byKey(const ValueKey('table-search')));
+      final search = tester.getRect(find.byKey(const ValueKey('open-search')));
       final add = tester.getRect(find.byKey(const ValueKey('add-filter')));
       final refresh = tester.getRect(find.byKey(const ValueKey('refresh')));
       final count = tester.getRect(find.byKey(const ValueKey('table-count')));
       expect(add.center.dy, closeTo(search.center.dy, 4));
-      expect(
-        refresh.center.dy,
-        closeTo(count.center.dy, 4),
-        reason: 'the refresh is not alone in a row',
-      );
-      expect(count.top, greaterThan(search.bottom));
-      expect(add.right, lessThanOrEqualTo(420));
+      expect(refresh.center.dy, closeTo(search.center.dy, 4));
+      expect(count.center.dy, closeTo(search.center.dy, 4));
+      expect(count.right, lessThanOrEqualTo(search.left));
+      expect(refresh.right, lessThanOrEqualTo(420));
     },
   );
 

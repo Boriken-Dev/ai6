@@ -54,8 +54,12 @@ class OoFilterBar extends StatelessWidget {
     required this.route,
     required this.onRoute,
     this.padding = const EdgeInsets.fromLTRB(24, 0, 24, 8),
+    this.only,
     super.key,
   });
+
+  /// The fields to show, when a table shows the others itself.
+  final List<String>? only;
 
   final OoRoute route;
   final ValueChanged<OoRoute> onRoute;
@@ -72,7 +76,7 @@ class OoFilterBar extends StatelessWidget {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           for (final key in route.keys)
-            if (key != 'tab' && key != 'section')
+            if (only?.contains(key) ?? (key != 'tab' && key != 'section'))
               InputChip(
                 key: ValueKey('filter-$key'),
                 label: Text(routeFieldLabel(route, key)),
@@ -268,8 +272,12 @@ class OoAddFilter extends StatelessWidget {
     required this.route,
     required this.onRoute,
     required this.choices,
+    this.compact = false,
     super.key,
   });
+
+  /// Only its icon, for a phone.
+  final bool compact;
 
   final OoRoute route;
   final ValueChanged<OoRoute> onRoute;
@@ -283,14 +291,42 @@ class OoAddFilter extends StatelessWidget {
       choices: choices,
     );
     if (entries.isEmpty) return const SizedBox.shrink();
-    return MenuAnchor(
-      builder: (context, controller, _) => TextButton.icon(
-        onPressed: () =>
-            controller.isOpen ? controller.close() : controller.open(),
-        icon: const Icon(Icons.filter_list),
-        label: const Text('Add filter'),
-      ),
-      menuChildren: entries,
-    );
+    return OoFilterMenu(compact: compact, menuChildren: entries);
   }
+}
+
+/// The button of the "Add filter" menu, or its icon alone where it is [compact].
+class OoFilterMenu extends StatelessWidget {
+  const OoFilterMenu({
+    required this.menuChildren,
+    this.compact = false,
+    this.buttonKey,
+    super.key,
+  });
+
+  final List<Widget> menuChildren;
+  final bool compact;
+  final Key? buttonKey;
+
+  @override
+  Widget build(BuildContext context) => MenuAnchor(
+    menuChildren: menuChildren,
+    builder: (context, controller, _) {
+      void press() =>
+          controller.isOpen ? controller.close() : controller.open();
+      return compact
+          ? IconButton(
+              key: buttonKey,
+              tooltip: 'Add filter',
+              onPressed: press,
+              icon: const Icon(Icons.filter_list),
+            )
+          : TextButton.icon(
+              key: buttonKey,
+              onPressed: press,
+              icon: const Icon(Icons.filter_list),
+              label: const Text('Add filter'),
+            );
+    },
+  );
 }
