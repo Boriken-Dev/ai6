@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/assistant/chat_frame.dart';
 import 'package:outer_office/assistant/chat_layout.dart';
 import 'package:outer_office/assistant/chat_people.dart';
 import 'package:outer_office/assistant/chat_region.dart';
@@ -153,10 +154,23 @@ Future<(MoneypennyChat, MissionBoard)> _open(
             final placement = chatPlacement(chat.layout, size.width);
             const page = Center(child: Text('the start page'));
             if (placement == ChatPlacement.hidden) return page;
-            final panel = ChatPanel(
-              chat: chat,
-              placement: placement,
-              framed: true,
+            // As the frame draws its panel: the bar the app gives it, and the chat.
+            final shown = chatShellPanel(
+              chat,
+              pageLabel: 'the start page',
+              windowWidth: size.width,
+            );
+            final panel = Column(
+              children: [
+                shown.header!(context, const SizedBox.square(dimension: 40)),
+                Expanded(
+                  child: ChatPanel(
+                    chat: chat,
+                    placement: placement,
+                    framed: true,
+                  ),
+                ),
+              ],
             );
             if (placement == ChatPlacement.fullScreen) return panel;
             return Row(
@@ -259,6 +273,18 @@ void main() {
         ..attached()
         ..frame(1, 'ready', {'busy': false});
       await _flush(tester);
+      // One row over the messages: who it is, what it does now, and the way to the others.
+      final head = tester.getRect(find.byKey(const ValueKey('chats')));
+      expect(head.height, 48);
+      expect(tester.getTopLeft(find.byType(AttachView)).dy, head.bottom);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('chats')),
+          matching: find.byTooltip('Ready'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Moneypenny'), findsNothing);
       expect(
         find.text('Ask what it is doing, or tell it what you need.'),
         findsOneWidget,
@@ -292,7 +318,7 @@ void main() {
       await _toCharge(tester);
       _refuse(gateway.sockets.last, 'no_run', 'No Station runs that Run now.');
       await _flush(tester);
-      expect(find.text('Away'), findsOneWidget);
+      expect(find.byTooltip('Away'), findsOneWidget);
       expect(find.text('No Station runs that Run now.'), findsNothing);
       expect(
         find.textContaining('No Run may start now: no Station holds'),
@@ -324,7 +350,7 @@ void main() {
         ..frame(10, 'ready', {'busy': false});
       await _flush(tester);
       expect(find.text('look at G-1'), findsOneWidget);
-      expect(find.text('Ready'), findsOneWidget);
+      expect(find.byTooltip('Ready'), findsOneWidget);
       expect(find.byKey(const ValueKey('away-why')), findsNothing);
     });
   }

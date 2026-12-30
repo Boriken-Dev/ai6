@@ -128,11 +128,11 @@ void main() {
     await atSize(tester, const Size(800, 1600));
     chat.open();
     await tester.pumpAndSettle();
-    // The frame's full-screen panel is the window under its own bar (44 and its divider line).
+    // The frame's full-screen panel is the window under its own bar (48 and its divider line).
     expect(tester.getSize(find.byType(ChatPanel)).width, 800);
     expect(
       tester.getSize(find.byType(ChatPanel)).height,
-      closeTo(1600 - 45, 1),
+      closeTo(1600 - 49, 1),
     );
     expect(
       find.byType(AppBar).hitTestable(),

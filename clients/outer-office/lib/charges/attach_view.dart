@@ -19,6 +19,7 @@ import '../assistant/browser_paste.dart';
 import '../assistant/chat_entries.dart';
 import '../assistant/chat_look.dart';
 import '../assistant/chat_parts.dart';
+import '../assistant/chat_talk.dart' show ChatDoing, ChatMark;
 import '../assistant/surface_text.dart';
 import '../assistant/transcript_scroll.dart';
 import '../held/held_briefs_page.dart' show revealInvisible;
@@ -52,12 +53,13 @@ class AttachView extends StatefulWidget {
     this.agent,
     this.me = const {},
     this.textWidth,
-    this.name = '',
+    this.name = 'the Agent',
     this.conversation,
     this.retryDelay = ChatSettings.defaultRetryDelay,
     this.retryMaxDelay = ChatSettings.defaultRetryMaxDelay,
     this.onSeen,
     this.onOpen,
+    this.onDoing,
     super.key,
   });
 
@@ -94,6 +96,10 @@ class AttachView extends StatefulWidget {
 
   /// Opens the app link of a Mission's line.
   final ValueChanged<String>? onOpen;
+
+  /// Told what it does now, by who draws it in the head of the chat; without it this says it over
+  /// the messages.
+  final ValueChanged<ChatDoing>? onDoing;
 
   @override
   State<AttachView> createState() => _AttachViewState();
@@ -146,13 +152,16 @@ class _AttachViewState extends State<AttachView> {
     super.initState();
     _composer.onKeyEvent = _key;
     _talk?.addListener(_giveBack);
-    // Opened to write in.
-    if (_talk != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _composer.requestFocus();
-      });
-    }
+    _source.addListener(_tell);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _tell();
+      // Opened to write in.
+      if (_talk != null) _composer.requestFocus();
+    });
   }
+
+  void _tell() => widget.onDoing?.call(_doing(_readChrome()));
 
   /// Puts the words of a message that was not taken back into the box, unless more was written.
   void _giveBack() {
@@ -162,6 +171,7 @@ class _AttachViewState extends State<AttachView> {
 
   @override
   void dispose() {
+    _source.removeListener(_tell);
     _composer.onKeyEvent = null;
     _composer.dispose();
     _talk?.dispose();
@@ -273,16 +283,21 @@ class _AttachViewState extends State<AttachView> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Text(
-                _status(now),
-                key: const ValueKey('attach-status'),
-                style: Theme.of(context).textTheme.bodySmall
-                    ?.copyWith(color: tokens.muted),
+            if (widget.onDoing == null) ...[
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                child: Text(
+                  _doing(now).words,
+                  key: const ValueKey('attach-status'),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: tokens.muted),
+                ),
               ),
-            ),
-            const Divider(height: 1),
+              const Divider(height: 1),
+            ],
             if (now.earlier)
               Center(
                 child: TextButton(
@@ -350,10 +365,8 @@ class _AttachViewState extends State<AttachView> {
                       : 'Send: it is next, after this turn (Enter)',
                   onStop: widget.canInterrupt ? attachment.interrupt : null,
                   onSend: _send,
-                  hint: talk != null && !now.requestWaits
+                  hint: !now.requestWaits
                       ? 'Message ${widget.name}'
-                      : !now.requestWaits
-                      ? 'Say something to this Run'
                       : attachment.tellsTurns
                       ? 'Message for after this turn'
                       : 'Message for after the request',
@@ -550,9 +563,17 @@ class _AttachViewState extends State<AttachView> {
     return words.contains('always') ? 'allow_always' : 'allow_once';
   }
 
-  String _status(_Chrome now) => _talk == null
-      ? _runStatus(now)
-      : now.away
+  /// What it does now, for the head of the chat or the line over the messages.
+  ChatDoing _doing(_Chrome now) => (
+    words: _talk == null ? _runStatus(now) : _chargeStatus(now),
+    mark: now.away || now.phase != AttachPhase.live
+        ? ChatMark.away
+        : now.busy
+        ? ChatMark.working
+        : ChatMark.ready,
+  );
+
+  String _chargeStatus(_Chrome now) => now.away
       ? 'Away'
       : switch (now.phase) {
           AttachPhase.live => now.busy ? 'Answering…' : 'Ready',
@@ -561,9 +582,9 @@ class _AttachViewState extends State<AttachView> {
         };
 
   String _runStatus(_Chrome now) => switch (now.phase) {
-    AttachPhase.connecting => 'Connecting to ${widget.target.label}',
-    AttachPhase.replaying => 'Replaying what ${widget.target.label} showed',
-    AttachPhase.live => now.busy ? 'Answering…' : 'Idle',
+    AttachPhase.connecting => 'Connecting…',
+    AttachPhase.replaying => 'Reading what it said',
+    AttachPhase.live => now.busy ? 'Answering…' : 'Ready',
     AttachPhase.ended => 'This Run has closed',
     AttachPhase.dropped => 'Disconnected',
     AttachPhase.refused => 'Not attached',

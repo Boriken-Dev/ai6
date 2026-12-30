@@ -513,7 +513,7 @@ void main() {
           find.textContaining('quiet', findRichText: true),
           findsOneWidget,
         );
-        expect(find.text('Ready'), findsOneWidget);
+        expect(find.byTooltip('Ready'), findsOneWidget);
         expect(find.byType(WorkingRow), findsNothing);
 
         // A turn: the tools it calls fold into one row, as in the chat.
@@ -531,7 +531,7 @@ void main() {
         expect(find.text('Using tools… (3)'), findsOneWidget);
         // The turn is the chat's typing state.
         expect(find.byType(WorkingRow), findsOneWidget);
-        expect(find.text('Answering…'), findsOneWidget);
+        expect(find.byTooltip('Answering…'), findsOneWidget);
         expect(find.byTooltip('Stop'), findsOneWidget);
         expect(find.byTooltip('Send'), findsNothing);
         expect(find.text('bo joined'), findsOneWidget);
@@ -555,7 +555,7 @@ void main() {
         socket.frame(10, 'closed', {'reason': 'the charge was removed'});
         await _flush(tester);
         expect(find.text('It stopped: the charge was removed'), findsOneWidget);
-        expect(find.text('Away'), findsOneWidget);
+        expect(find.byTooltip('Away'), findsOneWidget);
         // The Run is gone and the conversation is not: the box still takes a message.
         await tester.enterText(_field, 'hi');
         await tester.pump();
@@ -753,7 +753,7 @@ void main() {
 
     await first.drop();
     await _flush(tester);
-    expect(find.text('Away'), findsOneWidget);
+    expect(find.byTooltip('Away'), findsOneWidget);
     expect(find.byKey(const ValueKey('attach-reconnect')), findsNothing);
     await tester.pump(const Duration(seconds: 1));
     await _flush(tester);
@@ -784,7 +784,7 @@ void main() {
     await socket.drop();
     await _flush(tester);
     expect(find.text('You may no longer attach to that Run.'), findsOneWidget);
-    expect(find.text('You cannot talk to it now'), findsOneWidget);
+    expect(find.byTooltip('You cannot talk to it now'), findsOneWidget);
     expect(tester.widget<Composer>(find.byType(Composer)).enabled, isFalse);
     expect(find.byKey(const ValueKey('attach-reconnect')), findsNothing);
   });

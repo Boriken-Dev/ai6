@@ -2,12 +2,11 @@ import 'package:caney/shell.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../theme/oo_theme.dart' show ooDisplayFamily;
-import 'assistant_panel.dart' show MoneypennyAvatar;
 import '../shell/oo_shell.dart'
     show OoBreakpoints, ooIconRailWidth, ooRailWidth;
 import 'chat_float.dart';
 import 'chat_layout.dart';
+import 'chat_people.dart';
 import 'chat_region.dart';
 
 /// Moneypenny's chat as the right panel of the frame, at the start of the work area when the
@@ -44,17 +43,16 @@ ShellPanel chatShellPanel(
     // why a window did not open and floats her instead.
     windowed: false,
     atStart: chat.side == ChatSide.left,
-    // The frame's bar is hers: her portrait and name in our display face, her menu, the work
-    // area and the close, with the keys that do each in their tooltips.
-    leading: ExcludeSemantics(
-      child: hers
-          ? const MoneypennyAvatar(size: 28)
-          : const Icon(Icons.forum_outlined, size: 24),
-    ),
-    titleStyle: const TextStyle(
-      fontFamily: ooDisplayFamily,
-      fontWeight: FontWeight.w700,
-      letterSpacing: 1.4,
+    // The one row over the messages: who the chat is with, the menu, the work area and the close,
+    // with the keys that do each in their tooltips.
+    header: (context, controls) => Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 4, 0),
+      child: Row(
+        children: [
+          Expanded(child: ChatWho(chat: chat)),
+          controls,
+        ],
+      ),
     ),
     shortcuts: {
       LayoutButton.fill: ChatShortcut.expand.label,

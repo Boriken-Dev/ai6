@@ -350,6 +350,7 @@ class MoneypennyChat extends ChangeNotifier {
     if (_talking == option && !_listing) return;
     _talking = option;
     _listing = false;
+    doing.value = null;
     _sight();
     notifyListeners();
   }
@@ -570,6 +571,9 @@ class MoneypennyChat extends ChangeNotifier {
 
   /// The route of the app page the person is on, sent with each message.
   final route = ValueNotifier<OoRoute?>(null);
+
+  /// What the Run the person talks to does now, as its view tells; null until it does, and with her.
+  final doing = ValueNotifier<ChatDoing?>(null);
 
   /// Where the context sent with a message comes from: the page, or a scope the person chose.
   ChatScopeMode get scopeMode => _scopeMode;
@@ -1015,6 +1019,7 @@ class MoneypennyChat extends ChangeNotifier {
     composer.dispose();
     region.dispose();
     route.dispose();
+    doing.dispose();
     super.dispose();
   }
 }

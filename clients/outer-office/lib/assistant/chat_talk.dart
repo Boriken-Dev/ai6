@@ -3,6 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import '../charges/attachment.dart';
 import '../charges/charge_talk.dart';
 
+/// How the head of a chat marks who one talks to.
+enum ChatMark { ready, working, away }
+
+/// What the one talked to does now, in a word or two, and its mark.
+typedef ChatDoing = ({String words, ChatMark mark});
+
 /// Somebody the chat may talk to instead of Moneypenny: a charge, or a Mission's live Run.
 @immutable
 class TalkOption {

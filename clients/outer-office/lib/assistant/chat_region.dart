@@ -17,7 +17,6 @@ import 'chat_menu.dart';
 import 'export.dart' as exporting;
 import 'chat_scope.dart';
 import 'chat_people.dart';
-import 'chat_parts.dart' show ChatAvatar;
 import 'entry_kind.dart' show holdsMarks;
 import 'navigation_card.dart';
 
@@ -266,22 +265,13 @@ class ChatPanel extends StatelessWidget {
             textWidth: placement == ChatPlacement.centre
                 ? chat.settings.textWidth
                 : null,
-            peopleButton: chat.talk?.token == null || !chat.mayList
-                ? null
-                : ChatPeopleButton(chat: chat, compact: !framed),
+            who: (picture) => ChatWho(chat: chat, size: picture),
+            wholeName: chat.talk?.token == null || !chat.mayList,
             ownAgents: chat.ownAgents,
             attached: _attached(),
-            talkingTo: switch (chat.talking) {
-              _ when chat.listing => (
-                title: 'Chats',
-                avatar: const Icon(Icons.forum_outlined, size: 24),
-              ),
-              final run? when chat.talk?.token != null => (
-                title: run.label,
-                avatar: ChatAvatar(label: run.agent ?? 'Agent', size: 40),
-              ),
-              _ => null,
-            },
+            talking:
+                chat.listing ||
+                (chat.talking != null && chat.talk?.token != null),
           ),
         ),
       ),
@@ -344,6 +334,7 @@ class ChatPanel extends StatelessWidget {
       retryMaxDelay: chat.settings.retryMaxDelay,
       onSeen: (at) => chat.markRead(run, at),
       onOpen: (link) => chat.onLink?.call(link),
+      onDoing: (doing) => chat.doing.value = doing,
       textWidth: placement == ChatPlacement.centre
           ? chat.settings.textWidth
           : null,
