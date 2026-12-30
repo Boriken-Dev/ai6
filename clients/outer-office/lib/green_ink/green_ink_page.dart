@@ -149,6 +149,7 @@ class GreenInkRequestSummary {
     this.recommended,
     this.onExpiry = 'park',
     this.referral,
+    this.wordsRefused,
   });
 
   final String id;
@@ -180,6 +181,9 @@ class GreenInkRequestSummary {
 
   /// What the charge that referred the question says of it, when one did.
   final QuestionReferral? referral;
+
+  /// Why it cannot be sent back or talked over, when nobody would answer.
+  final String? wordsRefused;
   final int revision;
   final List<GreenInkRevision> earlier;
   final List<GreenInkThreadEntry> thread;
@@ -231,6 +235,7 @@ class GreenInkRequestSummary {
       recommended: json['recommended'] as String?,
       onExpiry: json['on_expiry'] as String? ?? 'park',
       referral: QuestionReferral.of(json),
+      wordsRefused: json['words_refused'] as String?,
     );
   }
 
@@ -1451,6 +1456,8 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
             },
       child: const Text('Review and sign…'),
     );
+    // A question nobody answers is approved or rejected, and the note goes with that.
+    final talks = request.wordsRefused == null;
     final rework = busy ? null : _promptRework;
     final say = busy ? null : _promptSay;
     // Where the four do not fit in one row, the two that decide stay and the other two are in a
@@ -1459,34 +1466,38 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
       row: [
         sign,
         reject,
-        OutlinedButton(onPressed: rework, child: const Text('Rework…')),
-        OutlinedButton(onPressed: say, child: const Text('Talk it over…')),
+        if (talks) ...[
+          OutlinedButton(onPressed: rework, child: const Text('Rework…')),
+          OutlinedButton(onPressed: say, child: const Text('Talk it over…')),
+        ],
       ],
       otherwise: Row(
         children: [
           Expanded(flex: 5, child: reject),
           const SizedBox(width: 8),
           Expanded(flex: 7, child: sign),
-          const SizedBox(width: 4),
-          MenuAnchor(
-            menuChildren: [
-              MenuItemButton(onPressed: rework, child: const Text('Rework…')),
-              MenuItemButton(
-                onPressed: say,
-                child: const Text('Talk it over…'),
-              ),
-              if (offReason != null)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
-                  child: Text(offReason),
+          if (talks) ...[
+            const SizedBox(width: 4),
+            MenuAnchor(
+              menuChildren: [
+                MenuItemButton(onPressed: rework, child: const Text('Rework…')),
+                MenuItemButton(
+                  onPressed: say,
+                  child: const Text('Talk it over…'),
                 ),
-            ],
-            builder: (context, menu, _) => IconButton(
-              tooltip: 'More actions',
-              onPressed: () => menu.isOpen ? menu.close() : menu.open(),
-              icon: const Icon(Icons.more_vert),
+                if (offReason != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                    child: Text(offReason),
+                  ),
+              ],
+              builder: (context, menu, _) => IconButton(
+                tooltip: 'More actions',
+                onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+                icon: const Icon(Icons.more_vert),
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
