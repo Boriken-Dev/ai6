@@ -23,7 +23,7 @@ use bohio::config::{ListenConfig, NodeConfig, Span};
 use bohio::listen::Listening;
 use bohio::node::{MemoryGrants, MemoryKeys, Node};
 use bohio::policy::{Grant, Permission};
-use cabuya::auth::{Identity, Method};
+use cabuya::auth::Method;
 use coqui_peer::PeerId;
 
 const WAIT: Duration = Duration::from_secs(30);
