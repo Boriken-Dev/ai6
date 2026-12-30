@@ -196,6 +196,7 @@ impl SafeHouseRun for GitSafeHouse {
             supports_history: true,
             isolated: self.0.isolated,
             detached: self.0.detached,
+            stale_base: self.0.stale_base.clone(),
         })
     }
 

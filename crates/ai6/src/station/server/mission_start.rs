@@ -437,7 +437,10 @@ pub(super) async fn start_mission(
     .map_err(|error| runtime_error(format!("working-area worker failed: {error}")))??;
     let area = WorkingArea {
         safe_house: area.safe_house.map(|house| {
-            house.rollover_within(state.station.limits().safehouses.rollover_reason_chars)
+            let line = state.intake.limits().timeline.text_bytes;
+            house
+                .rollover_within(state.station.limits().safehouses.rollover_reason_chars)
+                .stale_base_said(|why| crate::directorates::m::review::one_line(why, line))
         }),
         ..area
     };
@@ -457,6 +460,10 @@ pub(super) async fn start_mission(
     // is given begins with text that does not change from Run to Run; the Run's own part follows.
     let mut stable_context = standing_context(&agent.context, role.as_ref());
     let mut initial_context: Vec<String> = Vec::new();
+    initial_context.extend(workspace_notes::told_of_base(
+        &workspace,
+        state.clock.now() as f64,
+    ));
     if plan_stage {
         initial_context.push(review::PLAN_CONTEXT.to_owned());
     }

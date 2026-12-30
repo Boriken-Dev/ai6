@@ -170,6 +170,23 @@ pub struct SafeHouseInfo {
     /// work has no branch of the source to be compared with or published to.
     #[map(default)]
     pub detached: bool,
+    /// Set when `base` names a remote's branch and the remote could not be asked for it, so the
+    /// work starts from what was fetched earlier.
+    pub stale_base: Option<StaleBase>,
+}
+
+/// A base that names a remote's branch, as it was fetched earlier: the remote could not be asked.
+#[derive(
+    ToValue, FromValue, Schema, serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Eq,
+)]
+#[map(crate = ::guatiao)]
+pub struct StaleBase {
+    /// The base, as the Operation names it (`origin/main`).
+    pub base: String,
+    /// When the newest commit of it that is here was made, as Unix seconds.
+    pub committed_at: u64,
+    /// Why the remote's own state is not known.
+    pub reason: String,
 }
 
 /// One change made since the base: a commit, for a version-control provider.

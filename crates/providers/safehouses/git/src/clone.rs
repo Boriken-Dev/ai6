@@ -551,6 +551,7 @@ impl Worktree {
             admin: None,
             top: None,
             address,
+            stale_base: None,
             alternates: Vec::new(),
             run,
         })

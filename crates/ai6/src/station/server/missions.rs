@@ -460,7 +460,14 @@ pub(super) fn open_safe_house(
         allow_rewritten_base: operation.workspace.allow_rewritten_base,
     };
     SafeHouse::open(provider.as_ref(), &spec)
-        .map(Some)
+        .map(|house| {
+            let address = spec.repository.as_deref().unwrap_or_default();
+            Some(
+                house.stale_base_said(|why| {
+                    crate::directorates::m::repository::said_of(address, why)
+                }),
+            )
+        })
         .map_err(|error| {
             let from = spec.checkpoint.as_ref().map_or("", |saved| &saved.remote);
             crate::directorates::m::repository::said_of(from, &error.to_string())

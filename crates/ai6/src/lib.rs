@@ -219,7 +219,7 @@ pub use directorates::q::provision::{
 pub use directorates::q::safehouse::{
     Change, ChangeLog, CheckpointFile, CheckpointSpec, SafeHouseCheckpoint, SafeHouseClone,
     SafeHouseExports, SafeHouseInfo, SafeHouseProvider, SafeHouseReport, SafeHouseRun,
-    SafeHouseSpec,
+    SafeHouseSpec, StaleBase,
 };
 pub use directorates::q::terminal::{
     AgentTerminal, DEFAULT_PIPE, DEFAULT_TERMINAL, ExitInfo, HarnessStdio, READ_TIMED_OUT, Spec,

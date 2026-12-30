@@ -13,7 +13,7 @@ use guatiao::{FromValue, ToValue};
 use crate::bounds::Limit;
 use crate::directorates::q::safehouse::{
     Change, ChangeLog, CheckpointSpec, SafeHouseCheckpoint, SafeHouseDiff, SafeHouseExports,
-    SafeHouseInfo, SafeHouseProvider, SafeHouseReport, SafeHouseRun, SafeHouseSpec,
+    SafeHouseInfo, SafeHouseProvider, SafeHouseReport, SafeHouseRun, SafeHouseSpec, StaleBase,
 };
 use crate::directorates::registry::runs::{RolloverCause, WorkspaceRollover};
 
@@ -114,6 +114,15 @@ impl SafeHouse {
         self
     }
 
+    /// This safe house with the reason its base is old as `said` words it.
+    #[must_use]
+    pub fn stale_base_said(mut self, said: impl FnOnce(&str) -> String) -> Self {
+        if let Some(stale) = &mut self.info.stale_base {
+            stale.reason = said(&stale.reason);
+        }
+        self
+    }
+
     /// The rollover that gave a standing Mission this safe house, when it did.
     pub fn rollover(&self) -> Option<&WorkspaceRollover> {
         self.rollover.as_ref()
@@ -149,6 +158,11 @@ impl SafeHouse {
     /// work has no branch of the source to be compared with or published to.
     pub fn is_detached(&self) -> bool {
         self.info.detached
+    }
+
+    /// How old the base is, when its remote could not be asked for it.
+    pub fn stale_base(&self) -> Option<&StaleBase> {
+        self.info.stale_base.as_ref()
     }
 
     /// The changes made since the base, newest first; empty without history.
@@ -337,6 +351,7 @@ mod tests {
                     supports_history: self.history,
                     isolated: spec.isolate,
                     detached: false,
+                    stale_base: None,
                 },
             }
             .into_object())

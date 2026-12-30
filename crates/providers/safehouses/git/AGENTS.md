@@ -30,7 +30,10 @@ them in `[providers.git]`.
 ## Behaviour of `open(SafeHouseSpec)`
 
 - **Isolated** (`isolate = true`): `source` must be a Git work tree. The base is
-  `spec.base` resolved to a commit. A worktree is added at
+  `spec.base` resolved to a commit. When it names a branch of `origin` (`origin/main`), `spec.repository` is
+  asked for the branch first (20 s) and the branch fetched when it moved (`git_timeout_ms`), through a clean bare
+  repository with the Station's credential and nothing `source` configures; when that fails, or `spec.repository` is
+  unset, the last fetched commit is used and `info().stale_base` says so. A worktree is added at
   `<state_root>/safe-houses/<operation>/<mission>` (names reduced to safe characters plus a
   hash) on a new branch from `spec.branch`, where `{id}`, `{slug}` (lowercased title, at
   most 40 characters) and `{operation}` are filled in and characters Git rejects become `-`.
@@ -89,7 +92,7 @@ run for a copy as "Every command" below says.
 
 ## Run behaviour
 
-- `info()`: path, branch, base, `supports_history = true`, `isolated`, and `detached`: the source checkout's `HEAD` was on no branch when the safe house opened (always the case in place on a detached `HEAD`; for a worktree when `base` is `HEAD`), so there is no branch to compare the work with or push it to and the shared-history and ancestry checks do not run.
+- `info()`: path, branch, base, `supports_history = true`, `isolated`, and `detached`: the source checkout's `HEAD` was on no branch when the safe house opened (always the case in place on a detached `HEAD`; for a worktree when `base` is `HEAD`), so there is no branch to compare the work with or push it to and the shared-history and ancestry checks do not run. `stale_base` (`base`, `committed_at` in Unix seconds, `reason`) when a base on a remote could not be asked for.
 - `changes()`: commits in `<base>..HEAD`, newest first, with full ID, `Name <email>` author
   and committer, and full message.
 - `finish()`: an isolated worktree with no commits and a clean status is removed together

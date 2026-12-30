@@ -23,8 +23,12 @@ use crate::place::{Allowance, Dirs, Of, Place, carry_shallow, name_in, not_a_che
 use crate::taken::Taken;
 use ai6::directorates::q::safehouse::{
     Change, CheckpointSpec, SafeHouseCheckpoint, SafeHouseDiff, SafeHouseExports, SafeHouseReport,
-    SafeHouseSpec,
+    SafeHouseSpec, StaleBase,
 };
+
+/// How long a remote may take to say where the branch a copy starts from is. Fetching what it then
+/// says is new has the time of any command.
+const ASK_FOR_BASE: Duration = Duration::from_secs(20);
 
 /// How the Git commands of one safe house run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -106,6 +110,8 @@ pub(crate) struct Worktree {
     /// The address of the repository, as the Station keeps it, for a clone the one it was made
     /// from: what `exports` asks.
     pub(crate) address: Option<String>,
+    /// The base as it was fetched earlier, when its remote could not be asked.
+    pub(crate) stale_base: Option<StaleBase>,
     /// The directories a person named to borrow objects from.
     pub(crate) alternates: Vec<String>,
     /// How its Git commands run.
@@ -153,10 +159,12 @@ impl Worktree {
             ));
         }
 
+        let mut stale_base = None;
         let (branch, commit, base) = match &spec.checkpoint {
             Some(checkpoint) => resume_point(&source, checkpoint)?,
             None => {
-                let commit = start_of(run, spec, &repository, &source)?;
+                let commit;
+                (commit, stale_base) = start_of(run, spec, &repository, &source)?;
                 let branch = branch_name(
                     &spec.branch,
                     &spec.mission_id,
@@ -245,6 +253,7 @@ impl Worktree {
             admin: Some(admin),
             top: None,
             address: spec.repository.clone(),
+            stale_base,
             alternates: Vec::new(),
             run: *run,
         })
@@ -286,6 +295,7 @@ impl Worktree {
             admin: Some(admin),
             top: None,
             address,
+            stale_base: None,
             alternates: Vec::new(),
             run: *run,
         }))
@@ -455,6 +465,7 @@ impl Worktree {
             admin: Some(admin),
             top: None,
             address: spec.repository.clone(),
+            stale_base: None,
             alternates: Vec::new(),
             run: *run,
         })
@@ -485,6 +496,7 @@ impl Worktree {
             git_dir: None,
             admin: None,
             address: spec.repository.clone(),
+            stale_base: None,
             alternates: Vec::new(),
             run: *run,
         };
@@ -914,20 +926,94 @@ fn resolve(place: &Place, revision: &str) -> Result<String, Failure> {
     Ok(commit)
 }
 
-/// The commit a new copy starts from. `source` is the checkout, with every ref.
+/// The commit a new copy starts from, and how old it is when it is a remote's branch that could not
+/// be asked for. `source` is the checkout, with every ref.
 fn start_of(
     run: &Runner,
     spec: &SafeHouseSpec,
     repository: &Path,
     source: &Place,
-) -> Result<String, Failure> {
+) -> Result<(String, Option<StaleBase>), Failure> {
+    if let Some(branch) = remote_branch(source, &spec.base) {
+        let held = resolve(source, &format!("refs/remotes/origin/{branch}"));
+        return match newest_of(run, spec, source, &branch, held.as_deref().ok()) {
+            Ok(tip) => Ok((tip, None)),
+            Err(reason) => {
+                let held = held.map_err(|_| {
+                    format!(
+                        "{:?} was never fetched here, and its remote could not be asked for it: \
+                         {reason}",
+                        spec.base
+                    )
+                })?;
+                let committed_at = source
+                    .run(&["log", "-1", "--format=%ct", &held], &[])?
+                    .trim()
+                    .parse()
+                    .unwrap_or_default();
+                let stale = StaleBase {
+                    base: spec.base.clone(),
+                    committed_at,
+                    reason,
+                };
+                Ok((held, Some(stale)))
+            }
+        };
+    }
     if spec.base.contains("@{") {
         return resolve(
             &source_of(run, spec, repository)?.with_history()?,
             &spec.base,
-        );
+        )
+        .map(|commit| (commit, None));
     }
-    resolve(source, &spec.base)
+    resolve(source, &spec.base).map(|commit| (commit, None))
+}
+
+/// The branch of the repository `base` names as Git reads it in `source`, when it is one of
+/// `origin`: `main` for `origin/main`. Another remote is one only the checkout's configuration
+/// knows, so its branches are taken as they were fetched.
+fn remote_branch(source: &Place, base: &str) -> Option<String> {
+    const TRACKED: &str = "refs/remotes/origin/";
+    let named = source
+        .run(&["rev-parse", "--symbolic-full-name", base], &[])
+        .unwrap_or_default();
+    let branch = match named.trim() {
+        // Never fetched: the remote may have it.
+        "" => base
+            .strip_prefix(TRACKED)
+            .or_else(|| base.strip_prefix("origin/"))?,
+        full => full.strip_prefix(TRACKED)?,
+    };
+    is_branch_name(branch).then(|| branch.to_owned())
+}
+
+/// The commit `branch` is at now in the repository, asked at the address the Station keeps; what
+/// `source` lacks of it is fetched into its objects, and none of its refs moves. `held` is the
+/// commit `source` has for it.
+fn newest_of(
+    run: &Runner,
+    spec: &SafeHouseSpec,
+    source: &Place,
+    branch: &str,
+    held: Option<&str>,
+) -> Result<String, Failure> {
+    let address = spec
+        .repository
+        .as_deref()
+        .ok_or("the Operation's record names no `repository` address to ask")?;
+    let mut clean = CleanRemote::open(run, Borrow::of_place(source)?, address)?;
+    clean.run.timeout = run.timeout.min(ASK_FOR_BASE);
+    let said = clean.git(&["ls-remote", "origin", &format!("refs/heads/{branch}")])?;
+    let tip = said
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| format!("the repository has no branch {branch}"))?;
+    if held == Some(tip) {
+        return Ok(tip.to_owned());
+    }
+    clean.run.timeout = run.timeout;
+    clean.fetch_into_objects(branch)
 }
 
 /// Where a safe house that continues `checkpoint` starts: its branch, the commit to check
@@ -2724,6 +2810,99 @@ mod tests {
             }
         }
         marker
+    }
+
+    /// A checkout whose `origin/main` is one commit behind the remote, the remote's address, and
+    /// the commits the checkout and the remote have.
+    fn behind(temp: &Temp) -> (PathBuf, String, String, String) {
+        let repo = temp.repo();
+        temp.git(&temp.0, &["init", "--quiet", "--bare", "remote.git"]);
+        let address = temp.0.join("remote.git").to_string_lossy().into_owned();
+        temp.git(&repo, &["remote", "add", "origin", &address]);
+        temp.git(
+            &repo,
+            &["push", "--quiet", "origin", "HEAD:refs/heads/main"],
+        );
+        temp.git(&repo, &["fetch", "--quiet", "origin"]);
+        let held = resolve(&repo, "origin/main").unwrap();
+        let clone = temp.0.join("elsewhere");
+        let to = clone.to_string_lossy().into_owned();
+        temp.git(
+            &temp.0,
+            &["clone", "--quiet", "--branch", "main", &address, &to],
+        );
+        temp.git(&clone, &["config", "user.name", "AI6 Tests"]);
+        temp.git(&clone, &["config", "user.email", "ai6@example.invalid"]);
+        fs::write(clone.join("newer.txt"), "newer\n").unwrap();
+        temp.git(&clone, &["add", "newer.txt"]);
+        temp.git(&clone, &["commit", "--quiet", "-m", "newer"]);
+        temp.git(
+            &clone,
+            &["push", "--quiet", "origin", "HEAD:refs/heads/main"],
+        );
+        let newest = resolve(&clone, "HEAD").unwrap();
+        assert_ne!(held, newest);
+        (repo, address, held, newest)
+    }
+
+    #[test]
+    fn a_base_on_a_remote_is_fetched_at_the_address_given_before_the_copy_is_made() {
+        let temp = Temp::new();
+        let (repo, address, held, newest) = behind(&temp);
+        let marker = plant(&temp, &repo, &address);
+        for (id, base) in [("a", "origin/main"), ("b", "refs/remotes/origin/main")] {
+            let mut spec = temp.spec(&repo, id, "{id}");
+            spec.base = base.to_owned();
+            spec.repository = Some(address.clone());
+            let house = open(&spec).unwrap();
+            assert_eq!(house.base, newest, "{base}");
+            assert_eq!(house.stale_base, None);
+            assert!(house.path.join("newer.txt").exists());
+        }
+        assert!(!marker.exists(), "no command the checkout names ran");
+        let tracked = git(&repo, &["rev-parse", "refs/remotes/origin/main"]).unwrap();
+        assert_eq!(tracked.trim(), held, "no ref of the checkout moved");
+    }
+
+    #[test]
+    fn a_base_whose_remote_cannot_be_asked_starts_from_the_last_fetch_and_says_so() {
+        let temp = Temp::new();
+        let (repo, address, held, _) = behind(&temp);
+        let made = git(&repo, &["log", "-1", "--format=%ct", &held]).unwrap();
+        for (id, repository, why) in [
+            ("gone", Some(format!("{address}-gone")), "ls-remote"),
+            ("unnamed", None, "names no `repository` address"),
+        ] {
+            let mut spec = temp.spec(&repo, id, "{id}");
+            spec.base = "origin/main".to_owned();
+            spec.repository = repository;
+            let house = open(&spec).unwrap();
+            assert_eq!(house.base, held);
+            let stale = house.stale_base.expect("said");
+            assert_eq!(stale.base, "origin/main");
+            assert_eq!(stale.committed_at.to_string(), made.trim());
+            assert!(stale.reason.contains(why), "{}", stale.reason);
+        }
+        // A remote that takes the connection and never answers holds the start up to the limit only.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut spec = temp.spec(&repo, "silent", "{id}");
+        spec.base = "origin/main".to_owned();
+        spec.repository = Some(format!("http://{}/x.git", silent.local_addr().unwrap()));
+        let run = Runner {
+            timeout: Duration::from_secs(5),
+            ..Runner::default()
+        };
+        let house = Worktree::open(&spec, run).unwrap();
+        assert_eq!(house.base, held);
+        assert!(house.stale_base.is_some());
+        // Never fetched, with nothing to ask: there is no commit to start from.
+        let mut spec = temp.spec(&repo, "never", "{id}");
+        spec.base = "origin/other".to_owned();
+        let refused = open(&spec).unwrap_err();
+        assert!(refused.contains("never fetched here"), "{refused}");
+        // A branch of the checkout is not a remote's, whatever it is called.
+        temp.git(&repo, &["branch", "origin/other"]);
+        assert_eq!(open(&spec).unwrap().stale_base, None);
     }
 
     #[test]

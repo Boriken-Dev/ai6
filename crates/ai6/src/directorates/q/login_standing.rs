@@ -144,7 +144,7 @@ pub fn standing(login: &LoginState, now: f64) -> String {
 }
 
 /// Seconds as a person reads a span, a negative one as `0s`.
-fn span(seconds: f64) -> String {
+pub(crate) fn span(seconds: f64) -> String {
     let seconds = seconds.max(0.0) as u64;
     match seconds {
         0..=119 => format!("{seconds}s"),
