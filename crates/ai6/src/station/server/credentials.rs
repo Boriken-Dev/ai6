@@ -60,9 +60,9 @@ pub(crate) struct CredentialDesk {
     /// One built provider per instance, or per provider used with its defaults.
     built: Arc<Mutex<BTreeMap<String, Built>>>,
     issued: Arc<Mutex<BTreeMap<String, Vec<Issued>>>>,
-    /// The values each Run was given that are secret, by what the Run is held under, so what the
-    /// Station retains of its words can be masked; dropped with the Run.
-    masks: Arc<Mutex<BTreeMap<String, SecretSet>>>,
+    /// The secret values each Run was given, by what the Run is held under, so what the Station
+    /// retains of its words can be masked ([`masks`]).
+    masks: masks::Masks,
     /// Pool account logins and the accounts Runs hold.
     pub(super) accounts: super::accounts::AccountDesk,
 }
@@ -899,7 +899,7 @@ fn issue_for(
     let mission_id = holder.id;
     let trackers = TrackerCredentials::of(state, |name| std::env::var(name).ok());
     trackers.strip(environment);
-    release(state, mission_id);
+    revoke(state, mission_id);
     super::moved_requests::check_unpooled(
         state,
         holder.operation,
@@ -1012,8 +1012,8 @@ pub(super) fn remember_run_environment(
     );
 }
 
-/// Remembers which of `environment`'s values are secret, under `id`, until [`release`]: the
-/// variables a secret, a pool account or a provider credential is issued in, and any named for a
+/// Remembers which of `environment`'s values are secret, under `id`, beside those of its earlier
+/// Runs ([`masks`]): the variables a secret, a pool account or a provider credential is issued in, and any named for a
 /// token, key, secret, password or credential, as `reason_for` selects an Agent's own.
 fn remember_masks(
     state: &DaemonState,
@@ -1045,33 +1045,17 @@ fn remember_masks(
                 .iter()
                 .any(|word| upper.contains(word))
     };
-    let set = SecretSet::new(
-        environment
-            .iter()
-            .filter(|(name, _)| secret(name))
-            .map(|(_, value)| value.clone()),
-        state.station.limits().secrets.min_matched_bytes,
-    );
-    if let Ok(mut masks) = state.station.credentials.masks.lock() {
-        masks.insert(id.to_owned(), set);
-    }
+    let issued = environment
+        .iter()
+        .filter(|(name, _)| secret(name))
+        .map(|(_, value)| value.clone());
+    masks::add(state, id, issued);
 }
 
 /// The secret values remembered under `id` (a Mission's, or a charge's Run's), for what keeps a
 /// record of the Run to replace in it.
 pub(super) fn masked_values(state: &DaemonState, id: &str) -> Vec<String> {
-    state
-        .station
-        .credentials
-        .masks
-        .lock()
-        .ok()
-        .and_then(|masks| {
-            masks
-                .get(id)
-                .map(|set| set.values().map(str::to_owned).collect())
-        })
-        .unwrap_or_default()
+    masks::of(state, id).values().map(str::to_owned).collect()
 }
 
 /// `text` as the Station may keep it. Tracker credentials are always replaced. The
@@ -1081,15 +1065,7 @@ pub(super) fn mask(state: &DaemonState, id: &str, text: &str) -> String {
     if !state.station.limits().secrets.redact_retained {
         return text;
     }
-    let set = state
-        .station
-        .credentials
-        .masks
-        .lock()
-        .ok()
-        .and_then(|masks| masks.get(id).cloned())
-        .unwrap_or_default();
-    outbound::mask(&text, &set)
+    outbound::mask(&text, &masks::of(state, id))
 }
 
 /// What a Run may read of the values the Registry keeps: `global` ones, its own Operation's, and a
@@ -1531,12 +1507,16 @@ impl Drop for Leases {
 }
 
 /// Revokes every lease issued for `mission_id` and frees its pool account, once its Run
-/// stops on this Station or the Mission ends.
+/// stops on this Station or the Mission ends. What is masked in its words stays until the Mission
+/// is over ([`masks`]).
 pub(super) fn release(state: &DaemonState, mission_id: &str) {
+    revoke(state, mission_id);
+    masks::release(state, mission_id);
+}
+
+/// Revokes every lease issued for `mission_id` and frees its pool account.
+fn revoke(state: &DaemonState, mission_id: &str) {
     super::accounts::release(state, mission_id);
-    if let Ok(mut masks) = state.station.credentials.masks.lock() {
-        masks.remove(mission_id);
-    }
     let leases = state
         .station
         .credentials
@@ -1557,6 +1537,7 @@ pub(super) fn release(state: &DaemonState, mission_id: &str) {
 /// own stops honouring them. An approval the Registry cannot read keeps its lease until the
 /// next pass.
 pub(super) fn revoke_lapsed(state: &DaemonState) {
+    masks::forget_over(state);
     let issued = &state.station.credentials.issued;
     let protected: Vec<(String, String)> = match issued.lock() {
         Ok(issued) => issued
@@ -1678,28 +1659,12 @@ fn record(
     let Some(operation) = mission.operation_id.as_deref() else {
         return;
     };
-    let mut listed = String::new();
-    for name in names {
-        if !state
-            .station
-            .limits()
-            .audit
-            .names_detail_chars
-            .allows(listed.len() + name.len() + 1)
-        {
-            break;
-        }
-        if !listed.is_empty() {
-            listed.push(',');
-        }
-        listed.push_str(name);
-    }
     let mut event =
         TimelineEvent::new(TIMELINE_KIND, "leased", operation, state.clock.now() as f64)
             .station(state.station_id.clone())
             .mission(mission.mission_id.to_string())
             .actor(agent)
-            .detail(TimelineDetailKey::Secrets, listed);
+            .detail(TimelineDetailKey::Secrets, listed(state, names));
     if let Some(approval) = approvals.first() {
         event = event.detail(TimelineDetailKey::Approval, approval.clone());
     }
@@ -1708,10 +1673,29 @@ fn record(
     }
 }
 
+/// `names` joined for a timeline's detail, as many as it holds (`[audit] names_detail_chars`).
+fn listed<'n>(state: &DaemonState, names: impl IntoIterator<Item = &'n String>) -> String {
+    let most = state.station.limits().audit.names_detail_chars;
+    let mut listed = String::new();
+    for name in names {
+        if !most.allows(listed.len() + name.len() + 1) {
+            break;
+        }
+        if !listed.is_empty() {
+            listed.push(',');
+        }
+        listed.push_str(name);
+    }
+    listed
+}
+
+mod masks;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod this_machine_tests;
+
+pub(super) use masks::remember_reattached;
 
 /// Whether `name` is one of [`CREDENTIAL_VARIABLES`].
 fn is_credential_variable(name: &str) -> bool {

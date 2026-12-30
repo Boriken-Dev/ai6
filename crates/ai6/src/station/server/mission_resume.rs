@@ -672,7 +672,7 @@ pub(super) async fn resume_mission(
         .and_then(|_| runner_cables(&state, cables_mcp.as_ref(), &mut environment));
     let mut withheld_notice = None;
     // A harness a runner still supervises keeps the environment it started with, and the
-    // account its Run record names.
+    // account its Run record names: what it holds of secrets is read again for the masks alone.
     if reattach.is_some() {
         REATTACHED
             .lock()
@@ -680,8 +680,11 @@ pub(super) async fn resume_mission(
             .insert((daemon_key(&state), mission_id.clone()));
         let record = run_hold(&state, &mission_id)
             .and_then(|hold| state.intake.run(&hold.id).ok().flatten());
+        credentials::remember_run_environment(&state, &mission_id, &environment);
         if let Some(record) = record {
             accounts::reattach(&state, &mission, &record);
+            let on = resume_on.as_ref();
+            credentials::remember_reattached(&state, &mission, &resume_agent, on, &record);
         }
     } else if review {
         moved_requests::check_review(&state, &resume_agent, &mission.loadouts, &environment)

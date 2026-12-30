@@ -1564,6 +1564,118 @@ handler = \"mock-agent\"
         let _ = scheduler.await;
     }
 
+    /// The harness on the runner holds what the first Station issued; the second one never did.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_restarted_station_masks_the_secrets_of_the_run_it_takes_up_again() {
+        const SECRET: &str = "fake-forge-token-0451";
+        for readable in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let runner_dir = root.path().join("runner");
+            let _runner = start_test_runner(&runner_dir).await;
+            let hold = root.path().to_string_lossy().into_owned();
+            DRIP_HOLDS.lock().unwrap().insert(hold.clone(), 8);
+            let agents = format!(
+                "[agent.007]\nhandler = \"mock-drip\"\n[agent.007.env]\n\
+                 AI6_DRIP_HOLD = {hold:?}\nAI6_DRIP_SAYS = \"FORGE_TOKEN\"\n"
+            );
+            let station = |provider: &str| {
+                let mut state = runner_station_of(root.path(), &runner_dir, &agents);
+                let loadouts = credential_loadouts()
+                    .into_builder()
+                    .default_secret_provider(provider)
+                    .build();
+                state.station = state
+                    .station
+                    .clone()
+                    .into_builder()
+                    .loadouts(loadouts)
+                    .build();
+                state
+            };
+            let first = station("fake-secrets");
+            first
+                .missions
+                .lock()
+                .unwrap()
+                .record_loadouts("mission-1", &["007".to_owned()])
+                .unwrap();
+            let _ = start_mission(
+                State(first.clone()),
+                axum::extract::Path("mission-1".to_owned()),
+                Json(StartMission {
+                    working_directory: None,
+                    initial_context: Vec::new(),
+                    environment: BTreeMap::new(),
+                }),
+            )
+            .await
+            .unwrap_or_else(|error| panic!("start failed: {:?}", error.1.0.error));
+            let mut seen = Vec::new();
+            while ticks(&seen).0.len() < 2 {
+                seen.push(wait_for_event(&first, "mission-1").await);
+            }
+            let says = |event: &AgentEvent| {
+                event
+                    .text
+                    .as_ref()
+                    .is_some_and(|text| text.contains(SECRET))
+            };
+            assert!(seen.iter().any(says), "the harness was given it: {seen:?}");
+            drop(first.runs.lock().unwrap().remove("mission-1"));
+            let event_pumps = std::mem::take(&mut *first.event_pumps.lock().unwrap());
+            for event_pump in event_pumps {
+                event_pump.await.unwrap();
+            }
+            let ledger = |state: &DaemonState| {
+                state
+                    .intake
+                    .run_ledger("mission-1")
+                    .unwrap()
+                    .map(|ledger| ledger.text())
+                    .unwrap_or_default()
+            };
+            assert!(!ledger(&first).contains(SECRET), "{}", ledger(&first));
+
+            // The one that comes back may no longer reach the secret.
+            let second = station(if readable {
+                "fake-secrets"
+            } else {
+                "no-such-vault"
+            });
+            schedule_recovered_once(&second).await;
+            assert!(second.runs.lock().unwrap().contains_key("mission-1"));
+            let quoted = format!("refused: {SECRET}");
+            let masked = credentials::mask(&second, "mission-1", &quoted);
+            DRIP_HOLDS.lock().unwrap().remove(&hold);
+            wait_for_done(&second, "mission-1").await;
+            let unmasked: Vec<_> = second
+                .intake
+                .timeline_events("G")
+                .unwrap()
+                .into_iter()
+                .filter(|event| event.kind == "credential" && event.action == "unmasked")
+                .collect();
+            if readable {
+                assert_eq!(masked, "refused: [redacted]", "a reason, and a Report");
+                let kept = ledger(&second);
+                assert!(kept.contains("tick 60"), "{kept}");
+                assert!(!kept.contains(SECRET), "{kept}");
+                assert!(unmasked.is_empty(), "{unmasked:?}");
+            } else {
+                let [said] = unmasked.as_slice() else {
+                    panic!("one event: {unmasked:?}");
+                };
+                assert_eq!(said.detail[TimelineDetailKey::Secrets], "forge-token");
+                assert!(!format!("{said:?}").contains(SECRET), "{said:?}");
+            }
+            second.stopping.store(true, Ordering::Release);
+            let event_pumps = std::mem::take(&mut *second.event_pumps.lock().unwrap());
+            for event_pump in event_pumps {
+                event_pump.await.unwrap();
+            }
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_run_on_a_runner_outlives_its_station_and_a_restarted_station_replays_what_it_missed()
     {

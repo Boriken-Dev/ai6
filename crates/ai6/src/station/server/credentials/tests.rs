@@ -736,6 +736,55 @@ fn a_run_result_reason_holding_a_leased_value_is_masked_when_filed() {
     assert!(super::mask(&state, "mission-1", PLANTED).contains(PLANTED));
 }
 
+/// What an earlier Run of a Mission says late is filed while the next one works, or after it.
+#[test]
+fn a_late_reason_of_a_replaced_run_is_masked_until_its_mission_is_over() {
+    use crate::MissionId;
+    use crate::directorates::m::mission::MissionState;
+    const ANOTHER: &str = "second-run-value-0452";
+    let root = tempfile::tempdir().unwrap();
+    let state = crate::station::server::tests::test_state(root.path(), "", "");
+    let mission = "mission-replaced";
+    state
+        .missions
+        .lock()
+        .unwrap()
+        .create(
+            MissionId::try_new(mission).unwrap(),
+            Some("G".to_owned()),
+            "work".to_owned(),
+            Some("007".to_owned()),
+            None,
+        )
+        .unwrap();
+    let held = |value: &str| {
+        std::collections::BTreeMap::from([("DEPLOY_TOKEN".to_owned(), value.to_owned())])
+    };
+    let filed = || super::mask(&state, mission, &format!("{PLANTED} and {ANOTHER}"));
+    super::remember_masks(&state, mission, None, &held(PLANTED));
+    super::release(&state, mission);
+    super::remember_masks(&state, mission, None, &held(ANOTHER));
+    assert_eq!(filed(), "[redacted] and [redacted]");
+    super::release(&state, mission);
+    super::revoke_lapsed(&state);
+    super::revoke_lapsed(&state);
+    assert_eq!(filed(), "[redacted] and [redacted]", "the Mission waits");
+    {
+        let mut missions = state.missions.lock().unwrap();
+        missions
+            .transition(mission, MissionState::Abandoned)
+            .unwrap();
+    }
+    super::revoke_lapsed(&state);
+    assert_eq!(
+        filed(),
+        "[redacted] and [redacted]",
+        "its end may be filed yet"
+    );
+    super::revoke_lapsed(&state);
+    assert_eq!(filed(), format!("{PLANTED} and {ANOTHER}"), "it is over");
+}
+
 #[test]
 fn with_redact_retained_false_the_value_is_kept_and_outside_default_policy() {
     let root = tempfile::tempdir().unwrap();

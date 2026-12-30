@@ -434,6 +434,26 @@ pub(super) fn hand_over(
     }
 }
 
+/// The credential the harness of `pool` is given of `account`, for the masks of a Run that holds it already; `read`
+/// answers a secret a loadout declares. `None` when it cannot be told or read.
+pub(super) fn held_value(
+    state: &DaemonState,
+    pool: &AccountPool,
+    account: &Account,
+    read: &dyn Fn(&Loadout, &str) -> Option<String>,
+) -> Option<String> {
+    let resolved = resolve(state, pool, account).ok()?;
+    let applying = resolved.applying(pool.handler()).ok()?;
+    let held = applying.held_key();
+    match resolved.sources.get(held)? {
+        Source::Secret(secret) => {
+            let loadout = Loadout::for_secrets(pool, account, vec![secret.clone()]);
+            read(&loadout, secret)
+        }
+        source => with_value(account, source, held, None, str::to_owned).ok(),
+    }
+}
+
 /// The plan usage of `account`, read by the account provider that keeps its kind with every credential it holds and
 /// its settings: a request to the account's own address, no program started and no model turn. The credentials are
 /// leased for the read alone.

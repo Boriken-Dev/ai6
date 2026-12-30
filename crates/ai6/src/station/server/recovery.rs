@@ -1884,6 +1884,7 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
 
+    use super::super::test_support::credential_loadouts;
     use super::super::tests::{
         DRIP_HOLDS, DRIP_INTERVAL, DRIP_TICKS, RECORDED_STARTS, SAFE_HOUSE_OPENS,
         start_test_runner, test_state, ticks, wait_for_done, wait_for_state,
@@ -2143,6 +2144,84 @@ mod tests {
             Some(MissionState::Working),
             "it runs under what its Agent may now use"
         );
+        a.stopping.store(true, Ordering::Release);
+        b.stopping.store(true, Ordering::Release);
+    }
+
+    /// The adopting Station never issued what the harness holds.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_adopted_runs_secrets_are_masked_by_the_station_that_adopts_it() {
+        const SECRET: &str = "fake-forge-token-0451";
+        let root = tempfile::tempdir().unwrap();
+        let registry = root.path().join("registry");
+        let runner_dir = root.path().join("runner");
+        let _runner = start_test_runner(&runner_dir).await;
+        let field = field_theater(root.path(), &runner_dir);
+        let hold = root.path().to_string_lossy().into_owned();
+        DRIP_HOLDS.lock().unwrap().insert(hold.clone(), 8);
+        let agents = format!(
+            "[agent.007]\nhandler = \"mock-drip\"\n[agent.007.env]\n\
+             AI6_DRIP_HOLD = {hold:?}\nAI6_DRIP_SAYS = \"FORGE_TOKEN\"\n"
+        );
+        let station = |id: &str| {
+            let mut state = station(
+                root.path(),
+                id,
+                &registry,
+                "theater = \"field\"\n",
+                &agents,
+                Some(field.clone()),
+            );
+            state.station = state
+                .station
+                .clone()
+                .into_builder()
+                .loadouts(credential_loadouts())
+                .build();
+            state
+        };
+        let (a, b) = (station("station-a"), station("station-b"));
+        let brief: Brief = serde_json::from_value(serde_json::json!({
+            "title": "say every tick", "id": format!("masked-{}", std::process::id()),
+            "source": "manual", "operation": "G", "agent": "007", "loadouts": ["007"],
+        }))
+        .unwrap();
+        a.intake.submit_brief(&brief).unwrap();
+        let mission_id = mission_id_for_brief(&brief).unwrap().to_string();
+        publish_station_check_in(&a);
+        publish_station_check_in(&b);
+        assert!(schedule_intake_once(&a));
+        schedule_queued_once(&a).await;
+        let mut seen = Vec::new();
+        until("ticks on station-a", || {
+            while let Some(event) = pop_event(&a, &mission_id) {
+                seen.push(event);
+            }
+            ticks(&seen).0.len() >= 2
+        })
+        .await;
+        assert!(
+            format!("{seen:?}").contains(SECRET),
+            "the harness was given it"
+        );
+        go_dark(&a, &mission_id);
+        publish_station_check_in(&b);
+        assert!(schedule_intake_once(&b));
+        schedule_queued_once(&b).await;
+        schedule_recovered_once(&b).await;
+        assert!(
+            b.runs.lock().unwrap().contains_key(&mission_id),
+            "it is adopted"
+        );
+        assert_eq!(
+            super::super::credentials::mask(&b, &mission_id, &format!("refused: {SECRET}")),
+            "refused: [redacted]"
+        );
+        DRIP_HOLDS.lock().unwrap().remove(&hold);
+        wait_for_done(&b, &mission_id).await;
+        let ledger = b.intake.run_ledger(&mission_id).unwrap().unwrap().text();
+        assert!(ledger.contains("tick 60"), "{ledger}");
+        assert!(!ledger.contains(SECRET), "{ledger}");
         a.stopping.store(true, Ordering::Release);
         b.stopping.store(true, Ordering::Release);
     }
