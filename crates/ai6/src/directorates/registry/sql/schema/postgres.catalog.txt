@@ -640,6 +640,23 @@ column ai6_rec_quarantines by text NO
 column ai6_rec_quarantines coqui_db_revision bigint NO 0
 column ai6_rec_quarantines reason text NO 
 column ai6_rec_quarantines scope text NO 
+column ai6_rec_referrals coqui_db_revision bigint NO 0
+column ai6_rec_referrals on_expiry text NO 
+column ai6_rec_referrals operation text NO 
+column ai6_rec_referrals parked_at bigint YES 
+column ai6_rec_referrals parked_at_nsec integer YES 
+column ai6_rec_referrals parked_because text YES 
+column ai6_rec_referrals parks_because text YES 
+column ai6_rec_referrals reason text YES 
+column ai6_rec_referrals recommended text YES 
+column ai6_rec_referrals referred_by text NO 
+column ai6_rec_referrals rejected_at bigint YES 
+column ai6_rec_referrals rejected_at_nsec integer YES 
+column ai6_rec_referrals rejected_by text YES 
+column ai6_rec_referrals rejected_note text YES 
+column ai6_rec_referrals rejected_request text YES 
+column ai6_rec_referrals report text NO 
+column ai6_rec_referrals request text NO 
 column ai6_rec_report_clearances at bigint NO 
 column ai6_rec_report_clearances at_nsec integer NO 
 column ai6_rec_report_clearances by text NO 
@@ -650,6 +667,11 @@ column ai6_rec_report_links coqui_db_revision bigint NO 0
 column ai6_rec_report_links kind text NO 
 column ai6_rec_report_links report_id text NO 
 column ai6_rec_report_links target text NO 
+column ai6_rec_report_openings coqui_db_revision bigint NO 0
+column ai6_rec_report_openings opened_at bigint NO 
+column ai6_rec_report_openings opened_at_nsec integer NO 
+column ai6_rec_report_openings opened_by text NO 
+column ai6_rec_report_openings report text NO 
 column ai6_rec_report_sources confirmed bigint NO 
 column ai6_rec_report_sources coqui_db_revision bigint NO 0
 column ai6_rec_report_sources counted bigint NO 
@@ -1122,8 +1144,10 @@ index ai6_rec_mission_proposals_pkey ai6_rec_mission_proposals CREATE UNIQUE IND
 index ai6_rec_mission_tombstones_pkey ai6_rec_mission_tombstones CREATE UNIQUE INDEX ai6_rec_mission_tombstones_pkey ON ai6_rec_mission_tombstones USING btree (mission_id)
 index ai6_rec_mission_waits_pkey ai6_rec_mission_waits CREATE UNIQUE INDEX ai6_rec_mission_waits_pkey ON ai6_rec_mission_waits USING btree (mission_id, kind)
 index ai6_rec_quarantines_pkey ai6_rec_quarantines CREATE UNIQUE INDEX ai6_rec_quarantines_pkey ON ai6_rec_quarantines USING btree (agent, scope)
+index ai6_rec_referrals_pkey ai6_rec_referrals CREATE UNIQUE INDEX ai6_rec_referrals_pkey ON ai6_rec_referrals USING btree (request)
 index ai6_rec_report_clearances_pkey ai6_rec_report_clearances CREATE UNIQUE INDEX ai6_rec_report_clearances_pkey ON ai6_rec_report_clearances USING btree (subject)
 index ai6_rec_report_links_pkey ai6_rec_report_links CREATE UNIQUE INDEX ai6_rec_report_links_pkey ON ai6_rec_report_links USING btree (report_id, kind, target)
+index ai6_rec_report_openings_pkey ai6_rec_report_openings CREATE UNIQUE INDEX ai6_rec_report_openings_pkey ON ai6_rec_report_openings USING btree (report)
 index ai6_rec_report_sources_pkey ai6_rec_report_sources CREATE UNIQUE INDEX ai6_rec_report_sources_pkey ON ai6_rec_report_sources USING btree (key)
 index ai6_rec_report_versions_pkey ai6_rec_report_versions CREATE UNIQUE INDEX ai6_rec_report_versions_pkey ON ai6_rec_report_versions USING btree (id, revision)
 index ai6_rec_reports_pkey ai6_rec_reports CREATE UNIQUE INDEX ai6_rec_reports_pkey ON ai6_rec_reports USING btree (id)
