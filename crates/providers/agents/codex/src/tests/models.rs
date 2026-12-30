@@ -48,6 +48,22 @@ fn the_models_codex_lists_are_read_from_model_list_and_hidden_ones_are_left_out(
 }
 
 #[test]
+fn a_list_with_no_model_to_choose_is_unknown_and_says_which() {
+    for (data, why) in [
+        (json!([]), "is empty"),
+        (json!([{"id": "internal", "hidden": true}]), "is empty"),
+        (json!([{"displayName": "no id"}]), "1 read"),
+    ] {
+        let models =
+            models_of(&Reply::deserialize(json!({"id": 2, "result": {"data": data}})).unwrap());
+        assert!(
+            matches!(&models, Answer::Unknown { reason } if reason.contains(why)),
+            "{models:?}"
+        );
+    }
+}
+
+#[test]
 fn an_answer_without_data_is_unknown_never_empty() {
     let answer = json!({"id": 2, "error": {"code": -32601, "message": "no such method"}});
     let models = models_of(&Reply::deserialize(answer).unwrap());

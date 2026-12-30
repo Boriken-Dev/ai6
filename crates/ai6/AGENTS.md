@@ -6557,7 +6557,8 @@ Answer<Vec<ChoiceInfo>>, config: Answer<Vec<ConfigInfo { id, name, description?,
 sessions: Answer<SessionList { sessions: Vec<SessionInfo { id, title?, directory?, updated_at? }>, incomplete? }> }`
 (`StartOptions::unknown(reason)`, `any_known()`); `Answer<T>` is `Known { value }`, `Unknown { reason }` or
 `NotSupported` (serde and Guatiao tag `state`: `known`, `unknown`, `not_supported`; `Answer::known`, `::unknown`,
-`is_known`, `value`). `Unknown` is a question the harness can answer and did not; `NotSupported` is only ever the
+`is_known`, `value`; `Answer::<Vec<ModelInfo>>::listed(list, rows, models)` is a list that was read: unknown, naming `list`, when
+none of its `rows` entries is a model). `Unknown` is a question the harness can answer and did not; `NotSupported` is only ever the
 handler declaring, or an ACP agent not advertising the question, never inferred from a missing report. The handler
 kind's floor hash became 2096905737 there (it has moved since, below), so every handler library is rebuilt.
 `section_00::listing::ask(program, args, environment, wait, |harness| ...)` runs a

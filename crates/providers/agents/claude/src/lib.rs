@@ -210,10 +210,12 @@ fn models_of(listed: &InitializeAnswer) -> Answer<Vec<ModelInfo>> {
     if !listed.succeeded() {
         return Answer::unknown("Claude Code refused the request to list its models");
     }
-    let Some(models) = listed.models() else {
+    let Some((models, rows)) = listed.models().zip(listed.models().map(Iterator::count)) else {
         return Answer::unknown("this Claude Code does not list its models");
     };
-    Answer::known(
+    Answer::listed(
+        "Claude Code's model list",
+        rows,
         models
             .filter_map(|model| {
                 let id = model.value.text()?;
