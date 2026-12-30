@@ -9,7 +9,7 @@ use super::{DaemonState, recovery, unix_now};
 use crate::backoff::Backoff;
 use crate::directorates::m::mission::MissionState;
 use crate::directorates::m::placement::Degradation;
-use crate::directorates::q::sealing::{Trust, Vault, VaultError};
+use crate::directorates::q::sealing::{Trust, VaultError};
 use crate::directorates::registry::runs::{RunEnd, RunEndKind};
 use crate::station::issues::TrackerBuilder;
 use crate::station::sources::{PollHealth, SourceSetup, build_tracker, source_setups};
@@ -570,12 +570,14 @@ fn unread_revocation(trust: &Trust) -> Option<Degradation> {
     ))
 }
 
-/// A Station whose certificate names no prompt key: only a person who holds a signing key mends it.
-fn no_prompt_key(station: &str, vault: &Vault, now: f64) -> Option<Degradation> {
+/// A Station whose certificate names no prompt key where M's key may not renew it: a person who holds
+/// a signing key mends it.
+fn no_prompt_key(state: &DaemonState) -> Option<Degradation> {
+    let logins = &state.station.credentials.accounts.logins;
     Some(Degradation::new(
         "prompt-key",
-        station,
-        vault.missing_prompt_key(now)?,
+        &state.station_id,
+        logins.certificate().unmended?,
         vec!["a Run here asking a person for a secret".to_owned()],
     ))
 }
@@ -597,7 +599,7 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
     found.extend(tool_hosts(state, &agents));
     if let Some(vault) = state.station.credentials.accounts.logins.vault() {
         found.extend(unread_revocation(vault.trust()));
-        found.extend(no_prompt_key(&state.station_id, vault, now));
+        found.extend(no_prompt_key(state));
     }
     // A poll that runs but fails names its step; one that stopped is judged by `missed_polls`.
     let polls = state.charges.polls.snapshot();

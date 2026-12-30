@@ -2356,3 +2356,157 @@ async fn a_failed_tool_calls_words_are_cut_to_the_setting() {
     assert!(reason.contains(&cut), "{reason}");
     charges::close_all(&state).await;
 }
+
+/// Station `name` with a certificate that names no prompt key though it holds one, and M's key when
+/// `m` is given.
+fn certified_vault(
+    state: &DaemonState,
+    root: &crate::directorates::q::sealing::SigningKey,
+    name: &str,
+    m: Option<crate::directorates::q::sealing::Signer>,
+) -> std::sync::Arc<crate::directorates::q::sealing::Vault> {
+    use crate::directorates::q::sealing::{
+        Certificate, PromptKey, SealingKey, SigningKey, StationCertificate, StationIdentity, Trust,
+        Vault, publish_station_certificate,
+    };
+    use std::sync::Arc;
+    let key = Arc::new(SealingKey::generate());
+    let answers = Arc::new(SigningKey::generate());
+    let now = unix_now();
+    let held = StationCertificate {
+        certificate: Certificate::issue_station(
+            root,
+            name,
+            &key.public_key().to_text(),
+            &answers.public_key(),
+            m.is_some(),
+            1,
+            (now - 100.0, now + 86_400.0 * 30.0),
+        ),
+        issuer: None,
+    };
+    publish_station_certificate(state.intake.as_ref(), &held, name, now).unwrap();
+    state.intake.check_in(name, Default::default()).unwrap();
+    let vault = Vault::builder(state.intake.clone(), name, key)
+        .trust(
+            Trust::builder(vec![root.public_key()])
+                .revocation_refresh(0.0)
+                .build(),
+        )
+        .identity(StationIdentity::new(answers, None).prompt(Arc::new(PromptKey::generate())));
+    Arc::new(match m {
+        Some(signer) => vault.signer(signer).build(),
+        None => vault.build(),
+    })
+}
+
+/// M's key, certified by `root` for a while to certify Stations.
+fn m_signer(
+    root: &crate::directorates::q::sealing::SigningKey,
+) -> crate::directorates::q::sealing::Signer {
+    use crate::directorates::q::sealing::{Certificate, Purpose, Signer, SigningKey};
+    let key = std::sync::Arc::new(SigningKey::generate());
+    let now = unix_now();
+    let certificate = Certificate::issue(
+        root,
+        "m",
+        &key.public_key(),
+        [Purpose::StationSealing].into_iter().collect(),
+        1,
+        (now - 100.0, now + 86_400.0 * 90.0),
+    );
+    Signer::builder(key, certificate).term(|| Some(1)).build()
+}
+
+fn renewals(state: &DaemonState) -> Vec<(Option<String>, String)> {
+    let audited = state.intake.audit_records().unwrap();
+    audited
+        .into_iter()
+        .filter(|entry| entry.action == "station.certificate.renewed")
+        .map(|entry| (entry.resource, entry.target))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_station_with_m_s_key_renews_itself_and_those_the_charges_ask_for() {
+    use crate::directorates::q::sealing::{SigningKey, station_certificate};
+    use crate::station::server::logins::{LoginDesk, renew_certificates};
+    let _only = M_CHARGE.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let (tag, own) = ("rc1", "stn-rc1");
+    let mut state = kit(root.path(), tag, own, ("", true), "");
+    let authority = SigningKey::generate();
+    let vault = certified_vault(&state, &authority, own, Some(m_signer(&authority)));
+    state.station.credentials.accounts.logins = LoginDesk::builder().vault(vault).build();
+    certified_vault(&state, &authority, "edge", None);
+    let serial = |name: &str| {
+        let held = station_certificate(state.intake.as_ref(), name).unwrap();
+        held.unwrap().certificate.serial
+    };
+
+    // Its own, by itself, with one audit entry however often it looks.
+    renew_certificates(&state);
+    renew_certificates(&state);
+    assert_eq!((serial(own), serial("edge")), (2, 1));
+    let audited = renewals(&state);
+    assert_eq!(audited.len(), 1, "{audited:?}");
+    assert_eq!(audited[0].0, Some(format!("station:{own}")));
+    let logins = &state.station.credentials.accounts.logins;
+    assert_eq!(logins.certificate(), Default::default());
+
+    listen(&charges::run_key(&ChargeScope::M));
+    listen(&station_key(own));
+    headquarters_until(&state, "both charges are kept", || {
+        ["m".to_owned(), format!("station:{own}")]
+            .iter()
+            .all(|scope| {
+                let kept = state.intake.charge(scope).unwrap();
+                kept.is_some_and(|record| record.station == own)
+            })
+    })
+    .await;
+    // A Station's charge asks for its own Station, M's for any it names.
+    let ask = |scope: ChargeScope, agent: &str, station: Option<&'static str>| {
+        let desk = desk(&state, scope, agent);
+        off_the_workers(move || desk.renew_certificate(station, "it asks no person"))
+    };
+    let stations = ChargeScope::Station(own.to_owned());
+    let refused = ask(stations.clone(), "src1", Some("edge")).await;
+    assert_eq!(refused.unwrap_err(), "that is not your Station");
+    ask(stations, "src1", None).await.unwrap();
+    let unnamed = ask(ChargeScope::M, "m-rc1", None).await;
+    assert_eq!(unnamed.unwrap_err(), "name the Station");
+    let unknown = ask(ChargeScope::M, "m-rc1", Some("nobody")).await;
+    assert!(unknown.unwrap_err().contains("no such Station"));
+    ask(ChargeScope::M, "m-rc1", Some("edge")).await.unwrap();
+    renew_certificates(&state);
+    assert_eq!((serial(own), serial("edge")), (3, 2));
+    let audited = renewals(&state);
+    assert!(
+        audited.iter().any(
+            |(resource, target)| resource.as_deref() == Some("station:edge")
+                && target.contains("asked by charge:m")
+        ),
+        "{audited:?}"
+    );
+    charges::close_all(&state).await;
+}
+
+#[test]
+fn a_station_told_not_to_renew_itself_leaves_it_to_its_charge() {
+    use crate::directorates::q::sealing::SigningKey;
+    use crate::station::server::logins::{LoginDesk, renew_certificates};
+    let root = tempfile::tempdir().unwrap();
+    let mut state = station(root.path(), "rc2", "test", "", "");
+    let mut limits = state.station.limits().clone();
+    limits.scheduler.renew_certificate_before = crate::bounds::Seconds::new(0);
+    state.station = state.station.clone().into_builder().limits(limits).build();
+    let authority = SigningKey::generate();
+    let signer = m_signer(&authority);
+    let vault = certified_vault(&state, &authority, &state.station_id, Some(signer));
+    state.station.credentials.accounts.logins = LoginDesk::builder().vault(vault).build();
+    renew_certificates(&state);
+    assert!(renewals(&state).is_empty());
+    let standing = state.station.credentials.accounts.logins.certificate();
+    assert_eq!(standing.due.map(|due| due.serial), Some(1), "still told");
+}

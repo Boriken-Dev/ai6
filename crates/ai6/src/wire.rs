@@ -58,9 +58,9 @@ pub(crate) use members::Ordered;
 pub(crate) use members::{Items, Soft};
 
 pub use check_in::{
-    AgentClearance, AgentRetirement, ChargeCoverage, ChargeLiveness, CheckIn, ControlLiveness,
-    CoverageState, FailedStart, ModelFound, NodeReport, PollFailure, PollStep, RunLiveness,
-    SourcePollLiveness, SourcePollState,
+    AgentClearance, AgentRetirement, CertificateDue, ChargeCoverage, ChargeLiveness, CheckIn,
+    ControlLiveness, CoverageState, FailedStart, ModelFound, NodeReport, PollFailure, PollStep,
+    RunLiveness, SourcePollLiveness, SourcePollState,
 };
 pub(crate) use check_in::{CheckInFields, CheckInWireOverrides};
 

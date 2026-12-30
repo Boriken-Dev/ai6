@@ -18,6 +18,7 @@ mod envelope;
 mod marks;
 mod ownership;
 pub mod prompts;
+mod renewal;
 mod requests;
 mod signing;
 mod stations;
@@ -32,6 +33,7 @@ pub use envelope::{
 };
 pub(crate) use marks::Mark;
 pub use marks::{MARKS_FILE, Marks};
+pub use renewal::{CertificateStanding, Renewed, ask_station_renewal};
 pub use requests::{
     RequestStatus, SecretHome, SecretMover, SecretOutcome, SecretRequest, ask, status, withdraw,
 };
@@ -569,6 +571,11 @@ impl Vault {
     /// What this Station trusts.
     pub fn trust(&self) -> &Trust {
         &self.trust
+    }
+
+    /// Whether this Station holds M's key, so that it can renew certificates.
+    pub fn holds_m_key(&self) -> bool {
+        self.signer.is_some()
     }
 
     /// Whether this Station can change a scope-key record: it holds M's key, or accepts them

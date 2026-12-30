@@ -104,7 +104,7 @@ impl PublicKey {
         format!("ed25519:{}", hex(&self.0))
     }
 
-    fn verify(&self, message: &[u8], signature: &[u8]) -> bool {
+    pub(super) fn verify(&self, message: &[u8], signature: &[u8]) -> bool {
         UnparsedPublicKey::new(&ED25519, &self.0)
             .verify(message, signature)
             .is_ok()
@@ -1049,6 +1049,11 @@ impl Signer {
         (self.term)().ok_or(VaultError::NoTerm)
     }
 
+    /// The key it signs with.
+    pub(super) fn key(&self) -> &SigningKey {
+        &self.key
+    }
+
     /// The certificate it signs with.
     pub fn certificate(&self) -> &Certificate {
         &self.certificate
@@ -1540,6 +1545,21 @@ impl SignerBuilder {
     }
 }
 
+/// M's certificate as the Registry keeps it beside M's key: anyone could have written it.
+///
+/// # Errors
+///
+/// The Registry's.
+pub(super) fn m_certificate(
+    registry: &dyn crate::directorates::registry::backend::RegistryBackend,
+) -> Result<Option<Certificate>, VaultError> {
+    Ok(registry
+        .sealed_value(M_CERTIFICATE)?
+        .and_then(|record| record.copies.get("cert").cloned())
+        .and_then(|copy| String::from_utf8(from_base64(&copy.sealed)?).ok())
+        .and_then(|text| Certificate::from_json(&text)))
+}
+
 /// Where M's epoch is kept beside M's key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EpochStore {
@@ -1630,12 +1650,7 @@ impl super::Vault {
             Err(error) => return Err(error),
         };
         let key = SigningKey::from_text(&opened.value).ok_or(VaultError::Unreadable)?;
-        let certificate = self
-            .registry
-            .sealed_value(M_CERTIFICATE)?
-            .and_then(|record| record.copies.get("cert").cloned())
-            .and_then(|copy| String::from_utf8(from_base64(&copy.sealed)?).ok())
-            .and_then(|text| Certificate::from_json(&text))
+        let certificate = m_certificate(self.registry.as_ref())?
             .filter(|certificate| certificate.key == key.public_key().to_text())
             .ok_or(VaultError::Unreadable)?;
         Ok(Some(

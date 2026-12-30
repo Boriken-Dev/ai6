@@ -1742,6 +1742,22 @@ fn unanswered_green_ink(state: &DaemonState, scope: &ChargeScope, waited: f64) -
     found
 }
 
+/// The certificate of `station` that is to be renewed, told once for each reason it has.
+fn certificate_due(station: &str, due: crate::wire::CertificateDue) -> ChargeEvent {
+    let key = format!("certificate:{station}:{}:{}", due.serial, due.why);
+    ChargeEvent::new(
+        "health",
+        false,
+        Detail::Health(Health::CertificateDue {
+            station: station.to_owned(),
+            serial: due.serial,
+            why: due.why,
+            tool: "renew_station_certificate",
+        }),
+    )
+    .keyed(key)
+}
+
 /// The tracker instances that do not take writes, told once each from when the failure began; a
 /// check that passes again clears it, and a later failure is told afresh.
 fn failing_writes(state: &DaemonState) -> Vec<ChargeEvent> {
@@ -1853,6 +1869,8 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
     if live.scope.station().is_some() {
         found.extend(stalled_runs(state, live));
         found.extend(failing_writes(state));
+        let own = state.station.credentials.accounts.logins.certificate().due;
+        found.extend(own.map(|due| certificate_due(&state.station_id, due)));
     }
     found.extend(verifying_runs(state, live));
     found.extend(look_at_area(state, live));
@@ -1923,6 +1941,10 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
                 .intake
                 .stations(state.intake.limits().stations.gone_dark_after.0),
         ) {
+            found.extend(known.iter().filter_map(|record| {
+                let due = record.check_in().certificate_due.clone()?;
+                Some(certificate_due(record.station(), due))
+            }));
             for dark in known.iter().filter(|station| {
                 stopped.mark(station.station()).is_none()
                     && !alive

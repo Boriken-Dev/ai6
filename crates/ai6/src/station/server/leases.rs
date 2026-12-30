@@ -381,6 +381,7 @@ pub(super) fn check_in_round(state: &DaemonState) {
     if health::canary_due(state, unix_now()) && holds_headquarters_now(state) {
         health::run_canaries(state, unix_now());
     }
+    logins::renew_certificates(state);
     publish_station_check_in(state);
     accounts::tend(state);
     logins::serve_secret_requests(state);

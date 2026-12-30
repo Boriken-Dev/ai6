@@ -1255,11 +1255,12 @@ fn a_station_says_when_its_certificate_names_no_prompt_key_and_how_it_gets_one()
     let dir = tempfile::tempdir().unwrap();
     let registry = registry(dir.path());
     let vault = authority.station(&registry, "d", None);
-    assert_eq!(
-        vault.missing_prompt_key(NOW),
-        None,
-        "it holds no prompt key"
-    );
+    let unmended = |vault: &Vault| {
+        let standing = vault.certificate_standing(std::time::Duration::ZERO, NOW);
+        assert_eq!(standing.due, None, "nobody holds M's key");
+        standing.unmended
+    };
+    assert_eq!(unmended(&vault), None, "it holds no prompt key");
 
     let answers = Arc::new(SigningKey::generate());
     let prompt = Arc::new(PromptKey::generate());
@@ -1306,7 +1307,7 @@ fn a_station_says_when_its_certificate_names_no_prompt_key_and_how_it_gets_one()
                 .prompt(Arc::clone(&prompt)),
         )
         .build();
-    let missing = vault.missing_prompt_key(NOW).expect("said");
+    let missing = unmended(&vault).expect("said");
     for part in [
         "certify-station --station d --prompt-key p256:",
         "rotate-station",
@@ -1321,7 +1322,7 @@ fn a_station_says_when_its_certificate_names_no_prompt_key_and_how_it_gets_one()
     );
 
     publish(3, true);
-    assert_eq!(vault.missing_prompt_key(NOW), None);
+    assert_eq!(unmended(&vault), None);
 }
 
 #[test]
