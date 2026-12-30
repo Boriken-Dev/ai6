@@ -272,7 +272,9 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
 `lib/forms/` draws a schema and a form from anywhere and gives back a value; it knows no kind of
 record. The types in the `ai6` crate declare every field once (title, words, default, choices,
 section, whether it is rarely changed), and `GET /v1/user/roster/{kind}/schema` serves them.
-`guatiao_intake` judges the form: whether it fits, the layout, and which fields show. The record's
+`guatiao_intake` judges the form: whether it fits, the layout, and which fields show. Caney's `caney_forms` hosts it
+in a page, a dialog or a bottom sheet: Save and Close, the question before changes are lost, and each refusal at its
+field. The record's
 `format` names what a field refers to (`record:agents`, `reported:handlers`), and the page says what
 to offer for it (`lib/roster/record_editor.dart`). `assets/record_forms.json` holds the same answers
 for the preview's summaries and the tests; a test in the `ai6` crate fails when it is stale, and

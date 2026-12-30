@@ -74,10 +74,17 @@ an export. Moneypenny's picture is her portrait, not the drawn mark.
   it: `a.b` for a member of a group, `a[b]` for a map's entry (`keyedPath`), never a dotted guess; `test/form_paths_test.dart`
   holds entries named with a dot, a space and quotes. `test/unreported_provider_test.dart` holds the rule that a provider no
   Station reports keeps its stored settings on save.
+  A form is drawn by caney_forms' `CaneyForm`, in a page or, through `showCaneyFormDialog`, in a dialog or a bottom sheet:
+  it owns the buttons, the question before changes are lost and the checks before `onSave`. `onSave` answers `{}` for saved,
+  messages by path for a refusal (`''` for the whole form; `refusedAt` of `form_model.dart` places a gateway's sentence)
+  and `null` for neither; it reads the draft before its first `await`. `localPathPickers` is `false`: a path is the
+  server's. `form_dialog.dart` holds what stands around it: a model owned by its dialog and a dialog that waits for one.
+  A dialog's title is fixed when it opens. `problems` is compared by content, so set it empty before the same judgement
+  again. What a form cannot say is a change in caney or guatiao, not a wrapper here.
   A refusal is worded in `lib/forms/refusal_words.dart` from its keyword and limit (`OoFormWords.invalid`; the unit is
   the field's format's), an unknown keyword keeps the library's sentence, and a pattern is not shown where the field has a
   description (`test/refusal_words_test.dart`). Text another program wrote is drawn by `OoInline` (code between
-  backticks as code, read without them), a form's through `IntakeFormView(prose:)`, and a command to run by
+  backticks as code, read without them), a form draws such code itself, and a command to run is
   caney's `CommandLine` (a line to copy); caney's notices cannot, so `OoNotice` leaves the backticks out.
   The preview's roster (`lib/roster/demo_records.dart`) has a record of each kind a form opens and opens it for a
   change `saveRosterRecord` refuses (`test/demo_records_test.dart`).
@@ -145,8 +152,7 @@ The transcript draws again only what changed, so what a renderer reads has to re
   and an attached Run.
 
 The app's `Theme` and `Material` are `material_ui`'s, the package's are Flutter's own: `OoChatTheme`
-(`chat_look.dart`) wraps the chat in Flutter's theme made from the app's tokens, as `OoFormView` does
-for forms. The app must carry `flutterMaterialLocalizations` (a test that pumps the chat does too), and the
+(`chat_look.dart`) wraps the chat in Flutter's theme made from the app's tokens. The app must carry `flutterMaterialLocalizations` (a test that pumps the chat does too), and the
 composer's field is Flutter's `TextField`, not `material_ui`'s: tests find it as `flutter.TextField`.
 The package's Copied note goes through `ShellNotices`, like every message of the app (`OoNotice.of(context)`, `lib/shell/oo_notices.dart`): each window (the main one, a Run's, Moneypenny's) has its own queue; one asked for before an `await` and shown after it finds that queue again, or the main window's when its window has closed. An error stays until dismissed.
 
