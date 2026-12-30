@@ -562,6 +562,9 @@ column ai6_rec_logbook id INTEGER 0 1
 column ai6_rec_logbook mission TEXT 0 0 
 column ai6_rec_logbook station TEXT 1 0 
 column ai6_rec_logbook summary TEXT 1 0 
+column ai6_rec_login_reach account TEXT 1 2 
+column ai6_rec_login_reach coqui_db_revision INTEGER 1 0 0
+column ai6_rec_login_reach pool TEXT 1 1 
 column ai6_rec_mission_counters coqui_db_revision INTEGER 1 0 0
 column ai6_rec_mission_counters last INTEGER 1 0 
 column ai6_rec_mission_counters name TEXT 1 1 
@@ -1199,6 +1202,7 @@ index sqlite_autoindex_ai6_rec_class_authorizations_1 ai6_rec_class_authorizatio
 index sqlite_autoindex_ai6_rec_clearance_grants_1 ai6_rec_clearance_grants 
 index sqlite_autoindex_ai6_rec_final_reports_1 ai6_rec_final_reports 
 index sqlite_autoindex_ai6_rec_incidents_1 ai6_rec_incidents 
+index sqlite_autoindex_ai6_rec_login_reach_1 ai6_rec_login_reach 
 index sqlite_autoindex_ai6_rec_mission_counters_1 ai6_rec_mission_counters 
 index sqlite_autoindex_ai6_rec_mission_ids_1 ai6_rec_mission_ids 
 index sqlite_autoindex_ai6_rec_mission_proposals_1 ai6_rec_mission_proposals 
