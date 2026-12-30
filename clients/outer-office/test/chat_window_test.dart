@@ -42,6 +42,8 @@ class FakeHandle implements AppWindowHandle {
   @override
   void setSize(Size size) {}
   @override
+  bool setPlace(WindowPlace place) => false;
+  @override
   void activate() => activated++;
   @override
   void close() {

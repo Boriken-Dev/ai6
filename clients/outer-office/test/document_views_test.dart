@@ -16,7 +16,7 @@ import 'links_test.dart' show demoAt;
 /// Whether some text says exactly [words] as a tappable span.
 bool _hasLink(WidgetTester tester, String words) {
   var found = false;
-  for (final rich in tester.widgetList<RichText>(find.byType(RichText))) {
+  for (final rich in tester.widgetList<RichText>(find.bySubtype<RichText>())) {
     rich.text.visitChildren((span) {
       if (span is TextSpan && span.recognizer != null && span.text == words) {
         found = true;
@@ -81,7 +81,7 @@ void main() {
       cell: 'Tests',
     );
     expect(find.textContaining('working_directory'), findsWidgets);
-    expect(find.text('AI6_MISSION_ID'), findsWidgets);
+    expect(find.text('AI6_MISSION_ID', findRichText: true), findsWidgets);
     await tester.tap(find.text('Copy as Markdown'));
     await tester.pumpAndSettle();
     expect(copied.single, startsWith('---\nkind: brief'));

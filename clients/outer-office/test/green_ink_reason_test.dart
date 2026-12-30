@@ -132,7 +132,7 @@ void main() {
 
   testWidgets('a reason is rendered as Markdown', (tester) async {
     await _shown(tester, reason: '# Why\n\nIt **passed**.');
-    expect(find.text('Why'), findsOneWidget);
+    expect(find.text('Why', findRichText: true), findsOneWidget);
     expect(
       find.byWidgetPredicate(
         (widget) =>
@@ -162,11 +162,11 @@ void main() {
         '## If you refuse\n\n'
         'It stays at `field`.\n';
     await _shown(tester, reason: brief);
-    expect(find.text('Raise 007 from field to 00 in G'), findsOneWidget);
-    expect(find.text('Threshold'), findsOneWidget);
-    expect(find.text('at least 25'), findsOneWidget);
-    expect(find.text('clearance_promotion'), findsOneWidget);
-    expect(find.textContaining('---'), findsNothing);
+    expect(find.text('Raise 007 from field to 00 in G', findRichText: true), findsOneWidget);
+    expect(find.text('Threshold', findRichText: true), findsOneWidget);
+    expect(find.text('at least 25', findRichText: true), findsOneWidget);
+    expect(find.text('clearance_promotion', findRichText: true), findsOneWidget);
+    expect(find.textContaining('---', findRichText: true), findsNothing);
   });
 
   testWidgets('an Agent\'s link shows where it goes before it opens', (

@@ -30,14 +30,14 @@ Future<void> _tapWords(WidgetTester tester, String words) async {
 
 /// The text of every rich text, joined by `|`.
 String _plainText(WidgetTester tester) => tester
-    .widgetList<RichText>(find.byType(RichText))
+    .widgetList<RichText>(find.bySubtype<RichText>())
     .map((rich) => rich.text.toPlainText())
     .join('|');
 
 /// Every span that holds text, of every rich text.
 List<TextSpan> _spans(WidgetTester tester) {
   final spans = <TextSpan>[];
-  for (final rich in tester.widgetList<RichText>(find.byType(RichText))) {
+  for (final rich in tester.widgetList<RichText>(find.bySubtype<RichText>())) {
     rich.text.visitChildren((span) {
       if (span is TextSpan && (span.text ?? '').isNotEmpty) spans.add(span);
       return true;
@@ -92,7 +92,7 @@ let x = 1;
         expect(text, contains('let x = 1;'));
         expect(text, contains('Value'));
         expect(text, contains('a | b'));
-        expect(find.byIcon(Icons.check_box), findsOneWidget);
+        expect(find.byIcon(Icons.check_box_outlined), findsOneWidget);
         expect(find.byIcon(Icons.check_box_outline_blank), findsOneWidget);
       },
     );
@@ -231,10 +231,10 @@ let x = 1;
         _app(const OoMarkdown('---\nagent: "007"\nstation: hq\n---\n## Why')),
       );
       expect(find.text('agent'), findsOneWidget);
-      expect(find.text('Why'), findsOneWidget);
+      expect(find.text('Why', findRichText: true), findsOneWidget);
       await tester.pumpWidget(_app(const OoMarkdown('---\n: : [\n---\nBody')));
       expect(find.text('Frontmatter not readable'), findsOneWidget);
-      expect(find.text('Body'), findsOneWidget);
+      expect(find.text('Body', findRichText: true), findsOneWidget);
     });
   });
 
@@ -390,7 +390,7 @@ let x = 1;
           ),
         ),
       );
-      final rich = tester.widgetList<RichText>(find.byType(RichText));
+      final rich = tester.widgetList<RichText>(find.bySubtype<RichText>());
       final linked = <String>[];
       for (final text in rich) {
         text.text.visitChildren((span) {
@@ -419,7 +419,7 @@ let x = 1;
           ),
         ),
       );
-      return tester.widgetList<RichText>(find.byType(RichText)).toList();
+      return tester.widgetList<RichText>(find.bySubtype<RichText>()).toList();
     }
 
     final before = await draw('See M-12.\n\nThen more.\n\nThe work');

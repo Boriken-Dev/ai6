@@ -5,8 +5,9 @@ import 'dart:typed_data';
 import 'package:coqui_aos/coqui_aos.dart'
     as aos
     show Settings, Split, readFrontMatter, splitFrontMatter;
+import 'package:caney/markdown.dart' show MarkdownLinkPress, MarkdownWords;
 import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart' show AgentMarkdown;
-import 'package:markdown/markdown.dart' as md;
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../assistant/chat_look.dart';
@@ -166,52 +167,8 @@ const _referenceScheme = 'oo-reference:';
 List<DocReference> _longestFirst(List<DocReference> references) =>
     List.of(references)..sort((a, b) => b.text.length.compareTo(a.text.length));
 
-/// The characters Markdown lets a backslash escape, which a label written as plain text carries.
-const _escapable = r'\`*_{}[]()#+-.!|~>';
-
-/// [words] as a pattern that also matches them written with those characters escaped.
-String _escapedPattern(String words) => [
-  for (final char in words.split(''))
-    _escapable.contains(char)
-        ? '\\\\?${RegExp.escape(char)}'
-        : RegExp.escape(char),
-].join();
-
-/// A backslash before a character Markdown lets it escape.
-final _escape = RegExp(r'\\(?=[\\`*_{}\[\]()#+\-.!|~>])');
-
-/// Matches the words of the document's references, longest first, at word edges, as written or
-/// with Markdown's escapes in them, and makes each a link the document's one handler opens.
-class _ReferenceSyntax extends md.InlineSyntax {
-  _ReferenceSyntax(List<DocReference> sorted)
-    : _sorted = sorted,
-      super(
-        '(?<![\\w/#-])(${sorted.map((r) => _escapedPattern(r.text)).join('|')})(?![\\w-])',
-      );
-
-  final List<DocReference> _sorted;
-
-  /// Two that find the same words are equal: the Markdown body reads a growing text on from its
-  /// last block only while its syntaxes are the ones it had.
-  @override
-  bool operator ==(Object other) =>
-      other is _ReferenceSyntax && other.pattern.pattern == pattern.pattern;
-
-  @override
-  int get hashCode => pattern.pattern.hashCode;
-
-  @override
-  bool onMatch(md.InlineParser parser, Match match) {
-    final words = match[1]!.replaceAll(_escape, '');
-    final index = _sorted.indexWhere((r) => r.text == words);
-    if (index < 0) return false;
-    parser.addNode(
-      md.Element('a', [md.Text(words)])
-        ..attributes['href'] = '$_referenceScheme$index',
-    );
-    return true;
-  }
-}
+/// Whether an address is a page of this app, which a press gives the document's handler.
+bool _appLink(String address) => address.startsWith('app:/');
 
 /// A Markdown document for a person to read: its frontmatter as a panel of fields, then the
 /// body drawn by the shared chat's Markdown (`coqui_acp_chat_ui`'s `AgentMarkdown`), which draws
@@ -286,16 +243,11 @@ class OoMarkdown extends StatelessWidget {
 
   /// [text] as Markdown, with this document's references and links.
   Widget _inline(BuildContext context, String text, {bool soft = false}) =>
-      AgentMarkdown(
-        // The Markdown body parses again when its text or style changes, not its syntaxes; the
-        // references arrive after the first frame, so a changed set builds the widget anew.
-        key: ValueKey((references.length, trackers.length)),
+      _LinkedMarkdown(
         text: revealInvisible(text),
-        inlineSyntaxes: [
-          if (references.isNotEmpty)
-            _ReferenceSyntax(_longestFirst(references)),
-        ],
-        onTapLink: (href, label) => _tapped(context, href, label),
+        names: [for (final each in _longestFirst(references)) each.text],
+        onTapLink: (context, address, label) => _tapped(context, address),
+        opensLinks: webLinks,
         softLineBreak: soft,
       );
 
@@ -316,7 +268,7 @@ class OoMarkdown extends StatelessWidget {
     ),
   );
 
-  void _tapped(BuildContext context, String href, String label) {
+  void _tapped(BuildContext context, String href) {
     if (href.startsWith(_referenceScheme)) {
       final index = int.tryParse(href.substring(_referenceScheme.length));
       final sorted = _longestFirst(references);
@@ -429,6 +381,67 @@ class OoMarkdown extends StatelessWidget {
     }
     if (context.mounted) await openLink(context, url, launcher: launcher);
   }
+}
+
+/// The chat's Markdown with [names] as links where they stand as words of their own, each
+/// leading to its place in the list.
+class _LinkedMarkdown extends StatefulWidget {
+  const _LinkedMarkdown({
+    required this.text,
+    required this.names,
+    required this.onTapLink,
+    required this.opensLinks,
+    required this.softLineBreak,
+  });
+
+  final String text;
+
+  /// Longest first, so the longer of two that start alike wins.
+  final List<String> names;
+  final MarkdownLinkPress onTapLink;
+  final bool opensLinks;
+  final bool softLineBreak;
+
+  @override
+  State<_LinkedMarkdown> createState() => _LinkedMarkdownState();
+}
+
+class _LinkedMarkdownState extends State<_LinkedMarkdown> {
+  /// Kept while the names are the same: the view draws every block again for words it has not
+  /// seen, and a growing text keeps the blocks it has drawn.
+  late List<MarkdownWords> _words = _find();
+
+  @override
+  void didUpdateWidget(_LinkedMarkdown oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!listEquals(oldWidget.names, widget.names)) _words = _find();
+  }
+
+  List<MarkdownWords> _find() {
+    final names = widget.names;
+    if (names.isEmpty) return const [];
+    return [
+      MarkdownWords(
+        pattern: RegExp(
+          '(?<![\\w/#-])(?:${names.map(RegExp.escape).join('|')})(?![\\w-])',
+        ),
+        address: (match) {
+          final index = names.indexOf(match[0]!);
+          return index < 0 ? null : '$_referenceScheme$index';
+        },
+      ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) => AgentMarkdown(
+    text: widget.text,
+    words: _words,
+    followsAlso: _appLink,
+    onTapLink: widget.onTapLink,
+    opensLinks: widget.opensLinks,
+    softLineBreak: widget.softLineBreak,
+  );
 }
 
 /// The frontmatter's fields, one row each; a list is its items and a mapping is indented.

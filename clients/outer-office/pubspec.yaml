@@ -15,36 +15,36 @@ dependencies:
   cabuya:
     git:
       url: https://github.com/Boriken-Dev/cabuya.git
-      ref: 8ae5fbe8c9e9ef1893b1d691393b61ede06858d9
+      ref: 958a0b4f9a3c65eb849e90abfbd1a59344fa03fa
       path: bindings/dart/cabuya
   # The shared sign-in screen of the Boriken Dev apps.
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 64fa3b873308356298830c9fa69218dcf8c1cb58
+      ref: 128f157afd021701f7e07903758f7922155d9ae3
   # The chat's model and widgets, shared with the other agent apps; all three from one coqui-acp
   # commit, since the two packages name coqui_acp by path.
   coqui_acp:
     git:
       url: https://github.com/Boriken-Dev/coqui-acp.git
-      ref: d2ec9189d8e6694b88dd7bd009a452a3f2f53d4e
+      ref: c674c443ea15be70efd6130dc8794fd5add1985d
       path: bindings/dart/coqui_acp
   coqui_acp_chat:
     git:
       url: https://github.com/Boriken-Dev/coqui-acp.git
-      ref: d2ec9189d8e6694b88dd7bd009a452a3f2f53d4e
+      ref: c674c443ea15be70efd6130dc8794fd5add1985d
       path: bindings/dart/coqui_acp_chat
   coqui_acp_chat_ui:
     git:
       url: https://github.com/Boriken-Dev/coqui-acp.git
-      ref: d2ec9189d8e6694b88dd7bd009a452a3f2f53d4e
+      ref: c674c443ea15be70efd6130dc8794fd5add1985d
       path: bindings/dart/coqui_acp_chat_ui
   # Reads the frontmatter of a document by the Agent Overlay Specification's rule, which refuses
   # anchors and aliases.
   coqui_aos:
     git:
       url: https://github.com/Boriken-Dev/coqui-aos.git
-      ref: b73563b1d09c405f38636d396774a60c5c885b19
+      ref: 2d16d6c21832295c8b70039255bd8abd829d40d0
       path: dart
   coqui_transport_web:
     git:
@@ -57,28 +57,27 @@ dependencies:
   guatiao:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 2a46d9bf58be1a592510c432d629303ddfe3eb9d
+      ref: 79c9a64b01e60d3d44edd3fdc5939d329a4fec40
       path: bindings/dart/guatiao
   guatiao_intake:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 2a46d9bf58be1a592510c432d629303ddfe3eb9d
+      ref: 79c9a64b01e60d3d44edd3fdc5939d329a4fec40
       path: bindings/dart/guatiao_intake
   guatiao_flutter:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 2a46d9bf58be1a592510c432d629303ddfe3eb9d
+      ref: 79c9a64b01e60d3d44edd3fdc5939d329a4fec40
       path: bindings/dart/guatiao_flutter
   guatiao_serde:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 2a46d9bf58be1a592510c432d629303ddfe3eb9d
+      ref: 79c9a64b01e60d3d44edd3fdc5939d329a4fec40
       path: bindings/dart/guatiao_serde
   http: ^1.6.0
   # Draws the provisioning link of a one-time code app as a QR code.
   qr: ^3.0.2
   # The Markdown parser the shared chat draws with; a document's references are a syntax of it.
-  markdown: ^7.3.1
   material_ui: ^1.11.1
   # Names the folder Windows keeps the preferences in, as `shared_preferences` finds it.
   path_provider_windows: ^2.3.0
@@ -93,12 +92,12 @@ dependency_overrides:
   guatiao:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 2a46d9bf58be1a592510c432d629303ddfe3eb9d
+      ref: 79c9a64b01e60d3d44edd3fdc5939d329a4fec40
       path: bindings/dart/guatiao
   guatiao_intake:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 2a46d9bf58be1a592510c432d629303ddfe3eb9d
+      ref: 79c9a64b01e60d3d44edd3fdc5939d329a4fec40
       path: bindings/dart/guatiao_intake
 
 dev_dependencies:

@@ -14,7 +14,7 @@ const _raw = ['\u202E', '\u200B'];
 
 /// Every run of text on the screen, as it is drawn.
 Iterable<String> _drawn(WidgetTester tester) => tester
-    .widgetList<RichText>(find.byType(RichText, skipOffstage: false))
+    .widgetList<RichText>(find.bySubtype<RichText>(skipOffstage: false))
     .map((text) => text.text.toPlainText());
 
 void _noneRaw(WidgetTester tester) => expect(

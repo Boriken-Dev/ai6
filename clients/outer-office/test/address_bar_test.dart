@@ -46,10 +46,18 @@ class FakeBar implements PageAddress {
     return () => _changed = null;
   }
 
-  void go(int by) {
-    at += by;
+  @override
+  void go(int steps, {String? key}) {
+    at += steps;
     _changed!();
   }
+
+  // As a browser without the Navigation API.
+  @override
+  List<String>? get keys => null;
+
+  @override
+  int get length => entries.length;
 
   void type(String route) {
     push(null, route);
