@@ -318,6 +318,43 @@ loadouts = ["review-tools"]
 }
 
 #[tokio::test]
+async fn loadouts_open_names_what_a_mission_may_ask_for() {
+    let deployment = first_install().await;
+    let equipment = format!(
+        r#"{CLEARED}
+[mcp.files]
+command = ["serve-files"]
+[loadout.review-tools]
+description = "Reads the files of a review"
+operations = ["G"]
+mcp = ["files"]
+[loadout.audit-tools]
+mcp = ["files"]
+"#
+    );
+    let applied = ai6ctl(
+        &deployment,
+        &deployment.boss,
+        &["apply", "-f", "-", "--yes"],
+        Some(&equipment),
+        &[],
+    )
+    .await;
+    assert!(applied.ok, "{}", applied.err);
+    let args = ["loadouts", "open", "--operation", "G"];
+    assert_eq!(
+        boss(&deployment, &args).await.trim_end(),
+        "review-tools\tReads the files of a review"
+    );
+    let denied = ai6ctl(&deployment, &deployment.guest, &args, None, &[]).await;
+    assert!(
+        !denied.ok && denied.err.contains("mission.create"),
+        "{}",
+        denied.err
+    );
+}
+
+#[tokio::test]
 async fn loadouts_preview_clearance_removes_a_granted_server() {
     let deployment = first_install().await;
     let equipment = format!(

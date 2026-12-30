@@ -3,7 +3,8 @@
 use super::*;
 
 /// Whether a person may ask for `loadouts` for a Mission of `operation` asking `role`: they have to
-/// be ones the person may read (`config.read` on `config:loadout`), and a role that lists the
+/// be ones the person may read (`config.read` on `config:loadout`) or that are open to the
+/// Operation ([`ai6::check_open`]), and a role that lists the
 /// loadouts it accepts (the Operation's intake role when the request names none) refuses another,
 /// naming the role. It is the check a Sleeper's loadouts get ([`ai6::check_loadouts`]); here no
 /// catalog is judged, because the Station that claims the Mission is not known: the charge that
@@ -13,7 +14,7 @@ async fn check_named_loadouts(
     person: &Person,
     operation: &str,
     (role, agent): (Option<&str>, Option<&str>),
-    loadouts: &[String],
+    named: &[String],
 ) -> Result<(), ApiError> {
     let author_may_read = resource_action_allowed(
         gateway,
@@ -29,14 +30,19 @@ async fn check_named_loadouts(
             Err(forbidden_loadouts())
         };
     };
-    let (operation, role, agent, loadouts) = (
+    let (operation, role, agent, named) = (
         operation.to_owned(),
         role.map(str::to_owned),
         agent.map(str::to_owned),
-        loadouts.to_vec(),
+        named.to_vec(),
     );
     let now = unix_timestamp()?;
     tokio::task::spawn_blocking(move || {
+        if !author_may_read {
+            let lineage = loadouts::lineage(source.as_ref(), &operation)?;
+            let catalogs = loadouts::catalogs(source.as_ref())?;
+            ai6::check_open(&catalogs, (&operation, &lineage), &named).map_err(refusal_error)?;
+        }
         let snapshot = source.load("").map_err(|_| ApiError::internal())?;
         ai6::check_loadouts(
             &snapshot.roster,
@@ -46,9 +52,9 @@ async fn check_named_loadouts(
                 operation: &operation,
                 role: role.as_deref(),
                 agent: agent.as_deref(),
-                loadouts: &loadouts,
+                loadouts: &named,
                 exposed: false,
-                author_may_read,
+                author_may_name: true,
                 now,
             },
         )
@@ -63,11 +69,13 @@ fn forbidden_loadouts() -> ApiError {
     refusal_error(ai6::LoadoutRefusal::Unreadable)
 }
 
-/// The answer to a refused assignment of loadouts: 403 for one the person may not read, 400 for
+/// The answer to a refused assignment of loadouts: 403 for one the person may not name, 400 for
 /// the rest.
 fn refusal_error(refusal: ai6::LoadoutRefusal) -> ApiError {
     match refusal {
-        ai6::LoadoutRefusal::Unreadable => {
+        ai6::LoadoutRefusal::Unreadable
+        | ai6::LoadoutRefusal::Closed { .. }
+        | ai6::LoadoutRefusal::Secrets { .. } => {
             ApiError::refused(StatusCode::FORBIDDEN, refusal.to_string())
         }
         other => ApiError::invalid(other.to_string()),

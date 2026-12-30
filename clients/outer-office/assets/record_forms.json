@@ -8329,6 +8329,24 @@
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
       "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "title": "Description",
+          "description": "What it is for, in a line: whoever may name it reads this and its ID, and nothing else of it."
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "format": "record:operations",
+          "title": "Open to Operations",
+          "description": "The Operations, each with those under it, where whoever may create a Mission may name it without reading what it holds; nowhere when empty. One that names a secret is not opened by this.",
+          "default": []
+        },
         "sandbox": {
           "type": [
             "string",

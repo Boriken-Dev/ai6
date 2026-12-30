@@ -260,6 +260,14 @@ impl RunEnv {
     }
 }
 
+/// Whether `listed`, Operation IDs that each cover the Operations under them, covers `operation`,
+/// whose ancestors are `lineage`.
+fn covers(listed: &[String], operation: &str, lineage: &[String]) -> bool {
+    listed
+        .iter()
+        .any(|listed| listed == operation || lineage.contains(listed))
+}
+
 /// One catalog entry: a purpose-named bundle of sandbox, MCP servers, overlays and secret
 /// references that a Mission names and its Runs are handed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -269,6 +277,9 @@ pub struct Loadout {
     parts: Vec<String>,
     /// What names its secrets when it is no catalog entry.
     names: Named,
+    description: Option<String>,
+    /// Where it is open to whoever may create a Mission; nowhere when empty.
+    operations: Vec<String>,
     sandbox: Option<String>,
     mcp: Vec<String>,
     overlays: Vec<String>,
@@ -324,6 +335,23 @@ impl Loadout {
     /// The catalog entries it is made of, in the order combined; itself alone for an entry.
     pub fn parts(&self) -> &[String] {
         &self.parts
+    }
+
+    /// What the entry is for, as whoever may name it reads it.
+    pub fn description(&self) -> Option<&str> {
+        self.description.as_deref()
+    }
+
+    /// The Operations it is open to, each covering its descendants: whoever may create a Mission
+    /// there may name it without reading what it holds. Empty is none, unlike a
+    /// [secret's](SecretDefinition::operations).
+    pub fn operations(&self) -> &[String] {
+        &self.operations
+    }
+
+    /// Whether it is open to `operation`, whose ancestors are `lineage`.
+    pub fn is_open_to(&self, operation: &str, lineage: &[String]) -> bool {
+        covers(&self.operations, operation, lineage)
     }
 
     /// Returns the optional sandbox profile name.
@@ -401,6 +429,8 @@ impl Loadout {
                     .map(|provided| provided.credential_secrets().clone())
                     .unwrap_or_default(),
             },
+            description: None,
+            operations: Vec::new(),
             sandbox: None,
             mcp: Vec::new(),
             overlays: Vec::new(),
@@ -419,6 +449,8 @@ impl Loadout {
             id: format!("route:{agent}"),
             parts: vec![format!("route:{agent}")],
             names: Named::Route(agent.to_owned()),
+            description: None,
+            operations: Vec::new(),
             sandbox: None,
             mcp: Vec::new(),
             overlays: Vec::new(),
@@ -549,11 +581,7 @@ impl SecretDefinition {
     /// Whether a Run of `operation`, whose ancestors are `lineage`, may be leased it.
     pub fn serves(&self, operation: Option<&str>, lineage: &[String]) -> bool {
         self.operations.is_empty()
-            || operation.is_some_and(|operation| {
-                self.operations
-                    .iter()
-                    .any(|listed| listed == operation || lineage.contains(listed))
-            })
+            || operation.is_some_and(|operation| covers(&self.operations, operation, lineage))
     }
 
     /// Whether `user` may be given it: anybody whose record names it, but a credential moved out of an account
@@ -990,6 +1018,16 @@ impl LoadoutCatalog {
     /// The `[overlay.<name>]` records by identity (the name normalized).
     pub fn overlays(&self) -> &BTreeMap<String, overlays::OverlayRecord> {
         &self.overlays
+    }
+
+    /// Whether `loadout` names a secret, itself or for an overlay it issues.
+    pub fn names_secrets(&self, loadout: &Loadout) -> bool {
+        !loadout.secrets.is_empty()
+            || loadout
+                .overlays
+                .iter()
+                .filter_map(|name| self.overlay(name))
+                .any(|overlay| !overlay.secrets().is_empty())
     }
 
     /// The overlay `name` names, compared as an identity.
@@ -1574,6 +1612,10 @@ impl ToValue for RawSecretProvider {
 #[serde(deny_unknown_fields)]
 #[map(deny_unknown_fields)]
 struct RawLoadout {
+    description: Option<String>,
+    #[serde(default)]
+    #[map(default)]
+    operations: Vec<String>,
     sandbox: Option<String>,
     #[serde(default)]
     #[map(default)]
@@ -1903,6 +1945,22 @@ fn build_catalog_parts(
                 path.clone(),
             )?;
         }
+        validate_names(
+            &raw.operations,
+            &format!("{loadout_what} operations"),
+            QErrorKind::Schema,
+            path.clone(),
+            chars,
+        )?;
+        if let Some(description) = &raw.description {
+            validate_text(
+                description,
+                &format!("{loadout_what} description"),
+                QErrorKind::Schema,
+                path.clone(),
+                chars,
+            )?;
+        }
         if let Some(sandbox) = &raw.sandbox {
             validate_name(
                 sandbox,
@@ -1939,6 +1997,8 @@ fn build_catalog_parts(
                 parts: vec![name.clone()],
                 names: Named::Entries,
                 id: name,
+                description: raw.description,
+                operations: raw.operations,
                 sandbox: raw.sandbox,
                 mcp: raw.mcp,
                 overlays: raw.overlays,
