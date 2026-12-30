@@ -124,8 +124,12 @@ fn a_joined_page_path_stays_under_the_page_by_its_components() {
     for hostile in ["..", "a/../../x", "/abs", "D:x", "C:../x", "C:\\x"] {
         // The path check already refuses these; the join must not rely on it.
         let joined = inside(&base, hostile);
-        if cfg!(windows) || hostile.split('/').any(|part| part == "..") {
+        if hostile.split('/').any(|part| part == "..") || (cfg!(windows) && hostile.contains(':')) {
             assert!(joined.is_none(), "{hostile}: {joined:?}");
+        }
+        // The empty part before a leading `/` adds nothing, so that path is one below the page.
+        if let Some(at) = joined {
+            assert!(at.starts_with(&base), "{hostile}: {at:?}");
         }
     }
 }
