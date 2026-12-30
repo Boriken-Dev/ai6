@@ -491,6 +491,11 @@ two items have, a locked vault and an item that holds a browser's session are re
 that needs opening says in its settings what opens it. Each read ends after 60 seconds. Its programs get the Station's `PATH`
 and folders and no other variable of the Station's.
 
+An item its provider lends (it offers `check_out`) is checked out for the lease's time, read under that check out and checked in
+when the lease ends; while a Run has it, others may have to wait. Leases of one Station that stand on the same check out give it
+back with the last of them. An item somebody else has checked out, or that somebody must allow first, is refused. Every other
+item is read.
+
 A provider that asks another machine (Guácara's `remote`) needs that machine's address in its record. To have it ask the
 Guácara on the Station's own machine instead, leave the address out and say so:
 
