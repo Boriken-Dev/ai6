@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
 use bohio::config::{ListenConfig, NodeConfig};
-use bohio::listen::Listening;
+use bohio::listen;
 use bohio::node::{MemoryGrants, MemoryKeys, Node};
 use bohio::policy::{Grant, Permission};
 use cabuya::auth::Method;
@@ -40,7 +40,8 @@ impl Machine {
             endpoint: "tcp://127.0.0.1:0".to_owned(),
             ..ListenConfig::default()
         };
-        let (listening, endpoint) = Listening::bind(&entry, &config.link.settings()).unwrap();
+        let listening = listen::bind(&entry, &config.link.settings(), None).unwrap();
+        let endpoint = listening.address().to_string();
         let (keys, grants) = (MemoryKeys::new(), MemoryGrants::new());
         keys.accept(peer);
         let needs = [
@@ -60,7 +61,7 @@ impl Machine {
             node.serve_listening(&listening, &stopping).unwrap();
         });
         Self {
-            endpoint: endpoint.to_string(),
+            endpoint,
             id,
             stop,
             serving: Some(serving),
