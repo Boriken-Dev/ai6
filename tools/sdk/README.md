@@ -61,6 +61,7 @@ The same on both scripts:
 | `core` | rustup, the locked stable and minimum Rust with clippy, rustfmt and the wasm target; on Windows ARM64, clang if none is found |
 | `offline` | Points `CARGO_HOME` at the `deps` checkout's `crates/` (see below); `app` includes it, and it can be run alone to redo it |
 | `app` | Flutter at the locked commit and its engine for this host and the web, and the `deps` branch at the locked commit: its `pub/` (copied, since pub writes to its cache), `cdn/` and `crates/`. `AI6_SDK_DEPS` names that checkout |
+| `android` | What builds Outer Office's APK: the Android Rust target on the default toolchain and, where Flutter is already installed, its Android engine. The SDK, its NDK and a JDK are `system` lines, found under `ANDROID_HOME` and `JAVA_HOME`. Gradle and Maven fetch from the network: the `deps` branch holds none of theirs. Run it with `--groups core,app,android` |
 | `api` | The nightly and `cargo-public-api` of the public API snapshots; the install compiles it |
 | `docs` | A virtual environment with the documentation tooling, from a `python3` already here |
 | `test` | Node, for the live ACP adapter check. PostgreSQL's image is reported with its digest and left to your container engine |

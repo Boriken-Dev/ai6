@@ -379,6 +379,24 @@ group_core() {
   fi
 }
 
+group_android() {
+  components=$(lock_versions core rust-component | tr '\n' ' ')
+  targets=$(lock_versions android rust-target | tr '\n' ' ')
+  stable=$(lock_versions core rust | head -n 1)
+  if [ "$mode" = check ]; then
+    if toolchain_ready "$stable" "$components" "$targets"; then
+      report "rust $stable for Android" ok
+    else
+      need "rust $stable for Android" "missing, rustup would fetch $targets"
+    fi
+    return 0
+  fi
+  install_rustup
+  install_toolchain "$stable" "$components" "$targets"
+  flutter_bin=$(flutter_root)/bin/flutter
+  [ ! -x "$flutter_bin" ] || "$flutter_bin" precache --android
+}
+
 group_api() {
   nightly=$(lock_field api rust 3)
   tool=$(lock_field api cargo-public-api 3)
@@ -686,6 +704,10 @@ system_item_found() {
     pkg:*) pkg-config --exists "${1#pkg:}" 2>/dev/null ;;
     xcodebuild) xcodebuild -version >/dev/null 2>&1 ;;
     docker-or-podman) command -v docker >/dev/null 2>&1 || command -v podman >/dev/null 2>&1 ;;
+    android-platform-*) [ -f "${ANDROID_HOME:-}/platforms/android-${1#android-platform-}/android.jar" ] ;;
+    android-build-tools-*) [ -d "${ANDROID_HOME:-}/build-tools/${1#android-build-tools-}" ] ;;
+    android-ndk-*) [ -d "${ANDROID_HOME:-}/ndk/${1#android-ndk-}" ] ;;
+    jdk-*) "${JAVA_HOME:-}/bin/javac" -version 2>&1 | grep -q "^javac ${1#jdk-}[.]" ;;
     *) command -v "$1" >/dev/null 2>&1 ;;
   esac
 }
@@ -726,6 +748,8 @@ print_system() {
       ;;
   esac
   printf '# Docker or Podman, for the test group, as its own installer says\n'
+  printf '# For the android group: the Android SDK (ANDROID_HOME) with sdkmanager "platforms;android-36"\n'
+  printf '# "build-tools;36.0.0" "ndk;28.2.13676358", and a JDK 21 (JAVA_HOME)\n'
 }
 
 # Quotes $1 for a POSIX shell or PowerShell, both of which take single quotes literally.
@@ -797,6 +821,7 @@ report prefix "$prefix"
 report platform "$platform"
 ! wants core || group_core
 ! wants app || group_app
+! wants android || group_android
 if wants app || wants offline; then group_offline; fi
 ! wants api || group_api
 ! wants docs || group_docs
