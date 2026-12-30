@@ -654,7 +654,7 @@ fn table(settings: &ChosenSettings) -> Option<&Map> {
 }
 
 /// Adds to `found` each setting of `settings`, those `place` holds, that `schema` marks a secret, or does not declare
-/// and that is named as one, and that holds it as a text.
+/// and that is named as one, and that holds it as a text; of one whose declaration leads nowhere, with that.
 fn marked_texts(
     place: &str,
     schema: Option<&Value>,
@@ -668,12 +668,7 @@ fn marked_texts(
         schemas: &[schema],
         ..SecretBearing::default()
     };
-    found.extend(
-        bearing
-            .literal_places(settings)
-            .iter()
-            .map(|path| format!("{place}.{}", path.join("."))),
-    );
+    found.extend(bearing.told_places(place, settings));
 }
 
 /// The facts about Station sealing trust and identity status.

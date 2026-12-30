@@ -16,7 +16,7 @@ use std::time::Duration;
 use crate::directorates::m::compartments::FieldPrincipal;
 use crate::directorates::m::config::ConfigRecord;
 use crate::directorates::m::mission::Mission;
-use crate::directorates::m::provider_secrets::{SecretBearing, holds_literal};
+use crate::directorates::m::provider_secrets::{SecretBearing, holds_literal, resolve_named};
 use crate::directorates::m::roster::Agent;
 use crate::directorates::medical::exposure::{ExposureGate, Restriction};
 use crate::directorates::q::outbound::{self, SecretSet};
@@ -377,7 +377,8 @@ impl Finder {
     }
 
     /// `settings` as `provider`'s configuration, each field its schema marks sensitive read
-    /// through the secret reference it holds.
+    /// through the secret reference it holds, and a credential that was moved out of the provider's record wherever
+    /// it stands.
     fn config(
         &self,
         provider: &str,
@@ -395,14 +396,20 @@ impl Finder {
         // The instance whose settings these are is the last one entered.
         let instance = within.last().cloned().unwrap_or_default();
         let within = RefCell::new(within);
+        let read = |reference: &crate::bootstrap::SecretRef| {
+            let user = SecretUser::Record(ConfigRecord::SecretProvider, &instance);
+            self.read(reference, user, &mut within.borrow_mut())
+        };
+        let moved = |name: &str| {
+            let secret = self.catalog.secret(name);
+            secret.moved_out_of(ConfigRecord::SecretProvider, &instance)
+        };
         SecretBearing {
             schemas: schema.as_slice(),
             ..SecretBearing::default()
         }
-        .resolve(&mut settings, &|reference| {
-            let user = SecretUser::Record(ConfigRecord::SecretProvider, &instance);
-            self.read(reference, user, &mut within.borrow_mut())
-        })
+        .resolve(&mut settings, &read)
+        .and_then(|()| resolve_named(&mut settings, &moved, &read))
         .map_err(|why| format!("its setting {why}"))?;
         Ok(settings.into())
     }

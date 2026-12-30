@@ -6,7 +6,8 @@
 //! token): which fields hold one, what they may hold, and what a read of the record shows.
 //!
 //! A field is secret-bearing when the provider's own schema marks it a secret ([`is_secret`]) or the record's
-//! `secret_fields` names it. Of a key the schema declares no field for (one of an open table, as an environment), the
+//! `secret_fields` names it. One whose schema is a reference that leads nowhere ([`leads_nowhere`]) is hidden and sealed
+//! as they are, and refused nowhere. Of a key the schema declares no field for (one of an open table, as an environment), the
 //! name decides ([`credential_name`]). Such a field holds a **reference**,
 //! `{ provider = "file", key = "..." }` or `{ secret = "name" }`, read when the provider is
 //! built and used in memory only. A literal there still works and is listed by name.
@@ -28,16 +29,29 @@ use crate::directorates::m::config::ConfigRecord;
 /// What a secret-bearing literal is shown as.
 pub const REDACTED: &str = "<redacted>";
 
-/// Whether `field` holds a secret: guatiao's own answer ([`FieldRef::is_secret`]), but of a `$ref` that is still
-/// there after [`in_place`]. It leads nowhere, so nothing says what it declares: guatiao takes it for a secret, and
-/// here only a mark beside it does.
+/// Whether what `field` holds is never shown: guatiao's own answer ([`FieldRef::is_secret`]), which takes a `$ref` that
+/// is still there after [`in_place`] for a secret, and so for a field one of whose shapes is such a `$ref`. Whether
+/// the field is one only because of that is [`leads_nowhere`].
 #[must_use]
 pub fn is_secret(field: &FieldRef<'_>) -> bool {
-    if !matches!(field.kind(), Kind::Unknown(vocab::REF)) {
-        return field.is_secret();
+    field.is_secret() || leads_nowhere(field)
+}
+
+/// Whether `field` is declared by a `$ref` that leads nowhere and nothing beside it marks a secret: a name the schema
+/// does not define, an address elsewhere, or a definition inside itself past its first turn. Its value is hidden
+/// ([`is_secret`]) since nothing says it is no secret, and nothing says it is one either: no value is refused for being
+/// written there, and a provider is given it where it stands. Ask it of a schema [`in_place`] has read.
+#[must_use]
+pub fn leads_nowhere(field: &FieldRef<'_>) -> bool {
+    let lost = |kind: Kind<'_>| matches!(kind, Kind::Unknown(vocab::REF));
+    match field.kind() {
+        Kind::Unknown(vocab::REF) => {
+            let beside = without_reference(field.as_value(), 0);
+            !FieldRef::new(field.key(), &beside).is_some_and(|field| field.is_secret())
+        }
+        kind @ Kind::Union(_) => !field.is_secret() && kind.alternatives().any(lost),
+        _ => false,
     }
-    let beside = without_reference(field.as_value(), 0);
-    FieldRef::new(field.key(), &beside).is_some_and(|field| field.is_secret())
 }
 
 /// `schema` without the `$ref` it holds itself, on what an optional wraps or on a member of an `allOf`.
@@ -121,13 +135,14 @@ pub fn credential_name(name: &str) -> bool {
 }
 
 /// The field `kind` declares under `key`; of a value that may have several shapes, one that says it is a
-/// secret wins.
+/// secret wins, then one that leads nowhere.
 #[must_use]
 pub fn declared<'a>(kind: Kind<'a>, key: &str) -> Option<FieldRef<'a>> {
-    let mut found = None;
+    let rank = |field: &FieldRef<'a>| (is_secret(field), !leads_nowhere(field));
+    let mut found: Option<FieldRef<'a>> = None;
     let mut take = |field: Option<FieldRef<'a>>| {
         if let Some(field) = field
-            && (found.is_none() || is_secret(&field))
+            && found.is_none_or(|found| is_secret(&field) && rank(&field) >= rank(&found))
         {
             found = Some(field);
         }
@@ -173,6 +188,14 @@ fn within<'a>(kind: Kind<'a>, listed: bool, found: &mut Vec<FieldRef<'a>>) {
     found.extend(inner.and_then(|schema| FieldRef::new("", schema)));
 }
 
+/// Whether each field of `fields` that is hidden is so only because it [`leads_nowhere`].
+fn nothing_marks(fields: &[FieldRef<'_>]) -> bool {
+    fields
+        .iter()
+        .filter(|field| is_secret(field))
+        .all(leads_nowhere)
+}
+
 /// Which fields of a provider's configuration hold a credential.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SecretBearing<'a> {
@@ -204,6 +227,13 @@ impl Step {
 }
 
 type Path = Vec<Step>;
+
+/// Where a secret-bearing value stands.
+struct Place {
+    path: Path,
+    /// Whether it is one only because its field [`leads_nowhere`].
+    nowhere: bool,
+}
 
 /// The field a path ends in: its last key, whatever positions in lists follow it.
 fn field_of(path: &[Step]) -> &str {
@@ -429,15 +459,21 @@ pub(crate) fn resolve_named(
 }
 
 impl SecretBearing<'_> {
-    /// The one walk: where each secret-bearing value of `config` stands, at any depth, in a table and in a list
-    /// (an entry of a list whose items the schema marks, or a field of the tables a list holds). Redaction, the
-    /// move into a sealed secret and the read of a reference all go where this says, so they cannot disagree.
+    /// Where each value of `config` stands that is known for a credential: what reads a reference, judges a value or
+    /// compares two writes goes where this says. A field that [`leads_nowhere`] is none of them.
     fn marked(&self, config: &Map) -> Vec<Path> {
         self.walked(config, true)
+            .into_iter()
+            .filter(|place| !place.nowhere)
+            .map(|place| place.path)
+            .collect()
     }
 
-    /// [`marked`](Self::marked), the keys no schema declares judged by their name only when `named` says so.
-    fn walked(&self, config: &Map, named: bool) -> Vec<Path> {
+    /// The one walk: where each secret-bearing value of `config` stands, at any depth, in a table and in a list
+    /// (an entry of a list whose items the schema marks, or a field of the tables a list holds), the keys no schema
+    /// declares judged by their name only when `named` says so. Redaction, the move into a sealed secret and the read
+    /// of a reference all start from it, so they cannot disagree.
+    fn walked(&self, config: &Map, named: bool) -> Vec<Place> {
         let schemas: Vec<Cow<'_, Value>> =
             self.schemas.iter().map(|schema| in_place(schema)).collect();
         let kinds: Vec<Kind<'_>> = schemas
@@ -461,7 +497,7 @@ impl SecretBearing<'_> {
         kinds: &[Kind<'_>],
         named: bool,
         path: &mut Path,
-        found: &mut Vec<Path>,
+        found: &mut Vec<Place>,
     ) {
         let field = field_of(path);
         let mut fields: Vec<FieldRef<'_>> = kinds
@@ -474,11 +510,13 @@ impl SecretBearing<'_> {
                 .iter()
                 .for_each(|kind| within(*kind, false, &mut fields));
         }
-        if fields.iter().any(is_secret)
-            || self.listed.iter().any(|name| name == field)
-            || (named && undeclared && credential_name(field) && may_be_credential(value))
-        {
-            found.push(path.clone());
+        let known = self.listed.iter().any(|name| name == field)
+            || (named && undeclared && credential_name(field) && may_be_credential(value));
+        if known || fields.iter().any(is_secret) {
+            found.push(Place {
+                path: path.clone(),
+                nowhere: !known && nothing_marks(&fields),
+            });
         } else {
             self.look_into(value, &fields, named, path, found);
         }
@@ -492,7 +530,7 @@ impl SecretBearing<'_> {
         fields: &[FieldRef<'_>],
         named: bool,
         path: &mut Path,
-        found: &mut Vec<Path>,
+        found: &mut Vec<Place>,
     ) {
         let kinds: Vec<Kind<'_>> = fields.iter().flat_map(kinds_of).collect();
         if let Some(inner) = TryAsRef::<Map>::try_as_ref(value) {
@@ -515,7 +553,10 @@ impl SecretBearing<'_> {
             for (at, entry) in entries.iter().enumerate() {
                 path.push(Step::Index(at));
                 if items.iter().any(is_secret) {
-                    found.push(path.clone());
+                    found.push(Place {
+                        path: path.clone(),
+                        nowhere: nothing_marks(&items),
+                    });
                 } else {
                     self.look_into(entry, &items, named, path, found);
                 }
@@ -524,13 +565,13 @@ impl SecretBearing<'_> {
         }
     }
 
-    /// Where each text a secret-bearing value holds stands: [`walked`](Self::walked), then the texts in what it
-    /// holds, and those of each `inline` secret whatever setting it is in.
-    fn texts(&self, config: &Map, named: bool) -> Vec<Path> {
+    /// Where each text a secret-bearing value holds stands: the places of [`walked`](Self::walked) that `wanted` takes,
+    /// then the texts in what each holds, and those of each `inline` secret whatever setting it is in.
+    fn texts(&self, config: &Map, named: bool, wanted: impl Fn(&Place) -> bool) -> Vec<Path> {
         let mut found = Vec::new();
-        for mut path in self.walked(config, named) {
-            if let Some(value) = value_at(config, &path) {
-                leaves(value, &mut path, &mut found);
+        for mut place in self.walked(config, named).into_iter().filter(wanted) {
+            if let Some(value) = value_at(config, &place.path) {
+                leaves(value, &mut place.path, &mut found);
             }
         }
         for mut path in inline_paths(config) {
@@ -551,15 +592,38 @@ impl SecretBearing<'_> {
     /// `config` with each secret-bearing literal replaced by [`REDACTED`], in lists and tables too; a reference
     /// stays.
     pub fn redact(&self, config: &mut Map) {
-        for path in self.texts(config, true) {
-            if let Some(value) = value_at_mut(config, &path) {
-                *value = Value::from(REDACTED);
-            }
-        }
+        hide(config, self.texts(config, true, |_| true));
+    }
+
+    /// [`redact`](Self::redact), but of a setting that [`leads_nowhere`], which stays: for a judgement of what is known
+    /// for a credential, never for showing.
+    pub fn redact_known(&self, config: &mut Map) {
+        hide(config, self.texts(config, true, |place| !place.nowhere));
+    }
+
+    /// The texts of `config` that [`redact`](Self::redact) hides only because their field [`leads_nowhere`], each by the
+    /// steps that lead to it.
+    pub fn nowhere_paths(&self, config: &Map) -> Vec<Vec<String>> {
+        let known = self.texts(config, true, |place| !place.nowhere);
+        self.texts(config, true, |place| place.nowhere)
+            .iter()
+            .filter(|path| !known.contains(path))
+            .map(|path| steps_of(path))
+            .collect()
+    }
+
+    /// The settings of `config` that [`leads_nowhere`], whatever each holds, by the steps that lead to it.
+    pub fn nowhere_fields(&self, config: &Map) -> Vec<Vec<String>> {
+        self.walked(config, true)
+            .iter()
+            .filter(|place| place.nowhere)
+            .map(|place| steps_of(&place.path))
+            .collect()
     }
 
     /// Replaces each reference in a secret-bearing field, or in the list or table it holds, with what `read` gives
-    /// for it; a literal stays. The values are in memory only, in texts that are wiped when they are dropped.
+    /// for it; a literal stays, and so does all that a field that [`leads_nowhere`] holds: of that, `resolve_named` reads
+    /// what a save moved out of the record. The values are in memory only, in texts that are wiped when they are dropped.
     ///
     /// # Errors
     ///
@@ -606,12 +670,13 @@ impl SecretBearing<'_> {
     /// table, or the position in a list as digits) and the text: the places [`SecretBearing::redact`] hides, read-only
     /// so no copy of a value is made. [`set_at`] takes such a path.
     pub fn literal_paths(&self, config: &Map) -> Vec<(Vec<String>, Zeroizing<String>)> {
-        self.paths(config, true)
+        literals_at(config, self.texts(config, true, |_| true))
     }
 
-    /// [`literal_paths`](Self::literal_paths) without the texts under a key that only its name says is a credential's.
+    /// [`literal_paths`](Self::literal_paths) without the texts under a key that only its name says is a credential's,
+    /// and without those of a field that [`leads_nowhere`].
     pub fn declared_literal_paths(&self, config: &Map) -> Vec<(Vec<String>, Zeroizing<String>)> {
-        self.paths(config, false)
+        literals_at(config, self.texts(config, false, |place| !place.nowhere))
     }
 
     /// The settings of `config` that hold a credential written in it, by the steps that lead to each: the places of
@@ -619,36 +684,93 @@ impl SecretBearing<'_> {
     pub fn literal_places(&self, config: &Map) -> Vec<Vec<String>> {
         let mut inline: Vec<Path> = inline_paths(config);
         let mut found: Vec<Path> = self
-            .texts(config, true)
+            .texts(config, true, |_| true)
             .into_iter()
             .filter(|path| !inline.iter().any(|inline| path.starts_with(inline)))
             .collect();
         found.append(&mut inline);
-        found
-            .iter()
-            .map(|path| path.iter().map(Step::text).collect())
-            .collect()
+        found.iter().map(|path| steps_of(path)).collect()
     }
 
-    fn paths(&self, config: &Map, named: bool) -> Vec<(Vec<String>, Zeroizing<String>)> {
-        self.texts(config, named)
+    /// [`literal_places`](Self::literal_places) as a finding names each: dotted below `place` (empty for the record
+    /// itself), and with why it counts where the setting [`leads_nowhere`].
+    pub fn told_places(&self, place: &str, config: &Map) -> Vec<String> {
+        let nowhere = self.nowhere_paths(config);
+        let below = if place.is_empty() { "" } else { "." };
+        self.literal_places(config)
             .into_iter()
-            .filter_map(|path| {
-                let text = value_at(config, &path).and_then(TryAsRef::<str>::try_as_ref)?;
-                Some((
-                    path.iter().map(Step::text).collect(),
-                    Zeroizing::new(text.to_owned()),
-                ))
+            .map(|path| {
+                let said = if nowhere.contains(&path) { NOWHERE } else { "" };
+                format!("{place}{below}{}{said}", path.join("."))
             })
             .collect()
     }
 
     /// The credential fields of `config` written as a literal, by name, so the report can list them.
     pub fn literals(&self, config: &Map) -> BTreeSet<String> {
-        self.texts(config, true)
+        self.texts(config, true, |_| true)
             .iter()
             .map(|path| field_of(path).to_owned())
             .collect()
+    }
+}
+
+/// What is said beside the name of a setting that counts as a credential only because it [`leads_nowhere`].
+pub const NOWHERE: &str = " (hidden: its provider's schema declares it by a reference that leads nowhere, so nothing says it is no secret)";
+
+fn steps_of(path: &[Step]) -> Vec<String> {
+    path.iter().map(Step::text).collect()
+}
+
+/// Puts [`REDACTED`] at each of `paths` in `config`.
+fn hide(config: &mut Map, paths: Vec<Path>) {
+    for path in paths {
+        if let Some(value) = value_at_mut(config, &path) {
+            *value = Value::from(REDACTED);
+        }
+    }
+}
+
+/// The text at each of `paths` in `config`, with the steps that lead to it.
+fn literals_at(config: &Map, paths: Vec<Path>) -> Vec<(Vec<String>, Zeroizing<String>)> {
+    paths
+        .iter()
+        .filter_map(|path| {
+            let text = value_at(config, path).and_then(TryAsRef::<str>::try_as_ref)?;
+            Some((steps_of(path), Zeroizing::new(text.to_owned())))
+        })
+        .collect()
+}
+
+/// The value the steps `path` lead to in `config`: a key of a table, or the position in a list as digits.
+fn value_of<'v>(config: &'v Map, path: &[String]) -> Option<&'v Value> {
+    let (first, rest) = path.split_first()?;
+    let mut at = config.get(first.as_str())?;
+    for step in rest {
+        at = match TryAsRef::<Map>::try_as_ref(at) {
+            Some(table) => table.get(step.as_str())?,
+            None => TryAsRef::<List>::try_as_ref(at)?.get(step.parse::<usize>().ok()?)?,
+        };
+    }
+    Some(at)
+}
+
+/// Puts back what `stored` holds at each of `paths` where `sent` has [`REDACTED`], as [`keep_redacted`] would put it: no
+/// other place of `sent` changes.
+pub fn keep_redacted_at(sent: &mut Map, stored: &Map, paths: &[Vec<String>]) {
+    let held: Vec<&Vec<String>> = paths
+        .iter()
+        .filter(|path| value_of(sent, path).is_some_and(is_held))
+        .collect();
+    if held.is_empty() {
+        return;
+    }
+    let mut kept = sent.clone();
+    keep_redacted(&mut kept, stored);
+    for path in held {
+        if let Some(value) = value_of(&kept, path) {
+            set_at(sent, path, value.clone());
+        }
     }
 }
 
@@ -1375,7 +1497,7 @@ mod tests {
     }
 
     /// A setting declared by a `$ref` is what the definition it leads to says, at any depth and through another
-    /// `$ref`; one that leads nowhere is a secret only where a mark stands beside it.
+    /// `$ref`; one that leads nowhere is a secret, whatever stands beside it.
     #[test]
     fn a_field_declared_by_a_reference_is_judged_by_what_it_leads_to() {
         let schema: Value = guatiao_serde::from_serde(json!({"type": "object", "properties": {
@@ -1388,6 +1510,7 @@ mod tests {
             "lost": {"$ref": "#/$defs/Nowhere"},
             "afar": {"$ref": "https://a.example/schema"},
             "marked": {"$ref": "#/$defs/Nowhere", "writeOnly": true},
+            "either": {"anyOf": [{"type": "string"}, {"$ref": "#/$defs/Nowhere"}]},
             "within": {"anyOf": [{"$ref": "#/$defs/Nowhere", "x-sensitive": true}, {"type": "null"}]}},
             "$defs": {"Hidden": {"type": "string", "writeOnly": true}, "Alias": {"$ref": "#/$defs/Hidden"},
                 "Shown": {"type": "string"},
@@ -1402,12 +1525,16 @@ mod tests {
             ("maybe", true),
             ("login", false),
             ("plain", false),
-            ("lost", false),
-            ("afar", false),
+            ("lost", true),
+            ("afar", true),
+            ("either", true),
             ("marked", true),
             ("within", true),
         ] {
-            assert_eq!(is_secret(&fields.find(key).unwrap()), secret, "{key}");
+            let field = fields.find(key).unwrap();
+            assert_eq!(is_secret(&field), secret, "{key}");
+            let nowhere = ["lost", "afar", "either"].contains(&key);
+            assert_eq!(leads_nowhere(&field), nowhere, "{key}");
         }
         assert!(matches!(in_place(&lists_schema()), Cow::Borrowed(_)));
 
@@ -1415,22 +1542,99 @@ mod tests {
             schemas: &[&schema],
             ..SecretBearing::default()
         };
-        let mut shown = map_of(json!({"pass": PLANTED, "again": PLANTED, "maybe": PLANTED,
-            "login": {"user": "ada", "pin": PLANTED}, "logins": [{"user": "bob", "pin": PLANTED}],
-            "plain": "a", "lost": "b", "afar": "c", "marked": PLANTED}));
+        // `under` is the recursive definition past its first turn: nothing describes what is in it.
+        let config = map_of(json!({"pass": PLANTED, "again": PLANTED, "maybe": PLANTED,
+            "login": {"user": "ada", "pin": PLANTED, "under": {"user": "eve", "under": {"user": PLANTED}}},
+            "logins": [{"user": "bob", "pin": PLANTED}],
+            "plain": "a", "lost": PLANTED, "afar": PLANTED, "either": PLANTED, "marked": PLANTED}));
+        let mut shown = config.clone();
         bearing.redact(&mut shown);
-        assert_eq!(texts_equal(&shown.clone().into(), PLANTED), 0, "{shown:?}");
-        assert_eq!(texts_equal(&shown.clone().into(), REDACTED), 6, "{shown:?}");
+        let whole: Value = shown.clone().into();
+        assert_eq!(texts_equal(&whole, PLANTED), 0, "{shown:?}");
+        assert_eq!(texts_equal(&whole, REDACTED), 11, "{shown:?}");
         for (path, text) in [
             (&["login", "user"][..], "ada"),
+            (&["login", "under", "user"], REDACTED),
             (&["plain"], "a"),
-            (&["lost"], "b"),
-            (&["afar"], "c"),
         ] {
             let path: Vec<String> = path.iter().map(|step| (*step).to_owned()).collect();
             let held = lookup(&shown, &path).and_then(TryAsRef::<str>::try_as_ref);
             assert_eq!(held, Some(text), "{path:?}");
         }
+        let mut nowhere: Vec<String> = bearing
+            .nowhere_paths(&config)
+            .iter()
+            .map(|path| path.join("."))
+            .collect();
+        nowhere.sort();
+        let lost = [
+            "afar",
+            "either",
+            "login.under.under.user",
+            "login.under.user",
+            "lost",
+        ];
+        assert_eq!(nowhere, lost);
+        let told = bearing.told_places("agent.a", &config);
+        assert_eq!(told.len(), 11, "{told:?}");
+        for told in told {
+            let named = lost
+                .iter()
+                .any(|path| told.starts_with(&format!("agent.a.{path} ")));
+            assert_eq!(told.contains("leads nowhere"), named, "{told}");
+        }
+    }
+
+    /// What a setting that leads nowhere holds is refused nowhere: a table with no reference in it is given as it is, one
+    /// that happens to look like a reference is not read, and it is compared, and put back, as any other setting.
+    #[test]
+    fn a_setting_that_leads_nowhere_is_given_and_judged_as_it_is_written() {
+        let schema: Value = guatiao_serde::from_serde(json!({"type": "object", "properties": {
+            "token": {"type": "string", "x-sensitive": true},
+            "lost": {"$ref": "#/$defs/Nowhere"},
+            "rows": {"type": "array", "items": {"$ref": "#/$defs/Nowhere"}}}}))
+        .unwrap();
+        let bearing = SecretBearing {
+            schemas: &[&schema],
+            ..SecretBearing::default()
+        };
+        let none = |_: &SecretRef| Err("nothing is read".to_owned());
+        for lost in [
+            json!({"address": "https://a.example"}),
+            json!({"provider": "file", "key": "k"}),
+            json!(7),
+        ] {
+            let config = map_of(json!({"token": PLANTED, "lost": lost, "rows": [lost]}));
+            let mut given = config.clone();
+            bearing.resolve(&mut given, &none).unwrap();
+            assert_eq!(Value::from(given), Value::from(config.clone()));
+            assert_eq!(
+                Value::from(bearing.as_given(&config)),
+                Value::from(config.clone())
+            );
+            assert_eq!(bearing.declared_literal_paths(&config).len(), 1);
+        }
+
+        // It may be the address another credential is sent to, so a change of it is one.
+        let stored = map_of(json!({"token": PLANTED, "lost": "https://a.example"}));
+        let moved = map_of(json!({"token": REDACTED, "lost": "https://b.example"}));
+        let changed = |sent: &Map| changed_beside_credentials(&[bearing], &[], sent, &stored, &[]);
+        assert_eq!(changed(&moved), ["lost"]);
+        let mut shown = stored.clone();
+        bearing.redact(&mut shown);
+        assert!(changed(&shown).is_empty());
+        let mut back = shown.clone();
+        keep_redacted_at(&mut back, &stored, &bearing.nowhere_paths(&shown));
+        assert_eq!(text(&back, "lost"), Some("https://a.example"));
+        assert_eq!(
+            text(&back, "token"),
+            Some(REDACTED),
+            "only the places given"
+        );
+        let mut known = stored.clone();
+        bearing.redact_known(&mut known);
+        assert_eq!(text(&known, "lost"), Some("https://a.example"));
+        assert_eq!(text(&known, "token"), Some(REDACTED));
     }
 
     fn lists_schema() -> guatiao::Value {

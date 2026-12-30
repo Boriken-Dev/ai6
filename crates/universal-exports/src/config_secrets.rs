@@ -8,8 +8,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ai6::StoredRecord;
 use ai6::directorates::m::provider_secrets::{
-    REDACTED, SecretBearing, Zeroizing, changed_beside_credentials, credential_name, declared,
-    held_paths, inline_places, is_inline, is_secret, keep_redacted_beside,
+    NOWHERE, REDACTED, SecretBearing, Zeroizing, changed_beside_credentials, credential_name,
+    declared, held_paths, inline_places, is_inline, is_secret, keep_redacted_at,
+    keep_redacted_beside,
 };
 use ai6::directorates::q::inline_seal::moved_secrets;
 use ai6::guatiao::schema::read::{FieldRef, Kind, SchemaRef};
@@ -222,7 +223,8 @@ fn settings_of(account: &Map) -> Option<&Map> {
 /// An account whose provider, kind or a setting that may say where a credential goes changed, while it keeps a
 /// stored one: by `<redacted>`, or by the reference to the secret the gateway moved it into, sent back as it is.
 /// `definition` is then as it was sent. A credential's own setting is not compared ([`pool_bearing`], as
-/// `reports` give the kinds).
+/// `reports` give the kinds), and one that is hidden only because its declaration leads nowhere is kept whatever
+/// changes ([`nowhere_kept`]).
 pub(crate) fn keep_redacted_pool(
     definition: &mut StoredRecord,
     pool: &str,
@@ -245,8 +247,24 @@ pub(crate) fn keep_redacted_pool(
             continue;
         };
         let at = format!("account.{name}.");
+        let bearing = pool_bearing(
+            named(before, "provider"),
+            named(before, "kind").unwrap_or_default(),
+            &[sent, settings],
+            reports,
+        );
+        let sent_kind = ai6::providers::account_kind_schema(
+            named(account, "provider"),
+            named(account, "kind").unwrap_or_default(),
+            reports,
+        );
+        let nowhere = nowhere_kept(
+            (&described_by(sent_kind.as_ref().as_slice()), sent),
+            (&described_by(bearing.schema.as_ref().as_slice()), settings),
+        );
         let credentials = held_paths(sent, &[])
             .into_iter()
+            .filter(|path| !nowhere.contains(path))
             .chain(
                 kept_moved
                     .iter()
@@ -258,12 +276,6 @@ pub(crate) fn keep_redacted_pool(
             .into_iter()
             .filter(|key| named(account, key) != named(before, key))
             .map(|key| format!("{at}{key}"));
-        let bearing = pool_bearing(
-            named(before, "provider"),
-            named(before, "kind").unwrap_or_default(),
-            &[sent, settings],
-            reports,
-        );
         let (credential_names, held) = if bearing.known {
             (bearing.listed, Vec::new())
         } else {
@@ -312,6 +324,84 @@ pub(crate) fn keep_redacted_pool(
         }
     }
     Ok(())
+}
+
+/// What `schemas` alone say of settings.
+fn described_by<'a>(schemas: &'a [&'a Value]) -> SecretBearing<'a> {
+    SecretBearing {
+        schemas,
+        ..SecretBearing::default()
+    }
+}
+
+/// The places of `sent` that hold `<redacted>` only because the declaration of their setting leads nowhere, in the
+/// settings sent and in those `stored` alike, dotted: what stands there was never said to be a credential, so a write
+/// that changes an address beside it keeps it.
+fn nowhere_kept(
+    (sent_by, sent): (&SecretBearing<'_>, &Map),
+    (stored_by, stored): (&SecretBearing<'_>, &Map),
+) -> Vec<String> {
+    let fields = stored_by.nowhere_fields(stored);
+    sent_by
+        .nowhere_paths(sent)
+        .into_iter()
+        .filter(|path| fields.iter().any(|field| path.starts_with(field)))
+        .map(|path| path.join("."))
+        .collect()
+}
+
+/// The settings of the providers `definition` holds that are hidden only because their declaration leads nowhere, by the
+/// keys and list positions that lead to each in the record: every such setting, or with `texts` each text in one.
+pub(crate) fn nowhere_places(
+    record: ai6::ConfigRecord,
+    definition: &StoredRecord,
+    reports: &ai6::providers::Reports,
+    texts: bool,
+) -> Vec<Vec<String>> {
+    let mut found = Vec::new();
+    each_bearing(
+        record,
+        &mut definition.clone(),
+        reports,
+        &mut |held, bearing| {
+            let places = if texts {
+                bearing.nowhere_paths(held.settings)
+            } else {
+                bearing.nowhere_fields(held.settings)
+            };
+            found.extend(
+                places
+                    .into_iter()
+                    .map(|path| [held.steps.clone(), path].concat()),
+            );
+        },
+    );
+    found
+}
+
+/// The settings of the pool `definition` that are hidden only because their declaration leads nowhere, as a finding
+/// names each below the pool's ID.
+pub(crate) fn nowhere_in_pool(
+    definition: &StoredRecord,
+    reports: &ai6::providers::Reports,
+) -> Vec<String> {
+    accounts(definition)
+        .filter_map(|(name, account)| {
+            let schema = ai6::providers::account_kind_schema(
+                named(account, "provider"),
+                named(account, "kind").unwrap_or_default(),
+                reports,
+            );
+            let found =
+                described_by(schema.as_ref().as_slice()).nowhere_paths(settings_of(account)?);
+            Some(
+                found
+                    .into_iter()
+                    .map(move |path| format!("{name}.{}{NOWHERE}", path.join("."))),
+            )
+        })
+        .flatten()
+        .collect()
 }
 
 /// The Guatiao kind of a safe house.
@@ -476,6 +566,23 @@ pub(crate) fn hide_credentials(
     hide_inline(definition);
 }
 
+/// [`hide_credentials`] but of a setting whose declaration leads nowhere, which stays: for a judgement of whose
+/// credentials a record holds, never for showing.
+pub(crate) fn hide_known_credentials(
+    record: ai6::ConfigRecord,
+    definition: &mut StoredRecord,
+    reports: &ai6::providers::Reports,
+) {
+    each_bearing(record, definition, reports, &mut |held, bearing| {
+        SecretBearing {
+            listed: &by_name(bearing.listed.to_vec()).0,
+            ..*bearing
+        }
+        .redact_known(held.settings);
+    });
+    hide_inline(definition);
+}
+
 /// The credentials written as a text in the settings of the providers `definition` holds, each by the keys and list
 /// positions that lead to it in the record: of the providers whose secrets a Station reads
 /// ([`READS_SECRETS`](ai6::providers::READS_SECRETS)) alone. Of a provider no host reports they are the texts whose
@@ -526,7 +633,8 @@ fn each_written(
 }
 
 /// The settings of `definition` that hold a credential written in the record, by the keys and list positions that lead
-/// to each: those of [`written_credentials`], and each `inline` secret as the setting it is.
+/// to each: those of [`written_credentials`], each `inline` secret as the setting it is, and with a setting whose
+/// declaration leads nowhere, that it does.
 pub(crate) fn credential_places(
     record: ai6::ConfigRecord,
     definition: &StoredRecord,
@@ -534,12 +642,7 @@ pub(crate) fn credential_places(
 ) -> Vec<String> {
     let mut found: BTreeSet<String> = inline_secrets(definition).into_iter().collect();
     each_written(record, definition, reports, &mut |held, bearing| {
-        found.extend(
-            bearing
-                .literal_places(held.settings)
-                .into_iter()
-                .map(|path| [held.steps.clone(), path].concat().join(".")),
-        );
+        found.extend(bearing.told_places(&held.steps.join("."), held.settings));
     });
     found.into_iter().collect()
 }
@@ -600,7 +703,8 @@ pub(crate) fn redact_reported(
 ///
 /// A place that sends `<redacted>` while its provider, or a setting that may say where a credential goes, changed.
 /// `definition` is then as it was sent. A credential's own setting is none of those: one the provider's schema
-/// marks, or, of a provider no host reports, one whose name says so.
+/// marks, or, of a provider no host reports, one whose name says so. A setting hidden only because its declaration leads
+/// nowhere is kept whatever changes, in an entry of a list too.
 pub(crate) fn keep_redacted_settings(
     record: ai6::ConfigRecord,
     definition: &mut StoredRecord,
@@ -620,6 +724,11 @@ pub(crate) fn keep_redacted_settings(
             }
         },
     );
+    let fields = nowhere_places(record, stored, reports, false);
+    let nowhere: Vec<Vec<String>> = nowhere_places(record, definition, reports, true)
+        .into_iter()
+        .filter(|path| fields.iter().any(|field| path.starts_with(field)))
+        .collect();
     let mut diverted = Diverted::default();
     let mut credentials_of: BTreeMap<String, Vec<String>> = BTreeMap::new();
     each_bearing(
@@ -667,8 +776,16 @@ pub(crate) fn keep_redacted_settings(
                 changed.extend(changed_beside_table(record, place, definition, stored));
                 changed
             };
+            let kept_anyway: Vec<String> = nowhere
+                .iter()
+                .filter_map(|path| path.strip_prefix(&held.steps[..]))
+                .map(|path| path.join("."))
+                .collect();
             diverted.note(
-                held_paths(held.settings, &held.own).into_iter().map(at),
+                held_paths(held.settings, &held.own)
+                    .into_iter()
+                    .filter(|path| !kept_anyway.contains(path))
+                    .map(at),
                 changed,
             );
         },
@@ -685,6 +802,12 @@ pub(crate) fn keep_redacted_settings(
             keep_redacted_beside(&[compared], held.settings, before);
         }
     });
+    if let (Some(sent), Some(stored)) = (
+        TryAsMut::<Map>::try_as_mut(definition.value_mut()),
+        TryAsRef::<Map>::try_as_ref(stored.value()),
+    ) {
+        keep_redacted_at(sent, stored, &nowhere);
+    }
     Ok(())
 }
 
@@ -913,7 +1036,7 @@ pub(crate) fn keep_inherited(
         own: &[],
     };
     let mut shown = kept;
-    bearing.redact(&mut shown);
+    bearing.redact_known(&mut shown);
     let at = |path: String| format!("workspace.settings.{path}");
     let mut changed: Vec<String> =
         changed_beside_credentials(&[bearing], &[], &after, &before, &[])

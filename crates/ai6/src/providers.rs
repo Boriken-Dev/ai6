@@ -7,7 +7,7 @@ use guatiao::{Alloc, FromValue, List, Map, TryAsMut, TryAsRef, Value};
 use guatiao_serde::SerdeValue;
 use serde::{Deserialize, Serialize};
 
-use crate::directorates::m::provider_secrets::{SecretBearing, in_place, is_secret};
+use crate::directorates::m::provider_secrets::{SecretBearing, in_place, is_secret, leads_nowhere};
 use crate::directorates::q::SecretProvider;
 use crate::provider_settings::ChosenSettings;
 
@@ -804,14 +804,15 @@ fn named_secret(value: &Value) -> bool {
 }
 
 /// The keys of `schema`, a kind's settings schema, that hold a credential: the properties it marks a secret
-/// ([`is_secret`]).
+/// ([`is_secret`]). A property that [`leads_nowhere`] is none: nothing says the provider reads a credential there, so its
+/// value stays a setting, hidden wherever the record is shown.
 #[must_use]
 pub fn credential_keys(schema: &Value) -> Vec<String> {
     SchemaRef::new(&in_place(schema))
         .map(|schema| {
             schema
                 .fields()
-                .filter(|field| is_secret(field))
+                .filter(|field| is_secret(field) && !leads_nowhere(field))
                 .map(|field| field.key().to_owned())
                 .collect()
         })

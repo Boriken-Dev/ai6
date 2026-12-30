@@ -19,7 +19,7 @@ use coqui_acp_api::{
 use coqui_acp_harness::LocalSpawner;
 use guatiao::schema::SchemaRef;
 
-use crate::directorates::m::provider_secrets::{in_place, is_secret};
+use crate::directorates::m::provider_secrets::{in_place, is_secret, leads_nowhere};
 use crate::directorates::q::Account;
 use crate::directorates::q::sign_in::SignedIn;
 use crate::provider_settings::ChosenSettings;
@@ -210,7 +210,8 @@ pub fn sign_in(
                     }
                 )));
             }
-            Some(field) if is_secret(&field) => {
+            // One that leads nowhere is asked as a value: only `--input` may give it.
+            Some(field) if is_secret(&field) && !leads_nowhere(&field) => {
                 return Err(SignInError::Input(format!(
                     "{key:?} is a secret: it is typed at the prompt and never given as `--input`, which shell history and process lists show"
                 )));
@@ -424,9 +425,9 @@ impl<I: BufRead + Send + 'static, O: Write + Send + 'static> LoginPrompter for T
             } else {
                 field.title()
             };
-            let secret = is_secret(&field);
-            let hidden = secret.then(self.hide);
-            let note = match (secret, hidden.as_ref().is_some_and(Hidden::is_hidden)) {
+            let shut = is_secret(&field);
+            let hidden = shut.then(self.hide);
+            let note = match (shut, hidden.as_ref().is_some_and(Hidden::is_hidden)) {
                 (false, _) => "",
                 (true, true) => " (hidden)",
                 (true, false) => " (not hidden)",
@@ -437,14 +438,15 @@ impl<I: BufRead + Send + 'static, O: Write + Send + 'static> LoginPrompter for T
             let mut line = String::new();
             let read = io.0.read_line(&mut line).map_err(|error| io_error(&error));
             drop(hidden);
-            if secret {
+            if shut {
                 writeln!(io.1).map_err(|error| io_error(&error))?;
             }
             if read? == 0 {
                 return Err(gone());
             }
             let answer = line.trim_end_matches(['\r', '\n']);
-            if secret {
+            // The provider reads a credential where its schema marks one, so an answer nothing describes is a value.
+            if shut && !leads_nowhere(&field) {
                 secrets.insert(field.key(), answer);
             } else {
                 values.insert(field.key(), answer);
@@ -463,5 +465,56 @@ impl<I: BufRead + Send + 'static, O: Write + Send + 'static> Terminal<I, O> {
     /// This prompter as the object a provider is handed.
     pub fn into_prompter(self) -> Object<dyn LoginPrompter> {
         self.into_object()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+    use std::sync::Arc;
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[derive(Clone, Default)]
+    struct Screen(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Screen {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// What a form asks by a reference that leads nowhere is typed unseen, and is answered as the value it was.
+    #[test]
+    fn an_answer_nothing_describes_is_hidden_and_stays_a_value() {
+        let screen = Screen::default();
+        let prompter = Terminal::new(
+            Cursor::new(b"ada\nplanted-pin\nplanted-lost\n".to_vec()),
+            screen.clone(),
+            || Hidden::restoring(Box::new(|| ())),
+        );
+        let schema = guatiao_serde::from_serde(json!({"type": "object", "properties": {
+            "user": {"type": "string"},
+            "pin": {"type": "string", "x-sensitive": true},
+            "lost": {"$ref": "#/$defs/Nowhere"}}}))
+        .unwrap();
+        let form = LoginForm::new("Sign in", schema);
+        let answer = prompter.ask(form).unwrap();
+        let values = ChosenSettings::from_value(&answer.values).unwrap();
+        assert_eq!(values.get_str("user"), Some("ada"));
+        assert_eq!(values.get_str("lost"), Some("planted-lost"));
+        assert!(!values.contains_key("pin"));
+        assert_eq!(answer.secrets.expose().keys().collect::<Vec<_>>(), ["pin"]);
+        let said = String::from_utf8(screen.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            said.contains("user: ") && said.contains("lost (hidden): "),
+            "{said}"
+        );
     }
 }

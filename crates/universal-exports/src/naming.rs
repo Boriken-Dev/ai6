@@ -22,7 +22,7 @@ use ai6::{
 };
 use axum::http::StatusCode;
 
-use crate::config_secrets::{hide_credentials, placeholders};
+use crate::config_secrets::{hide_known_credentials, placeholders};
 use crate::roster::{audit, may_read, stored_record, target_of};
 use crate::{ApiError, Gateway, resource_action_allowed};
 
@@ -702,12 +702,12 @@ fn judge_turn(
     // What a written record types is its writer's: only the credentials of the others count.
     let untyped = turn.after.mapped(record, |key, definition| {
         if changed((record, key)) {
-            hide_credentials(record, definition, reports);
+            hide_known_credentials(record, definition, reports);
         }
     });
     let values = |whole: &StoredRecord| {
         let mut shown = whole.clone();
-        hide_credentials(record, &mut shown, reports);
+        hide_known_credentials(record, &mut shown, reports);
         let typed = placeholders(whole);
         placeholders(&shown)
             .into_iter()
