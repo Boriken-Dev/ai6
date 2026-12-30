@@ -72,6 +72,7 @@ pub fn forget(registry: &dyn RegistryBackend, account: &AccountRef) -> io::Resul
     }
     registry.remove_sealed(&sealed_name(account))?;
     registry.change_login(account, &mut |state| *state = None)?;
+    registry.let_every_station_hold(account, false)?;
     Ok(true)
 }
 
@@ -119,9 +120,10 @@ pub fn describe(action: &LoginRequestAction) -> String {
     }
 }
 
-/// The login's state as the CLI shows it: one line, no contents.
-pub fn standing(login: &LoginState, now: f64) -> String {
-    let mut parts = vec![format!("sealed to {}", login.stations.join(", "))];
+/// The login's state as the CLI shows it: one line, no contents. `every`: it is for every certified Station.
+pub fn standing(login: &LoginState, every: bool, now: f64) -> String {
+    let who = if every { "every Station: " } else { "" };
+    let mut parts = vec![format!("sealed to {who}{}", login.stations.join(", "))];
     if let Some(end) = login.expires_at {
         parts.push(format!("ends in {}", span(end - now)));
     }

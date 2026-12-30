@@ -45,7 +45,7 @@ use crate::directorates::registry::bona_fides::{
 use crate::provider_settings::ChosenSettings;
 use crate::providers::{
     ACCOUNT_PROVIDER_KIND, AI6_ACCOUNT_PROVIDER_KIND, FoundLibrary, GUACARA_KIND, ProviderEntry,
-    lacks_an_address,
+    SignInEntry, lacks_an_address,
 };
 use crate::station::settings_status::{NoticeKind, SettingsNotice};
 
@@ -971,10 +971,54 @@ impl Plugins {
                     form,
                     schema_omitted: false,
                     account_kinds,
+                    sign_ins: self.sign_ins(provider.id(), provider.kinds()),
                     digest,
                 }
             })
             .collect()
+    }
+
+    /// The ways a person signs in through the provider `id`, which serves `kinds`.
+    fn sign_ins(&self, id: &str, kinds: &[String]) -> Vec<SignInEntry> {
+        let serves = |wanted: &str| kinds.iter().any(|kind| kind == wanted);
+        if serves(ACCOUNT_PROVIDER_KIND) {
+            crate::station::sign_in::of_provider(self, id)
+        } else if serves(<dyn AgentHandler>::NAME) {
+            crate::station::sign_in::of_harness(id, self.harness_found(id))
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The sign-in `method` of `service`, an account provider's or a harness's, as the catalogue reports it; a harness
+    /// `programs` names a program for is on this host.
+    #[cfg(feature = "publisher")]
+    pub(crate) fn sign_in(
+        &self,
+        service: &str,
+        method: &str,
+        programs: &crate::station::renewer::HarnessPrograms,
+    ) -> Option<SignInEntry> {
+        let harness = crate::station::renewer::Harness::named(service);
+        let offered = match harness {
+            Some(harness) => crate::station::sign_in::of_harness(
+                service,
+                programs.chosen(harness).is_some() || self.harness_found(service),
+            ),
+            None => crate::station::sign_in::of_provider(self, service),
+        };
+        offered.into_iter().find(|entry| entry.id == method)
+    }
+
+    /// Whether the program the handler `id` starts is on this host.
+    fn harness_found(&self, id: &str) -> bool {
+        self.handler(id, None)
+            .ok()
+            .and_then(|built| built.program().ok().flatten())
+            .is_some_and(|program| {
+                crate::directorates::section_00::programs::find_program(&program, &BTreeMap::new())
+                    .is_some()
+            })
     }
 
     /// Returns the AgentHandler providers and their reported availability.
@@ -987,23 +1031,11 @@ impl Plugins {
     /// program is a file this process's `PATH` (or its own path) reaches. A handler that needs
     /// configuration before it can be built, or names no program, is not one.
     pub fn harnesses_found(&self) -> Vec<String> {
-        let environment = BTreeMap::new();
         let mut found: Vec<String> = self
             .handlers()
             .into_iter()
             .filter(|handler| handler.unavailable.is_none())
-            .filter(|handler| {
-                self.handler(&handler.id, None)
-                    .ok()
-                    .and_then(|built| built.program().ok().flatten())
-                    .is_some_and(|program| {
-                        crate::directorates::section_00::programs::find_program(
-                            &program,
-                            &environment,
-                        )
-                        .is_some()
-                    })
-            })
+            .filter(|handler| self.harness_found(&handler.id))
             .map(|handler| handler.id)
             .collect();
         found.sort();

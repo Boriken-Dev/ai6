@@ -292,6 +292,7 @@ backend_tests!(
     a_named_station_opens_and_a_run_home_holds_the_login,
     a_harness_renewal_goes_back_and_reaches_the_other_station,
     an_older_renewed_copy_never_replaces_a_newer_one,
+    a_renewed_copy_is_kept_when_only_the_holders_changed_meanwhile,
     a_station_that_died_with_a_renewed_copy_writes_it_when_it_returns,
     a_station_that_died_with_a_copy_made_stale_loses_it,
     a_harness_that_was_refused_does_not_replace_the_login_and_its_home_is_put_back,
@@ -429,6 +430,30 @@ fn an_older_renewed_copy_never_replaces_a_newer_one(store: &dyn Store) {
     let synced = run_b.sync(&b, Some(3), NOW).unwrap();
     assert!(matches!(synced, Synced::Restored(3, _)), "{synced:?}");
     assert_eq!(refresh_in_home(&home_b), "r2");
+}
+
+fn a_renewed_copy_is_kept_when_only_the_holders_changed_meanwhile(store: &dyn Store) {
+    let registry = store.handle();
+    let (a, b) = (station(&registry, "a"), station(&registry, "b"));
+    let root = tempfile::tempdir().unwrap();
+    add(&a, root.path(), NOW + 100.0, &["a"]);
+    let home = root.path().join("a");
+    let mut run = RunLogin::materialize(&a, &reference(), &files(), &home).unwrap();
+    let name = sealed_name(&reference());
+    assert_eq!(
+        a.add_station(&name, &Recipient::named("b"), NOW).unwrap(),
+        2
+    );
+    // The renewed login says no end, so nothing but the unchanged files tells it is the newer one.
+    std::fs::write(
+        home.join(FILE),
+        "{\"access_token\":\"x\",\"refresh_token\":\"renewed\"}",
+    )
+    .unwrap();
+    assert_eq!(run.sync(&a, Some(2), NOW).unwrap(), Synced::Renewed(3));
+    let other = root.path().join("b");
+    RunLogin::materialize(&b, &reference(), &files(), &other).unwrap();
+    assert_eq!(refresh_in_home(&other), "renewed");
 }
 
 fn a_station_that_died_with_a_renewed_copy_writes_it_when_it_returns(store: &dyn Store) {

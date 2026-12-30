@@ -175,9 +175,10 @@ pub use directorates::m::theaters::{
     is_sha256_pin,
 };
 pub use directorates::m::unex_limits::{
-    ControlLimits, LoginTable, TextLimits, UnexAttachLimits, UnexGatewayLimits, UnexLiaisonLimits,
-    UnexLimits, UnexMovedCredentialLimits, UnexNegotiate, UnexPairingLimits, UnexRelayLimits,
-    UnexSearchLimits, UnexSecretPromptLimits, UnexTimelineLimits,
+    ControlLimits, LoginTable, TextLimits, UnexAccountSignInLimits, UnexAttachLimits,
+    UnexGatewayLimits, UnexLiaisonLimits, UnexLimits, UnexMovedCredentialLimits, UnexNegotiate,
+    UnexPairingLimits, UnexRelayLimits, UnexSearchLimits, UnexSecretPromptLimits,
+    UnexTimelineLimits,
 };
 pub use directorates::m::vetting::{
     CHIEF_OF_STAFF_ROLE, DEFAULT_MAX_BRIEF_BYTES, DEFAULT_MAX_PER_HOUR,
@@ -269,8 +270,8 @@ pub use directorates::registry::assistant_log::{
 pub use directorates::registry::backend::{
     AccessTokenStore, AccountStore, AgentRecordStore, AgentRoleStore, ApprovalStore,
     AssistantLogStore, AuditStore, BriefStore, CableStore, ClearanceStore, Limited, LogbookStore,
-    QuarantineStore, RegistryBackend, RunContextStore, RunStore, SealedStore, SleeperStore,
-    SourceStore, StationStore, TimelineStore, UsageStore, VettingStore,
+    LoginReachStore, QuarantineStore, RegistryBackend, RunContextStore, RunStore, SealedStore,
+    SleeperStore, SourceStore, StationStore, TimelineStore, UsageStore, VettingStore,
 };
 pub use directorates::registry::bona_fides::{
     LibraryPin, Origin, PinCheck, PinSet, PluginProfile, Provenance, PublisherKey, Require,

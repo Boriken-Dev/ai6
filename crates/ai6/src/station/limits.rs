@@ -219,6 +219,7 @@ impl StationLimits {
                 "accounts.login_read_timeout",
                 self.accounts.login_read_timeout,
             ),
+            ("accounts.sign_in_timeout", self.accounts.sign_in_timeout),
             ("overlays.copy_timeout", self.overlays.copy_timeout),
             ("overlays.tools_timeout", self.overlays.tools_timeout),
             ("charges.unanswered_window", self.charges.unanswered_window),
@@ -962,6 +963,11 @@ pub struct AccountLimits {
     #[schema(title = "Longest account login")]
     #[map(default = AccountLimits::default().login_timeout)]
     pub login_timeout: Seconds,
+    /// Seconds a person's sign-in to an account may take from its start to its end, more than 0; past them it ends and
+    /// nothing is kept. A one-time code is good for 15 minutes at Codex.
+    #[schema(title = "Longest sign-in of a person")]
+    #[map(default = AccountLimits::default().sign_in_timeout)]
+    pub sign_in_timeout: Seconds,
     /// Seconds between this Station's looks at the models each account and route may use; 0 never
     /// looks on its own.
     #[schema(title = "Look at the models every")]
@@ -1130,6 +1136,7 @@ impl Default for AccountLimits {
             claim_ttl: Seconds(crate::directorates::registry::store::DEFAULT_LEASE),
             limit_horizon: Seconds::new(8 * DAY),
             login_timeout: Seconds::new(60),
+            sign_in_timeout: Seconds::new(900),
             models_every: Seconds::new(3_600),
             model_probes: Limit::at(4),
             model_probe_timeout: TimeLimit::secs(20),

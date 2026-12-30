@@ -370,6 +370,7 @@ impl FakeLink {
             registered: None,
         };
         match request {
+            Publish::LoginMoved(_) => status("202 Accepted"),
             Publish::Register(registration) => {
                 let answer =
                     held_register(runs, stated, &serde_json::to_value(&registration).unwrap());

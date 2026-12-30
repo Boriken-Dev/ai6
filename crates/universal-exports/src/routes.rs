@@ -714,6 +714,8 @@ impl Gateway {
             .route("/v1/user/charges/{scope}/wake", post(charges::wake))
             .route("/v1/user/charges/{scope}/restart", post(charges::restart))
             .route("/v1/socket/attach", get(run_attach::socket))
+            .route("/v1/socket/sign-in", get(account_sign_in::socket))
+            .route("/v1/user/sign-in/services", get(account_sign_in::services))
             .route("/v1/station/hub/next", get(run_attach::next))
             .route("/v1/station/hub/frames", post(run_attach::frames))
             .route("/v1/station/assistant/next", get(moneypenny::next))

@@ -307,7 +307,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod gateway_tests {
+pub(super) mod gateway_tests {
     //! Routes with a model check, against loopback stand-ins for a gateway: no model is asked and
     //! no quota is spent.
 
@@ -732,12 +732,19 @@ mod gateway_tests {
     /// What the process logged since the test installed its subscriber.
     #[cfg(feature = "cli")]
     #[derive(Clone, Default)]
-    struct Logged(Arc<Mutex<Vec<u8>>>);
+    pub(in crate::station::server) struct Logged(Arc<Mutex<Vec<u8>>>);
+
+    #[cfg(feature = "cli")]
+    impl Logged {
+        pub(in crate::station::server) fn text(&self) -> String {
+            String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+        }
+    }
 
     /// Every log line of this test process, from every thread: the subscriber is the process's
     /// own, installed once, so a line cannot be missed for want of a scope on its thread.
     #[cfg(feature = "cli")]
-    fn logged() -> &'static Logged {
+    pub(in crate::station::server) fn logged() -> &'static Logged {
         static LOGGED: std::sync::OnceLock<Logged> = std::sync::OnceLock::new();
         LOGGED.get_or_init(|| {
             let logged = Logged::default();

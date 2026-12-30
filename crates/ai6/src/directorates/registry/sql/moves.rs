@@ -28,10 +28,10 @@ use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in}
 use super::{
     access_tokens, account_logins, accounts, agents, api_keys, approvals, assistant_log, audit,
     brief_rows, cables, charges, contexts, final_reports, holds, ledgers, lifetimes, logbook,
-    mission_book, mission_waits, proposals, quarantines, records_1, records_2, records_3,
-    records_4, records_5, records_account_logins, records_lifetimes, records_mission_waits,
-    records_referrals, records_stops, referrals, report_rows, runs, sleepers, source_cursors,
-    stops, timeline, usage,
+    login_reach, mission_book, mission_waits, proposals, quarantines, records_1, records_2,
+    records_3, records_4, records_5, records_account_logins, records_lifetimes,
+    records_login_reach, records_mission_waits, records_referrals, records_stops, referrals,
+    report_rows, runs, sleepers, source_cursors, stops, timeline, usage,
 };
 
 /// The last schema version whose families were all text.
@@ -382,13 +382,14 @@ pub(super) fn run(
 
 /// The tables that came without a schema version of their own, each with its record schema, in the
 /// order they came: a reader of a database no start of this build has opened may lack the last.
-fn later_schemas() -> io::Result<[(&'static str, RecordSchema); 5]> {
+fn later_schemas() -> io::Result<[(&'static str, RecordSchema); 6]> {
     Ok([
         (stops::TABLE_NAME, records_stops()?),
         (lifetimes::TABLE_NAME, records_lifetimes()?),
         (account_logins::TABLE_NAME, records_account_logins()?),
         (mission_waits::TABLE_NAME, records_mission_waits()?),
         (referrals::TABLE_NAME, records_referrals()?),
+        (login_reach::TABLE_NAME, records_login_reach()?),
     ])
 }
 
@@ -1074,9 +1075,10 @@ mod tests {
             account_logins::TABLE_NAME,
             mission_waits::TABLE_NAME,
             referrals::TABLE_NAME,
+            login_reach::TABLE_NAME,
         ];
         let without = names(schemas_without(&later).unwrap());
-        assert_eq!(all.len(), 11, "{all:?}");
+        assert_eq!(all.len(), 12, "{all:?}");
         assert_eq!(all[0], "ai6_records_1", "the first is the store's own");
         assert_eq!(
             all[6..],
@@ -1085,7 +1087,8 @@ mod tests {
                 "ai6_records_lifetimes",
                 "ai6_records_account_logins",
                 "ai6_records_mission_waits",
-                "ai6_records_referrals"
+                "ai6_records_referrals",
+                "ai6_records_login_reach"
             ],
             "the tables a reader may find missing are the last"
         );

@@ -138,6 +138,9 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "secret_prompts.message_bytes" = { expect = "at_least", value = "81920", note = "Largest prompt answer: a value above 81920, or no bound, lets more through than the default does" }
 "relay.mail_ttl" = { expect = "at_least", value = "60s", note = "Mail waits: a value above 60s, or no bound, lets more through than the default does" }
 "moved_credentials.remove_attempts" = { expect = "at_least", value = "5", note = "Removals asked before giving up: a value above 5, or no bound, lets more through than the default does" }
+"account_sign_ins.away" = { expect = "at_least", value = "300s", note = "A sign-in waits for its person: a value above 300s, or no bound, lets more through than the default does" }
+"account_sign_ins.per_person" = { expect = "at_least", value = "4", note = "Sign-ins of one person: a value above 4, or no bound, lets more through than the default does" }
+"account_sign_ins.message_bytes" = { expect = "at_least", value = "65536", note = "Largest message of a sign-in: a value above 65536, or no bound, lets more through than the default does" }
 "negotiate.max_ttl" = { expect = "at_least", value = "none", note = "Longest first token: a value above none, or no bound, lets more through than the default does" }
 "negotiate.context_seconds" = { expect = "at_least", value = "30s", note = "A second round trip waits: a value above 30s, or no bound, lets more through than the default does" }
 "negotiate.header_bytes" = { expect = "at_least", value = "90000", note = "Longest ticket header: a value above 90000, or no bound, lets more through than the default does" }

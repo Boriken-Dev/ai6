@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::directorates::m::provider_secrets::{SecretBearing, in_place, is_secret, leads_nowhere};
 use crate::directorates::q::SecretProvider;
 use crate::provider_settings::ChosenSettings;
+use crate::wire::sign_in::SignInKeeps;
 
 /// One loaded provider as a Station reports it: what it serves, and the schema and form of its
 /// configuration, so a person can configure it without the app knowing its kind.
@@ -44,6 +45,10 @@ pub struct ProviderEntry {
     /// says why).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub account_kinds: Vec<AccountKindEntry>,
+    /// The ways a person adds an account through it from their own screen: an account provider's sign-ins, and for the
+    /// handler of a harness that signs people in itself (Claude Code, Codex), that harness's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sign_ins: Vec<SignInEntry>,
     /// `sha256:HEX` of this entry's schema, form and account kinds, to tell a changed provider
     /// without reading them.
     pub digest: String,
@@ -112,6 +117,34 @@ pub struct AccountKindLogin {
     /// The schema of what it asks first; absent when it asks nothing or the entry was shortened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<SerdeValue>,
+}
+
+/// A way to sign in that a Station can run for a person who is somewhere else.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SignInEntry {
+    /// The method's ID.
+    pub id: String,
+    /// Its name for people.
+    pub title: String,
+    /// What it does, for people.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// The steps it takes, as its provider names them (`open_url`, `user_code`, `ask`, `paste_code`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<String>,
+    /// The schema of what it asks before it runs; absent when it asks nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<SerdeValue>,
+    /// The kind of account it makes.
+    pub kind: String,
+    /// The handlers a pool of its accounts may be for.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub handlers: Vec<String>,
+    /// How what it makes is kept.
+    pub keeps: SignInKeeps,
+    /// Why this Station cannot run it now, when it cannot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
 }
 
 /// A provider library a Station found on its plugin paths and did not load, because its pin set
@@ -1048,6 +1081,7 @@ mod tests {
             form: None,
             schema_omitted: false,
             account_kinds: Vec::new(),
+            sign_ins: Vec::new(),
             digest: String::new(),
         }
     }

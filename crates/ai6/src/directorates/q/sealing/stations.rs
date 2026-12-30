@@ -13,7 +13,7 @@
 //! publishes itself. A scope key is wrapped, a request sealed and M's key sealed only to the key a
 //! certificate names.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -315,6 +315,45 @@ impl StationIdentity {
     }
 }
 
+/// Every Station that may hold a value kept for all of them ([`Vault::every_station`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EveryStation {
+    /// Each with the public key it is sealed to.
+    keys: BTreeMap<String, String>,
+    /// Nobody checked a certificate, so none is known to be withdrawn and nobody is dropped.
+    only_adds: bool,
+    /// The Registry holds certificates and this Station's trust checks none: who holds a value is left to the
+    /// Stations that do, so that the two do not undo each other.
+    unchecked: bool,
+}
+
+impl EveryStation {
+    /// The Stations, by name.
+    #[must_use]
+    pub fn recipients(&self) -> Vec<Recipient> {
+        self.keys.keys().map(Recipient::named).collect()
+    }
+}
+
+/// What sealing a value to every certified Station changes ([`Vault::reach`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reach {
+    /// The Stations it is sealed to anew, or under a new key.
+    pub added: Vec<String>,
+    /// The Stations it is no longer sealed to.
+    pub dropped: Vec<String>,
+    revision: u64,
+    keys: BTreeMap<String, String>,
+}
+
+impl Reach {
+    /// The Stations it is sealed to after.
+    #[must_use]
+    pub fn stations(&self) -> BTreeSet<String> {
+        self.keys.keys().cloned().collect()
+    }
+}
+
 /// What a Station carries a Run's secret prompts with: its prompt key, the certificate that
 /// names it, and what it checks a claimant's device against.
 pub struct PromptParts {
@@ -405,6 +444,125 @@ impl Vault {
             self.accept_certificate(&held.certificate)?;
         }
         Ok(public)
+    }
+
+    /// Every Station that may hold a value kept for all of them, each with the key it is sealed to: those whose
+    /// certificate holds now. A trust that takes [uncertified
+    /// Stations](super::TrustBuilder::uncertified_stations) reads the names of the certificates when the Registry
+    /// holds any, else this Station and those checked in with a key.
+    ///
+    /// # Errors
+    ///
+    /// The Registry's, or a revocation that cannot be read: neither says who holds a certificate, so nobody is left
+    /// out for it.
+    pub fn every_station(&self) -> Result<EveryStation, VaultError> {
+        let now = self.trust_time();
+        let mut names: BTreeSet<String> = self
+            .registry
+            .sealed_names_with_prefix(STATION_PREFIX)?
+            .iter()
+            .filter_map(|name| name.strip_prefix(STATION_PREFIX))
+            .map(str::to_owned)
+            .collect();
+        let uncertified = self.trust.accepts_uncertified_stations();
+        let certificates = !names.is_empty();
+        if uncertified && !certificates {
+            let within = self.registry.limits().stations.gone_dark_after.0;
+            names.extend(
+                self.registry
+                    .stations(within)?
+                    .iter()
+                    .map(|record| record.station().to_owned()),
+            );
+            names.insert(self.station.clone());
+        }
+        let mut keys = BTreeMap::new();
+        for station in names {
+            match self.certified_key(&Recipient::named(&station), false, now) {
+                Ok(key) => {
+                    keys.insert(station, key.to_text());
+                }
+                Err(
+                    VaultError::Uncertified(..)
+                    | VaultError::NoKey(_)
+                    | VaultError::Unverified(_)
+                    | VaultError::Rollback(_),
+                ) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(EveryStation {
+            keys,
+            only_adds: uncertified,
+            unchecked: uncertified && certificates,
+        })
+    }
+
+    /// What sealing `name` to `every` Station would change; `None` when it changes nothing, or when this Station is not
+    /// the one to do it: it holds no copy, or no certificate of its own that holds, or it checks no certificate where
+    /// the Registry has some.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`open`](Self::open).
+    pub fn reach(&self, name: &str, every: &EveryStation) -> Result<Option<Reach>, VaultError> {
+        if every.unchecked || !every.keys.contains_key(&self.station) {
+            return Ok(None);
+        }
+        let Some(record) = self.registry.sealed_value(name)? else {
+            return Ok(None);
+        };
+        if !record.copies.contains_key(&self.station) {
+            return Ok(None);
+        }
+        let held: BTreeMap<String, String> = record
+            .copies
+            .iter()
+            .map(|(station, copy)| (station.clone(), copy.key.clone()))
+            .collect();
+        let mut keys = if every.only_adds {
+            held.clone()
+        } else {
+            BTreeMap::new()
+        };
+        keys.extend(every.keys.clone());
+        if keys == held {
+            return Ok(None);
+        }
+        Ok(Some(Reach {
+            added: keys
+                .iter()
+                .filter(|(station, key)| held.get(*station) != Some(*key))
+                .map(|(station, _)| station.clone())
+                .collect(),
+            dropped: held
+                .into_keys()
+                .filter(|station| !keys.contains_key(station))
+                .collect(),
+            revision: record.revision,
+            keys,
+        }))
+    }
+
+    /// Seals `name` as `reach` says, when it is still at the revision that was looked at.
+    ///
+    /// # Errors
+    ///
+    /// [`VaultError::Conflict`] when it moved; those of [`open`](Self::open).
+    pub fn extend_to(&self, name: &str, reach: &Reach, now: f64) -> Result<u64, VaultError> {
+        let current = self.open(name)?;
+        if current.revision != reach.revision {
+            return Err(VaultError::Conflict {
+                held: Some(current.revision),
+            });
+        }
+        self.write(
+            name,
+            &current.value,
+            &reach.keys,
+            SealedExpect::Revision(current.revision),
+            now,
+        )
     }
 
     /// This Station's certificate that holds now for its own keys, newest serial first: the one in

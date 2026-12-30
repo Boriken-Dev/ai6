@@ -43,6 +43,8 @@ pub struct UnexLimits {
     pub relay: UnexRelayLimits,
     /// `[moved_credentials]`: the sweep of credentials the gateway moved out of pool records.
     pub moved_credentials: UnexMovedCredentialLimits,
+    /// `[account_sign_ins]`: sign-ins to pool accounts that people run from their screen.
+    pub account_sign_ins: UnexAccountSignInLimits,
     /// `[negotiate]`: single sign-on with the browser's own Kerberos ticket.
     pub negotiate: UnexNegotiate,
 }
@@ -1268,6 +1270,50 @@ impl Default for UnexMovedCredentialLimits {
     }
 }
 
+/// `[account_sign_ins]`: sign-ins to pool accounts that a Station runs for a person at their screen.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
+#[map(deny_unknown_fields)]
+pub struct UnexAccountSignInLimits {
+    /// Seconds a sign-in goes on with no screen of its person connected, before it is ended and leaves nothing; `none`
+    /// leaves it to the Station's own time limit (`[accounts] sign_in_timeout`).
+    #[schema(title = "A sign-in waits for its person")]
+    #[map(default = UnexAccountSignInLimits::default().away)]
+    #[builder(rank = "descending")]
+    pub away: TimeLimit,
+    /// Seconds the end of a sign-in can still be read by the person who started it, so that a screen that comes back
+    /// learns how it went.
+    #[schema(title = "How a sign-in ended is kept")]
+    #[map(default = UnexAccountSignInLimits::default().kept)]
+    pub kept: Seconds,
+    /// Sign-ins one person may have under way at once, at least 1.
+    #[schema(title = "Sign-ins of one person")]
+    #[map(default = UnexAccountSignInLimits::default().per_person)]
+    #[builder(rank = "descending")]
+    pub per_person: Limit,
+    /// Seconds a sign-in waits for its Station to take it up, more than 0; past it it never starts.
+    #[schema(title = "A Station takes a sign-in up within")]
+    #[map(default = UnexAccountSignInLimits::default().take_wait)]
+    pub take_wait: Seconds,
+    /// Bytes of one message of a person's connection, which holds a filled form at most.
+    #[schema(title = "Largest message of a sign-in", format = "bytes")]
+    #[map(default = UnexAccountSignInLimits::default().message_bytes)]
+    #[builder(rank = "descending")]
+    pub message_bytes: Limit,
+}
+
+impl Default for UnexAccountSignInLimits {
+    fn default() -> Self {
+        Self {
+            away: TimeLimit::secs(300),
+            kept: Seconds::new(120),
+            per_person: Limit::at(4),
+            take_wait: Seconds::new(30),
+            message_bytes: Limit::at(64 * KIB),
+        }
+    }
+}
+
 /// `[negotiate]`: `POST /v1/auth/negotiate`, where a client signs in with the Kerberos ticket its machine already
 /// holds. It answers when `authenticators` names a provider that negotiates, and the sign-in policy judges it as it does
 /// a password.
@@ -1604,6 +1650,16 @@ impl UnexLimits {
             return Err("moved_credentials.mark_tries: at least 1".to_owned());
         }
         at_least_one(
+            "account_sign_ins",
+            &[
+                ("per_person", self.account_sign_ins.per_person),
+                ("message_bytes", self.account_sign_ins.message_bytes),
+            ],
+        )?;
+        if self.account_sign_ins.take_wait.0.is_zero() {
+            return Err("account_sign_ins.take_wait: more than 0".to_owned());
+        }
+        at_least_one(
             "negotiate",
             &[("header_bytes", self.negotiate.header_bytes)],
         )?;
@@ -1673,6 +1729,7 @@ mod tests {
             secret_prompts: limits.secret_prompts.clone(),
             relay: limits.relay.clone(),
             moved_credentials: limits.moved_credentials.clone(),
+            account_sign_ins: limits.account_sign_ins.clone(),
             negotiate: limits.negotiate.clone(),
             ..UnexRecord::default()
         };

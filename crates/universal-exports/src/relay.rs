@@ -328,20 +328,41 @@ impl RelayKey {
 }
 
 /// A frame in mail is base64 text, not an array of numbers.
-mod frame_text {
+pub(crate) mod frame_text {
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD;
     use serde::{Deserialize, Deserializer, Serializer};
 
-    pub(super) fn serialize<S: Serializer>(frame: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+    pub(crate) fn serialize<S: Serializer>(frame: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&STANDARD.encode(frame))
     }
 
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+    pub(crate) fn deserialize<'de, D: Deserializer<'de>>(
         deserializer: D,
     ) -> Result<Vec<u8>, D::Error> {
         let text = String::deserialize(deserializer)?;
         STANDARD.decode(text).map_err(serde::de::Error::custom)
+    }
+}
+
+/// A guatiao value in its wire form that may hold what a person typed: its `Debug` says how long it is alone.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Sealed(#[serde(with = "frame_text")] Vec<u8>);
+
+impl Sealed {
+    pub(crate) fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for Sealed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "[{} bytes]", self.0.len())
     }
 }
 
@@ -440,6 +461,25 @@ pub enum MailBody {
         /// The command for the Station's hub.
         command: ai6::directorates::section_00::hub::HubCommand,
     },
+    /// The login of an account is another than it was, for a Station that holds it: mailed to `accounts:<id>`.
+    LoginMoved {
+        /// The account.
+        account: ai6::AccountRef,
+    },
+    /// A sign-in to an account a person started, for the Station that runs it: mailed to `accounts:<id>`.
+    SignInStart {
+        /// The sign-in.
+        id: String,
+        /// The `ai6::wire::sign_in::SignInOrder`, which may hold what a person typed.
+        order: Sealed,
+    },
+    /// What the person said to a sign-in under way: mailed to `accounts:<id>`.
+    SignInWord {
+        /// The sign-in.
+        id: String,
+        /// The `ai6::wire::sign_in::SignInWord`, which may hold a code, a password or a key.
+        word: Sealed,
+    },
 }
 
 impl MailBody {
@@ -462,6 +502,9 @@ impl MailBody {
         "run_wanted",
         "run_have",
         "hub_command",
+        "login_moved",
+        "sign_in_start",
+        "sign_in_word",
         "probe",
         "echo",
     ];
@@ -484,6 +527,9 @@ impl MailBody {
         "run_wanted",
         "run_have",
         "hub_command",
+        "login_moved",
+        "sign_in_start",
+        "sign_in_word",
     ];
 
     /// The word the mail is filed under.
@@ -502,6 +548,9 @@ impl MailBody {
             Self::RunWanted { .. } => "run_wanted",
             Self::RunHave { .. } => "run_have",
             Self::HubCommand { .. } => "hub_command",
+            Self::LoginMoved { .. } => "login_moved",
+            Self::SignInStart { .. } => "sign_in_start",
+            Self::SignInWord { .. } => "sign_in_word",
             #[cfg(test)]
             Self::Probe { .. } => "probe",
             #[cfg(test)]
