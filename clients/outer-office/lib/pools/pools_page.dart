@@ -13,7 +13,10 @@ import '../routes/oo_scope.dart';
 import '../settings/oo_config.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
+import 'account_sign_ins.dart';
+import 'add_account.dart';
 import 'models_section.dart';
+import 'sign_in_messages.dart';
 import '../shell/oo_empty.dart';
 import '../shell/oo_freshness.dart';
 import '../shell/oo_link.dart';
@@ -197,12 +200,6 @@ class PoolLogin {
       'Waiting for a Station holding the login: ${request.label}',
   ];
 
-  /// Why the login needs a person.
-  String? get needsPersonLabel => switch (needsPerson) {
-    final why? => '${PoolAccountState.needsPerson.word}: $why.',
-    null => null,
-  };
-
   /// What introduces [needsPersonCommand], drawn as a line that can be copied.
   String? get needsPersonRun => needsPersonCommand == null
       ? null
@@ -270,6 +267,8 @@ class PoolAccountSummary {
     required this.account,
     required this.handler,
     required this.kind,
+    this.provider,
+    this.signInNeeded,
     required this.active,
     this.otherRuns = 0,
     this.maxConcurrent,
@@ -284,6 +283,12 @@ class PoolAccountSummary {
   final String account;
   final String handler;
   final String kind;
+
+  /// The account provider that keeps the kind; null for a harness's own login.
+  final String? provider;
+
+  /// Why a person must sign it in again, when its provider refused what it holds.
+  final String? signInNeeded;
 
   /// This Operation's Missions whose Runs use it now.
   final List<String> active;
@@ -309,6 +314,8 @@ class PoolAccountSummary {
         account: json['account'] as String,
         handler: json['handler'] as String,
         kind: json['kind'] as String,
+        provider: json['provider'] as String?,
+        signInNeeded: json['sign_in_needed'] as String?,
         active: [
           for (final claim in json['active'] as List<dynamic>)
             (claim as Map<String, dynamic>)['mission_id'] as String,
@@ -330,6 +337,17 @@ class PoolAccountSummary {
           _ => null,
         },
       );
+
+  /// The service it is signed in to: its provider, or the harness whose login it is.
+  String get service => provider ?? handler;
+
+  /// Why it needs a person, when it does.
+  String? get needsPerson => login?.needsPerson ?? signInNeeded;
+
+  String? get needsPersonLabel => switch (needsPerson) {
+    final why? => '${PoolAccountState.needsPerson.word}: $why.',
+    null => null,
+  };
 
   /// `1/2 Runs`, or `1 Run` without a limit.
   String get runs {
@@ -388,7 +406,7 @@ enum PoolAccountState {
 
   /// A login that needs a person says so whether or not the account is also limited.
   static PoolAccountState of(PoolAccountSummary account) =>
-      account.login?.needsPerson != null
+      account.needsPerson != null
       ? needsPerson
       : account.isLimited
       ? limited
@@ -433,6 +451,11 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
   bool _loading = false;
   Timer? _timer;
 
+  /// What may be signed in to, read while an account shown needs a person and this one may help.
+  AccountOffers _offers = AccountOffers.none;
+  Set<String> _offeredFor = const {};
+  late final AccountSignIns _signIns = widget.board.accountSignIns;
+
   OoScope get _scope => OoScope(widget.route, widget.board.poolOperations);
 
   /// The read error to show in place of the list: the one Operation's, when only one is read.
@@ -442,6 +465,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
   @override
   void initState() {
     super.initState();
+    _signIns.addListener(_load);
     unawaited(_load());
     if (widget.refreshEvery case final every?) {
       _timer = Timer.periodic(every, (_) {
@@ -464,6 +488,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
 
   @override
   void dispose() {
+    _signIns.removeListener(_load);
     _timer?.cancel();
     super.dispose();
   }
@@ -479,6 +504,81 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
       _failed = read.failed;
       _loading = false;
     });
+    await _readOffers();
+  }
+
+  /// Reads the offers again when other accounts than before need a person: whether this person may
+  /// sign one in is the gateway's to say, since its pool may be open to more than they see.
+  Future<void> _readOffers() async {
+    if (widget.board.poolManageOperations.isEmpty) return;
+    final needing = {
+      for (final (_, account) in _accounts)
+        if (account.needsPerson != null)
+          accountKey(account.pool, account.account),
+    };
+    if (_offeredFor.containsAll(needing)) return;
+    try {
+      final offers = await widget.board.loadAccountOffers();
+      if (!mounted) return;
+      setState(() {
+        _offers = offers;
+        _offeredFor = needing;
+      });
+    } on Object {
+      // Without them no account is offered to be signed in again; the next read asks again.
+    }
+  }
+
+  /// Signs [account] in again, where this person may and its service is one a server signs in to.
+  Widget? _signInAgain(PoolAccountSummary account) {
+    final may = _offers.pool(account.pool)?.mayAdd ?? false;
+    if (!may || _offers.service(account.service) == null) return null;
+    return AccountDialogButton(
+      board: widget.board,
+      again: (
+        service: account.service,
+        pool: account.pool,
+        account: account.account,
+      ),
+    );
+  }
+
+  /// Why an account needs a person, and what helps: signing in again from here, else the command to
+  /// run on a host.
+  Widget _needsBlock(PoolAccountSummary account, String needs) {
+    final color = PoolAccountState.needsPerson.color(OoTokens.of(context));
+    final again = _signInAgain(account);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(PoolAccountState.needsPerson.icon, size: 18, color: color),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 6,
+              children: [
+                OoInline(
+                  needs,
+                  style: TextStyle(color: color, fontWeight: FontWeight.w600),
+                ),
+                if (again != null)
+                  again
+                else if (account.login?.needsPersonRun case final run?) ...[
+                  Text(run),
+                  CommandLine(
+                    account.login!.needsPersonCommand!,
+                    style: ooCode,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -507,6 +607,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
           padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
           child: Wrap(
             spacing: 16,
+            runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               OoOperationPicker(
@@ -519,6 +620,13 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
                 onPressed: () => unawaited(_load()),
                 icon: const Icon(Icons.refresh),
               ),
+              // Who manages the pools of an Operation may at least make a new one for it.
+              if (widget.board.poolManageOperations case final manage
+                  when manage.isNotEmpty && !widget.board.demo)
+                AccountDialogButton(
+                  board: widget.board,
+                  operation: manage.contains(operation) ? operation : null,
+                ),
             ],
           ),
         ),
@@ -743,10 +851,8 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
     OoGrouped<PoolAccountSummary> row,
     PoolLogin login,
   ) {
-    final tokens = OoTokens.of(context);
     final account = row.row;
     final operation = _manageIn(row);
-    final needs = login.needsPersonLabel;
     final lines = [
       ?login.holderLabel,
       ?login.renewalLabel,
@@ -759,37 +865,6 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (needs != null)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  PoolAccountState.needsPerson.icon,
-                  size: 18,
-                  color: PoolAccountState.needsPerson.color(tokens),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 6,
-                    children: [
-                      OoInline(
-                        needs,
-                        style: TextStyle(
-                          color: PoolAccountState.needsPerson.color(tokens),
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      if (login.needsPersonRun case final run?) ...[
-                        Text(run),
-                        CommandLine(login.needsPersonCommand!, style: ooCode),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
           Text('Login', style: Theme.of(context).textTheme.labelMedium),
           for (final line in lines) Text(line),
           if (operation != null)
@@ -919,6 +994,8 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
             ),
             if (account.readLabel case final read?) Text(read),
             if (account.usageRead case final asked?) Text(asked.label),
+            if (account.needsPersonLabel case final needs?)
+              _needsBlock(account, needs),
             if (account.login case final login?)
               _loginBlock(context, row, login),
             for (final (operation, read) in row.reads)

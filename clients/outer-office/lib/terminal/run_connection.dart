@@ -4,7 +4,6 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:guatiao/wire.dart' as wire;
-import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../main.dart' show MissionBoard, RunSummary;
 import '../routes/browser_link.dart';
@@ -164,7 +163,7 @@ class RunConnection extends ChangeNotifier {
       origin: board.apiOrigin.origin,
       cookie: cookie,
     );
-    final channel = _PlainRunSocket(socket);
+    final channel = PlainStream(socket);
     try {
       await socket.ready.timeout(board.limits.terminal.connectTimeout);
       if (socket.protocol != 'ai6.guatiao') {
@@ -369,26 +368,5 @@ class RunConnection extends ChangeNotifier {
     unawaited(_closeCurrent());
     unawaited(_output.close());
     super.dispose();
-  }
-}
-
-class _PlainRunSocket implements BrowserStream {
-  _PlainRunSocket(this._socket);
-  final WebSocketChannel _socket;
-
-  @override
-  Stream<Uint8List> get incoming =>
-      _socket.stream.map((message) => Uint8List.fromList(message as List<int>));
-
-  @override
-  void send(Uint8List bytes) => _socket.sink.add(bytes);
-
-  @override
-  Future<void> close() async {
-    try {
-      await _socket.sink.close();
-    } on Object {
-      // A socket that never opened already reported its failure.
-    }
   }
 }

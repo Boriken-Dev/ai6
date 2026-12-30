@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'browser_link_stub.dart'
     if (dart.library.js_interop) 'browser_link_web.dart'
@@ -11,10 +12,35 @@ import 'browser_link_stub.dart'
 const dipTelProtocol = 'diptel/1';
 const moneypennyProtocol = 'moneypenny/1';
 
+/// A sign-in to a pool account.
+const signInProtocol = 'sign-in/1';
+
 abstract interface class BrowserStream {
   Stream<Uint8List> get incoming;
   void send(Uint8List bytes);
   Future<void> close();
+}
+
+/// A WebSocket of its own in place of a stream of the link.
+class PlainStream implements BrowserStream {
+  PlainStream(this._socket);
+  final WebSocketChannel _socket;
+
+  @override
+  Stream<Uint8List> get incoming =>
+      _socket.stream.map((message) => Uint8List.fromList(message as List<int>));
+
+  @override
+  void send(Uint8List bytes) => _socket.sink.add(bytes);
+
+  @override
+  Future<void> close() async {
+    try {
+      await _socket.sink.close();
+    } on Object {
+      // A socket that never opened already reported its failure.
+    }
+  }
 }
 
 abstract interface class BrowserLink {
