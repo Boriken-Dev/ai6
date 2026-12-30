@@ -30,7 +30,7 @@ use bohio_client::link::Settings as BohioSettings;
 use bohio_client::relay::{Relay, relay_with};
 use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
 use cabuya::link::{self, Host, Options, Services};
-use cabuya::mux::{Heartbeat, LinkState, Mux, Side};
+use cabuya::mux::{CloseReason, Heartbeat, LinkState, LinkStream, Mux, Side};
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
 use coqui_peer::PeerId;
 use coqui_transport_web::websocket::{self, Frames};
@@ -42,6 +42,7 @@ use coqui_transport_web::{
 use guatiao::FromWalk;
 use url::Url;
 
+use crate::directorates::registry::accounts::AccountRef;
 use crate::private_file::open_link_key;
 use crate::station::limits::{GatewayLink, PublisherLimits};
 use crate::station::node::gateway::ThroughGateway;
@@ -53,10 +54,20 @@ use crate::wire::link::{
     Hello, LinkDocument, ORDERS, Offer, Order, Publish, Reach, Reply, Transport, Welcome, decode,
     encode,
 };
+use crate::wire::sign_in::SIGN_IN;
 
 /// What carries out an order the gateway gave on the link: the Station's own handling of a control
 /// or of terminal input, the same code the HTTP polls reach. It blocks until the order is done.
 pub(crate) type Carry = Arc<dyn Fn(Order, Vec<u8>) -> Done + Send + Sync>;
+
+/// What the Station does for its accounts when the gateway asks on the link.
+pub(crate) trait AccountDesk: Send + Sync {
+    /// Takes a newer revision of `account`'s login, which another Station sealed, to the homes that hold it.
+    fn login_moved(&self, account: &AccountRef);
+
+    /// Runs the sign-in of a person the gateway opened `stream` for, until it is over or the stream is.
+    fn sign_in(&self, stream: &dyn LinkStream);
+}
 
 /// Where a Station keeps its link key and what it calls itself.
 #[derive(Debug, Clone)]
@@ -94,6 +105,8 @@ struct Shared {
     status: Mutex<Status>,
     /// The Station's own ID, once it takes its controls: the HTTP input poll names it.
     station: Mutex<Option<String>>,
+    /// Who keeps the Station's accounts, once it serves.
+    accounts: Mutex<Option<Arc<dyn AccountDesk>>>,
     /// Since when the link has not been up: the start, or the end of the last one.
     down_since: Mutex<Instant>,
 }
@@ -137,6 +150,7 @@ impl LinkHandle {
             openings: Mutex::new(None),
             status: Mutex::new(Status::default()),
             station: Mutex::new(None),
+            accounts: Mutex::new(None),
             down_since: Mutex::new(Instant::now()),
         }))
     }
@@ -195,6 +209,45 @@ impl LinkHandle {
         driver.send(Call { message, answer }).ok()?;
         let bytes = answered.recv_timeout(wait.saturating_mul(2)).ok()??;
         decode(&bytes)
+    }
+
+    /// Names who keeps the Station's accounts, or nobody.
+    pub(crate) fn set_accounts(&self, desk: Option<Arc<dyn AccountDesk>>) {
+        *self
+            .0
+            .accounts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = desk;
+    }
+
+    /// Who keeps the Station's accounts, once named.
+    pub(crate) fn accounts(&self) -> Option<Arc<dyn AccountDesk>> {
+        self.0
+            .accounts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Tells the gateway that this Station sealed newer revisions of the logins of `accounts`, on a thread of its own:
+    /// whoever sealed them is never held up. Without a link nothing is said, and the other Stations' polls find them.
+    pub(crate) fn tell_logins_moved(&self, accounts: Vec<AccountRef>, wait: Duration) {
+        if accounts.is_empty() || !self.is_up() {
+            return;
+        }
+        let link = self.clone();
+        let told = thread::Builder::new()
+            .name("ai6-login-moved".to_owned())
+            .spawn(move || {
+                for account in accounts {
+                    if link.publish(&Publish::LoginMoved(account), wait).is_none() {
+                        break;
+                    }
+                }
+            });
+        if let Err(error) = told {
+            tracing::debug!(%error, "the gateway was not told of a login that moved");
+        }
     }
 
     /// The link as the Station's health reports it.
@@ -450,8 +503,19 @@ impl Dialing {
         let id = gateway.to_string();
         let store = GatewayOnly(id.clone());
         let carry = Arc::clone(&self.carry);
-        let services =
-            Services::default().with(ORDERS, Box::new(move |stream, _| carrying(stream, &carry)));
+        let accounts = self.handle.clone();
+        let services = Services::default()
+            .with(ORDERS, Box::new(move |stream, _| carrying(stream, &carry)))
+            .with(
+                SIGN_IN,
+                Box::new(move |stream, _| match accounts.accounts() {
+                    Some(desk) => desk.sign_in(stream),
+                    None => stream.close_with(
+                        CloseReason::Refused,
+                        "this Station takes no sign-in yet: it is starting or stopping",
+                    ),
+                }),
+            );
         let host = Host {
             store: &store,
             services: &services,
@@ -484,12 +548,12 @@ impl Dialing {
     }
 }
 
-/// The peers the Station lets open streams: the gateway it pinned, for `orders/1` alone.
+/// The peers the Station lets open streams: the gateway it pinned, for its orders and the sign-ins of people.
 struct GatewayOnly(String);
 
 impl PeerStore for GatewayOnly {
     fn get(&self, peer: &str) -> Result<Option<PeerRecord>, cabuya::Error> {
-        Ok((peer == self.0).then(|| PeerRecord::new(peer).granting(ORDERS)))
+        Ok((peer == self.0).then(|| PeerRecord::new(peer).granting(ORDERS).granting(SIGN_IN)))
     }
 
     fn put(&self, _: &PeerRecord) -> Result<(), cabuya::Error> {
@@ -780,6 +844,7 @@ mod tests {
             Order::Input { .. } => Done::Input {
                 taken: frame == b"keys",
             },
+            Order::LoginMoved(_) => Done::LoginMoved,
         })
     }
 

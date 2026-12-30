@@ -508,6 +508,9 @@ with nobody attached; `delivery_frames` 64, `delivery_attempts` 5, `command_wait
 `call_margin` 30 s for the link to Universal Exports, `client_backlog` 1024 frames queued for one client, `poll_slice` 250 ms and `pause_slice` 50 ms, how often a thread that waits looks at whether to go on). `UnexAttachLimits` (the `unex` record's `[attach]`, at the root as
 `ai6::UnexAttachLimits`): `clients` 16 per Run, `queue` 256 requests waiting per Station, `backlog` 1024 frames per
 person, `prompt_bytes` 16 KiB, `frame_slack` 4 KiB, `socket_bytes` 1 MiB, `hello_timeout` 10 s, `max_wait` 25 s, `poll_wait` 1 s, `recheck_every` 30 s, `detach_wait` 30 s (a detach after a prompt waits for the Station's answer; `none` waits until answered).
+`UnexAccountSignInLimits` (the `unex` record's `[account_sign_ins]`: sign-ins to pool accounts people run from their screen): `away` 300 s with no
+screen connected before it ends (`none`: only the Station's `[accounts] sign_in_timeout`, 900 s, ends it), `kept` 120 s its end can be read, `per_person` 4 under way,
+`take_wait` 30 s for the Station to take it up, `message_bytes` 64 KiB.
 
 `OverlayLimits` (`[overlays]`: `manifest_bytes` 1 MiB, `manifest_depth` 64, `files` 4096,
 `bytes` 64 MiB, `file_bytes` 16 MiB, `unpinned` false, `context_bytes` 24 KiB, `fetch_timeout` 300 s,
@@ -2432,6 +2435,7 @@ pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcom
                              //   File: cancels/KEY.json; SQL: ai6_rec_briefs.cancel_requested_at
 pub trait StationStore;      // check-ins, Station settings, Headquarters election (store.rs)
 pub trait StationStopStore;  // Stations stopped on purpose (stops.rs)
+pub trait LoginReachStore;   // the logins every certified Station may hold: logins_of_every_station() -> BTreeSet<AccountRef>, let_every_station_hold(account, every) -> bool (login_reach.rs)
 pub trait MissionWaitStore;  // why a Mission waits, and until when (mission_waits.rs)
 pub trait AccessTokenStore;  // Universal Exports access tokens (store.rs)
 pub trait FactorStore;       // sign-in factor documents by family and key: factor_documents(family), factor_update_timed(family, key, edit(held, registry_now)) (as factor_update, with the Registry's clock: the database's on SQL), factor_update(family,
@@ -2499,7 +2503,7 @@ pub trait ChargeStore;        // each charge's record, lease and logbook (charge
 // A lower limit refuses new writes past it and removes nothing stored. A Station applies the `registry`
 // record at its next poll, Universal Exports the same.
 pub trait Limited { fn limits(&self) -> Arc<RegistryLimits>; fn set_limits(&self, limits: RegistryLimits); }
-pub trait RegistryBackend: Limited + AccountStore + AgentRecordStore + BriefStore + StationStore + StationStopStore + MissionWaitStore + AccessTokenStore + CableStore
+pub trait RegistryBackend: Limited + AccountStore + LoginReachStore + AgentRecordStore + BriefStore + StationStore + StationStopStore + MissionWaitStore + AccessTokenStore + CableStore
     + AuditStore + AgentRoleStore + ApprovalStore + AssistantLogStore + ClearanceStore + LogbookStore
     + QuarantineStore + ReportStore + KnowledgeStore + RunContextStore + RunLedgerStore + RunStore + SleeperStore + SourceStore + TimelineStore
     + UsageStore + VettingStore + ChargeStore + PurgeStore + Send + Sync {}
@@ -6045,8 +6049,13 @@ pub fn seal_login(vault, account, login: &LoginFiles, stations: &[Recipient], ex
 pub struct SignedIn;   // ::new(credentials, expires_at: Option<RFC 3339 text>) .get(key) .keys() .credentials() .expires_at() .kept(settings) .made_for(record_base_url) -> bool /* same origin as the address sealed at sign-in */ .renewed(credentials, expires_at) .to_login() -> LoginFiles; ::from_login(&LoginFiles); Debug shows keys only; wiped on drop
 pub fn open(vault: &Vault, account: &AccountRef) -> Result<(SignedIn, u64 /* revision */), LoginError>;
 pub const ADDRESS_CHANGED: &str; pub fn address_changed(account: &AccountRef) -> String;   // what a Run, a read and a renewal say when the record's address is not the one the credentials were made for
-// directorates::q::login_admin also: add_sign_in(vault, actor, account, declared: &Account, signed: &SignedIn, SignInTo { stations, replace }, now) -> Result<u64, AdminError>   // audited first with the Stations (`pool.sign_in.add` / `.replace`); NotSignIn, NoHolders (replace, no Station held or named), Exists (also when sealed since: `SealedExpect::Absent`); add_login refuses an account that signs in (SignInAccount); audit_plain_http_sign_in(registry, actor, account, station, now)
-// station::sign_in (feature `daemon`): `ai6 pools sign-in`. sign_in(SignIn { plugins, account, method, inputs, timeout, allow_plain_http }, prompter: Object<dyn LoginPrompter>) -> Result<Signed, SignInError>;   // refuses a script provider, an --input the method does not list or that is a secret, and plain http beyond this computer unless allowed; seals the address the provider kept; plain_http_address(account, inputs)
+// directorates::q::login_admin: `Holders { AsNow (default: whoever may hold it now, every Station when it holds no login), Every, Named(&[Recipient]) }` says who
+// may hold a login. `Every` is kept as that choice (`LoginReachStore`): reach_every(vault, now) -> Result<Vec<LoginNotice>, AdminError>, run at a Station's
+// round, seals to a Station certified since and leaves out one whose certificate is gone; add_every_station(..) opens a login to every one.
+// directorates::q::pool_draft: pool_with(stored, &AccountRef, handler, operations, runs, body) -> Result<StoredRecord, String>, the pool's record with one more
+// account (a new pool names its Operations, or EVERY_OPERATION "*"); stand_in(handler) is a body for judging it before anybody signed in; account_names(record).
+// directorates::q::login_admin also: add_sign_in(vault, actor, account, declared: &Account, login: &LoginFiles, SignInTo { holders: Holders, replace }, now) -> Result<u64, AdminError>   // audited first with the Stations (`pool.sign_in.add` / `.replace`); NotSignIn, NoHolders (replace, no Station held or named), Exists (also when sealed since: `SealedExpect::Absent`); add_login refuses an account that signs in (SignInAccount); audit_plain_http_sign_in(registry, actor, account, station, now)
+// station::sign_in (feature `daemon`): `ai6 pools sign-in`. sign_in(SignIn { plugins, programs: &HarnessPrograms, account, method, inputs, timeout, allow_plain_http, home: Option<&Path>, keys }, prompter: Object<dyn LoginPrompter>) -> Result<Signed, SignInError>;   // refuses a script provider, an --input the method does not list or that is a secret, and plain http beyond this computer unless allowed; seals the address the provider kept; plain_http_address(account, inputs)
 // Terminal::new(input: BufRead, out: Write, hide: fn() -> Hidden) .into_prompter(): says and opens-a-page to `out`, reads a form's answers a line per field from `input`, a sensitive field with echo off (`hide_echo()` on Unix) and answered in `secrets`, never `values`; a closed input is `login cancelled`.
 pub struct LoginFiles;   // ::read(home, files, largest) .write(home) .files() .get(file) .expires_at(); Debug shows paths; wiped on drop
 pub struct RunLogin { pub account, pub files, pub home, pub revision, pub started, .. }   // kept beside the home as <home>.login.json
@@ -7975,6 +7984,12 @@ pub enum GatewayLink { Auto /* default */, On, Off }        // ai6::station::lim
 // UnexRelayLimits::check_written() -> Result<(), String>: frames_rows within FRAMES_ROWS_LEAST (16) and FRAMES_ROWS_MOST (65536); a write of the `unex` record is held to it unless the number is the one stored, a read is not
 // UnexLimits gains `relay: UnexRelayLimits` (`[unex.relay]`; only a longer mail_ttl is reported, validate() refuses 0 for mail_page, mail_per_addressee, frames_rows, frames_bytes and for each duration, and presence_ttl below presence_every):
 //   poll 0.25 s, resync 60 s, presence_every 5 s, presence_ttl 15 s, mail_ttl 60 s, mail_page 256, mail_per_addressee 256, frames_flush 0.1 s, frames_rows 2000, frames_bytes 4 MiB, watch_ttl 15 s, hold_ttl 30 s, gap_wait 1 s (a frame past a gap waits this long for the one before it), catch_up 5 s (a new viewer waits this long for frames other gateways hold), registry_wait 5 s (a login try, Station proof or Liaison claim waits this long for the Registry to count it)
+// ai6::wire::sign_in: a person's sign-in to a pool account, run by a Station. SIGN_IN = "sign-in/1" is the stream, on a person's link and on the Station's;
+//   SOCKET_PATH = "v1/socket/sign-in", OFFERS_PATH = "v1/user/sign-in/services". Person to gateway: SignInHello { token, ask: SignInAsk::{Start(SignInStart), Resume { id }} },
+//   then SignInWord::{Answer { form, values, secrets: Secret<Credentials> }, Cancel}; back: SignInTold::{State(SignInState), Refused { code, message }}. Gateway to Station:
+//   SignInOrder, then SignInWord (Away { seconds } is the gateway's); back: SignInState, whole at each change (id, revision, said, page, form, stage: SignInStage::{Running, Done, Failed
+//   { reason }, Cancelled}). `Debug` of each shows no token, input value, page, code or answer. SignInOffers { services, pools, operations, everywhere, may_keep_secrets, under_way }.
+//   ai6::wire::link carries `Publish::LoginMoved(AccountRef)` (a Station sealed a newer login) and `Order::LoginMoved` (the gateway tells the other holders), answered `Done::LoginMoved`.
 // ai6::wire::link: DIPTEL = "diptel/1", ORDERS = "orders/1", BOHIO_NODE = "bohio-node/1", ENROLMENT_PATH = "v1/station/link", LINK_PATH = "v1/links/station", NODE_LINK_PATH = "v1/links/node", NODE_OFFER_PATH = "v1/links/node/offer", DOCUMENT_PATH = "v1/links", GUATIAO_MEDIA_TYPE
 pub struct Enrolment { station, peer }  pub struct Offer { peer, path, max_message }   // serde JSON on the HTTP enrolment; Offer is a guatiao value at NODE_OFFER_PATH
 // everything below is a guatiao value (ToValue, FromValue, Schema), sent in guatiao's wire form with encode/decode
@@ -8436,6 +8451,8 @@ pub struct ProviderEntry { pub id, name, version: String, pub kinds: Vec<String>
     pub library, unavailable: Option<String>, pub schema, form: Option<serde_json::Value> /* the configuration's JSON Schema and its form */,
     pub schema_omitted: bool, pub digest: String }   // Serialize + Deserialize; the check-in carries `providers: [ProviderEntry]`
 impl ProviderEntry { pub fn without_schema(self) -> Self; pub fn serves(&self, kind: &str) -> bool }
+// ProviderEntry::sign_ins: Vec<SignInEntry { id, title, description, steps, inputs: Option<SerdeValue> (a schema), kind, handlers, keeps: SignInKeeps, unavailable: Option<String> }>:
+//   the ways a Station can sign somebody in who is somewhere else, from each account provider's offers and, on a harness's handler, that harness's own
 Plugins::catalog() -> Vec<ProviderEntry>   // every loaded provider of every kind; `[scheduler] provider_catalog_bytes` bounds the check-in's copy
 // A field whose schema format is `provider:<kind>` picks a provider; `settings-of:<field>[#section]` holds that provider's settings;
 // `flat-settings-of:<field>` stands for settings written beside the provider's name.
@@ -8588,7 +8605,7 @@ declare (or a value it does not accept), naming the provider and the key. `handl
 - `ai6 quarantine list|add <AGENT> <REASON> [--operation ID | --all]|release <AGENT> (--operation ID | --all)`:
   stop an Agent, or lift that, through the Registry; a Station applies the change within a
   scheduler tick.
-- `ai6 pools list|add-login <POOL> <ACCOUNT> --handler <H> [--from DIR] [--station S]... [--replace]|add-station|remove-station <POOL> <ACCOUNT> <STATION>|remove-login <POOL> <ACCOUNT> [--sign-out]`:
+- `ai6 pools list|add-login <POOL> <ACCOUNT> --handler <H> [--from DIR] [--station S]... [--replace]|add-station <POOL> <ACCOUNT> <STATION>|--every|remove-station <POOL> <ACCOUNT> <STATION>|remove-login <POOL> <ACCOUNT> [--sign-out]`:
   a person's acts on a `harness-login` account's sealed login, run on a host whose Station holds the key
   (`[station] id` or the `station-id` file names the Station). The files read are the account's `files`;
   `--handler` must be its pool's. Each act is audited first (`pool.login.add|replace|station.add|

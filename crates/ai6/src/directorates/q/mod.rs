@@ -24,6 +24,8 @@ pub mod mcp_listing;
 pub mod moving;
 pub mod outbound;
 pub mod overlays;
+#[cfg(feature = "daemon")]
+pub mod pool_draft;
 pub mod provision;
 pub mod safehouse;
 #[cfg(feature = "daemon")]

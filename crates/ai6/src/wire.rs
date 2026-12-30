@@ -47,6 +47,7 @@ pub mod reports;
 pub mod reviews;
 pub mod secret_prompts;
 pub mod secrets;
+pub mod sign_in;
 pub mod sleepers;
 pub mod station_host;
 pub mod trials;

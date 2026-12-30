@@ -38,6 +38,7 @@ pub use super::knowledge::KnowledgeStore;
 pub use super::leases::LeaseStore;
 pub use super::ledgers::RunLedgerStore;
 pub use super::logbook::LogbookStore;
+pub use super::login_reach::LoginReachStore;
 pub use super::mend::BriefMendStore;
 pub use super::mission_issues::MissionIssueStore;
 pub use super::mission_waits::MissionWaitStore;
@@ -109,6 +110,7 @@ pub trait RegistryBackend:
     + KnowledgeStore
     + LeaseStore
     + LogbookStore
+    + LoginReachStore
     + MissionIssueStore
     + MissionReviewStore
     + MissionWaitStore
@@ -216,6 +218,7 @@ impl<T> RegistryBackend for T where
         + PrincipalStore
         + PurgeStore
         + LogbookStore
+        + LoginReachStore
         + MissionIssueStore
         + MissionReviewStore
         + MissionWaitStore

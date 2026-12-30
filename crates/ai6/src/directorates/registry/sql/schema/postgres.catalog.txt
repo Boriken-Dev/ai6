@@ -562,6 +562,9 @@ column ai6_rec_logbook id bigint NO
 column ai6_rec_logbook mission text YES 
 column ai6_rec_logbook station text NO 
 column ai6_rec_logbook summary text NO 
+column ai6_rec_login_reach account text NO 
+column ai6_rec_login_reach coqui_db_revision bigint NO 0
+column ai6_rec_login_reach pool text NO 
 column ai6_rec_mission_counters coqui_db_revision bigint NO 0
 column ai6_rec_mission_counters last bigint NO 
 column ai6_rec_mission_counters name text NO 
@@ -1137,6 +1140,7 @@ index ai6_rec_clearance_grants_pkey ai6_rec_clearance_grants CREATE UNIQUE INDEX
 index ai6_rec_final_reports_pkey ai6_rec_final_reports CREATE UNIQUE INDEX ai6_rec_final_reports_pkey ON ai6_rec_final_reports USING btree (run_id)
 index ai6_rec_incidents_pkey ai6_rec_incidents CREATE UNIQUE INDEX ai6_rec_incidents_pkey ON ai6_rec_incidents USING btree (agent, seq)
 index ai6_rec_logbook_pkey ai6_rec_logbook CREATE UNIQUE INDEX ai6_rec_logbook_pkey ON ai6_rec_logbook USING btree (id)
+index ai6_rec_login_reach_pkey ai6_rec_login_reach CREATE UNIQUE INDEX ai6_rec_login_reach_pkey ON ai6_rec_login_reach USING btree (pool, account)
 index ai6_rec_mission_counters_pkey ai6_rec_mission_counters CREATE UNIQUE INDEX ai6_rec_mission_counters_pkey ON ai6_rec_mission_counters USING btree (name)
 index ai6_rec_mission_ids_entry ai6_rec_mission_ids CREATE UNIQUE INDEX ai6_rec_mission_ids_entry ON ai6_rec_mission_ids USING btree (entry)
 index ai6_rec_mission_ids_pkey ai6_rec_mission_ids CREATE UNIQUE INDEX ai6_rec_mission_ids_pkey ON ai6_rec_mission_ids USING btree (folded)

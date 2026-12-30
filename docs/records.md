@@ -1026,6 +1026,12 @@ is, and gives up on a value whose removal fails `remove_attempts` times, which i
 | `mark_tries` | 5 | **Tries to write where a secret is named.** Times the gateway tries to write in a secret's record which record names it, when another change to that secret comes between, at least 1. Past it the person is told to save again. |
 <!-- schema:record.unex.moved_credentials:end -->
 
+`[account_sign_ins]` is about the sign-ins to pool accounts that people run from their screen
+([Credentials](credentials.md#adding-an-account-from-your-screen)); how often the person's sign-in and rights are looked
+at again is `[attach] recheck_every`.
+<!-- schema:record.unex.account_sign_ins:begin -->
+<!-- schema:record.unex.account_sign_ins:end -->
+
 ## Station runtime limits
 
 The `station` record's tables bound and pace one Station's work, and apply live like

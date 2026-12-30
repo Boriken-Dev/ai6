@@ -930,8 +930,10 @@ logout_command = ["grok", "logout"]    # default: none, so removing the account 
   keeps nor replaces the copy: it is asked again after `[accounts] login_read_retry` (60 seconds), and
   the home of a finished Mission is kept up to `login_read_keep` (3,600 seconds) before the copy is
   dropped with a warning.
-- **Other Stations learn at their next poll.** A revision that moved is opened and written over the
-  Run's files in place, each file replaced whole.
+- **Other Stations are told at once.** The Station that sealed a new revision says so on its
+  [link](identity.md#the-link-to-universal-exports), and Universal Exports passes it to every other
+  Station that holds the login and is linked; each opens the revision and writes it over its Runs' files
+  in place, each file replaced whole. A Station with no link finds it at its next poll.
 - **The renewal round.** At `[accounts] renew_every` the Headquarters Station looks at each login
   whose end is within `renew_within`, or, where its files do not say when it ends, that has not
   been renewed for `renew_after`. It grants one Station the renewal lease (itself when the login
@@ -968,7 +970,7 @@ ai6 pools add-login grok-free shared --handler acp --from /srv/login-home --stat
 ```
 
 - `add-login` reads those files from `--from` (default: the user's home), seals them to the Stations
-  named with `--station` (default: this Station, whose `[station] id` or `station-id` file names it)
+  named with `--station` (default: every Station that holds a certificate, see below)
   and records an audit event (`pool.login.add`) first: a refused audit refuses the command. It takes
   nothing from the host, never prints a file, and refuses an account that already holds a login
   unless `--replace` (`pool.login.replace`). `--handler` must be the handler the pool serves, so a
@@ -976,6 +978,12 @@ ai6 pools add-login grok-free shared --handler acp --from /srv/login-home --stat
   (`ai6 secret-trust certify-station`), unless `sealing.trust` sets `uncertified_stations`; existing
   sealed logins stay readable and renewable under the keys already sealed inside them, and
   `add-login --replace` re-seals to each Station's certified key.
+- **Every Station, or named ones.** A login added with no `--station` is for every Station that holds a
+  Station certificate, and is kept as that choice, not as a list of names: one certified later is sealed to
+  by a Station that holds the login, by itself, and one whose certificate is withdrawn is left out from the
+  next revision on. A Station with no certificate gets nothing. An account that names its Stations keeps
+  them, also under `--replace` with no `--station`; `ai6 pools add-station POOL ACCOUNT --every` opens one
+  to every Station, and naming Stations again narrows it.
 - `ai6 pools add-station POOL ACCOUNT STATION` and `ai6 pools remove-station POOL ACCOUNT STATION`
   change which Stations may hold it, on a host whose Station already holds it (sealing needs its key,
   and the added Station needs a Station certificate unless `uncertified_stations` is set).
@@ -1034,7 +1042,7 @@ ai6 pools sign-in fleet proxy --replace                    # sign in again
   sets what the method asks first (the account's own settings fill the rest); it takes only the names the method lists
   and never a secret, both refused before anything runs, and **the value shows in shell history and in the process
   list**, so a secret is typed at the prompt and nowhere else. The person closing the input, or
-  `[accounts] login_timeout` passing, ends it as cancelled.
+  `[accounts] sign_in_timeout` passing, ends it as cancelled.
 - **Plain `http`.** An address that is `http` and not this computer's is refused before the sign-in runs: what is typed
   and made there would cross the network in the clear. `--allow-plain-http` lets it through, says so on the terminal
   and is audited (`pool.sign_in.plain_http`) before the sign-in starts.
@@ -1047,7 +1055,7 @@ ai6 pools sign-in fleet proxy --replace                    # sign in again
   record writes it the command says what to write.
 - **What the Registry holds.** What the sign-in made (LiteLLM's key with the refresh token and client that renew it, an Open WebUI
   key or session) is one sealed file, `sign-in.json`, of the account's login: sealed to the Stations named (default:
-  this one; with `--replace`, the Stations that hold it now), added to and removed from like a harness login, audited
+  every Station that holds a certificate; with `--replace`, whoever may hold it now), added to and removed from like a harness login, audited
   before it is made with the Stations it seals to (`pool.sign_in.add`, `pool.sign_in.replace`), and never printed,
   logged or shown by any read of the account. Without `--replace` it is sealed only where nothing is, so a sign-in made
   since is never overwritten; `ai6 pools add-login` refuses such an account and names `sign-in`. It is sealed with the
@@ -1071,12 +1079,45 @@ ai6 pools sign-in fleet proxy --replace                    # sign in again
 - **A Station that cannot open it** (it holds no sealing key, or the credentials are not sealed to it) refuses the Run
   with a reason that names the account and the command, and no value.
 
+### Adding an account from your screen
+
+A person who holds `pool.manage` can add an account without a shell on any host. The sign-in runs on a Station, and
+its steps come to the person's screen:
+
+1. Choose the service and the way to sign in, among those the Stations you may use offer now.
+2. Open the page it shows and confirm the code there, or paste the code or key it asks for.
+3. When the service accepts it, the pool and the account are there and every Station can use the login.
+
+Everything else has a default: the account's name and pool (made from the service), the Operations a new pool is open to (the
+one you started from, else those you manage the pools of), the Stations that may hold the login (every certified one) and
+how many Runs may use it at once (no limit of its own).
+
+- **What it takes.** `pool.manage` on every Operation the pool is open to, for a new account and for signing in
+  again; a pool open to all of them takes it everywhere. A key you type is kept as a secret, so it also takes
+  `config.manage` on `config:secrets` and `config:secret`. The rights are looked at again while the sign-in runs, and one that
+  is gone ends it.
+- **Your connection may drop.** The sign-in goes on at the Station and any gateway shows it to you again, and to nobody
+  else. It ends when you have been away longer than `[unex.account_sign_ins] away` (300 seconds), when you cancel it, or
+  after the Station's `[accounts] sign_in_timeout` (900 seconds).
+- **Only a success is kept.** The login is sealed and the account recorded in one step. Any other end leaves no account,
+  pool, home or login; one account has one sign-in at a time.
+- **Signing in again** to an account that needs a person replaces its login, with the account's own settings, and changes nothing
+  else.
+- **Which ways are offered.** Those that can be done from another machine. One that needs a browser on the Station's own
+  host says so and is done there with `ai6 pools sign-in`.
+- **What is recorded.** `pool.sign_in.start`, then `pool.sign_in.done`, `.failed` or `.cancelled`, with who, which service and
+  which account; a refused record refuses the start. What you type and what the login holds are in no log, record,
+  answer or error.
+
+Clients read `GET /v1/user/sign-in/services` and hold `GET /v1/socket/sign-in`
+([messages](https://github.com/Boriken-Dev/ai6/blob/main/crates/universal-exports/AGENTS.md)).
+
 ### Needs a person
 
 A login that cannot be renewed any more is marked as needing a person: `renew_attempts` renewals
 failed in a row, or the account is declared to keep a login and none was ever added or it was forgotten.
-Its Runs go to the next account or route. Nothing renews it; a person signs the CLI in again on a
-host and runs
+Its Runs go to the next account or route. Nothing renews it; a person signs in again
+[from their screen](#adding-an-account-from-your-screen), or signs the CLI in again on a host and runs
 
 ```bash
 ai6 pools add-login POOL ACCOUNT --handler H --replace

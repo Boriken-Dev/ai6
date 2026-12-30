@@ -86,7 +86,7 @@ async fn second_gateway_with(rig: &Rig, tune: impl FnOnce(Gateway) -> Gateway) -
     .await
 }
 
-fn identity() -> Identity {
+pub(crate) fn identity() -> Identity {
     Identity::generate(Method::Noise).unwrap()
 }
 
@@ -104,7 +104,7 @@ async fn enrol(base: &str, station: &str, identity: &Identity) -> reqwest::Respo
         .unwrap()
 }
 
-async fn offer(base: &str, station: &str, identity: &Identity) -> Offer {
+pub(crate) async fn offer(base: &str, station: &str, identity: &Identity) -> Offer {
     let response = enrol(base, station, identity).await;
     assert_eq!(response.status(), StatusCode::OK);
     response.json().await.unwrap()
@@ -129,7 +129,7 @@ impl PeerStore for Grants {
 
 /// Dials the link as `station`, proving `identity`, and runs `body` once the gateway welcomes it;
 /// `None` when it did not.
-fn connect<R>(
+pub(crate) fn connect<R>(
     base: &str,
     offer: &Offer,
     identity: &Identity,
@@ -260,6 +260,7 @@ impl Script {
                     None,
                 )),
                 Order::Input { .. } => Done::Input { taken: true },
+                Order::LoginMoved(_) => Done::LoginMoved,
             };
             self.orders.send((order, frame.0)).unwrap();
             if stream.send(&encode(&done).unwrap()).is_err() {

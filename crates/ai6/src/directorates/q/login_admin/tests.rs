@@ -70,7 +70,7 @@ fn add(vault: &Vault, dir: &Path, stations: &[&str], replace: bool) -> Result<u6
         &declared(true),
         Source {
             from: dir,
-            stations: &named,
+            holders: Holders::Named(&named),
             replace,
         },
         NOW,
@@ -141,6 +141,10 @@ backend_tests!(
     a_request_is_made_by_a_station_holding_the_login,
     removal_forgets_the_login_and_may_sign_out_first,
     a_queued_sign_out_is_made_by_a_holder,
+    a_login_for_every_station_follows_the_certificates,
+    a_login_that_names_stations_is_not_sealed_to_one_certified_later,
+    removing_a_station_makes_a_login_for_every_one_a_named_one,
+    a_trust_that_checks_no_certificate_leaves_who_holds_to_those_that_do,
 );
 
 fn add_login_seals_audits_and_shows_nothing(store: &dyn Store) {
@@ -169,7 +173,7 @@ fn add_login_seals_audits_and_shows_nothing(store: &dyn Store) {
     assert!(!serde_json::to_string(&record).unwrap().contains(PLANTED));
     assert!(!format!("{login:?}").contains(PLANTED));
     assert!(!format!("{:?}", registry.audit_records().unwrap()).contains(PLANTED));
-    assert!(!standing::standing(&login, NOW).contains(PLANTED));
+    assert!(!standing::standing(&login, false, NOW).contains(PLANTED));
     let refused = add(&a, &dir, &["a"], false).unwrap_err();
     assert!(!format!("{refused} {refused:?}").contains(PLANTED));
 }
@@ -211,7 +215,7 @@ fn add_login_refuses_what_is_not_there_before_it_audits(store: &dyn Store) {
         &Account::new("shared", AccountKind::HarnessLogin),
         Source {
             from: &host(root.path()),
-            stations: &[Recipient::named("a")],
+            holders: Holders::Named(&[Recipient::named("a")]),
             replace: false,
         },
         NOW,
@@ -656,11 +660,224 @@ fn add_login_add_station_and_requests_seal_only_to_certified_stations_unless_unc
         &declared(true),
         Source {
             from: &dir,
-            stations: &trusting_named,
+            holders: Holders::Named(&trusting_named),
             replace: false,
         },
         NOW,
     )
     .unwrap();
     assert!(uncertified.open(&sealed_name(&trusting_ref)).is_ok());
+}
+
+/// Stations of one Registry that check certificates, and the root that signs them.
+struct Site {
+    registry: Arc<dyn TestRegistry>,
+    root: SigningKey,
+}
+
+impl Site {
+    fn new(store: &dyn Store) -> Self {
+        Self {
+            registry: store.handle(),
+            root: SigningKey::generate(),
+        }
+    }
+
+    fn trust(&self) -> Trust {
+        Trust::strict(vec![self.root.public_key()])
+    }
+
+    /// A Station with a key and no certificate yet.
+    fn station(&self, name: &str) -> (Vault, Arc<SealingKey>) {
+        let key = Arc::new(SealingKey::generate());
+        self.registry
+            .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
+            .unwrap();
+        let backend: Arc<dyn RegistryBackend> = self.registry.clone();
+        let vault = Vault::builder(backend, name, Arc::clone(&key))
+            .trust(self.trust())
+            .clock(|| NOW)
+            .build();
+        (vault, key)
+    }
+
+    /// Certifies `name` for `key` until `until`, with a serial of its own.
+    fn certify(&self, name: &str, key: &SealingKey, serial: u64, until: f64) {
+        let certificate = Certificate::issue_station(
+            &self.root,
+            name,
+            &key.public_key().to_text(),
+            &SigningKey::generate().public_key(),
+            false,
+            serial,
+            (NOW - 86_400.0, until),
+        );
+        let certificate = StationCertificate {
+            certificate,
+            issuer: None,
+        };
+        publish_station_certificate(self.registry.as_ref(), &certificate, "test", NOW).unwrap();
+    }
+
+    fn certified(&self, name: &str) -> Vault {
+        let (vault, key) = self.station(name);
+        self.certify(name, &key, 1, NOW + 86_400.0);
+        vault
+    }
+
+    fn holders(&self) -> Vec<String> {
+        state(self.registry.as_ref()).unwrap().stations
+    }
+
+    fn is_for_every_one(&self) -> bool {
+        self.registry
+            .logins_of_every_station()
+            .unwrap()
+            .contains(&reference())
+    }
+}
+
+/// Adds the login with nobody named.
+fn add_unnamed(vault: &Vault, dir: &Path, replace: bool) -> Result<u64, AdminError> {
+    add_login(
+        vault,
+        "person",
+        &reference(),
+        &declared(true),
+        Source {
+            from: dir,
+            holders: Holders::AsNow,
+            replace,
+        },
+        NOW,
+    )
+}
+
+fn a_login_for_every_station_follows_the_certificates(store: &dyn Store) {
+    let site = Site::new(store);
+    let root = tempfile::tempdir().unwrap();
+    let dir = host(root.path());
+    let name = sealed_name(&reference());
+    let (none, _) = site.station("none");
+    assert!(
+        matches!(
+            add_unnamed(&none, &dir, false),
+            Err(AdminError::NoneCertified)
+        ),
+        "nobody could open it"
+    );
+    assert!(!site.is_for_every_one());
+
+    let (a, b) = (site.certified("a"), site.certified("b"));
+    let (late, late_key) = site.station("late");
+    add_unnamed(&a, &dir, false).unwrap();
+    assert!(site.is_for_every_one());
+    assert_eq!(site.holders(), ["a", "b"], "the certified ones");
+    assert!(matches!(late.open(&name), Err(VaultError::NotNamed)));
+    assert!(reach_every(&a, NOW).unwrap().is_empty(), "nothing changed");
+    assert_eq!(b.open(&name).unwrap().revision, 1);
+
+    // One certified later is sealed to by a holder, and a Station that holds none does nothing.
+    site.certify("late", &late_key, 1, NOW + 86_400.0);
+    assert!(reach_every(&late, NOW).unwrap().is_empty());
+    let notices = reach_every(&b, NOW).unwrap();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].text.contains("late"), "{}", notices[0].text);
+    assert!(late.open(&name).is_ok());
+    assert_eq!(site.holders(), ["a", "b", "late"]);
+    assert_eq!(late.open(&name).unwrap().revision, 2);
+
+    // One whose certificate no longer holds is dropped.
+    site.certify("late", &late_key, 2, NOW - 1.0);
+    let notices = reach_every(&a, NOW).unwrap();
+    assert!(notices[0].text.contains("no longer"), "{}", notices[0].text);
+    assert!(matches!(late.open(&name), Err(VaultError::NotNamed)));
+    assert_eq!(site.holders(), ["a", "b"]);
+
+    // Replacing with nobody named keeps the choice.
+    add_unnamed(&a, &dir, true).unwrap();
+    assert!(site.is_for_every_one());
+
+    // Every change of who holds it was audited.
+    let changes: Vec<(String, String)> = actions(site.registry.as_ref())
+        .into_iter()
+        .filter(|(_, action, _)| action.starts_with("pool.login.station"))
+        .map(|(actor, action, target)| (actor, format!("{action} {target}")))
+        .collect();
+    assert_eq!(changes.len(), 2, "{changes:?}");
+    assert!(changes.contains(&(
+        "station:b".to_owned(),
+        "pool.login.station.add fake/shared late".to_owned()
+    )));
+    assert!(changes.contains(&(
+        "station:a".to_owned(),
+        "pool.login.station.remove fake/shared late".to_owned()
+    )));
+
+    standing::forget(site.registry.as_ref(), &reference()).unwrap();
+    assert!(
+        !site.is_for_every_one(),
+        "nothing is left of a forgotten login"
+    );
+}
+
+fn a_login_that_names_stations_is_not_sealed_to_one_certified_later(store: &dyn Store) {
+    let site = Site::new(store);
+    let root = tempfile::tempdir().unwrap();
+    let dir = host(root.path());
+    let a = site.certified("a");
+    add(&a, &dir, &["a"], false).unwrap();
+    site.certified("b");
+    assert!(reach_every(&a, NOW).unwrap().is_empty());
+    assert_eq!(site.holders(), ["a"]);
+    // Replacing with nobody named keeps the names too.
+    add_unnamed(&a, &dir, true).unwrap();
+    assert_eq!(site.holders(), ["a"]);
+    assert!(!site.is_for_every_one());
+    // A person lets every one hold it.
+    let notices = add_every_station(&a, "person", &reference(), NOW).unwrap();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(site.holders(), ["a", "b"]);
+    assert!(site.is_for_every_one());
+    // Naming some again takes the choice back, and a refused one leaves it.
+    let refused = add(&a, &dir, &["a", "nobody"], true).unwrap_err();
+    assert!(matches!(refused, AdminError::Login(_)), "{refused}");
+    assert!(site.is_for_every_one());
+    add(&a, &dir, &["a"], true).unwrap();
+    assert!(!site.is_for_every_one());
+    assert_eq!(site.holders(), ["a"]);
+}
+
+fn removing_a_station_makes_a_login_for_every_one_a_named_one(store: &dyn Store) {
+    let site = Site::new(store);
+    let root = tempfile::tempdir().unwrap();
+    let (a, b) = (site.certified("a"), site.certified("b"));
+    add_unnamed(&a, &host(root.path()), false).unwrap();
+    remove_station(&a, "person", &reference(), "b", NOW).unwrap();
+    assert!(!site.is_for_every_one());
+    assert!(reach_every(&a, NOW).unwrap().is_empty());
+    assert!(matches!(
+        b.open(&sealed_name(&reference())),
+        Err(VaultError::NotNamed)
+    ));
+}
+
+fn a_trust_that_checks_no_certificate_leaves_who_holds_to_those_that_do(store: &dyn Store) {
+    let site = Site::new(store);
+    let root = tempfile::tempdir().unwrap();
+    let a = site.certified("a");
+    add_unnamed(&a, &host(root.path()), false).unwrap();
+    let (late, key) = site.station("late");
+    site.certify("late", &key, 1, NOW - 1.0);
+    let backend: Arc<dyn RegistryBackend> = site.registry.clone();
+    let unchecking = Vault::builder(backend, "a", Arc::new(SealingKey::generate()))
+        .trust(
+            Trust::builder(vec![site.root.public_key()])
+                .uncertified_stations()
+                .build(),
+        )
+        .clock(|| NOW)
+        .build();
+    assert!(reach_every(&unchecking, NOW).unwrap().is_empty());
+    assert!(late.open(&sealed_name(&reference())).is_err());
 }

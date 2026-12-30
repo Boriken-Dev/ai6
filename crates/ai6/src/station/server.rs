@@ -1,5 +1,7 @@
 //! Local daemon HTTP service.
 
+#[cfg(feature = "publisher")]
+mod account_sign_ins;
 mod accounts;
 mod agents;
 #[cfg(test)]
@@ -1053,6 +1055,8 @@ where
     .await;
     let scheduler = tokio::spawn(scheduler_loop(state.clone()));
     let reloading = reload::spawn(&state);
+    #[cfg(feature = "publisher")]
+    logins::take_orders(&state);
     #[cfg(feature = "publisher")]
     let controls = controls::spawn(&state)?;
     #[cfg(feature = "publisher")]

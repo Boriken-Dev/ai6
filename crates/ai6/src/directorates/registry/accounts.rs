@@ -1162,7 +1162,7 @@ pub trait AccountStore {
 }
 
 impl FileRegistry {
-    fn accounts_dir(&self) -> PathBuf {
+    pub(super) fn accounts_dir(&self) -> PathBuf {
         self.root.join("accounts")
     }
 

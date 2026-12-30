@@ -1,35 +1,43 @@
-//! Signing a person in through an account provider, for an account whose credentials are `credentials = "sign-in"`.
+//! Signing a person in to an account: `ai6 pools sign-in` at a terminal of the host, and a sign-in that travels through
+//! the gateway, are both [`sign_in`] with a prompter of their own.
 //!
-//! The provider runs its own sign-in (LiteLLM's SSO with a browser page and a loopback redirect, an Open WebUI email and
-//! password or LDAP user) and relays each step through a [`LoginPrompter`]: a line to say, a page to open, a form to
-//! fill. [`Terminal`] is the prompter of a person at a terminal; a form's secret fields are read with the terminal's
-//! echo off where it can, and travel in the answer's `secrets`, never in its values. What the sign-in answers is the
-//! [`SignedIn`] the Registry seals (`directorates::q::login_admin::add_sign_in`); no message here holds a credential.
+//! The account's provider runs its own sign-in (Claude Code's and Codex's pages and codes, LiteLLM's SSO, an Open WebUI
+//! password, a form for a key) and relays each step through a [`LoginPrompter`]: a line to say, a page to open, a form
+//! to fill. [`Terminal`] is the prompter of a person at a terminal; a form's secret fields are read with the terminal's
+//! echo off where it can, and travel in the answer's `secrets`, never in its values. What the sign-in made is what the
+//! Registry seals ([`Made`]); no message here holds a credential.
 
 use std::fmt;
 use std::io::{BufRead, Write};
+use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use coqui_acp_api::guatiao::Status;
 use coqui_acp_api::guatiao::library::{Object, ProviderError};
 use coqui_acp_api::{
-    Credentials, LoginAnswer, LoginForm, LoginPrompter, LoginRequest, OpenUrl, ProcessSpawner as _,
+    Credentials, LoginAnswer, LoginForm, LoginMethodInfo, LoginOutcome, LoginPrompter,
+    LoginRequest, OpenUrl, ProcessSpawner as _,
 };
 use coqui_acp_harness::LocalSpawner;
 use guatiao::schema::SchemaRef;
 
 use crate::directorates::m::provider_secrets::{in_place, is_secret, leads_nowhere};
-use crate::directorates::q::Account;
+use crate::directorates::q::logins::LoginFiles;
 use crate::directorates::q::sign_in::SignedIn;
+use crate::directorates::q::{Account, ProvidedAccount, plain_http_beyond_loopback};
 use crate::provider_settings::ChosenSettings;
 use crate::station::plugins::Plugins;
+use crate::station::renewer::{Harness, HarnessPrograms};
+
+mod offers;
+pub(crate) use offers::{of_harness, of_provider};
 
 /// Why a sign-in did not produce credentials. Never holds one.
 #[non_exhaustive]
 #[derive(Debug)]
 pub enum SignInError {
-    /// The account does not take its credentials from a provider's sign-in.
+    /// Nobody signs in to the account: its credentials are secrets, or a harness's own login on a host.
     NotSignIn,
     /// The account provider is not loaded here, or does not offer the kind.
     Provider(String),
@@ -37,7 +45,7 @@ pub enum SignInError {
     Method(String),
     /// The provider's own refusal, which holds no credential.
     Refused(String),
-    /// An `--input` the method does not ask for, or that is a secret (a secret is typed at the prompt only).
+    /// An input the method does not ask for, or that is a secret (a secret is typed when a form asks it only).
     Input(String),
     /// The address is plain `http` to a host that is not this computer, which nothing but a person's say-so allows.
     PlainHttp(String),
@@ -47,7 +55,7 @@ impl fmt::Display for SignInError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotSignIn => f.write_str(
-                "the account does not take its credentials from a sign-in: set `credentials = \"sign-in\"` on it",
+                "the account does not take its credentials from a sign-in: set `credentials = \"sign-in\"` on it, or for a Claude or Codex login name its file in `files`",
             ),
             Self::Provider(why)
             | Self::Method(why)
@@ -65,35 +73,62 @@ impl std::error::Error for SignInError {}
 pub struct SignIn<'a> {
     /// The account providers this Station has loaded.
     pub plugins: &'a Plugins,
+    /// The programs of the harnesses that sign in by their own.
+    pub programs: &'a HarnessPrograms,
     /// The account, as its pool declares it.
     pub account: &'a Account,
     /// The sign-in method, or `None` for the first the provider offers for the account's kind.
     pub method: Option<&'a str>,
     /// What the method asks first (its `inputs`), by name. The account's settings fill the ones it names; these replace
     /// or add to them.
-    pub inputs: &'a [(String, String)],
+    pub inputs: &'a ChosenSettings,
     /// The longest the whole sign-in may take.
     pub timeout: Duration,
     /// Whether an address that is plain `http` beyond this computer may be signed in at: the person said so.
     pub allow_plain_http: bool,
+    /// The empty folder the sign-in may keep files in while it runs, which its caller removes; a temporary one of its
+    /// own when `None`.
+    pub home: Option<&'a Path>,
+    /// Whether the account's credentials may be secrets, whose keys the caller then keeps as such.
+    pub keys: bool,
 }
 
 /// The address `account` would sign in at (its `base_url`, or the one `inputs` gives) when it is plain `http` to a host
 /// that is not this computer, which only a person's say-so allows.
-pub fn plain_http_address(account: &Account, inputs: &[(String, String)]) -> Option<String> {
-    let given = inputs
-        .iter()
-        .find(|(name, _)| name == "base_url")
-        .map(|(_, value)| value.as_str());
-    let address = given.or_else(|| account.provided().and_then(|provided| provided.base_url()))?;
-    crate::directorates::q::plain_http_beyond_loopback(address).then(|| address.to_owned())
+pub fn plain_http_address(account: &Account, inputs: &ChosenSettings) -> Option<String> {
+    let address = inputs
+        .get_str("base_url")
+        .or_else(|| account.provided().and_then(ProvidedAccount::base_url))?;
+    plain_http_beyond_loopback(address).then(|| address.to_owned())
 }
 
-/// What a sign-in made: the credentials to seal, and the settings the provider keeps for the account.
+/// What a sign-in made, as it is kept. `Debug` names files and keys alone.
+#[derive(Debug)]
+pub enum Made {
+    /// The login of Claude Code or Codex, as the files a pool keeps it in.
+    Login(LoginFiles),
+    /// The credentials of an account whose `credentials` are its sign-in.
+    SignIn(SignedIn),
+    /// The keys of an account whose credentials are secrets, by the names its kind gives them.
+    Keys(SignedIn),
+}
+
+impl Made {
+    /// The files the Registry seals for it; none for keys, each of which is a secret of its own.
+    pub fn login(&self) -> Option<LoginFiles> {
+        match self {
+            Self::Login(files) => Some(files.clone()),
+            Self::SignIn(signed) => Some(signed.to_login()),
+            Self::Keys(_) => None,
+        }
+    }
+}
+
+/// What a sign-in made, and the settings the provider keeps for the account.
 #[derive(Debug)]
 pub struct Signed {
-    /// The credentials, to seal.
-    pub credentials: SignedIn,
+    /// What to seal.
+    pub made: Made,
     /// The account's settings as the provider keeps them, which may be written another way in the record (Open WebUI
     /// completes a server's address to its `/api`). A harness is given the record's.
     pub settings: ChosenSettings,
@@ -132,92 +167,46 @@ fn login_request(
         .timeout_ms(u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX))
 }
 
-/// Runs the account's provider's sign-in, relaying its steps through `prompter`.
-///
-/// # Errors
-///
-/// [`SignInError`]: the account does not sign in, its provider or method is not available, or the provider refused
-/// (the person cancelled, the time ran out, the server said no).
-pub fn sign_in(
-    request: SignIn<'_>,
-    prompter: Object<dyn LoginPrompter>,
-) -> Result<Signed, SignInError> {
-    let SignIn {
-        plugins,
-        account,
-        method,
-        inputs,
-        timeout,
-        allow_plain_http,
-    } = request;
-    let provided = account
-        .provided()
-        .filter(|_| account.signs_in())
-        .ok_or(SignInError::NotSignIn)?;
-    // A sign-in hands what the person types, and what the provider makes, to the provider: never to a script.
-    if plugins.is_script(provided.provider_id()) {
-        return Err(SignInError::Provider(format!(
-            "the account provider {:?} is a script, and a script is never handed a sign-in",
-            provided.provider_id()
-        )));
-    }
-    let provider = plugins
-        .account_provider(provided.provider_id(), None)
-        .map_err(|error| {
-            SignInError::Provider(format!(
-                "the account provider {:?} is not available on this host: {error}",
-                provided.provider_id()
-            ))
-        })?;
-    let offer = provider.offers().map_err(|error| {
-        SignInError::Provider(format!(
-            "the account provider {:?}: {}",
-            provided.provider_id(),
-            error.message()
-        ))
-    })?;
-    let methods: Vec<&str> = offer
-        .logins
-        .iter()
-        .filter(|login| login.produces == provided.kind_id())
-        .map(|login| login.id.as_str())
-        .collect();
-    let chosen = match method {
-        Some(named) if methods.contains(&named) => named,
-        Some(named) => {
-            return Err(SignInError::Method(format!(
-                "provider {:?} offers no sign-in method {named:?} for kind {:?} (it offers {})",
-                provided.provider_id(),
-                provided.kind_id(),
-                methods.join(", ")
-            )));
-        }
-        None => methods.first().copied().ok_or_else(|| {
+/// The method `named` of `methods`, which are what `offered` offers, or the first of them.
+fn choose<'m>(
+    methods: &'m [LoginMethodInfo],
+    named: Option<&str>,
+    offered: &str,
+) -> Result<&'m LoginMethodInfo, SignInError> {
+    let Some(named) = named else {
+        return methods.first().ok_or_else(|| {
             SignInError::Method(format!(
-                "provider {:?} offers no sign-in for kind {:?}: give the account's credentials as secrets",
-                provided.provider_id(),
-                provided.kind_id()
+                "{offered} offers no sign-in: give the account's credentials as secrets"
             ))
-        })?,
+        });
     };
-    // What the method asks first is what `--input` may set; a secret is typed at the prompt, where nothing keeps it.
-    let method_inputs = offer
-        .logins
+    methods
         .iter()
-        .find(|login| login.id == chosen)
-        .map(|login| in_place(&login.inputs));
-    let method_inputs = method_inputs.as_deref().and_then(SchemaRef::new);
-    for (key, _) in inputs {
-        let field = method_inputs.as_ref().and_then(|schema| schema.find(key));
-        match field {
+        .find(|method| method.id == named)
+        .ok_or_else(|| {
+            let ids: Vec<&str> = methods.iter().map(|method| method.id.as_str()).collect();
+            SignInError::Method(format!(
+                "{offered} offers no sign-in method {named:?} (it offers {})",
+                ids.join(", ")
+            ))
+        })
+}
+
+/// Refuses an input `method` does not ask first, and one that is a secret, which is typed when a form asks it.
+fn check_inputs(method: &LoginMethodInfo, inputs: &ChosenSettings) -> Result<(), SignInError> {
+    let schema = in_place(&method.inputs);
+    let schema = SchemaRef::new(&schema);
+    for (key, _) in inputs.iter() {
+        match schema.as_ref().and_then(|schema| schema.find(key)) {
             None => {
-                let takes: Vec<&str> = method_inputs
+                let takes: Vec<&str> = schema
                     .iter()
                     .flat_map(|schema| schema.fields())
                     .map(|field| field.key())
                     .collect();
                 return Err(SignInError::Input(format!(
-                    "sign-in method {chosen:?} asks no {key:?} first (it asks {})",
+                    "sign-in method {:?} asks no {key:?} first (it asks {})",
+                    method.id,
                     if takes.is_empty() {
                         "nothing".to_owned()
                     } else {
@@ -225,45 +214,183 @@ pub fn sign_in(
                     }
                 )));
             }
-            // One that leads nowhere is asked as a value: only `--input` may give it.
+            // One that leads nowhere is asked as a value: only an input may give it.
             Some(field) if is_secret(&field) && !leads_nowhere(&field) => {
                 return Err(SignInError::Input(format!(
-                    "{key:?} is a secret: it is typed at the prompt and never given as `--input`, which shell history and process lists show"
+                    "{key:?} is a secret: it is typed when the sign-in asks for it and never given before, where shell history and process lists show it"
                 )));
             }
             Some(_) => {}
         }
     }
-    let mut asked = provided.chosen_settings().clone();
-    for (key, value) in inputs {
-        asked.insert(key, value.as_str());
-    }
-    if let Some(address) = asked.get_str("base_url") {
-        plugins
-            .effective_policy()
-            .judge_address_login(address)
-            .map_err(SignInError::Refused)?;
-    }
-    if let Some(address) = asked.get_str("base_url")
-        && crate::directorates::q::plain_http_beyond_loopback(address)
-        && !allow_plain_http
-    {
+    Ok(())
+}
+
+/// Refuses `address` when it carries a login or is one the site's policy refuses, and when it is plain `http` beyond
+/// this computer without the person's say-so.
+fn judge_address(
+    plugins: &Plugins,
+    address: &str,
+    allow_plain_http: bool,
+) -> Result<(), SignInError> {
+    plugins
+        .effective_policy()
+        .judge_address_login(address)
+        .map_err(SignInError::Refused)?;
+    if plain_http_beyond_loopback(address) && !allow_plain_http {
         return Err(SignInError::PlainHttp(
-            "the address is plain http to a host that is not this computer, so what is typed and made there crosses the network in the clear: sign in at an https address, or pass --allow-plain-http".to_owned(),
+            "the address is plain http to a host that is not this computer, so what is typed and made there crosses the network in the clear: sign in at an https address, or run `ai6 pools sign-in` on the Station's host with --allow-plain-http".to_owned(),
         ));
     }
-    let state = tempfile::tempdir().map_err(|error| {
-        SignInError::Refused(format!(
-            "a folder for the sign-in could not be made: {}",
-            error.kind()
+    Ok(())
+}
+
+fn refusal(error: &ProviderError) -> SignInError {
+    let message = error.message();
+    SignInError::Refused(if message.is_empty() {
+        format!("the sign-in ended: {:?}", error.status)
+    } else {
+        message.to_owned()
+    })
+}
+
+/// Runs the sign-in of the account's provider, relaying its steps through `prompter`. Which one it is follows from the
+/// account: a harness's own login by that harness, any other by the provider the account names.
+///
+/// # Errors
+///
+/// [`SignInError`]: nobody signs in to the account, its provider or method is not available, or the provider refused
+/// (the person cancelled, the time ran out, the server said no).
+pub fn sign_in(
+    request: SignIn<'_>,
+    prompter: Object<dyn LoginPrompter>,
+) -> Result<Signed, SignInError> {
+    let provided = request.account.provided();
+    if provided.is_some() && !request.account.signs_in() && !request.keys {
+        return Err(SignInError::NotSignIn);
+    }
+    let own;
+    let home = match request.home {
+        Some(home) => home,
+        None => {
+            own = tempfile::tempdir().map_err(|error| {
+                SignInError::Refused(format!(
+                    "a folder for the sign-in could not be made: {}",
+                    error.kind()
+                ))
+            })?;
+            own.path()
+        }
+    };
+    match (provided, Harness::of(request.account)) {
+        (Some(provided), _) => through_provider(request, provided, home, prompter),
+        (None, Some((harness, file))) => through_harness(request, harness, file, home, prompter),
+        (None, None) => Err(SignInError::NotSignIn),
+    }
+}
+
+fn through_harness(
+    request: SignIn<'_>,
+    harness: Harness,
+    file: &str,
+    home: &Path,
+    prompter: Object<dyn LoginPrompter>,
+) -> Result<Signed, SignInError> {
+    if request.account.login_files().len() != 1 {
+        return Err(SignInError::Method(format!(
+            "the account keeps more files than `{file}`, which is all a sign-in makes: sign in with `{}` on a host and add them with `ai6 pools add-login`",
+            harness.program()
+        )));
+    }
+    let methods = harness.methods();
+    let method = choose(&methods, request.method, harness.program())?;
+    check_inputs(method, request.inputs)?;
+    let (kind, key) = harness.kind();
+    let login = login_request(
+        &method.id,
+        &home.to_string_lossy(),
+        request.inputs,
+        &ChosenSettings::new(),
+        request.timeout,
+    );
+    let outcome = harness
+        .login(
+            request.programs,
+            login,
+            LocalSpawner::new().files(home).into_object(),
+            prompter,
+        )
+        .map_err(|error| refusal(&error))?;
+    made_kind(&outcome, kind)?;
+    let text = outcome
+        .credentials
+        .expose()
+        .get(key)
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| SignInError::Refused("the sign-in made no login".to_owned()))?;
+    Ok(Signed {
+        made: Made::Login(LoginFiles::from_file(file, text.as_bytes().to_vec())),
+        settings: ChosenSettings::new(),
+    })
+}
+
+fn made_kind(outcome: &LoginOutcome, wanted: &str) -> Result<(), SignInError> {
+    if outcome.kind == wanted {
+        return Ok(());
+    }
+    Err(SignInError::Refused(format!(
+        "the sign-in made an account of kind {:?}, not {wanted:?}",
+        outcome.kind
+    )))
+}
+
+fn through_provider(
+    request: SignIn<'_>,
+    provided: &ProvidedAccount,
+    home: &Path,
+    prompter: Object<dyn LoginPrompter>,
+) -> Result<Signed, SignInError> {
+    let SignIn {
+        plugins, account, ..
+    } = request;
+    let id = provided.provider_id();
+    // A sign-in hands what the person types, and what the provider makes, to the provider: never to a script.
+    if plugins.is_script(id) {
+        return Err(SignInError::Provider(format!(
+            "the account provider {id:?} is a script, and a script is never handed a sign-in"
+        )));
+    }
+    let provider = plugins.account_provider(id, None).map_err(|error| {
+        SignInError::Provider(format!(
+            "the account provider {id:?} is not available on this host: {error}"
         ))
     })?;
+    let mut methods = provider
+        .offers()
+        .map_err(|error| {
+            SignInError::Provider(format!("the account provider {id:?}: {}", error.message()))
+        })?
+        .logins;
+    methods.retain(|method| method.produces == provided.kind_id());
+    let method = choose(
+        &methods,
+        request.method,
+        &format!("provider {id:?} for kind {:?}", provided.kind_id()),
+    )?;
+    check_inputs(method, request.inputs)?;
+    let mut asked = provided.chosen_settings().clone();
+    for (key, value) in request.inputs.iter() {
+        asked.insert(key, value.clone());
+    }
+    if let Some(address) = asked.get_str("base_url") {
+        judge_address(plugins, address, request.allow_plain_http)?;
+    }
     let login = login_request(
-        chosen,
-        &state.path().to_string_lossy(),
+        &method.id,
+        &home.to_string_lossy(),
         &asked,
         provided.chosen_settings(),
-        timeout,
+        request.timeout,
     );
     // A script was refused above, and a native provider is lent no host: the one this slot takes looks nothing up.
     let host =
@@ -271,42 +398,45 @@ pub fn sign_in(
     let outcome = provider
         .login(
             login,
-            LocalSpawner::new().files(state.path()).into_object(),
+            LocalSpawner::new().files(home).into_object(),
             prompter,
             host,
         )
-        .map_err(|error| {
-            let message = error.message();
-            SignInError::Refused(if message.is_empty() {
-                format!("the sign-in ended: {:?}", error.status)
-            } else {
-                message.to_owned()
-            })
-        })?;
-    if outcome.kind != provided.kind_id() {
-        return Err(SignInError::Refused(format!(
-            "the sign-in made an account of kind {:?}, not {:?}",
-            outcome.kind,
-            provided.kind_id()
-        )));
+        .map_err(|error| refusal(&error))?;
+    made_kind(&outcome, provided.kind_id())?;
+    let kept = ChosenSettings::from_value(&outcome.settings).unwrap_or_default();
+    let address = kept.get_str("base_url");
+    // The person may have typed the address in a form, which nothing has judged yet.
+    if let Some(address) = address {
+        judge_address(plugins, address, request.allow_plain_http)?;
     }
     let credentials = outcome
         .credentials
         .expose()
         .iter()
         .map(|(key, value)| (key.clone(), value.clone()));
-    let kept = ChosenSettings::from_value(&outcome.settings).unwrap_or_default();
     // What was made is sealed with the address the provider kept: it is the only one the credentials are ever sent to.
-    let made = SignedIn::new(credentials, outcome.expires_at).kept(kept.iter().filter_map(
+    let made = SignedIn::new(credentials, outcome.expires_at.clone()).kept(kept.iter().filter_map(
         |(key, value)| Some((key.to_owned(), <&str>::try_from(value).ok()?.to_owned())),
     ));
-    if !made.made_for(provided.base_url()) {
+    let named = provided.base_url().or_else(|| asked.get_str("base_url"));
+    let sealed_whole = account.signs_in();
+    let elsewhere = match named {
+        Some(named) => !made.made_for(Some(named)),
+        // A key of a service with one address of its own names none; a sign-in goes to the address it was made at.
+        None => sealed_whole && !made.made_for(address),
+    };
+    if elsewhere {
         return Err(SignInError::Refused(
             "the sign-in was made at another address than the account's `base_url`, so it is not sealed".to_owned(),
         ));
     }
     Ok(Signed {
-        credentials: made,
+        made: if sealed_whole {
+            Made::SignIn(made)
+        } else {
+            Made::Keys(made)
+        },
         settings: kept,
     })
 }

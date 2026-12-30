@@ -20,7 +20,6 @@ use super::logins::{
 };
 use super::pools::Account;
 use super::sealing::{Recipient, Vault, VaultError};
-use super::sign_in::SignedIn;
 use crate::directorates::registry::accounts::{AccountRef, LoginRequest, LoginRequestAction};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::SealedExpect;
@@ -38,12 +37,12 @@ pub enum AdminError {
     NoLogin,
     /// This Station is not one the login is sealed to, so it cannot open it.
     NotHolder,
-    /// The account's credentials are not the ones a provider's sign-in makes (`credentials = "sign-in"`).
+    /// What a sign-in made is not what the account keeps as its login.
     NotSignIn,
     /// The account's credentials are a provider's sign-in, which holds no login files to add.
     SignInAccount,
-    /// No Station holds a sign-in to replace, and none was named.
-    NoHolders,
+    /// The login is for every certified Station, and none holds a certificate.
+    NoneCertified,
     /// The account declares no sign-out command.
     NoSignOut,
     /// The sign-out command did not end with success, so the login was kept.
@@ -62,8 +61,8 @@ impl fmt::Display for AdminError {
             Self::NoFiles => f.write_str("the account declares no login `files`, so it keeps no login in the Registry"),
             Self::NoLogin => f.write_str("the account holds no login"),
             Self::SignInAccount => f.write_str("the account takes its credentials from its provider's sign-in and keeps no login files: run `ai6 pools sign-in POOL ACCOUNT`, which adds the sign-in"),
-            Self::NoHolders => f.write_str("no Station holds a sign-in to replace: name the Stations with --station"),
-            Self::NotSignIn => f.write_str("the account's credentials are not a provider's sign-in: set `credentials = \"sign-in\"` on it"),
+            Self::NoneCertified => f.write_str("the login is for every Station with a certificate, and no Station holds one: certify them (https://boriken-dev.github.io/ai6/certificate-trust/#step-6), or name the Stations"),
+            Self::NotSignIn => f.write_str("the account does not keep what this sign-in made: set `credentials = \"sign-in\"` on it, or for a Claude or Codex login name its file in `files`"),
             Self::NotHolder => f.write_str("this Station is not one the login is sealed to"),
             Self::NoSignOut => f.write_str("the account declares no `logout_command`, so it cannot be signed out at its provider; nothing was changed"),
             Self::SignOut(why) => write!(f, "signing out failed ({why}); the login was kept"),
@@ -110,13 +109,96 @@ fn audit_first(
         .map_err(AdminError::Audit)
 }
 
+/// Who a login is sealed to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Holders<'a> {
+    /// Whoever may hold it now, by names or as every Station; every Station when the account holds no login.
+    #[default]
+    AsNow,
+    /// Every Station with a certificate, also one certified later: [`reach_every`] seals it to that one.
+    Every,
+    /// These and no other.
+    Named(&'a [Recipient]),
+}
+
+/// The Stations `holders` are at this moment, and whether the login is for every one.
+fn holders_now(
+    vault: &Vault,
+    account: &AccountRef,
+    holders: Holders<'_>,
+) -> Result<(Vec<Recipient>, bool), AdminError> {
+    let registry = vault.registry();
+    if let Holders::Named(stations) = holders
+        && !stations.is_empty()
+    {
+        return Ok((stations.to_vec(), false));
+    }
+    if holders == Holders::AsNow && !registry.logins_of_every_station()?.contains(account) {
+        let held: Vec<Recipient> = registry
+            .accounts()?
+            .into_iter()
+            .find(|state| state.account == *account)
+            .and_then(|state| state.login)
+            .map(|login| login.stations.iter().map(Recipient::named).collect())
+            .unwrap_or_default();
+        if !held.is_empty() {
+            return Ok((held, false));
+        }
+    }
+    let every = vault
+        .every_station()
+        .map_err(LoginError::from)?
+        .recipients();
+    if every.is_empty() {
+        return Err(AdminError::NoneCertified);
+    }
+    Ok((every, true))
+}
+
+/// Runs `seal` with the choice of who holds `account`'s login kept beside it. A choice that leaves Stations out is
+/// kept first, so that no round seals to them meanwhile; one for every Station only once the login is sealed.
+fn sealing_for<T>(
+    vault: &Vault,
+    account: &AccountRef,
+    every: bool,
+    seal: impl FnOnce() -> Result<T, AdminError>,
+) -> Result<T, AdminError> {
+    let registry = vault.registry();
+    let narrowed = !every && registry.let_every_station_hold(account, false)?;
+    match seal() {
+        Ok(sealed) => {
+            if every {
+                registry.let_every_station_hold(account, true)?;
+            }
+            Ok(sealed)
+        }
+        Err(error) => {
+            if narrowed {
+                registry.let_every_station_hold(account, true)?;
+            }
+            Err(error)
+        }
+    }
+}
+
+/// Who `stations` are, as the audit names them.
+fn named(stations: &[Recipient], every: bool) -> String {
+    let names: Vec<&str> = stations.iter().map(Recipient::station).collect();
+    let names = names.join(",");
+    if every {
+        format!("every({names})")
+    } else {
+        names
+    }
+}
+
 /// Where a login is read from, and who may hold it.
 #[derive(Debug, Clone, Copy)]
 pub struct Source<'a> {
     /// The home the CLI is signed in under.
     pub from: &'a Path,
     /// The Stations it is sealed to.
-    pub stations: &'a [Recipient],
+    pub holders: Holders<'a>,
     /// Whether it may replace a login the account already holds.
     pub replace: bool,
 }
@@ -133,14 +215,14 @@ pub struct Commands<'a> {
     pub timeout: Duration,
 }
 
-/// Seals the login the CLI left under `source.from` as `account`'s, to `source.stations`, from the
+/// Seals the login the CLI left under `source.from` as `account`'s, to `source.holders`, from the
 /// files `declared` names. Nothing is taken from the host.
 ///
 /// # Errors
 ///
 /// [`AdminError::Exists`] without `replace` when the account already holds a login,
-/// [`AdminError::NoFiles`], a missing file ([`LoginError::Missing`]), the audit, or an
-/// uncertified Station or one with no usable key.
+/// [`AdminError::NoFiles`], a missing file ([`LoginError::Missing`]), the audit,
+/// [`AdminError::NoneCertified`], or a named Station that is uncertified or has no usable key.
 pub fn add_login(
     vault: &Vault,
     actor: &str,
@@ -151,7 +233,7 @@ pub fn add_login(
 ) -> Result<u64, AdminError> {
     let Source {
         from,
-        stations,
+        holders,
         replace,
     } = source;
     if declared.signs_in() {
@@ -180,6 +262,7 @@ pub fn add_login(
         return Err(LoginError::Missing(file.clone()).into());
     }
     drop(found);
+    let (stations, every) = holders_now(vault, account, holders)?;
     audit_first(
         registry,
         actor,
@@ -193,78 +276,66 @@ pub fn add_login(
         Some(format!("station:{}", vault.station())),
         now,
     )?;
-    Ok(seal(
-        vault,
-        account,
-        from,
-        declared.login_files(),
-        stations,
-        now,
-    )?)
+    sealing_for(vault, account, every, || {
+        Ok(seal(
+            vault,
+            account,
+            from,
+            declared.login_files(),
+            &stations,
+            now,
+        )?)
+    })
 }
 
 /// Who may hold a sign-in, and whether it may replace one.
 #[derive(Debug, Clone, Copy)]
 pub struct SignInTo<'a> {
     /// The Stations it is sealed to.
-    pub stations: &'a [Recipient],
+    pub holders: Holders<'a>,
     /// Whether it may replace a sign-in the account already holds.
     pub replace: bool,
 }
 
-/// Seals the credentials a provider's sign-in made as `account`'s, to `to.stations`; with `replace` and none named, to
-/// the Stations that hold the sign-in now. The act is audited first, with the Stations it seals to; nothing is printed or
-/// returned of the credentials.
+/// Seals `made`, the login a sign-in of a person made, as `account`'s, to `to.holders`: the credentials of an account
+/// that signs in, or the files of a harness's own login. The act is audited first, with the Stations it seals to;
+/// nothing is printed or returned of the login.
 ///
 /// # Errors
 ///
-/// [`AdminError::NotSignIn`] when `declared` does not take its credentials from a sign-in, [`AdminError::Exists`]
+/// [`AdminError::NotSignIn`] when `made` is not the login `declared` keeps, [`AdminError::Exists`]
 /// without `replace` when the account already holds one (also when one was sealed since it was looked at),
-/// [`AdminError::NoHolders`], the audit, or an uncertified Station or one with no usable key.
+/// [`AdminError::NoneCertified`], the audit, or a named Station that is uncertified or has no usable key.
 pub fn add_sign_in(
     vault: &Vault,
     actor: &str,
     account: &AccountRef,
     declared: &Account,
-    signed: &SignedIn,
+    made: &LoginFiles,
     to: SignInTo<'_>,
     now: f64,
 ) -> Result<u64, AdminError> {
-    if !declared.signs_in() {
+    let mut files: Vec<&str> = declared.login_files().iter().map(String::as_str).collect();
+    files.sort_unstable();
+    if files.is_empty() || !made.files().eq(files) {
         return Err(AdminError::NotSignIn);
     }
     let registry = vault.registry();
     if !to.replace && standing::holds_login(registry, account)? {
         return Err(AdminError::Exists);
     }
-    let stations: Vec<Recipient> = if to.stations.is_empty() && to.replace {
-        registry
-            .accounts()?
-            .into_iter()
-            .find(|state| state.account == *account)
-            .and_then(|state| state.login)
-            .map(|login| login.stations)
-            .unwrap_or_default()
-            .iter()
-            .map(Recipient::named)
-            .collect()
-    } else {
-        to.stations.to_vec()
-    };
-    if stations.is_empty() {
-        return Err(AdminError::NoHolders);
-    }
-    let named: Vec<&str> = stations.iter().map(Recipient::station).collect();
+    let (stations, every) = holders_now(vault, account, to.holders)?;
     audit_first(
         registry,
         actor,
-        if to.replace {
-            "pool.sign_in.replace"
-        } else {
-            "pool.sign_in.add"
+        match (declared.signs_in(), to.replace) {
+            (true, true) => "pool.sign_in.replace",
+            (true, false) => "pool.sign_in.add",
+            (false, true) => "pool.login.replace",
+            (false, false) => "pool.login.add",
         },
         "",
-        &format!("{account} stations={}", named.join(",")),
+        &format!("{account} stations={}", named(&stations, every)),
         Some(format!("station:{}", vault.station())),
         now,
     )?;
@@ -274,12 +345,76 @@ pub fn add_sign_in(
     } else {
         SealedExpect::Absent
     };
-    seal_login(vault, account, &signed.to_login(), &stations, expect, now).map_err(|error| {
-        match error {
+    sealing_for(vault, account, every, || {
+        seal_login(vault, account, made, &stations, expect, now).map_err(|error| match error {
             LoginError::Vault(VaultError::Conflict { .. }) => AdminError::Exists,
             other => other.into(),
-        }
+        })
     })
+}
+
+/// Seals each login that is for every Station to those certified since it was last sealed, and drops those whose
+/// certificate no longer holds. Each change is audited before it is made, and only a Station holding the login makes
+/// it; one that lost a race with another write waits for the next round.
+///
+/// # Errors
+///
+/// When the Registry, or which certificates were withdrawn, cannot be read: nothing is changed on a guess.
+pub fn reach_every(vault: &Vault, now: f64) -> Result<Vec<LoginNotice>, AdminError> {
+    let registry = vault.registry();
+    let accounts = registry.logins_of_every_station()?;
+    if accounts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let every = vault.every_station().map_err(LoginError::from)?;
+    let actor = format!("station:{}", vault.station());
+    let mut notices = Vec::new();
+    for account in accounts {
+        let name = sealed_name(&account);
+        let Some(reach) = vault.reach(&name, &every)? else {
+            continue;
+        };
+        for (action, stations) in [
+            ("pool.login.station.add", &reach.added),
+            ("pool.login.station.remove", &reach.dropped),
+        ] {
+            for station in stations {
+                audit_first(
+                    registry,
+                    &actor,
+                    action,
+                    "",
+                    &format!("{account} {station}"),
+                    Some(actor.clone()),
+                    now,
+                )?;
+            }
+        }
+        let revision = match vault.extend_to(&name, &reach, now) {
+            Ok(revision) => revision,
+            Err(VaultError::Conflict { .. } | VaultError::NotFound | VaultError::NotNamed) => {
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        note_stations(vault, &account, revision, &reach.stations())?;
+        let mut changes = Vec::new();
+        if !reach.added.is_empty() {
+            changes.push(format!("sealed to {}", reach.added.join(", ")));
+        }
+        if !reach.dropped.is_empty() {
+            changes.push(format!(
+                "no longer sealed to {}, whose certificate does not hold: what it opened stays with it",
+                reach.dropped.join(", ")
+            ));
+        }
+        notices.push(LoginNotice {
+            text: format!("account {account}: {}", changes.join("; ")),
+            account,
+            kind: NoticeKind::Changed,
+        });
+    }
+    Ok(notices)
 }
 
 /// Records that a sign-in is made at an address that is plain `http` beyond this computer, which a person said to allow.
@@ -356,8 +491,36 @@ pub fn add_station(
     Ok(revision)
 }
 
+/// Lets every certified Station hold `account`'s login from now on, sealing it to those that hold a certificate today.
+///
+/// # Errors
+///
+/// [`AdminError::NotHolder`] when this Station cannot open it, the audit, or those of [`reach_every`].
+pub fn add_every_station(
+    vault: &Vault,
+    actor: &str,
+    account: &AccountRef,
+    now: f64,
+) -> Result<Vec<LoginNotice>, AdminError> {
+    vault.open(&sealed_name(account))?;
+    audit_first(
+        vault.registry(),
+        actor,
+        "pool.login.station.every",
+        "",
+        &account.to_string(),
+        Some(format!("station:{}", vault.station())),
+        now,
+    )?;
+    vault.registry().let_every_station_hold(account, true)?;
+    let mut notices = reach_every(vault, now)?;
+    notices.retain(|notice| notice.account == *account);
+    Ok(notices)
+}
+
 /// Stops sealing `account`'s login to `station`, which drops that Station's copy. What it already
-/// opened stays with it, so a login it held should be replaced.
+/// opened stays with it, so a login it held should be replaced. A login that was for every Station is from then on
+/// for the ones left, by name.
 ///
 /// # Errors
 ///
@@ -381,7 +544,9 @@ pub fn remove_station(
         now,
     )?;
     let mut stations = vault.open(&name)?.stations;
-    let revision = vault.remove_station(&name, station, now)?;
+    let revision = sealing_for(vault, account, false, || {
+        Ok(vault.remove_station(&name, station, now)?)
+    })?;
     stations.remove(station);
     note_stations(vault, account, revision, &stations)?;
     Ok(revision)

@@ -3,12 +3,14 @@
 
 use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
+#[cfg(feature = "publisher")]
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use crate::directorates::q::login_admin::{Commands, apply_requests};
+use crate::directorates::q::login_admin::{Commands, apply_requests, reach_every};
 use crate::directorates::q::logins::{
     LoginNotice, NoAccountReader, NoticeKind, RunLogin, Synced, assign_renewals, login_accounts,
     round_clock, run_leases, sealed_name,
@@ -24,7 +26,7 @@ use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::StationSealingKey;
 use crate::directorates::registry::store::AuditRecord;
 use crate::directorates::registry::timeline::TimelineEvent;
-use crate::station::renewer::ProviderRenewer;
+use crate::station::renewer::{HarnessPrograms, ProviderRenewer};
 
 use super::DaemonState;
 use super::accounts::Site;
@@ -51,18 +53,28 @@ pub(crate) struct LoginDesk {
     /// When this Station last ran the Headquarters round.
     last_round: Arc<Mutex<Option<Instant>>>,
     renewing: Arc<AtomicBool>,
+    /// The programs harnesses sign in and renew with.
+    programs: HarnessPrograms,
+    /// The sign-ins that run here now, as they hold their accounts in the Registry.
+    #[cfg(feature = "publisher")]
+    pub(super) signing_in: Arc<Mutex<BTreeSet<String>>>,
     /// Reads which account a login belongs to, for the kinds whose files name none; none for a
     /// kind it cannot ask, whose copies are then not checked.
     reader: Option<Arc<dyn crate::directorates::q::logins::AccountReader>>,
 }
 
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl LoginDesk {
     pub(crate) fn vault(&self) -> Option<&Arc<Vault>> {
         self.vault.as_ref()
+    }
+
+    /// The programs harnesses sign in and renew with.
+    pub(super) fn programs(&self) -> &HarnessPrograms {
+        &self.programs
     }
 
     /// The homes `wanted` picks, taken from the list so that each is locked without it.
@@ -111,6 +123,13 @@ impl LoginDeskBuilder {
 
     pub(crate) fn vault(mut self, vault: Arc<Vault>) -> Self {
         self.0.vault = Some(vault);
+        self
+    }
+
+    /// Signs in and renews with `programs` in place of the ones on the `PATH`.
+    #[cfg(test)]
+    pub(crate) fn programs(mut self, programs: HarnessPrograms) -> Self {
+        self.0.programs = programs;
         self
     }
 
@@ -290,6 +309,11 @@ pub(super) fn recover(state: &DaemonState) {
             }
             continue;
         }
+        #[cfg(feature = "publisher")]
+        if name.starts_with(super::account_sign_ins::HOME_PREFIX) {
+            super::account_sign_ins::recover(state, &path);
+            continue;
+        }
         let Ok(inside) = std::fs::read_dir(&path) else {
             continue;
         };
@@ -348,6 +372,9 @@ pub(super) fn hand_over(
             .sync_read(vault, held, now, reader, retry)
             .map_err(|error| format!("account {name}'s login could not be read: {error}"))?;
         report_sync(state, login, &synced);
+        if matches!(synced, Synced::Renewed(_)) {
+            moved(state, vec![reference.clone()]);
+        }
         login.harness_starts();
     } else {
         let mut login =
@@ -368,7 +395,9 @@ pub(super) fn hand_over(
 /// The renewer a round uses: Claude Code's and Codex's logins through their providers, a provider's own sign-in through
 /// the account providers this Station has loaded, and any other login by the account's command.
 fn renewer(state: &DaemonState) -> ProviderRenewer {
-    ProviderRenewer::default().account_providers(state.plugins.clone())
+    ProviderRenewer::default()
+        .programs(state.station.credentials.accounts.logins.programs().clone())
+        .account_providers(state.plugins.clone())
 }
 
 /// The instant a login round runs at: the Registry's clock, which is the database's in a SQL one, not this
@@ -412,20 +441,27 @@ pub(super) fn serve_secret_requests(state: &DaemonState) {
 /// check, and a revision another Station wrote comes to the home. A home its Mission's end removed
 /// is forgotten. Blocks on the Registry and the disk.
 pub(super) fn tend(state: &DaemonState) {
+    let sealed = look(state);
+    moved(state, sealed);
+}
+
+/// [`tend`], answering the accounts whose newer login this Station sealed.
+fn look(state: &DaemonState) -> Vec<AccountRef> {
+    let mut sealed = Vec::new();
     let desk = &state.station.credentials.accounts.logins;
     let Some(vault) = desk.vault() else {
-        return;
+        return sealed;
     };
     lock(&desk.homes).retain(|home, _| home.exists());
     let homes = desk.homes_where(|_| true);
     if homes.is_empty() {
-        return;
+        return sealed;
     }
     let revisions = match state.intake.sealed_revisions() {
         Ok(revisions) => revisions,
         Err(error) => {
             tracing::warn!(%error, "logins were not checked");
-            return;
+            return sealed;
         }
     };
     let now = state.clock.now() as f64;
@@ -442,6 +478,9 @@ pub(super) fn tend(state: &DaemonState) {
             Ok(synced) => {
                 lock(&desk.failed).remove(&home);
                 report_sync(state, login, &synced);
+                if matches!(synced, Synced::Renewed(_)) {
+                    sealed.push(login.account.clone());
+                }
             }
             Err(error) => {
                 let text = error.to_string();
@@ -455,6 +494,74 @@ pub(super) fn tend(state: &DaemonState) {
                 }
             }
         }
+    }
+    sealed
+}
+
+/// Has the gateway tell the other Stations that hold the logins of `accounts` that this one sealed newer revisions, so
+/// their Runs take them now; their poll finds what they were not told.
+#[cfg(feature = "publisher")]
+fn moved(state: &DaemonState, accounts: Vec<AccountRef>) {
+    if let Some(publisher) = &state.publisher {
+        let wait = state.station.limits().publisher.request_timeout.0;
+        publisher.link_handle().tell_logins_moved(accounts, wait);
+    }
+}
+
+#[cfg(not(feature = "publisher"))]
+fn moved(_state: &DaemonState, _accounts: Vec<AccountRef>) {}
+
+/// The Station's accounts as the gateway's orders reach them. It holds no publisher, whose threads end only when nobody
+/// holds it.
+#[cfg(feature = "publisher")]
+struct Orders {
+    state: DaemonState,
+    link: crate::station::gateway_link::LinkHandle,
+}
+
+#[cfg(feature = "publisher")]
+impl Orders {
+    /// Brings this Station's own homes up to date, and has the others told of what it sealed, `sealed` among them.
+    fn tend(&self, sealed: Option<AccountRef>) {
+        let mut moved = look(&self.state);
+        moved.extend(sealed);
+        let wait = self.state.station.limits().publisher.request_timeout.0;
+        self.link.tell_logins_moved(moved, wait);
+    }
+}
+
+#[cfg(feature = "publisher")]
+impl crate::station::gateway_link::AccountDesk for Orders {
+    fn login_moved(&self, account: &AccountRef) {
+        tracing::debug!("another Station sealed a newer login of account {account}");
+        self.tend(None);
+    }
+
+    fn sign_in(&self, stream: &dyn cabuya::mux::LinkStream) {
+        if let Some(account) = super::account_sign_ins::serve(&self.state.current(), stream) {
+            self.tend(Some(account));
+        }
+    }
+}
+
+/// Hands this Station the gateway's word that `account`'s login moved, with no link.
+#[cfg(all(test, feature = "publisher"))]
+pub(super) fn told(state: &DaemonState, account: &AccountRef) {
+    use crate::station::gateway_link::{AccountDesk as _, LinkHandle};
+    let (state, link) = (state.clone(), LinkHandle::new());
+    Orders { state, link }.login_moved(account);
+}
+
+/// Lets the gateway's orders about accounts reach this Station.
+#[cfg(feature = "publisher")]
+pub(super) fn take_orders(state: &DaemonState) {
+    if let Some(publisher) = &state.publisher {
+        let link = publisher.link_handle().clone();
+        let mut state = state.clone();
+        state.publisher = None;
+        publisher
+            .link_handle()
+            .set_accounts(Some(Arc::new(Orders { state, link })));
     }
 }
 
@@ -579,6 +686,15 @@ pub(super) fn run_renewals(state: &DaemonState) {
         return;
     };
     let logins = login_accounts(catalog.pools());
+    let mut sealed = Vec::new();
+    let mut heard = |notices: Vec<LoginNotice>| {
+        for notice in notices {
+            tell(state, &notice);
+            if matches!(notice.kind, NoticeKind::Renewed | NoticeKind::Changed) {
+                sealed.push(notice.account);
+            }
+        }
+    };
     match run_leases(
         vault,
         &logins,
@@ -587,7 +703,7 @@ pub(super) fn run_renewals(state: &DaemonState) {
         &state.station.limits().accounts,
         round_now(state),
     ) {
-        Ok(notices) => notices.iter().for_each(|notice| tell(state, notice)),
+        Ok(notices) => heard(notices),
         Err(error) => tracing::warn!(%error, "leased renewals did not run"),
     }
     let commands = Commands {
@@ -596,9 +712,16 @@ pub(super) fn run_renewals(state: &DaemonState) {
         timeout: state.station.limits().accounts.renew_timeout.0,
     };
     match apply_requests(vault, &logins, commands, round_now(state)) {
-        Ok(notices) => notices.iter().for_each(|notice| tell(state, notice)),
+        Ok(notices) => heard(notices),
         Err(error) => tracing::warn!(%error, "requested login changes did not run"),
     }
+    match reach_every(vault, round_now(state)) {
+        Ok(notices) => heard(notices),
+        Err(error) => {
+            tracing::warn!(%error, "logins for every Station were not sealed to those certified since");
+        }
+    }
+    moved(state, sealed);
 }
 
 pub(super) fn end_renewals(state: &DaemonState) {
