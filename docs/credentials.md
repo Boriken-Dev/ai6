@@ -486,12 +486,18 @@ Others load from `[station.plugins]` like any provider, under the same checks. A
 (a vault whose leases expire): the Station then asks for a lease of the lease's time and revokes it
 when the lease ends; a provider that does not lease is read.
 
-A provider library of [Guácara](https://github.com/Boriken-Dev/guacara) (kind `guacara_secrets`) loads the same way and is
-an instance like any other. A secret's `key` is the item, by its ID or its exact title, and `field` its field; without `field`
-the item's main one is read, a login's password. An item or a field that is not there, a title two items have, a locked vault
-and an item that holds a browser's session are refused. Nobody is asked at the Station: a vault that needs opening says in its
-settings what opens it. Each read ends after 60 seconds. Its programs get the Station's `PATH` and folders and no other variable
-of the Station's.
+A provider library of [Guácara](https://github.com/Boriken-Dev/guacara) (kind `guacara_secrets`) loads the same way and is an
+instance like any other. A secret's `key` is the item, by its ID or its exact title, and `field` its field; without `field` the
+item's main one is read, a login's password. **Name an item by its ID wherever somebody else writes to the vault:** a title is
+no more than text, and whoever may add an item there can give theirs the same one. An item or a field that is not there, a title
+two items have, a locked vault and an item that holds a browser's session are refused. Nobody is asked at the Station: a vault
+that needs opening says in its settings what opens it. Each read ends after 60 seconds. Its programs get the Station's `PATH`
+and folders and no other variable of the Station's.
+
+An item its provider lends (it offers `check_out`) is checked out for the lease's time, read under that check out and checked in
+when the lease ends; while a Run has it, others may have to wait. Leases of one Station that stand on the same check out give it
+back with the last of them. An item somebody else has checked out, or that somebody must allow first, is refused. Every other
+item is read.
 
 A provider that asks another machine (Guácara's `remote`) needs that machine's address in its record. To have it ask the
 Guácara on the Station's own machine instead, say so, and leave the address out or name a pipe, a socket or a loopback
