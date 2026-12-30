@@ -259,13 +259,31 @@ fn sealed<'a, C: Channel>(
     identity: Identity,
     expected: &str,
     sign_in: &str,
-) -> Sealed<'a, C> {
+) -> older_links::Proven<'a, C> {
+    sealed_as(false, channel, identity, expected, sign_in)
+}
+
+/// As [`sealed`], by the proof of a tab opened before the update when `older`.
+fn sealed_as<'a, C: Channel>(
+    older: bool,
+    channel: &'a C,
+    identity: Identity,
+    expected: &str,
+    sign_in: &str,
+) -> older_links::Proven<'a, C> {
     let proof = Proof::builder(identity)
         .responders(Trust::pinned([expected.parse().unwrap()]))
         .build()
         .unwrap();
-    let established = auth::prove_out(&proof, channel, WAIT, mux_record_bytes()).unwrap();
-    let sealed = Sealed::new(channel, established.session);
+    let (_, sealed) = older_links::Proven::prove(
+        older,
+        Side::Dialed,
+        &proof,
+        channel,
+        WAIT,
+        mux_record_bytes(),
+    )
+    .unwrap();
     sealed.send(sign_in.as_bytes()).unwrap();
     sealed
 }
@@ -406,7 +424,7 @@ async fn exercise(registry: Arc<dyn RegistryBackend>, root: &Path, older: bool) 
         );
 
         let channel = ws(address);
-        let sealed = sealed(&channel, key, &peer, &who);
+        let sealed = sealed_as(older, &channel, key, &peer, &who);
         assert_eq!(sealed.receive(Some(WAIT)).unwrap().unwrap(), b"ok");
         let limits = cabuya::mux::Limits::default();
         if older {

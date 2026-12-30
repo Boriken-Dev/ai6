@@ -948,6 +948,22 @@ mod theater {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn an_env_script_that_prints_an_empty_object_sets_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = overlay_dir(
+            root.path(),
+            "source-tools",
+            &[("env.sh", "#!/bin/sh\necho '{}'\n")],
+        );
+        let state = on_theater(root.path(), &dir, &host_path(), "");
+        let mission = format!("overlay-env-empty-{}", std::process::id());
+        let lines = run(&state, &mission, "echo ran; sleep 0.1").await.unwrap();
+        assert_eq!(lines, ["ran"]);
+        release_store(&root.path().join("state"));
+        crate::station::overlays::release(&root.path().join("home/.ai6/overlays")).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn an_env_script_runs_outside_the_run_and_what_it_prints_reaches_it() {
         let root = tempfile::tempdir().unwrap();
         let dir = overlay_dir(

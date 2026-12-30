@@ -15,7 +15,7 @@ use ai6_diptel::{
     ControlId, FrameReceiver, IncomingFrame, MissionControl, MissionId, OperationId, RunId,
     TerminalData, TerminalDirection, terminal_frames,
 };
-use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
+use cabuya::auth::{self, Identity, Method, Proof, Trust};
 use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::{LinkState, Mux, Side};
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
@@ -32,7 +32,8 @@ use ai6::directorates::registry::factors::FactorStore as _;
 use crate::controls::tests::{
     ROLES, Restarted, STATION_TOKEN, Served, ask, restarted_configured, served_configured,
 };
-use crate::{AttachGrant, AttachMode, Gateway, older_links};
+use crate::older_links::{self, Proven};
+use crate::{AttachGrant, AttachMode, Gateway};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -133,7 +134,19 @@ fn connect<R>(
     offer: &Offer,
     identity: &Identity,
     station: &str,
-    body: impl FnOnce(&Sealed<'_, Channel>) -> R,
+    body: impl FnOnce(&Proven<'_, Channel>) -> R,
+) -> Option<R> {
+    connect_as(false, base, offer, identity, station, body)
+}
+
+/// As [`connect`], as a Station that was not replaced yet when `older`.
+fn connect_as<R>(
+    older: bool,
+    base: &str,
+    offer: &Offer,
+    identity: &Identity,
+    station: &str,
+    body: impl FnOnce(&Proven<'_, Channel>) -> R,
 ) -> Option<R> {
     let url = format!("{}/{}", base.replacen("http", "ws", 1), offer.path);
     let mut transport = TransportLimits::default();
@@ -146,7 +159,7 @@ fn connect<R>(
     let channel = dialer
         .dial(Kind::WebSocket, &url.parse().unwrap(), WAIT)
         .unwrap();
-    let result = welcomed(&channel, offer, identity, station, body);
+    let result = welcomed(older, &channel, offer, identity, station, body);
     channel.close();
     result
 }
@@ -154,25 +167,27 @@ fn connect<R>(
 /// Proves `identity` on `channel`, names `station` and runs `body` once the gateway welcomes it;
 /// `None` when it did not.
 fn welcomed<C: coqui_transport_web::Channel, R>(
+    older: bool,
     channel: &C,
     offer: &Offer,
     identity: &Identity,
     station: &str,
-    body: impl FnOnce(&Sealed<'_, C>) -> R,
+    body: impl FnOnce(&Proven<'_, C>) -> R,
 ) -> Option<R> {
     let gateway: PeerId = offer.peer.parse().unwrap();
     let proof = Proof::builder(identity.clone())
         .responders(Trust::pinned([gateway]))
         .build()
         .unwrap();
-    let established = auth::prove_out(
+    let (_, sealed) = Proven::prove(
+        older,
+        Side::Dialed,
         &proof,
         channel,
         WAIT,
         proof.method().record_length(offer.max_message),
     )
     .unwrap();
-    let sealed = Sealed::new(channel, established.session);
     sealed
         .send(
             &encode(&Hello {
@@ -357,7 +372,7 @@ async fn publishes_a_run_and_takes_a_control(older: bool) {
     let linked = {
         let (stop, offer) = (Arc::clone(&stop), offer.clone());
         tokio::task::spawn_blocking(move || {
-            connect(&base, &offer, &station, "worker", |sealed| {
+            connect_as(older, &base, &offer, &station, "worker", |sealed| {
                 let script = Script { orders };
                 if older {
                     let ((), streams) = older_links::older(sealed, Side::Dialed, |near| {
@@ -2279,7 +2294,7 @@ async fn a_station_on_webtransport_publishes_a_run_and_takes_a_control() {
                     WAIT,
                 )
                 .unwrap();
-            let result = welcomed(&channel, &offer, &station, "worker", |sealed| {
+            let result = welcomed(false, &channel, &offer, &station, "worker", |sealed| {
                 serve(sealed, &offer, Script { orders }, |mux| {
                     let stream = mux.open(DIPTEL).unwrap();
                     let registered = publish(

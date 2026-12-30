@@ -117,6 +117,21 @@ impl Signed {
     }
 }
 
+/// What the provider is given to sign in: `asked`, the answers its method asks first, apart from
+/// `settings`, what the account's record says.
+fn login_request(
+    method: &str,
+    state: &str,
+    asked: &ChosenSettings,
+    settings: &ChosenSettings,
+    timeout: Duration,
+) -> LoginRequest {
+    LoginRequest::new(method, state)
+        .inputs(asked.value().clone())
+        .settings(settings.value().clone())
+        .timeout_ms(u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX))
+}
+
 /// Runs the account's provider's sign-in, relaying its steps through `prompter`.
 ///
 /// # Errors
@@ -243,10 +258,13 @@ pub fn sign_in(
             error.kind()
         ))
     })?;
-    let limit = u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX);
-    let login = LoginRequest::new(chosen, state.path().to_string_lossy())
-        .inputs(asked.value().clone())
-        .timeout_ms(limit);
+    let login = login_request(
+        chosen,
+        &state.path().to_string_lossy(),
+        &asked,
+        provided.chosen_settings(),
+        timeout,
+    );
     // A script was refused above, and a native provider is lent no host: the one this slot takes looks nothing up.
     let host =
         ai6_api::account::NoAccountHost::object(ai6_api::account::AccountHostContext::default());
@@ -516,5 +534,30 @@ mod tests {
             said.contains("user: ") && said.contains("lost (hidden): "),
             "{said}"
         );
+    }
+
+    #[test]
+    fn a_provider_is_given_what_the_record_says_apart_from_what_was_typed() {
+        let mut settings = ChosenSettings::new();
+        settings.insert("base_url", "https://mine.invalid");
+        settings.insert("organization", "acme");
+        let mut asked = settings.clone();
+        asked.insert("base_url", "https://typed.invalid");
+        let request = login_request("m", "/state", &asked, &settings, Duration::from_secs(5));
+        let text = |of: &guatiao::Value, key: &str| {
+            ChosenSettings::from_value(of)
+                .unwrap()
+                .get_str(key)
+                .map(str::to_owned)
+        };
+        let typed = Some("https://typed.invalid".to_owned());
+        assert_eq!(text(&request.inputs, "base_url"), typed);
+        let own = Some("https://mine.invalid".to_owned());
+        assert_eq!(text(&request.settings, "base_url"), own);
+        assert_eq!(
+            text(&request.settings, "organization"),
+            Some("acme".to_owned())
+        );
+        assert_eq!(request.timeout_ms, 5_000);
     }
 }

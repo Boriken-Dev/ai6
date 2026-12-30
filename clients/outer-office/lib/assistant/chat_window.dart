@@ -32,15 +32,27 @@ ChatWindowOpener chatWindowOpener({
   required Widget Function(Widget home) app,
 }) => (context, chat, onClosed) {
   final windows = AppWindows.maybeOf(context);
-  final handle = windows?.open(
-    WindowRequest(
-      kind: chatWindowKind,
-      title: chatWindowTitle,
-      size: Size(chat.settings.windowWidth, chat.settings.windowHeight),
-      builder: (_) => app(ChatWindowView(chat: chat)),
-      onClosed: onClosed,
-    ),
-  );
+  // Windows draws a frame while it makes a window, and that frame asks for hers again: the one
+  // being made is listed already.
+  final making = windows?.windows
+      .where(
+        (window) => switch (window.request) {
+          _ChatRequest(chat: final shown) =>
+            identical(shown, chat) && !window.isClosed,
+          _ => false,
+        },
+      )
+      .firstOrNull;
+  final handle =
+      making ??
+      windows?.open(
+        _ChatRequest(
+          chat: chat,
+          size: Size(chat.settings.windowWidth, chat.settings.windowHeight),
+          builder: (_) => app(ChatWindowView(chat: chat)),
+          onClosed: onClosed,
+        ),
+      );
   if (handle == null) {
     final why = windows?.lastRefusal;
     throw ChatWindowRefused(
@@ -55,10 +67,25 @@ ChatWindowOpener chatWindowOpener({
   return _ChatWindow(handle);
 };
 
+/// The request of [chat]'s own window.
+class _ChatRequest extends WindowRequest {
+  const _ChatRequest({
+    required this.chat,
+    required super.size,
+    required super.builder,
+    super.onClosed,
+  }) : super(kind: chatWindowKind, title: chatWindowTitle);
+
+  final MoneypennyChat chat;
+}
+
 class _ChatWindow implements AppWindow {
   _ChatWindow(this._handle);
 
   final AppWindowHandle _handle;
+
+  @override
+  bool get isClosed => _handle.isClosed;
 
   @override
   void close() => _handle.close();

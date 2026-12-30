@@ -29,6 +29,9 @@ class FakeWindow implements AppWindow {
   int activated = 0;
 
   @override
+  bool get isClosed => closed;
+
+  @override
   void close() => closed = true;
 
   @override

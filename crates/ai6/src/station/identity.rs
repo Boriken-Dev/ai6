@@ -11,7 +11,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use coqui_builder::Missing;
 use coqui_builder::builder::BuildError;
+use coqui_peer::storage::Folder;
 
 pub use coqui_peer::{Digest, WaitingEntry, WaitingLimits};
 use coqui_peer_tls::{Alpn, ClientAuth, ClientBuilder, PeerError, ServerBuilder};
@@ -96,12 +98,9 @@ impl From<BuildError<PeerError>> for StationIdentityError {
     }
 }
 
-impl From<BuildError<coqui_peer::Error>> for StationIdentityError {
-    fn from(error: BuildError<coqui_peer::Error>) -> Self {
-        match error {
-            BuildError::Failed(error) => Self::Peers(error),
-            other => Self::Incomplete(other.to_string()),
-        }
+impl From<Missing> for StationIdentityError {
+    fn from(error: Missing) -> Self {
+        Self::Incomplete(error.to_string())
     }
 }
 
@@ -123,6 +122,12 @@ fn write_new_private(identity: &Identity, path: &Path) -> Result<(), PeerError> 
     crate::private_file::create_new(path, pem.as_bytes()).map_err(PeerError::Io)
 }
 
+/// The identity in the file at `path`, or `None` when there is no file.
+fn read_identity(path: &Path) -> Result<Option<Identity>, PeerError> {
+    let (folder, name) = Folder::of_file(path)?;
+    Identity::read(&folder, &name)
+}
+
 /// [`Identity::open_or_create`] with the file made by [`write_new_private`].
 fn open_or_create_private(path: &Path) -> Result<Identity, PeerError> {
     if let Some(parent) = path
@@ -133,7 +138,7 @@ fn open_or_create_private(path: &Path) -> Result<Identity, PeerError> {
     }
     crate::private_file::open_or_create(
         path,
-        || Identity::read(path),
+        || read_identity(path),
         || {
             let identity = Identity::generate()?;
             let pem = identity.to_pem()?;
@@ -143,16 +148,28 @@ fn open_or_create_private(path: &Path) -> Result<Identity, PeerError> {
     )
 }
 
+/// The directory, in a state directory, that holds the peers.
+const PEERS_DIR: &str = "peers";
+
+/// Where the peers of the Station in `state_dir` are kept. The directory is made here, so that one
+/// that cannot be stops the Station: the store itself says so only when it is asked, and until then
+/// trusts nobody.
+fn peers_folder(state_dir: &Path) -> Result<Folder, StationIdentityError> {
+    let peers = state_dir.join(PEERS_DIR);
+    std::fs::create_dir_all(&peers).map_err(coqui_peer::Error::Io)?;
+    Ok(Folder::at(peers))
+}
+
 /// Opens the peers this Station has accepted or is asked to accept, under
 /// `<state_dir>/peers`, bounded by `policy.waiting` (per source address, in total, and how
 /// often one peer from one address is written down again).
 ///
 /// # Errors
 ///
-/// Returns an error when the directories cannot be created.
+/// Returns an error when the directory cannot be created.
 pub fn open_peers(state_dir: &Path, policy: &Policy) -> Result<TrustStore, StationIdentityError> {
     Ok(TrustStore::builder()
-        .state_dir(state_dir)
+        .storage(peers_folder(state_dir)?)
         .limits(policy.waiting)
         .build()?)
 }
@@ -162,7 +179,7 @@ pub fn open_peers(state_dir: &Path, policy: &Policy) -> Result<TrustStore, Stati
 ///
 /// # Errors
 ///
-/// Returns an error when the directories cannot be created.
+/// Returns an error when the directory cannot be created.
 pub fn open_peers_rotating(
     state_dir: &Path,
     policy: &Policy,
@@ -170,7 +187,7 @@ pub fn open_peers_rotating(
     clock: Clock,
 ) -> Result<TrustStore, StationIdentityError> {
     Ok(TrustStore::builder()
-        .state_dir(state_dir)
+        .storage(peers_folder(state_dir)?)
         .limits(policy.waiting)
         .rotation(rotation)
         .clock(clock)
@@ -202,7 +219,7 @@ fn io_failure(error: std::io::Error) -> StationIdentityError {
 /// Returns an error when either file is unreadable.
 pub fn pending_successor(state_dir: &Path) -> Result<Option<Identity>, StationIdentityError> {
     let path = state_dir.join(NEXT_IDENTITY_FILE);
-    let Some(next) = Identity::read(&path)? else {
+    let Some(next) = read_identity(&path)? else {
         return Ok(None);
     };
     if open_identity(state_dir)?.fingerprint() == next.fingerprint() {
@@ -707,7 +724,7 @@ mod tests {
         let identity = open_identity(directory.path()).unwrap();
         let path = directory.path().join(IDENTITY_FILE);
         assert_eq!(
-            Identity::read(&path).unwrap().unwrap().fingerprint(),
+            read_identity(&path).unwrap().unwrap().fingerprint(),
             identity.fingerprint()
         );
         assert_eq!(

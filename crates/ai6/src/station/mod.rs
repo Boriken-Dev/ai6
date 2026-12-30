@@ -75,3 +75,5 @@ mod tracker_decisions_tests;
 pub(crate) mod transports;
 #[cfg(feature = "daemon")]
 pub(crate) mod unasked;
+#[cfg(all(test, feature = "publisher", feature = "host-node"))]
+mod written_state_tests;

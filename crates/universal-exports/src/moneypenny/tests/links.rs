@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use cabuya::auth::{Identity, Method, Proof, Sealed, Trust, prove_out};
+use cabuya::auth::{Identity, Method, Proof, Trust};
 use cabuya::mux::{Limits, LinkState, Mux, Side};
 use coqui_transport_web::websocket::{Dialer, Frames};
 use coqui_transport_web::{Channel as _, Dialer as _, Kind};
@@ -241,7 +241,9 @@ fn hold(
     };
     std::thread::sleep(delay);
     let limits = Limits::default();
-    let Ok(established) = prove_out(
+    let Ok((_, sealed)) = older_links::Proven::prove(
+        seen.older.load(Ordering::SeqCst),
+        Side::Dialed,
         &proof,
         &channel,
         Duration::from_secs(10),
@@ -249,7 +251,6 @@ fn hold(
     ) else {
         return;
     };
-    let sealed = Sealed::new(&channel, established.session);
     let mut child = agent_bin.map(|(bin, envs)| {
         let mut cmd = Command::new(bin);
         cmd.envs(envs.iter().map(|(k, v)| (k.as_str(), v.as_str())))

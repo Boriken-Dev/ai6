@@ -59,8 +59,12 @@ rpassword = "7"
 coqui-syshttp = { workspace = true, features = ["negotiate", "reqwest"] }
 
 [dev-dependencies]
+# What the older side of a link proves with in `ai6`'s `tests/older_links`.
+coqui-builder = { workspace = true }
+coqui-peer = { workspace = true }
+coqui-peer-noise = { workspace = true }
 coqui-sslcontext = { workspace = true, features = ["issue"] }
-coqui-access-mtls = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "41c797c6167194c0090be46ef8a889a498d10616" }
+coqui-access-mtls = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b4f64b419fea9aa3fce235a227ec486dd51f9ff8" }
 coqui-access-kit = { workspace = true }
 ai6 = { path = "../ai6", features = ["sqlite", "daemon", "publisher", "station-tls", "cables-mcp"] }
 axum = { workspace = true }

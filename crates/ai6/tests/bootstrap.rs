@@ -1103,8 +1103,7 @@ fn a_station_closes_its_private_files_that_are_open_to_other_users_and_says_whic
     assert!(lines[0].contains("identity.pem"), "{said}");
     assert!(lines[0].contains("sealing.key"), "{said}");
     assert_eq!(
-        ai6::station::identity::Identity::read(&identity_file)
-            .unwrap()
+        ai6::station::identity::open_identity(&identity_dir)
             .unwrap()
             .fingerprint(),
         identity.fingerprint()

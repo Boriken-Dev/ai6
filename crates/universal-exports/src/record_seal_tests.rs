@@ -202,13 +202,36 @@ async fn save(
     (answer.status(), answer.text().await.unwrap())
 }
 
+/// Saves with a yes to what stood in the record before, which `approves` names.
+async fn approved(rig: &Rig, place: &Place, definition: &Value, approves: &str) -> Value {
+    let answer = reqwest::Client::new()
+        .put(format!(
+            "{}/v1/user/roster/{}?confirm=true&approves={approves}",
+            rig.served.base,
+            place.path()
+        ))
+        .bearer_auth(&rig.served.operator)
+        .json(definition)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(answer.status(), StatusCode::OK);
+    answer.json().await.unwrap()
+}
+
+/// Saves and says yes to all that is asked, so the record is stored.
 async fn saved(rig: &Rig, place: &Place, definition: &Value) -> Value {
     let (status, answer) = save(rig, &place.path(), definition, true, None).await;
     assert_eq!(status, StatusCode::OK, "{}: {answer}", place.path());
-    for planted in [EARLIER, FIRST, SECOND] {
-        assert!(!answer.contains(planted), "{answer}");
+    let mut answer: Value = serde_json::from_str(&answer).unwrap();
+    if let Some(approves) = answer["approves"].as_str() {
+        answer = approved(rig, place, definition, approves).await;
     }
-    serde_json::from_str(&answer).unwrap()
+    assert_ne!(answer["applied"], false, "{answer}");
+    for planted in [EARLIER, FIRST, SECOND] {
+        assert!(!answer.to_string().contains(planted), "{answer}");
+    }
+    answer
 }
 
 /// The versions the history shows of a record, newest first.
@@ -405,7 +428,7 @@ async fn of_two_saves_at_once_the_record_names_the_credential_of_one() {
 async fn a_held_save_stores_and_asks_nothing_until_it_is_confirmed() {
     for (rig, _schema) in on_every_store().await {
         for place in &PLACES {
-            // What the gateway's own record loosens holds the whole apply; each place needs one of its own.
+            // What the gateway's own record asks to have confirmed holds the whole apply: each place needs one of its own.
             let unex = json!({"secret_fields": ["bind_password"],
                 "directory_config": {"url": "ldaps://dc", "bind_password": "of the gateway"}});
             let records = json!([
@@ -457,19 +480,7 @@ async fn a_held_save_stores_and_asks_nothing_until_it_is_confirmed() {
         assert_eq!((asked(&rig), secrets(&rig)), (requests, held));
         assert_nothing_readable(&rig);
         let approves = answer["approves"].as_str().unwrap();
-        let path = format!(
-            "{}/v1/user/roster/{}?confirm=true&approves={approves}",
-            rig.served.base,
-            place.path()
-        );
-        let answer = reqwest::Client::new()
-            .put(path)
-            .bearer_auth(&rig.served.operator)
-            .json(&typed)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(answer.status(), StatusCode::OK);
+        approved(&rig, place, &typed, approves).await;
         assert_eq!(rig.sealed(&place.opener(&place.stored(&rig))), SECOND);
         assert_nothing_readable(&rig);
     }

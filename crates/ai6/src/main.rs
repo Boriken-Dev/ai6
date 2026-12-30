@@ -2174,6 +2174,8 @@ fn provider_failure(location: &str, error: &std::io::Error) -> OpenFailure {
 struct OpenFailure {
     message: String,
     retryable: bool,
+    /// Whether it is a database nobody has made yet.
+    unmade: bool,
 }
 
 impl OpenFailure {
@@ -2183,6 +2185,7 @@ impl OpenFailure {
         Self {
             message,
             retryable: error.kind() == std::io::ErrorKind::ConnectionRefused,
+            unmade: error.kind() == std::io::ErrorKind::NotFound,
         }
     }
 }
@@ -2192,6 +2195,7 @@ impl From<String> for OpenFailure {
         Self {
             message,
             retryable: false,
+            unmade: false,
         }
     }
 }
@@ -4993,16 +4997,25 @@ async fn peer_command(
     let dir = located.identity_dir().map_err(|error| error.to_string())?;
     let state_dir = located.state_dir().map_err(|error| error.to_string())?;
     // The pairing files are this host's own: nothing here asks the Registry.
-    let provider = open_provider(&station_provider_location(&located)?, &located.value, opens)?;
-    let station_record = provider
-        .load(&station_in(&located, &state_dir))
-        .map_err(|error| error.to_string())?;
-    let policy = station_record.settings.tls_policy()?;
-    let peers_limits = station_record.settings.station.limits().peers;
+    let location = station_provider_location(&located)?;
+    let provider = match open_provider(&location, &located.value, opens) {
+        Ok(provider) => Some(provider),
+        // Two hosts may pair before a Station first starts on them: no record says anything yet.
+        Err(failure) if failure.unmade && is_sql_location(&location) => None,
+        Err(failure) => return Err(failure.message),
+    };
+    let settings = match &provider {
+        Some(provider) => {
+            let loaded = provider.load(&station_in(&located, &state_dir));
+            loaded.map_err(|error| error.to_string())?.settings
+        }
+        None => ai6::Settings::default(),
+    };
+    let policy = settings.tls_policy()?;
+    let peers_limits = settings.station.limits().peers;
     let peers = identity::open_peers(&dir, &policy).map_err(|error| error.to_string())?;
     // What a pin is judged by before it is dialed: the policy of this host's own configuration.
-    let effective =
-        ai6::station::config_check::command_policy(&located, Some(provider.as_ref())).get();
+    let effective = ai6::station::config_check::command_policy(&located, provider.as_deref()).get();
     match command {
         PeerCommand::Accept { id } => {
             let id = id
@@ -5748,6 +5761,7 @@ mod tests {
         OpenFailure {
             message: "no route".to_owned(),
             retryable: true,
+            unmade: false,
         }
     }
 

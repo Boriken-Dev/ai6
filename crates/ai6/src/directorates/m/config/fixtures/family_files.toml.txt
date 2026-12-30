@@ -22,10 +22,7 @@ expect = "any"
 ### operation
 [operation.G]
 name = "Ünïcode op"
-roster = [
-    "008",
-    "007",
-]
+roster = ["008", "007"]
 
 [operation.G.workspace]
 provider = "git"
@@ -45,11 +42,7 @@ effort = "high"
 model = "m"
 
 [agent.007.handler_settings.nested]
-a = [
-    1,
-    2,
-    3,
-]
+a = [1, 2, 3]
 b = 1.5
 ### fragment
 [fragment.house]
@@ -79,10 +72,7 @@ mcp = ["files"]
 network = false
 ### mcp
 [mcp.files]
-args = [
-    "--root",
-    "/work",
-]
+args = ["--root", "/work"]
 command = "mcp-files"
 ### overlay
 [overlay.base]

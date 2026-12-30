@@ -1411,7 +1411,9 @@ fn a_sleeper_is_run_now_only_when_authorized_and_a_standing_one_is_not_run_over_
 
 #[test]
 fn identity_and_peers_work_on_a_state_directory_with_the_source_address_shown() {
-    use ai6::station::identity::{Identity, PeerId, TrustStore, TrustStoreExt};
+    use ai6::station::identity::{
+        Identity, PeerId, Policy, TrustStoreExt, open_identity, open_peers,
+    };
 
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("state");
@@ -1434,20 +1436,14 @@ fn identity_and_peers_work_on_a_state_directory_with_the_source_address_shown() 
     assert!(shown.starts_with("sha256:"), "{shown}");
     let own = shown.trim().parse::<PeerId>().unwrap();
     assert_eq!(run(&["identity"]).1, shown, "the identity is kept");
-    assert_eq!(
-        Identity::read(&state.join("identity.pem"))
-            .unwrap()
-            .unwrap()
-            .fingerprint(),
-        own
-    );
+    assert_eq!(open_identity(&state).unwrap().fingerprint(), own);
 
     let (ok, none) = run(&["peer", "waiting"]);
     assert!(ok && none.contains("No Stations are waiting"));
 
     let stranger = Identity::generate().unwrap();
     let source: std::net::SocketAddr = "192.0.2.7:4000".parse().unwrap();
-    TrustStore::open(&state)
+    open_peers(&state, &Policy::default())
         .unwrap()
         .record_waiting_certificate(stranger.certificate_der(), Some(source));
     let (ok, waiting) = run(&["peer", "waiting"]);

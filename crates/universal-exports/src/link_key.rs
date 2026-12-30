@@ -45,14 +45,11 @@ pub fn identity_from_text(text: &str, method: Method) -> Result<Identity, cabuya
     found.of_method(method)
 }
 
-/// The link key at `path`, a new one of `method` written there when there is none, with no access
-/// but this user's: the library's own write leaves a file on Windows with its directory's access
-/// list. The directory is made when it is missing. A key of another method is refused, never
-/// replaced.
+/// [`ai6::private_file::open_link_key`], its directory made when it is missing.
 ///
 /// # Errors
 ///
-/// As [`Identity::open_or_create`].
+/// As there, and when the directory cannot be made.
 pub(crate) fn open_link_key(path: &Path, method: Method) -> Result<Identity, cabuya::Error> {
     if let Some(parent) = path
         .parent()
@@ -62,20 +59,7 @@ pub(crate) fn open_link_key(path: &Path, method: Method) -> Result<Identity, cab
             cabuya::Error::Identity(format!("the key file's directory cannot be made: {error}"))
         })?;
     }
-    ai6::private_file::open_or_create(
-        path,
-        || {
-            Identity::read(path)?
-                .map(|found| found.of_method(method))
-                .transpose()
-        },
-        || {
-            let key = Identity::generate(method)?;
-            let text = identity_text(&key)?;
-            Ok((key, text))
-        },
-        |error| cabuya::Error::Identity(format!("the key file cannot be written: {error}")),
-    )
+    ai6::private_file::open_link_key(path, method)
 }
 
 #[cfg(all(test, unix))]

@@ -678,6 +678,25 @@ impl<T> Answer<T> {
     }
 }
 
+impl Answer<Vec<ModelInfo>> {
+    /// The models in a list that was read: it held `rows` entries, and `models` are those an id was
+    /// found in. With none it is unknown, never a known empty list, by the rule
+    /// [`ModelListing::read`](coqui_acp_api::ModelListing::read) holds an account's list to; `list`
+    /// names the list for people.
+    pub fn listed(list: &str, rows: usize, mut models: Vec<ModelInfo>) -> Self {
+        let ids = models
+            .iter()
+            .map(|model| coqui_acp_api::ModelInfo::new(model.id.as_str()))
+            .collect();
+        let read = coqui_acp_api::ModelListing::read(list, rows, ids);
+        if !read.known {
+            return Self::unknown(read.unknown_because.unwrap_or_default());
+        }
+        models.retain(|model| read.models.iter().any(|kept| kept.id == model.id));
+        Self::known(models)
+    }
+}
+
 /// What a handler can say about what a Run can start with (the model, the effort, the mode,
 /// the other options and the sessions to resume), with no model turn.
 ///

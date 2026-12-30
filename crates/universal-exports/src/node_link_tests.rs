@@ -16,7 +16,7 @@ use ai6::wire::link::{
     decode, encode,
 };
 use ai6::{AuthorizationDecision, AuthorizationRequest, Authorizer};
-use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
+use cabuya::auth::{Identity, Method, Proof, Trust};
 use cabuya::mux::{self, CloseReason, LinkStream, Mux, Side, StreamEnd, StreamLife};
 use coqui_transport_web::websocket::{Channel, Dialer, Frames};
 use coqui_transport_web::{
@@ -25,10 +25,11 @@ use coqui_transport_web::{
 use reqwest::StatusCode;
 
 use super::{Patience, RELAYED_ACTION, Standing};
+use crate::Gateway;
 #[cfg(all(feature = "cli", unix))]
 use crate::controls::tests::STATION_TOKEN;
 use crate::controls::tests::{CaseDir, People, Served, served_configured};
-use crate::{Gateway, older_links};
+use crate::older_links::{self, Proven};
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -270,7 +271,7 @@ impl Rig {
     /// Whether the gateway takes `key` as the node of `station`.
     async fn takes(&self, station: &'static str, key: &Identity) -> bool {
         let (offer, key) = (self.offer().await, key.clone());
-        self.blocking(move |base| dial_node(&base, &offer, &key, station).is_some())
+        self.blocking(move |base| dial_node(&base, &offer, &key, station, false).is_some())
             .await
     }
 
@@ -317,7 +318,7 @@ impl Rig {
             self.served.base.clone(),
         );
         let thread = std::thread::spawn(move || {
-            let sealed = dial_node(&base, &offer, &key, station).expect("the node is taken");
+            let sealed = dial_node(&base, &offer, &key, station, older).expect("the node is taken");
             let limits = mux::Limits::default();
             if older {
                 older_links::older(&sealed, Side::Dialed, |near| {
@@ -417,30 +418,30 @@ fn channel(base: &str, path: &str, headers: Vec<(String, String)>) -> Channel {
         .unwrap()
 }
 
-fn prove(channel: Channel, peer: &str, key: &Identity) -> Sealed<'static, Channel> {
+fn prove(channel: Channel, peer: &str, key: &Identity, older: bool) -> Proven<'static, Channel> {
     let proof = Proof::builder(key.clone())
         .responders(Trust::pinned([peer.parse().unwrap()]))
         .build()
         .unwrap();
-    let established = auth::prove_out(
-        &proof,
-        &channel,
-        WAIT,
-        crate::browser_link::mux_record_bytes(),
-    )
-    .unwrap();
-    Sealed::owning(channel, established.session)
+    let record = crate::browser_link::mux_record_bytes();
+    Proven::dial_owning(older, &proof, channel, WAIT, record).unwrap()
 }
 
 /// Dials the node's link with `key` as the node of `station`; `None` when the gateway ends it
-/// instead of welcoming it.
+/// instead of welcoming it. `older`: the node was not replaced yet.
 fn dial_node(
     base: &str,
     offer: &Offer,
     key: &Identity,
     station: &str,
-) -> Option<Sealed<'static, Channel>> {
-    let sealed = prove(channel(base, &offer.path, Vec::new()), &offer.peer, key);
+    older: bool,
+) -> Option<Proven<'static, Channel>> {
+    let sealed = prove(
+        channel(base, &offer.path, Vec::new()),
+        &offer.peer,
+        key,
+        older,
+    );
     let hello = NodeHello {
         station: station.to_owned(),
     };
@@ -457,12 +458,13 @@ fn dial_person(
     peer: &str,
     key: &Identity,
     sign_in: &str,
-) -> Mux<'static, Sealed<'static, Channel>> {
+) -> Mux<'static, Proven<'static, Channel>> {
     let headers = vec![
         ("origin".to_owned(), ORIGIN_URL.to_owned()),
         ("x-forwarded-proto".to_owned(), "https".to_owned()),
     ];
-    let sealed = prove(channel(base, "v1/socket/browser/link", headers), peer, key);
+    let channel = channel(base, "v1/socket/browser/link", headers);
+    let sealed = prove(channel, peer, key, false);
     sealed.send(sign_in.as_bytes()).unwrap();
     assert_eq!(sealed.receive(Some(WAIT)).unwrap().unwrap(), b"ok");
     Mux::start(sealed, Side::Dialed, mux::Limits::default(), None)
@@ -625,7 +627,8 @@ async fn node_link_a_station_s_hello_does_not_pass_on_the_node_s_route() {
     let offer = rig.offer().await;
     let welcomed = rig
         .blocking(move |base| {
-            let sealed = prove(channel(&base, &offer.path, Vec::new()), &offer.peer, &key);
+            let channel = channel(&base, &offer.path, Vec::new());
+            let sealed = prove(channel, &offer.peer, &key, false);
             let hello = Hello {
                 station: "worker".to_owned(),
                 fresh: true,

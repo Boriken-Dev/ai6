@@ -96,6 +96,7 @@
       "loadouts": [],
       "loadout_problem": null,
       "sweep": null,
+      "deleted_mission": null,
       "run_now_waiting": false,
       "route": {
         "page": "sleepers",
@@ -125,6 +126,7 @@
       "loadouts": [],
       "loadout_problem": null,
       "sweep": null,
+      "deleted_mission": null,
       "run_now_waiting": true,
       "route": {
         "page": "sleepers",

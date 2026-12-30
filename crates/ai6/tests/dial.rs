@@ -8,7 +8,8 @@ use std::sync::{Arc, atomic::AtomicBool, atomic::Ordering};
 use std::thread;
 use std::time::Duration;
 
-use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
+use ai6::private_file::open_link_key;
+use cabuya::auth::{self, Identity, Method, Proof, Trust};
 use cabuya::mux::{Limits as MuxLimits, Mux, Side};
 use coqui_transport::Channel as _;
 use coqui_transport_web::Limits;
@@ -18,6 +19,7 @@ use serde_json::{Value, json};
 mod older_links;
 #[path = "../src/test_binaries.rs"]
 mod test_binaries;
+mod written_state;
 
 const WAIT: Duration = Duration::from_secs(60);
 
@@ -127,13 +129,14 @@ fn serve(
                 continue;
             };
             let limits = MuxLimits::default();
-            if let Ok(established) = auth::prove(
+            if let Ok((_, sealed)) = older_links::Proven::prove(
+                older,
+                Side::Answered,
                 &proof,
                 &channel,
                 WAIT,
                 proof.method().record_length(limits.max_message),
             ) {
-                let sealed = Sealed::new(&channel, established.session);
                 if older {
                     let ((), streams) = older_links::older(&sealed, Side::Answered, |near| {
                         Mux::run(near, Side::Answered, limits, None, |mux| {
@@ -167,11 +170,17 @@ impl Drop for Running {
 }
 
 fn start(url: &str, extra: &[&str]) -> Running {
+    start_at(None, url, extra)
+}
+
+/// As [`start`], with the link home `home` when there is one.
+fn start_at(home: Option<&std::path::Path>, url: &str, extra: &[&str]) -> Running {
     let agent = fake_agent();
     let child = Command::new(env!("CARGO_BIN_EXE_ai6"))
         .args(["theater", "dial", "--url", url])
         .args(["--backoff-start-seconds", "1"])
         .args(extra)
+        .envs(home.map(|home| (agentic_peer::home::HOME_ENV, home)))
         .arg("--")
         .arg(agent)
         .stdout(Stdio::null())
@@ -208,9 +217,9 @@ fn the_relay_carries_an_agent_to_an_older_gateway_and_dials_again() {
 
 fn carries_an_agent_and_dials_again(older: bool) {
     let keys = tempfile::tempdir().unwrap();
-    let gateway = Identity::open_or_create(&keys.path().join("gateway"), Method::DEFAULT).unwrap();
+    let gateway = open_link_key(&keys.path().join("gateway"), Method::DEFAULT).unwrap();
     let own_path = keys.path().join("own");
-    let own = Identity::open_or_create(&own_path, Method::DEFAULT).unwrap();
+    let own = open_link_key(&own_path, Method::DEFAULT).unwrap();
     assert_private(&own_path);
     assert_private(&keys.path().join("gateway"));
     let (sender, seen) = mpsc::channel();
@@ -279,14 +288,37 @@ fn carries_an_agent_and_dials_again(older: bool) {
     listener.join().unwrap();
 }
 
+/// A link home written before keys and trust were kept through a storage: the relay proves with its
+/// key, and accepts the gateway its store holds, without either being named.
+#[test]
+fn a_link_home_written_before_still_reaches_its_gateway() {
+    let written = written_state::Written::new(written_state::PERSON);
+    let gateway = open_link_key(&written.path().join("agent"), Method::DEFAULT).unwrap();
+    let (sender, seen) = mpsc::channel();
+    let done = Arc::new(AtomicBool::new(false));
+    let own = written.id("identity-noise").to_string();
+    let (address, listener) = serve(gateway, &own, sender, done.clone(), false);
+    let url = format!("ws://{address}/v1/assistant/agent-link");
+    let running = start_at(Some(written.path()), &url, &["--any-paired-peer"]);
+    assert!(matches!(next(&seen), Seen::Opened(..)));
+    let Seen::Answered(0, text) = next(&seen) else {
+        panic!("the first prompt was answered");
+    };
+    assert!(text.contains("prompt:hello 0"), "{text}");
+    drop(running);
+    done.store(true, Ordering::SeqCst);
+    listener.join().unwrap();
+    // The home now also names the method it proves by.
+    written.assert_unchanged(&["method"]);
+}
+
 #[test]
 fn a_remote_that_proves_another_key_ends_the_command_with_status_2() {
     let keys = tempfile::tempdir().unwrap();
-    let gateway = Identity::open_or_create(&keys.path().join("gateway"), Method::DEFAULT).unwrap();
-    let stranger =
-        Identity::open_or_create(&keys.path().join("stranger"), Method::DEFAULT).unwrap();
+    let gateway = open_link_key(&keys.path().join("gateway"), Method::DEFAULT).unwrap();
+    let stranger = open_link_key(&keys.path().join("stranger"), Method::DEFAULT).unwrap();
     let own_path = keys.path().join("own");
-    let own = Identity::open_or_create(&own_path, Method::DEFAULT).unwrap();
+    let own = open_link_key(&own_path, Method::DEFAULT).unwrap();
     let (sender, _seen) = mpsc::channel();
     let done = Arc::new(AtomicBool::new(false));
     let (address, listener) = serve(
@@ -325,9 +357,9 @@ fn the_relay_reads_its_code_from_standard_input_and_prints_its_peer_id() {
     use std::io::{Read as _, Write as _};
 
     let keys = tempfile::tempdir().unwrap();
-    let gateway = Identity::open_or_create(&keys.path().join("gateway"), Method::DEFAULT).unwrap();
+    let gateway = open_link_key(&keys.path().join("gateway"), Method::DEFAULT).unwrap();
     let own_path = keys.path().join("own");
-    let own = Identity::open_or_create(&own_path, Method::DEFAULT).unwrap();
+    let own = open_link_key(&own_path, Method::DEFAULT).unwrap();
     let (sender, seen) = mpsc::channel();
     let done = Arc::new(AtomicBool::new(false));
     let (address, listener) = serve(

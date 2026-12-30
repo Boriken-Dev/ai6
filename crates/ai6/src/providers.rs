@@ -1130,7 +1130,11 @@ mod tests {
             "worker".to_owned(),
             vec![
                 entry("other-machine", GUACARA_KIND, Some(machine)),
-                entry("here", GUACARA_KIND, Some(json!({"type": "object", "properties": {}}))),
+                entry(
+                    "here",
+                    GUACARA_KIND,
+                    Some(json!({"type": "object", "properties": {}})),
+                ),
             ],
         )];
         let check =
