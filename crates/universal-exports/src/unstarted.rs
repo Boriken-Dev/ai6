@@ -160,6 +160,8 @@ fn read(
         {
             let kind = if entry.state == "recovering" {
                 "recovering"
+            } else if entry.needs_person {
+                "needs_person"
             } else if entry.failures > 0 || entry.retry_in_secs.is_some() {
                 "retrying"
             } else if entry.waiting.is_some() {

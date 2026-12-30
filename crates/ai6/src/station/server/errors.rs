@@ -118,6 +118,11 @@ pub(super) fn unstartable(reason: impl std::fmt::Display) -> ApiErrorResponse {
     )
 }
 
+/// `refused` as a start that no wait changes and a person's act does.
+pub(super) fn needs_a_person(ApiErrorResponse(_, why): ApiErrorResponse) -> ApiErrorResponse {
+    ApiErrorResponse(StatusCode::FAILED_DEPENDENCY, why)
+}
+
 pub(super) fn configuration_error(error: impl std::fmt::Display) -> ApiErrorResponse {
     ApiErrorResponse(
         StatusCode::BAD_REQUEST,

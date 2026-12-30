@@ -24,6 +24,9 @@ pub(super) static START_REASONS: Mutex<BTreeMap<(usize, String), String>> =
 pub(super) static START_SAME: Mutex<BTreeMap<(usize, String), SameStart>> =
     Mutex::new(BTreeMap::new());
 
+/// The Missions whose start waits for a person, by daemon and Mission: none is tried by the clock.
+static NEEDS_PERSON: Mutex<BTreeSet<(usize, String)>> = Mutex::new(BTreeSet::new());
+
 pub(super) struct SameStart {
     reason: String,
     count: u32,
@@ -38,19 +41,104 @@ fn start_blocked_filer() -> crate::directorates::registry::reports::ReportFiler 
     crate::directorates::registry::reports::ReportFiler::Watchdog
 }
 
+/// Why no wait starts `mission`: the harness of its Agent, of each route when it has several, is
+/// nowhere this Station looks. `None` when one is found, and when the Station cannot tell.
+pub(super) fn harness_gap(state: &DaemonState, mission: &Mission) -> Option<String> {
+    let operation = mission.operation_id.as_deref();
+    let agent = state
+        .roster
+        .agent(operation, mission.agent_id.as_deref()?)
+        .ok()?;
+    let mut environment =
+        credentials::run_environment(state, &mission.loadouts, operation, &agent.env);
+    credentials::with_own_path(&mut environment);
+    let mut gap = None;
+    for route in agent.route_list() {
+        let handler = state
+            .plugins
+            .handler_from_settings(&route.handler, &route.handler_settings)
+            .ok()?;
+        let program = handler.program().ok().flatten()?;
+        let mut environment = environment.clone();
+        environment.extend(route.env.values().clone());
+        let missing = crate::directorates::section_00::programs::missing_program(
+            &agent.id,
+            &program,
+            &environment,
+        )?;
+        gap.get_or_insert(missing);
+    }
+    gap
+}
+
+/// Holds `mission`, whose start failed with `reason`, for a person: they are told at once, and it
+/// is not tried by the clock. [`waits_for_a_person`] looks whether it can start.
+pub(super) async fn hold_for_a_person(state: &DaemonState, mission: &Mission, reason: String) {
+    let id = mission.mission_id.to_string();
+    tracing::info!("Mission {id:?} did not start and waits for a person: {reason}");
+    report_unstartable(state, mission, &reason, true);
+    let key = (daemon_key(state), id.clone());
+    START_FAILURES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(key.clone())
+        .or_insert(1);
+    NEEDS_PERSON
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key);
+    hold_start(state, &id, reason, None).await;
+}
+
+fn is_held_for_a_person(state: &DaemonState, mission_id: &str) -> bool {
+    NEEDS_PERSON
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&(daemon_key(state), mission_id.to_owned()))
+}
+
+/// Whether `mission` is held for a person and what holds it is still so. When it is not, the
+/// hold ends and the Mission is to be started now.
+pub(super) fn waits_for_a_person(state: &DaemonState, mission: &Mission) -> bool {
+    let id = mission.mission_id.as_str();
+    if !is_held_for_a_person(state, id) {
+        return false;
+    }
+    if harness_gap(state, mission).is_some() {
+        return true;
+    }
+    NEEDS_PERSON
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&(daemon_key(state), id.to_owned()));
+    if let Ok(mut retries) = state.retry_after.lock() {
+        retries.remove(id);
+    }
+    false
+}
+
 /// Counts a failed start that said `reason`. After `[scheduler] start_report_after` of them in a
-/// row that said the same, the Operation's charge and a person are told in one Report that names
-/// the Mission, the reason and what to do. The tries go on, and the Report closes when the
-/// Mission starts or leaves the queue ([`forget_start_failures`]). A Mission that
+/// row that said the same, or the first when it is `lasting`, the Operation's charge and a person
+/// are told in one Report that names the Mission, the reason and what to do. The Report closes when
+/// the Mission starts or leaves the queue ([`forget_start_failures`]). A Mission that
 /// [waits its turn](waits_its_turn) is not counted.
-pub(super) fn report_unstartable(state: &DaemonState, mission: &Mission, reason: &str) {
-    let after = state.station.limits().scheduler.start_report_after;
+pub(super) fn report_unstartable(
+    state: &DaemonState,
+    mission: &Mission,
+    reason: &str,
+    lasting: bool,
+) {
+    let after = match state.station.limits().scheduler.start_report_after {
+        0 => 0,
+        _ if lasting => 1,
+        after => after,
+    };
     let Some(operation) = mission.operation_id.as_deref() else {
         return;
     };
     let key = (daemon_key(state), mission.mission_id.to_string());
     let about = mission.mission_id.to_string();
-    if waits_its_turn(state, mission) {
+    if !lasting && waits_its_turn(state, mission) {
         if let Some(entry) = START_SAME
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -100,6 +188,22 @@ pub(super) fn report_unstartable(state: &DaemonState, mission: &Mission, reason:
         .clone()
         .unwrap_or_else(|| mission.mission_id.to_string());
     let agent = mission.agent_id.as_deref().unwrap_or("its Agent");
+    let text = if lasting {
+        format!(
+            "Mission {who} of Operation {operation} needs a person: {reason}. Trying again changes \
+             nothing, so the Station does not; it starts the Mission by itself once the harness is \
+             found. Put that right, or cancel the Mission. This Report closes by itself when the \
+             Mission starts."
+        )
+    } else {
+        format!(
+            "Mission {who} of Operation {operation} has failed to start {count} times in a row, \
+             each for the same reason: {reason}. The Station goes on trying, with a longer wait \
+             each time. Put right what the reason names \
+             (the harness and the PATH of {agent}, the loadout, the Operation's workspace), or \
+             cancel the Mission. This Report closes by itself when the Mission starts."
+        )
+    };
     observations::observe(
         state,
         observations::Observed {
@@ -109,13 +213,7 @@ pub(super) fn report_unstartable(state: &DaemonState, mission: &Mission, reason:
             severity: crate::directorates::registry::logbook::Severity::Warning,
             about: &about,
             title: format!("Mission {who} cannot start: {reason}"),
-            text: format!(
-                "Mission {who} of Operation {operation} has failed to start {count} times in a row, \
-                 each for the same reason: {reason}. The Station goes on trying, with a longer wait \
-                 each time. Put right what the reason names \
-                 (the harness and the PATH of {agent}, the loadout, the Operation's workspace), or \
-                 cancel the Mission. This Report closes by itself when the Mission starts."
-            ),
+            text,
             mission: Some(&about),
             links: Vec::new(),
         },
@@ -202,13 +300,14 @@ fn round_of(state: &DaemonState, mission_id: &str) -> io::Result<String> {
     Ok(brief.map(|brief| brief.created).unwrap_or_default())
 }
 
-/// Holds the next try of `mission_id`, whose start failed with `reason`, back for `wait`, and keeps
-/// that in the Registry, where this Station finds it when it is started again.
+/// Holds the next try of `mission_id`, whose start failed with `reason`, back for `wait`, or with
+/// none until a person acts, and keeps that in the Registry, where this Station finds it when it
+/// is started again.
 pub(super) async fn hold_start(
     state: &DaemonState,
     mission_id: &str,
     reason: String,
-    wait: Duration,
+    wait: Option<Duration>,
 ) {
     let key = (daemon_key(state), mission_id.to_owned());
     let failures = START_FAILURES
@@ -222,9 +321,11 @@ pub(super) async fn hold_start(
         .unwrap_or_else(|e| e.into_inner())
         .insert(key, reason.clone());
     if let Ok(mut retries) = state.retry_after.lock() {
-        retries.insert(mission_id.to_owned(), Instant::now() + wait);
+        // A held Mission is still checked against the Registry now and then.
+        let look = wait.unwrap_or(state.station.limits().scheduler.retry_backoff_max.0);
+        retries.insert(mission_id.to_owned(), Instant::now() + look);
     }
-    let until = state.clock.now() as f64 + wait.as_secs_f64();
+    let until = wait.map(|wait| state.clock.now() as f64 + wait.as_secs_f64());
     let (worker, id) = (state.clone(), mission_id.to_owned());
     let kept = tokio::task::spawn_blocking(move || {
         let reason = credentials::mask(&worker, &id, &reason);
@@ -346,11 +447,13 @@ pub(super) fn queue_entries(state: &DaemonState) -> Vec<crate::wire::BoardQueueE
                 return None;
             }
             let operation = mission.operation_id.clone()?;
+            let needs_person = is_held_for_a_person(state, &id);
             let retry_in = state
                 .retry_after
                 .lock()
                 .ok()
                 .and_then(|retries| retries.get(&id).copied())
+                .filter(|_| !needs_person)
                 .map(|at| at.saturating_duration_since(now).as_secs_f64());
             Some(crate::wire::BoardQueueEntry {
                 failures: tries
@@ -365,6 +468,7 @@ pub(super) fn queue_entries(state: &DaemonState) -> Vec<crate::wire::BoardQueueE
                 agent: mission.agent_id,
                 state: if recovering { "recovering" } else { "queued" }.to_owned(),
                 retry_in_secs: retry_in,
+                needs_person,
             })
         })
         .collect()
@@ -413,6 +517,9 @@ pub(super) fn forget_start_failures(state: &DaemonState, gone: impl Fn(&str) -> 
     }
     for mission in waited {
         end_start_wait(state, &mission);
+    }
+    if let Ok(mut held) = NEEDS_PERSON.lock() {
+        held.retain(|(daemon, mission)| *daemon != daemon_key(state) || !gone(mission));
     }
     if let Ok(mut reasons) = START_REASONS.lock() {
         reasons.retain(|(daemon, mission), _| *daemon != daemon_key(state) || !gone(mission));

@@ -658,7 +658,7 @@ fn open(
     let provider = super::super::station_terminal(state, stdio)?;
     let terminal = state
         .plugins
-        .terminal(&provider, None)
+        .harness_terminal(&provider)
         .map_err(|error| error.to_string())?;
     let terminal = TerminalBridge::agent_terminal(terminal);
     let who = match seat {
@@ -805,7 +805,7 @@ fn start(
         .unwrap_or_else(|_| SessionCommands::none());
     let terminal = state
         .plugins
-        .terminal(provider, None)
+        .harness_terminal(provider)
         .map_err(|error| error.to_string())?;
     let clearance = request.clearance.clone();
     let run = crate::station::acp::start_deciding(

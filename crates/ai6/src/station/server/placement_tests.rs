@@ -677,45 +677,155 @@ async fn a_retry_an_operator_asked_for_runs_though_its_brief_is_settled() {
     state.stopping.store(true, Ordering::Release);
 }
 
-/// A harness no PATH reaches is setup that is not complete: the Mission waits with the reason and
-/// is tried again, and its brief is not failed.
+/// A harness that is nowhere is what no wait changes: the Mission stays queued and says so with
+/// where was looked, a person is told at once, nothing is tried by the clock, and the Mission
+/// starts by itself when the harness is there. Its brief is never failed.
 #[tokio::test]
-async fn an_agent_with_no_path_waits_with_the_reason_and_is_tried_again() {
+async fn a_mission_whose_harness_is_missing_waits_for_a_person_and_starts_once_it_is_there() {
+    use crate::directorates::registry::mission_waits::MissionWaitKind;
+    use crate::directorates::registry::reports::{ReportFilter, ReportState};
     let root = tempfile::tempdir().unwrap();
-    let key = "no-loadout";
+    let bin = root.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let key = "needs-a-person";
+    let program = "ai6-test-harness-installed-later";
+    let agents = format!(
+        "[agent.007]\nhandler = \"mock-program\"\nenv = {{ PATH = {:?} }}\n\
+         [agent.007.handler_settings]\nprogram = \"{program}\"\nkey = \"{key}\"\n",
+        bin.to_string_lossy()
+    );
+    let state = empty_book(root.path(), &agents);
+    let brief = named_brief(key, "007");
+    let id = brief.key();
+    state.intake.submit_brief(&brief).unwrap();
+    schedule_intake_once(&state);
+    let report = || {
+        let mut filed = state
+            .intake
+            .reports(&ReportFilter::all().of_kind("start_blocked"))
+            .unwrap();
+        assert_eq!(filed.len(), 1, "one Report");
+        filed.remove(0)
+    };
+    for round in 1..=3 {
+        schedule_queued_once(&state).await;
+        let mission = super::tests::mission_state(&state, &id);
+        assert_eq!(mission.state, MissionState::Queued, "{:?}", mission.failure);
+        let reason = mission.waiting.clone().unwrap();
+        assert!(
+            reason.contains(&bin.to_string_lossy().into_owned())
+                && reason.contains("the Station's own PATH")
+                && reason.contains("config.manage"),
+            "where was looked, and who can change it: {reason}"
+        );
+        let entry = queue_entries(&state).remove(0);
+        assert!(entry.needs_person);
+        assert_eq!(entry.retry_in_secs, None, "no next try is promised");
+        assert_eq!(entry.failures, 1, "round {round}: it is not tried again");
+        assert_eq!(entry.waiting.as_deref(), Some(reason.as_str()));
+        let kept = state.intake.mission_wait(&id, MissionWaitKind::Start);
+        assert_eq!(kept.unwrap().unwrap().until, None);
+        assert_eq!(report().state, ReportState::Open);
+        assert!(
+            report().text.contains("needs a person") && report().text.contains(&reason),
+            "{}",
+            report().text
+        );
+        if round == 2 {
+            // The look at the Registry now and then changes none of it.
+            state.retry_after.lock().unwrap().clear();
+        }
+    }
+    schedule_intake_once(&state);
+    let filed = state.intake.filed_brief(&id).unwrap().unwrap();
+    assert_eq!(filed.state, "claimed", "its brief is not failed");
+    assert_eq!(counts(key, |counts| counts.starts), 0);
+
+    let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+    fs::write(bin.join(file), "").unwrap();
+    schedule_queued_once(&state).await;
+    super::tests::wait_for_state(&state, &id, MissionState::Blocked).await;
+    assert_eq!(counts(key, |counts| counts.starts), 1);
+    assert_eq!(report().state, ReportState::Closed);
+    state.stopping.store(true, Ordering::Release);
+}
+
+/// An operator's retry of a Mission that waits for a person is a try at once, and it waits for one
+/// again when nothing changed.
+#[cfg(feature = "publisher")]
+#[tokio::test]
+async fn a_retry_of_a_mission_that_needs_a_person_is_tried_and_held_again() {
+    let root = tempfile::tempdir().unwrap();
     let state = empty_book(
         root.path(),
-        &program_agent(&format!(
-            "program = \"ai6-test-harness-nowhere\"
-key = \"{key}\""
-        )),
+        &program_agent("program = \"ai6-test-harness-nowhere\"\nkey = \"held-retried\""),
     );
-    let brief = named_brief("harness-missing", "007");
+    let brief = named_brief("held-retried", "007");
     state.intake.submit_brief(&brief).unwrap();
-
     schedule_intake_once(&state);
     schedule_queued_once(&state).await;
-    let mission = super::tests::mission_state(&state, &brief.key());
-    assert_eq!(mission.state, MissionState::Queued, "{:?}", mission.failure);
-    let reason = mission.waiting.clone().unwrap();
-    // Its PATH is the Station's own, which does not reach it either.
-    assert_eq!(
-        reason,
-        "Agent \"007\"'s harness \"ai6-test-harness-nowhere\" is not on its PATH"
-    );
-    assert!(
-        state.retry_after.lock().unwrap().contains_key(&brief.key()),
-        "it is tried again"
-    );
-    assert_eq!(
-        counts(key, |counts| counts.starts),
-        0,
-        "no harness was started"
-    );
+    assert!(queue_entries(&state)[0].needs_person);
+    forget_start_failures(&state, |id| id == brief.key());
+    assert!(!queue_entries(&state)[0].needs_person, "it is to be tried");
+    state.retry_after.lock().unwrap().clear();
+    schedule_queued_once(&state).await;
+    assert!(queue_entries(&state)[0].needs_person);
+    state.stopping.store(true, Ordering::Release);
+}
 
-    schedule_intake_once(&state);
-    let filed = state.intake.filed_brief(&brief.key()).unwrap().unwrap();
-    assert_eq!(filed.state, "claimed", "its brief is not failed");
+/// A Station whose `PATH` lacks the `.local/bin` of its user, as a service's often does, finds a
+/// harness installed there and starts it, whether or not the Agent has a `PATH` of its own. The
+/// test runs itself again with that environment, which is the whole process's.
+#[tokio::test]
+async fn a_harness_in_the_users_own_programs_starts_on_a_station_whose_path_lacks_them() {
+    const CHILD: &str = "AI6_TEST_USERS_PROGRAMS";
+    let program = "ai6-test-harness-of-the-user";
+    if std::env::var_os(CHILD).is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let programs = home.path().join(".local").join("bin");
+        fs::create_dir_all(&programs).unwrap();
+        let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+        fs::write(programs.join(file), "").unwrap();
+        let ran = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "station::server::placement_tests::a_harness_in_the_users_own_programs_starts_on_a_station_whose_path_lacks_them",
+                "--exact",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .env("HOME", home.path())
+            .env("USERPROFILE", home.path())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&ran.stdout).into_owned()
+            + &String::from_utf8_lossy(&ran.stderr);
+        assert!(ran.status.success(), "{said}");
+        assert!(said.contains("1 passed"), "the test ran: {said}");
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    for (key, env) in [
+        ("users-programs", String::new()),
+        (
+            "users-programs-own-path",
+            format!("env = {{ PATH = {:?} }}\n", root.path().to_string_lossy()),
+        ),
+    ] {
+        let state = empty_book(
+            &root.path().join(key),
+            &format!(
+                "[agent.007]\nhandler = \"mock-program\"\n{env}\
+                 [agent.007.handler_settings]\nprogram = \"{program}\"\nkey = \"{key}\"\n"
+            ),
+        );
+        let brief = named_brief(key, "007");
+        state.intake.submit_brief(&brief).unwrap();
+        schedule_intake_once(&state);
+        schedule_queued_once(&state).await;
+        super::tests::wait_for_state(&state, &brief.key(), MissionState::Blocked).await;
+        assert_eq!(counts(key, |counts| counts.starts), 1, "{key}");
+        state.stopping.store(true, Ordering::Release);
+    }
 }
 
 /// A Mission whose start fails for the same reason `[scheduler] start_report_after` times in a row
@@ -726,13 +836,8 @@ async fn a_mission_that_cannot_start_for_a_lasting_reason_is_reported_once_and_t
     use crate::directorates::registry::reports::{ReportFilter, ReportState};
     let root = tempfile::tempdir().unwrap();
     let key = "never-starts";
-    let mut state = empty_book(
-        root.path(),
-        &program_agent(&format!(
-            "program = \"ai6-test-harness-nowhere\"
-key = \"{key}\""
-        )),
-    );
+    let mut state = empty_book(root.path(), &program_agent(&format!("key = \"{key}\"")));
+    refuse_starts(key, Some("the harness is out of order"));
     let mut limits = StationLimits::default();
     limits.scheduler.start_report_after = 3;
     state.station = state.station.clone().into_builder().limits(limits).build();
@@ -756,7 +861,7 @@ key = \"{key}\""
                 assert_eq!(filed.len(), 1, "round {round}: {filed:?}");
                 assert_eq!(filed[0].state, ReportState::Open);
                 assert!(
-                    filed[0].text.contains("is not on its PATH"),
+                    filed[0].text.contains("the harness is out of order"),
                     "the reason: {}",
                     filed[0].text
                 );
@@ -764,9 +869,9 @@ key = \"{key}\""
             }
         }
     }
-    assert_eq!(counts(key, |counts| counts.starts), 0, "no harness started");
+    assert_eq!(counts(key, |counts| counts.starts), 4, "the tries go on");
     let mission = super::tests::mission_state(&state, &brief.key());
-    assert_eq!(mission.state, MissionState::Queued, "the tries go on");
+    assert_eq!(mission.state, MissionState::Queued);
 
     // The Mission leaves the queue (it started, or was cancelled): its Report ends with it.
     forget_start_failures(&state, |id| id == brief.key());
@@ -781,10 +886,8 @@ key = \"{key}\""
 async fn a_start_report_is_closed_after_a_restart_and_a_person_s_closing_stands() {
     use crate::directorates::registry::reports::{ReportFilter, ReportResolution, ReportState};
     let root = tempfile::tempdir().unwrap();
-    let mut state = empty_book(
-        root.path(),
-        &program_agent("program = \"ai6-test-harness-nowhere\"\nkey = \"restarts\""),
-    );
+    let mut state = empty_book(root.path(), &program_agent("key = \"restarts\""));
+    refuse_starts("restarts", Some("the harness is out of order"));
     let mut limits = StationLimits::default();
     limits.scheduler.start_report_after = 1;
     state.station = state.station.clone().into_builder().limits(limits).build();

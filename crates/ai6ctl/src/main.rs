@@ -2357,8 +2357,11 @@ async fn execute(
                         plain(&row.operation_id),
                         plain(&row.state),
                         row.failures,
-                        row.retry_in_secs
-                            .map_or_else(|| "-".to_owned(), |secs| format!("{secs:.0}s")),
+                        match row.retry_in_secs {
+                            _ if row.needs_person => "needs a person".to_owned(),
+                            Some(secs) => format!("{secs:.0}s"),
+                            None => "-".to_owned(),
+                        },
                         plain(row.agent.as_deref().unwrap_or("-")),
                         plain(row.waiting.as_deref().unwrap_or("-")),
                     );
@@ -7244,11 +7247,11 @@ fn exposure_column(exposure: &[String]) -> String {
     }
 }
 
+/// `value` on one line of a terminal: its times in this machine's zone, its control characters
+/// replaced.
 fn plain(value: &str) -> String {
     times::local_times(describe::now(), value)
         .chars()
-/// `value` on one line of a terminal: its times in this machine's zone, its control characters
-/// replaced.
         .map(|character| {
             if character.is_control() {
                 '\u{fffd}'
@@ -7796,10 +7799,10 @@ mod tests {
 
     #[test]
     fn a_source_s_line_tells_a_failed_poll_from_one_that_stopped() {
+        let at = |at: f64| times::when(100.0, at);
         let poll = |value: serde_json::Value| -> BoardSourcePoll {
             let mut whole = serde_json::json!({
                 "operation_id": "G", "source": "gh", "every": 60.0, "state": "ok"
-        let at = |at: f64| times::when(100.0, at);
             });
             for (key, value) in value.as_object().unwrap() {
                 whole[key] = value.clone();

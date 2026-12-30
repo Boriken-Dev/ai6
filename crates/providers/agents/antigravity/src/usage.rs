@@ -258,7 +258,8 @@ pub(crate) fn through_private_agent(
 ) -> Result<Vec<Bucket>, String> {
     let deadline = Instant::now() + wait;
     let directory: PathBuf = std::env::temp_dir();
-    let mut child = Command::new(executable)
+    let program = ai6::directorates::section_00::programs::start_name(executable, environment);
+    let mut child = Command::new(program)
         .arg("acp")
         .env_clear()
         .envs(environment)

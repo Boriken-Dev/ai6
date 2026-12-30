@@ -514,15 +514,13 @@ pub(super) fn missed_polls(polls: &[(String, PollHealth)], now: f64, n: u64) -> 
 }
 
 /// The programs and files the loaded handlers of `agents` need from their harness's installation
-/// that are not there, as found on this Station's own `PATH`: a harness on another host is that
+/// that are not there, as this Station finds the harness: one on another host is that
 /// host's to find ([`crate::station::degraded::missing_companions`]).
 fn tool_hosts(
     state: &DaemonState,
     agents: &[crate::directorates::m::roster::Agent],
 ) -> Vec<Degradation> {
-    let environment: BTreeMap<String, String> = std::env::var("PATH")
-        .map(|path| BTreeMap::from([("PATH".to_owned(), path)]))
-        .unwrap_or_default();
+    let environment = BTreeMap::new();
     let harnesses = crate::station::degraded::harnesses_of(&state.plugins, agents, &environment);
     crate::station::degraded::missing_companions(&harnesses, &environment)
 }

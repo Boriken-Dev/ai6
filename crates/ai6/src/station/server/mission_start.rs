@@ -611,9 +611,11 @@ pub(super) async fn start_mission(
     if let Some(refusal) = program.as_deref().and_then(|program| {
         crate::directorates::section_00::programs::missing_program(&agent.id, program, &environment)
     }) {
-        // Setup that is not complete yet: the Mission waits with the reason and is tried again.
+        // Setup that is not complete: the Mission waits with the reason until a person puts it right.
         agents::note_waiting(&state, &mission, Some(refusal.clone()));
-        return Err(start_failure(&state, &mission_id, refusal, area.safe_house.clone()).await);
+        return Err(needs_a_person(
+            start_failure(&state, &mission_id, refusal, area.safe_house.clone()).await,
+        ));
     }
     let exposure = medical::open_gate(&state, &mission);
     // A standing Sleeper's window may take up the Run its last run left, and is told what its

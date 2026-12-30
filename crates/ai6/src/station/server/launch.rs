@@ -453,7 +453,7 @@ pub(super) fn harness_terminal(
     }
     state
         .plugins
-        .terminal(terminal_provider, None)
+        .harness_terminal(terminal_provider)
         .map(HarnessTerminal::Provider)
         .map_err(provider_error)
 }

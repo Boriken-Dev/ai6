@@ -69,6 +69,8 @@ use crate::directorates::q::transport::TransportClient;
 use crate::directorates::registry::sources::{Source, SourceBatch, SourceFacts, SourcePoll};
 use crate::directorates::registry::tracker::Tracker;
 use crate::directorates::section_00::agent::AgentHandler;
+use crate::directorates::section_00::programs::HarnessSearch;
+use crate::station::found_terminal::FoundTerminal;
 #[cfg(feature = "host-node")]
 use crate::station::node::theater::StationHost;
 use agentic_host::{ExecSource, FilesSource, TerminalSource};
@@ -984,10 +986,10 @@ impl Plugins {
 
     /// The handler providers whose harness is found on this host, by provider ID: each one
     /// available here that names the program it starts (`AgentHandler::program`) and whose
-    /// program is a file this process's `PATH` (or its own path) reaches. A handler that needs
+    /// program [`HarnessSearch`] finds. A handler that needs
     /// configuration before it can be built, or names no program, is not one.
     pub fn harnesses_found(&self) -> Vec<String> {
-        let environment = BTreeMap::new();
+        let search = HarnessSearch::own();
         let mut found: Vec<String> = self
             .handlers()
             .into_iter()
@@ -996,13 +998,7 @@ impl Plugins {
                 self.handler(&handler.id, None)
                     .ok()
                     .and_then(|built| built.program().ok().flatten())
-                    .is_some_and(|program| {
-                        crate::directorates::section_00::programs::find_program(
-                            &program,
-                            &environment,
-                        )
-                        .is_some()
-                    })
+                    .is_some_and(|program| search.find(&program, &BTreeMap::new()).is_some())
             })
             .map(|handler| handler.id)
             .collect();
@@ -1388,6 +1384,13 @@ impl Plugins {
         config: Option<&Value>,
     ) -> Result<Box<dyn Terminal>, PluginBuildError> {
         self.build::<dyn Terminal>(provider, config)
+    }
+
+    /// The Terminal `provider` for a harness that starts on this host: a harness its environment's
+    /// `PATH` does not reach is started from where [`HarnessSearch`] finds it.
+    pub fn harness_terminal(&self, provider: &str) -> Result<Box<dyn Terminal>, PluginBuildError> {
+        self.terminal(provider, None)
+            .map(|terminal| Box::new(FoundTerminal::new(terminal)) as Box<dyn Terminal>)
     }
 
     /// Constructs a SafeHouseProvider from its provider ID and optional Guatiao config.

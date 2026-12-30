@@ -98,7 +98,7 @@ pub fn ask<T>(
     wait: Duration,
     question: impl FnOnce(&mut Harness) -> Result<T, String>,
 ) -> Result<T, String> {
-    let mut command = Command::new(program);
+    let mut command = Command::new(super::programs::start_name(program, environment));
     command
         .args(arguments)
         .env_clear()
