@@ -9,11 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **A Mission says what it waits for, the same everywhere.** `ai6ctl mission`, `missions products` and `describe`, and the Mission's page in Outer Office, say that it ended and waits for a check, since when and by whom: the charge that will, or a person and why no charge can. A parked one says why and when it goes on. The final report is shown there, or that there is none.
+- **The Overview names a Mission only a person can check** (`check_waits`): its charge is not run, is out of quota, fails, or sent it up.
+- **The Overview names a Station whose certificate names no prompt key** (`prompt-key`), with the command that mends it and who can run it.
 - **Secret providers of Guácara.** A Station and the gateway load a library of its kind `guacara_secrets` as a secret provider: `[secret_provider.<name>]` names it, a secret's `key` is the item's ID or exact title, and `field` its field. One that asks another machine needs its address, or `ask_this_machine = true` to ask the Guácara on the Station's own machine: off by default, reported by the policy (`facts.secrets.providers_asking_this_machine`), and turned on only with `config.manage` on `config:secret`.
 - **A loadout can be opened to Operations.** `operations` on a loadout names where whoever may file a Mission may ask for it, and `description` says what it is for. They read those two and nothing of what it holds, with `ai6ctl loadouts open --operation ID` or `GET /v1/user/operations/{id}/loadouts`. Unset opens it to none, and one that names a secret still takes `config.read`.
 
 ### Changed
 
+- **A base that names a remote's branch is fetched before a Mission's copy is made,** at the address of the Operation's record. When the remote does not answer within 20 seconds, the Mission starts from the last fetch, and its timeline (`safe-house.old-base`), its start record and the Agent's prompt say how old that is and why.
 - **A harness is started from where the Station found it.** With Claude Code in `~/.local/bin` and a service whose `PATH` leaves that out, no Agent could start it. One search now serves every look: the Run's `PATH`, the Station's, then `~/.local/bin` of its user, and the log says when a harness is started by its whole path.
 - **A Mission whose harness is nowhere to be found says that it needs a person,** at once and with where was looked, in place of being tried for ever. It starts by itself when the harness is there.
 - **Reasons give a time in your own zone.** `ai6ctl` and Outer Office write a limit's reset or a next try as local time and how long until then; the API keeps the number.
@@ -163,6 +167,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A Mission that is being closed is no longer reported as held with no live Run.** The log line and the `orphaned-claim` item came for one whose Run had just ended while its safe house was being finished; its claim was never lost.
 - **A question a person wrote on waits for an answer.** A request a person sent back or wrote on, and nobody answered, is parked at its expiry with that as the reason, where its recommendation could be enacted or it was asked again. A request re-armed is back with the person.
 - **What a person rejected stands until a person opens the Report.** A question a charge asks again of that Report is parked at its expiry whatever it asks for, and shows who rejected the last one, when and their note, on the Green Ink page, on the Report, in `ai6ctl green-ink list` (`REJECTED_BEFORE`) and to the charge.
 - **A question whose Report was opened again leaves the inbox.** It is listed as expired with the reason, and re-arming it says that it is over.

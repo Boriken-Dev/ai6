@@ -220,7 +220,8 @@ saw it refuses a lower one from then on.
   Stations. To replace M's key itself, make a new one, certify it at a higher serial, run step 7
   with it, then `ai6 secret-trust resign` on one of those Stations, which signs every scope key
   record again.
-- **A Station's**: below.
+- **A Station's**: below. One whose certificate names no prompt key is on the Overview (`prompt-key`) with the command:
+  the same renewal, with `--prompt-key`.
 - **One that must stop before it expires**:
   [revoke it](credentials.md#secret-providers).
 
