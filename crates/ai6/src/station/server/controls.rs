@@ -1415,9 +1415,10 @@ mod tests {
         use super::super::test_support::queue_brief;
         use super::super::{file_settled_brief, schedule_intake_once};
         let root = tempfile::tempdir().unwrap();
-        let state = state_in(root.path(), TWO_AGENTS);
+        let state = super::super::placement_tests::empty_book(root.path(), TWO_AGENTS);
         let key = queue_brief(&state, "tried-again", Some("008"));
         assert!(schedule_intake_once(&state));
+        assert_eq!(mission_state(&state, &key).state, MissionState::Queued);
         schedule_queued_once(&state).await;
         wait_for_state(&state, &key, MissionState::Working).await;
         apply(&state, &control(&key, ControlAction::Cancel)).await;
@@ -1431,12 +1432,21 @@ mod tests {
             .agent("007")
             .unwrap()
             .build();
-        assert_eq!(apply(&state, &retry).await, ControlOutcome::applied("queued"));
+        assert_eq!(
+            apply(&state, &retry).await,
+            ControlOutcome::applied("queued")
+        );
         let claimed = state.intake.filed_brief(&key).unwrap().unwrap();
         assert_eq!((claimed.state.as_str(), claimed.runs), ("claimed", 2));
         assert!(claimed.outcome.is_none(), "{claimed:?}");
 
         schedule_queued_once(&state).await;
+        wait_for_state(&state, &key, MissionState::Blocked).await;
+        let blocked = mission_state(&state, &key);
+        let message = Some("go on");
+        execute(&state, &blocked, Execution::Run { message })
+            .await
+            .unwrap();
         wait_for_done(&state, &key).await;
         file_settled_brief(&state, &key).unwrap();
         let filed = state.intake.filed_brief(&key).unwrap().unwrap();

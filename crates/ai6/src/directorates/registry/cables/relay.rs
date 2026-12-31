@@ -3881,8 +3881,8 @@ mod tests {
             .collect();
         assert_eq!(
             reached,
-            ["008", "010"],
-            "her conversations are not in the audience"
+            ["010"],
+            "her conversations are not in the audience, nor the Run that sent it"
         );
         assert!(
             service
