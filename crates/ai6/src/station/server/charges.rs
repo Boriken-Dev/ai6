@@ -3050,8 +3050,8 @@ fn take_messages(state: &DaemonState, live: &Arc<Live>, record: &ChargeRecord) {
 }
 
 /// Takes the prompts people made, one turn each, while the charge is free. A turn under way whose
-/// harness takes more words is handed them as it goes ([`steering`]); what it did not take, and
-/// all of it for any other harness, runs after.
+/// harness takes more words is handed, as it goes ([`steering`]), its own person's or, for a wake,
+/// anyone's; what it did not take, and all of it for any other harness, runs after.
 async fn drain_prompts(state: &DaemonState, live: &Arc<Live>) {
     loop {
         if live.closing.load(Ordering::Acquire) {

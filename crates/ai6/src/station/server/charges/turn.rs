@@ -933,7 +933,8 @@ fn settled(harness: &Harnessed) -> bool {
     }
 }
 
-/// Reads `run` until its turn ends, interrupting it past `timeout`.
+/// Reads `run` until its turn, which `of` began (`None` for a wake), ends, interrupting it past
+/// `timeout`.
 fn read_turn(
     state: &DaemonState,
     charge: &Charge,
@@ -941,6 +942,7 @@ fn read_turn(
     timeout: Option<Duration>,
     live: &Live,
     seat: Seat,
+    of: Option<&str>,
 ) -> Read {
     let standing = standing_of(live, charge, seat);
     let run = &harness.run;
@@ -986,7 +988,7 @@ fn read_turn(
             interrupted = Some(Instant::now());
         }
         if running && interrupted.is_none() && seat == Seat::Charge && harness.takes_words {
-            super::steering::offer(live, run);
+            super::steering::offer(live, run, of);
         }
         let event = match run.next_event(super::super::READ_SLICE_MS) {
             Ok(Some(event)) => {
@@ -1442,7 +1444,7 @@ fn take_unmasked(
     let Some(kept) = harness.as_ref() else {
         return Outcome::refused("no harness".to_owned());
     };
-    let mut read = read_turn(state, charge, kept, timeout, live, seat);
+    let mut read = read_turn(state, charge, kept, timeout, live, seat, told.person);
     // A resumed Run that fails before it answers was not there to resume.
     if matches!(opened, Some(Opened::Resumed)) && read.lost && !read.answered {
         let why = format!("the resumed Run {}", read.ended);
@@ -1455,7 +1457,7 @@ fn take_unmasked(
                     format!("a fresh Run started with the logbook: {why}"),
                     now,
                 ));
-                read = read_turn(state, charge, &kept, timeout, live, seat);
+                read = read_turn(state, charge, &kept, timeout, live, seat, told.person);
                 *harness = Some(kept);
             }
             Err(reason) => {
@@ -1490,7 +1492,7 @@ fn take_unmasked(
                                 ),
                                 now,
                             ));
-                            read = read_turn(state, charge, kept, timeout, live, seat);
+                            read = read_turn(state, charge, kept, timeout, live, seat, told.person);
                             window_compacted = true;
                         }
                         Err(error) => skipped.push(format!("the turn was not sent again: {error}")),
@@ -1513,7 +1515,7 @@ fn take_unmasked(
                         ),
                         now,
                     ));
-                    read = read_turn(state, charge, &kept, timeout, live, seat);
+                    read = read_turn(state, charge, &kept, timeout, live, seat, told.person);
                     *harness = Some(kept);
                     window_compacted = true;
                 }

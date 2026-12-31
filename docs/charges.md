@@ -469,7 +469,7 @@ A message kept that way while a turn runs joins it as a prompt does, once the St
 (`conversation_turns` turns a page, `?before=` for the one before), as the frames attaching shows, with their messages
 that wait. It is read from the Run ledger of the charge's Operation, so it is there after the Station restarts and on another
 device, is sealed as that ledger is and ends by `[registry.limits.ledgers]`. It needs `charge.converse`, and holds the turns this person
-began and, of a turn they wrote into (a wake's or another person's), their words and what followed: never another person's
+began and, of a wake they wrote into, their words and what followed: never another person's
 words. M's charge and a Station's belong to no Operation and keep no ledger; their
 conversation is what the Station's memory holds.
 
@@ -482,7 +482,10 @@ Cables to a charge's Agent, from other Agents, are apart from this: one that com
 A prompt is one turn of the Run's own provider session: no new Run starts and no Mission is made, and
 the Station's logbook names who prompted it. A prompt does not use up the hour's `max_turns_per_hour`.
 
-While a turn runs, whether a wake's or a person's, what happens to a prompt is the handler's to say:
+While a turn runs, a prompt joins it only when the turn is the sender's own or a wake. Written while another person's
+turn runs, it waits and is the next turn, shown as **Next, after this turn**, so each person's words are carried out in,
+and answered in, turns of their own or of the Station. Prompts keep the order they came in: one written behind a prompt
+that waits, waits too. Where a prompt may join, what happens to it is the handler's to say:
 
 - Claude Code (`claude`) reads it between two steps of the turn, or runs it right after the turn when no step is left;
   the Station counts both as the one turn.

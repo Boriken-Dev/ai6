@@ -215,8 +215,8 @@ fn moment(at: Option<&str>) -> f64 {
 }
 
 impl RunLedger {
-    /// The newest `turns` turns that `person` began or wrote into, before the line `before` when it
-    /// is given: what they typed and what was answered. Of a turn they wrote into, that is from
+    /// The newest `turns` turns that `person` began, and wakes they wrote into, before the line
+    /// `before` when it is given: what they typed and what was answered. Of a wake, that is from
     /// their words on. Nobody else's words are in it.
     ///
     /// # Errors

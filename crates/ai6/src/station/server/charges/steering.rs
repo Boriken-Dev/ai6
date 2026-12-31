@@ -41,10 +41,12 @@ fn told(prompt: &PersonPrompt) -> String {
     format!("{} wrote while you work:\n\n{}", prompt.person, prompt.text)
 }
 
-/// Whether `prompt` can join a running turn: words, not a command or a message with images, which
-/// are a turn of their own.
-fn joins(prompt: &PersonPrompt) -> bool {
-    prompt.control.is_some()
+/// Whether `prompt` can join the turn under way, which `of` began (`None` for a wake): only that
+/// person's or a wake, and only words, not a command or a message with images, which are a turn of
+/// their own.
+fn joins(prompt: &PersonPrompt, of: Option<&str>) -> bool {
+    of.is_none_or(|person| person == prompt.person)
+        && prompt.control.is_some()
         && matches!(SessionCommand::parse(&prompt.text), Ok(None))
         && MessageContent::decode(&prompt.text).is_none()
 }
@@ -57,13 +59,14 @@ fn frame(live: &Live, kind: &str, text: &str) {
         ));
 }
 
-/// Hands `run` the messages that wait, in their order, up to the first that cannot join a turn.
-pub(super) fn offer(live: &Live, run: &Object<dyn AgentSession>) {
+/// Hands `run` the messages that wait, in their order, up to the first that cannot join the turn
+/// `of` began.
+pub(super) fn offer(live: &Live, run: &Object<dyn AgentSession>, of: Option<&str>) {
     loop {
         let Ok(mut prompts) = live.prompts.lock() else {
             return;
         };
-        if !prompts.front().is_some_and(joins) {
+        if !prompts.front().is_some_and(|prompt| joins(prompt, of)) {
             return;
         }
         let Some(prompt) = prompts.pop_front() else {
