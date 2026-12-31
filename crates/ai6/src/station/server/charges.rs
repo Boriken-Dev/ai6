@@ -712,27 +712,82 @@ fn has_handler(state: &DaemonState, charge: &Charge) -> bool {
     handlers_lacking(state, charge).is_none()
 }
 
-/// What keeps `charge`'s Agent from starting here: `None` when it can; else the handlers it
-/// needs and this Station does not have (none when the Agent is not on the roster).
-fn handlers_lacking(state: &DaemonState, charge: &Charge) -> Option<Vec<String>> {
-    let Ok(agent) = state
+/// Why `charge`'s Agent cannot start on this Station.
+enum CannotStart {
+    /// The roster will not give the Agent, in its own words.
+    Roster(String),
+    /// Handlers the Agent needs that this Station lacks or has no program for.
+    Handlers(Vec<String>),
+}
+
+impl CannotStart {
+    /// Handler names on the wire: empty when the roster will not give the Agent.
+    fn lacks(&self) -> Vec<String> {
+        match self {
+            Self::Roster(_) => Vec::new(),
+            Self::Handlers(lacks) => lacks.clone(),
+        }
+    }
+}
+
+/// What keeps `charge`'s Agent from starting here: `None` when it can.
+fn handlers_lacking(state: &DaemonState, charge: &Charge) -> Option<CannotStart> {
+    let agent = match state
         .roster
         .agent(charge.scope.operation(), &charge.settings.agent)
-    else {
-        return Some(Vec::new());
+    {
+        Ok(agent) => agent,
+        Err(error) => return Some(CannotStart::Roster(error.to_string())),
     };
     let routes = agent.route_list();
     let starts = |route| super::cannot_start_here(state, &agent, route).is_none();
-    (!routes.iter().any(starts)).then(|| {
-        let mut lacks: Vec<String> = routes.into_iter().map(|route| route.handler).collect();
-        lacks.sort();
-        lacks.dedup();
-        lacks
-    })
+    if routes.iter().any(starts) {
+        return None;
+    }
+    let mut lacks: Vec<String> = routes.into_iter().map(|route| route.handler).collect();
+    lacks.sort();
+    lacks.dedup();
+    Some(CannotStart::Handlers(lacks))
+}
+
+/// The roster's words after `Agent "…" `, so the sentence can name the Agent the charge asked for.
+fn roster_rest(words: &str) -> Option<&str> {
+    let rest = words.strip_prefix("Agent \"")?;
+    rest.split_once("\" ").map(|(_, after)| after)
+}
+
+/// `who` cannot start, in the words `lacking` carries.
+fn unstartable_why(who: &str, lacking: &CannotStart) -> String {
+    match lacking {
+        CannotStart::Roster(words) => match roster_rest(words) {
+            Some(rest) => format!("{who} {rest}"),
+            None => format!("{who}: {words}"),
+        },
+        CannotStart::Handlers(lacks) => format!(
+            "{who} needs a handler this Station lacks or has no program for: {}",
+            lacks.join(", ")
+        ),
+    }
+}
+
+/// The roster's reason nobody here can keep `scope`, when this Station can give one.
+fn unclaimed_reason(state: &DaemonState, scope: &str) -> Option<String> {
+    let charge = area::charge_in_force(state, scope)?;
+    let CannotStart::Roster(words) = handlers_lacking(state, &charge)? else {
+        return None;
+    };
+    Some(unstartable_why(
+        &format!("its Agent {}", charge.settings.agent),
+        &CannotStart::Roster(words),
+    ))
 }
 
 /// How the charge of `scope` stands here, given the record that keeps it (if any).
-fn cover(state: &DaemonState, scope: &ChargeScope, charge: Option<Charge>) -> ChargeCoverage {
+pub(super) fn cover(
+    state: &DaemonState,
+    scope: &ChargeScope,
+    charge: Option<Charge>,
+) -> ChargeCoverage {
     let name = scope.to_string();
     let covered = |state, why: String, agent: Option<String>, lacks| ChargeCoverage {
         scope: name.clone(),
@@ -750,17 +805,15 @@ fn cover(state: &DaemonState, scope: &ChargeScope, charge: Option<Charge>) -> Ch
         };
         return covered(CoverageState::Missing, why, None, Vec::new());
     };
-    if let Some(lacks) = handlers_lacking(state, &charge) {
+    if let Some(lacking) = handlers_lacking(state, &charge) {
         let agent = charge.settings.agent.clone();
-        let why = if lacks.is_empty() {
-            format!("its Agent {agent} is not on the roster")
-        } else {
-            format!(
-                "its Agent {agent} needs a handler this Station lacks or has no program for: {}",
-                lacks.join(", ")
-            )
-        };
-        return covered(CoverageState::Unstartable, why, Some(agent), lacks);
+        let why = unstartable_why(&format!("its Agent {agent}"), &lacking);
+        return covered(
+            CoverageState::Unstartable,
+            why,
+            Some(agent),
+            lacking.lacks(),
+        );
     }
     let elsewhere = !state.charges.is_live(&name)
         && state

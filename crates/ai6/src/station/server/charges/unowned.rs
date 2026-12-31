@@ -38,16 +38,8 @@ pub(in crate::station::server) fn gap(state: &DaemonState, operation: &str) -> O
         None => Some(format!(
             "no charge keeps it (neither `{scope}` nor one of an Operation above it)"
         )),
-        Some(charge) => super::handlers_lacking(state, &charge).map(|lacks| {
-            if lacks.is_empty() {
-                format!("the Agent of `{scope}` is not on the roster")
-            } else {
-                format!(
-                    "the Agent of `{scope}` needs a handler this Station lacks or has no program for: {}",
-                    lacks.join(", ")
-                )
-            }
-        }),
+        Some(charge) => super::handlers_lacking(state, &charge)
+            .map(|lacking| super::unstartable_why(&format!("the Agent of `{scope}`"), &lacking)),
     }
 }
 
