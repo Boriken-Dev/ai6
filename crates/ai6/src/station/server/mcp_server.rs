@@ -291,10 +291,21 @@ impl Server {
     }
 }
 
+/// How long a required server that did not answer is left before it is asked again.
+const PAUSES: [Duration; 3] = if cfg!(test) {
+    [Duration::from_millis(10); 3]
+} else {
+    [
+        Duration::from_secs(1),
+        Duration::from_secs(3),
+        Duration::from_secs(6),
+    ]
+};
+
 /// Starts each server of `loadout` as a harness in `directory` with `environment` would, asks it to
-/// `initialize` and stops it. A required one that does not answer is the error, which ends the Run;
-/// an `optional` one is only written on the timeline. Both are masked and on the timeline as a
-/// harness's own report is.
+/// `initialize` and stops it. A required one is asked a few times, and when it never answers that is
+/// the error, for which the start is tried again; an `optional` one is asked once and only written on
+/// the timeline. Both are masked and on the timeline as a harness's own report is.
 pub(super) async fn check_run(
     state: &DaemonState,
     mission_id: &str,
@@ -311,10 +322,20 @@ pub(super) async fn check_run(
         asked.verify_answered(|server| {
             let command = server.command_in(&directory);
             crate::http::block_on(async {
-                let (server, _) =
-                    Server::start(&command, &environment, there, timeout, bytes).await?;
-                server.stop().await;
-                Ok(())
+                let pauses: &[Duration] = if server.optional { &[] } else { &PAUSES };
+                let mut pauses = pauses.iter();
+                loop {
+                    match Server::start(&command, &environment, there, timeout, bytes).await {
+                        Ok((server, _)) => {
+                            server.stop().await;
+                            return Ok(());
+                        }
+                        Err(why) => match pauses.next() {
+                            Some(pause) => tokio::time::sleep(*pause).await,
+                            None => return Err(why),
+                        },
+                    }
+                }
             })?
         })
     })
@@ -536,8 +557,47 @@ done
         (state, brief.key())
     }
 
+    /// Why the queued Mission `key` waits, with its next try set.
+    fn waits_for(state: &DaemonState, key: &str) -> String {
+        let entry = super::super::queue_entries(state)
+            .into_iter()
+            .find(|entry| entry.mission_id == key)
+            .expect("it is queued");
+        assert_eq!(entry.failures, 1);
+        assert!(entry.retry_in_secs.is_some() && !entry.needs_person);
+        entry.waiting.expect("it says why")
+    }
+
+    #[cfg(unix)]
     #[tokio::test]
-    async fn a_mission_whose_server_does_not_answer_fails_before_its_harness_starts() {
+    async fn a_required_server_away_for_a_moment_is_asked_again() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", "[agent.007]\nhandler = \"mock-agent\"\n");
+        std::fs::write(
+            root.path().join("server.sh"),
+            r#"[ -e there ] || { : > there; exit 1; }
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"s","version":"1"}}}\n' "$id"
+done
+"#,
+        )
+        .unwrap();
+        let directory = root.path().display().to_string();
+        check_run(
+            &state,
+            "mission-1",
+            &loadout(&["sh", "$WORKTREE/server.sh"], false),
+            &path(),
+            &directory,
+        )
+        .await
+        .unwrap();
+        assert!(noted(&state, SERVER_MISSING).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_mission_whose_server_does_not_answer_is_tried_again_and_starts_no_harness() {
         let root = tempfile::tempdir().unwrap();
         let (state, key) = placed(
             root.path(),
@@ -546,8 +606,8 @@ done
         schedule_intake_once(&state);
         schedule_queued_once(&state).await;
         let mission = super::super::tests::mission_state(&state, &key);
-        assert_eq!(mission.state, MissionState::Failed);
-        let why = mission.failure.expect("it says why");
+        assert_eq!(mission.state, MissionState::Queued);
+        let why = waits_for(&state, &key);
         assert!(
             why.contains(SERVER_MISSING) && why.contains("\"files\""),
             "{why}"
@@ -587,9 +647,7 @@ done
             .build();
         schedule_intake_once(&state);
         schedule_queued_once(&state).await;
-        let why = super::super::tests::mission_state(&state, &key)
-            .failure
-            .expect("it says why");
+        let why = waits_for(&state, &key);
         assert!(why.contains("the token "), "the server's own reason: {why}");
         assert!(!why.contains(PLANTED), "{why}");
         let said = noted(&state, SERVER_MISSING);

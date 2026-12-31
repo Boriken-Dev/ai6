@@ -825,7 +825,7 @@ pub(super) async fn resume_mission(
         &environment,
         resume_mode == ExecutionMode::RemoteHands || resume_own_host,
     );
-    // A harness started again that lacks a server ends the Mission, as its own report would.
+    // A harness started again without a server it needs is not started: the resume is tried again.
     if ask_servers
         && let Err(reason) = mcp_server::check_run(
             &state,
@@ -836,20 +836,8 @@ pub(super) async fn resume_mission(
         )
         .await
     {
-        let failed = state
-            .missions
-            .lock()
-            .is_ok_and(|mut missions| missions.fail_for(&mission_id, &reason).is_ok());
-        if failed {
-            sync_run_record(&state, &mission_id);
-            publish_lifecycle(&state, &mission_id, MissionState::Failed);
-            #[cfg(feature = "publisher")]
-            {
-                refused.telemetry = None;
-            }
-        }
-        let _ = finalize_mission_resources(&state, &mission_id, false, false).await;
-        return Err(unstartable(reason));
+        credentials::release(&state, &mission_id);
+        return Err(provider_error(reason));
     }
     // A harness that is started again does nothing until it reads a message; one still running
     // on its runner is in its turn.

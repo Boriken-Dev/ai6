@@ -807,8 +807,7 @@ pub(super) async fn start_mission(
         )
         .await
     {
-        let failed = start_failure(&state, &mission_id, reason, area.safe_house.clone()).await;
-        return Err(unstartable(failed.1.0.error));
+        return Err(start_failure(&state, &mission_id, reason, area.safe_house.clone()).await);
     }
     // A Mission started again (a later run) keeps the lease of the run it replaces
     // until the new Run is recorded.
