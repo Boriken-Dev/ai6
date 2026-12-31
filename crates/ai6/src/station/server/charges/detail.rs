@@ -10,6 +10,7 @@ use super::area::{AreaSummary, ReportDuty, StuckDetail};
 use crate::directorates::m::deliverables::Deliverable;
 use crate::directorates::registry::approvals::ThreadKind;
 use crate::directorates::registry::cables::CableDelivery;
+use crate::directorates::registry::control_note::ControlNote;
 use crate::directorates::registry::referrals::Recommended;
 use crate::directorates::registry::runs::{Evidence, MissionVerdict, RunInput};
 
@@ -78,7 +79,7 @@ pub(in crate::station::server) enum Control {
     /// A person's word, or a plain wake.
     Note {
         by: String,
-        note: String,
+        note: ControlNote,
         asked_at: f64,
     },
 }

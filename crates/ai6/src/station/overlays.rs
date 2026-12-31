@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use guatiao::Bytes;
 use serde::Deserialize;
+use serde::de::IntoDeserializer as _;
 use sha2::{Digest as _, Sha256};
 
 use coqui_aos::Step as PrepStep;
@@ -38,7 +39,6 @@ use crate::directorates::q::provision::RequiredProgram;
 use crate::directorates::section_00::agent::{OverlaySkill, RunHook, RunOverlays};
 use crate::directorates::section_00::overlay_hook;
 use crate::station::limits::OverlayLimits;
-use crate::wire::{Items, OpaqueJson, Soft};
 
 mod site;
 
@@ -51,29 +51,27 @@ type Variables = BTreeMap<String, String>;
 /// The programs a site was found to have, by command.
 type Tools = BTreeMap<String, Found>;
 
-/// What the Station reads of an overlay's manifest. coqui-aos validates the manifest against its
-/// schema and holds it as a document; the rest of it is coqui-aos's to read.
-#[derive(Default, Deserialize)]
+/// What the Station reads of an overlay's manifest, the rest of which is coqui-aos's to read.
+/// coqui-aos refuses a manifest that holds another type in one of these, naming where.
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct ManifestReads {
-    requires: Items<String>,
-    routing: Items<String>,
-    harness: Soft<BTreeMap<String, Soft<HarnessHints>>>,
+    requires: Vec<String>,
+    routing: Vec<String>,
+    harness: BTreeMap<String, HarnessHints>,
 }
 
 /// What a manifest says of one harness.
-#[derive(Default, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct HarnessHints {
-    skills: Soft<Option<bool>>,
+    skills: Option<bool>,
 }
 
 impl ManifestReads {
-    fn of(manifest: &Document) -> Self {
-        OpaqueJson::capture(manifest)
-            .ok()
-            .and_then(|raw| raw.read())
-            .unwrap_or_default()
+    fn of(manifest: &Document) -> Result<Self, String> {
+        Self::deserialize(manifest.into_deserializer())
+            .map_err(|error| format!("its manifest: {error}"))
     }
 }
 
@@ -82,26 +80,21 @@ impl ManifestReads {
 #[serde(untagged)]
 enum EnvFile {
     Path(String),
-    Declared {
-        #[serde(default)]
-        path: Soft<Option<String>>,
-    },
+    Declared { path: String },
 }
 
 impl EnvFile {
-    fn path(self) -> Option<String> {
+    fn path(self) -> String {
         match self {
-            Self::Path(path) => Some(path),
-            Self::Declared { path } => path.0,
+            Self::Path(path) | Self::Declared { path } => path,
         }
     }
 }
 
 /// A `runtime` entry of an interpreter: the oldest version the overlay runs on.
-#[derive(Default, Deserialize)]
-#[serde(default)]
+#[derive(Deserialize)]
 struct RuntimeVariant {
-    version: Soft<Option<String>>,
+    version: Option<String>,
 }
 
 /// A setting a delivery reports, naming its overlay.
@@ -121,6 +114,7 @@ pub(crate) struct Prepared {
 
 struct Ready {
     issued: IssuedOverlay,
+    reads: ManifestReads,
     stored: Stored,
 }
 
@@ -335,13 +329,16 @@ impl Store {
     ) -> Option<Vec<String>> {
         static READ: std::sync::OnceLock<Mutex<BTreeMap<PathBuf, Option<Vec<String>>>>> =
             std::sync::OnceLock::new();
-        let requires = |read: &ReadOverlay| -> Vec<String> {
-            ManifestReads::of(&read.manifest)
-                .requires
-                .0
-                .iter()
-                .map(|name| normalize_name(name))
-                .collect()
+        // A manifest that cannot be read leaves what it requires unknown; a Run refuses it.
+        let requires = |read: &ReadOverlay| -> Option<Vec<String>> {
+            let reads = ManifestReads::of(&read.manifest).ok()?;
+            Some(
+                reads
+                    .requires
+                    .iter()
+                    .map(|name| normalize_name(name))
+                    .collect(),
+            )
         };
         if let Some(pin) = record.pin() {
             let root = self.tree_path(&pin);
@@ -355,7 +352,7 @@ impl Store {
             let found = read_overlay(&root, &self.limits)
                 .ok()
                 .filter(|read| read.digest.digest == pin)
-                .map(|read| requires(&read));
+                .and_then(|read| requires(&read));
             if let Ok(mut held) = cache.lock() {
                 held.insert(root, found.clone());
             }
@@ -374,7 +371,7 @@ impl Store {
         .ok()?;
         read_overlay(directory.root(), &self.limits)
             .ok()
-            .map(|read| requires(&read))
+            .and_then(|read| requires(&read))
     }
 
     /// The copy of `digest` in the store, read again: anything else in its place refuses, since
@@ -1088,8 +1085,8 @@ pub(crate) fn prepare(
             }
             let found = store.fetch(identity, record, secret)?;
             let requires = ManifestReads::of(&found.read.manifest)
+                .map_err(|why| format!("overlay {identity:?}: {why}"))?
                 .requires
-                .0
                 .iter()
                 .map(|name| normalize_name(name))
                 .collect();
@@ -1124,8 +1121,11 @@ pub(crate) fn prepare(
             .remove(&issued.identity)
             .ok_or_else(|| format!("overlay {:?} was not fetched", issued.identity))?;
         check_usable(&issued.identity, &found.read)?;
+        let reads = ManifestReads::of(&issued.manifest)
+            .map_err(|why| format!("overlay {:?}: {why}", issued.identity))?;
         overlays.push(Ready {
             issued,
+            reads,
             stored: found,
         });
     }
@@ -1826,10 +1826,11 @@ impl Prepared {
     /// The overlay's files, with the text of what the environment reads.
     fn tree_of(&self, ready: &Ready) -> Result<OverlayTree, String> {
         let mut tree = ready.stored.read.tree();
-        let mut wanted: Vec<String> = env_files_of(&ready.issued.manifest, &tree)
+        let mut wanted = env_files_of(&ready.issued.manifest, &tree)
             .iter()
-            .filter_map(|entry| OpaqueJson::capture(entry).ok()?.read::<EnvFile>()?.path())
-            .collect();
+            .map(|entry| EnvFile::deserialize(entry).map(EnvFile::path))
+            .collect::<Result<Vec<String>, _>>()
+            .map_err(|why| format!("overlay {:?}: env_files: {why}", ready.issued.identity))?;
         if default_on(&ready.issued.manifest, "deps") {
             wanted.push("lib/python/requirements.txt".to_owned());
         }
@@ -1876,7 +1877,7 @@ impl Prepared {
             let identity = &ready.issued.identity;
             let manifest = &ready.issued.manifest;
             let tree = ready.stored.read.tree();
-            let routing = ManifestReads::of(manifest).routing.0;
+            let routing = &ready.reads.routing;
             let hinted = harness_context_of(manifest, harness_id(handler), &tree);
             weakenings.extend(
                 context_ignored(manifest, &tree)
@@ -1938,11 +1939,11 @@ impl Prepared {
             let manifest = &ready.issued.manifest;
             let tree = ready.stored.read.tree();
             let native = loads_natively
-                && ManifestReads::of(manifest)
+                && ready
+                    .reads
                     .harness
-                    .0
                     .get(harness_id(handler))
-                    .and_then(|hints| hints.0.skills.0)
+                    .and_then(|hints| hints.skills)
                     .unwrap_or(true);
             for name in skills_of(manifest, &tree) {
                 let dir = ready.stored.root.join("skills").join(&name);
@@ -2209,10 +2210,12 @@ impl Prepared {
             }
         }
         for (name, variant) in [("python", &applied.python), ("node", &applied.node)] {
-            let Some(minimum) = variant
-                .as_ref()
-                .and_then(|variant| OpaqueJson::capture(variant).ok()?.read::<RuntimeVariant>())
-                .and_then(|variant| variant.version.0)
+            let Some(variant) = variant else {
+                continue;
+            };
+            let Some(minimum) = RuntimeVariant::deserialize(variant.into_deserializer())
+                .map_err(|why| format!("overlay {identity:?}: runtime.{name}: {why}"))?
+                .version
             else {
                 continue;
             };

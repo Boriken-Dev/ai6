@@ -219,14 +219,13 @@ impl Exports for Link {
             .append_pair("station", &self.station)
             .append_pair("conversation", conversation)
             .append_pair("operation", operation);
-        /// What Universal Exports answers: each flag, when it says one.
-        #[derive(Default, serde::Deserialize)]
-        #[serde(default)]
+        /// What Universal Exports answers.
+        #[derive(serde::Deserialize)]
         struct Said {
-            send: crate::wire::Soft<Option<bool>>,
-            read: crate::wire::Soft<Option<bool>>,
+            send: bool,
+            read: bool,
         }
-        let answer: crate::wire::OpaqueJson = self
+        let said: Said = self
             .agent(Duration::ZERO)
             .get(endpoint.as_str())
             .header("Authorization", &format!("Bearer {}", self.token))
@@ -235,16 +234,9 @@ impl Exports for Link {
             .body_mut()
             .read_json()
             .map_err(|error| error.to_string())?;
-        let said = if answer.is_object() {
-            answer.read::<Said>().unwrap_or_default()
-        } else {
-            Said::default()
-        };
-        let flag =
-            |said: Option<bool>| said.ok_or_else(|| "Universal Exports did not say".to_owned());
         Ok(Standing {
-            send: flag(said.send.0)?,
-            read: flag(said.read.0)?,
+            send: said.send,
+            read: said.read,
         })
     }
 }

@@ -1041,10 +1041,10 @@ pub(super) fn mark_reply_in(
 }
 
 /// What a held write's `publisher` member asks of a review: the footer the reviewed text ends with.
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
 struct PublisherRequest {
     #[serde(default)]
-    footer: Option<OpaqueJson>,
+    footer: Option<String>,
 }
 
 /// What the review leaves in the payload: who published, what they were given and the footer.
@@ -1052,7 +1052,7 @@ struct PublisherRequest {
 struct Publication<'a> {
     agent: &'a str,
     draft: &'a str,
-    footer: &'a Option<OpaqueJson>,
+    footer: &'a Option<String>,
 }
 
 impl OutboxEntry {
@@ -1110,13 +1110,11 @@ pub(super) fn resolve_publication_in(
         .ok_or_else(|| invalid_data("the payload is not an object"))?;
     let request: PublisherRequest = members
         .get("publisher")
-        .and_then(OpaqueJson::read)
-        .unwrap_or_default();
-    let footer = request
-        .footer
-        .as_ref()
-        .and_then(OpaqueJson::read::<String>)
-        .unwrap_or_default();
+        .cloned()
+        .ok_or_else(|| invalid_data("the payload names no publisher"))?
+        .decode()
+        .map_err(|error| invalid_data(format!("the payload's publisher.footer: {error}")))?;
+    let footer = request.footer.as_deref().unwrap_or_default();
     members.set("publisher", OpaqueJson::default());
     members.set(
         "publication",

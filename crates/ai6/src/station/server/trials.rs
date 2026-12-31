@@ -10,7 +10,7 @@ use crate::directorates::medical::usage::{UsageTotals, UsageTracker, spend_of};
 use crate::directorates::q::safehouse::SafeHouseClone;
 use crate::directorates::registry::trials::{Trial, TrialBudget, TrialGrader};
 use crate::directorates::section_00::loadout::{LoadoutSandbox, RunLoadout};
-use crate::wire::{OpaqueJson, Soft};
+use crate::wire::Outside;
 use coqui_acp_provider::AgentEvent;
 use serde::Deserialize;
 
@@ -205,36 +205,29 @@ pub(super) fn remove_orphans(state_dir: &Path) {
     }
 }
 
-/// What Claude Code's stream-json says of a turn, as far as the trial's budget reads it: each
-/// member that is not what it should be reads as absent.
-#[derive(Default, Deserialize)]
-#[serde(default)]
+/// What Claude Code's stream-json says of a turn, as far as the trial's budget reads it. The
+/// harness writes it, so each member that is not what it should be reads as absent.
+#[derive(Deserialize)]
 struct ClaudeLine {
     #[serde(rename = "type")]
-    kind: Soft<Option<String>>,
-    message: OpaqueJson,
-    num_turns: Soft<Option<u64>>,
+    kind: Option<Outside<String>>,
+    message: Option<Outside<ClaudeMessage>>,
+    num_turns: Option<Outside<u64>>,
 }
 
-#[derive(Default, Deserialize)]
-#[serde(default)]
+#[derive(Deserialize)]
 struct ClaudeMessage {
-    id: Soft<Option<String>>,
-    usage: OpaqueJson,
+    id: Option<Outside<String>>,
+    usage: Option<Outside<ClaudeUsage>>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 struct ClaudeUsage {
-    input_tokens: Soft<Option<u64>>,
-    output_tokens: Soft<Option<u64>>,
-    cache_creation_input_tokens: Soft<Option<u64>>,
-    cache_read_input_tokens: Soft<Option<u64>>,
-}
-
-/// `T` from `raw` when it is an object: serde reads a struct from a list too, by position.
-fn object<T: serde::de::DeserializeOwned>(raw: &OpaqueJson) -> Option<T> {
-    if raw.is_object() { raw.read() } else { None }
+    input_tokens: Option<Outside<u64>>,
+    output_tokens: Option<Outside<u64>>,
+    cache_creation_input_tokens: Option<Outside<u64>>,
+    cache_read_input_tokens: Option<Outside<u64>>,
 }
 
 #[derive(Default)]
@@ -261,17 +254,19 @@ impl Meter {
                 self.turns = self.turns.saturating_add(1);
             }
         }
+        // serde reads a struct from a list too, by position.
         if let Some(raw) = event.data.as_deref()
-            && let Ok(line) = serde_json::from_slice::<OpaqueJson>(raw)
-            && let Some(line) = object::<ClaudeLine>(&line)
+            && raw.trim_ascii_start().starts_with(b"{")
+            && let Ok(line) = serde_json::from_slice::<ClaudeLine>(raw)
         {
-            if line.kind.0.as_deref() == Some("assistant")
-                && let Some(message) = object::<ClaudeMessage>(&line.message)
-                && let Some(id) = message.id.0
+            let kind = line.kind.and_then(Outside::known);
+            if kind.as_deref() == Some("assistant")
+                && let Some(message) = line.message.and_then(Outside::known)
+                && let Some(id) = message.id.and_then(Outside::known)
                 && self.claude_messages.insert(id)
             {
                 self.turns = self.turns.saturating_add(1);
-                let usage = object::<ClaudeUsage>(&message.usage).unwrap_or_default();
+                let usage = message.usage.and_then(Outside::known).unwrap_or_default();
                 for tokens in [
                     usage.input_tokens,
                     usage.output_tokens,
@@ -280,11 +275,12 @@ impl Meter {
                 ] {
                     self.claude_tokens = self
                         .claude_tokens
-                        .saturating_add(tokens.0.unwrap_or_default());
+                        .saturating_add(tokens.and_then(Outside::known).unwrap_or_default());
                 }
             }
-            if line.kind.0.as_deref() == Some("result") {
-                self.turns = self.turns.max(line.num_turns.0.unwrap_or_default());
+            if kind.as_deref() == Some("result") {
+                let said = line.num_turns.and_then(Outside::known);
+                self.turns = self.turns.max(said.unwrap_or_default());
             }
         }
         if event.kind == "tool" {

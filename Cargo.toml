@@ -54,6 +54,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "json",
 clap = { version = "4", default-features = false, features = ["derive", "help", "std", "usage"] }
 serde = { version = "1", default-features = false, features = ["derive"] }
 serde_json = { version = "1", default-features = false, features = ["std"] }
+serde_path_to_error = "0.1"
 schemars = { version = "1", default-features = false }
 # SHA-256 keeps Cable quota keys compatible with I Branch's shared Registry format.
 # The floor is 0.11.1 because the pinned coqui-access-{claims,kit,totp} require it, so Cargo.lock holds one 0.11.x

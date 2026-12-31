@@ -839,8 +839,8 @@ async fn a_message_to_a_charge_needs_converse_and_is_audited_without_its_words()
     let message = &kept.controls[0];
     assert!(message.message);
     assert_eq!(
-        (message.by.as_str(), message.note.as_str()),
-        ("operator-007", "what of G-1?")
+        (message.by.as_str(), message.note.text()),
+        ("operator-007", Some("what of G-1?"))
     );
     assert_eq!(answer["control"], message.id.as_str());
 

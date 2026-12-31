@@ -4,13 +4,10 @@ use std::fmt;
 use std::marker::PhantomData;
 
 #[cfg(feature = "daemon")]
-use serde::de::DeserializeOwned;
+use serde::de::IgnoredAny;
 use serde::de::{MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-
-#[cfg(feature = "daemon")]
-use super::OpaqueJson;
 
 /// Members in the order the document wrote them, so rewriting one leaves the others where they
 /// were.
@@ -88,45 +85,22 @@ impl<T: Serialize> Serialize for Ordered<T> {
 }
 
 #[cfg(feature = "daemon")]
-/// A member read as `T` when it is one, and as the default when it is anything else, so that one
-/// member of the wrong type does not spoil the others.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Soft<T>(pub T);
-
-#[cfg(feature = "daemon")]
-impl<T: Default> Default for Soft<T> {
-    fn default() -> Self {
-        Self(T::default())
-    }
+/// A member of a document that a program outside AI6 wrote: used when it is a `T` and passed
+/// over when it is anything else, so that one odd member does not stop what the others allow.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Outside<T> {
+    Known(T),
+    Other(IgnoredAny),
 }
 
 #[cfg(feature = "daemon")]
-impl<'de, T: DeserializeOwned + Default> Deserialize<'de> for Soft<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = OpaqueJson::deserialize(deserializer)?;
-        Ok(Self(raw.read().unwrap_or_default()))
-    }
-}
-
-#[cfg(feature = "daemon")]
-/// A list read item by item: an item that is not a `T` is left out, and anything but a list is an
-/// empty one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Items<T>(pub Vec<T>);
-
-#[cfg(feature = "daemon")]
-impl<T> Default for Items<T> {
-    fn default() -> Self {
-        Self(Vec::new())
-    }
-}
-
-#[cfg(feature = "daemon")]
-impl<'de, T: DeserializeOwned> Deserialize<'de> for Items<T> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let raw = OpaqueJson::deserialize(deserializer)?;
-        let items: Vec<OpaqueJson> = raw.read().unwrap_or_default();
-        Ok(Self(items.iter().filter_map(OpaqueJson::read).collect()))
+impl<T> Outside<T> {
+    pub(crate) fn known(self) -> Option<T> {
+        match self {
+            Self::Known(member) => Some(member),
+            Self::Other(_) => None,
+        }
     }
 }
 

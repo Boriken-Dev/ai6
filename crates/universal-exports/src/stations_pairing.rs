@@ -13,12 +13,11 @@ use std::time::Duration;
 
 use ai6::directorates::registry::backend::RegistryBackend;
 use ai6::directorates::registry::factors::FactorChange;
-use ai6::wire::OpaqueJson;
 use ai6::wire::pairing::{ApproveBody, DeviceBody, InviteBody, SubmitBody};
 use ai6::wire::refusal::Refusal;
 use ai6::{
-    AuditRecord, ConfigScope, PairingAction, PairingAnswer, PairingInviteRequest, PairingRequest,
-    PairingStatus, PairingSubmitRequest, UnexPairingLimits,
+    AuditRecord, ConfigScope, PairingAction, PairingAnswer, PairingInviteRequest, PairingReply,
+    PairingRequest, PairingSubmitRequest, UnexPairingLimits,
 };
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -122,13 +121,25 @@ fn action_label(action: &PairingAction) -> &'static str {
     }
 }
 
-/// The `id` a Station's reply names, when it names one.
-fn subject_id(payload: &OpaqueJson) -> Option<String> {
-    #[derive(Deserialize)]
-    struct Identified {
-        id: Option<String>,
+/// The invitation or the peer a Station's reply is about.
+fn subject_id(reply: &PairingReply) -> Option<&str> {
+    match reply {
+        PairingReply::Invitation(invitation) => Some(&invitation.id),
+        PairingReply::Device(device) => Some(&device.id),
+        PairingReply::Status(_) | PairingReply::Pin(_) | PairingReply::Submitted(_) => None,
     }
-    payload.clone().decode::<Identified>().ok()?.id
+}
+
+/// `reply`'s body alone, as the caller of a pairing route reads it.
+fn reply_body(code: StatusCode, reply: Option<PairingReply>) -> Response {
+    match reply {
+        Some(PairingReply::Status(body)) => (code, Json(body)).into_response(),
+        Some(PairingReply::Invitation(body)) => (code, Json(body)).into_response(),
+        Some(PairingReply::Pin(body)) => (code, Json(body)).into_response(),
+        Some(PairingReply::Submitted(body)) => (code, Json(body)).into_response(),
+        Some(PairingReply::Device(body)) => (code, Json(body)).into_response(),
+        None => (code, Json(())).into_response(),
+    }
 }
 
 fn result_audit_target(action: &str, answer: &PairingAnswer) -> String {
@@ -608,7 +619,10 @@ async fn relay(
         let status = answer
             .payload
             .filter(|_| answer.status == 200)
-            .and_then(|payload| payload.decode::<PairingStatus>().ok())
+            .and_then(|reply| match reply {
+                PairingReply::Status(status) => Some(status),
+                _ => None,
+            })
             .ok_or_else(|| {
                 ApiError::refused(
                     StatusCode::BAD_GATEWAY,
@@ -622,7 +636,7 @@ async fn relay(
     }
     let code = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::BAD_GATEWAY);
     if code.is_success() {
-        return Ok(no_store((code, Json(answer.payload.unwrap_or_default()))));
+        return Ok(no_store(reply_body(code, answer.payload)));
     }
     Ok((
         code,
@@ -915,8 +929,10 @@ pub(crate) async fn result(
     let bytes = axum::body::to_bytes(body, most.or_max())
         .await
         .map_err(|_| ApiError::payload_too_large())?;
-    let answer: PairingAnswer =
-        serde_json::from_slice(&bytes).map_err(|_| ApiError::bad_request())?;
+    let answer: PairingAnswer = serde_json::from_slice(&bytes).map_err(|error| {
+        tracing::warn!("a Station's pairing answer cannot be read: {error}");
+        ApiError::bad_request()
+    })?;
     authorize_relay(&gateway, &caller, &answer.station_id)?;
     if id != answer.id
         || query

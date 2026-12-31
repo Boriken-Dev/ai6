@@ -975,7 +975,7 @@ pub(crate) async fn conversation(
         .map(|control| WaitingMessage {
             id: control.id,
             at: control.at,
-            text: control.note,
+            text: control.note.text().unwrap_or_default().to_owned(),
         })
         .collect();
     Ok(Json(ChargeConversation {

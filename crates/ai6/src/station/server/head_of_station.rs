@@ -275,7 +275,7 @@ impl Desk {
     pub(super) fn answer(
         &self,
         answering: super::resources::Answering,
-    ) -> Result<super::resources::Answer, String> {
+    ) -> Result<crate::directorates::registry::control_note::ResourceAnswer, String> {
         self.admit()?;
         super::resources::answer(&self.state, &self.agent, answering)
     }

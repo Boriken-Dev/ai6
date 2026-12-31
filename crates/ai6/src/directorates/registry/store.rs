@@ -523,11 +523,11 @@ impl Lease {
 }
 
 /// A station's latest shared Registry check-in, with its scheduling attributes.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct StationRecord {
+    #[serde(flatten)]
     check_in: crate::wire::CheckIn,
-    wire_overrides: crate::wire::CheckInWireOverrides,
     pub(super) station: String,
     pub(super) seen: f64,
 }
@@ -627,24 +627,13 @@ impl StationSettingsBuilder {
     }
 }
 
-#[derive(Debug, Deserialize, Serialize)]
+/// A stored [`StationRecord`], before its identity and time are checked.
+#[derive(Deserialize)]
 struct StationRecordFile {
     #[serde(flatten)]
-    fields: crate::wire::CheckInFields,
+    check_in: crate::wire::CheckIn,
     station: String,
     seen: f64,
-}
-
-impl Serialize for StationRecord {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        StationRecordFile {
-            fields: crate::wire::CheckInFields::encode(&self.check_in, &self.wire_overrides)
-                .map_err(serde::ser::Error::custom)?,
-            station: self.station.clone(),
-            seen: self.seen,
-        }
-        .serialize(serializer)
-    }
 }
 
 impl<'de> Deserialize<'de> for StationRecord {
@@ -654,13 +643,8 @@ impl<'de> Deserialize<'de> for StationRecord {
         if !file.seen.is_finite() {
             return Err(serde::de::Error::custom("invalid station check-in time"));
         }
-        let (check_in, wire_overrides) = file
-            .fields
-            .into_record()
-            .map_err(serde::de::Error::custom)?;
         Ok(Self {
-            check_in,
-            wire_overrides,
+            check_in: file.check_in,
             station: file.station,
             seen: file.seen,
         })
@@ -4995,9 +4979,12 @@ pub(super) fn check_in_record(
     limits: &StationLimits,
 ) -> io::Result<Vec<u8>> {
     validate_station_id(station)?;
+    let mut check_in = check_in;
+    // The Registry writes these two itself.
+    check_in.extras.remove("station");
+    check_in.extras.remove("seen");
     let record = StationRecord {
         check_in,
-        wire_overrides: Default::default(),
         station: station.to_owned(),
         seen,
     };

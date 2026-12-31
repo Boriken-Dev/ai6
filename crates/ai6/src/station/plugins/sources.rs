@@ -24,7 +24,6 @@ use super::{
     is_script_kind, verify_ed25519,
 };
 use crate::station::settings_status::{NoticeKind, SettingsClass, SettingsNotice};
-use crate::wire::OpaqueJson;
 
 /// The directory an interpreter writes bytecode into next to the code it ran: never part of a
 /// library, since what it holds is code no pin covers.
@@ -241,20 +240,22 @@ fn normal_entry(entry: &str) -> Result<String, String> {
 }
 
 /// What a JavaScript library's `package.json` says of its entry file; its other members are not
-/// read, and a `main` that is not text names none.
-#[derive(Default, serde::Deserialize)]
-#[serde(default)]
+/// read. npm's file, so a `main` that is not text names none, as for npm.
+#[derive(serde::Deserialize)]
 struct PackageJson {
-    main: crate::wire::Soft<Option<String>>,
+    main: Option<crate::wire::Outside<String>>,
 }
 
 /// The entry file a `package.json` names, when its text is an object with a `main` that is text.
 fn package_main(text: &str) -> Option<String> {
-    let package: OpaqueJson = serde_json::from_str(text).ok()?;
-    if !package.is_object() {
+    // serde reads a struct from a list too, by position.
+    if !text.trim_start().starts_with('{') {
         return None;
     }
-    package.read::<PackageJson>()?.main.0
+    serde_json::from_str::<PackageJson>(text)
+        .ok()?
+        .main?
+        .known()
 }
 
 /// Every file a manifest's library is made of, by its name relative to the manifest's directory

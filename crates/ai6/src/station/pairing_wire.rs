@@ -10,8 +10,6 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::wire::OpaqueJson;
-
 /// One operator pairing request queued at Universal Exports for a Station to handle.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairingRequest {
@@ -91,10 +89,35 @@ pub struct PairingAnswer {
     pub station_id: String,
     /// HTTP status code that Universal Exports should relay when present.
     pub status: u16,
-    /// The reply body on 2xx responses, which the gateway relays as the Station wrote it.
-    pub payload: Option<OpaqueJson>,
+    /// The reply on 2xx responses; the gateway answers its caller with the reply's body.
+    pub payload: Option<PairingReply>,
     /// Human-readable error message when `status` is not 2xx.
     pub error: Option<String>,
+}
+
+/// What a Station answers a [`PairingRequest`] it could do, by what was asked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "body", rename_all = "snake_case")]
+pub enum PairingReply {
+    /// To [`PairingAction::Status`].
+    Status(Box<PairingStatus>),
+    /// To [`PairingAction::Invite`].
+    Invitation(PairingInvitation),
+    /// To [`PairingAction::ShowPin`].
+    Pin(PairingShownPin),
+    /// To [`PairingAction::SubmitCode`].
+    Submitted(PairingSubmitted),
+    /// To [`PairingAction::Device`], [`PairingAction::Approve`] and [`PairingAction::Deny`].
+    Device(PairingDevice),
+}
+
+/// A Station took the PIN a person typed for a waiting joiner.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PairingSubmitted {
+    /// The Station that took it.
+    pub station_id: String,
+    /// Always true: a PIN that was not taken is an error.
+    pub submitted: bool,
 }
 
 /// Effective `[peers]` pairing options reported by a Station.

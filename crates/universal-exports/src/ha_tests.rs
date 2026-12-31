@@ -2790,15 +2790,17 @@ async fn ha_a_pairing_invite_and_pin_asked_at_a_are_answered_by_the_station_poll
             &pair.b.base,
             &format!("/v1/station/pairing/{id}/result?station=x"),
             &json!({"id": id, "station_id": "x", "status": 200,
-                    "payload": {"id": "inv-1", "secret": secret,
-                                "link": format!("ai6-join:{secret}@h")}}),
+                    "payload": {"kind": "invitation", "body": {
+                        "station_id": "x", "id": "inv-1", "uses": 1, "valid_for": "1h",
+                        "link": format!("ai6-join:{secret}@h")}}}),
         )
         .await;
         assert_eq!(result.status(), 204, "{name}");
         let invited = asking.await.unwrap();
         assert_eq!(invited.status(), 200, "{name}");
         let invited: Value = invited.json().await.unwrap();
-        assert_eq!(invited["secret"], secret, "{name}: the person is given it");
+        let link = format!("ai6-join:{secret}@h");
+        assert_eq!(invited["link"], link, "{name}: the person is given it");
 
         // A PIN the person read off a joining Station.
         let asking = ask_status(
@@ -3250,10 +3252,11 @@ async fn ha_the_load_of_a_tracker_read_an_mcp_listing_and_a_pairing_request_is_a
                     "tracker read" => json!({"items": []}),
                     "MCP listing" => json!({"server": "files", "station_id": "x", "at": 1.0}),
                     _ => json!({"id": id, "station_id": "x", "status": 200, "payload": {
+                        "kind": "status", "body": {
                         "station_id": "x", "listening": true,
                         "options": {"invitation": true, "device": true, "pin": false,
                                     "pin_attempts": 1},
-                        "pin": null, "slots": []}}),
+                        "pin": null, "slots": []}}}),
                 };
                 let posted = replied(
                     &b.base,

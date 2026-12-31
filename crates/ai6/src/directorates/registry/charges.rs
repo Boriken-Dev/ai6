@@ -21,6 +21,7 @@ use std::time::Duration;
 use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 
+use super::control_note::{ControlNote, ResourceNote};
 use super::runs::RanOn;
 use super::store::{FileRegistry, hex_digest, invalid_data, unix_time, validate_station_id};
 use crate::bounds::Limit;
@@ -147,9 +148,10 @@ pub struct ChargeControl {
     pub id: String,
     /// Who asked, as Universal Exports or the operator named them.
     pub by: String,
-    /// What they said, if anything: the charge is given it with the wake.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub note: String,
+    /// What it carries: a person's words the charge is given with the wake, if any, or a request
+    /// or answer of the resource tools.
+    #[serde(default, skip_serializing_if = "ControlNote::is_empty")]
+    pub note: ControlNote,
     /// When they asked, as Unix seconds.
     pub at: f64,
     /// Whether it asks the charge's Station to end its standing Run and start the next turn fresh
@@ -713,6 +715,19 @@ pub trait ChargeStore {
     ///
     /// # Errors
     ///
+    /// As [`request_charge_wake`](Self::request_charge_wake), for what the resource tools of one
+    /// charge leave another.
+    ///
+    /// # Errors
+    ///
+    /// As `request_charge_wake`.
+    fn leave_resource_note(
+        &self,
+        scope: &str,
+        by: &str,
+        note: ResourceNote,
+    ) -> Result<ChargeControl, ChargeError>;
+
     /// As `request_charge_wake`, for a message past `[registry.limits.charges] message_bytes`.
     fn send_charge_message(
         &self,
@@ -829,7 +844,7 @@ fn settle_unfinished(
     let ended = lost.len();
     record.taken.extend(lost.into_iter().map(|mut control| {
         if control.message {
-            control.note.clear();
+            control.note = ControlNote::default();
         }
         control
     }));
@@ -1048,7 +1063,7 @@ pub(super) fn apply(
         control.run = run.clone();
         // The Run ledger holds what was said: a kept copy would only fill the record.
         if control.message {
-            control.note.clear();
+            control.note = ControlNote::default();
         }
         record.taken.push(control);
     }
@@ -1108,7 +1123,7 @@ pub(super) fn wake_now(
     {
         return Ok(ChargeWake::Pending(waiting.clone()));
     }
-    add_control(record, by, "", now, limits).map(ChargeWake::Requested)
+    add_control(record, by, ControlNote::default(), now, limits).map(ChargeWake::Requested)
 }
 
 /// A restart of `record` from `by` at `now`, unless one already waits. A turn under way is not
@@ -1126,7 +1141,7 @@ pub(super) fn restart_now(
     {
         return Ok(ChargeWake::Pending(waiting.clone()));
     }
-    let mut control = add_control(record, by, "", now, limits)?;
+    let mut control = add_control(record, by, ControlNote::default(), now, limits)?;
     control.restart = true;
     if let Some(stored) = record.controls.last_mut() {
         stored.restart = true;
@@ -1139,7 +1154,7 @@ pub(super) fn restart_now(
 pub(super) fn add_control(
     record: &mut ChargeRecord,
     by: &str,
-    note: &str,
+    note: ControlNote,
     now: f64,
     limits: &ChargeLimits,
 ) -> Result<ChargeControl, ChargeError> {
@@ -1157,13 +1172,13 @@ pub(super) fn add_message(
     if text.trim().is_empty() {
         return Err(invalid_input("a message to a charge is not blank").into());
     }
-    let text = text.replace("\r\n", "\n");
-    keep_control(record, (by, &text, true), limits.message_bytes, now, limits)
+    let text = ControlNote::Text(text.replace("\r\n", "\n"));
+    keep_control(record, (by, text, true), limits.message_bytes, now, limits)
 }
 
 fn keep_control(
     record: &mut ChargeRecord,
-    (by, note, message): (&str, &str, bool),
+    (by, note, message): (&str, ControlNote, bool),
     bytes: Limit,
     now: f64,
     limits: &ChargeLimits,
@@ -1171,11 +1186,21 @@ fn keep_control(
     if by.trim().is_empty() || by.len() > 256 || by.chars().any(char::is_control) {
         return Err(invalid_input("who asked a charge to wake must be 1-256 bytes").into());
     }
-    if !bytes.allows(note.len())
-        || note
-            .chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
-    {
+    // A resource note is bounded as it is stored; its JSON escapes control characters.
+    let (length, controls) = match &note {
+        ControlNote::Text(text) => (
+            text.len(),
+            text.chars()
+                .any(|c| c.is_control() && !matches!(c, '\n' | '\t')),
+        ),
+        ControlNote::Resource(resource) => (
+            serde_json::to_string(resource)
+                .map_err(io::Error::other)?
+                .len(),
+            false,
+        ),
+    };
+    if !bytes.allows(length) || controls {
         return Err(invalid_input("a control's note is over its bound or holds controls").into());
     }
     if !limits.controls.allows(record.controls.len() + 1) {
@@ -1184,7 +1209,7 @@ fn keep_control(
     let control = ChargeControl {
         id: uuid::Uuid::now_v7().to_string(),
         by: by.to_owned(),
-        note: note.to_owned(),
+        note,
         at: now,
         restart: false,
         message,
@@ -1301,7 +1326,20 @@ impl ChargeStore for FileRegistry {
     ) -> Result<ChargeControl, ChargeError> {
         let limits = self.current_limits().charges.clone();
         self.change_charge(scope, |record, now| {
-            add_control(record, by, note, now, &limits)
+            add_control(record, by, note.into(), now, &limits)
+        })
+        .map(|(control, _)| control)
+    }
+
+    fn leave_resource_note(
+        &self,
+        scope: &str,
+        by: &str,
+        note: ResourceNote,
+    ) -> Result<ChargeControl, ChargeError> {
+        let limits = self.current_limits().charges.clone();
+        self.change_charge(scope, |record, now| {
+            add_control(record, by, ControlNote::Resource(note), now, &limits)
         })
         .map(|(control, _)| control)
     }
@@ -1635,7 +1673,10 @@ mod tests {
         }
         let waiting = registry.charge("operation:G").unwrap().unwrap();
         assert_eq!(waiting.controls.len(), 1);
-        assert_eq!(waiting.controls[0].note, "what is\nG-1 doing now?");
+        assert_eq!(
+            waiting.controls[0].note.text(),
+            Some("what is\nG-1 doing now?")
+        );
         let taken = registry
             .update_charge(
                 "operation:G",
@@ -1647,7 +1688,7 @@ mod tests {
             .unwrap();
         assert!(taken.controls.is_empty());
         let kept = taken.taken.iter().find(|one| one.id == sent.id).unwrap();
-        assert_eq!((kept.by.as_str(), kept.note.as_str()), ("ana", ""));
+        assert_eq!((kept.by.as_str(), kept.note.text()), ("ana", Some("")));
     }
 
     fn a_wake_names_the_turn_it_started(store: &dyn Store) {
@@ -1818,7 +1859,10 @@ mod tests {
         else {
             panic!("an idle charge takes the wake");
         };
-        assert_eq!((first.by.as_str(), first.note.as_str()), ("person-1", ""));
+        assert_eq!(
+            (first.by.as_str(), first.note.text()),
+            ("person-1", Some(""))
+        );
         // A second ask before the Station takes the first adds nothing: one turn answers both.
         assert_eq!(
             registry.wake_charge_now("operation:G", "person-2").unwrap(),

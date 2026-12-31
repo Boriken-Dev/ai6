@@ -3341,8 +3341,9 @@ pub fn expires(&self) -> f64
 ```
 
 `check_in` atomically replaces the Station's JSON record under `stations/` and stamps its
-identity and check-in time. Each known key decodes independently. The record retains
-unrecognized peer fields in `CheckIn::extras`. Station IDs are non-empty, at most
+identity and check-in time. A record is read as its types: a known key that holds another type
+refuses the whole record, naming the key, and its Station is left out until it checks in again.
+The record retains unrecognized peer fields in `CheckIn::extras`. Station IDs are non-empty, at most
 256 UTF-8 bytes and contain no control characters. `stations(within)` returns fresh,
 valid records in stable filename order and skips malformed, stale or oversized files.
 Records are bounded by `[registry.limits.stations] record_bytes` (1 MiB) and scans by its
@@ -5321,13 +5322,22 @@ pub const TURN_WINDOW_SECS: f64 = 3_600.0;
 #[non_exhaustive] pub struct ChargeLimits { pub records: Limit /*1024*/, pub record_bytes: Limit /*1 MiB*/,
     pub logbook: Limit /*100*/, pub entry_bytes: Limit /*2 KiB, longer cut*/, pub seen: Limit /*1024*/, pub controls: Limit /*32*/, pub message_bytes: Limit /*16 KiB, a longer message is refused*/ }
 #[non_exhaustive] pub struct ChargeLogEntry { pub at: f64, pub kind: String, pub text: String, pub agent: Option<String>, pub person: Option<String> }   // new(kind, text, at), by(agent): the Agent that took the turn, answering(person): who began it
-#[non_exhaustive] pub struct ChargeControl { pub id: String, pub by: String, pub note: String, pub at: f64,
+#[non_exhaustive] pub struct ChargeControl { pub id: String, pub by: String, pub note: ControlNote, pub at: f64,
     pub restart: bool /* ends the standing Run; the next turn starts fresh with the logbook */,
     pub message: bool /* `note` is a message of `by`, a turn of its own; emptied when that turn ended */,
     pub taken_at: Option<f64>, pub taken_by: Option<String>, pub turn_at: Option<f64>,   // written with `running_since`, when the turn it asked for began
     pub run: Option<String>,   // the Run that turn took, once it ended
     pub lost_turn_at: Option<f64> /* its first turn's start, when the Station stopped before that turn ended: it waited again, once */ }
 impl ChargeControl { pub fn is_taken(&self) -> bool; }
+// `registry::control_note`: what a control carries. Words are stored as a string (empty: a plain wake);
+// a request or answer of the resource tools as `{kind: "request"|"answer", body}`. A wrong member is refused.
+pub enum ControlNote { Text(String), Resource(ResourceNote) }   // Default: empty text; From<&str>; is_empty(), text() -> Option<&str>, resource() -> Option<&ResourceNote>
+pub enum ResourceNote { Request(ResourceRequest), Answer(ResourceAnswer) }
+pub struct ResourceRequest { pub id, pub kind /* agent|theater|account|capacity */, pub name: Option<String>, pub detail: Option<String> /* untrusted */, pub operation, pub agent, pub station: String }
+pub struct ResourceAnswer { pub request, pub station, pub kind, pub answer /* provided|refused */: String, pub provided: Option<Provided>, pub reason: Option<String> }
+pub enum Provided { Account(ProvidedAccount), Place(ProvidedPlace) }
+pub struct ProvidedAccount { pub agent: String, pub pools: Vec<String>, pub note: Option<String> }
+pub struct ProvidedPlace { pub station, pub theater, pub agent: String, pub capacity: Option<usize>, pub agent_first: bool /* member order as written */ }
 #[non_exhaustive] pub struct ChargeRecord { pub scope, pub agent, pub station, pub fence: u64, pub lease_expires: f64,
     pub opened_at: f64, pub provider_id: Option<String>, pub handler: Option<String>, pub last_wake: Option<f64>, pub next_wake: Option<f64>,
     pub turns: Vec<f64>, pub logbook: Vec<ChargeLogEntry>, pub seen: Vec<String>, pub controls: Vec<ChargeControl>,
@@ -5354,6 +5364,7 @@ pub trait ChargeStore {
         // another Agent forgets the Run; HeldBy while another's lease is live
     fn update_charge(&self, scope, station, fence: u64, renew: Option<Duration>, update: ChargeUpdate) -> Result<ChargeRecord, ChargeError>;  // Stale unless holder and fence
     fn request_charge_wake(&self, scope, by, note) -> Result<ChargeControl, ChargeError>;   // no lease; NotFound before a first claim
+    fn leave_resource_note(&self, scope, by, note: ResourceNote) -> Result<ChargeControl, ChargeError>;   // as request_charge_wake, for the resource tools; bounded as stored
     fn send_charge_message(&self, scope, by, text) -> Result<ChargeControl, ChargeError>;   // no lease: a control with `message: true`, taken as `by`'s own turn, its text let go when that ended; within `message_bytes`; NotFound before a first claim
     fn restart_charge(&self, scope, by) -> Result<ChargeWake, ChargeError>;   // a `restart` control: Requested, or Pending while one waits; the Station ends the Run between turns
     fn wake_charge_now(&self, scope, by) -> Result<ChargeWake, ChargeError>;   // no lease; one change of the record: Running while a turn runs under a live lease, Pending while a note-less control waits, else a note-less control is added; NotFound before a first claim

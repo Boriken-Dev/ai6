@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 
 use coqui_acp_provider::AgentEvent;
+use serde::de::value::MapDeserializer;
 use serde::{Deserialize, Serialize};
 
 use crate::bounds::Limit;
@@ -125,14 +126,13 @@ impl TurnFacts {
     #[must_use]
     // typed-boundary: free-form the harness's own `_meta`, as the driver reports it
     pub fn from_meta(meta: &BTreeMap<String, serde_json::Value>) -> Self {
-        let facts: Self = serde_json::to_vec(meta)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_else(|| Self {
-                other: meta.clone(),
-                ..Self::default()
-            });
-        facts
+        let members = MapDeserializer::<_, serde_json::Error>::new(
+            meta.iter().map(|(key, value)| (key.as_str(), value)),
+        );
+        Self::deserialize(members).unwrap_or_else(|_| Self {
+            other: meta.clone(),
+            ..Self::default()
+        })
     }
 
     /// The facts kept within the bounds a Station sets: at most `subagents` of the subagents and

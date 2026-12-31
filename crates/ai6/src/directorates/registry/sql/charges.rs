@@ -22,6 +22,7 @@ use crate::directorates::registry::charges::{
     ChargeRecord, ChargeStore, ChargeTriage, ChargeUpdate, ChargeWake, NoticesUnchanged,
     acknowledge, add_control, add_message, apply, claim, restart_now, validate_scope, wake_now,
 };
+use crate::directorates::registry::control_note::{ControlNote, ResourceNote};
 use crate::directorates::registry::store::invalid_data;
 
 /// A [`ChargeRecord`] as the database keeps it.
@@ -341,7 +342,20 @@ impl ChargeStore for SqlRegistry {
     ) -> Result<ChargeControl, ChargeError> {
         let limits = self.current_limits().charges.clone();
         self.change_charge(scope, |record, now| {
-            add_control(record, by, note, now, &limits)
+            add_control(record, by, note.into(), now, &limits)
+        })
+        .map(|(control, _)| control)
+    }
+
+    fn leave_resource_note(
+        &self,
+        scope: &str,
+        by: &str,
+        note: ResourceNote,
+    ) -> Result<ChargeControl, ChargeError> {
+        let limits = self.current_limits().charges.clone();
+        self.change_charge(scope, |record, now| {
+            add_control(record, by, ControlNote::Resource(note), now, &limits)
         })
         .map(|(control, _)| control)
     }

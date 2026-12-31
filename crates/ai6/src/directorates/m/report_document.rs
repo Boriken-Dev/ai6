@@ -141,8 +141,8 @@ pub struct ReportDocument {
 /// # Errors
 ///
 /// Why it is not a Report document: no front matter, front matter that does not read as a
-/// mapping, a body cut short (`truncated: true`), an `author` that is not text, or unknown or
-/// malformed front matter fields.
+/// mapping, a body cut short (`truncated: true`), a `truncated` that is not true or false, an
+/// `author` that is not text, or unknown or malformed front matter fields.
 pub fn read(markdown: &str) -> Result<ReportDocument, String> {
     let read = read_front_matter(markdown.as_bytes(), &Settings::default());
     if read.case != Case::Mapping {
@@ -162,11 +162,15 @@ pub fn read(markdown: &str) -> Result<ReportDocument, String> {
         .strip_prefix("\r\n")
         .or_else(|| body.strip_prefix('\n'))
         .unwrap_or(body);
-    if matches!(
-        raw.remove("truncated").map(serde_json::from_value::<bool>),
-        Some(Ok(true))
-    ) {
-        return Err("this document was cut short; its text is not all there".to_owned());
+    match raw
+        .remove("truncated")
+        .map(serde_json::from_value::<Option<bool>>)
+    {
+        None | Some(Ok(None | Some(false))) => {}
+        Some(Ok(Some(true))) => {
+            return Err("this document was cut short; its text is not all there".to_owned());
+        }
+        Some(Err(_)) => return Err("truncated is true or false".to_owned()),
     }
     let text = match raw
         .remove("author")
@@ -214,6 +218,8 @@ mod tests {
         assert!(read("no front matter").is_err());
         assert!(read("---\nkind: [\n---\n\nx").is_err());
         assert!(read("---\ntruncated: true\n---\n\nx").is_err());
+        let odd = read("---\ntruncated: \"yes\"\n---\n\nx").unwrap_err();
+        assert!(odd.starts_with("truncated "), "{odd}");
         assert!(read("---\nauthor: 3\n---\n\nx").is_err());
     }
 

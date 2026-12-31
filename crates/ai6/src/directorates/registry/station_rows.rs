@@ -1,4 +1,4 @@
-//! Station rows captured from the version-1 Registry before check-ins were typed.
+//! Stored Station rows: what is read from each and written back.
 use crate::directorates::registry::store::{DEFAULT_LEASE, StationRecord, check_in_record};
 use crate::directorates::registry::suite::{Store, backend_tests};
 
@@ -6,16 +6,16 @@ const FULL: &str = include_str!("fixtures/station-full.json");
 const EXTRA: &str = include_str!("fixtures/station-extra.json");
 const MALFORMED: &str = include_str!("fixtures/station-malformed.json");
 
-fn a_station_check_in_is_read_and_written_as_before(store: &dyn Store) {
+fn a_stored_station_row_is_read_as_typed(store: &dyn Store) {
     let registry = store.handle();
-    for (text, capacity, has_extra) in [(FULL, 2, false), (EXTRA, 2, true), (MALFORMED, 0, false)] {
+    for (text, has_extra) in [(FULL, false), (EXTRA, true)] {
         registry.drop_station_row("hq", text);
         let records = registry.stations(DEFAULT_LEASE).unwrap();
         let [record] = records.as_slice() else {
-            panic!("expected the historical Station row, got {records:?}");
+            panic!("expected the stored Station row, got {records:?}");
         };
         let check_in = record.check_in();
-        assert_eq!(check_in.common.capacity, capacity);
+        assert_eq!(check_in.common.capacity, 2);
         assert_eq!(check_in.common.roles, ["execution"]);
         assert_eq!(check_in.common.operations, ["G"]);
         assert_eq!(check_in.common.host.as_deref(), Some("h"));
@@ -32,11 +32,14 @@ fn a_station_check_in_is_read_and_written_as_before(store: &dyn Store) {
         if has_extra {
             assert!(check_in.extras().contains_key("future_peer"));
         }
-        assert_eq!(
-            serde_json::to_string_pretty(record).unwrap(),
-            text.trim_end()
-        );
     }
+    // A member of another type leaves the row out until its Station checks in again.
+    registry.drop_station_row("hq", MALFORMED);
+    assert!(registry.stations(DEFAULT_LEASE).unwrap().is_empty());
+    let refused = serde_json::from_str::<StationRecord>(MALFORMED)
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("capacity: "), "{refused}");
 }
 
 #[test]
@@ -54,4 +57,4 @@ fn a_fresh_typed_check_in_writes_the_version_one_fields() {
     assert_eq!(written, captured);
 }
 
-backend_tests!(a_station_check_in_is_read_and_written_as_before);
+backend_tests!(a_stored_station_row_is_read_as_typed);

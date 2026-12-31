@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 
 use super::OpaqueJson;
 use crate::{OnRetire, ResourceLimits, Resources, Retirement, TheaterSummary};
@@ -288,196 +288,246 @@ pub struct SourcePollLiveness {
     pub cursor_age_secs: Option<f64>,
 }
 
-/// The flattened JSON fields at the Station persistence boundary.
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(transparent)]
-pub(crate) struct CheckInFields(BTreeMap<String, OpaqueJson>);
-
-/// Known fields whose old representation differs from the typed encoding. An absent field
-/// stays absent, and a malformed or partially readable field keeps its original encoding.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct CheckInWireOverrides(BTreeMap<String, Option<OpaqueJson>>);
-
-impl CheckInFields {
-    pub(crate) fn encode(
-        check_in: &CheckIn,
-        overrides: &CheckInWireOverrides,
-    ) -> serde_json::Result<Self> {
-        let mut fields: Self = serde_json::from_value(serde_json::to_value(check_in)?)?;
-        for (key, original) in &overrides.0 {
-            if let Some(value) = original {
-                fields.0.insert(key.clone(), value.clone());
-            } else {
-                fields.0.remove(key);
-            }
-        }
-        // Identity and time belong to the Registry, never to the check-in payload.
-        fields.0.remove("station");
-        fields.0.remove("seen");
-        Ok(fields)
-    }
-
-    pub(crate) fn into_record(self) -> serde_json::Result<(CheckIn, CheckInWireOverrides)> {
-        let check_in = CheckIn::read_fields(&self)?;
-        let mut canonical = Self::encode(&check_in, &CheckInWireOverrides::default())?;
-        let mut overrides = BTreeMap::new();
-        for (key, original) in self.0 {
-            // Object equality ignores member order, which a stored row's bytes preserve.
-            if let Some(current) = canonical.0.remove(&key)
-                && serde_json::to_vec(&current)? == serde_json::to_vec(&original)?
-            {
-                continue;
-            }
-            overrides.insert(key, Some(original));
-        }
-        overrides.extend(canonical.0.into_keys().map(|key| (key, None)));
-        Ok((check_in, CheckInWireOverrides(overrides)))
-    }
-}
-
-macro_rules! check_in_key {
-    ($field:ident) => {
-        stringify!($field)
-    };
-    ($field:ident, $key:literal) => {
-        $key
-    };
-}
-
-macro_rules! check_in {
-    ($(
-        $(#[$meta:meta])*
-        $field:ident $(as $key:literal)?: $ty:ty => $reader:ident
-    ),+ $(,)?) => {
-        /// A Station's shared check-in, including the keys that carry AI6 records.
-        #[derive(Debug, Clone, Default, PartialEq, Serialize)]
-        pub struct CheckIn {
-            /// The protocol-only keys, which also build without AI6.
-            #[serde(flatten)]
-            pub common: ai6_diptel::station::CheckIn,
+/// A key that holds another type refuses the check-in, naming the key.
+macro_rules! named_keys {
+    ($($name:ident $(as $key:literal)?),+ $(,)?) => {
+        mod named {
+            use serde::{Deserialize, Deserializer, de::Error as _};
             $(
-                $(#[$meta])*
-                $(#[serde(rename = $key)])?
-                pub $field: $ty,
-            )+
-            /// Unrecognized peer fields carried through the Registry.
-            #[serde(flatten)]
-            pub(crate) extras: BTreeMap<String, OpaqueJson>,
-        }
-
-        impl CheckIn {
-            fn read_fields(fields: &CheckInFields) -> serde_json::Result<Self> {
-                let common = ai6_diptel::station::CheckIn::deserialize(
-                    serde::de::value::MapDeserializer::new(
-                        fields.0.iter().map(|(key, value)| (key.as_str(), value.as_deserializer())),
-                    ),
-                )?;
-                let extras = fields.0.iter()
-                    .filter(|(key, _)| {
-                        !ai6_diptel::station::CheckIn::KEYS.contains(&key.as_str())
-                            && !matches!(key.as_str(), $(check_in_key!($field $(, $key)?))|+ | "station" | "seen")
+                pub(super) fn $name<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+                    deserializer: D,
+                ) -> Result<T, D::Error> {
+                    T::deserialize(deserializer).map_err(|error| {
+                        let key = [$($key,)? stringify!($name)][0];
+                        D::Error::custom(format_args!("{key}: {error}"))
                     })
-                    .map(|(key, value)| (key.clone(), value.clone()))
-                    .collect();
-                Ok(Self {
-                    common,
-                    $($field: $reader(fields.0.get(check_in_key!($field $(, $key)?))),)+
-                    extras,
-                })
-            }
+                }
+            )+
         }
     };
 }
 
-impl<'de> Deserialize<'de> for CheckIn {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let fields = CheckInFields::deserialize(deserializer)?;
-        Self::read_fields(&fields).map_err(serde::de::Error::custom)
-    }
-}
+named_keys!(
+    agent_roles,
+    agent_clearances,
+    models,
+    overlays,
+    providers,
+    found_libraries,
+    queue,
+    failed_starts,
+    config,
+    head_of_station,
+    degraded,
+    operation_policies,
+    theaters,
+    resources,
+    resource_limits,
+    declined,
+    waiting_missions,
+    retirements,
+    run_liveness as "sessions",
+    source_polls,
+    controls,
+    charges,
+    charge_coverage,
+    orphaned,
+    intake_non_default,
+    node,
+    certificate_due,
+    build,
+);
 
-check_in! {
+/// A Station's shared check-in, including the keys that carry AI6 records.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CheckIn {
+    /// The protocol-only keys, which also build without AI6.
+    #[serde(flatten)]
+    pub common: ai6_diptel::station::CheckIn,
     /// The global role catalog, absent when it exceeded the check-in budget.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    agent_roles: Option<Vec<AgentRole>> => list,
+    #[serde(
+        default,
+        deserialize_with = "named::agent_roles",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub agent_roles: Option<Vec<AgentRole>>,
     /// Each posted Agent's clearance by Operation and codename.
-    agent_clearances: BTreeMap<String, BTreeMap<String, AgentClearance>> => field,
+    #[serde(default, deserialize_with = "named::agent_clearances")]
+    pub agent_clearances: BTreeMap<String, BTreeMap<String, AgentClearance>>,
     /// What each account and route may start with, as its handler said.
-    models: Vec<ModelFound> => entries,
+    #[serde(default, deserialize_with = "named::models")]
+    pub models: Vec<ModelFound>,
     /// Overlays the Station last reported, absent if it did not report them.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    overlays: Option<Vec<OverlayReport>> => list,
+    #[serde(
+        default,
+        deserialize_with = "named::overlays",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub overlays: Option<Vec<OverlayReport>>,
     /// Providers loaded by the Station, with their configuration schemas and forms.
-    providers: Vec<ProviderEntry> => field,
+    #[serde(default, deserialize_with = "named::providers")]
+    pub providers: Vec<ProviderEntry>,
     /// Libraries the Station found and left unloaded.
-    found_libraries: Vec<FoundLibrary> => field,
+    #[serde(default, deserialize_with = "named::found_libraries")]
+    pub found_libraries: Vec<FoundLibrary>,
     /// Missions waiting to start or resume.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    queue: Vec<BoardQueueEntry> => entries,
+    #[serde(
+        default,
+        deserialize_with = "named::queue",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub queue: Vec<BoardQueueEntry>,
     /// Missions that failed before their first Run.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    failed_starts: Vec<FailedStart> => entries,
+    #[serde(
+        default,
+        deserialize_with = "named::failed_starts",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub failed_starts: Vec<FailedStart>,
     /// The Station's configuration status.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    config: Option<ConfigStatus> => field,
+    #[serde(
+        default,
+        deserialize_with = "named::config",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub config: Option<ConfigStatus>,
     /// The latest report filed in the Station's logbook.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    head_of_station: Option<StationReport> => field,
+    #[serde(
+        default,
+        deserialize_with = "named::head_of_station",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub head_of_station: Option<StationReport>,
     /// What keeps the Station from being whole.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    degraded: Vec<Degradation> => field,
+    #[serde(
+        default,
+        deserialize_with = "named::degraded",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub degraded: Vec<Degradation>,
     /// The placement and operating policies, absent when they exceeded the check-in budget.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    operation_policies: Option<BTreeMap<String, OperationPolicy>> => policies,
+    #[serde(
+        default,
+        deserialize_with = "named::operation_policies",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub operation_policies: Option<BTreeMap<String, OperationPolicy>>,
     /// Theaters available to the Station, absent on older check-ins.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    theaters: Option<Vec<TheaterSummary>> => field,
+    #[serde(
+        default,
+        deserialize_with = "named::theaters",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub theaters: Option<Vec<TheaterSummary>>,
     /// The host's resource sample.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    resources: Option<Resources> => field,
+    #[serde(
+        default,
+        deserialize_with = "named::resources",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub resources: Option<Resources>,
     /// The Station's resource thresholds.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    resource_limits: Option<ResourceLimits> => field,
+    #[serde(
+        default,
+        deserialize_with = "named::resource_limits",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub resource_limits: Option<ResourceLimits>,
     /// Registry keys it gave back, and their exclusion expiry in Unix seconds.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    declined: BTreeMap<String, f64> => field,
+    #[serde(
+        default,
+        deserialize_with = "named::declined",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub declined: BTreeMap<String, f64>,
     /// Missions waiting for a person with no harness running.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    waiting_missions: Option<BTreeSet<String>> => set,
+    #[serde(
+        default,
+        deserialize_with = "named::waiting_missions",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub waiting_missions: Option<BTreeSet<String>>,
     /// Agents nearing or at retirement.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    retirements: Option<Vec<AgentRetirement>> => list,
+    #[serde(
+        default,
+        deserialize_with = "named::retirements",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub retirements: Option<Vec<AgentRetirement>>,
     /// Run counts under the historical check-in key.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    run_liveness as "sessions": Option<RunLiveness> => field,
+    #[serde(
+        rename = "sessions",
+        default,
+        deserialize_with = "named::run_liveness",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub run_liveness: Option<RunLiveness>,
     /// Source poll and cursor reports.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    source_polls: Option<Vec<SourcePollLiveness>> => field,
+    #[serde(
+        default,
+        deserialize_with = "named::source_polls",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub source_polls: Option<Vec<SourcePollLiveness>>,
     /// The control loop's last heartbeat and counts.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    controls: Option<ControlLiveness> => field,
+    #[serde(
+        default,
+        deserialize_with = "named::controls",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub controls: Option<ControlLiveness>,
     /// The age of each charge's last turn.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    charges: Vec<ChargeLiveness> => field,
+    #[serde(
+        default,
+        deserialize_with = "named::charges",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub charges: Vec<ChargeLiveness>,
     /// How the charges every Station and M must have stand here.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    charge_coverage: Vec<ChargeCoverage> => entries,
+    #[serde(
+        default,
+        deserialize_with = "named::charge_coverage",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub charge_coverage: Vec<ChargeCoverage>,
     /// Missions whose states outlived their Runs.
-    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
-    orphaned: BTreeSet<String> => string_set,
+    #[serde(
+        default,
+        deserialize_with = "named::orphaned",
+        skip_serializing_if = "BTreeSet::is_empty"
+    )]
+    pub orphaned: BTreeSet<String>,
     /// Source intake settings that differ from their defaults.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    intake_non_default: Vec<SettingsNotice> => field,
+    #[serde(
+        default,
+        deserialize_with = "named::intake_non_default",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub intake_non_default: Vec<SettingsNotice>,
     /// The Bohío node, when the Station serves it itself: it stops with the Station.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    node: Option<NodeReport> => field,
+    #[serde(
+        default,
+        deserialize_with = "named::node",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub node: Option<NodeReport>,
     /// Its certificate is to be renewed, and M's key may do it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    certificate_due: Option<CertificateDue> => field,
+    #[serde(
+        default,
+        deserialize_with = "named::certificate_due",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub certificate_due: Option<CertificateDue>,
     /// The build of AI6 the Station runs, as `git describe` named its checkout.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    build: Option<String> => field,
-
+    #[serde(
+        default,
+        deserialize_with = "named::build",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub build: Option<String>,
+    /// Unrecognized peer fields carried through the Registry.
+    #[serde(flatten)]
+    pub(crate) extras: BTreeMap<String, OpaqueJson>,
 }
 
 impl CheckIn {
@@ -490,42 +540,6 @@ impl CheckIn {
     pub fn extras(&self) -> &BTreeMap<String, OpaqueJson> {
         &self.extras
     }
-}
-
-fn field<T: DeserializeOwned + Default>(value: Option<&OpaqueJson>) -> T {
-    value.and_then(OpaqueJson::read).unwrap_or_default()
-}
-
-fn list<T: DeserializeOwned>(value: Option<&OpaqueJson>) -> Option<Vec<T>> {
-    Some(
-        value?
-            .read::<Vec<OpaqueJson>>()?
-            .into_iter()
-            .filter_map(|entry| entry.decode().ok())
-            .collect(),
-    )
-}
-
-fn entries<T: DeserializeOwned>(value: Option<&OpaqueJson>) -> Vec<T> {
-    list(value).unwrap_or_default()
-}
-
-fn set(value: Option<&OpaqueJson>) -> Option<BTreeSet<String>> {
-    Some(list(value)?.into_iter().collect())
-}
-
-fn string_set(value: Option<&OpaqueJson>) -> BTreeSet<String> {
-    set(value).unwrap_or_default()
-}
-
-fn policies(value: Option<&OpaqueJson>) -> Option<BTreeMap<String, OperationPolicy>> {
-    Some(
-        value?
-            .read::<BTreeMap<String, OpaqueJson>>()?
-            .into_iter()
-            .filter_map(|(operation, policy)| Some((operation, policy.decode().ok()?)))
-            .collect(),
-    )
 }
 
 #[cfg(test)]
@@ -559,8 +573,8 @@ mod tests {
     }
 
     #[test]
-    fn a_check_in_keeps_the_wire_older_peers_read() {
-        let legacy: CheckInFields = serde_json::from_str(
+    fn a_check_in_is_stored_as_itself() {
+        let stored: serde_json::Value = serde_json::from_str(
             r#"{
                 "host": "h", "roles": ["execution"], "capacity": 2, "running": 1,
                 "labels": {}, "operations": ["G"], "runnable_operations": ["G"],
@@ -599,13 +613,8 @@ mod tests {
             }"#,
         )
         .unwrap();
-        let check_in = CheckIn::read_fields(&legacy).unwrap();
-        assert_eq!(
-            CheckInFields::encode(&check_in, &Default::default())
-                .unwrap()
-                .0,
-            legacy.0
-        );
+        let check_in = CheckIn::deserialize(&stored).unwrap();
+        assert_eq!(serde_json::to_value(&check_in).unwrap(), stored);
 
         let empty = serde_json::to_value(CheckIn::default()).unwrap();
         let empty = empty.as_object().unwrap();
@@ -633,14 +642,17 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_queue_row_leaves_the_other_rows_and_keys_readable() {
-        let check_in: CheckIn = serde_json::from_str(
-            r#"{"queue":[{"mission_id":42},{"mission_id":"m","operation_id":"G","state":"queued"}],
-                "config":{"revision":"12"}}"#,
-        )
-        .unwrap();
-        assert_eq!(check_in.queue.len(), 1);
-        assert_eq!(check_in.queue[0].mission_id, "m");
-        assert_eq!(check_in.config.unwrap().revision.as_deref(), Some("12"));
+    fn a_check_in_refuses_a_member_of_the_wrong_type_naming_it() {
+        for (text, member) in [
+            (r#"{"queue":[{"mission_id":42}]}"#, "queue"),
+            (r#"{"capacity":"many"}"#, "capacity"),
+            (r#"{"sessions":3}"#, "sessions"),
+            (r#"{"degraded":null}"#, "degraded"),
+        ] {
+            let refused = serde_json::from_str::<CheckIn>(text)
+                .unwrap_err()
+                .to_string();
+            assert!(refused.starts_with(&format!("{member}: ")), "{refused}");
+        }
     }
 }

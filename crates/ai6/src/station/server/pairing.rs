@@ -7,15 +7,12 @@
 
 use std::sync::atomic::Ordering;
 
-use serde::Serialize;
-
 use super::{DaemonState, Peers};
 use crate::station::pairing_wire::{
-    PairingAction, PairingAnswer, PairingInvitation, PairingOptionsSummary, PairingRequest,
-    PairingStatus, parse_pairing_duration,
+    PairingAction, PairingAnswer, PairingInvitation, PairingOptionsSummary, PairingReply,
+    PairingRequest, PairingStatus, PairingSubmitted, parse_pairing_duration,
 };
 use crate::station::publisher::Agents;
-use crate::wire::OpaqueJson;
 
 fn remote_approver(actor: Option<&str>) -> String {
     match actor.map(str::trim).filter(|id| !id.is_empty()) {
@@ -81,7 +78,7 @@ pub(super) fn answer(
             &request.id,
             &state.station_id,
             200,
-            &PairingStatus {
+            PairingReply::Status(Box::new(PairingStatus {
                 station_id: state.station_id.clone(),
                 listening: false,
                 peer_id: None,
@@ -95,7 +92,7 @@ pub(super) fn answer(
                 pin: None,
                 slots: Vec::new(),
                 findings,
-            },
+            })),
         ),
         _ => err_answer(
             &request.id,
@@ -119,7 +116,7 @@ fn answer_with_service(
             &request.id,
             station_id,
             200,
-            &service.status_wire(station_id, findings),
+            PairingReply::Status(Box::new(service.status_wire(station_id, findings))),
         ),
         PairingAction::Invite(invite) => {
             let uses = invite.uses.unwrap_or(1);
@@ -143,21 +140,21 @@ fn answer_with_service(
                         &request.id,
                         station_id,
                         200,
-                        &PairingInvitation {
+                        PairingReply::Invitation(PairingInvitation {
                             station_id: station_id.to_owned(),
                             id,
                             link: link.to_string(),
                             uses,
                             valid_for: valid_text.to_owned(),
                             expires,
-                        },
+                        }),
                     )
                 }
                 Err((status, error)) => err_answer(&request.id, station_id, status, error),
             }
         }
         PairingAction::ShowPin => match service.show_pin(station_id) {
-            Ok(shown) => ok_answer(&request.id, station_id, 200, &shown),
+            Ok(shown) => ok_answer(&request.id, station_id, 200, PairingReply::Pin(shown)),
             Err((status, error)) => err_answer(&request.id, station_id, status, error),
         },
         PairingAction::ClearPin => {
@@ -175,15 +172,15 @@ fn answer_with_service(
                 &request.id,
                 station_id,
                 200,
-                &Submitted {
-                    station_id,
+                PairingReply::Submitted(PairingSubmitted {
+                    station_id: station_id.to_owned(),
                     submitted: true,
-                },
+                }),
             ),
             Err((status, error)) => err_answer(&request.id, station_id, status, error),
         },
         PairingAction::Device { code } => match service.find_device(station_id, &approver, code) {
-            Ok(device) => ok_answer(&request.id, station_id, 200, &device),
+            Ok(device) => ok_answer(&request.id, station_id, 200, PairingReply::Device(device)),
             Err((status, error)) => err_answer(&request.id, station_id, status, error),
         },
         PairingAction::Approve {
@@ -191,35 +188,25 @@ fn answer_with_service(
             expected_peer_id,
         } => match service.decide_device(station_id, &approver, code, Some(expected_peer_id), true)
         {
-            Ok(device) => ok_answer(&request.id, station_id, 200, &device),
+            Ok(device) => ok_answer(&request.id, station_id, 200, PairingReply::Device(device)),
             Err((status, error)) => err_answer(&request.id, station_id, status, error),
         },
         PairingAction::Deny { code } => {
             match service.decide_device(station_id, &approver, code, None, false) {
-                Ok(device) => ok_answer(&request.id, station_id, 200, &device),
+                Ok(device) => ok_answer(&request.id, station_id, 200, PairingReply::Device(device)),
                 Err((status, error)) => err_answer(&request.id, station_id, status, error),
             }
         }
     }
 }
 
-/// What a Station answers when it took a PIN a person typed for a waiting joiner.
-#[derive(Serialize)]
-struct Submitted<'a> {
-    station_id: &'a str,
-    submitted: bool,
-}
-
-fn ok_answer(id: &str, station_id: &str, status: u16, body: &impl Serialize) -> PairingAnswer {
-    match OpaqueJson::capture(body) {
-        Ok(payload) => PairingAnswer {
-            id: id.to_owned(),
-            station_id: station_id.to_owned(),
-            status,
-            payload: Some(payload),
-            error: None,
-        },
-        Err(error) => err_answer(id, station_id, 500, error.to_string()),
+fn ok_answer(id: &str, station_id: &str, status: u16, reply: PairingReply) -> PairingAnswer {
+    PairingAnswer {
+        id: id.to_owned(),
+        station_id: station_id.to_owned(),
+        status,
+        payload: Some(reply),
+        error: None,
     }
 }
 
@@ -314,25 +301,15 @@ mod tests {
 
     #[test]
     fn a_taken_pin_is_answered_with_the_station_and_the_word() {
-        let answer = ok_answer(
-            "r1",
-            "hq",
-            200,
-            &Submitted {
-                station_id: "hq",
-                submitted: true,
-            },
-        );
+        let reply = PairingReply::Submitted(PairingSubmitted {
+            station_id: "hq".to_owned(),
+            submitted: true,
+        });
+        let answer = ok_answer("r1", "hq", 200, reply);
         assert_eq!(
             serde_json::to_string(&answer.payload).unwrap(),
-            r#"{"station_id":"hq","submitted":true}"#
+            r#"{"kind":"submitted","body":{"station_id":"hq","submitted":true}}"#
         );
-    }
-
-    /// The `id` a device or invitation reply carries.
-    #[derive(serde::Deserialize)]
-    struct Identified {
-        id: String,
     }
 
     #[tokio::test]
@@ -467,15 +444,10 @@ mod tests {
         };
         let inspected = answer_with_service("hq", &service, &bob_inspect, Vec::new());
         assert_eq!(inspected.status, 200, "{:?}", inspected.error);
-        assert_eq!(
-            inspected
-                .payload
-                .unwrap()
-                .decode::<Identified>()
-                .unwrap()
-                .id,
-            joiner_fp
-        );
+        let Some(PairingReply::Device(device)) = inspected.payload else {
+            panic!("a device is inspected: {:?}", inspected.payload);
+        };
+        assert_eq!(device.id, joiner_fp);
 
         // Wrong expected_peer_id is refused with 409 without approving the joiner.
         let mismatch = PairingRequest {

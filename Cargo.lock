@@ -323,6 +323,7 @@ dependencies = [
  "serde",
  "serde-saphyr 2.0.0",
  "serde_json",
+ "serde_path_to_error",
  "sha2 0.11.1",
  "sysinfo 0.38.4",
  "tempfile",

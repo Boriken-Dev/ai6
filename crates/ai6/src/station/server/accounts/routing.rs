@@ -136,13 +136,14 @@ pub(in super::super) fn answer_for(
     operation: &str,
     agent: &str,
 ) -> Result<super::super::resources::Provided, String> {
-    use super::super::resources::{Account, Provided};
+    use super::super::resources::Provided;
+    use crate::directorates::registry::control_note::ProvidedAccount;
     let named = state
         .roster
         .agent(Some(operation), agent)
         .map_err(|error| format!("outside the Operation's allowance: {error}"))?;
     match source_of(state, Some(operation), &named) {
-        Source::Unpooled => Ok(Provided::Account(Account {
+        Source::Unpooled => Ok(Provided::Account(ProvidedAccount {
             agent: agent.to_owned(),
             pools: Vec::new(),
             note: Some(
@@ -163,7 +164,7 @@ pub(in super::super) fn answer_for(
             } = book(state);
             let unknown_use = state.station.limits().accounts.unknown_use_permille;
             if best_account(&pools, &states, now, unknown_use, &state.station_id).is_some() {
-                Ok(Provided::Account(Account {
+                Ok(Provided::Account(ProvidedAccount {
                     agent: agent.to_owned(),
                     pools: ids,
                     note: None,

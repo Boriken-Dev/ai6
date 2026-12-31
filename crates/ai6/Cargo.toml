@@ -13,7 +13,7 @@ exclude = [".*", "*.local.*"]
 [features]
 default = []
 # The Station and the field runner (`ai6::station::runner`), which a Station reaches over HTTP.
-daemon = ["dep:guacara", "gate", "acp", "rmcp/transport-async-rw", "tokio/process", "tokio/io-util", "host-providers", "host-node", "dep:coqui-acp-anthropic", "dep:coqui-acp-openai", "dep:coqui-acp-gateway", "dep:coqui-acp-litellm", "dep:coqui-acp-openwebui", "dep:coqui-acp-env", "dep:coqui-transport", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:base64", "dep:crypto_box", "guatiao/load"]
+daemon = ["dep:guacara", "gate", "acp", "rmcp/transport-async-rw", "tokio/process", "tokio/io-util", "host-providers", "host-node", "dep:coqui-acp-anthropic", "dep:coqui-acp-openai", "dep:coqui-acp-gateway", "dep:coqui-acp-litellm", "dep:coqui-acp-openwebui", "dep:coqui-acp-env", "dep:coqui-transport", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:base64", "dep:crypto_box", "dep:serde_path_to_error", "guatiao/load"]
 # The providers a Theater's way in is made from: this machine, ssh, adb, a container, a QEMU guest and WSL (Windows).
 host-providers = ["dep:agentic-host-bohio", "dep:bohio-ssh", "dep:agentic-host-adb", "dep:agentic-host-container", "dep:agentic-host-qemu", "dep:agentic-host-wsl"]
 # The Bohío node a Station serves with its own key and grants (`ai6 theater serve`).
@@ -172,6 +172,7 @@ fs2 = "0.4"
 futures-util = { workspace = true, optional = true }
 serde = { workspace = true, features = ["alloc"] }
 serde_json = { workspace = true, features = ["raw_value"] }
+serde_path_to_error = { workspace = true, optional = true }
 rmcp = { workspace = true, optional = true }
 # rmcp's client transport is given a reqwest 0.13 client built through coqui-syshttp
 # (`ai6::http`), never reqwest's default, whose TLS depends on the rest of the build.

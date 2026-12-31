@@ -719,9 +719,9 @@ async fn a_prompt_queued_when_the_station_restarts_runs_once_after_it() {
         .unwrap();
     let kept = record(&state, tag);
     assert!(
-        kept.controls
-            .iter()
-            .any(|control| control.note == "after the restart" && control.by == "alice"),
+        kept.controls.iter().any(
+            |control| control.note.text() == Some("after the restart") && control.by == "alice"
+        ),
         "the Registry holds it: {:?}",
         kept.controls
     );
@@ -747,7 +747,7 @@ async fn a_prompt_queued_when_the_station_restarts_runs_once_after_it() {
         record(&state, tag)
             .controls
             .iter()
-            .all(|control| control.note != "after the restart"),
+            .all(|control| control.note.text() != Some("after the restart")),
         "its turn took it"
     );
     charges::close_all(&state).await;

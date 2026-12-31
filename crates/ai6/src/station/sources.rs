@@ -1622,7 +1622,11 @@ fn link_parent_of_created(
     let parent = entries.iter().find_map(|entry| {
         let made = entry.result.as_ref()?.created_item.as_deref()? == item;
         (made && entry.tracker == tracker)
-            .then(|| crate::station::issues::Payload::of(entry).parent_name())
+            .then(|| {
+                crate::station::issues::Payload::of(entry)
+                    .ok()?
+                    .parent_name()
+            })
             .flatten()
     });
     let Some((parent_tracker, parent_item)) = parent.as_deref().and_then(|p| p.split_once(':'))
