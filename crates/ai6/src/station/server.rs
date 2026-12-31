@@ -55,6 +55,7 @@ mod leases;
 mod ledger;
 mod loadout_run;
 mod logins;
+mod mcp_server;
 #[cfg(feature = "publisher")]
 mod mcp_tools;
 mod medical;

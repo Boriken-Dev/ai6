@@ -6423,7 +6423,11 @@ reports to make; a handler calls it at its own start, and the Station before it.
 (`ServerReport { name, attached, said }`) against the granted ones at the Run's start: a granted server that is
 absent or not attached fails the start with a reason beginning `SERVER_MISSING` (`loadout-server-missing`), naming it and
 the harness's words; an `optional` one only adds a line beginning `SERVER_OPTIONAL_MISSING` to the Run's timeline.
-Only Claude Code reports its servers (`system/init`); Codex, `acp` and Antigravity are not checked.
+Claude Code reports its servers (`system/init`) and Codex ends its own start without a required one. For a handler
+that says it cannot tell (`LoadoutSupport::mcp_attach`: `acp`, Antigravity) and a harness on the Station's host, the
+Station sends each server MCP `initialize` before the harness starts or resumes, with the Run's environment, secrets
+and working directory, bounded by `[harness] mcp_tools_timeout`; a required one that does not answer fails the Mission
+with `SERVER_MISSING`. A harness on another host is not asked for: `SERVER_UNVERIFIED` on the timeline.
 
 Sandbox launch policy can be translated into an inert bubblewrap vector:
 

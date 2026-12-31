@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **A granted MCP server that does not answer ends an `acp` or Antigravity Run at its start,** as with Claude Code and Codex. These report nothing of their servers, so the Station sends each one MCP `initialize` before the harness starts, with the Run's environment and secrets: the Mission fails naming the server and why, and an `optional` one is only written on the timeline. A harness on another host is not asked for.
 - **Outer Office draws every Markdown text the same way,** with caney's reader: Reports are drawn as Markdown too. A link shows its address before it opens; in Moneypenny's answers and a Run's chat an address outside the app can be read and copied, not opened.
 - **The host's own accounts need a PAM `account` line.** `coqui_access_system` now asks PAM, at every lookup, whether an account may sign in: the service's file (`/etc/pam.d/coqui-access`, or what `pam_service` names) needs an `account` line as well as its `auth` line, and `account_check = "off"` asks nothing. [The host's own accounts](https://boriken-dev.github.io/ai6/access/#the-hosts-own-accounts) has what else changes for a gateway that is not root, and for SSSD.
 - **A refused access provider no longer stops the gateway, the directory's included.** It is left out, the start and the findings say what its provider says of it, and the gateway serves.

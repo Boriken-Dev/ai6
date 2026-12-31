@@ -13,19 +13,14 @@
 //! server sends and the listing together; each refusal names its setting.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::path::Path;
 
-use coqui_acp_api::jsonrpc::{Carried, Message, Notification, Request, Response, RpcId};
+use coqui_acp_api::jsonrpc::{Carried, Notification};
 use coqui_acp_api::mcp::ToolList;
 use guatiao::value::convert::TryAsRef;
 use guatiao::value::types::{List, Map, Text, Value as Node};
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 
+use super::mcp_server::Server;
 use super::{DaemonState, credentials, models};
 use crate::bounds::{Limit, TimeLimit};
 use crate::directorates::q::SecretLease;
@@ -34,10 +29,7 @@ use crate::directorates::q::mcp_listing::{
     McpServerInfo, McpTool, McpToolsAnswer, McpToolsRequest,
 };
 use crate::directorates::q::outbound::{self, SecretSet};
-use crate::mcp_client::{InitializeParams, InitializeResult, ListParams, Pong, ServerIdentity};
-
-/// The protocol version this Station asks for; a server answers with the one it speaks.
-const PROTOCOL_VERSION: &str = "2025-06-18";
+use crate::mcp_client::{InitializeResult, ListParams, ServerIdentity};
 
 /// What a listing found: whatever the server gave before it stopped, and why it stopped early.
 #[derive(Debug, Default, PartialEq)]
@@ -45,218 +37,6 @@ pub(super) struct Listed {
     pub(super) info: Option<McpServerInfo>,
     pub(super) tools: Vec<McpTool>,
     pub(super) error: Option<String>,
-}
-
-/// A server started for a listing, stopped when this is dropped.
-struct Server {
-    child: Child,
-    stdin: Option<ChildStdin>,
-    lines: Receiver<Result<String, String>>,
-    stderr: Arc<Mutex<Vec<u8>>>,
-    stderr_reader: Option<std::thread::JoinHandle<()>>,
-    deadline: Option<Instant>,
-    timeout: TimeLimit,
-    next_id: i64,
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.stdin = None;
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-impl Server {
-    fn start(
-        command: &[String],
-        environment: &BTreeMap<String, String>,
-        timeout: TimeLimit,
-        bytes: Limit,
-    ) -> Result<Self, String> {
-        let (program, arguments) = command
-            .split_first()
-            .ok_or("the server has no command to start")?;
-        let mut spawned = Command::new(program);
-        spawned
-            .args(arguments)
-            .env_clear()
-            .envs(environment)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        if let Some(home) = environment.get("HOME") {
-            spawned.current_dir(home);
-        }
-        let mut child = spawned
-            .spawn()
-            .map_err(|error| format!("{program} could not be started: {error}"))?;
-        let stdin = child.stdin.take();
-        let (lines, received) = mpsc::channel();
-        if let Some(stdout) = child.stdout.take() {
-            std::thread::Builder::new()
-                .name("ai6-mcp-tools".to_owned())
-                .spawn(move || read_lines(stdout, bytes, &lines))
-                .map_err(|error| error.to_string())?;
-        }
-        let stderr = Arc::new(Mutex::new(Vec::new()));
-        let mut stderr_reader = None;
-        if let Some(mut output) = child.stderr.take() {
-            let kept = stderr.clone();
-            stderr_reader = std::thread::Builder::new()
-                .name("ai6-mcp-tools-err".to_owned())
-                .spawn(move || {
-                    let mut chunk = [0_u8; 1024];
-                    while let Ok(read) = output.read(&mut chunk) {
-                        if read == 0 {
-                            return;
-                        }
-                        if let Ok(mut kept) = kept.lock() {
-                            kept.extend_from_slice(&chunk[..read]);
-                            let over = kept.len().saturating_sub(4096);
-                            kept.drain(..over);
-                        }
-                    }
-                })
-                .map(Some)
-                .map_err(|error| error.to_string())?;
-        }
-        Ok(Self {
-            child,
-            stdin,
-            lines: received,
-            stderr,
-            stderr_reader,
-            deadline: timeout.get().map(|limit| Instant::now() + limit),
-            timeout,
-            next_id: 0,
-        })
-    }
-
-    /// `reason`, with the tail of what the server wrote to its error output, which is often the
-    /// reason itself.
-    fn because(&mut self, reason: String) -> String {
-        // A server that has stopped has said all it will; wait for the reader to have it.
-        if self.child.try_wait().ok().flatten().is_some()
-            && let Some(reader) = self.stderr_reader.take()
-        {
-            let _ = reader.join();
-        }
-        let said = self
-            .stderr
-            .lock()
-            .map(|kept| String::from_utf8_lossy(&kept).trim().to_owned())
-            .unwrap_or_default();
-        if said.is_empty() {
-            reason
-        } else {
-            format!("{reason}; its error output ended: {said}")
-        }
-    }
-
-    fn send<M: Serialize>(&mut self, message: &M) -> Result<(), String> {
-        let mut line = serde_json::to_string(message).map_err(|error| error.to_string())?;
-        line.push('\n');
-        let stdin = self.stdin.as_mut().ok_or("the server's input is closed")?;
-        let written = stdin
-            .write_all(line.as_bytes())
-            .and_then(|()| stdin.flush());
-        written.map_err(|error| {
-            // Let a server that just exited be seen as stopped.
-            std::thread::sleep(std::time::Duration::from_millis(50));
-            self.because(format!("the server stopped reading: {error}"))
-        })
-    }
-
-    /// Sends a request and waits for its answer's `result`, read as `R`; an error answer is its
-    /// message, and a result that is not what MCP defines for the method says which member.
-    fn call<P: Serialize, R: DeserializeOwned>(
-        &mut self,
-        method: &str,
-        params: &P,
-    ) -> Result<R, String> {
-        self.next_id += 1;
-        let id = self.next_id;
-        self.send(&Request::new(id, method, params))?;
-        loop {
-            let line = match self.deadline {
-                Some(deadline) => self
-                    .lines
-                    .recv_timeout(deadline.saturating_duration_since(Instant::now())),
-                None => self
-                    .lines
-                    .recv()
-                    .map_err(|_| RecvTimeoutError::Disconnected),
-            };
-            let line = match line {
-                Ok(Ok(line)) => line,
-                Ok(Err(why)) => return Err(self.because(why)),
-                Err(RecvTimeoutError::Timeout) => {
-                    return Err(self.because(format!(
-                        "the server did not answer {method} within {} s \
-                         ([harness] mcp_tools_timeout)",
-                        self.timeout.as_secs_f64()
-                    )));
-                }
-                Err(RecvTimeoutError::Disconnected) => {
-                    let status = self
-                        .child
-                        .try_wait()
-                        .ok()
-                        .flatten()
-                        .map_or(String::new(), |status| format!(" ({status})"));
-                    return Err(self.because(format!(
-                        "the server stopped before it answered {method}{status}"
-                    )));
-                }
-            };
-            let Ok(message) = serde_json::from_str::<Message>(&line) else {
-                continue;
-            };
-            match message {
-                Message::Response(answer) if answer.id == Some(RpcId::Number(id)) => {
-                    return serde_json::from_str::<Response<R>>(&line)
-                        .map_err(|error| {
-                            format!("the answer to {method} is not what MCP defines: {error}")
-                        })?
-                        .into_result()
-                        .map_err(|error| {
-                            format!("the server refused {method}: {}", error.message)
-                        });
-                }
-                // A server's own request is answered when it is a ping and passed over otherwise.
-                Message::Request(asked) if asked.method == "ping" => {
-                    self.send(&Response::<Pong>::ok(asked.id, Pong {}))?;
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-/// Reads `stdout` a line at a time; a line past `bytes` ends the reading with the setting named.
-fn read_lines(stdout: impl Read, bytes: Limit, lines: &mpsc::Sender<Result<String, String>>) {
-    let mut reader = BufReader::new(stdout);
-    loop {
-        let mut line = Vec::new();
-        let most = bytes.get().unwrap_or(u64::MAX);
-        let read = (&mut reader).take(most).read_until(b'\n', &mut line);
-        match read {
-            Ok(0) | Err(_) => return,
-            Ok(_) if line.last() != Some(&b'\n') && line.len() as u64 >= most => {
-                let _ = lines.send(Err(format!(
-                    "the server sent a line longer than {most} bytes ([harness] mcp_tools_bytes)"
-                )));
-                return;
-            }
-            Ok(_) => {
-                let text = String::from_utf8_lossy(&line).trim_end().to_owned();
-                if lines.send(Ok(text)).is_err() {
-                    return;
-                }
-            }
-        }
-    }
 }
 
 /// Starts `command`, lists its tools and stops it. Never fails: a server that cannot be started,
@@ -269,7 +49,8 @@ pub(super) fn list_tools(
     bytes: Limit,
 ) -> Listed {
     let mut listed = Listed::default();
-    let mut server = match Server::start(command, environment, timeout, bytes) {
+    let home = environment.get("HOME").map(Path::new);
+    let mut server = match Server::start(command, environment, home, timeout, bytes) {
         Ok(server) => server,
         Err(error) => {
             listed.error = Some(error);
@@ -283,10 +64,7 @@ pub(super) fn list_tools(
 }
 
 fn collect(server: &mut Server, listed: &mut Listed, bytes: Limit) -> Result<(), String> {
-    let hello: InitializeResult = server.call(
-        "initialize",
-        &InitializeParams::new(PROTOCOL_VERSION, "ai6", env!("CARGO_PKG_VERSION")),
-    )?;
+    let hello: InitializeResult = server.initialize()?;
     listed.info = hello
         .server_info
         .and_then(|info| info.read::<ServerIdentity>().ok())

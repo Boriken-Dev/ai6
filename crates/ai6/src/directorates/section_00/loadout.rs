@@ -188,8 +188,8 @@ pub struct LoadoutSupport {
     /// Starting a stdio MCP server of the loadout.
     pub mcp: Option<String>,
     /// Saying whether a granted server attached: `None` for a harness that reports it (or ends the
-    /// start when a required one does not), else why it cannot, and the Run starts with the server
-    /// unverified.
+    /// start when a required one does not), else why it cannot, and the Station asks each server
+    /// itself where it can; a server it cannot ask starts the Run unverified.
     pub mcp_attach: Option<String>,
     /// Keeping the Run from the tools a server's `deny` names.
     pub mcp_deny: Option<String>,
@@ -249,13 +249,34 @@ impl RunLoadout {
     /// Starts with [`SERVER_MISSING`] and names each granted server that is absent from the report
     /// or not attached, with the harness's words.
     pub fn verify_attached(&self, reported: &[ServerReport]) -> Result<Vec<String>, String> {
+        self.sort_missing(|server| {
+            match reported.iter().find(|report| report.name == server.name) {
+                Some(report) if report.attached => None,
+                Some(report) => Some(format!("the harness reports it {}", report.said)),
+                None => Some("the harness did not report it".to_owned()),
+            }
+        })
+    }
+
+    /// As [`verify_attached`](Self::verify_attached), for servers the Station asked itself:
+    /// `answers` says why one did not.
+    #[cfg(feature = "daemon")]
+    pub(crate) fn verify_answered(
+        &self,
+        mut answers: impl FnMut(&LoadoutMcp) -> Result<(), String>,
+    ) -> Result<Vec<String>, String> {
+        self.sort_missing(|server| answers(server).err())
+    }
+
+    fn sort_missing(
+        &self,
+        mut why: impl FnMut(&LoadoutMcp) -> Option<String>,
+    ) -> Result<Vec<String>, String> {
         let mut missing = Vec::new();
         let mut optional = Vec::new();
         for server in &self.mcp_servers {
-            let state = match reported.iter().find(|report| report.name == server.name) {
-                Some(report) if report.attached => continue,
-                Some(report) => format!("the harness reports it {}", report.said),
-                None => "the harness did not report it".to_owned(),
+            let Some(state) = why(server) else {
+                continue;
             };
             let line = format!("MCP server {:?} did not attach: {state}", server.name);
             if server.optional {
