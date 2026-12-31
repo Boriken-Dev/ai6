@@ -116,6 +116,15 @@ pub struct AccountKindLogin {
     pub inputs: Option<SerdeValue>,
 }
 
+/// The service a sign-in is of, when that is not the provider that reports it: Grok's, which the `acp` handler runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInServiceName {
+    /// The ID a sign-in is asked for by.
+    pub id: String,
+    /// Its name for people.
+    pub title: String,
+}
+
 /// A way to sign in that a Station can run for a person who is somewhere else.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignInEntry {
@@ -139,6 +148,9 @@ pub struct SignInEntry {
     pub handlers: Vec<String>,
     /// How what it makes is kept.
     pub keeps: SignInKeeps,
+    /// The service it signs in to; absent when that is the provider reporting it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<SignInServiceName>,
     /// Why this Station cannot run it now, when it cannot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<String>,

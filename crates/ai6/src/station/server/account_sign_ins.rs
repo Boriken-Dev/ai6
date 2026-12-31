@@ -347,6 +347,8 @@ struct Plan {
     /// The account as it will be, or is, declared.
     account: Account,
     handler: String,
+    /// Whether the account is, until now, a login of the Station's own user, which AI6 keeps from here on.
+    adopts: bool,
 }
 
 /// What a sign-in sealed, for its undoing.
@@ -555,10 +557,19 @@ impl Run<'_> {
             pool.operation_globs(),
             pool.is_open_outside_operations(),
         )))?;
-        let account = pool
+        let mut account = pool
             .get(&order.account)
             .ok_or_else(|| format!("there is no account {reference} any more"))?
             .clone();
+        let unkept = account.kind() == AccountKind::HarnessLogin
+            && account.provided().is_none()
+            && account.login_files().is_empty();
+        let adopted = Harness::named(&order.service)
+            .filter(|harness| unkept && harness.handler() == pool.handler());
+        if let Some(harness) = adopted {
+            self.pools_are_writable()?;
+            account = account.files([harness.file()]);
+        }
         let same = match account.provided() {
             Some(provided) => {
                 provided.provider_id() == order.service && provided.kind_id() == entry.kind
@@ -581,6 +592,7 @@ impl Run<'_> {
             entry,
             handler: pool.handler().to_owned(),
             account,
+            adopts: adopted.is_some(),
         })
     }
 
@@ -636,7 +648,19 @@ impl Run<'_> {
             entry,
             account,
             handler,
+            adopts: false,
         })
+    }
+
+    fn pools_are_writable(&self) -> Result<(), String> {
+        let pools = self
+            .records()?
+            .definitions(ConfigRecord::Pool, &ConfigScope::Global)
+            .map_err(|error| error.to_string())?;
+        if pools.writable {
+            return Ok(());
+        }
+        Err("this Station's pools are kept where nothing but their own files changes them: name the account's login file there and sign in on the host".to_owned())
     }
 
     /// Refuses a pool that is open to other Operations, `now`, or otherwise outside them, than when the person's
@@ -959,21 +983,72 @@ impl Run<'_> {
         let Made::Keys(keys) = &signed.made else {
             let recipients: Vec<Recipient> =
                 self.order.stations.iter().map(Recipient::named).collect();
-            return self.seal_login(
+            self.seal_login(
                 vault,
                 plan,
                 signed,
                 SignInTo {
-                    holders: if recipients.is_empty() {
-                        Holders::AsNow
-                    } else {
-                        Holders::Named(&recipients)
+                    holders: match (recipients.is_empty(), plan.adopts) {
+                        (false, _) => Holders::Named(&recipients),
+                        (true, true) => Holders::Every,
+                        (true, false) => Holders::AsNow,
                     },
                     replace: true,
                 },
-            );
+            )?;
+            if !plan.adopts {
+                return Ok(());
+            }
+            return self.name_files(plan).inspect_err(|_| {
+                undo(self.state, vault, &self.reference(), &Sealed::Login);
+            });
         };
         self.replace_keys(vault, plan, keys)
+    }
+
+    /// Writes into the account's own record the files its login is kept in, and changes nothing else there.
+    fn name_files(&self, plan: &Plan) -> Result<(), String> {
+        let records = self.records()?;
+        let scope = ConfigScope::Global;
+        let _person = acting_as(&self.order.by);
+        let gone = || format!("there is no account {} any more", self.reference());
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let stored = records
+                .definitions(ConfigRecord::Pool, &scope)
+                .map_err(|error| error.to_string())?
+                .records
+                .into_iter()
+                .find(|(id, _)| *id == self.order.pool)
+                .map(|(_, record)| record)
+                .ok_or_else(gone)?;
+            let mut pool = stored.clone();
+            let mut accounts: Map = pool
+                .remove("account")
+                .and_then(|accounts| accounts.try_into().ok())
+                .ok_or_else(gone)?;
+            let mut body: Map = accounts
+                .remove(&self.order.account)
+                .and_then(|body| body.try_into().ok())
+                .ok_or_else(gone)?;
+            let files = plan.account.login_files().iter().map(String::as_str);
+            body.set("files", List::from_iter(files));
+            accounts.set(&self.order.account, body);
+            pool.insert("account", accounts);
+            let place = || (ConfigRecord::Pool, self.order.pool.clone());
+            let (kind, id) = place();
+            let (expected_kind, expected_id) = place();
+            match records.put_all_if(
+                &scope,
+                &[(kind, id, pool)],
+                &[(expected_kind, expected_id, Some(stored))],
+            ) {
+                Ok(_) => return Ok(()),
+                Err(error) if error.kind() == RosterErrorKind::Conflict && tries < TRIES => {}
+                Err(error) => return Err(format!("the account was not recorded: {error}")),
+            }
+        }
     }
 
     /// Writes each key over the value of the secret the account names for it.

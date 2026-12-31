@@ -264,6 +264,10 @@ pub const CLAUDE_LOGIN_FILE: &str = ".claude/.credentials.json";
 /// provider as [`CLAUDE_LOGIN_FILE`] is by Claude Code's.
 pub const CODEX_LOGIN_FILE: &str = ".codex/auth.json";
 
+/// The file, relative to a home, Grok keeps its login in; renewed by Grok's account provider as
+/// [`CLAUDE_LOGIN_FILE`] is by Claude Code's.
+pub const GROK_LOGIN_FILE: &str = ".grok/auth.json";
+
 /// How a pool picks among accounts with room.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
@@ -548,12 +552,12 @@ impl Account {
         !self.login_files().is_empty()
     }
 
-    /// Whether its login is Claude Code's or Codex's own, which that harness's account provider
+    /// Whether its login is Claude Code's, Codex's or Grok's own, which that harness's account provider
     /// renews with no model turn: no `renew_command` says how, and none is taken.
     pub fn renews_through_provider(&self) -> bool {
-        self.files
-            .iter()
-            .any(|file| file == CLAUDE_LOGIN_FILE || file == CODEX_LOGIN_FILE)
+        self.files.iter().any(|file| {
+            [CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE, GROK_LOGIN_FILE].contains(&file.as_str())
+        })
     }
 
     /// The program and arguments that renew its login with no model turn.
@@ -985,7 +989,7 @@ impl AccountPool {
                 && (!account.renew_command.is_empty() || !account.renew_env.is_empty())
             {
                 return Err(at(&format!(
-                    "a login in {CLAUDE_LOGIN_FILE} or {CODEX_LOGIN_FILE} is renewed by its harness's account provider: drop `renew_command` and `renew_env`"
+                    "a login in {CLAUDE_LOGIN_FILE}, {CODEX_LOGIN_FILE} or {GROK_LOGIN_FILE} is renewed by its harness's account provider: drop `renew_command` and `renew_env`"
                 )));
             }
             if account.files.is_empty() && !account.logout_command.is_empty() {
@@ -1815,9 +1819,9 @@ mod tests {
     #[test]
     fn an_account_that_keeps_its_login_in_files_names_them_inside_a_home() {
         let login = Account::new("free", AccountKind::HarnessLogin)
-            .files([".grok/auth.json"])
-            .renew_command(["grok", "models"])
-            .renew_env("GROK_AUTH_EARLY_INVALIDATION_SECS", "3600");
+            .files([".other/auth.json"])
+            .renew_command(["other", "models"])
+            .renew_env("OTHER_EARLY_SECS", "3600");
         assert!(login.keeps_login_files());
         assert_eq!(login.variable("acp"), None);
         assert_eq!(login.secret_name(), None);
@@ -1839,6 +1843,12 @@ mod tests {
             (
                 Account::new("a", AccountKind::ClaudeOauthToken).files(["x"]),
                 "only a harness-login",
+            ),
+            (
+                Account::new("a", AccountKind::HarnessLogin)
+                    .files([GROK_LOGIN_FILE])
+                    .renew_command(["grok", "models"]),
+                "account provider",
             ),
             (
                 Account::new("a", AccountKind::HarnessLogin).renew_command(["grok"]),

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ai6::directorates::q::inline_seal::pool_sealing;
 use ai6::directorates::q::pool_draft::account_names;
-use ai6::providers::ProviderEntry;
+use ai6::providers::{ProviderEntry, SignInEntry};
 use ai6::wire::link::{GUATIAO_MEDIA_TYPE, encode};
 use ai6::wire::sign_in::{
     NOT_INSTALLED, SignInKeeps, SignInMethod, SignInOffers, SignInPool, SignInService,
@@ -101,20 +101,26 @@ fn merged(
 ) -> Vec<SignInService> {
     let mut found: BTreeMap<String, SignInService> = BTreeMap::new();
     for (station, entries) in reports {
-        for entry in entries
-            .into_iter()
-            .filter(|entry| !entry.sign_ins.is_empty())
-        {
-            let service = found
-                .entry(entry.id.clone())
-                .or_insert_with(|| SignInService {
-                    id: entry.id.clone(),
-                    title: entry.name.clone(),
-                    description: String::new(),
-                    handlers: Vec::new(),
-                    methods: Vec::new(),
-                    unavailable: Vec::new(),
-                });
+        // One provider may report the sign-ins of another service: the `acp` handler reports Grok's.
+        let mut of_service: BTreeMap<(String, String), Vec<SignInEntry>> = BTreeMap::new();
+        for entry in entries {
+            for method in entry.sign_ins {
+                let service = method.service.as_ref().map_or_else(
+                    || (entry.id.clone(), entry.name.clone()),
+                    |service| (service.id.clone(), service.title.clone()),
+                );
+                of_service.entry(service).or_default().push(method);
+            }
+        }
+        for ((id, title), sign_ins) in of_service {
+            let service = found.entry(id.clone()).or_insert_with(|| SignInService {
+                id,
+                title,
+                description: String::new(),
+                handlers: Vec::new(),
+                methods: Vec::new(),
+                unavailable: Vec::new(),
+            });
             if !linked(&station) {
                 service.unavailable.push(SignInUnavailable {
                     station: station.clone(),
@@ -123,7 +129,7 @@ fn merged(
                 });
             }
             let mut handlers: BTreeSet<String> = service.handlers.iter().cloned().collect();
-            for method in entry.sign_ins {
+            for method in sign_ins {
                 service.handlers.extend(
                     method
                         .handlers
@@ -194,7 +200,6 @@ fn merged(
 
 #[cfg(test)]
 mod tests {
-    use ai6::providers::SignInEntry;
 
     use super::*;
 
@@ -208,6 +213,7 @@ mod tests {
             kind: "kind".to_owned(),
             handlers: vec!["claude".to_owned()],
             keeps,
+            service: None,
             unavailable: why.map(str::to_owned),
         };
         ProviderEntry {
@@ -245,6 +251,24 @@ mod tests {
                 "Anthropic API key"
             ]
         );
+    }
+
+    #[test]
+    fn a_service_another_provider_reports_is_listed_under_its_own_name() {
+        let mut acp = at_station("acp", "ACP agent", SignInKeeps::Login, None);
+        acp.sign_ins[0].service = Some(ai6::providers::SignInServiceName {
+            id: "grok".to_owned(),
+            title: "Grok".to_owned(),
+        });
+        acp.sign_ins[0].handlers = vec!["acp".to_owned()];
+        let services = merged(vec![("hq".to_owned(), vec![acp])], |_| true);
+        assert_eq!(services.len(), 1);
+        assert_eq!(
+            (services[0].id.as_str(), services[0].title.as_str()),
+            ("grok", "Grok")
+        );
+        assert_eq!(services[0].handlers, ["acp"]);
+        assert_eq!(services[0].methods[0].stations, ["hq"]);
     }
 
     #[test]

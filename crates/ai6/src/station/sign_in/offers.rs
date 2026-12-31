@@ -13,7 +13,7 @@ use guatiao::schema::SchemaRef;
 
 use crate::directorates::m::provider_secrets::in_place;
 use crate::directorates::q::harness_accounts;
-use crate::providers::SignInEntry;
+use crate::providers::{SignInEntry, SignInServiceName};
 use crate::station::plugins::Plugins;
 use crate::station::renewer::Harness;
 use crate::wire::sign_in::{NOT_INSTALLED, SignInKeeps};
@@ -55,12 +55,13 @@ fn entry(method: &LoginMethodInfo, handlers: Vec<String>, keeps: SignInKeeps) ->
         kind: method.produces.clone(),
         handlers,
         keeps,
+        service: None,
         unavailable: (!method.remote && !only_asks(method))
             .then(|| NEEDS_A_BROWSER_HERE.to_owned()),
     }
 }
 
-/// The sign-ins of the harness the handler `id` runs, when its login is one a pool keeps; `found` says whether its
+/// The sign-ins of the harness whose service is `id`, when its login is one a pool keeps; `found` says whether its
 /// program is on this host. One that shows a code to confirm comes first: nothing has to be pasted back.
 pub(crate) fn of_harness(id: &str, found: bool) -> Vec<SignInEntry> {
     let Some(harness) = Harness::named(id) else {
@@ -71,7 +72,17 @@ pub(crate) fn of_harness(id: &str, found: bool) -> Vec<SignInEntry> {
     methods
         .iter()
         .map(|method| {
-            let mut entry = entry(method, vec![id.to_owned()], SignInKeeps::Login);
+            let mut entry = entry(
+                method,
+                vec![harness.handler().to_owned()],
+                SignInKeeps::Login,
+            );
+            if harness.handler() != id {
+                entry.service = Some(SignInServiceName {
+                    id: id.to_owned(),
+                    title: harness.title().to_owned(),
+                });
+            }
             if !found {
                 entry.unavailable = Some(NOT_INSTALLED.to_owned());
             }
@@ -143,6 +154,28 @@ mod tests {
         );
         assert_eq!(ids(&of_harness("claude", true)), ["subscription"]);
         assert!(of_harness("acp", true).is_empty());
+    }
+
+    #[test]
+    fn grok_is_offered_under_its_own_name_for_the_pools_of_the_acp_handler() {
+        let grok = of_harness("grok", true);
+        assert!(!grok.is_empty());
+        assert_eq!(grok[0].steps, ["open_url", "user_code"]);
+        assert!(grok[0].unavailable.is_none());
+        for entry in &grok {
+            assert_eq!(entry.handlers, ["acp"]);
+            assert_eq!(entry.keeps, SignInKeeps::Login);
+            let service = entry.service.as_ref().expect("its own service");
+            assert_eq!(
+                (service.id.as_str(), service.title.as_str()),
+                ("grok", "Grok")
+            );
+        }
+        assert!(
+            of_harness("codex", true)
+                .iter()
+                .all(|entry| entry.service.is_none())
+        );
     }
 
     #[test]

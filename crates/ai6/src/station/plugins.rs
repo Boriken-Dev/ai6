@@ -1010,7 +1010,9 @@ impl Plugins {
         if serves(ACCOUNT_PROVIDER_KIND) {
             crate::station::sign_in::of_provider(self, id)
         } else if serves(<dyn AgentHandler>::NAME) {
-            crate::station::sign_in::of_harness(id, self.harness_found(id))
+            // An agent the `acp` handler runs signs in to its own service.
+            let service = if id == "acp" { "grok" } else { id };
+            crate::station::sign_in::of_harness(service, self.service_found(service))
         } else {
             Vec::new()
         }
@@ -1029,11 +1031,21 @@ impl Plugins {
         let offered = match harness {
             Some(harness) => crate::station::sign_in::of_harness(
                 service,
-                programs.chosen(harness).is_some() || self.harness_found(service),
+                programs.chosen(harness).is_some() || self.service_found(service),
             ),
             None => crate::station::sign_in::of_provider(self, service),
         };
         offered.into_iter().find(|entry| entry.id == method)
+    }
+
+    /// Whether the program of the sign-in service `service` is on this host.
+    fn service_found(&self, service: &str) -> bool {
+        match crate::station::renewer::Harness::named(service) {
+            Some(harness) if harness.handler() != service => {
+                harness.found(&HarnessSearch::own()).is_some()
+            }
+            _ => self.harness_found(service),
+        }
     }
 
     /// Whether the program the handler `id` starts is on this host.

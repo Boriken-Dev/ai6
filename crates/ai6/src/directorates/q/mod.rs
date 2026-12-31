@@ -43,9 +43,9 @@ pub use harness_accounts::CREDENTIAL_VARIABLES;
 pub(crate) use pools::plain_http_beyond_loopback;
 pub use pools::{
     Account, AccountKind, AccountLogin, AccountPool, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE,
-    CommandLogin, CredentialsSource, OneOrInOrder, PoolChoice, PoolStrategy, ProvidedAccount,
-    RouteStanding, SIGN_IN_FILE, check_strategies, choose_pools, choose_route, default_provider_of,
-    is_default_provider,
+    CommandLogin, CredentialsSource, GROK_LOGIN_FILE, OneOrInOrder, PoolChoice, PoolStrategy,
+    ProvidedAccount, RouteStanding, SIGN_IN_FILE, check_strategies, choose_pools, choose_route,
+    default_provider_of, is_default_provider,
 };
 pub(crate) use pools::{GATEWAY_KIND, harness_kinds, provider_for};
 pub use sandbox::{SandboxError, SandboxRequest};

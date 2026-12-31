@@ -16,6 +16,7 @@ use super::super::reload::LiveConfig;
 use super::super::test_support::{files_holding, limited_state};
 use super::*;
 use crate::directorates::m::config::SqlProvider;
+use crate::directorates::q::CODEX_LOGIN_FILE;
 use crate::directorates::q::login_admin::{Source, add_login};
 use crate::directorates::q::login_standing::sealed_name;
 use crate::directorates::q::sealing::{
@@ -680,6 +681,45 @@ fn signing_in_again_uses_the_accounts_own_settings_and_replaces_only_its_login()
     assert_eq!(running.end().0, SignInStage::Cancelled);
     assert_eq!(rig.own.open(&name).unwrap().revision, now.revision);
     assert!(rig.homes().is_empty());
+}
+
+#[test]
+fn signing_in_again_to_a_login_the_machine_held_makes_it_one_every_station_opens() {
+    let rig = Rig::new();
+    let account = Map::from_iter([
+        ("kind", Value::from("harness-login")),
+        ("max_concurrent", Value::from(2_i64)),
+    ]);
+    let mut pool = StoredRecord::new();
+    pool.insert("handler", Value::from("codex"));
+    pool.insert("operations", Value::from(List::from_iter(["G"])));
+    pool.insert(
+        "account",
+        Value::from(Map::from_iter([("work", Value::from(account))])),
+    );
+    rig.write_pool(pool);
+    let kept = || {
+        let read = rig.records.load("test").unwrap().settings.loadouts;
+        read.pool("team").unwrap().get("work").unwrap().clone()
+    };
+    let before = kept();
+    assert!(before.login_files().is_empty());
+
+    let mut again = codex();
+    again.again = true;
+    again.judged = Some(vec!["G".to_owned()]);
+    assert_eq!(rig.start(&again).end().0, SignInStage::Done);
+    assert_eq!(kept(), before.files([CODEX_LOGIN_FILE]));
+    let name = sealed_name(&reference());
+    let opened = rig.own.open(&name).unwrap();
+    assert_eq!(opened.value, rig.other.open(&name).unwrap().value);
+    assert!(rig.homes().is_empty());
+
+    // Another harness's sign-in is not this account's.
+    let mut other = claude();
+    other.again = true;
+    other.judged = again.judged.clone();
+    assert!(failed(&rig.start(&other).end().0).contains("another service"));
 }
 
 #[test]

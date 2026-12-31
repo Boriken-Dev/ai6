@@ -124,9 +124,12 @@ fn place(
         }
         let entry = entries
             .iter()
-            .filter(|entry| entry.id == asked.service)
-            .flat_map(|entry| &entry.sign_ins)
-            .find(|method| method.id == asked.method);
+            .flat_map(|entry| entry.sign_ins.iter().map(move |method| (entry, method)))
+            .find(|(entry, method)| {
+                let service = method.service.as_ref().map_or(&entry.id, |own| &own.id);
+                *service == asked.service && method.id == asked.method
+            })
+            .map(|(_, method)| method);
         let Some(entry) = entry else {
             continue;
         };

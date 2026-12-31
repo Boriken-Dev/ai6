@@ -1,7 +1,7 @@
-//! Renews a sealed Claude Code or Codex login through that harness's account provider.
+//! Renews a sealed Claude Code, Codex or Grok login through that harness's account provider.
 //!
 //! The providers know how their harness renews a login with no model turn (Claude Code's `auth
-//! status` inside its window, Codex's token refresh over its app server), which variables the
+//! status` inside its window, Codex's token refresh over its app server, `grok models`), which variables the
 //! harness reads for a credential and so are removed while it does, and when a login is lost; AI6
 //! keeps no command for them. A login of another harness is still renewed by its account's
 //! `renew_command`, and every sign-out is its `logout_command`.
@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,10 +29,14 @@ use coqui_acp_api::{
 use coqui_acp_claude::{AccountSettings as ClaudeSettings, ClaudeAccounts};
 use coqui_acp_codex::{AccountSettings as CodexSettings, CodexAccounts};
 use coqui_acp_harness::LocalSpawner;
+use coqui_acp_harness::stdio::StdioAccountSettings;
+use coqui_acp_harness::vendors::grok::{self, GrokAccounts};
 
 use crate::directorates::q::logins::{CommandRenewer, LoginRenewer, RenewEnd};
 use crate::directorates::q::sign_in::{ADDRESS_CHANGED, SignedIn};
-use crate::directorates::q::{Account, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE, SIGN_IN_FILE};
+use crate::directorates::q::{
+    Account, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE, GROK_LOGIN_FILE, SIGN_IN_FILE,
+};
 use crate::directorates::section_00::programs::HarnessSearch;
 use crate::station::plugins::Plugins;
 
@@ -42,13 +46,15 @@ use crate::station::plugins::Plugins;
 pub struct HarnessPrograms {
     claude: Option<String>,
     codex: Option<String>,
+    grok: Option<String>,
 }
 
 impl HarnessPrograms {
-    /// `claude` and `codex`, found on the `PATH`.
+    /// `claude`, `codex` and `grok`, found on the `PATH`.
     pub const DEFAULT: Self = Self {
         claude: None,
         codex: None,
+        grok: None,
     };
 
     /// Runs `executable` for Claude Code.
@@ -65,11 +71,19 @@ impl HarnessPrograms {
         self
     }
 
+    /// Runs `executable` for Grok.
+    #[must_use]
+    pub fn grok(mut self, executable: impl Into<String>) -> Self {
+        self.grok = Some(executable.into());
+        self
+    }
+
     /// The program set for `harness`.
     pub(crate) fn chosen(&self, harness: Harness) -> Option<&str> {
         match harness {
             Harness::Claude => self.claude.as_deref(),
             Harness::Codex => self.codex.as_deref(),
+            Harness::Grok => self.grok.as_deref(),
         }
     }
 
@@ -78,9 +92,9 @@ impl HarnessPrograms {
         if let Some(chosen) = self.chosen(harness) {
             return chosen.to_owned();
         }
-        search
-            .find(harness.program(), &BTreeMap::new())
-            .and_then(|found| found.path.into_os_string().into_string().ok())
+        harness
+            .found(search)
+            .and_then(|path| path.into_os_string().into_string().ok())
             .unwrap_or_else(|| harness.program().to_owned())
     }
 
@@ -99,6 +113,11 @@ impl HarnessPrograms {
                 command_timeout_ms: limit,
                 ..CodexSettings::default()
             })),
+            Harness::Grok => Box::new(GrokAccounts::new(StdioAccountSettings {
+                executable: Some(executable),
+                command_timeout_ms: limit,
+                ..StdioAccountSettings::default()
+            })),
         }
     }
 }
@@ -108,6 +127,7 @@ impl HarnessPrograms {
 pub(crate) enum Harness {
     Claude,
     Codex,
+    Grok,
 }
 
 impl Harness {
@@ -118,18 +138,55 @@ impl Harness {
             Some((Self::Claude, CLAUDE_LOGIN_FILE))
         } else if files.iter().any(|file| file == CODEX_LOGIN_FILE) {
             Some((Self::Codex, CODEX_LOGIN_FILE))
+        } else if files.iter().any(|file| file == GROK_LOGIN_FILE) {
+            Some((Self::Grok, GROK_LOGIN_FILE))
         } else {
             None
         }
     }
 
-    /// The harness the handler `id` runs, when its login is one a pool keeps.
+    /// The harness of the sign-in service `id`, when its login is one a pool keeps.
     pub(crate) fn named(id: &str) -> Option<Self> {
         match id {
             "claude" => Some(Self::Claude),
             "codex" => Some(Self::Codex),
+            "grok" => Some(Self::Grok),
             _ => None,
         }
+    }
+
+    /// The handler whose pools keep its login. Grok is an agent the `acp` handler runs.
+    pub(crate) fn handler(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Grok => "acp",
+        }
+    }
+
+    /// Its name as a person reads it.
+    pub(crate) fn title(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Grok => "Grok",
+        }
+    }
+
+    /// Where `search` finds its program, else where its own installer puts it: Grok's is `.grok/bin` of the home, which
+    /// a service's `PATH` lacks.
+    pub(crate) fn found(self, search: &HarnessSearch) -> Option<PathBuf> {
+        if let Some(found) = search.find(self.program(), &BTreeMap::new()) {
+            return Some(found.path);
+        }
+        let (home, name) = match (self, cfg!(windows)) {
+            (Self::Grok, true) => ("USERPROFILE", "grok.exe"),
+            (Self::Grok, false) => ("HOME", "grok"),
+            _ => return None,
+        };
+        std::env::var_os(home)
+            .map(|home| PathBuf::from(home).join(".grok").join("bin").join(name))
+            .filter(|path| path.is_file())
     }
 
     /// The program it is, by the name its handler starts it with.
@@ -137,6 +194,7 @@ impl Harness {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Grok => "grok",
         }
     }
 
@@ -145,6 +203,7 @@ impl Harness {
         match self {
             Self::Claude => CLAUDE_LOGIN_FILE,
             Self::Codex => CODEX_LOGIN_FILE,
+            Self::Grok => GROK_LOGIN_FILE,
         }
     }
 
@@ -154,6 +213,7 @@ impl Harness {
         let mut logins = match self {
             Self::Claude => coqui_acp_claude::accounts::offer().logins,
             Self::Codex => coqui_acp_codex::accounts::offer().logins,
+            Self::Grok => grok::logins(),
         };
         logins.retain(|login| login.produces == self.kind().0);
         logins
@@ -184,6 +244,7 @@ impl Harness {
                 coqui_acp_codex::accounts::CHATGPT,
                 coqui_acp_codex::accounts::FILE_KEY,
             ),
+            Self::Grok => (grok::LOGIN, "auth_json"),
         }
     }
 }
@@ -198,7 +259,7 @@ impl fmt::Debug for Providers {
     }
 }
 
-/// Renews the logins of Claude Code and Codex through their account providers, the credentials a provider's
+/// Renews the logins of Claude Code, Codex and Grok through their account providers, the credentials a provider's
 /// sign-in made through that provider, and every other login, and every sign-out, by the account's own commands.
 #[derive(Debug, Clone, Default)]
 pub struct ProviderRenewer {
@@ -207,7 +268,7 @@ pub struct ProviderRenewer {
 }
 
 impl ProviderRenewer {
-    /// The providers' own programs: `claude` and `codex`, found on the `PATH`.
+    /// The providers' own programs: `claude`, `codex` and `grok`, found on the `PATH`.
     pub const DEFAULT: Self = Self {
         programs: HarnessPrograms::DEFAULT,
         providers: None,
@@ -239,6 +300,13 @@ impl ProviderRenewer {
     #[must_use]
     pub fn codex_program(mut self, executable: impl Into<String>) -> Self {
         self.programs = self.programs.codex(executable);
+        self
+    }
+
+    /// Renews a Grok login with the program `executable` instead of `grok`.
+    #[must_use]
+    pub fn grok_program(mut self, executable: impl Into<String>) -> Self {
+        self.programs = self.programs.grok(executable);
         self
     }
 
@@ -459,7 +527,11 @@ mod tests {
         let empty = home.path().join("empty");
         let search = HarnessSearch::new(Some(empty.display().to_string()), Some(home.path()));
         let found = HarnessPrograms::DEFAULT.executable(Harness::Claude, &search);
-        assert_eq!(std::path::Path::new(&found), program);
+        // Windows finds it by an ending of `PATHEXT`, which is in capitals.
+        assert!(
+            found.eq_ignore_ascii_case(&program.to_string_lossy()),
+            "{found}"
+        );
         let set = HarnessPrograms::DEFAULT.claude("/opt/claude");
         assert_eq!(set.executable(Harness::Claude, &search), "/opt/claude");
         let absent = HarnessPrograms::DEFAULT.executable(Harness::Codex, &search);
@@ -514,12 +586,15 @@ mod tests {
     }
 
     #[test]
-    fn a_claude_or_codex_login_renews_with_no_command_and_any_other_needs_one() {
+    fn a_login_of_a_known_harness_renews_with_no_command_and_any_other_needs_one() {
         let renewer = ProviderRenewer::DEFAULT;
         assert!(renewer.can_renew(&login(&[CLAUDE_LOGIN_FILE])));
         assert!(renewer.can_renew(&login(&[CODEX_LOGIN_FILE])));
-        assert!(!renewer.can_renew(&login(&[".grok/auth.json"])));
-        assert!(renewer.can_renew(&login(&[".grok/auth.json"]).renew_command(["grok", "models"])));
+        assert!(renewer.can_renew(&login(&[GROK_LOGIN_FILE])));
+        assert!(!renewer.can_renew(&login(&[".other/auth.json"])));
+        assert!(
+            renewer.can_renew(&login(&[".other/auth.json"]).renew_command(["other", "models"]))
+        );
     }
 
     #[test]
