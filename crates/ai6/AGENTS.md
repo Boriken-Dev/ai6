@@ -7928,7 +7928,8 @@ runner the harness runs under the runner (see Field runner below). On another PO
 with no runner, field mode runs the Station's handler with the detached wrapper as its
 terminal (launch record `terminal_provider = "detached"`): the harness starts over the
 transport under `setsid` (or `nohup`) in `~/.ai6/detached/<mission>-<id>/` (`env`, FIFO
-`in`, `out`, `pid`, `exit`), reads resume at the last byte taken after a dropped link, there
+`in`, `out`, `pid`, `exit`), `out` starts with the wrapper's marker, which the Station's watchdog
+sees and no handler or viewer is handed, reads resume at the last byte taken after a dropped link, there
 is no pty (resize does nothing) and the host's login environment is kept with the
 Run's added. A new start for the Mission ends a wrapper an earlier one left. A
 Mission on another host works in the bound Operation's path or the Theater's `workdir`

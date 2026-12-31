@@ -466,6 +466,7 @@ impl HarnessTerminal {
         mission_id: &str,
         forward: &Arc<Mutex<Option<crate::directorates::q::transport::Forward>>>,
         reach: &ReachWatch,
+        watchdog: &Watchdog,
         #[cfg(feature = "cables-mcp")] route: Option<&CableRoute>,
     ) -> Box<dyn Terminal> {
         let (client, limits) = match self {
@@ -473,7 +474,8 @@ impl HarnessTerminal {
             Self::Detached(client, limits) => (client, limits),
         };
         let wrapper = crate::station::detached::DetachedTerminal::new(client, mission_id, limits)
-            .watched_by(reach.clone());
+            .watched_by(reach.clone())
+            .seen_by(watchdog.clone());
         #[cfg(feature = "cables-mcp")]
         if let Some(CableRoute {
             transport: client,
