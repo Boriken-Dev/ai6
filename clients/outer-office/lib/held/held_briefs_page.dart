@@ -12,6 +12,11 @@ import '../widgets/oo_phone.dart';
 import '../shell/oo_empty.dart';
 import '../theme/oo_icon.dart';
 
+import 'package:caney/shell.dart' show ToolButton;
+
+import '../widgets/oo_list_bar.dart';
+import '../routes/oo_scope.dart';
+
 /// One thing vetting found in a brief.
 @immutable
 class VettingFinding {
@@ -250,24 +255,29 @@ class _HeldBriefsPageState extends State<HeldBriefsPage> {
       );
     }
     final itemId = widget.route['item_id'];
-    return OoToolPage(
-      tools: OoPageTools(
+    const about = 'Vetting held these briefs; none runs until you release it.';
+    return OoListPage(
+      bar: OoListBar<void>(
         route: widget.route,
         onRoute: widget.onRoute,
-        // A phone says the Operation beside the count.
-        own: [if (onPhone(context) && operationId != null) 'operation_id'],
-        one: (operations, operationId, _select),
-        about: operationId == null
-            ? null
-            : (
-                'held briefs',
-                'Vetting held these briefs; none runs until you release it.',
-              ),
-        refresh: operationId == null
-            ? null
-            : ('Refresh held briefs', () => _deciding ? null : _reload()),
+        searchable: false,
+        hidden: const ['operation_id'],
+        count: ooOperationSaid(context, operationId),
+        tools: [
+          if (operations.length > 1)
+            OoOneOperation(all: operations, shown: operationId, pick: _select),
+          if (operationId != null) ...[
+            ...ooAboutTool(context, 'held briefs', about),
+            ToolButton(
+              icon: Icons.refresh,
+              tooltip: 'Refresh held briefs',
+              onPressed: () => _deciding ? null : _reload(),
+            ),
+          ],
+        ],
       ),
       notes: [
+        if (operationId != null) ...ooAboutNote(context, about),
         if (widget.board.demo && !onPhone(context))
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 24),
@@ -277,7 +287,7 @@ class _HeldBriefsPageState extends State<HeldBriefsPage> {
             ),
           ),
       ],
-      body: operationId == null
+      body: (_) => operationId == null
           ? Center(
               child: Text(
                 'Operation ${OperationNames.of('${widget.route['operation_id']}')} does not grant '

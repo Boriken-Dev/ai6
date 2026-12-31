@@ -17,6 +17,11 @@ import '../widgets/oo_data_table.dart';
 import '../widgets/oo_phone.dart';
 import '../widgets/oo_principals.dart';
 
+import 'package:caney/shell.dart' show ItemBrief, ToolButton;
+
+import '../widgets/oo_list_bar.dart';
+import '../routes/oo_scope.dart';
+
 /// The width of the scope row below which the Mission filter has a row of its own.
 const _scopeRowFits = 440.0;
 
@@ -420,29 +425,51 @@ class _OperationTimelinePageState extends State<OperationTimelinePage> {
         },
       ),
     );
-    return OoToolPage(
-      table: _items.isNotEmpty && operation != null,
-      tools: OoPageTools(
-        route: widget.route,
-        onRoute: widget.onRoute,
-        own: [
-          'event',
-          // The timeline is always one Operation's: there is no chip that takes it off.
-          if (operation != null) 'operation_id',
-        ],
-        lead: wideRow,
-        one: (operations, operation, _pickOperation),
-        tools: [
-          if (phone && operation != null)
-            IconButton(
-              tooltip: 'Filter by Mission',
-              onPressed: () => unawaited(_askMission()),
-              icon: const OoIcon(OoIconName.missions),
+    // A wide page has these in its row of fields.
+    final tools = [
+      if (phone) ...[
+        if (operations.length > 1)
+          OoOneOperation(
+            all: operations,
+            shown: operation,
+            pick: _pickOperation,
+          ),
+        if (operation != null)
+          ToolButton(
+            icon: Icons.flag_outlined,
+            tooltip: 'Filter by Mission',
+            onPressed: () => unawaited(_askMission()),
+          ),
+        ToolButton(
+          icon: Icons.refresh,
+          tooltip: 'Refresh timeline',
+          onPressed: () => unawaited(_refresh()),
+        ),
+      ],
+    ];
+    // The timeline is always one Operation's: there is no chip that takes it off.
+    final hidden = [if (operation != null) 'operation_id'];
+    final lead = phone && operation != null
+        ? OperationNames.of(operation)
+        : null;
+    final table = _items.isNotEmpty && operation != null;
+    return OoListPage(
+      bar: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!phone) wideRow,
+          // A table has these in its own bar.
+          if (!table)
+            OoListBar<void>(
+              route: widget.route,
+              onRoute: widget.onRoute,
+              searchable: false,
+              hidden: hidden,
+              count: lead ?? '',
+              tools: tools,
             ),
         ],
-        refresh: phone
-            ? ('Refresh timeline', () => unawaited(_refresh()))
-            : null,
       ),
       notes: [
         if (_error case final error? when _items.isNotEmpty)
@@ -451,7 +478,7 @@ class _OperationTimelinePageState extends State<OperationTimelinePage> {
             child: Text(error),
           ),
       ],
-      body: operation == null
+      body: (context) => operation == null
           ? Center(
               child: Text(
                 'Operation ${OperationNames.of('${widget.route['operation_id']}')}\'s timeline is '
@@ -487,7 +514,10 @@ class _OperationTimelinePageState extends State<OperationTimelinePage> {
                     rows: _items,
                     rowId: (item) => item.id,
                     footer: phone && _nextCursor != null ? _older() : null,
-                    brief: (context, item) => OoBrief(
+                    tools: tools,
+                    lead: lead,
+                    hidden: hidden,
+                    brief: (context, item) => ItemBrief(
                       name: timelineSentence(item.action),
                       nameLines: 2,
                       sign: Icon(_kindIcon(item.kind), size: 18),

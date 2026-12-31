@@ -273,9 +273,9 @@ void main() {
     expect(find.text('Mission g-failed'), findsOneWidget);
     expect(find.text('Mission g-working'), findsNothing);
     expect(find.text('Mission l-failed'), findsNothing);
-    expect(find.byKey(const ValueKey('filter-operation_id')), findsOneWidget);
-    expect(find.byKey(const ValueKey('filter-state')), findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('filter-sort')), findsNothing);
+    expect(find.byKey(const ValueKey(('operation_id', 'G'))), findsOneWidget);
+    expect(find.byKey(const ValueKey(('state', 'failed'))), findsOneWidget);
+    expect(find.textContaining('Sorted by'), findsNothing);
     expect(find.text('Clear filters'), findsOneWidget);
 
     // Another page is a new history entry.
@@ -287,15 +287,10 @@ void main() {
     await browserBackTo(tester, '/missions?operation_id=G&state=failed');
     expect(find.text('Mission g-failed'), findsOneWidget);
     expect(find.text('Mission l-failed'), findsNothing);
-    expect(find.byKey(const ValueKey('filter-state')), findsOneWidget);
+    expect(find.byKey(const ValueKey(('state', 'failed'))), findsOneWidget);
 
     // A filter of the same page replaces the entry.
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const ValueKey('filter-operation_id')),
-        matching: find.byTooltip('Remove this filter'),
-      ),
-    );
+    await tester.tap(find.byKey(const ValueKey(('operation_id', 'G'))));
     await tester.pumpAndSettle();
     expect(locations(reported).last, ('/missions?state=failed', true));
     expect(find.text('Mission g-failed'), findsOneWidget);

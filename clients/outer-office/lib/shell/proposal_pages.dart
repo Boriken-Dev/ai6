@@ -128,27 +128,37 @@ class _MissionProposalsPageState extends State<MissionProposalsPage> {
         child: Text('No Operations grant Mission creation access.'),
       );
     }
-    return OoToolPage(
-      tools: OoPageTools(
+    const about =
+        'An Agent asks to start this work; none of it runs until you approve it.';
+    return OoListPage(
+      bar: OoListBar<void>(
         route: widget.route,
         onRoute: widget.onRoute,
-        own: [if (onPhone(context) && operationId != null) 'operation_id'],
-        one: (operations, operationId, _selectOperation),
-        about: (
-          'proposals',
-          'An Agent asks to start this work; none of it runs until you approve it.',
-        ),
-        refresh: (
-          'Refresh proposals',
-          () {
-            if (operationId == null || _deciding) return;
-            setState(() {
-              _proposals = widget.board.loadMissionProposals(operationId);
-            });
-          },
-        ),
+        searchable: false,
+        hidden: const ['operation_id'],
+        count: ooOperationSaid(context, operationId),
+        tools: [
+          if (operations.length > 1)
+            OoOneOperation(
+              all: operations,
+              shown: operationId,
+              pick: _selectOperation,
+            ),
+          ...ooAboutTool(context, 'proposals', about),
+          ToolButton(
+            icon: Icons.refresh,
+            tooltip: 'Refresh proposals',
+            onPressed: () {
+              if (operationId == null || _deciding) return;
+              setState(() {
+                _proposals = widget.board.loadMissionProposals(operationId);
+              });
+            },
+          ),
+        ],
       ),
       notes: [
+        ...ooAboutNote(context, about),
         if (widget.board.demo && !onPhone(context))
           const Padding(
             padding: EdgeInsets.symmetric(horizontal: 24),
@@ -158,7 +168,7 @@ class _MissionProposalsPageState extends State<MissionProposalsPage> {
             ),
           ),
       ],
-      body: Column(
+      body: (_) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (operationId != null)
@@ -483,22 +493,27 @@ class _AgentRolesPageState extends State<AgentRolesPage> {
         child: Text('No Operations grant Agent role access.'),
       );
     }
-    return OoToolPage(
-      tools: OoPageTools(
+    return OoListPage(
+      action: canConfigure
+          ? (label: 'Add role', icon: Icons.add, onPressed: () => _editRole())
+          : null,
+      bar: OoListBar<void>(
         route: widget.route,
         onRoute: widget.onRoute,
-        own: [if (onPhone(context) && operationId != null) 'operation_id'],
-        one: (operations, operationId, _selectOperation),
-        tools: widget.tools,
-        action: canConfigure
-            ? FilledButton.icon(
-                onPressed: () => _editRole(),
-                icon: const Icon(Icons.add),
-                label: const Text('Add role'),
-              )
-            : null,
+        searchable: false,
+        hidden: const ['operation_id'],
+        count: ooOperationSaid(context, operationId),
+        tools: [
+          if (operations.length > 1)
+            OoOneOperation(
+              all: operations,
+              shown: operationId,
+              pick: _selectOperation,
+            ),
+          ...widget.tools,
+        ],
       ),
-      body: FutureBuilder<List<AgentRoleSummary>>(
+      body: (context) => FutureBuilder<List<AgentRoleSummary>>(
         future: _roles,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
@@ -558,8 +573,9 @@ class _AgentRolesPageState extends State<AgentRolesPage> {
                       ],
                     )
                   : null;
-              return OoBriefCard(
-                brief: OoBrief(
+              return BriefCard(
+                id: 'role-$operationId-${role.id}',
+                brief: ItemBrief(
                   name: role.id,
                   rest: [role.purpose],
                   end: role.operationOverride ? 'override' : null,
@@ -572,10 +588,8 @@ class _AgentRolesPageState extends State<AgentRolesPage> {
                     trailing: actions,
                   ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [Text('${role.purpose}\n${role.policy}'), ?actions],
-                ),
+                footer: actions,
+                child: Text('${role.purpose}\n${role.policy}'),
               );
             },
           );

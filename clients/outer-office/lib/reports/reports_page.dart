@@ -13,12 +13,13 @@ import '../shell/operation_names.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/oo_data_table.dart';
-import '../widgets/oo_phone.dart';
 import '../widgets/oo_principals.dart';
 import 'knowledge_editor.dart';
 import 'report_detail.dart';
 import 'reports_model.dart';
 import '../wire/vocabularies.dart';
+
+import 'package:caney/shell.dart' show ItemBrief, ToolButton;
 
 /// The page width from which the selected Report sits beside the list.
 const _splitFrom = 1000.0;
@@ -352,20 +353,20 @@ class _ReportsPageState extends State<ReportsPage> {
             },
           ),
       ],
-      leading: [
-        IconButton(
+      tools: [
+        ToolButton(
           key: const ValueKey('knowledge-add'),
+          icon: Icons.add,
           tooltip: 'Add to what is known',
           onPressed: () => unawaited(_add()),
-          icon: const Icon(Icons.add),
         ),
-        IconButton(
+        ToolButton(
+          icon: Icons.refresh,
           tooltip: 'Refresh Reports',
           onPressed: _refresh,
-          icon: const Icon(Icons.refresh),
         ),
       ],
-      brief: (context, report) => OoBrief(
+      brief: (context, report) => ItemBrief(
         name: revealInvisible(
           report.title ?? 'Marked ${report.classification ?? ''}'.trim(),
         ),

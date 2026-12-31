@@ -7,10 +7,11 @@ import 'package:outer_office/shell/oo_link.dart';
 import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/shell/overview_page.dart';
 import 'package:outer_office/theme/oo_decor.dart';
-import 'package:outer_office/widgets/oo_phone.dart';
 
 import 'looks.dart';
 import 'states_test.dart' show Gateway, signedIn;
+
+import 'package:caney/shell.dart' show SearchField, TableFilterBar;
 
 /// A signed-in preview board with [operations] Operations and [stations] Stations, every
 /// third Station dark, and [held] held briefs.
@@ -93,43 +94,63 @@ Future<void> _show(WidgetTester tester, Finder finder) async {
   await tester.pumpAndSettle();
 }
 
+/// The bar of the panel [noun] on a phone, the Operations' coming first.
+Finder _bar(String noun) {
+  final bars = find.byWidgetPredicate((widget) => widget is TableFilterBar);
+  return noun == 'Operations' ? bars.first : bars.last;
+}
+
+Finder _inBar(String noun, Finder matching) =>
+    find.descendant(of: _bar(noun), matching: matching);
+
 /// Brings the search field of the panel [noun] into view; on a phone its icon opens it.
 Future<void> _showSearch(WidgetTester tester, String noun) async {
-  final icon = find.byTooltip('Search $noun');
-  if (icon.evaluate().isNotEmpty) {
-    await _show(tester, icon);
-    await tester.tap(icon);
-    await tester.pumpAndSettle();
+  if (find.byKey(ValueKey('overview-search-$noun')).evaluate().isEmpty) {
+    final icon = _inBar(noun, find.byTooltip('Search'));
+    if (icon.evaluate().isNotEmpty) {
+      await _show(tester, icon);
+      await tester.tap(icon);
+      await tester.pumpAndSettle();
+    }
   }
   await _show(tester, _search(noun));
 }
 
-/// Picks the group [label] of the panel [noun]: a chip, or on a phone a row of its filter menu.
+/// Picks the group [label] of the panel [noun]: a chip, or on a phone a row of its filters.
 Future<void> _pick(WidgetTester tester, String noun, String label) async {
-  final close = find.byTooltip('Close search');
+  final close = find.byTooltip('Close the search');
   if (close.evaluate().isNotEmpty) {
     await tester.tap(close);
     await tester.pumpAndSettle();
   }
   final chip = find.text(label);
-  if (chip.evaluate().isEmpty) {
-    await tester.tap(
-      find.descendant(
-        of: find.ancestor(
-          of: find.byTooltip('Search $noun'),
-          matching: find.byType(OoToolRow),
-        ),
-        matching: find.byTooltip('Add filter'),
-      ),
-    );
+  if (chip.evaluate().isNotEmpty) {
+    await _show(tester, chip);
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    return;
+  }
+  final filters = _inBar(noun, find.byIcon(Icons.filter_list));
+  await _show(tester, filters);
+  await tester.tap(filters);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Status'));
+  await tester.pumpAndSettle();
+  final [name, count] = label.split('  ');
+  await tester.tap(find.text('$name ($count)'));
+  await tester.pumpAndSettle();
+  while (find.text('Close').evaluate().isNotEmpty) {
+    await tester.tap(find.text('Close').last);
     await tester.pumpAndSettle();
   }
-  await _show(tester, chip);
-  await tester.tap(chip);
-  await tester.pumpAndSettle();
 }
 
-Finder _search(String noun) => find.byKey(ValueKey('overview-search-$noun'));
+Finder _search(String noun) {
+  final wide = find.byKey(ValueKey('overview-search-$noun'));
+  return wide.evaluate().isNotEmpty
+      ? wide
+      : _inBar(noun, find.byType(SearchField));
+}
 
 /// The scrolling list of the panel named [noun], not the page.
 Finder _list(String noun) => find.descendant(

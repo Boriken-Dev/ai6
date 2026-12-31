@@ -16,6 +16,8 @@ import 'oo_markdown.dart';
 import 'oo_shell.dart';
 import '../widgets/oo_phone.dart';
 
+import 'package:caney/shell.dart' show BriefCard, ItemBrief, ItemTone;
+
 /// The Stations as cards. With [detailed], the route named one Station: its card is the
 /// Station Watch, wider, with the Runs running there.
 class StationOverview extends StatelessWidget {
@@ -371,8 +373,9 @@ class StationCard extends StatelessWidget {
     if (detailed || !onPhone(context)) return whole;
     final silent = _silent;
     final config = station.config;
-    return OoBriefCard(
-      brief: OoBrief(
+    return BriefCard(
+      id: 'station-${station.stationId}',
+      brief: ItemBrief(
         name: station.stationId,
         sign: Icon(health.icon, size: 18, color: health.color(tokens)),
         end: station.headquarters ? 'HQS' : null,
@@ -386,9 +389,11 @@ class StationCard extends StatelessWidget {
           if (config?.refused.isNotEmpty ?? false) 'Refused a configuration',
           if (config?.needsRestart.isNotEmpty ?? false) 'Needs a restart',
         ].firstOrNull,
-        wrongColor: health == StationHealth.online
-            ? null
-            : health.color(tokens),
+        tone: switch (health) {
+          StationHealth.stopped => ItemTone.muted,
+          StationHealth.dark => ItemTone.danger,
+          StationHealth.online || StationHealth.degraded => ItemTone.warning,
+        },
         rest: [
           '${station.running} of ${station.capacity} Runs',
           if (station.theaters.isNotEmpty)

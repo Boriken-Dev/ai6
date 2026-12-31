@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'table_finders.dart';
 
+import 'package:caney/shell.dart' show SearchField;
+
 /// What the data table costs at 200, 2,000 and 10,000 rows, and how often it narrows and sorts:
 /// a key press in the search, a key on the list, a scroll, and a rebuild by a poll that brought
 /// the same rows. Prints the numbers; asserts how many times the rows were narrowed.
@@ -157,10 +159,7 @@ void main() {
         'a key press in the search (x1)',
         counts,
         () async {
-          await tester.enterText(
-            find.byKey(const ValueKey('table-search')),
-            'agent 1',
-          );
+          await tester.enterText(find.byType(SearchField), 'agent 1');
           await tester.pump(const Duration(milliseconds: 400));
           await tester.pump();
         },

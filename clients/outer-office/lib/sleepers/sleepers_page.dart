@@ -18,6 +18,10 @@ import '../widgets/oo_phone.dart';
 import 'sleeper_summary.dart';
 import '../widgets/oo_inline.dart';
 
+import 'package:caney/shell.dart' show ItemBrief, ItemTone, ToolButton;
+
+import '../widgets/oo_list_bar.dart';
+
 /// One Sleeper of one Operation, as a row.
 typedef SleeperRow = (String operation, SleeperSummary sleeper);
 
@@ -200,21 +204,28 @@ class _SleepersPageState extends State<SleepersPage> {
       for (final row in _rows)
         if (named == null || row.$2.name == named) row,
     ];
-    return OoToolPage(
-      table: rows.isNotEmpty,
-      tools: OoPageTools(
-        route: widget.route,
-        onRoute: widget.onRoute,
-        scope: scope,
-        narrower: const ['sleeper'],
-        own: const ['trigger'],
-        refresh: ('Refresh Sleepers', () => unawaited(_load())),
+    final tools = [
+      ...ooScopeTools(scope, widget.onRoute, const ['sleeper']),
+      ToolButton(
+        icon: Icons.refresh,
+        tooltip: 'Refresh Sleepers',
+        onPressed: () => unawaited(_load()),
       ),
+    ];
+    return OoListPage(
+      bar: rows.isNotEmpty
+          ? null
+          : OoListBar<void>(
+              route: widget.route,
+              onRoute: widget.onRoute,
+              searchable: false,
+              tools: tools,
+            ),
       notes: [
         if (_failed.isNotEmpty && (shown.length > 1 || rows.isNotEmpty))
           OoReadFailures(failed: _failed, several: shown.length > 1),
       ],
-      body: scope.unreadable
+      body: (context) => scope.unreadable
           ? Center(
               child: Text(
                 "Operation ${OperationNames.of('${widget.route['operation_id']}')}'s "
@@ -245,6 +256,7 @@ class _SleepersPageState extends State<SleepersPage> {
               rows: rows,
               rowId: (row) => '${row.$1}/${row.$2.name}',
               noun: 'Sleepers',
+              tools: tools,
               route: widget.route,
               fieldChoices: [
                 (
@@ -275,12 +287,14 @@ class _SleepersPageState extends State<SleepersPage> {
     );
   }
 
-  OoBrief _brief(BuildContext context, SleeperRow row) {
+  ItemBrief _brief(BuildContext context, SleeperRow row) {
     final sleeper = row.$2;
-    return OoBrief(
+    return ItemBrief(
       name: sleeper.name,
       sign: const OoIcon(OoIconName.sleeper),
       wrong: sleeper.enabled ? null : 'Stopped by an operator',
+      // A person's choice, which asks for nothing.
+      tone: ItemTone.muted,
       rest: [
         sleeper.triggerWords,
         if (sleeper.enabled && sleeper.trigger != 'event')

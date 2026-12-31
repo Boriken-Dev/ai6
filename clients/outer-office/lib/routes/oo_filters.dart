@@ -1,4 +1,5 @@
-import 'package:caney/shell.dart' show KeptAlive, ShellTab, TabStrip;
+import 'package:caney/shell.dart'
+    show KeptAlive, ShellMenuItem, ShellTab, TabStrip, ToolMenu;
 import 'package:material_ui/material_ui.dart';
 
 import '../shell/operation_names.dart';
@@ -36,62 +37,35 @@ const _labels = {
   'classification': 'Classification',
   'report_kind': 'Kind',
   'priority': 'Priority',
+  'sleeper': 'Sleeper',
 };
 
 /// A field's value as a person reads it: an Operation by its name, anything else as it is.
 String _valueWords(String field, String value) =>
     field == 'operation_id' ? OperationNames.of(value) : value;
 
+/// The name of route field [field]; a name that is no field stays as it is.
+String routeFieldName(String field) => _labels[field] ?? field;
+
+/// A field's value as a person reads it.
+String routeValueWords(String field, String value) => _valueWords(field, value);
+
+/// The doors a Missions route asks by, whose chips name the door and not the field.
+const routeDoors = {
+  ('mine', 'true'): 'Mine',
+  ('via', 'moneypenny'): 'Queued by Moneypenny',
+  ('via', 'assistant'): 'Queued by an assistant',
+};
+
+/// A chosen value as its chip says it. [field] is a route field, or already its label.
+String routeChipWords(String field, String value) =>
+    routeDoors[(field, value)] ??
+    '${routeFieldName(field)}: ${_valueWords(field, value)}';
+
 /// Field [key] of [route] as a chip says it, such as `State: failed, blocked`.
 String routeFieldLabel(OoRoute route, String key) =>
     '${key == 'tab' ? 'Tab' : _labels[key] ?? key}: '
     '${key == 'state' && route.states.isNotEmpty ? route.states.join(', ') : _valueWords(key, '${route[key]}')}';
-
-/// Every filter of [route] as a removable chip, and "Clear filters"; nothing when the route
-/// has none. The tab is not a filter.
-class OoFilterBar extends StatelessWidget {
-  const OoFilterBar({
-    required this.route,
-    required this.onRoute,
-    this.padding = const EdgeInsets.fromLTRB(24, 0, 24, 8),
-    this.only,
-    super.key,
-  });
-
-  /// The fields to show, when a table shows the others itself.
-  final List<String>? only;
-
-  final OoRoute route;
-  final ValueChanged<OoRoute> onRoute;
-  final EdgeInsetsGeometry padding;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!route.filtered) return const SizedBox.shrink();
-    return Padding(
-      padding: padding,
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          for (final key in route.keys)
-            if (only?.contains(key) ?? (key != 'tab' && key != 'section'))
-              InputChip(
-                key: ValueKey('filter-$key'),
-                label: Text(routeFieldLabel(route, key)),
-                onDeleted: () => onRoute(route.without(key)),
-                deleteButtonTooltipMessage: 'Remove this filter',
-              ),
-          TextButton(
-            onPressed: () => onRoute(route.cleared),
-            child: const Text('Clear filters'),
-          ),
-        ],
-      ),
-    );
-  }
-}
 
 /// The sort and order of a Missions or Runs route, as a menu.
 class OoSortMenu extends StatelessWidget {
@@ -121,26 +95,30 @@ class OoSortMenu extends StatelessWidget {
   };
 
   @override
-  Widget build(BuildContext context) => PopupMenuButton<(String?, String?)>(
+  Widget build(BuildContext context) => ToolMenu(
+    icon: Icons.sort,
     tooltip: 'Sort',
-    icon: const Icon(Icons.sort),
-    onSelected: (choice) => onRoute(
-      route.withField('sort', choice.$1).withField('order', choice.$2),
-    ),
-    itemBuilder: (context) => [
-      PopupMenuItem(value: (null, null), child: Text(defaultLabel)),
-      for (final sort in routeWords(route.page, 'sort')) ...[
-        PopupMenuItem(
-          value: (sort, 'asc'),
-          child: Text('${_labels[sort] ?? sort}, ascending'),
-        ),
-        PopupMenuItem(
-          value: (sort, 'desc'),
-          child: Text('${_labels[sort] ?? sort}, descending'),
-        ),
-      ],
+    items: () => [
+      _item(defaultLabel, null, null),
+      for (final sort in routeWords(route.page, 'sort'))
+        for (final order in const ['asc', 'desc'])
+          _item(
+            '${_labels[sort] ?? sort}, '
+            '${order == 'asc' ? 'ascending' : 'descending'}',
+            sort,
+            order,
+          ),
     ],
   );
+
+  ShellMenuItem _item(String label, String? sort, String? order) =>
+      ShellMenuItem(
+        label: label,
+        checked:
+            route.sort == sort && (sort == null || route['order'] == order),
+        onPressed: () =>
+            onRoute(route.withField('sort', sort).withField('order', order)),
+      );
 }
 
 /// A page made of [tabs], each an id, a label and its body, showing the tab whose id is
@@ -240,93 +218,3 @@ class _OoTabsState extends State<OoTabs> {
 
 /// One field a page can narrow by, with the values its rows hold.
 typedef OoFilterChoice = ({String field, List<String> values});
-
-/// The fields of [choices] the page can still narrow by (the route holds no value for them, and the
-/// shown rows hold some), each as a menu entry listing its values; choosing one writes it to the
-/// route. Empty when there is nothing to offer. The one "Add filter" menu of a page is made of
-/// these, whether it is [OoAddFilter] or a table's own (`OoDataTable.fieldChoices`).
-List<Widget> addFilterEntries({
-  required OoRoute route,
-  required ValueChanged<OoRoute> onRoute,
-  required List<OoFilterChoice> choices,
-}) => [
-  for (final choice in choices)
-    if (route[choice.field] == null && choice.values.isNotEmpty)
-      SubmenuButton(
-        menuChildren: [
-          for (final value in ({...choice.values}.toList()..sort()))
-            MenuItemButton(
-              onPressed: () => onRoute(route.withField(choice.field, value)),
-              child: Text(_valueWords(choice.field, value)),
-            ),
-        ],
-        child: Text(_labels[choice.field] ?? choice.field),
-      ),
-];
-
-/// "Add filter": each field the page can narrow by and is not narrowed by yet, with the values
-/// the shown rows hold; choosing one writes it to the route, where [OoFilterBar] shows it as a
-/// chip. Nothing when there is nothing to offer.
-class OoAddFilter extends StatelessWidget {
-  const OoAddFilter({
-    required this.route,
-    required this.onRoute,
-    required this.choices,
-    this.compact = false,
-    super.key,
-  });
-
-  /// Only its icon, for a phone.
-  final bool compact;
-
-  final OoRoute route;
-  final ValueChanged<OoRoute> onRoute;
-  final List<OoFilterChoice> choices;
-
-  @override
-  Widget build(BuildContext context) {
-    final entries = addFilterEntries(
-      route: route,
-      onRoute: onRoute,
-      choices: choices,
-    );
-    if (entries.isEmpty) return const SizedBox.shrink();
-    return OoFilterMenu(compact: compact, menuChildren: entries);
-  }
-}
-
-/// The button of the "Add filter" menu, or its icon alone where it is [compact].
-class OoFilterMenu extends StatelessWidget {
-  const OoFilterMenu({
-    required this.menuChildren,
-    this.compact = false,
-    this.buttonKey,
-    super.key,
-  });
-
-  final List<Widget> menuChildren;
-  final bool compact;
-  final Key? buttonKey;
-
-  @override
-  Widget build(BuildContext context) => MenuAnchor(
-    menuChildren: menuChildren,
-    builder: (context, controller, _) {
-      void press() =>
-          controller.isOpen ? controller.close() : controller.open();
-      return compact
-          ? IconButton(
-              key: buttonKey,
-              tooltip: 'Add filter',
-              onPressed: press,
-              icon: const Icon(Icons.filter_list),
-            )
-          : TextButton.icon(
-              key: buttonKey,
-              onPressed: press,
-              icon: const Icon(Icons.filter_list),
-              label: const Text('Add filter'),
-            );
-    },
-  );
-}

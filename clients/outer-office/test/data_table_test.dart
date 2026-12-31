@@ -1,3 +1,4 @@
+import 'package:caney/shell.dart' show SearchField, TableFilterBar;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -212,7 +213,8 @@ void main() {
       ),
     );
     expect(listedRows(tester), ['008', '007', '0011']);
-    expect(find.text('Handler: claude, codex'), findsOneWidget);
+    expect(find.text('Handler: claude'), findsOneWidget);
+    expect(find.text('Handler: codex'), findsOneWidget);
   });
 
   testWidgets('a facet keeps several values at once and takes them off again', (
@@ -221,33 +223,26 @@ void main() {
     final routes = <OoRoute>[];
     await _show(tester, _Harness(onChange: routes.add));
 
-    await tester.tap(find.byKey(const ValueKey('add-filter')));
+    await tester.tap(_facet('handler'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(SubmenuButton, 'Handler'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('facet-handler-claude')).first);
+    await tester.tap(find.byKey(const ValueKey('claude')));
     await tester.pumpAndSettle();
     expect(listedRows(tester), ['007', '0011']);
 
-    // The filter is a chip now; its checklist takes more values.
-    await tester.tapAt(const Offset(5, 500));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('facet-chip-handler')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('facet-handler-acp')).first);
+    // The menu stays open for more values.
+    await tester.tap(find.byKey(const ValueKey('acp')));
     await tester.pumpAndSettle();
     expect(listedRows(tester), ['007', '0011', '006']);
     expect(routes.last['handler'], 'claude,acp');
-    expect(find.byKey(const ValueKey('table-count')), findsOneWidget);
     expect(find.text('3 of 4 agents'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('facet-handler-claude')).first);
+    await tester.tap(find.byKey(const ValueKey('claude')));
     await tester.pumpAndSettle();
     expect(listedRows(tester), ['006']);
 
     await tester.tapAt(const Offset(5, 500));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('clear-filters')));
+    await tester.tap(find.text('Clear filters'));
     await tester.pumpAndSettle();
     expect(listedRows(tester).length, 4);
   });
@@ -273,19 +268,13 @@ void main() {
   ) async {
     final routes = <OoRoute>[];
     await _show(tester, _Harness(onChange: routes.add));
-    await tester.enterText(
-      find.byKey(const ValueKey('table-search')),
-      'REVIEWER codex',
-    );
+    await tester.enterText(find.byType(SearchField), 'REVIEWER codex');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(listedRows(tester), ['008']);
     expect(routes.last['text'], 'REVIEWER codex');
 
-    await tester.enterText(
-      find.byKey(const ValueKey('table-search')),
-      'nobody',
-    );
+    await tester.enterText(find.byType(SearchField), 'nobody');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
     expect(find.text('No agents match these filters.'), findsOneWidget);
@@ -297,10 +286,11 @@ void main() {
       await _show(tester, const _Harness());
       await tester.sendKeyEvent(LogicalKeyboardKey.slash);
       await tester.pump();
-      final search = tester.widget<TextField>(
-        find.byKey(const ValueKey('table-search')),
+      expect(
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<SearchField>(),
+        isNotNull,
       );
-      expect(search.focusNode!.hasFocus, isTrue);
     },
   );
 
@@ -386,11 +376,7 @@ void main() {
     await tester.tap(find.text('Hold'));
     await tester.pumpAndSettle();
     expect(done.single, ['008', '0011']);
-    expect(
-      find.byKey(const ValueKey('bulk-bar')),
-      findsNothing,
-      reason: 'cleared once done',
-    );
+    expect(find.text('Hold'), findsNothing, reason: 'cleared once done');
   });
 
   testWidgets('the header checkbox selects every row that is shown', (
@@ -408,7 +394,7 @@ void main() {
     expect(find.text('2 selected'), findsOneWidget);
     await tester.tap(find.text('Clear selection'));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('bulk-bar')), findsNothing);
+    expect(find.text('2 selected'), findsNothing);
   });
 
   testWidgets('density, columns and the view are the person\'s to change', (
@@ -511,41 +497,51 @@ void _filterTests() {
     (field: 'agent', values: ['007', '008']),
   ];
 
-  testWidgets('a page\'s own fields are in the table\'s one Add filter', (
+  testWidgets('a page\'s own fields are facets of the table\'s one bar', (
     tester,
   ) async {
     final routes = <OoRoute>[];
     await _show(tester, _Harness(onChange: routes.add, fieldChoices: names));
-    expect(find.text('Add filter'), findsOneWidget);
+    expect(_facet('handler'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('add-filter')));
+    await tester.tap(_facet('agent'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(SubmenuButton, 'Handler'), findsOneWidget);
-    await tester.tap(find.widgetWithText(SubmenuButton, 'Agent'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(MenuItemButton, '008'));
+    // The menu comes before the rows, which are keyed by the same IDs.
+    await tester.tap(find.byKey(const ValueKey('008')).first);
     await tester.pumpAndSettle();
     expect(routes.last.toUri(), 'app:/agents?agent=008');
   });
 
-  testWidgets('a field a saved link already holds is not offered again', (
+  testWidgets('a field a saved link holds has its chip and takes another', (
     tester,
   ) async {
+    final routes = <OoRoute>[];
     final route = const OoRoute(OoPage.agents).withField('agent', '007');
-    await _show(tester, _Harness(route: route, fieldChoices: names));
-    await tester.tap(find.byKey(const ValueKey('add-filter')));
+    await _show(
+      tester,
+      _Harness(route: route, onChange: routes.add, fieldChoices: names),
+    );
+    expect(find.text('Agent: 007'), findsOneWidget);
+    await tester.tap(_facet('agent'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(SubmenuButton, 'Agent'), findsNothing);
-    expect(find.widgetWithText(SubmenuButton, 'Handler'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('008')).first);
+    await tester.pumpAndSettle();
+    expect(routes.last.toUri(), 'app:/agents?agent=008');
   });
 }
+
+/// The chip of facet [id] in the table's bar.
+Finder _facet(String id) => find.descendant(
+  of: find.byType(TableFilterBar<_Agent>),
+  matching: find.byKey(ValueKey(id)),
+);
 
 /// A table of [_agents] with an Actions column, in a window `width` wide.
 Future<OoRoute> _phone(
   WidgetTester tester,
   double width, {
   OoRoute route = const OoRoute(OoPage.agents),
-  List<Widget> leading = const [],
+  List<Widget> tools = const [],
 }) async {
   SharedPreferences.setMockInitialValues({});
   tester.view
@@ -578,7 +574,7 @@ Future<OoRoute> _phone(
             route: held,
             onRoute: (next) => setState(() => held = next),
             searchText: (row) => row.name,
-            leading: leading,
+            tools: tools,
             noun: 'agents',
           ),
         ),
@@ -597,13 +593,16 @@ void _narrowCardTests() {
     expect(rowOf('007'), findsOneWidget);
     expect(find.byKey(const ValueKey('density')), findsNothing);
     expect(find.byKey(const ValueKey('columns')), findsNothing);
-    expect(find.byKey(const ValueKey('sort-menu')), findsOneWidget);
+    expect(find.byTooltip('Sort'), findsOneWidget);
     expect(headerOf('Agent'), findsNothing, reason: 'no header under cards');
 
-    await tester.tap(find.byKey(const ValueKey('sort-menu')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('sort-done-desc')));
-    await tester.pumpAndSettle();
+    // Ascending, then descending, as a header does.
+    for (var press = 0; press < 2; press++) {
+      await tester.tap(find.byTooltip('Sort'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Done'));
+      await tester.pumpAndSettle();
+    }
     final order = [
       for (final name in ['007', '008', '0011', '006'])
         (name, tester.getTopLeft(rowOf(name)).dy),
@@ -618,7 +617,7 @@ void _narrowCardTests() {
     await _phone(tester, 1400);
     expect(find.byKey(const ValueKey('density')), findsOneWidget);
     expect(find.byKey(const ValueKey('columns')), findsOneWidget);
-    expect(find.byKey(const ValueKey('sort-menu')), findsNothing);
+    expect(find.byTooltip('Sort'), findsNothing);
   });
 
   testWidgets('a card is one per entry, its actions at its end', (
@@ -709,12 +708,12 @@ void _narrowCardTests() {
   });
 
   testWidgets(
-    'at 420 the count, the search, Add filter and the refresh share a row',
+    'at 420 the count, the search, Filters and the refresh share a row',
     (tester) async {
       await _phone(
         tester,
         420,
-        leading: [
+        tools: [
           IconButton(
             key: const ValueKey('refresh'),
             tooltip: 'Refresh',
@@ -723,11 +722,11 @@ void _narrowCardTests() {
           ),
         ],
       );
-      final search = tester.getRect(find.byKey(const ValueKey('open-search')));
-      final add = tester.getRect(find.byKey(const ValueKey('add-filter')));
+      final search = tester.getRect(find.byTooltip('Search'));
+      final filters = tester.getRect(find.byTooltip('Filters'));
       final refresh = tester.getRect(find.byKey(const ValueKey('refresh')));
-      final count = tester.getRect(find.byKey(const ValueKey('table-count')));
-      expect(add.center.dy, closeTo(search.center.dy, 4));
+      final count = tester.getRect(find.text('4 agents'));
+      expect(filters.center.dy, closeTo(search.center.dy, 4));
       expect(refresh.center.dy, closeTo(search.center.dy, 4));
       expect(count.center.dy, closeTo(search.center.dy, 4));
       expect(count.right, lessThanOrEqualTo(search.left));
@@ -746,7 +745,7 @@ void _narrowCardTests() {
         ),
       );
       expect(rowOf('008'), findsNothing);
-      expect(find.byKey(const ValueKey('facet-chip-handler')), findsOneWidget);
+      expect(find.text('Handler: claude'), findsOneWidget);
       final top = [
         for (final name in ['007', '0011'])
           (name, tester.getTopLeft(rowOf(name)).dy),

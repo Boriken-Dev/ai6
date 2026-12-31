@@ -23,6 +23,10 @@ import 'tasks_models.dart';
 import '../widgets/oo_copy.dart';
 import '../widgets/oo_phone.dart';
 
+import 'package:caney/shell.dart' show ToolButton;
+
+import '../widgets/oo_list_bar.dart';
+
 /// The label every card of an outside assistant's proposal carries.
 const proposedByAssistant = 'Proposed by your assistant, outside AI6';
 
@@ -383,11 +387,17 @@ class _TasksPageState extends State<TasksPage> {
           style: TextStyle(color: tokens.muted),
         ),
     ];
-    return OoToolPage(
-      tools: OoPageTools(
-        refresh: ('Refresh tasks', () => _loading ? null : _load()),
+    return OoListPage(
+      bar: OoListBar<void>(
+        tools: [
+          ToolButton(
+            icon: Icons.refresh,
+            tooltip: 'Refresh tasks',
+            onPressed: () => _loading ? null : _load(),
+          ),
+        ],
       ),
-      body: ListView(
+      body: (context) => ListView(
         padding: ooListPadding(context),
         children: [
           if (board.demo && !phone) const DemoBanner(),

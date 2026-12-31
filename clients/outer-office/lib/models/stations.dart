@@ -534,14 +534,15 @@ class StationTheatersTab extends StatelessWidget {
               ),
           ],
         );
-        return OoBriefCard(
-          brief: OoBrief(
+        return BriefCard(
+          id: 'theater-${station.stationId}-${theater.id}',
+          brief: ItemBrief(
             name: 'Theater ${theater.id}',
             sign: const OoIcon(OoIconName.theaters),
             wrong: theater.unavailable == null
                 ? null
                 : 'Unavailable: ${theater.unavailable}',
-            wrongColor: tokens.danger,
+            tone: ItemTone.danger,
             rest: ['Station ${station.stationId}', theater.description],
           ),
           wide: Card(

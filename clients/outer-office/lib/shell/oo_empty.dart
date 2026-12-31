@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:caney/shell.dart' show EmptyState;
+import 'package:caney/shell.dart' show EmptyState, HintButton;
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
@@ -103,7 +103,7 @@ class OoEmptyState extends StatelessWidget {
         children: [
           // A failure says why where it stands; what a page is for is one press away on a phone.
           if (onPhone(context) && !problem && body.isNotEmpty)
-            OoHint(body, about: title)
+            HintButton(about: title, text: withoutBackticks(body))
           else
             OoInline(
               body,
