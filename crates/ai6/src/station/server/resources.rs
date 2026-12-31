@@ -21,10 +21,8 @@ use crate::directorates::m::placement::PlacementRequest;
 use crate::directorates::registry::charges::ChargeControl;
 #[cfg(feature = "cables-mcp")]
 use crate::directorates::registry::charges::ChargeError;
-#[cfg(feature = "cables-mcp")]
-use crate::directorates::registry::control_note::ResourceNote;
 pub(super) use crate::directorates::registry::control_note::{Provided, ProvidedPlace};
-use crate::directorates::registry::control_note::{ResourceAnswer, ResourceRequest};
+use crate::directorates::registry::control_note::{ResourceAnswer, ResourceNote, ResourceRequest};
 
 /// What a request may ask for.
 pub(super) const KINDS: [&str; 4] = ["agent", "theater", "account", "capacity"];
