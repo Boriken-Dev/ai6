@@ -3049,13 +3049,14 @@ pub(crate) fn apply_event(
         data: None,
     };
     match event.kind {
-        AssistantEventKind::Text if !text.trim().is_empty() => {
+        AssistantEventKind::Text if !text.is_empty() => {
             // The pieces one answer arrives in are one entry, until a tool or another entry
-            // comes between them.
-            if !(conversation.answered && conversation.append_to_last(&text)) {
+            // comes between them. White space alone goes on with an entry and never starts one.
+            let appended = conversation.answered && conversation.append_to_last(&text);
+            if !appended && !text.trim().is_empty() {
                 conversation.push(entry(Role::Moneypenny, text), max_entries);
+                conversation.answered = true;
             }
-            conversation.answered = true;
         }
         AssistantEventKind::Tool => {
             let tools = event.tools.join(", ");

@@ -7228,7 +7228,7 @@ fn the_deltas_of_one_answer_are_one_entry_until_a_tool_comes_between() {
     let mut conversation = Conversation::new("c".into(), "p".into(), "t".into(), 1.0, 256);
     let said =
         |kind: AssistantEventKind, text: &str| AssistantEvent::new(kind, Some(text.to_owned()));
-    for delta in ["Hel", "lo ", "there"] {
+    for delta in ["\n", "Hel", "lo ", "there", "\n\n", "Bye"] {
         apply_event(
             &mut conversation,
             &said(AssistantEventKind::Text, delta),
@@ -7236,11 +7236,16 @@ fn the_deltas_of_one_answer_are_one_entry_until_a_tool_comes_between() {
         );
     }
     assert_eq!(conversation.entries.len(), 1, "{:?}", conversation.entries);
-    assert_eq!(conversation.entries[0].text, "Hello there");
+    assert_eq!(conversation.entries[0].text, "Hello there\n\nBye");
 
     apply_event(
         &mut conversation,
         &said(AssistantEventKind::Tool, ""),
+        bounds,
+    );
+    apply_event(
+        &mut conversation,
+        &said(AssistantEventKind::Text, "\n\n"),
         bounds,
     );
     apply_event(

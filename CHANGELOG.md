@@ -244,6 +244,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - **Removing an account removes the key typed for it.** The key a person typed into **Add account** stayed in the Vault, named by
   nothing.
+- **An answer in the chat keeps its paragraph breaks** when the harness sends the break as a piece of its own.
 - **A renewed login is kept though its file names its account differently or not at all.** The Station threw the renewed copy away
   and kept the used-up one, so the account had to be signed in to again.
 - **Saving a configuration record checks its policy once,** not once for each charge and each rule.
