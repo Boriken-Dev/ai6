@@ -75,11 +75,63 @@ impl Target {
     }
 }
 
-/// Attaches through the gateway at `server` (an `http` or `https` origin) with `hello` (see
-/// [`Target::hello`]), reading
+/// The stream of a WebSocket to the gateway, with TLS or without.
+pub(crate) trait Stream: AsyncRead + AsyncWrite + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Unpin> Stream for T {}
+
+/// An open WebSocket to the gateway.
+pub(crate) type Socket = WebSocketStream<Box<dyn Stream>>;
+
+/// Opens the WebSocket at `path` of the gateway at `server` (an `http` or `https` origin), each step
+/// within `limit`. Uses the HTTP client's trust and client certificate selection for `https`.
+pub(crate) async fn connect(
+    server: &Url,
+    tls: Arc<rustls::ClientConfig>,
+    path: &str,
+    limit: Option<Duration>,
+) -> Result<Socket, String> {
+    let secure = server.scheme() == "https";
+    let host = server
+        .host_str()
+        .map(|host| host.trim_matches(['[', ']']).to_owned())
+        .ok_or_else(|| "Universal Exports URL has no host".to_owned())?;
+    let port = server
+        .port_or_known_default()
+        .ok_or_else(|| "Universal Exports URL has no port".to_owned())?;
+    let address = format!(
+        "{}://{}/{path}",
+        if secure { "wss" } else { "ws" },
+        server.authority()
+    );
+    let unreachable = || "could not contact Universal Exports".to_owned();
+
+    let tcp = within(limit, TcpStream::connect((host.as_str(), port)))
+        .await
+        .map_err(|_| unreachable())?
+        .map_err(|_| unreachable())?;
+    let stream: Box<dyn Stream> = if secure {
+        let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host)
+            .map_err(|_| "Universal Exports URL has an invalid host name".to_owned())?;
+        let connector = tokio_rustls::TlsConnector::from(tls);
+        let stream = within(limit, connector.connect(name, tcp))
+            .await
+            .map_err(|_| unreachable())?
+            .map_err(|_| "could not establish a TLS connection to Universal Exports".to_owned())?;
+        Box::new(stream)
+    } else {
+        Box::new(tcp)
+    };
+    let (socket, _) = within(limit, client_async(address.as_str(), stream))
+        .await
+        .map_err(|_| unreachable())?
+        .map_err(|_| unreachable())?;
+    Ok(socket)
+}
+
+/// Attaches through the gateway at `server` with `hello` (see [`Target::hello`]), reading
 /// the person's lines from `input` and printing what the Run shows to `out`; the gateway's
-/// refusals of a request go to `err`. Uses the HTTP client's trust and client certificate
-/// selection for `https`.
+/// refusals of a request go to `err`.
 ///
 /// Returns when the person detaches or the Run closes; an error when the gateway refuses the
 /// attachment or the connection ends without either.
@@ -97,45 +149,8 @@ where
     O: Write,
     E: Write,
 {
-    let secure = server.scheme() == "https";
-    let host = server
-        .host_str()
-        .map(|host| host.trim_matches(['[', ']']).to_owned())
-        .ok_or_else(|| "Universal Exports URL has no host".to_owned())?;
-    let port = server
-        .port_or_known_default()
-        .ok_or_else(|| "Universal Exports URL has no port".to_owned())?;
-    let address = format!(
-        "{}://{}/v1/socket/attach",
-        if secure { "wss" } else { "ws" },
-        server.authority()
-    );
-    let unreachable = || "could not contact Universal Exports".to_owned();
-
-    let tcp = within(waits.connect, TcpStream::connect((host.as_str(), port)))
-        .await
-        .map_err(|_| unreachable())?
-        .map_err(|_| unreachable())?;
-    if secure {
-        let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host)
-            .map_err(|_| "Universal Exports URL has an invalid host name".to_owned())?;
-        let connector = tokio_rustls::TlsConnector::from(tls);
-        let stream = within(waits.connect, connector.connect(name, tcp))
-            .await
-            .map_err(|_| unreachable())?
-            .map_err(|_| "could not establish a TLS connection to Universal Exports".to_owned())?;
-        let (socket, _) = within(waits.connect, client_async(address.as_str(), stream))
-            .await
-            .map_err(|_| unreachable())?
-            .map_err(|_| unreachable())?;
-        attachment(socket, hello, waits, input, out, err).await
-    } else {
-        let (socket, _) = within(waits.connect, client_async(address.as_str(), tcp))
-            .await
-            .map_err(|_| unreachable())?
-            .map_err(|_| unreachable())?;
-        attachment(socket, hello, waits, input, out, err).await
-    }
+    let socket = connect(server, tls, "v1/socket/attach", waits.connect).await?;
+    attachment(socket, hello, waits, input, out, err).await
 }
 
 /// The conversation over an open WebSocket: the hello, then frames out and lines in.

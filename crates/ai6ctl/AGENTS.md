@@ -144,6 +144,18 @@ the policy asks for after it comes from `UNEX_CODE` or standard input, as for `l
   login). A change that needs a Station holding the login is queued (202) and made at its next
   check-in. `ai6ctl pools` also lists the logins' standing after the table: Stations, end, renewal,
   lease holder, last result, changes waiting and what a person must run.
+- `ai6ctl pools login [SERVICE]` reads `/v1/user/sign-in/services` and holds `/v1/socket/sign-in`. Without SERVICE it lists the
+  services. It prints the page's address on a line of its own, then the code to type there; asks what the method and its forms
+  ask (a secret without echo); and ends with one line: `added: account A of pool P, on …` or `signed in again: …`. Defaults:
+  the first method that can be used, the service's own pool and account names, every certified Station, the Operations whose
+  pools the person manages (`--operation '*'` for every one). Not at a terminal, or with `--json`, it asks nobody: `--input
+  NAME=VALUE` answers, `--secret-stdin` reads one line for each secret, and what is missing is named, the sign-in cancelled
+  and the exit status 1. `--json` prints one object a line, told apart by `step`: `service`, `started`, `said`, `page`,
+  `ask`, `done`, `cancelled`, `failed`, `refused`. Ctrl+C cancels at the Station and exits 130; when the connection drops the
+  sign-in goes on there.
+- `ai6ctl pools rename <POOL> [ACCOUNT] --to <NAME>` and `pools move <POOL> <ACCOUNT> <TO_POOL>` post `/v1/user/pools/{pool}[/{account}]/rename`.
+  `pools remove <POOL>` deletes the pool's record with its logins; with ACCOUNT it forgets the login first, then saves the pool
+  without the account (a pool's last account takes the pool along). All name `config.manage` on `config:pool` when refused.
 - `ai6ctl login --first-start` signs in the account that runs a first-start gateway without a password (see Gotchas). `ai6ctl login --name NAME [--password-file FILE] [--recovery] [--output FILE]` signs in at `POST /v1/auth/login` and
   prints the token (the only thing on standard output). The password is `UNEX_PASSWORD`, the file's first line or the
   first line of standard input; on a `202` it asks for a code (`UNEX_CODE`, else the next line; `--recovery`
