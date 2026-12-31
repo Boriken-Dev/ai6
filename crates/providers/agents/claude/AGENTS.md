@@ -581,6 +581,14 @@ until it has: the turn that was asked for ends as `completed`, `failed` or a lim
 gets no `result` and ends as `cancelled`. A Claude Code whose `init` does not name `msg_lifecycle_v1` says none of this,
 and every `result` ends a turn.
 
+## Words for a running turn
+
+`takes_mid_turn_messages()` is `true`. An `ai6::Steer` sent while a turn runs is written as a `user`
+line. Claude Code reads it between two steps, writing it back (`isReplay`), which is when the handler
+reports `ai6::TAKEN_EVENT`; the one `result` then answers both. With no step left, the first
+`result` comes before the replay: the handler reports it as `claude.turn_goes_on`, which ends
+nothing, and the turn ends at the `result` of the turn Claude Code runs for the words.
+
 ## Compacting and clearing a live Run
 
 `session_commands()` reports `compact` and `clear`. A message in `ai6::SessionCommand`'s form

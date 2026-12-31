@@ -335,6 +335,12 @@ impl AgentHandler for ClaudeHandler {
         Ok(ai6::HarnessStdio::Json)
     }
 
+    /// A `user` line written while a turn runs is read by Claude Code between two of its steps, or
+    /// run right after the turn when no step is left.
+    fn takes_mid_turn_messages(&self) -> Result<bool, ProviderError> {
+        Ok(true)
+    }
+
     /// `/compact` and `/clear` are slash commands Claude Code runs as user turns in stream-json
     /// input, in the process that holds the conversation.
     fn session_commands(&self) -> Result<ai6::SessionCommands, ProviderError> {

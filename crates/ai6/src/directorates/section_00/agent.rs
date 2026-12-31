@@ -806,6 +806,16 @@ pub trait AgentHandler: Send + Sync {
         Ok(HarnessStdio::Terminal)
     }
 
+    /// Whether a turn that is running takes more words: a [`Steer`] sent with
+    /// [`AgentSession::send_message`] while it runs reaches the model before the turn ends, and the
+    /// handler says so with [`TAKEN_EVENT`]. The default: it does not, and they wait for the next.
+    ///
+    /// [`Steer`]: super::steer::Steer
+    /// [`TAKEN_EVENT`]: super::steer::TAKEN_EVENT
+    fn takes_mid_turn_messages(&self) -> Result<bool, ProviderError> {
+        Ok(false)
+    }
+
     /// Whether the harness can run an assistant's interpreters inside its own sandbox on this
     /// Station, started with `environment` (as the Station would give it): `None` when it
     /// can, else why not, in a sentence. The default: it cannot.

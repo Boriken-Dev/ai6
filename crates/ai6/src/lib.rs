@@ -396,6 +396,7 @@ pub use directorates::section_00::session_command::{
     CLEARED_EVENT, COMPACT_FAILED_EVENT, COMPACTED_EVENT, SESSION_COMMAND_PREFIX, SessionChange,
     SessionCommand, SessionCommands,
 };
+pub use directorates::section_00::steer::{STEER_PREFIX, Steer, TAKEN_EVENT};
 pub use directorates::section_00::turn_facts::{
     Compaction, ModelSwitch, StopError, Subagent, TURN_FACTS_EVENT, TurnFacts,
 };

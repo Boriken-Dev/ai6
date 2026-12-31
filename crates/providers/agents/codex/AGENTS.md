@@ -440,6 +440,12 @@ The terminal is opened at `STREAM_COLS` (32767) columns and read with
 written and lines it breaks are read as the stream Codex wrote. A line that is not JSON is
 skipped while waiting for a reply, and is an event of kind `output` otherwise.
 
+## Words for a running turn
+
+`takes_mid_turn_messages()` is `true`. An `ai6::Steer` sent while a turn runs is a `turn/steer` of
+the turn `turn/started` named, and `ai6::TAKEN_EVENT` is reported once a `userMessage` item holds its
+words. With no turn running, or one Codex refuses, nothing is reported.
+
 ## Compacting a live thread
 
 `session_commands()` reports `compact` and `clear`. A message in `ai6::SessionCommand`'s form is a compaction

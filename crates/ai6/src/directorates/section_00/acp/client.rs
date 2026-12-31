@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::super::session_command::{SessionChange, SessionCommand};
+use super::super::steer::Steer;
 use super::{
     AcpMeta, EVENT_NOTIFICATION, EVENTS_CAPABILITY, Elicitor, EventAck, PermissionDecider,
     PermissionDecision, PermissionRequest, RESTRICTED_KINDS, RefuseAll, UNBOUNDED_MS,
@@ -30,6 +31,8 @@ use super::super::session_command::{CLEARED_EVENT, COMPACTED_EVENT};
 
 /// The method of the notification that acknowledges a runner's event.
 const ACK_NOTIFICATION: &str = "_ai6/ack";
+/// Words for the running turn, which are no `session/prompt` of their own.
+pub(super) const STEER_NOTIFICATION: &str = "_ai6/steer";
 
 /// How often a wait for the operation to start looks at the connection.
 const START_POLL: Duration = Duration::from_millis(50);
@@ -1070,6 +1073,19 @@ impl AgentSession for AcpRun {
         // carries out what it advertises (`compact`) and what ACP gives every client (a new
         // session on the same connection).
         let mut text = message.text;
+        // Sent beside the running prompt: a second one would answer for the turn when it failed.
+        if Steer::decode(&text).is_some() {
+            let Some(id) = self.run.id().filter(|_| self.events_capability) else {
+                return Ok(());
+            };
+            return self
+                .run
+                .notify(
+                    STEER_NOTIFICATION,
+                    serde_json::json!({"sessionId": id, "text": text}),
+                )
+                .map_err(|_| provider_error("the ACP connection is closed"));
+        }
         if !self.events_capability {
             match SessionCommand::parse(&text)
                 .map_err(|why| ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, &why))?

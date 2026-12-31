@@ -60,8 +60,24 @@ pub(super) fn on_a_theater(environment: &BTreeMap<String, String>) -> bool {
         .any(|name| name.starts_with("AI6_THEATER_"))
 }
 
+/// What the running turn was told on top of what began it.
+#[derive(Default)]
+struct Steering {
+    /// A turn is running.
+    open: bool,
+    /// The words written into it that Claude Code has not taken, as (ID, text).
+    waiting: Vec<(String, String)>,
+    /// How many of them waited when a `result` was last held over for them.
+    held_over: Option<usize>,
+}
+
+/// The kind of the event that stands for a `result` after which Claude Code still has words to take,
+/// which it runs as a turn of its own: the Run's turn goes on.
+const TURN_GOES_ON: &str = "claude.turn_goes_on";
+
 /// What a Run's reader thread and its caller share.
 pub(super) struct Shared {
+    steering: Mutex<Steering>,
     pub(super) events: Mutex<VecDeque<AgentEvent>>,
     arrived: Condvar,
     /// The provider ID, once Claude has reported it.
@@ -97,6 +113,7 @@ impl Shared {
         link: Arc<Link>,
     ) -> Self {
         Self {
+            steering: Mutex::default(),
             events: Mutex::new(VecDeque::new()),
             arrived: Condvar::new(),
             run_id: Mutex::new(None),
@@ -245,6 +262,9 @@ impl Shared {
             self.push(changed);
             return true;
         }
+        if kind == Some("user") && line.is_replay.copied() == Some(true) {
+            self.replayed(line);
+        }
         if matches!(kind, Some("user" | "control_response")) {
             return true;
         }
@@ -296,9 +316,54 @@ impl Shared {
         });
     }
 
+    /// Claude Code wrote a message back: words that waited are in the turn now.
+    fn replayed(&self, line: &StreamLine) {
+        let Some(said) = line.said() else {
+            return;
+        };
+        let taken = self.steering.lock().ok().and_then(|mut steering| {
+            let at = steering
+                .waiting
+                .iter()
+                .position(|(_, text)| *text == said)?;
+            Some(steering.waiting.remove(at).0)
+        });
+        if let Some(id) = taken {
+            self.push(event(ai6::TAKEN_EVENT, Some(id)));
+        }
+    }
+
+    /// Whether the turn goes on past the `result` that `end` came from, for words Claude Code has
+    /// not taken yet; else the turn is over. It goes on again only while it takes some of them.
+    fn goes_on(&self, end: &TurnEnd) -> bool {
+        let Ok(mut steering) = self.steering.lock() else {
+            return false;
+        };
+        let waiting = steering.waiting.len();
+        let goes_on = waiting > 0
+            && matches!(end, TurnEnd::Stopped { stop, .. } if *stop != Stop::Cancelled)
+            && steering.held_over.is_none_or(|before| waiting < before);
+        if goes_on {
+            steering.held_over = Some(waiting);
+        } else {
+            *steering = Steering::default();
+        }
+        goes_on
+    }
+
     /// Reports the turn that was asked for as the driver now says it ended: as its line said, but for a failure the
     /// plugin's `StopFailure` states as a limit (a billing or authentication failure, a context window).
     fn settle(&self, end: &TurnEnd) {
+        if self.goes_on(end) {
+            if let Some(Held { event, .. }) = self.take_held() {
+                self.push(AgentEvent {
+                    kind: TURN_GOES_ON.to_owned(),
+                    text: None,
+                    ..event
+                });
+            }
+            return;
+        }
         let Some(Held {
             event: failed,
             status,
@@ -366,6 +431,16 @@ impl Shared {
         false
     }
 
+    /// A prompt is about to begin a turn.
+    fn begins(&self) {
+        if let Ok(mut steering) = self.steering.lock() {
+            *steering = Steering {
+                open: true,
+                ..Steering::default()
+            };
+        }
+    }
+
     /// Takes what the driver tells of Claude Code.
     pub(super) fn tell(&self, told: ClaudeEvent) -> bool {
         match told {
@@ -425,6 +500,7 @@ impl ClaudeRun {
         if *command == SessionCommand::Clear {
             self.shared.clear_asked.store(true, Ordering::Release);
         }
+        self.shared.begins();
         match &self.session {
             Some(session) => session
                 .prompt(&[Content::Text(command_text(command))])
@@ -433,7 +509,29 @@ impl ClaudeRun {
         }
     }
 
+    /// Writes `steer` into the running turn. With none running, or when it cannot be written,
+    /// nothing is said of it and the Station gives it again.
+    fn steer(&self, steer: ai6::Steer) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        // Listed before it is written, so the `result` that follows is held over for it. The lock
+        // is not held while writing: the reader takes it under the driver's own.
+        match self.shared.steering.lock() {
+            Ok(mut steering) if steering.open => steering
+                .waiting
+                .push((steer.id.clone(), steer.text.clone())),
+            _ => return,
+        }
+        if session.prompt(&contents(&steer.text)).is_err()
+            && let Ok(mut steering) = self.shared.steering.lock()
+        {
+            steering.waiting.retain(|(id, _)| *id != steer.id);
+        }
+    }
+
     pub(super) fn send(&self, text: &str) -> Result<(), ProviderError> {
+        self.shared.begins();
         match &self.session {
             Some(session) => session
                 .prompt(&contents(text))
@@ -530,6 +628,10 @@ impl ai6::AgentSession for ClaudeRun {
     }
 
     fn send_message(&self, message: AgentMessage) -> Result<(), ProviderError> {
+        if let Some(steer) = ai6::Steer::decode(&message.text) {
+            self.steer(steer);
+            return Ok(());
+        }
         match SessionCommand::parse(&message.text)
             .map_err(|why| refuse(Status::GUATIAO_ERR_BAD_VALUE, why))?
         {
@@ -564,6 +666,10 @@ impl ai6::AgentSession for ClaudeRun {
     /// Stops the running turn with stream-json's `interrupt` control request, in the Agent
     /// SDK's shape; the `control_response` Claude answers with is read and dropped.
     fn interrupt(&self) -> Result<(), ProviderError> {
+        // The driver takes back what Claude Code has not started, so nothing is waited for.
+        if let Ok(mut steering) = self.shared.steering.lock() {
+            steering.waiting.clear();
+        }
         match &self.session {
             Some(session) => session
                 .interrupt()
@@ -829,4 +935,76 @@ pub(super) fn unexpected_blocks(line: &StreamLine) -> Vec<String> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod steering_tests {
+    use super::*;
+
+    /// A `user` line as Claude Code 2.1.358 writes a message back, taking it between two steps.
+    const REPLAY: &str = r#"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Reply TWO."}]},"parent_tool_use_id":null,"uuid":"8e8a6cda-08d8-47a2-aad6-6be01a7d8fff","isReplay":true}"#;
+
+    fn running() -> Shared {
+        let shared = Shared::new(None, None, Arc::new(Link::default()));
+        shared.begins();
+        shared
+            .steering
+            .lock()
+            .unwrap()
+            .waiting
+            .push(("1".to_owned(), "Reply TWO.".to_owned()));
+        shared
+    }
+
+    fn replay(shared: &Shared) {
+        let value: Value = serde_json::from_str(REPLAY).unwrap();
+        assert!(shared.line(&read_line(&value), || None, || None));
+    }
+
+    fn kinds(shared: &Shared) -> Vec<(String, Option<String>)> {
+        shared
+            .events
+            .lock()
+            .unwrap()
+            .drain(..)
+            .map(|event| (event.kind, event.text))
+            .collect()
+    }
+
+    fn end() -> TurnEnd {
+        TurnEnd::Stopped {
+            stop: Stop::EndTurn,
+            result: None,
+        }
+    }
+
+    #[test]
+    fn words_taken_between_two_steps_end_with_the_one_result() {
+        let shared = running();
+        replay(&shared);
+        assert_eq!(
+            kinds(&shared),
+            [(ai6::TAKEN_EVENT.to_owned(), Some("1".to_owned()))]
+        );
+        assert!(!shared.goes_on(&end()));
+    }
+
+    #[test]
+    fn words_still_waiting_at_a_result_hold_the_turn_over_for_the_next() {
+        let shared = running();
+        assert!(shared.goes_on(&end()));
+        replay(&shared);
+        assert!(!shared.goes_on(&end()));
+
+        // One that is never written back ends the turn at the second result.
+        let shared = running();
+        assert!(shared.goes_on(&end()));
+        assert!(!shared.goes_on(&end()));
+    }
+
+    #[test]
+    fn a_stopped_turn_waits_for_nothing() {
+        let shared = running();
+        assert!(!shared.goes_on(&TurnEnd::stopped(Stop::Cancelled)));
+    }
 }
