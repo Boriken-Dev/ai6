@@ -18,6 +18,7 @@ pub ai6_safehouse_git::GitConfig::branch: alloc::string::String
 pub ai6_safehouse_git::GitConfig::carry_bytes: u64
 pub ai6_safehouse_git::GitConfig::checkpoint_remote: core::option::Option<alloc::string::String>
 pub ai6_safehouse_git::GitConfig::checkpoint_secs: u64
+pub ai6_safehouse_git::GitConfig::copy_bytes: u64
 pub ai6_safehouse_git::GitConfig::git_timeout_ms: u64
 pub ai6_safehouse_git::GitConfig::isolate: bool
 pub ai6_safehouse_git::GitConfig::measure_every_ms: u64

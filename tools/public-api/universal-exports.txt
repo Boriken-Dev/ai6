@@ -115,6 +115,8 @@ pub universal_exports::relay::MailBody::HostAnswer
 pub universal_exports::relay::MailBody::HostAnswer::answer: ai6::wire::station_host::HostAnswer
 pub universal_exports::relay::MailBody::HubCommand
 pub universal_exports::relay::MailBody::HubCommand::command: ai6::directorates::section_00::hub::HubCommand
+pub universal_exports::relay::MailBody::LoginMoved
+pub universal_exports::relay::MailBody::LoginMoved::account: ai6::directorates::registry::accounts::AccountRef
 pub universal_exports::relay::MailBody::McpTools
 pub universal_exports::relay::MailBody::McpTools::request: ai6::directorates::q::mcp_listing::McpToolsRequest
 pub universal_exports::relay::MailBody::McpToolsAnswer
@@ -128,6 +130,12 @@ pub universal_exports::relay::MailBody::RunHave::last: u64
 pub universal_exports::relay::MailBody::RunHave::run: alloc::string::String
 pub universal_exports::relay::MailBody::RunWanted
 pub universal_exports::relay::MailBody::RunWanted::run: alloc::string::String
+pub universal_exports::relay::MailBody::SignInStart
+pub universal_exports::relay::MailBody::SignInStart::id: alloc::string::String
+pub universal_exports::relay::MailBody::SignInStart::order: universal_exports::relay::Sealed
+pub universal_exports::relay::MailBody::SignInWord
+pub universal_exports::relay::MailBody::SignInWord::id: alloc::string::String
+pub universal_exports::relay::MailBody::SignInWord::word: universal_exports::relay::Sealed
 pub universal_exports::relay::MailBody::SourceRead
 pub universal_exports::relay::MailBody::SourceRead::read: ai6_api::tracker::SourceRead
 pub universal_exports::relay::MailBody::SourceReadAnswer
@@ -209,6 +217,9 @@ pub fn universal_exports::relay::RelayStats::frames_reads(&self) -> u64
 pub fn universal_exports::relay::RelayStats::reads(&self) -> u64
 pub fn universal_exports::relay::RelayStats::refused(&self) -> u64
 pub fn universal_exports::relay::RelayStats::writes(&self) -> u64
+pub struct universal_exports::relay::Sealed(_)
+impl core::fmt::Debug for universal_exports::relay::Sealed
+pub fn universal_exports::relay::Sealed::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct universal_exports::relay::WatchGuard
 impl universal_exports::relay::WatchGuard
 pub async fn universal_exports::relay::WatchGuard::next(&mut self) -> core::option::Option<ai6::directorates::registry::gateway_relay::FrameRow>
@@ -358,6 +369,7 @@ pub universal_exports::BoardAccount::tokens_today: u64
 pub universal_exports::BoardAccount::usage_read: core::option::Option<universal_exports::BoardUsageRead>
 pub universal_exports::BoardAccount::windows: alloc::vec::Vec<universal_exports::BoardWindow>
 #[non_exhaustive] pub struct universal_exports::BoardLogin
+pub universal_exports::BoardLogin::every_station: bool
 pub universal_exports::BoardLogin::expires_at: core::option::Option<f64>
 pub universal_exports::BoardLogin::failures: u32
 pub universal_exports::BoardLogin::last_attempt_at: core::option::Option<f64>
