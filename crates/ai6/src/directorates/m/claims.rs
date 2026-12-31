@@ -92,7 +92,11 @@ impl Claims {
                         }
                     }
                     "wrote" | "written" | "saved" | "generated" | "added" => {
-                        if let Some(file) = file_after(&words, at) {
+                        // `added` is said of a name put in a list as much as of a file, so there
+                        // only one given with its folder is a claim.
+                        if let Some(file) = file_after(&words, at)
+                            && (found.lower != "added" || file.contains('/'))
+                        {
                             keep("file", &mut claims.files, file);
                         }
                     }
@@ -346,6 +350,12 @@ mod tests {
         assert_eq!(claims.files, ["docs/report.md", "out.txt"]);
         assert!(claims.commented);
         assert!(!read("no comment from me").commented);
+        assert_eq!(read("Added `docs/new.md`").files, ["docs/new.md"]);
+        assert!(
+            read("the test lists ten; added `windows_clipboard.rs`, `macos_sound.rs`")
+                .files
+                .is_empty()
+        );
     }
 
     #[test]
