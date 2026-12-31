@@ -2231,11 +2231,16 @@ mod tests {
             state
         };
         let (a, b) = (station("station-a"), station("station-b"));
-        let brief: Brief = serde_json::from_value(serde_json::json!({
+        let mut brief: Brief = serde_json::from_value(serde_json::json!({
             "title": "say every tick", "id": format!("masked-{}", std::process::id()),
             "source": "manual", "operation": "G", "agent": "007", "data": {"loadouts": ["007"]},
         }))
         .unwrap();
+        // One that nobody is known to have written is given no secret.
+        brief.provenance = Some(
+            crate::Provenance::new(crate::Origin::Operator, &brief, "universal-exports", 1)
+                .principal("person-m"),
+        );
         a.intake.submit_brief(&brief).unwrap();
         let mission_id = mission_id_for_brief(&brief).unwrap().to_string();
         publish_station_check_in(&a);
