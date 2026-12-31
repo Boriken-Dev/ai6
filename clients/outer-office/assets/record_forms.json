@@ -6789,13 +6789,22 @@
               "title": "Keep a reading of an account's usage for",
               "description": "Seconds a reading of an account's usage stands: a request for the same account within it is answered from the reading, so a burst of asks reaches the provider once. 0 reads at every ask.",
               "default": 60.0
+            },
+            "every": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Check each account's usage every",
+              "description": "Seconds between the timed readings of each account a Station holds, by one Station for each account: it frees an account whose allowance is back and finds a login the service no longer takes. An account that can only be read during a turn is left out. 0 reads none on a timer.",
+              "default": 900.0
             }
           },
           "additionalProperties": false,
           "title": "Account usage",
-          "description": "`[roster.usage]`: how long a reading of a pool account's usage stands.",
+          "description": "`[roster.usage]`: how often a pool account's usage is read and how long a reading stands.",
           "default": {
-            "keep": 60.0
+            "keep": 60.0,
+            "every": 900.0
           }
         },
         "model_check": {
@@ -18214,6 +18223,35 @@
           "format": "seconds",
           "title": "Lifetime when none is asked",
           "description": "The lifetime of a Cable that asks for none."
+        },
+        "max_wait": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "seconds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "format": "seconds",
+          "title": "Longest wait for a Cable",
+          "description": "The longest one inbox read waits. Codex, Antigravity CLI and Claude Code are told to keep the call open that long; another harness keeps its own limit."
         },
         "cross_operation": {
           "anyOf": [

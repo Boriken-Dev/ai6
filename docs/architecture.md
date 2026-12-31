@@ -130,7 +130,10 @@ past the retention, is a new Cable. Nothing else removes a Cable; the build befo
 An `agent` recipient is unicast. `station`, `theater`, `global` and named `channel`
 recipients are broadcasts with bounded audiences resolved by the relay at acceptance.
 An `operation` recipient reaches the Agents of one Operation and of the Operations under it;
-each receiver needs a receive grant on its Operation or an ancestor's. Station delivery
+each receiver needs a receive grant on its Operation or an ancestor's, and the Operation's charge
+is reached whether or not its Run is live. A broadcast never comes back to the Run that sent it,
+and its answer goes back to the asker alone on the grants that carried the question
+([Cables](cables.md#a-reply-to-a-broadcast)). Station delivery
 requires Station membership and a send grant. Theater and custom
 channel delivery require explicit grants for each sender and receiver; Global requires
 an exceptional explicit grant and is never a default. The relay rechecks receiver policy
@@ -194,7 +197,8 @@ peer may do only what its principal may (`cable.send`, `cable.read`), and the re
 name it as `a2a:<peer>`. An A2A Task is the peer's Cable (its ID is the Cable ID) and its context
 the Cable conversation; neither is a **Mission ID** (a unit of work that can group multiple
 Runs) or a provider-issued **Run ID** (one resumable agent run). Inbox
-delivery is by polling through `read_cables` at agent-selected checkpoints, and a Station
+delivery is by polling through `read_cables` at agent-selected checkpoints, or by waiting in one
+call with its `wait_seconds` ([Cables](cables.md#waiting-for-an-answer)), and a Station
 also starts a turn with a Cable in a live Run that is waiting at a prompt, unless its Agent has
 `wake_on_cable = false`; a Cable to an Agent with no Run waits for the brief of its next
 ([Cables](cables.md#a-cable-that-finds-nobody-at-the-prompt)).

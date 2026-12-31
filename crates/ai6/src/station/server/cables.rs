@@ -173,7 +173,7 @@ pub(super) fn cable_endpoints(
 
 /// Where a Cable waits when its addressee has no live Run: the Agent `target` names in each
 /// Operation it serves, or for the Operation it names (its coordinating role) the Agent of its
-/// charge or, with no charge, its 00 Agents.
+/// charge, marked as the charge, or with no charge its 00 Agents.
 pub(super) fn cable_residents(
     roster: &Roster,
     station: &str,
@@ -239,6 +239,9 @@ pub(super) fn cable_residents(
                         .or_else(|_| roster.agent(None, &charge.settings.agent))
                     {
                         serve(operation, &agent);
+                    }
+                    for endpoint in &mut found {
+                        *endpoint = endpoint.clone().into_builder().charge().build();
                     }
                 } else {
                     for agent in roster

@@ -1693,7 +1693,10 @@ The `cables` record takes `grants`, `inbound` and `channels`, and the relay's li
 `scope_burst` (per target scope, 10 and 50), `body_bytes` (UTF-8 bytes of a Cable's body,
 16 KiB; `"none"` takes the bound away), `max_ttl` (the longest lifetime a sender may ask for,
 in seconds, 86,400; `"none"` for no bound) and `default_ttl` (the lifetime of a Cable that
-asks for none, 900, within `max_ttl`). Each must be positive. Universal Exports reads
+asks for none, 900, within `max_ttl`). Each must be positive. `max_wait` (seconds, 300;
+`"none"` for no bound; 0 waits for nothing) is the longest one `read_cables` with
+`wait_seconds` waits, and what the harnesses' own tool limits are raised for
+([Waiting for an answer](cables.md#waiting-for-an-answer)). Universal Exports reads
 `body_bytes` and `default_ttl` when it starts, to refuse a Cable Moneypenny proposes with a
 longer body and to tell the person how long one that names no lifetime lasts.
 `cross_operation` says what it takes for a Cable to reach another Operation: `"compartments"`, the

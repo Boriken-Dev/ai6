@@ -2492,9 +2492,7 @@ fn app_server_argv(
                 "-c".to_owned(),
                 format!("mcp_servers.{server}.default_tools_approval_mode=\"approve\""),
             ]);
-            if server == "ai6-theater"
-                && let Some(seconds) = theater_tool_timeout_secs(environment)
-            {
+            if let Some(seconds) = tool_timeout_secs(environment, prefix) {
                 argv.extend([
                     "-c".to_owned(),
                     format!("mcp_servers.{server}.tool_timeout_sec={seconds}"),
@@ -2545,16 +2543,19 @@ fn web_search_setting(
     format!("web_search=\"{}\"", if live { "live" } else { "disabled" })
 }
 
-/// Seconds Codex's MCP client waits for a Theater tool call (its default is 60 s, which would end a
-/// longer `theater_run`): the Station's `AI6_THEATER_MCP_TIMEOUT_MS`, rounded up.
-fn theater_tool_timeout_secs(
+/// Seconds Codex's MCP client is to wait for a call of the server `prefix` names (its default is
+/// 60 s, which would end a longer `theater_run` or Cable wait): the Station's `PREFIX_TIMEOUT_MS`,
+/// rounded up. The Cable server's is set only when longer than the default.
+fn tool_timeout_secs(
     environment: &std::collections::BTreeMap<String, String>,
+    prefix: &str,
 ) -> Option<u64> {
     let millis: u64 = environment
-        .get("AI6_THEATER_MCP_TIMEOUT_MS")?
+        .get(&format!("{prefix}_TIMEOUT_MS"))?
         .parse()
         .ok()?;
-    Some(millis.div_ceil(1000).max(1))
+    let seconds = millis.div_ceil(1000).max(1);
+    (prefix == "AI6_THEATER_MCP" || seconds > 60).then_some(seconds)
 }
 
 /// The Theater tools a `desk` thread may not call: one runs a command, the other writes any path on

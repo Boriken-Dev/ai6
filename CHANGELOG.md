@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **An Agent waits for an answer in one call.** `read_cables` takes `wait_seconds` and answers as soon as a Cable not read before is there, else with an empty list when the time is up, and `reply_to` to hear only the answers to one Cable. The `cables` record's `max_wait` (300 seconds) caps a wait; AI6 raises Codex's, Antigravity CLI's and Claude Code's own tool limits for it.
+- **An Agent's question to an Operation is answered.** A reply to a Cable sent to an Operation, Station, Theater, channel or everyone goes on the grants that carried the question, to the Run that asked or else that Agent's next Run in the same Operation, and to nothing else. Such a Cable no longer comes back to the Run that sent it, and one sent to an Operation reaches its charge also while other Agents work there. A refused `reply_to_cable` says when the Cable expired or was never delivered to the Run.
 - **An answer is one line of the Run ledger, not one for each piece it streamed in.** The Station joins a Run's pieces for up to `[ledger] join_wait` (2 seconds) or `join_bytes` (16 KiB); a tool call, a permission, the end of a turn or Run and a Station's stop write them first. People attached to the Run get each piece as before. Rows already stored stay as they are.
 
 - **The Account Pools page is Accounts,** with the tabs Logins, Pools, Usage and Configuration. Each login and each pool has its own menu to add, edit, rename, move and remove it.
