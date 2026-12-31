@@ -144,7 +144,6 @@ pub fn coqui_db::records::Filter::ge(&str, impl core::convert::Into<coqui_db::Va
 pub fn coqui_db::records::Filter::gt(&str, impl core::convert::Into<coqui_db::Value>) -> Self
 pub fn coqui_db::records::Filter::in_list<V: core::convert::Into<coqui_db::Value>>(&str, impl core::iter::traits::collect::IntoIterator<Item = V>) -> Self
 pub fn coqui_db::records::Filter::in_query(&str, coqui_db::records::Query) -> Self
-pub fn coqui_db::records::Filter::in_select<V: core::convert::Into<coqui_db::Value>>(&str, &str, impl core::iter::traits::collect::IntoIterator<Item = V>) -> Self
 pub fn coqui_db::records::Filter::intersects(coqui_db::records::Area) -> Self
 pub fn coqui_db::records::Filter::is_null(&str) -> Self
 pub fn coqui_db::records::Filter::le(&str, impl core::convert::Into<coqui_db::Value>) -> Self
@@ -229,7 +228,6 @@ pub struct coqui_db::records::RecordSchemaBuilder
 impl coqui_db::records::RecordSchemaBuilder
 pub fn coqui_db::records::RecordSchemaBuilder::build(self) -> coqui_db::Result<coqui_db::records::RecordSchema>
 pub fn coqui_db::records::RecordSchemaBuilder::existing(self, i64, &[&str]) -> Self
-pub fn coqui_db::records::RecordSchemaBuilder::objects(self, coqui_db::Text) -> Self
 pub fn coqui_db::records::RecordSchemaBuilder::oldest(self, i64) -> Self
 pub fn coqui_db::records::RecordSchemaBuilder::require_hold(self) -> Self
 pub fn coqui_db::records::RecordSchemaBuilder::step(self, i64, coqui_db::records::Step) -> Self

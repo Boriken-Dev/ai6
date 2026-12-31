@@ -165,7 +165,7 @@ impl Passkeys {
         self.accounts
             .update_one(&account.name, |current| {
                 let gone = Ok((None, Judged::Gone));
-                let Some(current) = current else {
+                let Some(current) = current.filter(|current| !current.disabled) else {
                     return gone;
                 };
                 let mut next = current.clone();

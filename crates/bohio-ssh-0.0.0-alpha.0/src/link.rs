@@ -54,9 +54,11 @@ impl Rt {
             .unwrap_or_else(|| unreachable!("a runtime is taken only when it is dropped"))
     }
 
-    /// Runs `future` to its end on the calling thread, which must not be one of the runtime's.
+    /// Runs `future` to its end on the calling thread, which may be one of a host's own runtime but not of this one.
     pub(crate) fn block_on<F: Future>(&self, future: F) -> F::Output {
-        self.handle().block_on(future)
+        let handle = self.handle();
+        let _entered = handle.enter();
+        bohio_api::wait_for(tokio::task::unconstrained(future))
     }
 }
 
@@ -662,7 +664,8 @@ impl Link {
         lock(&self.keys.said).clear();
         let timeout = settings.connect_timeout;
         let asking = asking.map(Arc::as_ref);
-        let attempt = crate::asking::within(timeout, asking, async {
+        let agent = crate::asking::Stood::default();
+        let attempt = crate::asking::within(timeout, asking, &agent, async {
             let mut handle =
                 client::connect(config, (settings.host.as_str(), settings.port), handler)
                     .await
@@ -671,7 +674,7 @@ impl Link {
                             .clone()
                             .unwrap_or_else(|| error.to_string())
                     })?;
-            if let Err(why) = login(&mut handle, settings, &self.keys, asking).await {
+            if let Err(why) = login(&mut handle, settings, &self.keys, asking, &agent).await {
                 // A host that hung up may answer the next time; one that still listens has said no.
                 if let (Some(asking), false) = (asking, handle.is_closed()) {
                     asking.turned_away();
@@ -715,6 +718,7 @@ async fn login(
     settings: &Settings,
     keys: &HostKeys,
     asking: Option<&Asking>,
+    agent: &crate::asking::Stood,
 ) -> Result<(), String> {
     let user = settings.user.as_str();
     let mut tried: Vec<String> = Vec::new();
@@ -727,7 +731,7 @@ async fn login(
         .flatten()
         .flatten();
     if settings.agent {
-        match crate::agent::login(handle, user, rsa_hash).await {
+        match crate::agent::login(handle, settings, agent, rsa_hash).await {
             Ok(true) => return Ok(()),
             Ok(false) => tried.push("the agent's keys were refused".to_owned()),
             Err(why) => tried.push(format!("agent: {why}")),

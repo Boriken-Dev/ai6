@@ -1,4 +1,4 @@
-# bohio/crates/bohio-api at 1aa6bdbe2d7cb8ad6e87aef0984525d5f15329f7, with what it inherits written out.
+# bohio/crates/bohio-api at 02e35a6f2252a662c260f1d0f23cbba7f446f7e5, with what it inherits written out.
 test = [{ name = "contract", required-features = ["testing"] }]
 [package]
 name = "bohio-api"
@@ -20,19 +20,25 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 [features]
 testing = []
+shared-password = ["dep:tokio"]
 [dependencies]
 [dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
+rev = "59714ff29dde2e8a1213852ddb50d562cb200518"
 features = ["provider"]
+[dependencies.tokio]
+version = "1"
+default-features = false
+features = ["sync"]
+optional = true
 [dev-dependencies]
 [dev-dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
+rev = "59714ff29dde2e8a1213852ddb50d562cb200518"
 features = ["provider", "load"]
 [dev-dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
+rev = "59714ff29dde2e8a1213852ddb50d562cb200518"
 default-features = false
 features = ["json"]
 [lints]

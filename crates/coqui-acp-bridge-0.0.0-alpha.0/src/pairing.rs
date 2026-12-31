@@ -11,9 +11,9 @@ use std::time::{Duration, Instant};
 
 use cabuya::pairing;
 use coqui_peer::pair::{CodeAlphabet, Pin};
-use coqui_transport::{Channel as _, Failure};
+use coqui_transport::Channel as _;
 use coqui_transport_web::websocket::Frames;
-use coqui_transport_web::{Dialer as _, Kind, websocket};
+use coqui_transport_web::{Dialer as _, Kind, ListenFault, websocket};
 use url::Url;
 
 use crate::common::{
@@ -23,8 +23,6 @@ use crate::common::{
 
 /// Connections to one `pair-accept` at once.
 const MAX_PAIRING_RUNS: usize = 16;
-/// No browser sends this as its `Origin`, so a listener allowing only it takes only clients that send none: native programs.
-const NO_BROWSER: &str = "-";
 
 /// The arguments of `pair-accept`: where to wait, and who may use the PIN.
 #[derive(clap::Args, Clone, Debug)]
@@ -118,11 +116,7 @@ pub fn accept(args: &PairAccept) -> Result<u8, String> {
     let listener = websocket::Listener::builder(args.listen, server_tls_of(tls_config))
         .frames(Frames::Binary)
         .limits(unproven_limits())
-        .origins(if args.origins.is_empty() {
-            vec![NO_BROWSER.to_owned()]
-        } else {
-            args.origins.clone()
-        })
+        .origins(Some(args.origins.clone()))
         .admission(admission(&args.permit, &args.deny)?)
         .build()
         .map_err(|failure| failure.to_string())?;
@@ -160,9 +154,16 @@ pub fn accept(args: &PairAccept) -> Result<u8, String> {
             return Err("nobody paired in time".to_owned());
         }
         let pending = match listener.next(Some(Duration::from_millis(100))) {
-            Ok(pending) => pending,
-            Err(Failure::Timeout) => continue,
-            Err(failure) => return Err(failure.to_string()),
+            Ok(Some(pending)) => pending,
+            Ok(None) => continue,
+            Err(error) => match error.fault {
+                ListenFault::Connection => continue,
+                ListenFault::Resources => {
+                    thread::sleep(crate::common::ACCEPT_RETRY);
+                    continue;
+                }
+                ListenFault::Listener => return Err(format!("pairing listener failed: {}", error.failure)),
+            },
         };
         let Some(entered) = gate.enter() else {
             continue;

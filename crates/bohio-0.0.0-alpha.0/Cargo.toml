@@ -1,4 +1,4 @@
-# bohio/crates/bohio at 1aa6bdbe2d7cb8ad6e87aef0984525d5f15329f7, with what it inherits written out.
+# bohio/crates/bohio at 02e35a6f2252a662c260f1d0f23cbba7f446f7e5, with what it inherits written out.
 bin = [{ name = "bohio", path = "src/main.rs", required-features = ["cli"], doc = false }]
 test = [{ name = "gui", required-features = ["gui"] }, { name = "gui_presence", required-features = ["gui"] }, { name = "gui_helper", required-features = ["gui"] }, { name = "gui_stream", required-features = ["gui"] }, { name = "cli", required-features = ["cli"] }, { name = "embed", required-features = ["cli"] }, { name = "link", required-features = ["cli"] }, { name = "transports", required-features = ["cli"] }, { name = "windows", required-features = ["cli"] }, { name = "pairing", required-features = ["cli"] }, { name = "tools_gui", required-features = ["gui"] }, { name = "mcp", required-features = ["cli"] }, { name = "console", required-features = ["cli"] }, { name = "power_media", required-features = ["cli"] }, { name = "plugins", required-features = ["cli"] }, { name = "ssh", required-features = ["cli", "ssh"] }, { name = "gui_helper_exec", required-features = ["gui", "cli"] }]
 [package]
@@ -27,6 +27,9 @@ zstdmt = ["zstd", "bohio-transfer/zstdmt"]
 programs = ["node", "dep:guatiao-source-remote"]
 serial = ["node", "dep:bohio-serial"]
 ssh = ["node", "dep:bohio-ssh"]
+smb = ["node", "dep:bohio-smb"]
+winrm = ["node", "dep:bohio-winrm"]
+nt = ["node", "dep:bohio-nt"]
 cli = ["node", "programs", "dep:clap", "dep:tracing-subscriber", "dep:crossterm", "dep:crossterm_winapi", "dep:ctrlc", "dep:windows-service", "notify"]
 guacara = ["cli", "dep:guacara", "dep:guacara-providers"]
 gui = ["node", "dep:image", "dep:image-webp", "bohio-transfer/screen", "bohio-client/screen"]
@@ -44,28 +47,37 @@ optional = true
 [dependencies.bohio-ssh]
 path = "providers/ssh"
 optional = true
+[dependencies.bohio-smb]
+path = "providers/smb"
+optional = true
+[dependencies.bohio-winrm]
+path = "providers/winrm"
+optional = true
+[dependencies.bohio-nt]
+path = "providers/nt"
+optional = true
 [dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
+rev = "59714ff29dde2e8a1213852ddb50d562cb200518"
 features = ["provider"]
 [dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
+rev = "59714ff29dde2e8a1213852ddb50d562cb200518"
 default-features = false
 optional = true
 [dependencies.guatiao-source-remote]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
+rev = "59714ff29dde2e8a1213852ddb50d562cb200518"
 default-features = false
 optional = true
 [dependencies.guacara]
 git = "https://github.com/Boriken-Dev/guacara"
-rev = "b3f1597b866a8824a13748d0d7d23d1f833c6724"
+rev = "f354cd53f63bf9cbd29f7fd6661f0783383b38fb"
 features = ["http"]
 optional = true
 [dependencies.guacara-providers]
 git = "https://github.com/Boriken-Dev/guacara"
-rev = "b3f1597b866a8824a13748d0d7d23d1f833c6724"
+rev = "f354cd53f63bf9cbd29f7fd6661f0783383b38fb"
 features = ["file", "system", "bitwarden", "remote"]
 optional = true
 [dependencies.bohio-proto]
@@ -79,31 +91,31 @@ default-features = false
 optional = true
 [dependencies.coqui-transport]
 git = "https://github.com/Boriken-Dev/coqui-transport"
-rev = "c8b3829786393f89f34b892d223a394d9af1e7d1"
+rev = "294c3784e8f802c70fc050b250d6da5024b13b16"
 default-features = false
 features = ["process"]
 optional = true
 [dependencies.cabuya]
 git = "https://github.com/Boriken-Dev/cabuya"
-rev = "958a0b4f9a3c65eb849e90abfbd1a59344fa03fa"
+rev = "3a14c251fb7bb125a6e805ab30acce9545238caf"
 features = ["sealed", "forward", "tcp", "pipe", "websocket", "webtransport", "serial", "stdio"]
 optional = true
 [dependencies.coqui-peer]
 git = "https://github.com/Boriken-Dev/coqui-peer"
-rev = "5df8fa7f7c91fa7c06480087b1bd39d2d987f5b2"
+rev = "02f191f389a6f92e4cd000c18f2393216843b556"
 features = ["folder"]
 optional = true
 [dependencies.coqui-access]
 git = "https://github.com/Boriken-Dev/coqui-access"
-rev = "0b5a8d1f158f5b12e287941f40c72b8e8a90eb39"
+rev = "9fde5fa8de7cf2fe4d221813007737faa60d1bb4"
 optional = true
 [dependencies.coqui-access-acl]
 git = "https://github.com/Boriken-Dev/coqui-access"
-rev = "0b5a8d1f158f5b12e287941f40c72b8e8a90eb39"
+rev = "9fde5fa8de7cf2fe4d221813007737faa60d1bb4"
 optional = true
 [dependencies.coqui-transport-pipe]
 git = "https://github.com/Boriken-Dev/coqui-transport-pipe"
-rev = "6828cf7f8ef78bbf00eb308152dc44daa6d9a8b8"
+rev = "73dd923ff72140a09eac79bb6a684701579797e7"
 features = ["channel"]
 optional = true
 [dependencies.rustls]
@@ -343,7 +355,7 @@ default-features = false
 features = ["crypto", "pem", "ring"]
 [dev-dependencies.coqui-peer-tls]
 git = "https://github.com/Boriken-Dev/coqui-peer-tls"
-rev = "54284147fd7202742c5091e471a7851e5bf5cb94"
+rev = "f49e881ecbf1845ff141d29b209048bfffd3544f"
 features = ["generate", "platform-roots"]
 [dev-dependencies.time]
 version = "0.3"

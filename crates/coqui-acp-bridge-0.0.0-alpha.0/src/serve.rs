@@ -23,7 +23,7 @@ use coqui_peer::{PeerId, TrustStore};
 use coqui_peer_tls as tls;
 use coqui_transport::{Channel, Failure};
 use coqui_transport_web::websocket::Frames;
-use coqui_transport_web::{websocket, webtransport};
+use coqui_transport_web::{ListenError, ListenFault, websocket, webtransport};
 
 use crate::agent::Agent;
 use crate::common::{
@@ -699,24 +699,32 @@ fn buffer_bytes(text: &str) -> Result<usize, String> {
     Ok(bytes)
 }
 
-/// Takes connections for ever, each handshake and proof on a thread of its own, so one slow peer holds up nobody. Past the
-/// ceiling of unproven connections a new one is dropped: that many at once is an attack, or the ceiling needs raising.
+/// Takes connections until the listener fails. Each handshake and proof gets its own thread, up to the limit for unproven peers.
 fn accept_loop<P, C>(
-    next: impl Fn() -> Result<P, Failure>,
+    next: impl Fn() -> Result<Option<P>, ListenError>,
     handshake: impl Fn(P) -> Result<C, Failure> + Clone + Send + 'static,
     service: &Arc<Service>,
-) -> !
+) -> Result<u8, String>
 where
     P: Send + 'static,
     C: Channel + 'static,
 {
     loop {
         let pending = match next() {
-            Ok(pending) => pending,
-            Err(failure) => {
-                eprintln!("a connection failed: {failure}");
-                continue;
-            }
+            Ok(Some(pending)) => pending,
+            Ok(None) => continue,
+            Err(error) => match error.fault {
+                ListenFault::Connection => {
+                    eprintln!("a connection failed: {}", error.failure);
+                    continue;
+                }
+                ListenFault::Resources => {
+                    eprintln!("could not take a connection: {}", error.failure);
+                    thread::sleep(crate::common::ACCEPT_RETRY);
+                    continue;
+                }
+                ListenFault::Listener => return Err(format!("listener failed: {}", error.failure)),
+            },
         };
         let Some(entered) = service.unproven.enter() else {
             eprintln!("a connection was dropped: too many are unproven");
@@ -790,13 +798,14 @@ fn advertise(
         .map_err(text)
 }
 
-/// Runs `serve` until the process ends: only a failure to start returns.
+/// Runs `serve` until the main listener fails or the process ends.
 ///
 /// # Errors
 ///
-/// The arguments do not fit together, a key or certificate could not be read, or a listener could not be bound.
+/// The arguments do not fit together, a key or certificate could not be read, or the main listener could not bind or failed.
 pub fn run(args: &Serve) -> Result<u8, String> {
     crate::common::check_origins(&args.origins)?;
+    let origins = (!args.origins.is_empty()).then(|| args.origins.clone());
     let in_band = !args.allow.is_empty() || args.allow_store.is_some() || args.paired;
     let certificates =
         !args.allow_cert.is_empty() || args.allow_cert_store.is_some() || args.client_ca.is_some();
@@ -876,7 +885,7 @@ pub fn run(args: &Serve) -> Result<u8, String> {
             .map_err(|error| error.to_string())?;
         let listener = websocket::Listener::builder(args.listen, Arc::new(built.config))
             .limits(limits())
-            .origins(args.origins.clone())
+            .origins(origins)
             .admission(admit)
             .build()
             .map_err(|failure| failure.to_string())?;
@@ -898,7 +907,7 @@ pub fn run(args: &Serve) -> Result<u8, String> {
             links: None,
             reverses: Vec::new(),
         });
-        accept_loop(
+        return accept_loop(
             || listener.next(None),
             websocket::Pending::handshake,
             &service,
@@ -950,7 +959,7 @@ pub fn run(args: &Serve) -> Result<u8, String> {
     let plain = websocket::Listener::builder(args.listen, server_tls_of(tls_config.clone()))
         .limits(unproven_limits())
         .frames(Frames::Binary)
-        .origins(args.origins.clone())
+        .origins(origins.clone())
         .admission(admit.clone())
         .build()
         .map_err(|failure| failure.to_string())?;
@@ -962,7 +971,7 @@ pub fn run(args: &Serve) -> Result<u8, String> {
             let address = SocketAddr::new(args.listen.ip(), port);
             let listener = webtransport::Listener::builder(address, tls_config)
                 .limits(unproven_limits())
-                .origins(args.origins.clone())
+                .origins(origins)
                 .admission(admit)
                 .build()
                 .map_err(|failure| failure.to_string())?;
@@ -1015,11 +1024,13 @@ pub fn run(args: &Serve) -> Result<u8, String> {
     if let Some(quic) = quic {
         let service = Arc::clone(&service);
         thread::spawn(move || {
-            accept_loop(
+            if let Err(error) = accept_loop(
                 || quic.next(None),
                 webtransport::Pending::handshake,
                 &service,
-            )
+            ) {
+                eprintln!("WebTransport: {error}");
+            }
         });
     }
     accept_loop(|| plain.next(None), websocket::Pending::handshake, &service)
@@ -1041,15 +1052,9 @@ fn serve_unproven(
         );
     }
     let tls_config = args.tls_identity.as_deref().map(server_tls).transpose()?;
-    // An empty list checks nothing, and a page on any site could then drive an agent on this machine.
-    let origins = if args.origins.is_empty() {
-        vec!["none".to_owned()]
-    } else {
-        args.origins.clone()
-    };
     let listener = websocket::Listener::builder(args.listen, server_tls_of(tls_config))
         .limits(limits())
-        .origins(origins)
+        .origins(Some(args.origins.clone()))
         .admission(admit)
         .build()
         .map_err(|failure| failure.to_string())?;

@@ -1,4 +1,4 @@
-# coqui-acp/crates/coqui-acp-api at c674c443ea15be70efd6130dc8794fd5add1985d, with what it inherits written out.
+# coqui-acp/crates/coqui-acp-api at d3d04384d919cbd8b8aa32975364fd80827a6dba, with what it inherits written out.
 example = [{ name = "echo_harness", crate-type = ["cdylib"] }, { name = "echo_account_provider", crate-type = ["cdylib"] }]
 test = [{ name = "echo", required-features = ["contract"] }, { name = "check", required-features = ["contract"] }, { name = "account_provider", required-features = ["contract"] }]
 [package]
@@ -28,14 +28,14 @@ contract = ["dep:clap", "dep:serde_json", "dep:guatiao-serde", "dep:coqui-acp", 
 [dependencies]
 [dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
+rev = "59714ff29dde2e8a1213852ddb50d562cb200518"
 features = ["provider"]
 [dependencies.guatiao-channel]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
+rev = "59714ff29dde2e8a1213852ddb50d562cb200518"
 [dependencies.agentic-host]
 git = "https://github.com/Boriken-Dev/agentic-host"
-rev = "35ab66856c93a4fafa6232e96f5496db2baa8f3a"
+rev = "ba30127f080e7d485383006c8e34b8603442cd84"
 [dependencies.serde]
 version = "1"
 default-features = false
@@ -64,7 +64,7 @@ version = "2"
 optional = true
 [dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
+rev = "59714ff29dde2e8a1213852ddb50d562cb200518"
 default-features = false
 optional = true
 [target]
@@ -83,11 +83,11 @@ optional = true
 [dev-dependencies]
 [dev-dependencies.guatiao]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
+rev = "59714ff29dde2e8a1213852ddb50d562cb200518"
 features = ["provider", "load"]
 [dev-dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "79c9a64b01e60d3d44edd3fdc5939d329a4fec40"
+rev = "59714ff29dde2e8a1213852ddb50d562cb200518"
 default-features = false
 [dev-dependencies.serde_json]
 version = "1"

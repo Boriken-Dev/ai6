@@ -11,7 +11,7 @@ No `unsafe` code (`#![forbid(unsafe_code)]`). The crate builds no program: a pro
 Each command's arguments are one `clap::Args` type with public fields, which a host flattens into its own command line or builds by hand; its `run` takes them and returns `Result<u8, String>`: `Ok` is the status to end with (0, or an agent's), `Err` the message to say, which a host ends with status 2 on.
 
 ```rust
-serve::Serve, serve::run(&Serve)              // wait for peers, prove each, give each an agent; ends only on a failure to start
+serve::Serve, serve::run(&Serve)              // wait for peers, prove each, give each an agent; returns an error if the main listener fails
 dial::Dial, dial::run(&Dial)                  // connect out, reconnect, keep the agent running; ends with the agent's status
 forward::Forward, forward::run(&Forward)      // TCP over a link
 pairing::PairAccept, pairing::accept(&PairAccept)   // show a PIN, pair one peer

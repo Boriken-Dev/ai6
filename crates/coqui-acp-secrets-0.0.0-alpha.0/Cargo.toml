@@ -1,4 +1,4 @@
-# coqui-acp/crates/coqui-acp-secrets at c674c443ea15be70efd6130dc8794fd5add1985d, with what it inherits written out.
+# coqui-acp/crates/coqui-acp-secrets at d3d04384d919cbd8b8aa32975364fd80827a6dba, with what it inherits written out.
 [package]
 name = "coqui-acp-secrets"
 description = "The host side of secret prompts for an Agent Client Protocol agent: a handle store, the MCP tools that request, use and show a secret, the person's approval of every use, and output scrubbing"
@@ -31,7 +31,7 @@ path = "../coqui-acp"
 features = ["secret"]
 [dependencies.coqui-transport]
 git = "https://github.com/Boriken-Dev/coqui-transport"
-rev = "c8b3829786393f89f34b892d223a394d9af1e7d1"
+rev = "294c3784e8f802c70fc050b250d6da5024b13b16"
 default-features = false
 features = ["process"]
 [dependencies.data-encoding]

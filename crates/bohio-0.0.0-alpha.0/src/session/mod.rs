@@ -782,7 +782,8 @@ impl Sessions {
         let program = match &request.program {
             shell::Program::Kind { kind } => kind.program().to_owned(),
             shell::Program::Argv { argv } => argv.first().cloned().unwrap_or_default(),
-            _ => String::new(),
+            // The host's default one, whose name the source alone knows.
+            _ => "shell".to_owned(),
         };
         let starting = Starting {
             kind: Kind::Shell,
@@ -860,7 +861,7 @@ impl Sessions {
         })?;
         // The console is every peer's: nobody's answers open it.
         request.asks = None;
-        let shell::Program::Console { source } = &request.program else {
+        let shell::Program::Console { source, .. } = &request.program else {
             return Err(refuse(ErrorBody::new(
                 ErrorCode::BadRequest,
                 "that is not a console request",

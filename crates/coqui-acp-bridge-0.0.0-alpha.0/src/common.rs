@@ -24,6 +24,8 @@ use coqui_transport_web::{Limits, websocket};
 pub(crate) const MAX_LINE: usize = 16 * 1024 * 1024;
 /// How long a remote may take to prove itself to `dial`.
 pub(crate) const DIAL_PROOF: Duration = Duration::from_secs(15);
+/// Backoff before taking another connection when the listener runs out of descriptors or memory.
+pub(crate) const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 /// Messages an unproven peer may have waiting.
 const UNPROVEN_PENDING: usize = 8;
 

@@ -37,6 +37,8 @@ pub mod media;
 pub mod model;
 pub mod pixels;
 pub mod power;
+#[cfg(feature = "shared-password")]
+pub mod sign_in;
 pub mod sound;
 pub mod terminal;
 #[cfg(feature = "testing")]
@@ -44,6 +46,7 @@ pub mod terminal;
 pub mod testing;
 pub mod video;
 pub mod vocab;
+mod waiting;
 
 pub use ask::{Asked, Asker, Identity, Question};
 pub use clipboard::{ClipboardContents, ClipboardFormat, ClipboardFormats, ClipboardItem};
@@ -63,6 +66,7 @@ pub use power::PowerSource;
 pub use sound::{SoundFormat, SoundHeard, SoundPacket, SoundSession, SoundWanted};
 pub use terminal::{Terminal, TerminalSource};
 pub use video::{VideoFormat, VideoPacket, VideoSeen, VideoSession, VideoWanted};
+pub use waiting::wait_for;
 
 use guatiao::Status;
 use guatiao::library::ProviderError;
