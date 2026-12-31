@@ -1,0 +1,29 @@
+name: coqui_acp_chat_ui
+description: "Flutter widgets for an agent chat: composer, transcript, cards, queue and diff, a renderer registry and ChatLook, over coqui_acp_chat."
+version: 0.0.0-alpha.0
+repository: https://github.com/Boriken-Dev/coqui-acp
+publish_to: none
+
+# What caney needs: Flutter main, as it has the windowing API.
+environment:
+  sdk: ">=3.15.0-173.0.dev <4.0.0"
+  flutter: ">=3.52.0-1.0.pre-438"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  coqui_acp:
+    path: ../coqui_acp
+  coqui_acp_chat:
+    path: ../coqui_acp_chat
+  # Reads and draws an agent's Markdown, which is untrusted text. An app that names caney too names this commit.
+  caney:
+    git:
+      url: https://github.com/Boriken-Dev/caney.git
+      ref: a3f2c7f084487ad9f0a7e1fdc5795a8d98eb248b
+  material_ui: ^1.11.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
