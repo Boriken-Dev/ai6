@@ -1228,8 +1228,10 @@ async fn stop(state: &DaemonState, live: &Arc<Live>, why: &str) {
     let (closing, releasing) = (live.clone(), state.clone());
     let _ = tokio::task::spawn_blocking(move || {
         turn::close(&closing);
-        super::credentials::release(&releasing, &closing.key);
-        super::credentials::release(&releasing, &turn::Seat::Triage.key(&closing));
+        for key in [closing.key.clone(), turn::Seat::Triage.key(&closing)] {
+            super::credentials::release(&releasing, &key);
+            super::accounts::forget_session(&releasing, &key);
+        }
         #[cfg(feature = "cables-mcp")]
         if let Ok(mut endpoint) = closing.endpoint.lock() {
             endpoint.take();

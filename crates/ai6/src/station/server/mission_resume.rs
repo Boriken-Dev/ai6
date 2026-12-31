@@ -1,6 +1,7 @@
 //! Resuming a Mission's Run, and the refusals that follow.
 
 use super::*;
+use crate::directorates::q::harness_accounts;
 
 /// The new name of the pool a launch names, once a rename has taken `launched` out of the configuration: the
 /// Run's record was renamed with it.
@@ -109,6 +110,23 @@ fn resume_route(
         }
         routes::ResumeOn::Wait(why) => Err(conflict(&why)),
     }
+}
+
+/// Queues `mission` again as a new run for `agent`, since its session cannot go on under
+/// another account, and says why on the timeline. The refusal of the resume.
+fn new_run_instead(
+    state: &DaemonState,
+    mission: &Mission,
+    agent: &str,
+    why: &str,
+) -> ApiErrorResponse {
+    let mission_id = mission.mission_id.as_str();
+    credentials::release(state, mission_id);
+    if hand_off(state, mission_id, agent.to_owned()) {
+        accounts::note_not_moved(state, mission.into(), why);
+        tracing::info!(error = %why, "Mission {mission_id:?} starts a new run");
+    }
+    conflict(&format!("a new run was queued: {why}"))
 }
 
 pub(super) async fn resume_mission(
@@ -714,7 +732,13 @@ pub(super) async fn resume_mission(
             resuming: true,
             on_station: resume_mode == ExecutionMode::RemoteHands || resume_own_host,
         };
-        withheld_notice = credentials::issue(
+        let left = state
+            .intake
+            .latest_run(&mission_id)
+            .ok()
+            .flatten()
+            .and_then(|run| run.account);
+        withheld_notice = match credentials::issue(
             &state,
             &mission,
             &resume_agent,
@@ -722,10 +746,85 @@ pub(super) async fn resume_mission(
             &exposure,
             site,
             &mut environment,
-        )
-        .map(|withheld| credentials::withheld_notice(&withheld))
-        .map_err(configuration_error)?;
+        ) {
+            Ok(withheld) => credentials::withheld_notice(&withheld),
+            // Another account has room, but this harness keeps no record to take there.
+            Err(why)
+                if harness_accounts::Harness::named(&handler_provider).is_none()
+                    && left
+                        .as_ref()
+                        .is_some_and(|left| accounts::is_out(&state, &left.to_string()))
+                    && accounts::room_for(
+                        &state,
+                        mission.operation_id.as_deref(),
+                        &resume_agent,
+                    ) =>
+            {
+                return Err(new_run_instead(&state, &mission, &resume_agent.id, &why));
+            }
+            Err(why) => return Err(configuration_error(why)),
+        };
+        // A Run on another account takes its session with it.
+        if let Some(to) = accounts::held(&state, &mission_id).filter(|to| left.as_ref() != Some(to))
+        {
+            let restricted = matches!(launched_clearance.as_str(), "desk" | "read");
+            let theater = (resume_mode == ExecutionMode::Field && !resume_own_host)
+                .then(|| resume_theater.clone());
+            let (worker, worker_mission) = (state.clone(), mission.clone());
+            let (handler, directory, id) = (
+                handler_provider.clone(),
+                working_directory.clone(),
+                run_id.clone(),
+            );
+            let history = resume_manifest
+                .as_ref()
+                .and_then(|manifest| manifest.history.clone());
+            let worker_environment = environment.clone();
+            let followed = tokio::task::spawn_blocking(move || {
+                // Codex resumes no thread whose commands run in a Theater.
+                if resume_mode == ExecutionMode::RemoteHands
+                    && !restricted
+                    && harness_accounts::Harness::named(&handler)
+                        == Some(harness_accounts::Harness::Codex)
+                {
+                    return Err(format!(
+                        "Codex does not resume a thread whose commands run in a Theater, so it \
+                         cannot go on on account {to}"
+                    ));
+                }
+                let client = theater
+                    .map(|theater| worker.transports.client(&theater))
+                    .transpose()?;
+                accounts::follow(
+                    &worker,
+                    (&worker_mission).into(),
+                    &handler,
+                    &accounts::Left {
+                        account: left.as_ref(),
+                        history: history.as_deref(),
+                        working_directory: &directory,
+                        id: id.as_str(),
+                    },
+                    &worker_environment,
+                    client.as_deref().map_or(
+                        accounts::history::Host::Station,
+                        accounts::history::Host::Theater,
+                    ),
+                )
+            })
+            .await
+            .map_err(|error| runtime_error(format!("account move worker failed: {error}")))?;
+            if let Err(why) = followed {
+                return Err(new_run_instead(&state, &mission, &resume_agent.id, &why));
+            }
+        }
     }
+    let history_after = accounts::history_directory(
+        &state,
+        &handler_provider,
+        &environment,
+        resume_mode == ExecutionMode::RemoteHands || resume_own_host,
+    );
     // A harness started again that lacks a server ends the Mission, as its own report would.
     if ask_servers
         && let Err(reason) = mcp_server::check_run(
@@ -1136,6 +1235,9 @@ pub(super) async fn resume_mission(
         && let Some(mut manifest) = missions.operation(&mission_id)
     {
         manifest.clearance = Some(launched_clearance.clone());
+        if reattach.is_none() {
+            manifest.history = history_after;
+        }
         if let Some(digests) = resumed_digests {
             manifest.overlays = digests;
         }

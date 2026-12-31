@@ -480,6 +480,23 @@ impl AccountState {
         self.limited_until.is_some_and(|until| until > now)
     }
 
+    /// Until when it takes no Run at `now`: its provider's limit, or the reset of an allowance
+    /// for every model that its last reading says is used up. Extra usage bought on top of a
+    /// plan is no allowance.
+    pub(crate) fn out_until(&self, now: f64) -> Option<f64> {
+        self.windows
+            .iter()
+            .filter(|window| window.models.is_empty())
+            .filter(|window| !window.name.contains("overage") && !window.name.contains("extra"))
+            .filter(|window| {
+                window.status.as_deref() == Some("rejected") || window.used_permille == Some(1000)
+            })
+            .filter_map(|window| window.resets_at)
+            .chain(self.limited_until)
+            .filter(|until| *until > now)
+            .reduce(f64::max)
+    }
+
     /// The use of its most used window at `now` ([`QuotaWindow::use_at`]); `unknown` when
     /// none was reported.
     pub fn highest_use(&self, now: f64, unknown: u16) -> u16 {
@@ -634,9 +651,10 @@ impl AccountClaimRequest {
 
 /// Which account a pool's `strategies` pick among `candidates` at `now`, given their states: each
 /// [`PoolStrategy`] settles the ties the ones before it left, after `prefer` when it has room. An account has room when it is
-/// not limited and its login has fewer live claims than its `max_concurrent`; one whose provider
-/// reported no use counts as `unknown_use` thousandths used. An account whose login is kept sealed
-/// also needs a login that `station` may use.
+/// not limited, its last reading does not say its allowance is used up until a reset to come, and
+/// its login has fewer live claims than its `max_concurrent`. One whose use was read goes before
+/// one never read, which counts as `unknown_use` thousandths used. An account whose login is kept
+/// sealed also needs a login that `station` may use.
 pub fn choose_account<'a>(
     strategies: &[PoolStrategy],
     candidates: &'a [AccountCandidate],
@@ -697,7 +715,7 @@ fn choose_among<'a, 's>(
                     state.map_or(unknown_use, |state| state.highest_use(now, unknown_use)),
                 ),
                 last_used: state.and_then(|state| state.last_used),
-                unavailable: if state.is_some_and(|state| state.is_limited(now)) {
+                unavailable: if state.is_some_and(|state| state.out_until(now).is_some()) {
                     Some("limited")
                 } else if state.is_some_and(|state| state.sign_in_needed.is_some()) {
                     Some("its login needs a sign-in")
@@ -714,7 +732,25 @@ fn choose_among<'a, 's>(
         })
         .collect();
     let prefer = prefer.and_then(|name| listed.iter().position(|each| each.account == name));
-    pool_pick::pick(strategies, &entries, prefer, unknown_use).map(|at| listed[at])
+    if let Some(kept) = prefer
+        && pool_pick::pick(strategies, &entries, prefer, unknown_use) == Some(kept)
+    {
+        return Some(listed[kept]);
+    }
+    let read: Vec<pool_pick::Entry> = entries
+        .iter()
+        .zip(&listed)
+        .map(|(entry, candidate)| {
+            let mut entry = entry.clone();
+            if state_of(&candidate.account).is_none_or(|state| state.windows.is_empty()) {
+                entry.unavailable.get_or_insert("never read");
+            }
+            entry
+        })
+        .collect();
+    pool_pick::pick(strategies, &read, None, unknown_use)
+        .or_else(|| pool_pick::pick(strategies, &entries, None, unknown_use))
+        .map(|at| listed[at])
 }
 
 impl AccountClaimRequest {
@@ -1643,6 +1679,7 @@ mod tests {
         an_account_that_needs_a_sign_in_is_skipped_until_it_is_cleared,
         headroom_prefers_the_least_used_then_the_least_busy_account,
         round_robin_and_priority_pick_as_they_say,
+        a_used_up_account_is_not_taken_and_a_never_read_one_comes_last,
         a_run_keeps_its_preferred_account_while_it_has_room,
         claims_are_released_on_run_end_and_lapse_with_a_dark_station,
         quota_reports_and_usage_are_kept_per_account,
@@ -2362,22 +2399,22 @@ mod tests {
         };
         report("a", 800);
         report("b", 200);
-        // c has reported nothing, so it counts as half used.
         assert_eq!(
             claim(registry.as_ref(), &pool, "s", "m1").as_deref(),
             Some("b")
         );
+        // c was never read: it comes after those known to have room.
         report("b", 600);
         assert_eq!(
             claim(registry.as_ref(), &pool, "s", "m2").as_deref(),
-            Some("c")
+            Some("b")
         );
         report("c", 600);
-        // b and c are equally used; b's Run has ended and c's has not.
+        // b and c are equally used, and c has no Run on it.
         assert!(registry.release_account("s", "m1").unwrap());
         assert_eq!(
             claim(registry.as_ref(), &pool, "s", "m3").as_deref(),
-            Some("b")
+            Some("c")
         );
         // A window that has reset counts as unused.
         registry
@@ -2392,6 +2429,48 @@ mod tests {
             claim(registry.as_ref(), &pool, "s", "m4").as_deref(),
             Some("a")
         );
+    }
+
+    fn a_used_up_account_is_not_taken_and_a_never_read_one_comes_last(store: &dyn Store) {
+        let registry = store.handle();
+        let pool = pool(
+            PoolStrategy::Priority,
+            &[("spent", 9, None), ("unread", 5, None), ("known", 1, None)],
+        );
+        let report = |name: &str, window: QuotaWindow| {
+            registry
+                .report_quota(&AccountRef::new("team", name), &[window])
+                .unwrap();
+        };
+        let reset = now(registry.as_ref()) + 3_600.0;
+        report(
+            "spent",
+            QuotaWindow::new("five_hour", NOW)
+                .used_permille(1000)
+                .resets_at(reset),
+        );
+        report(
+            "known",
+            QuotaWindow::new("five_hour", NOW).used_permille(900),
+        );
+        let pick = |mission: &str| claim(registry.as_ref(), &pool, "s", mission);
+        assert_eq!(pick("m1").as_deref(), Some("known"));
+        let only = AccountClaimRequest::new(&pool, "s", "m2", TTL).excluding("known");
+        assert_eq!(
+            ask(registry.as_ref(), &only).as_deref(),
+            Some("unread"),
+            "a never-read account is taken when no read one has room"
+        );
+        let none = only.excluding("unread");
+        assert_eq!(ask(registry.as_ref(), &none), None, "not before its reset");
+        let passed = now(registry.as_ref()) - 1.0;
+        report(
+            "spent",
+            QuotaWindow::new("five_hour", NOW + 1.0)
+                .used_permille(1000)
+                .resets_at(passed),
+        );
+        assert_eq!(ask(registry.as_ref(), &none).as_deref(), Some("spent"));
     }
 
     fn round_robin_and_priority_pick_as_they_say(store: &dyn Store) {

@@ -223,7 +223,7 @@ pools = ["claude-team"]    # the account pools its Missions may draw from; defau
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `on_limit` | `rotate` | `rotate` moves the Run to another account of its [pools](credentials.md#account-pools) that has headroom: a Claude Run on an environment credential resumes the same Run there; a Codex or `config-dir` Run, whose history stays with its account, is tried again as a new run with a hand-off. Without a pooled account to move to it waits. `wait` parks the Mission and resumes the same Run when the quota resets. `backup` posts the next qualified Agent whose handler is different, as a new run in the same safe house, and parks only when there is none |
+| `on_limit` | `rotate` | `rotate` moves the Run to another account of its [pools](credentials.md#account-pools) that has room, and resumes the same Run there [with its history](credentials.md#a-run-goes-on-on-another-account); when the history cannot go with it, it is tried again as a new run with a hand-off. Without a pooled account to move to it waits. `wait` parks the Mission and resumes the same Run when the quota resets, or sooner when any account of its pools has room. `backup` posts the next qualified Agent whose handler is different, as a new run in the same safe house, and parks only when there is none |
 | `pools` | every pool | The account pools whose own `operations` admit this Operation that its Missions may use; an empty list uses none |
 | `limit_fallback_secs` | `1800` | Seconds to park when the provider reports no reset time (or one already past). Must be above zero |
 

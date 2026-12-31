@@ -839,6 +839,12 @@ pub(super) async fn start_mission(
         runner: runner_key.clone(),
         clearance: Some(launch_clearance.clone()),
         overlays: issued_digests,
+        history: accounts::history_directory(
+            &state,
+            &handler_provider,
+            &environment,
+            site.on_station,
+        ),
     };
     let persisted = state
         .missions

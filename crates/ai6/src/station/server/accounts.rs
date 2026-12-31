@@ -41,6 +41,7 @@ pub(crate) use self::usage::*;
 
 mod claims;
 mod declaring;
+pub(super) mod history;
 mod login_names;
 mod routing;
 #[cfg(test)]
@@ -101,8 +102,24 @@ pub(crate) struct AccountDesk {
     /// like held ones.
     pending: Arc<Mutex<BTreeSet<String>>>,
     waiting: Arc<Mutex<BTreeMap<String, String>>>,
+    /// Where the session of each charge and conversation was left, by its holder. A Mission's is
+    /// on its Run record and manifest.
+    sessions: Arc<Mutex<BTreeMap<String, Session>>>,
     /// Logins kept sealed in the Registry.
     pub(super) logins: super::logins::LoginDesk,
+}
+
+/// A charge's or a conversation's session, as its last harness left it.
+#[derive(Debug, Clone)]
+pub(super) struct Session {
+    /// The account it ran on.
+    pub(super) account: AccountRef,
+    /// The directory its harness kept it in.
+    pub(super) history: Option<String>,
+    /// The route of a routed Agent it ran on.
+    pub(super) route: Option<crate::directorates::m::roster::RouteRef>,
+    /// Its account reached its limit, or needs a sign-in, since.
+    pub(super) spent: bool,
 }
 
 impl std::fmt::Debug for AccountDesk {
@@ -445,6 +462,7 @@ mod tests {
 
     // Accounts of a kind an account provider defines, as the Station applies and reads them.
 
+    mod carry;
     mod relay;
     mod shared_login;
     mod sign_in;

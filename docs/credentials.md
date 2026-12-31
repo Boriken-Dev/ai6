@@ -845,9 +845,8 @@ a person approved.
   that is logged. The claim is one Registry write, so two Stations never both
   take the last place of an account, and it takes the place of any claim the Mission held, on
   another account or by another Station: a Run is counted once, also after another Station takes
-  it over. A resumed Run keeps its account while it has room, and moves only to an
-  account whose kind carries its history: from one environment kind to another, never to or
-  from a `config-dir` or Codex account (those are tried again as a new run instead).
+  it over. A resumed Run keeps its account while it has room, and
+  [goes on on another](#a-run-goes-on-on-another-account) when it has none.
 - **Balancing**: `headroom` skips accounts that are limited or at `max_concurrent`, then
   takes the one whose most used quota window is lowest (an account whose provider has
   reported nothing counts as half used, the `station` record's `[accounts]
@@ -857,6 +856,9 @@ a person approved.
   `strategy` also takes a list, applied in order, each settling the ties the ones before it left:
   `strategy = ["priority", "headroom"]` is the highest priority and, among equals, the one with
   the most quota left. No strategy is named twice, and `round_robin` stands alone or last.
+  Before the strategy comes what is known: an account whose last reading says an allowance for
+  every model is used up is not taken before its reset (extra usage bought on top of a plan is
+  no allowance), and one that has never been read is taken only when no read one has room.
 - **Claims and usage**: a claim is released when the Run ends, fails or is fenced out,
   and lapses with the Station's Run leases when the Station goes dark; the Station renews
   the claims of its Runs, those still being handed over included, at each check-in. A Run whose
@@ -890,6 +892,27 @@ a person approved.
   `harness-login` without `files` and a route's own login, which are whatever the host has, a credential typed into the
   record, and two credentials of one account at the provider. Each account is marked as needing a sign-in by itself. The
   Registry keeps a digest that names the login, never the secret, its name or the directory.
+#### A Run goes on on another account
+
+When the account of a Run reaches its limit, the Run goes on, on any account of its pool that
+has room: the same Run, not a new one, so what was already said is not lost and paid for again.
+This covers a Mission's Run, a charge, and a conversation with Moneypenny, whose next message
+takes another account of the same route before it takes another route.
+
+- **With an environment credential** the history is already where the harness looks.
+- **With a login** (`harness-login`, `config-dir`, a Codex home) the Station copies that one
+  session's record to the new account's directory before the harness resumes it: Claude Code's
+  transcript and the folder beside it, or Codex's rollout. No other session's record and no
+  login file is copied, on the Station's host and on a Theater alike. A `config-dir` account, or
+  a harness with no account files of its own, receives the record in its own directory.
+- **When the record cannot be moved** (it is gone, the harness keeps none the Station can find,
+  the copy fails, or it is a Codex thread whose commands run in a Theater, which Codex does not
+  resume), a new run takes its place with a short hand-off, and the timeline says why
+  (`account` / `not_moved`).
+
+Each move is one line on the timeline (`account` / `moved`): from which account, to which and
+why. Claude Code and Codex are the harnesses with a record to move.
+
 - **Reported**, and logged at start: a `config-dir` account hands the harness a login kept on
   disk; a Codex login kind writes its login to a `CODEX_HOME` under the Station's state
   directory (mode `0700` on Unix; on Windows it keeps the access list it inherits, logged as
@@ -1307,8 +1330,9 @@ good enough for its work, and a Run takes one that has usage left.
   runs it, and so which handlers it has, is decided later.
 - **A Run keeps its route.** A resume stays on it, since history belongs to the harness and the
   source. Without room there, a resume moves only to a route of the same handler whose accounts
-  carry the history, from an account that does; otherwise it is a new run on another route, and
-  the Agent is told, as a limit moves work. A running harness is never moved.
+  [carry the history](#a-run-goes-on-on-another-account), from an account that does; otherwise it
+  is a new run on another route, and the Agent is told, as a limit moves work. A running harness
+  is never moved.
 - **`on_limit`**: `rotate` (the default) moves a limited Run by the rule above; `wait` parks it
   and `backup` hands it to the next Agent, whatever other routes it has.
 - **What is shown**: the Run record's `launch` names the handler, model and pool, and its

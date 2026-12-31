@@ -107,6 +107,7 @@ pub(in super::super) fn mark_limited(
     if let Err(error) = state.intake.release_account(&state.station_id, mission_id) {
         tracing::warn!(%error, "account claim of Mission {mission_id:?} not released");
     }
+    session_spent(state, mission_id);
     Some((held.account, held.carries_run, until))
 }
 
@@ -130,6 +131,7 @@ pub(in super::super) fn mark_sign_in_needed(
     if let Err(error) = state.intake.release_account(&state.station_id, mission_id) {
         tracing::warn!(%error, "account claim of Mission {mission_id:?} not released");
     }
+    session_spent(state, mission_id);
     Some((held.account, held.carries_run))
 }
 

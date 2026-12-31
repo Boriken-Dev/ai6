@@ -360,7 +360,7 @@ impl TryFrom<CodexConfig> for CodexHandler {
 /// The format of Codex's rollout file.
 pub const RECORD_FORMAT: &str = "codex-rollout-jsonl";
 
-/// Codex's rollout of the thread `query` names, when it is on this host: `runs/YYYY/MM/DD/
+/// Codex's rollout of the thread `query` names, when it is on this host: `sessions/YYYY/MM/DD/
 /// rollout-<time>-<thread>.jsonl` under `CODEX_HOME` (else `~/.codex`).
 fn codex_record(query: &RunRecordQuery) -> Option<RunRecordFile> {
     if !records::file_safe(&query.run_id) {
@@ -368,7 +368,7 @@ fn codex_record(query: &RunRecordQuery) -> Option<RunRecordFile> {
     }
     let root = records::configured_dir(&query.environment, "CODEX_HOME", ".codex")?;
     let suffix = format!("-{}.jsonl", query.run_id);
-    let path = records::find_file(&root.join("runs"), 3, &|file| {
+    let path = records::find_file(&root.join("sessions"), 3, &|file| {
         file.starts_with("rollout-") && file.ends_with(&suffix)
     })?;
     Some(RunRecordFile {

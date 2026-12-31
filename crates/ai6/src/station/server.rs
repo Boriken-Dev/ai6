@@ -1380,8 +1380,9 @@ mod tests {
     pub(super) use super::test_support::{
         DRIP_HOLDS, DRIP_INTERVAL, DRIP_TICKS, MockRun, RECORDED_MESSAGES, RECORDED_RESUMES,
         RECORDED_STARTS, SAFE_HOUSE_OPENS, control_only_state, limited_state, mission_state,
-        recording_gateway, start_mission_by_id, start_test_runner, test_state, ticks,
-        wait_for_done, wait_for_publication, wait_for_state, wait_for_verifying, worker_check_in,
+        plugins_of, recording_gateway, start_mission_by_id, start_test_runner, test_registry,
+        test_state, ticks, wait_for_done, wait_for_publication, wait_for_state, wait_for_verifying,
+        worker_check_in,
     };
 
     use super::*;

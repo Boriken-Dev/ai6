@@ -161,14 +161,37 @@ impl Step {
             ..
         } = self;
         let conversation = job.conversation_id.clone();
-        // A Run belongs to the source it ran on.
-        job.run_id = None;
         job.route = Some(route.clone());
-        failed.push((route.clone(), "it reported a limit".to_owned()));
-        let lead = format!(
-            "Moneypenny's route {route} is out of quota: she is trying this message on another \
-             route."
-        );
+        let state = desk.state.current();
+        // Only once the account is marked out, so each try is on one not yet tried.
+        let marked = accounts::session(&state, &run_name(&job.conversation_id))
+            .is_some_and(|left| accounts::is_out(&state, &left.account.to_string()));
+        let another_account = marked
+            && state
+                .roster
+                .agent(None, &job.agent_id)
+                .ok()
+                .and_then(|agent| {
+                    let route = agent.route_named(&route)?;
+                    Some(accounts::room_for(&state, None, &agent.on_route(&route)))
+                })
+                == Some(true);
+        let lead = if another_account {
+            // The same route, so the Run goes on there with its history.
+            job.run_id = run_id.clone();
+            format!(
+                "The account of Moneypenny's route {route} is out of quota: she is trying this \
+                 message on another account."
+            )
+        } else {
+            // A Run belongs to the source it ran on.
+            job.run_id = None;
+            failed.push((route.clone(), "it reported a limit".to_owned()));
+            format!(
+                "Moneypenny's route {route} is out of quota: she is trying this message on \
+                 another route."
+            )
+        };
         match desk.begin(&job, failed, vec![lead], Some(&walk)).await {
             Ok(()) => {
                 let stops = walk.finish();

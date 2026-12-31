@@ -883,11 +883,62 @@ pub(super) async fn schedule_queued_once(state: &DaemonState) {
     }
 }
 
-/// Resumes parked Missions whose quota reset time has passed, on the same Run.
+/// Makes due every Mission parked on an account that is still out while its pools have another
+/// with room. That account coming back is for the reset, or a reading of it, to say.
+fn wake_parked(state: &DaemonState) {
+    let now = state.clock.now();
+    let waiting: Vec<_> = state
+        .missions
+        .lock()
+        .map(|missions| {
+            missions
+                .list()
+                .into_iter()
+                .filter(|mission| {
+                    mission.state == MissionState::Parked
+                        && mission
+                            .parked_on
+                            .as_ref()
+                            .is_some_and(|on| accounts::is_out(state, &on.account))
+                        && mission.parked_until.is_some_and(|until| until > now)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for mission in waiting {
+        let mission_id = mission.mission_id.as_str();
+        // One that just failed to resume waits out its backoff.
+        let backing_off = state.retry_after.lock().is_ok_and(|retries| {
+            retries
+                .get(mission_id)
+                .is_some_and(|at| *at > Instant::now())
+        });
+        let operation = mission.operation_id.as_deref();
+        let Ok(agent) = state
+            .roster
+            .agent(operation, mission.agent_id.as_deref().unwrap_or_default())
+        else {
+            continue;
+        };
+        let room = !backing_off
+            && if agent.is_routed() {
+                routes::room_after_limit(state, operation, &agent, "").0
+            } else {
+                accounts::room_for(state, operation, &agent)
+            };
+        if room && park_mission(state, mission_id, now) {
+            tracing::info!("an account has room; Mission {mission_id:?} resumes");
+        }
+    }
+}
+
+/// Resumes parked Missions whose quota reset time has passed or whose pools have room again, on
+/// the same Run where its session can go on.
 pub(super) async fn schedule_parked_once(state: &DaemonState) {
     if !state.station.roles.contains(&StationRole::Execution) {
         return;
     }
+    wake_parked(state);
     let due = state
         .missions
         .lock()

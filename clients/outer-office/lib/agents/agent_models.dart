@@ -264,7 +264,7 @@ class AgentRoom {
     this.names = const {},
   });
 
-  /// The handlers some Station has; null while no Station has reported.
+  /// The handlers some Station has; null while no Station has reported one.
   final Set<String>? installed;
   final List<PoolAccountSummary> accounts;
 
@@ -384,11 +384,11 @@ Future<AgentRoom> loadAgentRoom(
   final pools = board.canReadRecords('pools')
       ? await read(() => board.loadRoster('pools'))
       : null;
-  final stations = board.stationBoard.stations;
+  final installed = {
+    for (final station in board.stationBoard.stations) ...station.handlers,
+  };
   return AgentRoom(
-    installed: stations.isEmpty
-        ? null
-        : {for (final station in stations) ...station.handlers},
+    installed: installed.isEmpty ? null : installed,
     accounts: found.values.toList(),
     namedOnly: {
       for (final record in pools?.records ?? const [])

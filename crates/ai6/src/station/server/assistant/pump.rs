@@ -18,6 +18,8 @@ pub(super) struct Pump {
     pub(super) state: DaemonState,
     /// What its account claim and leases go under.
     pub(super) run_name: String,
+    /// The Agent she is, to tell whether her route's pool has another account.
+    pub(super) agent_id: String,
     /// The route it runs on, when its Agent has routes.
     pub(super) route: Option<RouteRef>,
     /// What the running harness has reported so far.
@@ -467,7 +469,8 @@ impl Pump {
             let route = self.route.as_ref()?;
             return Some(format!(
                 "Moneypenny's route {route} needs its account signed in again: your next \
-                 message takes another route if one has room."
+                 message {}.",
+                self.next_goes_to(route)
             ));
         }
         let fallback = self.outbox.desk().limit_fallback.0.as_secs();
@@ -483,9 +486,32 @@ impl Pump {
         );
         let route = self.route.as_ref()?;
         Some(format!(
-            "Moneypenny's route {route} is out of quota: your next message takes another route if \
-             one has room."
+            "Moneypenny's route {route} is out of quota: your next message {}.",
+            self.next_goes_to(route)
         ))
+    }
+
+    /// What the next message does after `route`'s account stopped.
+    fn next_goes_to(&self, route: &RouteRef) -> &'static str {
+        let another_account =
+            self.state
+                .roster
+                .agent(None, &self.agent_id)
+                .ok()
+                .and_then(|agent| {
+                    let route = agent.route_named(route)?;
+                    Some(accounts::room_for(
+                        &self.state,
+                        None,
+                        &agent.on_route(&route),
+                    ))
+                })
+                == Some(true);
+        if another_account {
+            "goes on with another account of that route"
+        } else {
+            "takes another route if one has room"
+        }
     }
 
     /// Stops the turn under way once it has spent more than `[assistant.limits]
