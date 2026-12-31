@@ -254,7 +254,12 @@ fn reached_through_a_gateway(older: bool) -> usize {
         dir.path().to_owned(),
     );
 
-    let channel = links.next(Some(WAIT)).unwrap().handshake().unwrap();
+    let channel = links
+        .next(Some(WAIT))
+        .unwrap()
+        .unwrap()
+        .handshake()
+        .unwrap();
     let proof = Proof::builder(key)
         .initiators(Trust::asked(|_, _, _| true))
         .build()

@@ -23,7 +23,15 @@ import '../widgets/oo_inline.dart';
 import '../widgets/oo_search_field.dart';
 import '../wire/vocabularies.dart';
 import '../widgets/oo_phone.dart';
-import '../routes/oo_filters.dart' show OoFilterMenu;
+import 'oo_search.dart' show OoSearchWords;
+
+import 'package:caney/shell.dart'
+    show
+        ShellWordsScope,
+        TableFacet,
+        TableFacetValue,
+        TableFilterBar,
+        TableFilters;
 
 /// The command overview, all from what the board has loaded. Four columns, each a count that
 /// opens its page with the list behind it under it: every Operation and every Station (each
@@ -635,16 +643,6 @@ class _FilteredList extends StatefulWidget {
 
 class _FilteredListState extends State<_FilteredList> {
   String _query = '';
-  final _search = TextEditingController();
-  final _focus = FocusNode();
-
-  @override
-  void dispose() {
-    _search.dispose();
-    _focus.dispose();
-    super.dispose();
-  }
-
   String? _group;
 
   @override
@@ -672,48 +670,38 @@ class _FilteredListState extends State<_FilteredList> {
         ? entries.length
         : entries.where((entry) => entry.group == group).length;
     final phone = onPhone(context);
-    void look(String value) => setState(() => _query = value);
-    final groups = [(null, 'All'), ...widget.filters];
     return _ListCard(
       maxHeight: widget.maxHeight,
       header: phone
-          ? OoToolRow(
-              count: '${shown.length} ${widget.noun}',
-              search: OoToolSearch(
-                fieldKey: ValueKey('overview-search-${widget.noun}'),
-                hint: 'Search ${widget.noun}',
-                controller: _search,
-                focusNode: _focus,
-                onChanged: look,
-                onSubmitted: look,
-                onClear: () {
-                  _search.clear();
-                  look('');
-                },
+          ? ShellWordsScope(
+              words: OoSearchWords.counting(
+                '${shown.length} ${widget.noun}',
+                bareChips: true,
               ),
-              tools: [
-                OoFilterMenu(
-                  compact: true,
-                  menuChildren: [
-                    for (final (key, label) in groups)
-                      CheckboxMenuButton(
-                        value: chosen == key,
-                        closeOnActivate: true,
-                        onChanged: (_) => setState(() => _group = key),
-                        child: Text('$label  ${count(key)}'),
-                      ),
-                  ],
+              child: TableFilterBar<void>(
+                filters: TableFilters(
+                  query: _query,
+                  chosen: {
+                    if (chosen != null) 'status': {chosen},
+                  },
                 ),
-              ],
-              chips: [
-                if (chosen != null)
-                  OoSetChip(
-                    label: widget.filters
-                        .firstWhere((filter) => filter.$1 == chosen)
-                        .$2,
-                    onRemove: () => setState(() => _group = null),
+                onChanged: (next) => setState(() {
+                  _query = next.query;
+                  _group = next.chosen['status']?.firstOrNull;
+                }),
+                shown: shown.length,
+                total: entries.length,
+                facets: [
+                  TableFacet(
+                    'status',
+                    label: 'Status',
+                    values: [
+                      for (final (key, label) in widget.filters)
+                        TableFacetValue(key, label: label, count: count(key)),
+                    ],
                   ),
-              ],
+                ],
+              ),
             )
           : Padding(
               padding: const EdgeInsets.only(bottom: 10),

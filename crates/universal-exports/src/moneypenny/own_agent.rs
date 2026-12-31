@@ -15,6 +15,8 @@ use agent_client_protocol::{
     Client, ConnectionTo, Responder, UntypedMessage, on_receive_notification, on_receive_request,
 };
 use ai6::{AssistantEvent, AssistantEventKind};
+use coqui_acp_api::TurnFailure;
+use serde::Deserialize;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
@@ -40,6 +42,36 @@ use crate::{Gateway, Person, resolve_signed_in};
 
 const LOST_LINK_NOTICE: &str = "Your agent is not connected.";
 const BUSY_LINK_NOTICE: &str = "Your agent is busy in another conversation.";
+/// The data of a refused turn's error from an agent built on coqui-acp.
+#[derive(Deserialize)]
+struct RefusedTurn {
+    #[serde(rename = "_meta")]
+    meta: RefusedTurnMeta,
+}
+
+#[derive(Deserialize)]
+struct RefusedTurnMeta {
+    /// Named by `coqui_acp_api::FAILURE_META_KEY`.
+    #[serde(rename = "dev.boriken.coqui.acp/failure")]
+    failure: TurnFailure,
+}
+
+/// What a refused turn says: the failure its agent states, in the harness's words, else the
+/// error as it prints, data and all.
+fn refused_turn(error: &agent_client_protocol::Error) -> String {
+    let stated = error
+        .data
+        .as_ref()
+        .and_then(|data| RefusedTurn::deserialize(data).ok());
+    match stated.map(|turn| turn.meta.failure) {
+        Some(failure) => match failure.details {
+            Some(details) => format!("{}: {details}", failure.message),
+            None => failure.message,
+        },
+        None => error.to_string(),
+    }
+}
+
 /// The tool calls of one turn that got a card, by ID, and how many a limit left without one.
 #[derive(Default)]
 struct SeenTools {
@@ -1141,7 +1173,7 @@ async fn drive_session(
                                          Moneypenny stopped waiting for it."
                                     )
                                 } else {
-                                    err.to_string()
+                                    refused_turn(&err)
                                 };
                                 let failed = AssistantEvent::new(
                                     AssistantEventKind::Failed,
@@ -1849,6 +1881,26 @@ mod limits_tests {
         assert_eq!(notices.len(), 1, "{notices:?}");
         assert!(notices[0].contains('2'), "{notices:?}");
         assert_eq!(seen.lock().unwrap().left_out, 2);
+    }
+
+    #[test]
+    fn a_refused_turn_says_the_failure_its_agent_states_and_else_the_error() {
+        let mut failure = TurnFailure::new("the model refused this work");
+        let stated = |failure: &TurnFailure| {
+            agent_client_protocol::Error::internal_error()
+                .data(json!({"_meta": {coqui_acp_api::FAILURE_META_KEY: failure}}))
+        };
+        assert_eq!(
+            refused_turn(&stated(&failure)),
+            "the model refused this work"
+        );
+        failure.details = Some("policy".to_owned());
+        assert_eq!(
+            refused_turn(&stated(&failure)),
+            "the model refused this work: policy"
+        );
+        let other = agent_client_protocol::Error::internal_error().data(json!("no such model"));
+        assert_eq!(refused_turn(&other), other.to_string());
     }
 
     #[test]

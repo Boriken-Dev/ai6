@@ -13,7 +13,8 @@ import 'package:flutter/services.dart';
 import 'package:caney/appearance.dart' show AppearanceChoice;
 import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:caney/sign_in.dart' show PasskeyAuthenticator;
-import 'package:caney/shell.dart' show ShellLayout;
+import 'package:caney/shell.dart'
+    show BriefCard, ItemBrief, ItemTone, ShellLayout, ToolButton;
 import 'package:caney/windows.dart'
     show AppWindows, MainWindow, WindowPlaces, WindowsHost;
 import 'package:material_ui/material_ui.dart';
@@ -147,6 +148,8 @@ import 'widgets/oo_inline.dart';
 import 'widgets/oo_principals.dart';
 import 'wire/vocabularies.dart';
 import 'widgets/oo_phone.dart';
+import 'widgets/oo_list_bar.dart';
+import 'routes/oo_scope.dart';
 
 part 'board/access.dart';
 part 'board/agents.dart';

@@ -1219,7 +1219,7 @@ fn serve_peer_for(
     let services = Server::new(agent).serving(Services::default());
     let thread = thread::spawn(move || {
         while !stop.load(Ordering::SeqCst) {
-            let Ok(pending) = listener.next(Some(Duration::from_millis(50))) else {
+            let Ok(Some(pending)) = listener.next(Some(Duration::from_millis(50))) else {
                 continue;
             };
             let Ok(channel) = pending.handshake() else {

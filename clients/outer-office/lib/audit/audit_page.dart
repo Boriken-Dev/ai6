@@ -12,6 +12,10 @@ import '../widgets/oo_data_table.dart';
 import '../widgets/oo_phone.dart';
 import '../widgets/oo_principals.dart';
 
+import 'package:caney/shell.dart' show ItemBrief, ToolButton;
+
+import '../widgets/oo_list_bar.dart';
+
 /// The actor of a record as a facet value: the person, apart from any key they acted through.
 String auditActor(AuditEntrySummary record) =>
     OoPrincipalRef.parse(record.actor).subject;
@@ -100,17 +104,6 @@ class _AuditLogPageState extends State<AuditLogPage> {
       widget.route['operation_id'] != null ||
       widget.route['station_id'] != null;
 
-  List<Widget> _scopeChips() => [
-    for (final key in ['operation_id', 'station_id'])
-      if (widget.route[key] != null)
-        InputChip(
-          key: ValueKey('filter-$key'),
-          label: Text(routeScopeLabel(widget.route, key)),
-          onDeleted: () => widget.onRoute(widget.route.without(key)),
-          deleteButtonTooltipMessage: 'Remove this filter',
-        ),
-  ];
-
   Widget _empty() => OoEmptyState(
     icon: OoIconName.audit,
     title: _scoped
@@ -146,28 +139,25 @@ class _AuditLogPageState extends State<AuditLogPage> {
           return const Center(child: CircularProgressIndicator());
         }
         final records = snapshot.requireData.where(_selected).toList();
-        final tools = OoPageTools(
-          route: widget.route,
-          onRoute: widget.onRoute,
-          own: const ['actor', 'action'],
-          refresh: ('Refresh audit log', _refresh),
-        );
-        if (onPhone(context) && records.isEmpty) {
-          return OoToolPage(tools: tools, body: _empty());
-        }
+        final tools = [
+          ToolButton(
+            icon: Icons.refresh,
+            tooltip: 'Refresh audit log',
+            onPressed: _refresh,
+          ),
+        ];
         if (records.isEmpty) {
-          return Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                child: Wrap(spacing: 8, children: _scopeChips()),
-              ),
-              Expanded(child: _empty()),
-            ],
+          return OoListPage(
+            bar: OoListBar<void>(
+              route: widget.route,
+              onRoute: widget.onRoute,
+              searchable: false,
+              tools: tools,
+            ),
+            body: (context) => _empty(),
           );
         }
-        final wide = !onPhone(context);
-        final table = OoDataTable<AuditEntrySummary>(
+        return OoDataTable<AuditEntrySummary>(
           rows: records,
           rowId: (record) => record.id,
           columns: _columns(principals),
@@ -197,17 +187,8 @@ class _AuditLogPageState extends State<AuditLogPage> {
               valueLabel: timelineSentence,
             ),
           ],
-          leading: [
-            if (wide) ...[
-              ..._scopeChips(),
-              IconButton(
-                tooltip: 'Refresh audit log',
-                onPressed: _refresh,
-                icon: const Icon(Icons.refresh),
-              ),
-            ],
-          ],
-          brief: (context, record) => OoBrief(
+          tools: tools,
+          brief: (context, record) => ItemBrief(
             name: timelineSentence(record.action),
             nameLines: 2,
             end: ooRelativeTime(record.at),
@@ -218,15 +199,7 @@ class _AuditLogPageState extends State<AuditLogPage> {
             ],
           ),
         );
-        return wide
-            ? table
-            : OoToolPage(table: true, tools: tools, body: table);
       },
     );
   }
 }
-
-/// `Operation: G` or `Station: hq` for the scope an Audit route is limited to.
-String routeScopeLabel(OoRoute route, String key) => key == 'operation_id'
-    ? 'Operation: ${OperationNames.of(route[key]!)}'
-    : 'Station: ${route[key]}';

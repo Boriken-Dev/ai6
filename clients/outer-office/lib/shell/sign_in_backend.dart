@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:caney/sign_in.dart';
-import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:http/http.dart' as http;
 
 import '../main.dart';
@@ -18,38 +17,27 @@ class OoSignInBackend extends SignInBackend {
 
   final MissionBoard board;
 
-  /// The button that stands for the computer's ticket, which caney has no kind for: that of a
-  /// kind without fields the gateway does not offer. Null when the page has none for it.
-  final ticketButton = ValueNotifier<SignInMethodKind?>(null);
-
   static const _ticketMethod = 'negotiate';
+
+  // Left out here and not of the offer, so that a gateway with no other way is said to ask for
+  // one this app cannot use, not to have none.
+  @override
+  Set<SignInMethodKind> get kinds => board.singleSignOn.usable(board.apiOrigin)
+      ? super.kinds
+      : (super.kinds..remove(SignInMethodKind.negotiate));
 
   /// What the page offers for the gateway's [methods].
   SignInOffer _offerOf(
     List<String> methods, {
     bool next = false,
     Duration? endsIn,
-  }) {
-    final ticket =
-        methods.contains(_ticketMethod) &&
-        board.singleSignOn.usable(board.apiOrigin);
-    final button = ticket
-        ? const [
-            SignInMethodKind.proxy,
-            SignInMethodKind.certificate,
-          ].where((kind) => !methods.contains(kind.id)).firstOrNull
-        : null;
-    ticketButton.value = button;
-    return SignInOffer(
-      methods: [
-        for (final method in methods)
-          method == _ticketMethod ? button?.id ?? method : method,
-      ],
-      // A password step names the account, which only a first step's form asks for.
-      next: next && !methods.contains('password'),
-      endsIn: endsIn,
-    );
-  }
+  }) => SignInOffer(
+    methods: methods,
+    next: next,
+    // A password at a later step follows a ticket or a proxy, which named no account.
+    asksAccount: next && methods.contains('password'),
+    endsIn: endsIn,
+  );
 
   @override
   Future<SignInOffer?> offer() async {
@@ -121,17 +109,10 @@ class OoSignInBackend extends SignInBackend {
   }
 
   @override
-  Future<SignInAnswer> proxy() => ticketButton.value == SignInMethodKind.proxy
-      ? _pressed()
-      : _step(const {}, proxy: true);
+  Future<SignInAnswer> proxy() => _step(const {}, proxy: true);
 
   @override
-  Future<SignInAnswer> certificate() =>
-      ticketButton.value == SignInMethodKind.certificate
-      ? _pressed()
-      : super.certificate();
-
-  Future<SignInAnswer> _pressed() {
+  Future<SignInAnswer> negotiate() {
     board.singleSignOn.pressed();
     return _ticket();
   }

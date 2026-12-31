@@ -14,6 +14,40 @@ import 'sign_in_messages.dart';
 /// The account a person signs in to again.
 typedef AgainAccount = ({String service, String pool, String account});
 
+/// The shared account dialog for a page whose button is not its own, such as caney's `PageAction`:
+/// [builder] gets the button's words and what a press does.
+class AccountDialogOpener extends StatelessWidget {
+  const AccountDialogOpener({
+    required this.board,
+    required this.builder,
+    this.operation,
+    super.key,
+  });
+
+  final MissionBoard board;
+  final String? operation;
+  final Widget Function(BuildContext context, String label, VoidCallback open)
+  builder;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = AccountPageWords.of(context);
+    return OoChatTheme(
+      look: ooChatLook(OoTokens.of(context)),
+      child: Builder(
+        builder: (context) => builder(
+          context,
+          words.add,
+          () => AccountDialogButton(
+            board: board,
+            operation: operation,
+          )._open(context, words),
+        ),
+      ),
+    );
+  }
+}
+
 /// A button that opens the shared account dialog: to add an account, started from [operation] where
 /// the page shows one, or to sign in [again] to one.
 class AccountDialogButton extends StatelessWidget {

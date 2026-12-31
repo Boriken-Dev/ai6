@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/oo_decor.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
+import '../widgets/oo_inline.dart';
 import '../widgets/oo_phone.dart';
 
 export '../theme/oo_theme.dart' show ooIconRailWidth, ooRailWidth;
@@ -493,7 +494,21 @@ class _TopBar extends StatelessWidget {
       child: InkWell(
         key: const ValueKey('page-purpose'),
         borderRadius: BorderRadius.circular(8),
-        onTap: () => unawaited(showOoHint(context, page.label, page.purpose)),
+        onTap: () => unawaited(
+          showShellDialog<void>(
+            context,
+            builder: (context) => ShellDialog(
+              title: page.label,
+              body: Text(withoutBackticks(page.purpose)),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Close'),
+                ),
+              ],
+            ),
+          ),
+        ),
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: ooTouch),
           child: Row(

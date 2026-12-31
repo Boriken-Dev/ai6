@@ -104,7 +104,7 @@ impl FakeLink {
             let link = Arc::clone(&link);
             thread::spawn(move || {
                 while !link.stopping.load(Ordering::SeqCst) {
-                    let Ok(pending) = listener.next(Some(Duration::from_millis(50))) else {
+                    let Ok(Some(pending)) = listener.next(Some(Duration::from_millis(50))) else {
                         continue;
                     };
                     if !link.offering.load(Ordering::SeqCst) {
@@ -158,7 +158,7 @@ impl FakeLink {
         let (link, runs, stated) = (Arc::clone(self), runs.clone(), stated.clone());
         let accepting = thread::spawn(move || {
             while !link.stopping.load(Ordering::SeqCst) {
-                let Ok(pending) = listener.next(Some(Duration::from_millis(50))) else {
+                let Ok(Some(pending)) = listener.next(Some(Duration::from_millis(50))) else {
                     continue;
                 };
                 let (link, runs, stated) = (Arc::clone(&link), runs.clone(), stated.clone());

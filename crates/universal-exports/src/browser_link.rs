@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, SocketAddr};
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +19,7 @@ use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
 use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::{CloseReason, LinkStream, Side};
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
-use coqui_transport_web::{Channel, Failure, Limits};
+use coqui_transport_web::{Channel, Limits, ListenError, ListenFault};
 use futures_util::{Sink, Stream, sink, stream};
 use tokio::runtime::Handle;
 
@@ -33,6 +34,26 @@ mod tests;
 const DIPTEL: &str = "diptel/1";
 const MONEYPENNY: &str = "moneypenny/1";
 const SIGN_IN_BYTES: usize = 36; // Canonical UUID, sent as the first sealed message.
+/// How long a listener with no descriptor or memory left is let be before it is asked again.
+const RESOURCE_PAUSE: Duration = Duration::from_millis(250);
+
+/// What an accept loop takes from its listener's answer: a connection, none for now, or `Break`
+/// once the listener takes nothing more. A lack of descriptors or memory is waited out here.
+pub(crate) fn accepted<P>(next: Result<Option<P>, ListenError>) -> ControlFlow<(), Option<P>> {
+    let error = match next {
+        Ok(pending) => return ControlFlow::Continue(pending),
+        Err(error) => error,
+    };
+    match error.fault {
+        ListenFault::Connection => {}
+        ListenFault::Resources => std::thread::sleep(RESOURCE_PAUSE),
+        ListenFault::Listener => {
+            tracing::error!("a link listener takes no more connections: {error}");
+            return ControlFlow::Break(());
+        }
+    }
+    ControlFlow::Continue(None)
+}
 
 pub(crate) struct BrowserLinks {
     proof: Proof,
@@ -114,10 +135,10 @@ impl Gateway {
                 };
                 let _ = ready.send(Ok(listener.local_addr()));
                 while !stopping.load(Ordering::Relaxed) {
-                    let pending = match listener.next(Some(Duration::from_millis(250))) {
-                        Ok(pending) => pending,
-                        Err(Failure::Timeout) => continue,
-                        Err(_) => break,
+                    let pending = match accepted(listener.next(Some(Duration::from_millis(250)))) {
+                        ControlFlow::Continue(Some(pending)) => pending,
+                        ControlFlow::Continue(None) => continue,
+                        ControlFlow::Break(()) => break,
                     };
                     let Some(place) = links.admit(&gateway, pending.peer_addr().ip()) else {
                         continue;

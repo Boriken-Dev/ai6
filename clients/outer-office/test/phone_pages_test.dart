@@ -3,9 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/shell/oo_shell.dart';
-import 'package:outer_office/widgets/oo_phone.dart';
 
 import 'rail_test.dart' show demoOpenAt;
+
+import 'package:caney/shell.dart' show TableFilterBar;
 
 const _sizes = [Size(360, 780), Size(412, 915)];
 
@@ -38,6 +39,11 @@ Future<void> _open(WidgetTester tester, Size size, String location) async {
   await tester.pump(const Duration(milliseconds: 300));
 }
 
+Finder _inBar(Finder matching) => find.descendant(
+  of: find.byWidgetPredicate((widget) => widget is TableFilterBar),
+  matching: matching,
+);
+
 void main() {
   for (final size in _sizes) {
     final width = size.width.round();
@@ -66,18 +72,16 @@ void main() {
       'off', (tester) async {
     await _open(tester, _sizes.first, _at(OoPage.pools));
     expect(find.byType(TextField).hitTestable(), findsNothing);
-    await tester.tap(find.byKey(const ValueKey('open-search')));
+    await tester.tap(_inBar(find.byTooltip('Search')));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).hitTestable(), 'beta');
     await tester.pumpAndSettle(const Duration(milliseconds: 400));
     expect(find.text('claude-team/alpha').hitTestable(), findsNothing);
-    await tester.tap(find.byTooltip('Close search'));
+    await tester.tap(find.byTooltip('Close the search'));
     await tester.pumpAndSettle();
-    final chip = find.byKey(const ValueKey('filter-text'));
+    final chip = find.text('Search: beta');
     expect(chip, findsOneWidget);
-    await tester.tap(
-      find.descendant(of: chip, matching: find.byTooltip('Remove this filter')),
-    );
+    await tester.tap(chip);
     await tester.pumpAndSettle(const Duration(milliseconds: 400));
     expect(chip, findsNothing);
     expect(find.text('claude-team/alpha').hitTestable(), findsOneWidget);
@@ -116,15 +120,13 @@ void main() {
       final action = find.text(label).hitTestable();
       expect(action, findsOneWidget);
       expect(tester.getCenter(action).dy, greaterThan(size.height * 3 / 4));
-      final tools = find.descendant(
-        of: find.byType(OoToolRow),
-        matching: find.byType(IconButton),
-      );
+      final tools = _inBar(find.byType(IconButton));
       expect(tools, findsWidgets);
       for (var i = 0; i < tools.evaluate().length; i++) {
         final box = tester.getSize(tools.at(i));
-        expect(box.width, greaterThanOrEqualTo(ooTouch));
-        expect(box.height, greaterThanOrEqualTo(ooTouch));
+        // caney's side of a tool for a finger.
+        expect(box.width, greaterThanOrEqualTo(40));
+        expect(box.height, greaterThanOrEqualTo(40));
       }
     });
   }
@@ -133,7 +135,8 @@ void main() {
     tester,
   ) async {
     await _open(tester, const Size(1280, 900), _at(OoPage.pools));
-    expect(find.byType(OoToolRow), findsNothing);
+    // The bar is not folded: its search is a field, not an icon.
+    expect(_inBar(find.byTooltip('Search')), findsNothing);
     expect(find.text(OoPage.pools.purpose), findsOneWidget);
   });
 }

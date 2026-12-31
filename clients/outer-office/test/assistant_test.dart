@@ -618,7 +618,11 @@ void main() {
           'role': 'notice',
           'text': 'Moneypenny keeps in her memory: How they like answers',
           'at': 1.0,
-          'data': {'diff': '--- before\n+++ after\n+Prefers\u200b tables.\n'},
+          'data': {
+            'diff':
+                '--- /ai6/memory/global/a.md\n+++ /ai6/memory/global/a.md\n'
+                '@@ -0,0 +1 @@\n+Prefers\u200b tables.\n',
+          },
         },
         {'role': 'notice', 'text': 'Stopped.', 'at': 2.0},
         {
@@ -634,9 +638,13 @@ void main() {
       findsOneWidget,
     );
     expect(find.textContaining('keeps in her memory'), findsOneWidget);
-    expect(find.text('  +++ after'), findsOneWidget);
     expect(
-      find.text('+ Prefers<U+200B> tables.'),
+      find.textContaining('a.md', findRichText: true),
+      findsOneWidget,
+      reason: 'the diff names the memory it changes',
+    );
+    expect(
+      find.textContaining('Prefers<U+200B> tables.', findRichText: true),
       findsOneWidget,
       reason: 'a character that renders as nothing shows here as anywhere',
     );
@@ -1430,7 +1438,7 @@ void main() {
   });
 
   test('a diff keeps the lines both sides share', () {
-    expect(diffLines('a\nb\nc', 'a\nx\nc'), [
+    expect(markedLines('a\nb\nc', 'a\nx\nc'), [
       (' ', 'a'),
       ('-', 'b'),
       ('+', 'x'),

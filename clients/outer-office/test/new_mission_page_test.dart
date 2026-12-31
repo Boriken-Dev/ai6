@@ -261,7 +261,11 @@ void main() {
         addTearDown(board.dispose);
         await board.refresh();
         final reported = await openAt(tester, board, '/missions', size: size);
-        final action = find.byKey(const ValueKey('missions-new'));
+        // A phone's is the page's action, a wide window's a button of its own.
+        final button = find.byKey(const ValueKey('missions-new'));
+        final action = button.evaluate().isNotEmpty
+            ? button
+            : find.text('New Mission').hitTestable();
         expect(action, findsOneWidget);
         await tester.tap(action);
         await tester.pumpAndSettle();

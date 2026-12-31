@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
+import 'package:caney/diff.dart' show DiffKind, DiffLimit, compareTexts;
 import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
 
@@ -1637,49 +1637,27 @@ class _TimelineView extends StatelessWidget {
   );
 }
 
-/// The lines of a diff: `' '` kept, `'-'` removed, `'+'` added, by the longest common
-/// subsequence of lines (at most 400 a side; past that every line shows as changed).
-List<(String, String)> diffLines(String before, String after) {
-  final a = before.split('\n');
-  final b = after.split('\n');
-  if (a.length > 400 || b.length > 400) {
+/// [after] against [before] as lines with their mark: `' '` kept, `'-'` removed, `'+'` added. Texts
+/// too large to compare are all removed and then all added, so that nothing is left out.
+List<(String, String)> markedLines(String before, String after) {
+  final diff = compareTexts(before, after);
+  if (diff.limit == DiffLimit.tooLarge) {
     return [
-      for (final line in a) ('-', line),
-      for (final line in b) ('+', line),
+      for (final line in before.split('\n')) ('-', line),
+      for (final line in after.split('\n')) ('+', line),
     ];
   }
-  final lengths = List.generate(
-    a.length + 1,
-    (_) => List.filled(b.length + 1, 0),
-  );
-  for (var i = a.length - 1; i >= 0; i--) {
-    for (var j = b.length - 1; j >= 0; j--) {
-      lengths[i][j] = a[i] == b[j]
-          ? lengths[i + 1][j + 1] + 1
-          : math.max(lengths[i + 1][j], lengths[i][j + 1]);
-    }
-  }
-  final lines = <(String, String)>[];
-  var i = 0;
-  var j = 0;
-  while (i < a.length && j < b.length) {
-    if (a[i] == b[j]) {
-      lines.add((' ', a[i]));
-      i++;
-      j++;
-    } else if (lengths[i + 1][j] >= lengths[i][j + 1]) {
-      lines.add(('-', a[i++]));
-    } else {
-      lines.add(('+', b[j++]));
-    }
-  }
-  while (i < a.length) {
-    lines.add(('-', a[i++]));
-  }
-  while (j < b.length) {
-    lines.add(('+', b[j++]));
-  }
-  return lines;
+  return [
+    for (final line in diff.lines)
+      (
+        switch (line.kind) {
+          DiffKind.removed => '-',
+          DiffKind.added => '+',
+          _ => ' ',
+        },
+        line.text,
+      ),
+  ];
 }
 
 class _DiffView extends StatelessWidget {
@@ -1695,7 +1673,7 @@ class _DiffView extends StatelessWidget {
       children: [
         if (diff.title != null)
           Text(revealInvisible(diff.title!), style: theme.textTheme.titleSmall),
-        for (final (mark, line) in diffLines(diff.before, diff.after))
+        for (final (mark, line) in markedLines(diff.before, diff.after))
           Container(
             color: switch (mark) {
               '-' => theme.colorScheme.errorContainer,

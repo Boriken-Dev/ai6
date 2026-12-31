@@ -33,6 +33,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::net::SocketAddr;
+use std::ops::ControlFlow;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -648,10 +649,11 @@ impl Gateway {
                 };
                 let _ = ready.send(Ok(listener.local_addr()));
                 while !stopping.load(Ordering::Relaxed) {
-                    let pending = match listener.next(Some(Duration::from_millis(250))) {
-                        Ok(pending) => pending,
-                        Err(coqui_transport_web::Failure::Timeout) => continue,
-                        Err(_) => break,
+                    let next = listener.next(Some(Duration::from_millis(250)));
+                    let pending = match crate::browser_link::accepted(next) {
+                        ControlFlow::Continue(Some(pending)) => pending,
+                        ControlFlow::Continue(None) => continue,
+                        ControlFlow::Break(()) => break,
                     };
                     let Some(place) = gateway
                         .station_links
