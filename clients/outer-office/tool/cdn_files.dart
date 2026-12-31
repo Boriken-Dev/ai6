@@ -18,7 +18,8 @@
 //     replaced, and only those not listed yet are downloaded.
 //
 // After a Flutter update the fonts' list is written anew, and its diff is the review:
-//   dart run caney:fonts --to build/web --digests tool/fonts.sha256 --write-digests --yes
+//   dart run caney:fonts --to build/web --no-monospace --digests tool/fonts.sha256 \
+//     --write-digests --yes
 
 import 'dart:async';
 import 'dart:convert';
@@ -245,6 +246,8 @@ Future<void> placeFonts(String web, String? deps) async {
     if (deps != null) ...['--from', '$deps/cdn/$fontsHost/s'],
     '--digests',
     fontsList,
+    // Code is drawn in the app's own face (lib/theme/oo_code.dart).
+    '--no-monospace',
     '--yes',
   ], mode: ProcessStartMode.inheritStdio);
   if (await process.exitCode != 0) {

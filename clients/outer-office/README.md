@@ -537,7 +537,7 @@ engine `tools/sdk/sdk.lock` names, and maybe others, such as that of a vendored 
   `DIR/<host>/<path>`, which is how `deps` keeps its `cdn/`.
 - After a Flutter update, `dart run tool/cdn_files.dart update`, after `flutter build web`,
   rebuilds the engine's list (`add` in its place keeps the other engines), and
-  `dart run caney:fonts --to build/web --digests tool/fonts.sha256 --write-digests --yes`
+  `dart run caney:fonts --to build/web --no-monospace --digests tool/fonts.sha256 --write-digests --yes`
   writes the fonts' list anew; its diff is the review.
 
 The licence page names the crates of the native libraries and of the web build's module, and the
