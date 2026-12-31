@@ -905,7 +905,7 @@ mod tests {
         assert_eq!(withdrawn.key(), queued.key());
         assert!(registry.list_new().unwrap().is_empty());
         let filed = registry.filed_brief(&queued.key()).unwrap().unwrap();
-        assert_eq!(filed.state, "failed");
+        assert_eq!(filed.state, crate::BriefState::Failed);
         let MissionOutcome::Withdrawn(outcome) = filed.outcome.unwrap() else {
             panic!("a withdrawal files a withdrawn outcome");
         };

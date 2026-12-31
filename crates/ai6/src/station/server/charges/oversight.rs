@@ -240,7 +240,10 @@ impl DecisionDesk {
             handle: given(find.handle),
             ticket: given(find.ticket),
             agent: given(find.agent),
-            state: given(find.state),
+            state: given(find.state)
+                .map(|state| state.parse::<crate::BriefState>())
+                .transpose()
+                .map_err(|unknown| unknown.to_string())?,
             scan: limits.scan,
         };
         if search

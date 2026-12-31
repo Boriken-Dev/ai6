@@ -11,6 +11,7 @@ use super::runs::{RunRecord, RunStatus, holds_verification};
 use super::store::{FiledBrief, Lease, run_answers_window};
 use crate::bounds::Limit;
 use crate::directorates::m::roster::Roster;
+use crate::directorates::registry::brief_state::BriefState;
 
 /// Marks a text cut at a compartment's `max_product_bytes`.
 pub const CUT_MARKER: &str = "… [cut]";
@@ -124,7 +125,7 @@ pub struct MissionProduct {
 /// What any holder of `mission.status` sees of `filed`.
 pub fn mission_status(registry: &dyn RegistryBackend, filed: &FiledBrief) -> MissionStatus {
     let key = filed.brief.key();
-    let lease = (filed.state == "claimed")
+    let lease = (filed.state == BriefState::Claimed)
         .then(|| registry.lease(&key).ok().flatten())
         .flatten();
     let held = lease.as_ref().map(Lease::meta);
@@ -148,7 +149,7 @@ pub fn mission_status(registry: &dyn RegistryBackend, filed: &FiledBrief) -> Mis
         role: held
             .and_then(|meta| meta.role().map(str::to_owned))
             .or_else(|| filed.brief.role.clone()),
-        state: filed.state.clone(),
+        state: filed.state.to_string(),
     }
 }
 
@@ -164,10 +165,10 @@ fn latest_run(registry: &dyn RegistryBackend, filed: &FiledBrief) -> Option<RunR
 /// Why a Mission is not moving, as a word: held by vetting, or its Run parked, lost or ended and
 /// not checked.
 fn blocked_reason(registry: &dyn RegistryBackend, filed: &FiledBrief) -> Option<&'static str> {
-    if filed.state == "held" {
+    if filed.state == BriefState::Held {
         return Some("held");
     }
-    if filed.state != "claimed" {
+    if filed.state != BriefState::Claimed {
         return None;
     }
     let run = latest_run(registry, filed)?;

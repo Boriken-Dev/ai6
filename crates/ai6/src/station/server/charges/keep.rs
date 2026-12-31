@@ -249,7 +249,7 @@ impl AreaDesk {
                     operation: filed.brief.operation.clone(),
                     station: None,
                     agent: filed.brief.agent.clone(),
-                    state: filed.state.clone(),
+                    state: filed.state.to_string(),
                     number: 0,
                     run: None,
                     since: None,

@@ -625,7 +625,7 @@ pub(super) fn disposition_of(
         .map(|lease| lease.station().to_owned())
         .or_else(|| ended.and_then(|ended| ended.station.clone()));
     Some(BoardDisposition {
-        state: filed.state,
+        state: filed.state.to_string(),
         outcome: filed
             .outcome
             .as_ref()

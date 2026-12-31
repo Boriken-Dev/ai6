@@ -159,7 +159,7 @@ async fn a_stuck_wake_escalates_and_the_charge_s_agent_acts_with_each_turn_logge
     assert!(answered(&charge, "settle_mission")[0].contains("\"settled\":\"failed\""));
     assert_eq!(
         state.intake.filed_brief(&mission).unwrap().unwrap().state,
-        "failed"
+        crate::BriefState::Failed
     );
     assert_eq!(audits(&state, "mission.settle"), 1);
     // The charge's Agent was told why, in an untrusted event of its own.
@@ -294,7 +294,7 @@ async fn triage_calling_a_tool_that_acts_is_refused_and_nothing_changes() {
     assert_eq!(audits(&state, "mission.settle"), 0);
     assert_eq!(audits(&state, "mission.retry"), 0);
     let filed = state.intake.filed_brief(&mission).unwrap().unwrap();
-    assert_ne!(filed.state, "failed");
+    assert_ne!(filed.state, crate::BriefState::Failed);
     charges::close_all(&state).await;
 }
 

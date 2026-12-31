@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use super::app_routes::STATES;
 use super::station_host::REPAIR_VERBS;
+use crate::BriefState;
 use crate::directorates::m::access::{ACTIONS, OPERATION_ACTIONS, STATION_ACTIONS};
 use crate::directorates::m::config::ConfigRecord;
 use crate::directorates::m::mission::MissionState;
@@ -54,8 +55,14 @@ pub const ROSTER_KINDS: [(&str, ConfigRecord); 8] = [
     ("roster", ConfigRecord::Roster),
 ];
 
-/// The states a filed brief can be in, as the search of Missions takes them.
-pub const BRIEF_STATES: [&str; 5] = ["new", "held", "claimed", "done", "failed"];
+/// The states a filed brief can be in, in the order a person is offered them.
+const BRIEF_STATES: [&str; 5] = [
+    BriefState::New.as_str(),
+    BriefState::Held.as_str(),
+    BriefState::Claimed.as_str(),
+    BriefState::Done.as_str(),
+    BriefState::Failed.as_str(),
+];
 
 /// What a Report can be assessed as, in the order a person is offered them.
 const VERDICTS: [(&str, &str); 8] = [

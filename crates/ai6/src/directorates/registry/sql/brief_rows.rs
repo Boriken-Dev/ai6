@@ -26,59 +26,15 @@ use crate::directorates::registry::bona_fides::{self, Provenance};
 use crate::directorates::registry::brief_data::{
     BriefData, FollowUp, LeaseMeta, Opaque, OperatorRetakes, SleeperOrigin, SourceOrigin,
 };
+use crate::directorates::registry::brief_state::BriefState;
 use crate::directorates::registry::outcome::MissionOutcome;
 use crate::directorates::registry::store::{Brief, FiledBrief, Lease, invalid_data};
 use crate::directorates::registry::trials::Trial;
 use crate::directorates::registry::vetting::{Clearance, HeldBrief};
 
-/// Where a brief is.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema,
-)]
-#[map(rename_all = "snake_case")]
-pub(super) enum BriefState {
-    New,
-    Held,
-    Claimed,
-    Done,
-    Failed,
-}
-
-impl BriefState {
-    const ALL: [Self; 5] = [
-        Self::New,
-        Self::Held,
-        Self::Claimed,
-        Self::Done,
-        Self::Failed,
-    ];
-
-    pub(super) const fn word(self) -> &'static str {
-        match self {
-            Self::New => "new",
-            Self::Held => "held",
-            Self::Claimed => "claimed",
-            Self::Done => "done",
-            Self::Failed => "failed",
-        }
-    }
-
-    /// Whether the brief's Mission has ended.
-    pub(super) const fn is_over(self) -> bool {
-        matches!(self, Self::Done | Self::Failed)
-    }
-
-    fn of(word: &str) -> io::Result<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|state| state.word() == word)
-            .ok_or_else(|| invalid_data("its state is none of new, held, claimed, done and failed"))
-    }
-}
-
 /// The rows of briefs in `state`.
 pub(super) fn is(state: BriefState) -> Filter {
-    Filter::eq("state", state.word())
+    Filter::eq("state", state.as_str())
 }
 
 /// A [`Brief`] as the database keeps it, without its provenance.
@@ -337,7 +293,10 @@ const OLD_TRANSCRIPT: usize = 13;
 /// A brief's row of the build before, without its lease and its transcript.
 fn old_row(row: &Row) -> io::Result<BriefRow> {
     let key = row.text(0)?;
-    let state = BriefState::of(&row.text(1)?)?;
+    let state = row
+        .text(1)?
+        .parse::<BriefState>()
+        .map_err(|error| invalid_data(error.to_string()))?;
     let mut brief: Brief =
         serde_json::from_str(&row.text(2)?).map_err(|error| unread("a brief", &error))?;
     brief.provenance = None;
@@ -517,7 +476,7 @@ fn write_old(tx: &mut Tx<'_>, row: &BriefRow) -> io::Result<()> {
     };
     let params: [Value; 13] = [
         row.key.as_str().into(),
-        row.state.word().into(),
+        row.state.as_str().into(),
         to_json(&row.record())?.into(),
         row.claims.into(),
         text(row.outcome.as_ref().map(|outcome| to_json(&outcome.0)))?.into(),
@@ -911,7 +870,7 @@ impl BriefRow {
         brief.validate()?;
         Ok(FiledBrief {
             brief,
-            state: self.state.word().to_owned(),
+            state: self.state,
             runs: u32::try_from(self.claims).unwrap_or(u32::MAX),
             outcome: self.outcome.clone().map(Serde::into_inner),
         })

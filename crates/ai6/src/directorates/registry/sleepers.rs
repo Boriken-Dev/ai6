@@ -8,6 +8,7 @@
 //! revision of it the Source saw, so it fires once per event in the same way.
 
 use crate::TimelineDetailKey;
+use crate::directorates::registry::brief_state::BriefState;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
@@ -1098,7 +1099,7 @@ pub fn run_sleeper_now<R: ApprovalStore + BriefStore + SleeperStore + ?Sized>(
                     "{running}; run it now again with supersede to end that Run first"
                 )));
             }
-            if state.as_deref() != Some("claimed") {
+            if state != Some(BriefState::Claimed) {
                 return Ok(RunNow::Refused(format!(
                     "{running}, but no Station holds it, so it cannot be superseded"
                 )));
@@ -1194,7 +1195,7 @@ fn retarget_queued<R: BriefStore + ?Sized>(
     };
     let Some(filed) = registry
         .filed_brief(&id)?
-        .filter(|filed| filed.state == "new")
+        .filter(|filed| filed.state == BriefState::New)
     else {
         return Ok(false);
     };
@@ -1266,9 +1267,7 @@ fn fire_labelled<R: RegistryBackend + ?Sized>(
     let this_window = |filed: &Brief| window_of(filed) == Some(label);
     match registry.reenter_brief(&brief, &entry, &|filed| !this_window(filed))? {
         Reentry::Queued(entered) => queued(&entered),
-        Reentry::Unchanged(filed)
-            if this_window(&filed.brief) || matches!(filed.state.as_str(), "done" | "failed") =>
-        {
+        Reentry::Unchanged(filed) if this_window(&filed.brief) || filed.state.is_over() => {
             Ok(Fire::AlreadyFired)
         }
         Reentry::Unchanged(_) => Ok(Fire::InFlight),
@@ -1284,12 +1283,10 @@ pub(super) fn confirm_queued<R: BriefStore + ?Sized>(
     queued: &Brief,
 ) -> io::Result<()> {
     match registry.filed_brief(&queued.key())? {
-        Some(filed) if matches!(filed.state.as_str(), "done" | "failed") => {
-            Err(io::Error::other(format!(
-                "the brief was queued but is filed {}, so no Station can claim it",
-                filed.state
-            )))
-        }
+        Some(filed) if filed.state.is_over() => Err(io::Error::other(format!(
+            "the brief was queued but is filed {}, so no Station can claim it",
+            filed.state
+        ))),
         Some(_) => Ok(()),
         None => Err(io::Error::other(
             "the brief was queued but the Registry does not hold it",
@@ -2483,7 +2480,11 @@ pub(super) mod tests {
 
         assert_eq!(fire(1), Fire::Queued, "the next window queues it again");
         let filed = registry.filed_brief(lease.key()).unwrap().unwrap();
-        assert_eq!(filed.state, "new", "its state moved with its revision");
+        assert_eq!(
+            filed.state,
+            BriefState::New,
+            "its state moved with its revision"
+        );
         assert!(
             registry
                 .list_new()

@@ -97,12 +97,19 @@ fn a_filed_outcome_is_stored_as_it_always_was_and_older_rows_read_the_same(store
         );
         let filed = registry.filed_brief(&brief.key()).unwrap().unwrap();
         assert_eq!(filed.outcome.as_ref(), Some(&outcome), "{name}");
-        assert_eq!(filed.state, if ok { "done" } else { "failed" });
+        assert_eq!(
+            filed.state,
+            if ok {
+                crate::BriefState::Done
+            } else {
+                crate::BriefState::Failed
+            }
+        );
 
         // The same text, left as an older Station left it under another key.
         let older = format!("older-{name}");
         let record = registry.stored_brief(&brief.key()).unwrap();
-        registry.drop_filed(&older, &filed.state, &record, want);
+        registry.drop_filed(&older, filed.state.as_str(), &record, want);
         let read = registry.filed_brief(&older).unwrap().unwrap();
         assert_eq!(read.outcome.as_ref(), Some(&outcome), "{name}");
     }

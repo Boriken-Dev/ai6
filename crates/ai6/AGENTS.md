@@ -2453,9 +2453,10 @@ pub struct AlreadyImplemented { pub mission_id, pub branch, pub by: SettledBy /*
 pub struct Proof { pub kind: String /* closed_completed, merged_pull, commit */, pub reference, pub url: Option<String>, pub detail }
 
 pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcomes (store.rs); a stored outcome that is no known state is an InvalidData error
-                             // filed_brief(key), filed_briefs(operation, limit) -> FiledBrief { brief, state, runs, outcome: Option<MissionOutcome> }
+                             // BriefState { New, Held, Claimed, Done, Failed }: ALL, as_str(), is_over(), Display, FromStr (Err = UnknownBriefState); its words are what is stored and answered
+                             // filed_brief(key), filed_briefs(operation, limit) -> FiledBrief { brief, state: BriefState, runs, outcome: Option<MissionOutcome> }
                              // search_briefs(&BriefSearch, limit) -> Vec<FiledBrief>, newest first, among the first `search.scan` records
-                             // (SQL narrows by `state`); BriefSearch { operation, agent, state, handle /* piece, or a former one whole */,
+                             // (SQL narrows by `state`); BriefSearch { operation, agent, state: Option<BriefState>, handle /* piece, or a former one whole */,
                              // ticket /* item key, number or code */, text /* words, without case, in title, name, body, outcome */, scan: Limit }
                              // has Default (everything, unbounded) and `matches(&FiledBrief, named_uid)`
                              // finish_run(brief, outcome, ok, transcript, station, run) -> bool: as finish, and false unless `run` is a Run of the brief's Mission that answered the window the brief is queued for now (checked in the filing transaction)

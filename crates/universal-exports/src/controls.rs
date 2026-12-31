@@ -833,7 +833,7 @@ enum Routing {
     /// The Mission is known, but no Station that could act on it is checking in.
     NoStation,
     /// As `NoStation`, and its brief is filed in this state: it has already ended.
-    Ended(String),
+    Ended(ai6::BriefState),
 }
 
 /// A Registry read the routing could not make: which, and why. The reason goes to the log; the
@@ -1015,9 +1015,7 @@ fn route_control(
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |elapsed| elapsed.as_secs_f64());
     let nobody = match filed {
-        Some(filed) if matches!(filed.state.as_str(), "done" | "failed") => {
-            Routing::Ended(filed.state)
-        }
+        Some(filed) if filed.state.is_over() => Routing::Ended(filed.state),
         _ => Routing::NoStation,
     };
     let headquarters = match current_headquarters(registry, now)
@@ -1302,7 +1300,7 @@ pub(crate) async fn request_control(
                 agent: None,
                 station_id: String::new(),
                 status: "applied".to_owned(),
-                state: Some(ended),
+                state: Some(ended.to_string()),
                 reason: Some("the Mission had already ended".to_owned()),
                 requested_by: person.id.clone(),
                 requested_at: at,

@@ -41,8 +41,8 @@ impl PurgeStore for SqlRegistry {
             let row = brief_in(tx, mission_id)?.ok_or(PurgeError::NotFound)?;
             let filed = row.filed(row.brief())?;
             let runs = mission_records(tx, mission_id)?;
-            let revision = brief_revision(&filed.state, filed.runs, filed.outcome.as_ref());
-            check_mission(&filed.state, revision, expected_revision, &runs)?;
+            let revision = brief_revision(filed.state, filed.runs, filed.outcome.as_ref());
+            check_mission(filed.state, revision, expected_revision, &runs)?;
 
             let mut removed = Removed::new(
                 filed.brief.operation.as_deref(),

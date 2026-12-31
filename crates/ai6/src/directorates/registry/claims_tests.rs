@@ -288,7 +288,7 @@ fn a_finished_brief_is_claimed_again_and_files_its_next_end(store: &dyn Store) {
         assert_eq!(lease.number(), u32::try_from(round).unwrap() + 1);
         assert_eq!(reclaim("station-b"), None, "claimed, not finished");
         let claimed = registry.filed_brief(&key).unwrap().unwrap();
-        assert_eq!(claimed.state, "claimed");
+        assert_eq!(claimed.state, crate::BriefState::Claimed);
         assert_eq!(claimed.outcome, None);
         let brief = registry.read_claimed(&key).unwrap().unwrap();
         let outcome = MissionOutcome::bare(ok);
@@ -298,7 +298,14 @@ fn a_finished_brief_is_claimed_again_and_files_its_next_end(store: &dyn Store) {
                 .unwrap()
         );
         let filed = registry.filed_brief(&key).unwrap().unwrap();
-        assert_eq!(filed.state, if ok { "done" } else { "failed" });
+        assert_eq!(
+            filed.state,
+            if ok {
+                crate::BriefState::Done
+            } else {
+                crate::BriefState::Failed
+            }
+        );
         assert_eq!(filed.outcome, Some(outcome));
     }
 }

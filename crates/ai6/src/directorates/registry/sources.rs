@@ -11,6 +11,8 @@ use std::io;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+use crate::directorates::registry::brief_state::BriefState;
 use sha2::{Digest, Sha256};
 
 use super::bona_fides::{Origin, Provenance, now_secs};
@@ -606,8 +608,8 @@ impl SourceStore for FileRegistry {
 
     fn unreported_source_briefs(&self) -> io::Result<Vec<FinishedSourceBrief>> {
         let mut finished = Vec::new();
-        for (state, ok) in [("done", true), ("failed", false)] {
-            let directory = self.root.join(state);
+        for (state, ok) in [(BriefState::Done, true), (BriefState::Failed, false)] {
+            let directory = self.root.join(state.as_str());
             let entries = match fs::read_dir(&directory) {
                 Ok(entries) => entries,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -627,14 +629,17 @@ impl SourceStore for FileRegistry {
                 if key.ends_with(".outcome") {
                     continue;
                 }
-                if self.report_attempts(state, key)?.is_some_and(|mark| {
-                    mark.reported
-                        || !self
-                            .current_limits()
-                            .sources
-                            .report_attempts
-                            .allows(mark.attempts.saturating_add(1))
-                }) {
+                if self
+                    .report_attempts(state.as_str(), key)?
+                    .is_some_and(|mark| {
+                        mark.reported
+                            || !self
+                                .current_limits()
+                                .sources
+                                .report_attempts
+                                .allows(mark.attempts.saturating_add(1))
+                    })
+                {
                     continue;
                 }
                 let Ok(bytes) = fs::read(directory.join(&name)) else {

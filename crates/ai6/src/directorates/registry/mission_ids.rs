@@ -942,7 +942,7 @@ mod tests {
         );
         assert!(matches!(
             registry.reenter_brief(&reopened, &entry, &|_| true).unwrap(),
-            Reentry::Unchanged(filed) if filed.state == "new"
+            Reentry::Unchanged(filed) if filed.state == crate::BriefState::New
         ));
         assert_eq!(ingest(&changed), Ingest::Unchanged);
         let again = registry
@@ -979,7 +979,7 @@ mod tests {
         );
         assert!(matches!(
             registry.reenter_brief(&reopened, &entry, &|_| false).unwrap(),
-            Reentry::Unchanged(filed) if filed.state == "done" && filed.runs == 1
+            Reentry::Unchanged(filed) if filed.state == crate::BriefState::Done && filed.runs == 1
         ));
         let unknown = crate::directorates::registry::sources::source_entry(
             "ai6",
@@ -1382,7 +1382,7 @@ mod tests {
             .unwrap();
         registry.rename_mission(&key, "G-done").unwrap();
         let filed = registry.filed_brief(&key).unwrap().unwrap();
-        assert_eq!(filed.state, "done");
+        assert_eq!(filed.state, crate::BriefState::Done);
         assert_eq!(handle_of(&filed.brief), "G-done");
         for former in ["G-gh-7", "G-held", "G-claimed", "G-done"] {
             assert_eq!(
@@ -1552,7 +1552,7 @@ mod tests {
         );
         // State, Agent and handle.
         assert_eq!(
-            search(&|search| search.state = Some("done".to_owned())),
+            search(&|search| search.state = Some(crate::BriefState::Done)),
             shown(&build)
         );
         assert_eq!(

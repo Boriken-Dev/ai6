@@ -15,8 +15,7 @@ use std::collections::HashMap;
 
 use ai6::directorates::registry::store::BriefSearch;
 use ai6::wire::purge::{FoundMission as Found, MissionSearchPage as Page};
-use ai6::wire::vocabularies::BRIEF_STATES;
-use ai6::{Authorizer as _, CompartmentAction, FiledBrief};
+use ai6::{Authorizer as _, BriefState, CompartmentAction, FiledBrief};
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
@@ -65,7 +64,7 @@ fn found_of(filed: &FiledBrief, runs: usize) -> Found {
         mission_id: brief.key(),
         handle: brief.shown_handle(),
         operation_id: brief.operation.clone().unwrap_or_default(),
-        state: filed.state.clone(),
+        state: filed.state.to_string(),
         agent: brief.agent.clone(),
         role: brief.role.clone(),
         title: brief.title.clone(),
@@ -104,14 +103,10 @@ pub(crate) async fn search(
     request.handle = filter(query.handle.as_ref(), longest)?;
     request.ticket = filter(query.ticket.as_ref(), longest)?;
     request.text = filter(query.text.as_ref(), longest)?;
-    request.state = filter(query.state.as_ref(), longest)?;
-    if request
-        .state
-        .as_deref()
-        .is_some_and(|state| !BRIEF_STATES.contains(&state))
-    {
-        return Err(ApiError::bad_request());
-    }
+    request.state = filter(query.state.as_ref(), longest)?
+        .map(|state| state.parse::<BriefState>())
+        .transpose()
+        .map_err(|_| ApiError::bad_request())?;
     request.scan = pages.scan;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let authorizer = gateway.authorizer()?;

@@ -19,6 +19,7 @@ pub mod backend;
 pub mod backfill;
 pub mod bona_fides;
 pub mod brief_data;
+pub mod brief_state;
 pub mod cables;
 pub(crate) mod canonical;
 pub mod charges;

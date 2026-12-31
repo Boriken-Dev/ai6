@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use super::runs::{RunQuery, RunRecord, RunStore};
 use super::store::{BriefSearch, BriefStore, FileRegistry, validate_registry_key};
 use crate::bounds::Limit;
+use crate::directorates::registry::brief_state::BriefState;
 
 /// The kinds of record a delete counts in [`Removed`].
 pub mod kinds {
@@ -211,7 +212,7 @@ pub trait PurgeStore: BriefStore + RunStore {
     fn mission_revision(&self, mission_id: &str) -> io::Result<Option<u64>> {
         Ok(self
             .filed_brief(mission_id)?
-            .map(|filed| brief_revision(&filed.state, filed.runs, filed.outcome.as_ref())))
+            .map(|filed| brief_revision(filed.state, filed.runs, filed.outcome.as_ref())))
     }
 
     /// Where the Run `run_id` stands: a number that changes whenever its record does. `None`
@@ -246,10 +247,10 @@ pub trait PurgeStore: BriefStore + RunStore {
         standing: &BTreeMap<String, String>,
     ) -> io::Result<DueMissions> {
         let mut settled = Vec::new();
-        for state in ["done", "failed"] {
+        for state in [BriefState::Done, BriefState::Failed] {
             let search = BriefSearch {
                 operation: Some(operation.to_owned()),
-                state: Some(state.to_owned()),
+                state: Some(state),
                 ..BriefSearch::default()
             };
             settled.extend(self.search_briefs(&search, usize::MAX)?);
@@ -363,7 +364,7 @@ fn fnv(bytes: &[u8]) -> u64 {
 
 /// The revision of a brief filed in `state`, claimed `claims` times, with `outcome`.
 pub fn brief_revision(
-    state: &str,
+    state: BriefState,
     claims: u32,
     outcome: Option<&super::outcome::MissionOutcome>,
 ) -> u64 {
@@ -382,19 +383,14 @@ pub fn run_revision(record: &RunRecord) -> io::Result<u64> {
         .map_err(io::Error::other)
 }
 
-/// Whether the brief state `state` is a finished one.
-pub(super) fn settled(state: &str) -> bool {
-    matches!(state, "done" | "failed")
-}
-
 /// Refuses a Mission that is not settled, or whose revision is not `expected`.
 pub(super) fn check_mission(
-    state: &str,
+    state: BriefState,
     revision: u64,
     expected: Option<u64>,
     runs: &[RunRecord],
 ) -> Result<(), PurgeError> {
-    if !settled(state) {
+    if !state.is_over() {
         return Err(PurgeError::Unsettled(format!(
             "the Mission is {state}, and only a done or failed Mission is deleted"
         )));
@@ -449,8 +445,8 @@ impl PurgeStore for FileRegistry {
             .into_iter()
             .filter(|run| run.mission_id == mission_id)
             .collect();
-        let revision = brief_revision(&filed.state, filed.runs, filed.outcome.as_ref());
-        check_mission(&filed.state, revision, expected_revision, &runs)?;
+        let revision = brief_revision(filed.state, filed.runs, filed.outcome.as_ref());
+        check_mission(filed.state, revision, expected_revision, &runs)?;
 
         let operation = filed.brief.operation.as_deref();
         let mut removed = Removed::new(operation, filed.brief.handle.as_deref());

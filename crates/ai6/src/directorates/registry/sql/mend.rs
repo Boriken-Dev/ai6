@@ -10,9 +10,10 @@ use coqui_db::records::{Filter, Order, Query};
 
 use super::SqlRegistry;
 use super::audit;
-use super::brief_rows::{BriefRow, BriefState, Plain, TABLE, is_unread};
+use super::brief_rows::{BriefRow, Plain, TABLE, is_unread};
 use super::briefs::hold_briefs_and;
 use super::db::{Tx, Value};
+use crate::directorates::registry::brief_state::BriefState;
 use crate::directorates::registry::mend::{
     BriefGlance, BriefMendStore, KeptColumn, KeptRecord, KeptValue, Settled, settle_audit,
     settled_outcome,
@@ -219,7 +220,7 @@ impl BriefMendStore for SqlRegistry {
             Ok(Settled {
                 key: key.to_owned(),
                 was: state,
-                now: now.word().to_owned(),
+                now: now.as_str().to_owned(),
             })
         })
     }

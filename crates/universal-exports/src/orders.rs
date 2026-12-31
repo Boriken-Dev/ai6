@@ -173,7 +173,7 @@ fn settle_claim(
     if filed.brief.operation.as_deref() != Some(operation) {
         return Ok(Err(ApiError::not_found()));
     }
-    if filed.state != "claimed" {
+    if filed.state != ai6::BriefState::Claimed {
         return Ok(Err(refused("only a claimed Mission can be settled")));
     }
     let Some(lease) = registry.lease(key)? else {
@@ -342,7 +342,7 @@ mod tests {
         .await;
         assert_eq!(settled.status(), 200);
         let filed = served.registry.filed_brief(&dark).unwrap().unwrap();
-        assert_eq!(filed.state, "failed");
+        assert_eq!(filed.state, ai6::BriefState::Failed);
         assert_eq!(filed.outcome.unwrap().reason(), Some("poisoned entry"));
         let audited = served.registry.audit_records().unwrap();
         assert!(
@@ -389,7 +389,7 @@ mod tests {
             .unwrap();
         assert_eq!(settle().await.status(), 200);
         let filed = served.registry.filed_brief(&orphan).unwrap().unwrap();
-        assert_eq!(filed.state, "failed");
+        assert_eq!(filed.state, ai6::BriefState::Failed);
         assert_eq!(filed.outcome.unwrap().reason(), Some("no Run behind it"));
     }
 

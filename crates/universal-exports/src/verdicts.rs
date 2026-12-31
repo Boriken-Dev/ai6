@@ -83,7 +83,9 @@ fn settle_dark_claim(
     let Some(filed) = registry.filed_brief(key)? else {
         return Ok(());
     };
-    if filed.state != "claimed" || filed.brief.operation.as_deref() != Some(operation) {
+    if filed.state != ai6::BriefState::Claimed
+        || filed.brief.operation.as_deref() != Some(operation)
+    {
         return Ok(());
     }
     let Some(lease) = registry.lease(key)? else {
@@ -778,7 +780,11 @@ mod tests {
         .await;
         assert_eq!(given.status(), 200, "{:?}", given.text().await);
         let filed = served.registry.filed_brief(&key).unwrap().unwrap();
-        assert_eq!(filed.state, "done", "the dark Station's claim is settled");
+        assert_eq!(
+            filed.state,
+            ai6::BriefState::Done,
+            "the dark Station's claim is settled"
+        );
     }
 
     /// A standing Mission of `G` whose claim for the window `20261202T0300Z` is `gone-station`'s,
@@ -820,8 +826,8 @@ mod tests {
     async fn a_late_verdict_on_the_last_window_does_not_file_the_one_a_dark_station_claimed() {
         let served = served_with(ROLES).await;
         for (id, ran, state) in [
-            ("last-window", "20261201T0300Z", "claimed"),
-            ("this-window", "20261202T0300Z", "done"),
+            ("last-window", "20261201T0300Z", ai6::BriefState::Claimed),
+            ("this-window", "20261202T0300Z", ai6::BriefState::Done),
         ] {
             let key = window_of_a_dark_station(&served, id, ran);
             let word = serde_json::json!({"verdict": "confirmed"});

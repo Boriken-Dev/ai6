@@ -357,7 +357,7 @@ async fn confirm(state: &DaemonState, id: &str) {
             .intake
             .filed_brief(id)
             .unwrap()
-            .is_some_and(|filed| filed.state == "done")
+            .is_some_and(|filed| filed.state == crate::BriefState::Done)
     })
     .await;
 }
@@ -389,7 +389,7 @@ async fn a_merged_linked_pull_settles_the_brief_at_once_when_the_instance_skips_
             .intake
             .filed_brief(&key)
             .unwrap()
-            .is_some_and(|filed| filed.state == "done")
+            .is_some_and(|filed| filed.state == crate::BriefState::Done)
     })
     .await;
 
@@ -510,7 +510,7 @@ async fn a_person_confirming_it_settles_the_brief_as_already_implemented() {
         .settle_held("G", &key, "person-test", &outcome)
         .unwrap();
     let filed = state.intake.filed_brief(&key).unwrap().unwrap();
-    assert_eq!(filed.state, "done");
+    assert_eq!(filed.state, crate::BriefState::Done);
     assert!(matches!(
         filed.outcome,
         Some(MissionOutcome::AlreadyImplemented(_))
@@ -950,7 +950,7 @@ async fn a_done_answer_still_waits_for_the_review_the_operation_requires() {
             .intake
             .filed_brief(&key)
             .unwrap()
-            .is_none_or(|filed| filed.state != "done")
+            .is_none_or(|filed| filed.state != crate::BriefState::Done)
     );
     until(&state, "the review passes", |state| {
         state

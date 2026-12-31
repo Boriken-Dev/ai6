@@ -278,7 +278,7 @@ fn catalog(
             .filed_briefs(operation, usize::MAX)
             .map_err(|_| ApiError::internal())?;
         for filed in briefs {
-            if !matches!(filed.state.as_str(), "new" | "held" | "claimed") {
+            if filed.state.is_over() {
                 continue;
             }
             let brief = filed.brief;
@@ -288,7 +288,7 @@ fn catalog(
                     .mission_exposure(&id)
                     .map_err(|_| ApiError::internal())?
                     .is_empty();
-            let held = if filed.state == "claimed" {
+            let held = if filed.state == ai6::BriefState::Claimed {
                 registry.lease(&id).map_err(|_| ApiError::internal())?
             } else {
                 None

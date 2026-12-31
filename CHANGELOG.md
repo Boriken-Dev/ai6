@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **A brief's state is a type in the Rust API:** `FiledBrief::state` and `BriefSearch::state` are a `BriefState` (`New`, `Held`, `Claimed`, `Done`, `Failed`) in place of text. The stored words and the answers of the API stay the same.
 - **An Agent is a list of models in Outer Office.** Its form shows them as one ordered list in place of the handler, model, effort and Routes fields: service, model, effort, pool, and whether each can run now. Add, change, remove and reorder them, and choose whether a Run takes the one with the most usage left or the first in the list that has some. The Agents page names every model, and an Agent's **Routes and quota** tab is now **Models and quota**.
 - **The services of Add account have the names people know**: Claude Code, Codex, Anthropic API key, OpenAI API key, LiteLLM, Open WebUI, Another gateway, each with one plain sentence.
 - **Claude's sign-in takes a code copied without its last part,** from the `#` on, as a phone copies it, and the address the browser ended on.

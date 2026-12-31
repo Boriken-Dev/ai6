@@ -269,7 +269,7 @@ async fn a_queued_window_another_station_ran_is_not_filed_with_what_ended_here()
     run_away(&state, &key, (2, NOW), None);
     assert!(!file_settled_brief(&state, &key).unwrap());
     let filed = filed(&state, &key);
-    assert_eq!(filed.state, "new", "{filed:?}");
+    assert_eq!(filed.state, crate::BriefState::New, "{filed:?}");
     assert!(filed.outcome.is_none(), "{filed:?}");
     stop(&state);
 }
@@ -288,7 +288,7 @@ fn an_unconfirmed_cancel_names_no_run_for_a_window_that_had_none() {
     controls::settle_unconfirmed_cancels(&state);
     let named = |key: &str| {
         let filed = filed(&state, key);
-        assert_eq!(filed.state, "failed", "{filed:?}");
+        assert_eq!(filed.state, crate::BriefState::Failed, "{filed:?}");
         let outcome = filed.outcome.unwrap();
         outcome.as_ended().unwrap().run_id.clone().flatten()
     };

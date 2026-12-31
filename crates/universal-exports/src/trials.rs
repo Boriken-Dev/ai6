@@ -162,7 +162,7 @@ fn queue_one(
                 .map_err(input_error)?
                 .filter(|filed| {
                     filed.brief.operation.as_deref() == Some(operation)
-                        && matches!(filed.state.as_str(), "done" | "failed")
+                        && filed.state.is_over()
                         && filed.brief.data.trial.is_none()
                 })
                 .ok_or_else(ApiError::not_found)?;

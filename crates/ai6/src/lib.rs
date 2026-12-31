@@ -280,6 +280,7 @@ pub use directorates::registry::brief_data::{
     BriefData, FollowUp, LeaseMeta, Opaque, OriginEvent, OriginManual, OriginSweep, SleeperOrigin,
     SourceOrigin, SweepMark,
 };
+pub use directorates::registry::brief_state::{BriefState, UnknownBriefState};
 pub use directorates::registry::cables::{
     Cable, CableAction, CableAuditRecord, CableConfig, CableDelivery, CableDraft, CableEndpoint,
     CableEndpointBuilder, CableError, CableGrant, CableHeldDelivery, CableHeldRecipient,

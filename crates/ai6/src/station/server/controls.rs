@@ -239,7 +239,7 @@ fn retry_filed(state: &DaemonState, control: &MissionControl) -> Option<ControlO
     }
     let key = control.mission_id().as_str();
     let filed = state.intake.filed_brief(key).ok()??;
-    if filed.state != "failed"
+    if filed.state != crate::BriefState::Failed
         || filed.brief.operation.as_deref() != Some(control.operation_id().as_str())
     {
         return None;
@@ -827,7 +827,7 @@ pub(super) async fn stop_settled(state: &DaemonState) {
                 let filed = reading.intake.filed_brief(&id).ok().flatten()?;
                 let outcome = filed.outcome?;
                 let ended = outcome.as_ended()?;
-                (filed.state == "failed"
+                (filed.state == crate::BriefState::Failed
                     && (outcome.reason() == Some(CANCEL_UNCONFIRMED) || ended.settled_by.is_some()))
                 .then(|| (id, ended.run_id.clone().flatten()))
             })
@@ -1424,7 +1424,7 @@ mod tests {
         apply(&state, &control(&key, ControlAction::Cancel)).await;
         file_settled_brief(&state, &key).unwrap();
         let filed = state.intake.filed_brief(&key).unwrap().unwrap();
-        assert_eq!(filed.state, "failed", "{filed:?}");
+        assert_eq!(filed.state, crate::BriefState::Failed, "{filed:?}");
         assert_eq!(filed.outcome.as_ref().unwrap().state(), "abandoned");
 
         let retry = control(&key, ControlAction::Retry)
@@ -1450,7 +1450,7 @@ mod tests {
         wait_for_done(&state, &key).await;
         file_settled_brief(&state, &key).unwrap();
         let filed = state.intake.filed_brief(&key).unwrap().unwrap();
-        assert_eq!(filed.state, "done", "{filed:?}");
+        assert_eq!(filed.state, crate::BriefState::Done, "{filed:?}");
         assert_eq!(filed.outcome.as_ref().unwrap().state(), "done");
         stop(&state);
     }

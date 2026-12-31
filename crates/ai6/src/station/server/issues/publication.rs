@@ -134,7 +134,7 @@ fn advance(desk: &IssueDesk, entry: &OutboxEntry, request: &ReviewRequest) -> Re
             || filed.brief.id != id
             || filed.brief.operation.as_deref() != Some(&entry.operation)
             || filed.brief.role.as_deref() != Some(&request.instructions.role)
-            || !matches!(filed.state.as_str(), "done" | "failed")
+            || !filed.state.is_over()
         {
             return Ok(());
         }
@@ -241,7 +241,7 @@ fn unwrap_json_fence(raw: &str) -> &str {
 }
 
 fn decision(filed: &FiledBrief) -> Option<(&str, Decision)> {
-    if filed.state != "done" {
+    if filed.state != crate::BriefState::Done {
         return None;
     }
     let outcome = filed.outcome.as_ref()?;

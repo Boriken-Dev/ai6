@@ -470,12 +470,12 @@ mod tests {
         assert!(!path.exists());
         assert!(registry.unreadable_briefs(10).unwrap().is_empty());
         let filed = registry.filed_brief("manual--a").unwrap().unwrap();
-        assert_eq!(filed.state, "failed");
+        assert_eq!(filed.state, crate::BriefState::Failed);
         assert_eq!(filed.brief.title, "Title of a");
         assert_eq!(filed.outcome.unwrap().reason(), Some("did not read"));
         assert_eq!(
             registry.filed_brief("manual--b").unwrap().unwrap().state,
-            "new"
+            crate::BriefState::New
         );
         assert_eq!(registry.audit_records().unwrap().len(), 1);
     }
