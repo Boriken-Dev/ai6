@@ -234,7 +234,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- **Saving a configuration record takes a fraction of the time.** The policy is checked once for a save, not once for each charge and rule.
+- **Saving a configuration record checks its policy once,** not once for each charge and each rule.
 - **A change a person makes is audited though their connection ends while it is stored.** The gateway carries a write through to its end.
 - **A required MCP server that is away for a moment no longer ends a Mission.** It is asked again, and then the start or resume is tried again later with the reason shown.
 - **A refused setting of a secret provider is named in the Station's log,** without its value.
