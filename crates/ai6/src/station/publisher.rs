@@ -88,6 +88,12 @@ impl Agents {
         }
     }
 
+    /// The trust the link's agents are made with, for a request the Station's credential is not
+    /// to be presented on.
+    pub(crate) fn network(&self) -> &Network {
+        &self.tls.tls
+    }
+
     /// An agent whose requests may take `timeout`.
     pub(crate) fn get(&self, timeout: Duration) -> ureq::Agent {
         let mut current = self

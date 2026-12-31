@@ -1,6 +1,13 @@
 //! The link between a Desk and the Gateway: spawning the pump, dispatching, the pages and the jobs.
 
 use super::*;
+use crate::http::Undelivered;
+use rmcp::ServiceExt;
+use rmcp::model::{ClientCapabilities, ClientConfig, Implementation, ProtocolVersion};
+use rmcp::service::{ClientInitializeError, ServiceError};
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
+use rmcp::transport::{DynamicTransportError, StreamableHttpClientTransport};
+use tokio::time::timeout;
 
 /// Starts the desk when the Station publishes to Universal Exports; `None` otherwise.
 pub(in super::super) fn spawn(state: &DaemonState) -> std::io::Result<Option<JoinHandle<()>>> {
@@ -253,57 +260,51 @@ enum PageDone {
 impl ToolLister for Link {
     /// `tools/list` at her MCP endpoint, as the harness would ask it.
     fn list(&self, url: &str, token: &str) -> Result<Vec<String>, ToolsFault> {
-        #[derive(serde::Deserialize)]
-        struct Listed {
-            result: Option<Tools>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Tools {
-            tools: Vec<Named>,
-        }
-        #[derive(serde::Deserialize)]
-        struct Named {
-            name: String,
-        }
-        /// MCP's `tools/list` request, the first of the JSON-RPC exchange.
-        #[derive(serde::Serialize)]
-        struct ListTools {
-            jsonrpc: &'static str,
-            id: u32,
-            method: &'static str,
-        }
-        let asked = self
-            .agent(Duration::ZERO)
-            .post(url)
-            .header("Authorization", &format!("Bearer {token}"))
-            .header("Accept", "application/json, text/event-stream")
-            .send_json(ListTools {
-                jsonrpc: "2.0",
-                id: 1,
-                method: "tools/list",
-            });
-        let mut response = match asked {
-            Ok(response) => response,
-            Err(ureq::Error::StatusCode(status @ (401 | 403))) => {
-                return Err(ToolsFault::Authorization(format!(
-                    "the endpoint answered {status} to the conversation's token"
-                )));
-            }
-            Err(ureq::Error::StatusCode(status)) => {
-                return Err(ToolsFault::Transport(format!(
-                    "the endpoint answered {status}"
-                )));
-            }
-            Err(error) => return Err(ToolsFault::Transport(error.to_string())),
+        let http = self.agents.network().mcp_client();
+        let http = http.map_err(ToolsFault::Transport)?;
+        let within = (self.tables)().1.call_margin.0;
+        let config = StreamableHttpClientTransportConfig::with_uri(url).auth_header(token);
+        let hello = ClientConfig::new(
+            ClientCapabilities::default(),
+            Implementation::new("ai6-assistant-desk", env!("CARGO_PKG_VERSION")),
+        )
+        .with_protocol_version(ProtocolVersion::V_2025_06_18);
+        let asked = async {
+            let transport = StreamableHttpClientTransport::with_client(http, config);
+            let client = hello.serve(transport).await.map_err(|error| match error {
+                ClientInitializeError::TransportError { error, .. } => undelivered(&error),
+                _ => ToolsFault::Transport("it did not complete initialize".to_owned()),
+            })?;
+            let listed = client.list_tools(None).await;
+            let listed = listed.map_err(|error| match error {
+                ServiceError::TransportSend(error) => undelivered(&error),
+                _ => ToolsFault::Transport("it did not answer tools/list".to_owned()),
+            })?;
+            let names = listed.tools.into_iter().map(|tool| tool.name.into_owned());
+            Ok::<Vec<String>, ToolsFault>(names.collect())
         };
-        let listed: Listed = response
-            .body_mut()
-            .read_json()
-            .map_err(|error| ToolsFault::Transport(format!("its answer did not read: {error}")))?;
-        let tools = listed.result.ok_or_else(|| {
-            ToolsFault::Transport("its answer to tools/list holds no result".to_owned())
-        })?;
-        Ok(tools.tools.into_iter().map(|tool| tool.name).collect())
+        crate::http::block_on(async { timeout(within, asked).await })
+            .map_err(ToolsFault::Transport)?
+            .map_err(|_| {
+                let seconds = within.as_secs_f64();
+                ToolsFault::Transport(format!("it did not answer within {seconds} s"))
+            })?
+    }
+}
+
+/// What a request to her endpoint that got no answer to read means for the harness.
+fn undelivered(error: &DynamicTransportError) -> ToolsFault {
+    match Undelivered::of(error) {
+        Undelivered::Status(status) if status.starts_with("401") || status.starts_with("403") => {
+            ToolsFault::Authorization(format!(
+                "the endpoint answered {status} to the conversation's token"
+            ))
+        }
+        Undelivered::Status(status) => {
+            ToolsFault::Transport(format!("the endpoint answered {status}"))
+        }
+        Undelivered::Malformed => ToolsFault::Transport("its answer did not read".to_owned()),
+        Undelivered::Unreached(why) => ToolsFault::Transport(why),
     }
 }
 
@@ -463,34 +464,56 @@ mod tests {
     fn her_tool_listing_tells_a_refusal_from_a_missing_answer_and_reads_the_names() {
         use std::io::{BufRead, BufReader, Read, Write};
 
-        /// A gateway that answers its one request with `status` and `body`.
+        const HELLO: &str = r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"gateway","version":"1"}}}"#;
+
+        /// A gateway that answers `tools/list` with `status` and `body`, and the requests before
+        /// it as MCP does, or all of them with `status` when that is not a success. Every request
+        /// must carry the conversation's token.
         fn serving(status: &'static str, body: &'static str) -> (Url, std::thread::JoinHandle<()>) {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let origin =
                 Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
             let served = std::thread::spawn(move || {
-                let (stream, _) = listener.accept().unwrap();
-                let mut reader = BufReader::new(stream);
-                let mut length = 0;
                 loop {
-                    let mut line = String::new();
-                    assert!(reader.read_line(&mut line).unwrap() > 0);
-                    if line == "\r\n" {
-                        break;
+                    let (stream, _) = listener.accept().unwrap();
+                    let mut reader = BufReader::new(stream);
+                    let mut length = 0;
+                    let mut authorized = false;
+                    loop {
+                        let mut line = String::new();
+                        assert!(reader.read_line(&mut line).unwrap() > 0);
+                        if line == "\r\n" {
+                            break;
+                        }
+                        let line = line.to_ascii_lowercase();
+                        authorized |= line.trim() == "authorization: bearer token";
+                        if let Some(value) = line.strip_prefix("content-length:") {
+                            length = value.trim().parse().unwrap();
+                        }
                     }
-                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        length = value.trim().parse().unwrap();
+                    assert!(authorized);
+                    let mut sent = vec![0; length];
+                    reader.read_exact(&mut sent).unwrap();
+                    let sent = String::from_utf8(sent).unwrap();
+                    let refused = !status.starts_with('2');
+                    let last = refused || sent.contains("tools/list");
+                    let (status, body) = if last {
+                        (status, body)
+                    } else if sent.contains("notifications/initialized") {
+                        ("202 Accepted", "")
+                    } else {
+                        ("200 OK", HELLO)
+                    };
+                    write!(
+                        reader.get_mut(),
+                        "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .unwrap();
+                    if last {
+                        return;
                     }
                 }
-                let mut sent = vec![0; length];
-                reader.read_exact(&mut sent).unwrap();
-                assert!(String::from_utf8(sent).unwrap().contains("tools/list"));
-                write!(
-                    reader.get_mut(),
-                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                )
-                .unwrap();
             });
             (origin, served)
         }
@@ -511,7 +534,7 @@ mod tests {
         assert_eq!(
             listed(
                 "200 OK",
-                r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"profile"},{"name":"attention"}]}}"#
+                r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"profile","inputSchema":{"type":"object"}},{"name":"attention","inputSchema":{"type":"object"}}]}}"#
             ),
             Ok(vec!["profile".to_owned(), "attention".to_owned()])
         );
