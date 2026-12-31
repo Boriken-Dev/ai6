@@ -44,45 +44,6 @@
       ]
     }
   },
-  "agent with handler settings and routes | handler to codex": {
-    "handler": "codex",
-    "route": [
-      {
-        "handler": "claude",
-        "handler_settings": {
-          "allowed_tools": [
-            "Edit"
-          ]
-        }
-      },
-      {
-        "handler": "codex"
-      }
-    ],
-    "undrawn": "kept"
-  },
-  "agent with handler settings and routes | handler to codex and back": {
-    "handler": "claude",
-    "route": [
-      {
-        "handler": "claude",
-        "handler_settings": {
-          "allowed_tools": [
-            "Edit"
-          ]
-        }
-      },
-      {
-        "handler": "codex"
-      }
-    ],
-    "undrawn": "kept",
-    "handler_settings": {
-      "allowed_tools": [
-        "Read"
-      ]
-    }
-  },
   "agent with settings and no handler | ": {
     "handler_settings": {
       "x": 1

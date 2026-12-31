@@ -233,6 +233,8 @@ class Roster {
 MissionBoard boardOver(
   Roster roster, {
   Map<String, Object?> providers = reportedProviders,
+  List<UserOperationAccess> operations = const [],
+  Map<String, Object?> replies = const {},
 }) {
   final board = MissionBoard(
     apiOrigin: Uri.parse('https://oo.example'),
@@ -244,6 +246,7 @@ MissionBoard boardOver(
       if (request.url.path == '/v1/user/providers') {
         return jsonReply(providers);
       }
+      if (replies[request.url.path] case final reply?) return jsonReply(reply);
       if (request.url.path == '/v1/user/models') return jsonReply(const []);
       return http.Response('[]', 200);
     }),
@@ -256,7 +259,7 @@ MissionBoard boardOver(
     displayName: null,
     groups: const [],
     expiresAt: 1e12,
-    operations: const [],
+    operations: operations,
     roster: const ['roster.read', 'roster.manage'],
     config: const {},
   );
@@ -326,11 +329,19 @@ Future<Roster> openRecord(
   String kind,
   Map<String, Object?> stored, {
   Map<String, Object?> providers = reportedProviders,
+  List<UserOperationAccess> operations = const [],
+  Map<String, Object?> replies = const {},
+  Size size = const Size(1000, 2400),
 }) async {
   final roster = Roster('$kind/k', stored);
-  final board = boardOver(roster, providers: providers);
+  final board = boardOver(
+    roster,
+    providers: providers,
+    operations: operations,
+    replies: replies,
+  );
   addTearDown(board.dispose);
-  tester.view.physicalSize = const Size(1000, 2400);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);

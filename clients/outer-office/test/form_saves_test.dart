@@ -43,12 +43,6 @@ final _cases = <String, _Case>{
     },
     edits: {
       'description': (tester) => typeInto(tester, 'description', 'Edited'),
-      'handler to codex': (tester) =>
-          chooseIn(tester, 'handler', 'Codex (codex)'),
-      'handler to codex and back': (tester) async {
-        await chooseIn(tester, 'handler', 'Codex (codex)');
-        await chooseIn(tester, 'handler', 'Claude Code (claude)');
-      },
     },
   ),
   'agent with settings and no handler': _Case(

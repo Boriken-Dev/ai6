@@ -5,6 +5,9 @@ import 'package:caney_forms/caney_forms.dart'
     show CaneyForm, showCaneyFormDialog;
 import 'package:material_ui/material_ui.dart';
 
+import '../agents/agent_hub.dart' show moneypennyAgent;
+import '../agents/agent_models.dart';
+import '../agents/agent_models_list.dart';
 import '../forms/form_dialog.dart';
 import '../forms/form_model.dart';
 import '../forms/form_tools.dart';
@@ -262,6 +265,11 @@ class _RecordEditorState extends State<_RecordEditor> {
   ChoicesFor? _choices;
   ProviderParts _parts = ProviderParts(providers: null);
 
+  /// An Agent's models, drawn as one list above the form's sections; null for a record of
+  /// another kind.
+  AgentModelsDraft? _agentModels;
+  final _room = ValueNotifier(const AgentRoom());
+
   /// The record as stored: what the form does not draw is kept as it is.
   Map<String, Object?> _original = const {};
 
@@ -292,6 +300,8 @@ class _RecordEditorState extends State<_RecordEditor> {
     _key.dispose();
     _model?.removeListener(_changedModel);
     _model?.dispose();
+    _agentModels?.dispose();
+    _room.dispose();
     super.dispose();
   }
 
@@ -346,15 +356,21 @@ class _RecordEditorState extends State<_RecordEditor> {
       final shown =
           shaped(spec.schema, _deepCopy(definition)) as Map<String, Object?>? ??
           <String, Object?>{};
+      final listed =
+          widget.kind == 'agents' &&
+          FieldSchema(spec.schema).member('route') != null;
+      final drawn = settingsShown(spec.schema)! as Map<String, Object?>;
+      final replaced = _agentModels;
       setState(() {
         _spec = spec;
         _choices = choices;
         _parts = parts;
         _original = definition;
         _revision = revision;
+        _agentModels = listed ? AgentModelsDraft(definition) : null;
         _model = ooFormModel(
-          schema: settingsShown(spec.schema)! as Map<String, Object?>,
-          form: spec.form,
+          schema: listed ? _withoutModels(drawn) : drawn,
+          form: listed ? _withoutHints(spec.form) : spec.form,
           value: shown,
           partFor: parts.partFor,
         )..addListener(_changedModel);
@@ -363,10 +379,14 @@ class _RecordEditorState extends State<_RecordEditor> {
         _failure = null;
       });
       // The form draws the old draft until the next frame.
-      if (previous != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+      if (previous != null || replaced != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          previous?.dispose();
+          replaced?.dispose();
+        });
       }
       _changedModel();
+      if (listed) unawaited(_loadRoom(providers));
     } on StateError catch (error) {
       if (mounted) setState(() => _failure = error.message);
     } on Object catch (error) {
@@ -374,6 +394,116 @@ class _RecordEditorState extends State<_RecordEditor> {
         setState(() => _failure = 'This form cannot be shown here: $error');
       }
     }
+  }
+
+  Widget _modelsList(OoFormModel model, AgentModelsDraft draft) =>
+      ListenableBuilder(
+        listenable: Listenable.merge([model, _room]),
+        builder: (context, _) {
+          final based = model.read('extends');
+          return AgentModelsEditor(
+            draft: draft,
+            room: _room.value,
+            basedOn: based is String && based.isNotEmpty ? based : null,
+            onEdit: (at) => unawaited(_editEntry(at)),
+          );
+        },
+      );
+
+  /// `schema` without what the list of models draws.
+  static Map<String, Object?> _withoutModels(Map<String, Object?> schema) => {
+    ...schema,
+    'properties': {
+      for (final MapEntry(:key, :value)
+          in (schema['properties']! as Map).entries)
+        if (!agentModelMembers.contains(key)) key as String: value,
+    },
+  };
+
+  /// The form's hints without those of the fields taken from its schema.
+  static Map<String, Object?> _withoutHints(Map<String, Object?> form) => {
+    ...form,
+    'fields': {
+      for (final MapEntry(:key, :value)
+          in (form['fields'] as Map? ?? const {}).entries)
+        if (!agentModelMembers.contains(key)) key as String: value,
+    },
+  };
+
+  Future<void> _loadRoom(ProvidersReport providers) async {
+    final room = await loadAgentRoom(
+      widget.board,
+      assistant: widget.recordKey == moneypennyAgent,
+      providers: providers,
+    );
+    if (mounted) _room.value = room;
+  }
+
+  Future<void> _editEntry(int? at) async {
+    final draft = _agentModels!;
+    final entries = draft.value.entries;
+    final entry = await showAgentEntryDialog(
+      context,
+      title: at == null ? 'Add a model' : 'Model ${at + 1}',
+      entry: at == null ? null : entries[at],
+      room: _room.value,
+      providers: _parts.providers!,
+      discovered: _parts.discovered,
+      more: _moreOfEntry,
+      needsService: entries.length > 1,
+    );
+    if (entry == null || !mounted) return;
+    at == null ? draft.add(entry) : draft.replace(at, entry);
+  }
+
+  /// Everything one entry holds, in the form the gateway describes a route with; null when the
+  /// person leaves it as it was.
+  Future<Map<String, Object?>?> _moreOfEntry(
+    Map<String, Object?> members,
+  ) async {
+    final spec = _spec!;
+    final items = FieldSchema(spec.schema).member('route')!.items!;
+    final fields = spec.form['fields'];
+    final route = fields is Map ? fields['route'] : null;
+    final form = route is Map ? route['form'] : null;
+    final parts = ProviderParts(
+      providers: _parts.providers,
+      discovered: _parts.discovered,
+      stored: members,
+    );
+    final model = ooFormModel(
+      schema: settingsShown(items.node)! as Map<String, Object?>,
+      form: form is Map ? form.cast<String, Object?>() : null,
+      value:
+          shaped(items.node, _deepCopy(members)) as Map<String, Object?>? ??
+          <String, Object?>{},
+      partFor: parts.partFor,
+    );
+    Map<String, Object?>? changed;
+    await showCaneyFormDialog(
+      context,
+      title: 'More settings',
+      maxWidth: 680,
+      builder: (context) => CaneyForm(
+        model: model,
+        saveLabel: 'Done',
+        onSave: (_) async {
+          final issues = <String, String>{};
+          final value = model.value(issues: issues);
+          if (issues.isNotEmpty) return issues;
+          _keepUndrawn(members, value, items);
+          changed = value;
+          return const {};
+        },
+        placeholder: OoFormModel.redacted,
+        localPathPickers: false,
+        choicesFor: _choices,
+        fieldBuilder: parts.builder,
+      ),
+    );
+    // The closing dialog draws the draft until the next frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) => model.dispose());
+    return changed;
   }
 
   void _fail(String message) {
@@ -453,7 +583,10 @@ class _RecordEditorState extends State<_RecordEditor> {
   Map<String, Object?> _assemble(Map<String, String> issues) {
     final definition = _model!.value(issues: issues);
     _keepUndrawn(_original, definition, FieldSchema(_spec!.schema));
-    return definition;
+    final models = _agentModels;
+    return models == null
+        ? definition
+        : models.value.write(definition, stored: _original);
   }
 
   /// Copies what `stored` holds that `schema` does not declare into `into`.
@@ -496,6 +629,10 @@ class _RecordEditorState extends State<_RecordEditor> {
     });
     if (key.isEmpty) {
       setState(() => _problem = '${spec.keyTitle}: this is needed.');
+      return null;
+    }
+    if (_agentModels?.value.problem case final problem?) {
+      setState(() => _problem = problem);
       return null;
     }
     final issues = <String, String>{};
@@ -588,13 +725,17 @@ class _RecordEditorState extends State<_RecordEditor> {
         context,
         kind: widget.kind,
         recordKey: key.isEmpty ? 'new' : key,
-        definition: model.value(),
-        schema: model.schema,
+        definition: _agentModels == null ? model.value() : _assemble({}),
+        schema: _recordSchema,
         secret: _isSecret,
         singleton: _spec?.fixedKey != null,
       ),
     );
   }
+
+  /// What the record's members are: the form's, and for an Agent the list's too.
+  FieldSchema get _recordSchema =>
+      _agentModels == null ? _model!.schema : FieldSchema(_spec!.schema);
 
   /// The record as a save would store it, for the review of what changes; null while a field
   /// holds text that does not read.
@@ -612,6 +753,14 @@ class _RecordEditorState extends State<_RecordEditor> {
   bool _isSecret(List<String> steps) {
     final model = _model;
     if (model == null) return false;
+    // The list's handler settings are in no field of the form.
+    final settings = steps.indexOf('handler_settings');
+    if (_agentModels != null && settings >= 0) {
+      return (_parts.providers?.serving('ai6_agent_handler') ?? const []).any(
+        (provider) =>
+            _marksSecret(provider.schema, steps.sublist(settings + 1)),
+      );
+    }
     var path = '';
     FieldSchema? at = model.schema;
     for (final step in steps) {
@@ -637,6 +786,19 @@ class _RecordEditorState extends State<_RecordEditor> {
     return at?.sensitive ?? false;
   }
 
+  static bool _marksSecret(Object? schema, List<String> steps) {
+    var at = schema;
+    for (final step in steps) {
+      if (at is! Map) return false;
+      final properties = at['properties'];
+      at =
+          (properties is Map ? properties[step] : null) ??
+          at['additionalProperties'];
+      if (at is Map && at['x-sensitive'] == true) return true;
+    }
+    return false;
+  }
+
   List<RecordChange> _changes() {
     final pending = _pending();
     if (pending == null || _spec == null) return const [];
@@ -649,7 +811,7 @@ class _RecordEditorState extends State<_RecordEditor> {
       kind: widget.kind,
       recordKey: key.isEmpty ? 'new' : key,
       definition: _pending() ?? const {},
-      schema: _model!.schema,
+      schema: _recordSchema,
       secret: _isSecret,
       singleton: _spec?.fixedKey != null,
       format: format,
@@ -683,7 +845,9 @@ class _RecordEditorState extends State<_RecordEditor> {
       choicesFor: _choices,
       fieldBuilder: _parts.builder,
       unavailableChoices: _unavailableChoices(),
-      ownChanged: () => _isNew && _key.text != (widget.initialKey ?? ''),
+      ownChanged: () =>
+          (_isNew && _key.text != (widget.initialKey ?? '')) ||
+          (_agentModels?.changed ?? false),
       above: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -756,6 +920,7 @@ class _RecordEditorState extends State<_RecordEditor> {
                 ],
               ),
             ),
+          if (_agentModels case final models?) _modelsList(model, models),
           FormToolbar(key: ValueKey(model), model: model),
         ],
       ),
@@ -763,13 +928,13 @@ class _RecordEditorState extends State<_RecordEditor> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           ListenableBuilder(
-            listenable: model,
+            listenable: Listenable.merge([model, _agentModels]),
             builder: (context, _) => ChangesPanel(
               changes: _changes(),
               configuration: _configurationText,
               leftOut: recordLeftOut(
                 definition: _pending() ?? const {},
-                schema: model.schema,
+                schema: _recordSchema,
                 secret: _isSecret,
               ),
             ),

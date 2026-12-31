@@ -385,6 +385,34 @@ Future<void> _type(WidgetTester tester, String path, String text) async {
   await tester.pumpAndSettle();
 }
 
+Future<void> _press(WidgetTester tester, String key) async {
+  final button = find.byKey(Key(key));
+  await tester.ensureVisible(button);
+  await tester.pumpAndSettle();
+  await tester.tap(button);
+  await tester.pumpAndSettle();
+}
+
+/// The service of the open model dialog, offered or typed.
+final _service = find.byWidgetPredicate(
+  (widget) => widget.key.toString().contains('entry-service-'),
+);
+
+Future<void> _typeIn(WidgetTester tester, Finder field, String text) async {
+  await tester.enterText(
+    find.descendant(of: field, matching: find.byType(EditableText)),
+    text,
+  );
+  await tester.pumpAndSettle();
+}
+
+/// Closes "More settings" of a model, then the model's dialog.
+Future<void> _closeModel(WidgetTester tester) async {
+  await tester.tap(find.text('Done').last);
+  await tester.pumpAndSettle();
+  await _press(tester, 'entry-done');
+}
+
 /// How a stored Theater is reached: a record without it is not one the gateway keeps.
 const _reached = <String, Object?>{
   'access': {
@@ -994,14 +1022,15 @@ void main() {
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('record-form-key')), '007');
 
-      await tester.ensureVisible(_field('handler'));
-      await tester.tap(_menu('handler'));
+      await _press(tester, 'model-add');
+      await tester.tap(_service);
       await tester.pumpAndSettle();
-      expect(find.text('Claude Code (claude)'), findsOneWidget);
-      expect(find.text('Codex (codex)'), findsOneWidget);
-      expect(find.text('git (git)'), findsNothing, reason: 'another kind');
-      await tester.tap(find.text('Claude Code (claude)'));
+      expect(find.text('Claude Code'), findsWidgets);
+      expect(find.text('Codex'), findsWidgets);
+      expect(find.text('git'), findsNothing, reason: 'another kind');
+      await tester.tap(find.text('Claude Code').last);
       await tester.pumpAndSettle();
+      await _press(tester, 'entry-more');
 
       // Claude's form: only what an Agent may set, not the Station's program.
       final settings = find.byKey(
@@ -1039,10 +1068,14 @@ void main() {
         'Read',
       );
       await tester.pumpAndSettle();
+      await _closeModel(tester);
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       final saved = roster.records['agents/007']!;
       expect(saved['handler'], 'claude');
+      expect(saved['handler_settings'], {
+        'allowed_tools': ['Read'],
+      });
       expect(saved.keys, isNot(contains('program')));
     });
 
@@ -1113,20 +1146,20 @@ void main() {
       await _open(tester, board, OoRecordHome.agent);
       await tester.tap(find.byTooltip('Edit 007'));
       await tester.pumpAndSettle();
-      await _showMore(tester);
-      final first = find.byKey(
-        const Key('provider-settings-route.0.handler_settings'),
-      );
-      await tester.ensureVisible(first);
-      expect(
-        find.descendant(of: first, matching: find.text('Allowed tools')),
-        findsOneWidget,
+      await _press(tester, 'model-edit-0');
+      await _press(tester, 'entry-more');
+      final settings = find.byKey(
+        const Key('provider-settings-handler_settings'),
       );
       expect(
-        find.byKey(const Key('provider-settings-route.1.handler_settings')),
+        find.descendant(of: settings, matching: find.text('Allowed tools')),
         findsOneWidget,
       );
+      await _closeModel(tester);
+      await _press(tester, 'model-edit-1');
+      await _press(tester, 'entry-more');
       expect(find.text('codex takes no settings.'), findsOneWidget);
+      await _closeModel(tester);
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       final saved = roster.records['agents/007']!;
@@ -1195,7 +1228,9 @@ void main() {
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('record-form-key')), '007');
-      await _type(tester, 'handler', 'claude');
+      await _press(tester, 'model-add');
+      await _typeIn(tester, _service, 'claude');
+      await _press(tester, 'entry-done');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(find.text('• $line'), findsOneWidget);
@@ -1238,7 +1273,9 @@ void main() {
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byKey(const Key('record-form-key')), '007');
-      await _type(tester, 'handler', 'claude');
+      await _press(tester, 'model-add');
+      await _typeIn(tester, _service, 'claude');
+      await _press(tester, 'entry-done');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(roster.records['agents/007'], {'handler': 'claude'});
@@ -1522,12 +1559,17 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(_menu('handler'));
+      await _press(tester, 'model-add');
+      await tester.tap(_service);
       await tester.pumpAndSettle();
-      expect(find.text('Codex (codex)'), findsOneWidget);
-      await tester.tap(find.text('Codex (codex)'));
+      await tester.tap(find.text('Codex').last);
       await tester.pumpAndSettle();
-      await _type(tester, 'model', 'a-model-nobody-listed');
+      await _typeIn(
+        tester,
+        find.byKey(const Key('entry-model')),
+        'a-model-nobody-listed',
+      );
+      await _press(tester, 'entry-done');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(roster.records['agents/new'], {
@@ -1538,13 +1580,13 @@ void main() {
     });
 
     testWidgets(
-      'the Agent form shows start options for the handler and routes and keeps unknown model entry open',
+      'the Agent form shows start options for each model and keeps unknown model entry open',
       (tester) async {
         final roster = FakeRoster(
           records: {
             'agents/007': {
-              'handler': 'claude',
               'route': [
+                {'handler': 'claude'},
                 {'handler': 'codex'},
               ],
             },
@@ -1614,9 +1656,9 @@ void main() {
         await _open(tester, board, OoRecordHome.agent);
         await tester.tap(find.byTooltip('Edit 007'));
         await tester.pumpAndSettle();
-        await _showMore(tester);
-
-        // Top-level handler shows known models/efforts/modes and not_supported config/sessions.
+        // The first model shows known models and efforts, and not_supported options.
+        await _press(tester, 'model-edit-0');
+        await _press(tester, 'entry-more');
         final mainOptions = find.byKey(
           const Key('start-options-handler_settings'),
         );
@@ -1640,9 +1682,13 @@ void main() {
           findsOneWidget,
         );
 
-        // Route section shows unknown model reason and cut session list.
+        await _closeModel(tester);
+
+        // The second shows why its models are unknown, and a cut session list.
+        await _press(tester, 'model-edit-1');
+        await _press(tester, 'entry-more');
         final routeOptions = find.byKey(
-          const Key('start-options-route.0.handler_settings'),
+          const Key('start-options-handler_settings'),
         );
         await tester.ensureVisible(routeOptions);
         await tester.pumpAndSettle();
@@ -1666,14 +1712,20 @@ void main() {
           findsOneWidget,
         );
 
-        // Typing a model by hand still works on the route's model field beside an Unknown list.
-        await _showMore(tester);
-        await _type(tester, 'route[0].model', 'custom-model');
+        // A model can be typed beside an Unknown list.
+        await tester.tap(find.text('Done').last);
+        await tester.pumpAndSettle();
+        await _typeIn(
+          tester,
+          find.byKey(const Key('entry-model')),
+          'custom-model',
+        );
+        await _press(tester, 'entry-done');
         await tester.tap(find.text('Save'));
         await tester.pumpAndSettle();
         expect(roster.records['agents/007'], {
-          'handler': 'claude',
           'route': [
+            {'handler': 'claude'},
             {'handler': 'codex', 'model': 'custom-model'},
           ],
         });
@@ -2164,23 +2216,23 @@ void main() {
       final board = _signedIn(
         FakeRoster(
           records: {
-            'agents/007': {'handler': 'claude'},
+            'agents/007': {'clearance': '00'},
           },
         ),
       );
       await _open(tester, board, OoRecordHome.agent);
       await tester.tap(find.byTooltip('Edit 007'));
       await tester.pumpAndSettle();
-      expect(_field('handler'), findsOneWidget);
+      expect(_field('clearance'), findsOneWidget);
       expect(_field('description'), findsOneWidget);
       await tester.enterText(find.byKey(const Key('form-filter')), 'xyzzy');
       await tester.pumpAndSettle();
-      expect(_field('handler'), findsNothing);
+      expect(_field('clearance'), findsNothing);
       expect(_field('description'), findsNothing);
-      await tester.enterText(find.byKey(const Key('form-filter')), 'handler');
+      await tester.enterText(find.byKey(const Key('form-filter')), 'clearance');
       await tester.pumpAndSettle();
       expectSearchLevel(tester, find.byKey(const Key('form-filter')));
-      expect(_field('handler'), findsOneWidget);
+      expect(_field('clearance'), findsOneWidget);
       expect(_field('description'), findsNothing);
     });
 
@@ -2190,7 +2242,7 @@ void main() {
       final board = _signedIn(
         FakeRoster(
           records: {
-            'agents/007': {'handler': 'claude'},
+            'agents/007': {'clearance': '00'},
           },
         ),
       );
@@ -2200,14 +2252,14 @@ void main() {
       expect(find.text('Modified only (1)'), findsOneWidget);
       await tester.tap(find.byKey(const Key('form-modified-only')));
       await tester.pumpAndSettle();
-      expect(_field('handler'), findsOneWidget);
+      expect(_field('clearance'), findsOneWidget);
       expect(_field('description'), findsNothing);
-      expect(find.byKey(const Key('form-modified-handler')), findsOneWidget);
-      await tester.tap(find.byKey(const Key('form-reset-handler')));
+      expect(find.byKey(const Key('form-modified-clearance')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('form-reset-clearance')));
       await tester.pumpAndSettle();
       expect(find.text('Modified only (0)'), findsOneWidget);
       expect(find.text('Every setting is at its default.'), findsOneWidget);
-      expect(_field('handler'), findsNothing);
+      expect(_field('clearance'), findsNothing);
     });
 
     testWidgets('a section folds away and counts what it holds modified', (
@@ -2216,7 +2268,7 @@ void main() {
       final board = _signedIn(
         FakeRoster(
           records: {
-            'agents/007': {'handler': 'claude'},
+            'agents/007': {'clearance': '00'},
           },
         ),
       );
@@ -2230,13 +2282,13 @@ void main() {
             (widget.label as Text).data!.contains('1 modified'),
       );
       expect(chip, findsOneWidget);
-      expect(_field('handler'), findsOneWidget);
+      expect(_field('clearance'), findsOneWidget);
       await tester.tap(chip);
       await tester.pumpAndSettle();
-      expect(_field('handler'), findsNothing);
+      expect(_field('clearance'), findsNothing);
       await tester.tap(chip);
       await tester.pumpAndSettle();
-      expect(_field('handler'), findsOneWidget);
+      expect(_field('clearance'), findsOneWidget);
     });
 
     testWidgets('the changes are read key by key before saving', (
