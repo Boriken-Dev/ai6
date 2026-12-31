@@ -1987,6 +1987,52 @@ async fn m_is_told_of_a_charge_no_station_claims() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_whose_agent_is_not_posted_says_so_when_nobody_claims_it() {
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("p4", "stn-p4");
+    let (operation, agent) = names(tag);
+    let state = kit(
+        root.path(),
+        tag,
+        station,
+        ("stuck_charge_after = 0\n", true),
+        "roster = [\"007\"]\n",
+    );
+    let scope_name = scope(tag);
+    let charge = state.roster.charges().get(&scope_name).cloned().unwrap();
+    let cover = charges::cover(
+        &state,
+        &ChargeScope::Operation(operation.clone()),
+        Some(charge),
+    );
+    let reason = format!("its Agent {agent} is not posted to Operation \"{operation}\"");
+    assert_eq!(cover.state, crate::wire::CoverageState::Unstartable);
+    assert_eq!(cover.agent.as_deref(), Some(agent.as_str()));
+    assert!(cover.lacks.is_empty(), "{:?}", cover.lacks);
+    assert_eq!(cover.why, reason);
+    let gap = charges::unowned::gap(&state, &operation).unwrap();
+    assert!(
+        gap.contains(&format!("is not posted to Operation \"{operation}\"")),
+        "{gap}"
+    );
+
+    let (survey, _) = m_survey(&state, BTreeMap::new()).await;
+    let stuck = survey
+        .stuck
+        .iter()
+        .find(|stuck| {
+            stuck.condition == "charge-unclaimed"
+                && stuck.charge.as_deref() == Some(scope_name.as_str())
+        })
+        .unwrap_or_else(|| panic!("{:?}", survey.stuck));
+    assert_eq!(stuck.key, format!("stuck:charge-unclaimed:{scope_name}"));
+    assert_eq!(
+        stuck.why,
+        format!("no Station has claimed it in the 0s since it was first seen; {reason}")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn m_is_told_of_a_charge_whose_unacted_turns_reach_failing_after() {
     let root = tempfile::tempdir().unwrap();
     let (tag, station) = ("p3", "stn-p3");

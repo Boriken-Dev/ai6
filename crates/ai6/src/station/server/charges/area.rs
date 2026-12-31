@@ -869,13 +869,18 @@ fn charges_not_kept(
         }
         let since = gap_since(first_seen, standing, format!("{GAP}unclaimed:{scope}"), now);
         if now - since >= after {
+            let mut why = format!(
+                "no Station has claimed it in the {}s since it was first seen",
+                (now - since) as u64
+            );
+            if let Some(reason) = super::unclaimed_reason(state, scope) {
+                why.push_str("; ");
+                why.push_str(&reason);
+            }
             stuck.push(Stuck {
                 condition: "charge-unclaimed",
                 since,
-                why: format!(
-                    "no Station has claimed it in the {}s since it was first seen",
-                    (now - since) as u64
-                ),
+                why,
                 key: format!("stuck:charge-unclaimed:{scope}"),
                 view: None,
                 charge: Some(scope.clone()),
