@@ -3158,6 +3158,9 @@ BriefStore::append_agent_loadouts(agents: &[String]) -> io::Result<u64>
 BriefStore::requeue_failed(key: &str, queued: &dyn Fn(&Brief) -> Brief) -> io::Result<Reentry>
     // the brief filed `failed` under `key`, whatever entered it, queued again as the brief `queued` returns (same Mission UID and handle);
     // claims count again, the last run's outcome and report marks are dropped; any other state is `Unchanged`, no such brief `Unknown`
+BriefStore::reclaim_finished(key, station, duration, meta: LeaseMeta) -> io::Result<Option<Lease>>
+    // the brief filed `done` or `failed` under `key`, claimed by `station` again for a Run it starts on an operator's retry: the
+    // last end and its report marks are dropped, the claims count on; `None` for any other state or no brief
 #[non_exhaustive] pub enum Reentry { Queued(Box<Brief>), Unchanged(Box<FiledBrief>) /* in flight, or refused */, Unknown }
 claim_with_lease(key: Option<&str>, station: &str, duration: Duration, meta: LeaseMeta) -> io::Result<Option<Lease>>
 claim_with_lease_within(key, station, duration, meta, guard: &SubtreeGuard) -> io::Result<LeaseClaim>
@@ -7306,8 +7309,9 @@ it needs a time); `due_parked(now)` lists parked Missions at or past their time;
 `Abandoned` Mission: queues it again as its next Run, for `agent_id` when given and otherwise its
 Agent; it keeps `run_ids` and the safe house report, and refuses every other state
 with `InvalidTransition`. `execute_past_brief(id, agent_id)` is that on the Station's own word, and
-sets `Mission.runs_past_brief` until it starts: such a Mission starts whatever its brief was filed as,
-while `forget_queued(id)` takes any other out of the book when its brief settled before it started.
+sets `Mission.runs_past_brief` until it starts: such a Mission starts whatever its brief was filed as
+(the Station's retry also claims a finished brief again, `BriefStore::reclaim_finished`, so that the new
+Run's end replaces the last one's), while `forget_queued(id)` takes any other out of the book when its brief settled before it started.
 `fail_reported(id, said)` fails it as its harness reported, keeping `Mission.reported_failure` for the
 outcome; `refuse_resume(id, why)` sets `Mission.resume_refused`, so the next start begins a new Run.
 `reopen` sets `Mission.after_failure` when the Mission ended `Failed` or `Blown`, and a standing

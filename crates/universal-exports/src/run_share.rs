@@ -1012,6 +1012,7 @@ impl Gateway {
                     updated_at: doc.lifecycle.as_ref().map(|note| note.at),
                     exposure: Vec::new(),
                     station_id: None,
+                    number: None,
                     agent: None,
                     attention: None,
                 },

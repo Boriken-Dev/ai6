@@ -758,6 +758,7 @@ pub(super) fn board_run_from_record(
             .map(|exposure| exposure.source.clone())
             .collect(),
         station_id: Some(record.station.clone()),
+        number: Some(record.number),
         agent: agent.or_else(|| {
             record
                 .launch

@@ -22,6 +22,7 @@ backend_tests!(
     a_subtree_at_its_cap_is_skipped_by_every_claimer,
     a_lapsed_lease_is_taken_up_once,
     a_holder_whose_lease_was_taken_over_writes_nothing,
+    a_finished_brief_is_claimed_again_and_files_its_next_end,
     mission_ids_are_given_once_and_never_again_after_a_delete,
     a_thousand_random_steps_answer_as_the_rules_say,
 );
@@ -262,6 +263,43 @@ fn a_lapsed_lease_is_taken_up_once(store: &dyn Store) {
                 .iter()
                 .all(|lease| lease.key() != key)
         );
+    }
+}
+
+fn a_finished_brief_is_claimed_again_and_files_its_next_end(store: &dyn Store) {
+    let registry = store.handle();
+    registry.submit_brief(&of("again", "G")).unwrap();
+    let key = "manual--again".to_owned();
+    let reclaim = |station: &str| {
+        registry
+            .reclaim_finished(&key, station, LONG, meta("G", &key))
+            .unwrap()
+    };
+    assert_eq!(reclaim("station-a"), None, "queued, not finished");
+    for (round, ok) in [false, true, false].into_iter().enumerate() {
+        let lease = if round == 0 {
+            registry
+                .claim_with_lease(Some(&key), "station-a", LONG, meta("G", &key))
+                .unwrap()
+                .unwrap()
+        } else {
+            reclaim("station-a").expect("finished, so claimed again")
+        };
+        assert_eq!(lease.number(), u32::try_from(round).unwrap() + 1);
+        assert_eq!(reclaim("station-b"), None, "claimed, not finished");
+        let claimed = registry.filed_brief(&key).unwrap().unwrap();
+        assert_eq!(claimed.state, "claimed");
+        assert_eq!(claimed.outcome, None);
+        let brief = registry.read_claimed(&key).unwrap().unwrap();
+        let outcome = MissionOutcome::bare(ok);
+        assert!(
+            registry
+                .finish(&brief, &outcome, ok, None, Some("station-a"))
+                .unwrap()
+        );
+        let filed = registry.filed_brief(&key).unwrap().unwrap();
+        assert_eq!(filed.state, if ok { "done" } else { "failed" });
+        assert_eq!(filed.outcome, Some(outcome));
     }
 }
 

@@ -283,6 +283,12 @@ class MissionGroup {
   final String missionId;
   final List<RunSummary> runs;
 
+  /// How many Runs it has had: the board lists its latest one, whose number says it.
+  int get runCount => runs.fold(runs.length, (most, run) {
+    final number = run.number ?? 0;
+    return number > most ? number : most;
+  });
+
   /// How its filed brief stands in the Registry; `null` when none is filed or the gateway
   /// does not say.
   final MissionDisposition? disposition;
@@ -435,8 +441,7 @@ class MissionCard extends StatelessWidget {
     final line = stateLine(mission.state, mission.reason);
     final agent = brief?.agentId ?? mission.latest?.agent;
     final operation = OperationNames.of(mission.operationId);
-    final runs =
-        '${mission.runs.length} run${mission.runs.length == 1 ? '' : 's'}';
+    final runs = '${mission.runCount} run${mission.runCount == 1 ? '' : 's'}';
     return BriefCard(
       id: 'mission-${mission.operationId}-${mission.missionId}',
       briefBelow: double.infinity,
@@ -524,7 +529,7 @@ class MissionCard extends StatelessWidget {
                 ),
               ),
               Text(
-                '${mission.runs.length} run${mission.runs.length == 1 ? '' : 's'}',
+                '${mission.runCount} run${mission.runCount == 1 ? '' : 's'}',
                 style: Theme.of(context).textTheme.labelMedium,
               ),
               if (board.missionBrief(mission.operationId, mission.missionId)

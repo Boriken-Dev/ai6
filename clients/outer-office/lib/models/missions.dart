@@ -67,6 +67,7 @@ class RunSummary {
     this.updatedAt,
     this.exposure = const [],
     this.stationId,
+    this.number,
     this.agent,
     this.attention,
   });
@@ -91,6 +92,9 @@ class RunSummary {
   /// The Station that holds, or last held, the Run; `null` when the gateway has no
   /// record of it.
   final String? stationId;
+
+  /// Which of its Mission's Runs it is, from 1; `null` for one the gateway has no record of.
+  final int? number;
 
   /// The Agent its Mission's brief names; `null` before the brief arrives.
   final String? agent;
@@ -118,6 +122,7 @@ class RunSummary {
         : DateTime.now().millisecondsSinceEpoch / 1000,
     exposure: exposure,
     stationId: stationId,
+    number: number,
     agent: agent,
     attention: state == null ? this.attention : attention,
   );
@@ -136,6 +141,7 @@ class RunSummary {
     updatedAt: wire.updatedAt,
     exposure: wire.exposure,
     stationId: wire.stationId,
+    number: wire.number,
     agent: wire.agent,
     attention: Attention.named(wire.attention),
   );

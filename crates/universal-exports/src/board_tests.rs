@@ -323,6 +323,7 @@ async fn a_mission_is_listed_once_by_its_latest_run_not_by_a_superseded_one() {
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["state"], "done");
     assert_eq!(rows[0]["run_id"], "run-old-3");
+    assert_eq!(rows[0]["number"], 3, "how many Runs it has had");
 }
 
 /// What `/v1/missions` lists of `mission`, as the viewer reads it from `base`.

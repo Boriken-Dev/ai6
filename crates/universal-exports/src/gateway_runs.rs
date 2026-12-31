@@ -167,6 +167,7 @@ impl Gateway {
                             updated_at: run.lifecycle_at,
                             exposure: Vec::new(),
                             station_id: None,
+                            number: None,
                             agent,
                             attention: None,
                         },
@@ -273,6 +274,7 @@ impl Gateway {
                 Some(frames) if frames.sequence > 0 && !record.status.is_closed() => BoardRun {
                     exposure: from_record.exposure,
                     station_id: from_record.station_id,
+                    number: from_record.number,
                     ..frames
                 },
                 _ => from_record,

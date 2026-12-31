@@ -1749,6 +1749,23 @@ pub trait BriefStore {
     /// An invalid key or brief, or Registry I/O failures.
     fn requeue_failed(&self, key: &str, queued: &dyn Fn(&Brief) -> Brief) -> io::Result<Reentry>;
 
+    /// Takes the brief filed `done` or `failed` under `key` back into a claim of `station`'s, for
+    /// a Run it starts on an operator's word: what the last end filed is dropped, as for
+    /// [`requeue_failed`](Self::requeue_failed), and the next end is filed as any claim's is. The
+    /// claims count on from the last one. `None`, changing nothing, when no finished brief is
+    /// filed under `key`.
+    ///
+    /// # Errors
+    ///
+    /// Invalid lease settings or an invalid key, or Registry I/O failures.
+    fn reclaim_finished(
+        &self,
+        key: &str,
+        station: &str,
+        duration: Duration,
+        meta: super::brief_data::LeaseMeta,
+    ) -> io::Result<Option<Lease>>;
+
     /// Replaces the queued, unclaimed brief of the Mission `entry` names with `brief` when `brief`
     /// asks for another Agent, role, Station list, priority or list of loadouts. The Mission keeps its UID and its
     /// handle. Returns whether the brief was replaced: `false` for a brief in any other state (a
@@ -2653,6 +2670,59 @@ impl BriefStore for FileRegistry {
             }
         }
         Ok(Reentry::Queued(Box::new(entered)))
+    }
+
+    fn reclaim_finished(
+        &self,
+        key: &str,
+        station: &str,
+        duration: Duration,
+        meta: super::brief_data::LeaseMeta,
+    ) -> io::Result<Option<Lease>> {
+        validate_registry_key(key)?;
+        if station.trim().is_empty() || duration.is_zero() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a Registry lease needs a station and positive duration",
+            ));
+        }
+        let _registry_lock = self.lock()?;
+        let Some(filed) = self.filed_brief(key)? else {
+            return Ok(None);
+        };
+        if !matches!(filed.state.as_str(), "done" | "failed") {
+            return Ok(None);
+        }
+        let attempts_path = self.root.join("claims").join(format!("{key}.json"));
+        let number = filed
+            .runs
+            .checked_add(1)
+            .ok_or_else(|| invalid_data("Registry attempt count is exhausted"))?;
+        let lease = Lease {
+            key: key.to_owned(),
+            station: station.to_owned(),
+            expires: unix_time()? + duration.as_secs_f64(),
+            number,
+            meta,
+        };
+        let record = serde_json::to_vec(&LeaseRecord::from_lease(&lease)).map_err(io::Error::other)?;
+        // Claimed first: a crash before the old record goes leaves it finished and claimed.
+        fs::create_dir_all(self.root.join("claimed"))?;
+        self.write_brief(
+            &self.root.join("claimed").join(format!("{key}.json")),
+            &filed.brief,
+        )?;
+        self.write_atomic(&attempts_path, number.to_string().as_bytes())?;
+        self.write_atomic(&self.root.join("leases").join(format!("{key}.json")), &record)?;
+        let finished = self.root.join(&filed.state);
+        for suffix in ["outcome.json", "reported", "provenance", "log", "json"] {
+            match fs::remove_file(finished.join(format!("{key}.{suffix}"))) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(Some(lease))
     }
 
     fn retarget_queued_brief(&self, brief: &Brief, entry: &MissionEntry) -> io::Result<bool> {

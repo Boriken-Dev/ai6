@@ -119,6 +119,10 @@ pub struct BoardRun {
     /// The Station that holds, or last held, the Run, from its Registry record; absent
     /// without a Registry or before the Station records the Run.
     pub station_id: Option<String>,
+    /// Which of its Mission's Runs it is, from 1, from its Registry record: the board lists a
+    /// Mission's latest Run, so this is also how many it has had. Absent for one not recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
     /// The Agent the Mission's published brief names; absent before the brief arrives or
     /// when it names none. Every Run of a Mission carries the same one.
     pub agent: Option<String>,

@@ -24,6 +24,7 @@ use crate::bounds::Limit;
 use crate::directorates::m::issues::OnSecret;
 use crate::directorates::m::mission::{Mission, MissionState};
 use crate::directorates::q::outbound::{self, LinkRule, SecretSet};
+use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::outcome::{Ended, MissionOutcome};
 use crate::directorates::registry::runs::{RunError, RunStatus, RunUpdate};
 use crate::directorates::registry::store::{Reentry, window_run};
@@ -539,6 +540,7 @@ async fn queue_next_run(
         .map_err(|_| "the Mission book is unavailable".to_owned())?
         .execute_past_brief(mission_id, agent)
         .map_err(|error| format!("the Mission could not be queued again: {error:?}"))?;
+    reclaim_brief(state, &retried);
     if let Ok(mut retries) = state.retry_after.lock() {
         retries.remove(mission_id);
     }
@@ -546,6 +548,28 @@ async fn queue_next_run(
         state: retried.state,
         announced: false,
     })
+}
+
+/// Claims the finished brief of a Mission queued again, so that the Registry drops how the last
+/// Run ended and files how this one does. A Mission without a filed brief has none to take.
+fn reclaim_brief(state: &DaemonState, mission: &Mission) {
+    let mission_id = mission.mission_id.as_str();
+    let meta = LeaseMeta {
+        adopt: None,
+        agent: mission.agent_id.clone(),
+        mission_id: Some(mission_id.to_owned()),
+        operation: mission.operation_id.clone(),
+        role: Some(mission.role_id.clone()),
+    };
+    if let Err(error) =
+        state
+            .intake
+            .reclaim_finished(mission_id, &state.station_id, state.mission_lease(), meta)
+    {
+        tracing::warn!(
+            "Mission {mission_id:?}: its brief keeps how the last Run ended; it could not be claimed again: {error}"
+        );
+    }
 }
 
 /// The codename of an Agent that may take the Mission: configured for its Operation,
@@ -1383,6 +1407,42 @@ mod tests {
             }
         );
         assert_eq!(resumed.prompt.excerpt, "the review is unblocked; carry on");
+    }
+
+    /// A Mission cancelled and then tried again ends as its second Run does, not as cancelled.
+    #[tokio::test]
+    async fn a_retried_missions_brief_is_filed_with_its_latest_runs_end() {
+        use super::super::test_support::queue_brief;
+        use super::super::{file_settled_brief, schedule_intake_once};
+        let root = tempfile::tempdir().unwrap();
+        let state = state_in(root.path(), TWO_AGENTS);
+        let key = queue_brief(&state, "tried-again", Some("008"));
+        assert!(schedule_intake_once(&state));
+        schedule_queued_once(&state).await;
+        wait_for_state(&state, &key, MissionState::Working).await;
+        apply(&state, &control(&key, ControlAction::Cancel)).await;
+        file_settled_brief(&state, &key).unwrap();
+        let filed = state.intake.filed_brief(&key).unwrap().unwrap();
+        assert_eq!(filed.state, "failed", "{filed:?}");
+        assert_eq!(filed.outcome.as_ref().unwrap().state(), "abandoned");
+
+        let retry = control(&key, ControlAction::Retry)
+            .into_builder()
+            .agent("007")
+            .unwrap()
+            .build();
+        assert_eq!(apply(&state, &retry).await, ControlOutcome::applied("queued"));
+        let claimed = state.intake.filed_brief(&key).unwrap().unwrap();
+        assert_eq!((claimed.state.as_str(), claimed.runs), ("claimed", 2));
+        assert!(claimed.outcome.is_none(), "{claimed:?}");
+
+        schedule_queued_once(&state).await;
+        wait_for_done(&state, &key).await;
+        file_settled_brief(&state, &key).unwrap();
+        let filed = state.intake.filed_brief(&key).unwrap().unwrap();
+        assert_eq!(filed.state, "done", "{filed:?}");
+        assert_eq!(filed.outcome.as_ref().unwrap().state(), "done");
+        stop(&state);
     }
 
     /// Retry and resume reach the Mission and the Run only through `execute`, which a direct
