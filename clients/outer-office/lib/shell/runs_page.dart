@@ -18,12 +18,12 @@ import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/oo_data_table.dart';
 import '../widgets/oo_phone.dart';
-import '../widgets/oo_search_field.dart';
 import 'oo_empty.dart';
 import 'oo_freshness.dart';
 import 'oo_link.dart';
 import 'oo_shell.dart';
 import '../wire/vocabularies.dart';
+import '../widgets/oo_list_bar.dart';
 
 /// The Runs a Runs [route] selects from the board, in its order: by Operation,
 /// Mission and Run unless it sorts, ties kept in that order.
@@ -344,37 +344,37 @@ class _RunsPageState extends State<RunsPage> {
   List<OoFilterChoice> get _choices => [
     (
       field: 'state',
-      values: {for (final run in board.runs) run.state ?? 'working'}.toList(),
+      values: [for (final run in board.runs) run.state ?? 'working'],
     ),
     (
       field: 'operation_id',
-      values: {for (final run in board.runs) run.operationId}.toList(),
+      values: [for (final run in board.runs) run.operationId],
     ),
     (
       field: 'station_id',
-      values: {for (final run in board.runs) ?run.stationId}.toList(),
+      values: [for (final run in board.runs) ?run.stationId],
     ),
-    (
-      field: 'agent',
-      values: {for (final run in board.runs) ?run.agent}.toList(),
-    ),
+    (field: 'agent', values: [for (final run in board.runs) ?run.agent]),
   ];
 
   /// The person's choice of groups or table: one control, in the row of the search and the filter.
   Widget _viewChoice() => ValueListenableBuilder<bool>(
     valueListenable: OoTablePreferences.runsAsTable,
-    builder: (context, asTable, _) => InOnePiece(
-      child: SegmentedChoice<bool>(
-        key: const ValueKey('runs-view'),
-        label: 'Show Runs as',
-        compact: true,
-        options: const [
-          SegmentOption(value: false, label: 'Groups'),
-          SegmentOption(value: true, label: 'Table'),
-        ],
-        selected: asTable,
-        onChanged: (table) =>
-            unawaited(OoTablePreferences.chooseRunsView(table: table)),
+    builder: (context, asTable, _) => ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 300),
+      child: InOnePiece(
+        child: SegmentedChoice<bool>(
+          key: const ValueKey('runs-view'),
+          label: 'Show Runs as',
+          compact: true,
+          options: const [
+            SegmentOption(value: false, label: 'Groups'),
+            SegmentOption(value: true, label: 'Table'),
+          ],
+          selected: asTable,
+          onChanged: (table) =>
+              unawaited(OoTablePreferences.chooseRunsView(table: table)),
+        ),
       ),
     ),
   );
@@ -395,20 +395,19 @@ class _RunsPageState extends State<RunsPage> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // A table has these in its own bar.
               if (!table)
-                _RunsToolbar(
-                  route: _listRoute,
+                OoListBar<void>(
+                  route: list,
                   onRoute: _listRouted,
-                  choices: _choices,
-                  count: runs.length,
-                  view: wide ? _viewChoice() : null,
-                  padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 12, 16, 4),
-                ),
-              if (!onPhone(context))
-                OoFilterBar(
-                  route: _listRoute,
-                  onRoute: _listRouted,
-                  padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 4, 16, 4),
+                  count: onPhone(context) ? ooCounted(runs.length, 'Runs') : '',
+                  facets: ooChoiceFacets(list, _choices),
+                  tools: [
+                    if (wide) _viewChoice(),
+                    OoSortMenu(route: list, onRoute: _listRouted),
+                  ],
+                  // Narrower, the search, four facets and the view choice take two or three rows.
+                  foldBelow: 960,
                 ),
               Expanded(
                 child: runs.isEmpty
@@ -523,7 +522,7 @@ class _RunsPageState extends State<RunsPage> {
   ) => OoDataTable<RunSummary>(
     rows: runs,
     current: selectedId,
-    leading: [_viewChoice()],
+    tools: [_viewChoice()],
     fieldChoices: _choices,
     rowId: (run) => run.runId,
     narrowed: true,
@@ -863,142 +862,4 @@ class _RunRow extends StatelessWidget {
       ),
     );
   }
-}
-
-/// The row above the groups: the search and "Add filter" as the table has them, then the choice of
-/// groups or table and the sort, all in one row that wraps only when the list is too narrow.
-class _RunsToolbar extends StatefulWidget {
-  const _RunsToolbar({
-    required this.route,
-    required this.onRoute,
-    required this.choices,
-    required this.view,
-    required this.padding,
-    required this.count,
-  });
-
-  final OoRoute route;
-  final ValueChanged<OoRoute> onRoute;
-  final List<OoFilterChoice> choices;
-
-  /// The choice of groups or table, or none where there is no table.
-  final Widget? view;
-  final EdgeInsetsGeometry padding;
-  final int count;
-
-  @override
-  State<_RunsToolbar> createState() => _RunsToolbarState();
-}
-
-class _RunsToolbarState extends State<_RunsToolbar> {
-  late final _search = TextEditingController(text: widget.route['text'] ?? '');
-  final _focus = FocusNode();
-  Timer? _debounce;
-
-  @override
-  void didUpdateWidget(_RunsToolbar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final text = widget.route['text'] ?? '';
-    if (_search.text.trim() != text && !_focus.hasFocus) _search.text = text;
-  }
-
-  @override
-  void dispose() {
-    _debounce?.cancel();
-    _focus.dispose();
-    _search.dispose();
-    super.dispose();
-  }
-
-  void _apply() {
-    final text = _search.text.trim();
-    try {
-      widget.onRoute(
-        widget.route.withField('text', text.isEmpty ? null : text),
-      );
-    } on FormatException {
-      // A text the route refuses (too long) is not applied.
-    }
-  }
-
-  void _typed(String _) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), _apply);
-  }
-
-  void _clear() {
-    _search.clear();
-    _apply();
-  }
-
-  @override
-  Widget build(BuildContext context) => onPhone(context) ? _phone() : _wide();
-
-  Widget _phone() {
-    final route = widget.route;
-    return OoToolRow(
-      count: '${widget.count} ${widget.count == 1 ? 'Run' : 'Runs'}',
-      search: OoToolSearch(
-        fieldKey: const ValueKey('runs-search'),
-        hint: 'Search Runs',
-        controller: _search,
-        focusNode: _focus,
-        onChanged: _typed,
-        onSubmitted: (_) => _apply(),
-        onClear: _clear,
-      ),
-      tools: [
-        OoAddFilter(
-          compact: true,
-          route: route,
-          onRoute: widget.onRoute,
-          choices: widget.choices,
-        ),
-        OoSortMenu(route: route, onRoute: widget.onRoute),
-      ],
-      chips: [
-        for (final key in route.keys)
-          if (!const ['tab', 'section', 'text', 'order'].contains(key))
-            OoSetChip(
-              key: ValueKey('filter-$key'),
-              label: routeFieldLabel(route, key),
-              onRemove: () => widget.onRoute(
-                key == 'sort'
-                    ? route.without('sort').without('order')
-                    : route.without(key),
-              ),
-            ),
-      ],
-    );
-  }
-
-  Widget _wide() => Padding(
-    padding: widget.padding,
-    child: Wrap(
-      spacing: 8,
-      runSpacing: 4,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 200, maxWidth: 260),
-          child: OoSearchField(
-            fieldKey: const ValueKey('runs-search'),
-            controller: _search,
-            focusNode: _focus,
-            onChanged: _typed,
-            onSubmitted: (_) => _apply(),
-            hint: 'Search Runs (/)',
-            onClear: _clear,
-          ),
-        ),
-        OoAddFilter(
-          route: widget.route,
-          onRoute: widget.onRoute,
-          choices: widget.choices,
-        ),
-        ?widget.view,
-        OoSortMenu(route: widget.route, onRoute: widget.onRoute),
-      ],
-    ),
-  );
 }

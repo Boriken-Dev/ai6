@@ -18,6 +18,10 @@ import 'agent_changes.dart';
 import 'scorecard.dart';
 import '../wire/vocabularies.dart';
 
+import 'package:caney/shell.dart' show ItemBrief, ToolButton;
+
+import '../widgets/oo_list_bar.dart';
+
 /// Counts of an Agent's outcomes in one Operation or at one clearance.
 @immutable
 class AgentTallySummary {
@@ -554,24 +558,32 @@ class _AgentsPageState extends State<AgentsPage>
                 if (widget.board.canReadScorecard(group)) group,
             ],
           );
-    return OoToolPage(
-      table: agents.isNotEmpty,
-      tools: OoPageTools(
-        route: widget.route,
-        onRoute: widget.onRoute,
-        scope: _scope,
-        narrower: const ['agent'],
-        own: const ['handler'],
-        tools: widget.tools,
-        refresh: ('Refresh Agents', () => unawaited(_load())),
-        action: canChangeRecords
-            ? FilledButton.icon(
-                onPressed: () => unawaited(editRecord()),
-                icon: const Icon(Icons.add),
-                label: const Text('Add Agent'),
-              )
-            : null,
+    final tools = [
+      ...ooScopeTools(_scope, widget.onRoute, const ['agent']),
+      ...widget.tools,
+      ToolButton(
+        icon: Icons.refresh,
+        tooltip: 'Refresh Agents',
+        onPressed: () => unawaited(_load()),
       ),
+    ];
+    return OoListPage(
+      action: canChangeRecords
+          ? (
+              label: 'Add Agent',
+              icon: Icons.add,
+              onPressed: () => unawaited(editRecord()),
+            )
+          : null,
+      // A table has these in its own bar.
+      bar: agents.isNotEmpty
+          ? null
+          : OoListBar<void>(
+              route: widget.route,
+              onRoute: widget.onRoute,
+              searchable: false,
+              tools: tools,
+            ),
       notes: [
         if (recordReachNote() case final note?)
           Padding(
@@ -581,7 +593,7 @@ class _AgentsPageState extends State<AgentsPage>
         if (_failed.isNotEmpty && (shown.length > 1 || agents.isNotEmpty))
           OoReadFailures(failed: _failed, several: shown.length > 1),
       ],
-      body: _unreadable
+      body: (context) => _unreadable
           ? Center(
               child: Text(
                 'Operation ${OperationNames.of(widget.route['operation_id']!)}\'s Agents are '
@@ -620,6 +632,7 @@ class _AgentsPageState extends State<AgentsPage>
                     rows: groupByEntity(agents, (agent) => agent.agent),
                     rowId: (row) => row.row.agent,
                     noun: 'agents',
+                    tools: tools,
                     route: widget.route,
                     fieldChoices: [
                       (
@@ -628,14 +641,18 @@ class _AgentsPageState extends State<AgentsPage>
                       ),
                       (
                         field: 'mission_id',
+                        // Once for each Agent that ran it.
                         values: [
-                          for (final run in widget.board.runs)
-                            if (run.agent case final agent?
-                                when shownAgents.contains((
-                                  run.operationId,
-                                  agent,
-                                )))
-                              run.missionId,
+                          for (final (_, _, mission) in {
+                            for (final run in widget.board.runs)
+                              if (run.agent case final agent?
+                                  when shownAgents.contains((
+                                    run.operationId,
+                                    agent,
+                                  )))
+                                (run.operationId, agent, run.missionId),
+                          })
+                            mission,
                         ],
                       ),
                     ],
@@ -676,7 +693,7 @@ class _AgentsPageState extends State<AgentsPage>
     );
   }
 
-  OoBrief _brief(BuildContext context, OoGrouped<AgentSummary> row) {
+  ItemBrief _brief(BuildContext context, OoGrouped<AgentSummary> row) {
     final agent = row.row;
     final held = [
       for (final (_, read) in row.reads) ...[
@@ -684,7 +701,7 @@ class _AgentsPageState extends State<AgentsPage>
         for (final hold in read.holds) hold.label,
       ],
     ];
-    return OoBrief(
+    return ItemBrief(
       name: agent.agent,
       sign: Icon(
         agent.retirement?.status == 'retired'

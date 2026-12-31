@@ -17,6 +17,8 @@ import 'person_hub.dart' show profileRoute;
 import 'account_pins_dialog.dart';
 import '../widgets/oo_copy.dart';
 
+import 'package:caney/shell.dart' show ItemBrief;
+
 /// A row of the Accounts table: a local account, or a person a directory knows who has signed in.
 class AccountRow {
   const AccountRow.local(AccountEntry this.account) : person = null;
@@ -200,10 +202,12 @@ class _AccountsTabState extends State<AccountsTab> {
       label: const Text('New account'),
       onPressed: _create,
     );
-    return OoToolPage(
-      table: true,
-      tools: OoPageTools(action: onPhone(context) ? add : null),
-      body: Column(
+    return OoListPage(
+      // A wide page has its button under the table.
+      action: onPhone(context)
+          ? (label: 'New account', icon: Icons.add, onPressed: _create)
+          : null,
+      body: (context) => Column(
         children: [
           Expanded(
             child: OoDataTable<AccountRow>(
@@ -213,7 +217,7 @@ class _AccountsTabState extends State<AccountsTab> {
               route: widget.route,
               onRoute: widget.onRoute,
               defaultSort: ('name', true),
-              brief: (context, row) => OoBrief(
+              brief: (context, row) => ItemBrief(
                 name: row.name,
                 sign: Icon(
                   row.account == null ? Icons.badge_outlined : Icons.person,

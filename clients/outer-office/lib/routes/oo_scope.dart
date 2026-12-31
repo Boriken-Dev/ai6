@@ -1,10 +1,10 @@
-import '../shell/operation_names.dart';
-
+import 'package:caney/shell.dart' show ToolButton;
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart' show ReadForbidden;
 import '../shell/oo_link.dart';
 import '../shell/oo_shell.dart' show OoBreakpoints;
+import '../shell/operation_names.dart';
 import '../theme/oo_icon.dart';
 import 'oo_route.dart';
 
@@ -80,66 +80,31 @@ Future<({List<(String, T)> rows, Map<String, String> failed})> readEach<T>(
   );
 }
 
-/// The Operation picker of a page that reads Operations: "All Operations" first, the default,
-/// then each Operation. A choice drops the route's [narrower] fields, which belong to one
-/// Operation.
+/// The Operation picker of a page that reads Operations, as a tool of its list's bar: "All
+/// Operations" first, the default, then each Operation. A choice drops the route's [narrower]
+/// fields, which belong to one Operation. A wide window says which is shown; a phone has its
+/// icon.
 class OoOperationPicker extends StatelessWidget {
   const OoOperationPicker({
     required this.scope,
     required this.onRoute,
     this.narrower = const [],
-    this.compact = false,
     super.key,
   });
-
-  /// Only its icon, for a phone, where a chip says which Operation is shown.
-  final bool compact;
 
   final OoScope scope;
   final ValueChanged<OoRoute> onRoute;
   final List<String> narrower;
 
   @override
-  Widget build(BuildContext context) {
-    final operation = scope.operation;
-    if (compact) {
-      final shown = scope.all ? allOperations : operation;
-      return PopupMenuButton<String>(
-        tooltip: 'Operation',
-        icon: const OoIcon(OoIconName.operations),
-        onSelected: _choose,
-        itemBuilder: (context) => [
-          for (final (value, label) in [
-            (allOperations, 'All Operations'),
-            for (final id in scope.readable) (id, OperationNames.of(id)),
-          ])
-            CheckedPopupMenuItem(
-              value: value,
-              checked: value == shown,
-              child: Text(label),
-            ),
-        ],
-      );
-    }
-    return DropdownButton<String>(
-      value: operation ?? (scope.unreadable ? null : allOperations),
-      hint: const Text('Operation'),
-      items: [
-        const DropdownMenuItem(
-          value: allOperations,
-          child: Text('All Operations'),
-        ),
-        for (final operation in scope.readable)
-          DropdownMenuItem(
-            value: operation,
-            child: Text(OperationNames.of(operation)),
-          ),
-      ],
-      onChanged: (chosen) {
-        if (chosen != null) _choose(chosen);
-      },
-    );
-  }
+  Widget build(BuildContext context) => _OperationMenu(
+    shown: scope.all ? allOperations : scope.operation,
+    values: [
+      (allOperations, 'All Operations'),
+      for (final id in scope.readable) (id, OperationNames.of(id)),
+    ],
+    pick: _choose,
+  );
 
   void _choose(String chosen) {
     final all = chosen == allOperations;
@@ -152,6 +117,91 @@ class OoOperationPicker extends StatelessWidget {
       all
           ? route.without('operation_id')
           : route.withField('operation_id', chosen),
+    );
+  }
+}
+
+/// The picker as a tool of [scope]'s page, where there is something to choose.
+List<Widget> ooScopeTools(
+  OoScope scope,
+  ValueChanged<OoRoute> onRoute, [
+  List<String> narrower = const [],
+]) => [
+  if (scope.readable.length > 1 || scope.unreadable)
+    OoOperationPicker(scope: scope, onRoute: onRoute, narrower: narrower),
+];
+
+/// The picker of a page that shows one Operation at a time.
+class OoOneOperation extends StatelessWidget {
+  const OoOneOperation({
+    required this.all,
+    required this.shown,
+    required this.pick,
+    super.key,
+  });
+
+  final List<String> all;
+  final String? shown;
+  final ValueChanged<String> pick;
+
+  @override
+  Widget build(BuildContext context) => _OperationMenu(
+    shown: shown,
+    values: [for (final id in all) (id, OperationNames.of(id))],
+    pick: pick,
+  );
+}
+
+/// A menu behind an icon on a phone, a dropdown that says the choice on a wide window.
+class _OperationMenu extends StatelessWidget {
+  const _OperationMenu({
+    required this.shown,
+    required this.values,
+    required this.pick,
+  });
+
+  final String? shown;
+  final List<(String, String)> values;
+  final ValueChanged<String> pick;
+
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.sizeOf(context).width >= OoBreakpoints.phone) {
+      return DropdownButton<String>(
+        // No higher than the bar's row.
+        isDense: true,
+        value: values.any((each) => each.$1 == shown) ? shown : null,
+        hint: const Text('Operation'),
+        items: [
+          for (final (value, label) in values)
+            DropdownMenuItem(value: value, child: Text(label)),
+        ],
+        onChanged: (chosen) {
+          if (chosen != null) pick(chosen);
+        },
+      );
+    }
+    final side = ToolButton.sizeOf(context);
+    return PopupMenuButton<String>(
+      tooltip: 'Operation',
+      // As large as the tools beside it.
+      style: IconButton.styleFrom(
+        fixedSize: Size.square(side),
+        minimumSize: Size.square(side),
+        padding: EdgeInsets.zero,
+        iconSize: ToolButton.iconSizeOf(context),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      icon: const OoIcon(OoIconName.operations),
+      onSelected: pick,
+      itemBuilder: (context) => [
+        for (final (value, label) in values)
+          CheckedPopupMenuItem(
+            value: value,
+            checked: value == shown,
+            child: Text(label),
+          ),
+      ],
     );
   }
 }

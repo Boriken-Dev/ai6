@@ -5,20 +5,23 @@ import 'routes_test.dart' show browserBackTo;
 import 'search_level.dart';
 import 'shell_test.dart' show demoAt;
 
-/// Each page with a search field: where it is, the field's key and what it hints.
+import 'package:caney/shell.dart' show SearchField, TableFilterBar;
+
+/// Each page with a search field: where it is, and the panel's name where it has two.
 const _fields = [
-  ('/overview', 'overview-search-Operations', 'Search Operations'),
-  ('/overview', 'overview-search-Stations', 'Search Stations'),
-  ('/audit', 'table-search', 'Search records (/)'),
-  ('/runs', 'runs-search', 'Search Runs (/)'),
+  ('/overview', 'Operations'),
+  ('/overview', 'Stations'),
+  ('/audit', null),
+  ('/runs', null),
 ];
 
 void main() {
   for (final width in [1400.0, 420.0]) {
     for (final scale in [1.0, 1.3]) {
-      for (final (location, key, hint) in _fields) {
+      for (final (location, panel) in _fields) {
         testWidgets(
-          'the text of $key stands level with its icon at $width, scale $scale',
+          'the text of the search of ${panel ?? location} stands level with its '
+          'icon at $width, scale $scale',
           (tester) async {
             tester.platformDispatcher.textScaleFactorTestValue = scale;
             addTearDown(
@@ -26,18 +29,26 @@ void main() {
             );
             await demoAt(tester, Size(width, 2400));
             await browserBackTo(tester, location);
-            // On a phone the field stands behind an icon, and its hint names no key.
-            final said = width < 600 ? hint.replaceAll(' (/)', '') : hint;
-            final icon = find.descendant(
-              of: find.byTooltip(said),
-              matching: find.byIcon(Icons.search),
+            // A wide Overview's panels keep a field of their own.
+            final own = panel != null && width >= 600;
+            final said = own ? 'Search $panel' : 'Search';
+            final bars = find.byWidgetPredicate(
+              (widget) => widget is TableFilterBar,
             );
-            if (icon.evaluate().isNotEmpty) {
+            // Where the bar is folded the field stands behind an icon.
+            final icons = find.descendant(
+              of: bars,
+              matching: find.byTooltip('Search'),
+            );
+            if (!own && icons.evaluate().isNotEmpty) {
+              final icon = panel == 'Stations' ? icons.last : icons.first;
               await tester.ensureVisible(icon);
               await tester.tap(icon);
               await tester.pumpAndSettle();
             }
-            final field = find.byKey(ValueKey(key));
+            final field = own
+                ? find.byKey(ValueKey('overview-search-$panel'))
+                : find.descendant(of: bars, matching: find.byType(SearchField));
             await tester.ensureVisible(field);
             await tester.pumpAndSettle();
             expectSearchLevel(tester, field, hint: said);

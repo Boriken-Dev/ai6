@@ -749,11 +749,9 @@ void main() {
     await tester.tap(tabOf('Inbox'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Add filter'));
+    await tester.tap(find.byKey(const ValueKey('mission_id')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Mission'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('mission-007'));
+    await tester.tap(find.byKey(const ValueKey('mission-007')));
     await tester.pumpAndSettle();
     expect(
       find.text('Mission: mission-007', findRichText: true),
@@ -761,7 +759,7 @@ void main() {
     );
     expect(find.text('Let 007 push main'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Remove this filter'));
+    await tester.tap(find.byKey(const ValueKey(('mission_id', 'mission-007'))));
     await tester.pumpAndSettle();
     expect(find.text('Mission: mission-007', findRichText: true), findsNothing);
     expect(find.text('Let 007 push main'), findsOneWidget);

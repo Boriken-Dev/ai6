@@ -185,7 +185,7 @@ void main() {
       false,
     ), reason: 'a new history entry, so Back returns');
     expect(find.byKey(const ValueKey('opened-by-moneypenny')), findsOneWidget);
-    expect(find.byKey(const ValueKey('filter-operation_id')), findsOneWidget);
+    expect(find.byKey(const ValueKey(('operation_id', 'G'))), findsOneWidget);
     expect(requests, isNotEmpty, reason: 'the Audit page loaded its records');
     expect(requests.map((request) => request.method).toSet(), {
       'GET',
@@ -193,12 +193,7 @@ void main() {
     expect(chat.layout, ChatLayout.docked);
 
     // The person's own change of filter is theirs, not hers.
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const ValueKey('filter-operation_id')),
-        matching: find.byTooltip('Remove this filter'),
-      ),
-    );
+    await tester.tap(find.byKey(const ValueKey(('operation_id', 'G'))));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('opened-by-moneypenny')), findsNothing);
   });

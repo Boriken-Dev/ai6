@@ -29,6 +29,8 @@ import 'package:http/testing.dart' as http_testing;
 
 import 'green_ink_test.dart' show FakeGreenInk, pendingRequest, signedIn;
 
+import 'package:caney/shell.dart' show SearchField;
+
 RunSummary _run(
   String id, {
   String state = 'working',
@@ -303,7 +305,7 @@ void main() {
     await tester.tap(find.text('Table'));
     await tester.pumpAndSettle();
     expect(OoTablePreferences.runsAsTable.value, isTrue);
-    expect(find.byKey(const ValueKey('table-search')), findsOneWidget);
+    expect(find.byType(SearchField), findsOneWidget);
     expect(_row('a-1'), findsNothing);
   });
 
@@ -835,7 +837,7 @@ void main() {
       await follow(tester, runs(linked));
       expect(_row('gee-run-2'), findsNothing);
 
-      await tester.tap(find.text('Clear filters'));
+      await tester.tap(find.byKey(const ValueKey(('operation_id', 'L'))));
       await tester.pumpAndSettle();
       expect(open(tester), 'gee-run-1');
       expect(_row('gee-run-2'), findsOneWidget);
@@ -949,18 +951,16 @@ void main() {
       stations: [],
     );
     await _show(tester, board, 1200);
-    await tester.enterText(find.byKey(const ValueKey('runs-search')), 'harbo');
+    await tester.enterText(find.byType(SearchField), 'harbo');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(_row('named-1'), findsOneWidget, reason: 'found by the name');
 
-    await tester.tap(find.text('Add filter'));
+    await tester.tap(find.byKey(const ValueKey('operation_id')));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(SubmenuButton, 'Operation'));
+    await tester.tap(find.widgetWithText(TextButton, 'harbor'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(MenuItemButton, 'harbor'));
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(InputChip, 'Operation: harbor'), findsOneWidget);
+    expect(find.text('Operation: harbor'), findsOneWidget);
 
     OoTablePreferences.runsAsTable.value = true;
     await _show(tester, board, 1200);
@@ -1226,17 +1226,15 @@ void main() {
       expect(comfortable, lessThanOrEqualTo(56));
     });
 
-    testWidgets('above the list: the search, the filter and the choice of '
+    testWidgets('above the list: the search, the filters and the choice of '
         'groups or table in one row', (tester) async {
-      await _show(tester, demoBoard(), 1200);
-      final search = tester.getCenter(
-        find.byKey(const ValueKey('runs-search')),
-      );
-      final filter = tester.getCenter(find.text('Add filter'));
+      await _show(tester, demoBoard(), 1600);
+      final search = tester.getCenter(find.byType(SearchField));
+      final filter = tester.getCenter(find.byKey(const ValueKey('state')));
       final choice = tester.getCenter(find.byKey(const ValueKey('runs-view')));
       expect(filter.dy, closeTo(search.dy, 4));
       expect(choice.dy, closeTo(search.dy, 4));
-      await tester.enterText(find.byKey(const ValueKey('runs-search')), 'hero');
+      await tester.enterText(find.byType(SearchField), 'hero');
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
       expect(_row('c93d58e1-preview-run-012'), findsOneWidget);
@@ -1248,7 +1246,8 @@ void main() {
       OoTablePreferences.runsAsTable.value = true;
       await _show(tester, demoBoard(), 1400);
       expect(find.byKey(const ValueKey('runs-view')), findsOneWidget);
-      expect(find.byKey(const ValueKey('runs-search')), findsNothing);
+      // The table's search alone: the list's bar is not drawn over it.
+      expect(find.byType(SearchField), findsOneWidget);
       expect(find.byKey(const ValueKey('current row')), findsNothing);
       await tester.tap(find.text('release-2-4'));
       await tester.pumpAndSettle();

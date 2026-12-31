@@ -4,11 +4,11 @@ import '../shell/operation_names.dart';
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:caney/shell.dart' show confirmRemoval;
+import 'package:caney/shell.dart' show ToolButton, confirmRemoval;
 import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:material_ui/material_ui.dart';
 
-import '../assistant/assistant_view.dart' show diffLines;
+import '../assistant/assistant_view.dart' show markedLines;
 import '../forms/form_model.dart' show OoFormModel, ooFormModel;
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../main.dart';
@@ -30,6 +30,7 @@ import 'referral.dart';
 import '../widgets/oo_fact.dart';
 import '../widgets/oo_inline.dart';
 import '../widgets/oo_one_row.dart';
+import '../widgets/oo_list_bar.dart';
 
 export 'green_ink_reason.dart' show GreenInkLink, SourcePageSummary;
 
@@ -485,21 +486,28 @@ class _GreenInkPageState extends State<GreenInkPage> {
       );
     }
     final own = widget.heading == null;
-    Widget framed(Widget body, {bool filter = true}) => OoToolPage(
-      tools: OoPageTools(
-        route: widget.route,
-        onRoute: widget.onRoute,
-        scope: scope,
-        narrower: const ['request_id'],
-        refresh: ('Refresh green ink', _reload),
-        tools: [
-          if (filter)
-            FutureBuilder<_Listed<GreenInkRequestSummary>>(
-              future: _requests,
-              builder: (context, read) =>
-                  _narrow(context, read.data?.read.rows ?? const []),
+    Widget framed(Widget body, {bool filter = true}) => OoListPage(
+      bar: FutureBuilder<_Listed<GreenInkRequestSummary>>(
+        future: _requests,
+        builder: (context, read) => OoListBar<void>(
+          route: widget.route,
+          onRoute: widget.onRoute,
+          facets: filter
+              ? ooChoiceFacets(
+                  widget.route,
+                  _choices(read.data?.read.rows ?? const []),
+                )
+              : const [],
+          searchable: false,
+          tools: [
+            ...ooScopeTools(scope, widget.onRoute, const ['request_id']),
+            ToolButton(
+              icon: Icons.refresh,
+              tooltip: 'Refresh green ink',
+              onPressed: _reload,
             ),
-        ],
+          ],
+        ),
       ),
       notes: [
         if (widget.board.demo && !onPhone(context))
@@ -511,7 +519,7 @@ class _GreenInkPageState extends State<GreenInkPage> {
             ),
           ),
       ],
-      body: body,
+      body: (_) => body,
     );
     if (scope.unreadable) {
       return framed(
@@ -636,18 +644,12 @@ class _GreenInkPageState extends State<GreenInkPage> {
     );
   }
 
-  Widget _narrow(
-    BuildContext context,
-    List<(String, GreenInkRequestSummary)> rows,
-  ) => OoAddFilter(
-    compact: onPhone(context),
-    route: widget.route,
-    onRoute: widget.onRoute,
-    choices: [
-      (field: 'agent', values: [for (final (_, r) in rows) r.agent]),
-      (field: 'mission_id', values: [for (final (_, r) in rows) r.missionId]),
-    ],
-  );
+  /// What the requests read can be narrowed to.
+  List<OoFilterChoice> _choices(List<(String, GreenInkRequestSummary)> rows) =>
+      [
+        (field: 'agent', values: [for (final (_, r) in rows) r.agent]),
+        (field: 'mission_id', values: [for (final (_, r) in rows) r.missionId]),
+      ];
 }
 
 /// The requests no one decided before they expired. One can be re-armed: it waits for a decision
@@ -743,20 +745,22 @@ class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
         child: Text('No Operations grant approval.decide to this account.'),
       );
     }
-    Widget framed(Widget body) => OoToolPage(
-      tools: OoPageTools(
-        scope: scope,
-        onRoute: widget.onRoute,
-        about: (
-          'expired requests',
-          'Steps no one decided in time. They count as refused until re-armed.',
-        ),
-        refresh: (
-          'Refresh expired green ink',
-          () => _rearming ? null : _reload(),
-        ),
+    const about =
+        'Steps no one decided in time. They count as refused until re-armed.';
+    Widget framed(Widget body) => OoListPage(
+      bar: OoListBar<void>(
+        tools: [
+          ...ooScopeTools(scope, widget.onRoute),
+          ...ooAboutTool(context, 'expired requests', about),
+          ToolButton(
+            icon: Icons.refresh,
+            tooltip: 'Refresh expired green ink',
+            onPressed: () => _rearming ? null : _reload(),
+          ),
+        ],
       ),
-      body: body,
+      notes: ooAboutNote(context, about),
+      body: (_) => body,
     );
     if (scope.unreadable) {
       return framed(
@@ -1818,8 +1822,8 @@ class _RevisionDiff extends StatelessWidget {
     final theme = Theme.of(context);
     final sections = <(String, List<(String, String)>)>[
       if (previous.target != current.target)
-        ('Target', diffLines(previous.target, current.target)),
-      ('Reason', diffLines(previous.reason, current.reason)),
+        ('Target', markedLines(previous.target, current.target)),
+      ('Reason', markedLines(previous.reason, current.reason)),
       ..._namedChanges(
         'option',
         _optionsRead(previous.options),
@@ -1831,7 +1835,10 @@ class _RevisionDiff extends StatelessWidget {
         _fieldsRead(current.form),
       ),
       if (_formRest(previous.form) != _formRest(current.form))
-        ('Form', diffLines(_formRest(previous.form), _formRest(current.form))),
+        (
+          'Form',
+          markedLines(_formRest(previous.form), _formRest(current.form)),
+        ),
     ];
     return Container(
       width: double.infinity,
@@ -1902,7 +1909,7 @@ Iterable<(String, List<(String, String)>)> _namedChanges(
         [for (final line in text.split('\n')) ('+', line)],
       );
     } else if (was != text) {
-      yield ('Changed $heading', diffLines(was, text));
+      yield ('Changed $heading', markedLines(was, text));
     }
   }
   for (final MapEntry(key: id, value: (name, text)) in before.entries) {
@@ -2467,18 +2474,25 @@ class _ClassAuthorizationsPageState extends State<ClassAuthorizationsPage> {
         child: Text('No Operations grant approval.class to this account.'),
       );
     }
-    Widget framed(Widget body) => OoToolPage(
-      tools: OoPageTools(
+    const about =
+        'Standing approvals: a matching request is signed without asking.';
+    Widget framed(Widget body) => OoListPage(
+      bar: OoListBar<void>(
         route: widget.route,
-        scope: scope,
         onRoute: widget.onRoute,
-        about: (
-          'class authorisations',
-          'Standing approvals: a matching request is signed without asking.',
-        ),
-        refresh: ('Refresh class authorisations', _reload),
+        searchable: false,
+        tools: [
+          ...ooScopeTools(scope, widget.onRoute),
+          ...ooAboutTool(context, 'class authorisations', about),
+          ToolButton(
+            icon: Icons.refresh,
+            tooltip: 'Refresh class authorisations',
+            onPressed: _reload,
+          ),
+        ],
       ),
-      body: body,
+      notes: ooAboutNote(context, about),
+      body: (_) => body,
     );
     if (scope.unreadable) {
       return framed(

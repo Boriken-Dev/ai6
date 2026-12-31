@@ -6,9 +6,10 @@ import '../forms/form_model.dart';
 import '../main.dart';
 import '../routes/oo_route.dart';
 import '../widgets/oo_data_table.dart';
-import '../widgets/oo_phone.dart';
 import '../widgets/oo_principals.dart';
 import 'access_api.dart';
+
+import 'package:caney/shell.dart' show ItemBrief;
 
 /// The ordered rules of a policy, as a table. Order is meaning (the first rule that matches
 /// decides), so the priority column is the rule's place in the list whatever the table is sorted
@@ -148,7 +149,7 @@ class _RulesEditorState extends State<RulesEditor> {
             onRoute: widget.onRoute,
             defaultSort: ('priority', true),
             beside: [principals.revision],
-            brief: (context, row) => OoBrief(
+            brief: (context, row) => ItemBrief(
               name:
                   '${row.$1 + 1}. ${ooPrincipalText(principals, row.$2.subject)}',
               rest: [

@@ -94,7 +94,7 @@ Future<MissionBoard> _open(
 
 /// Presses the button, on its tab where there are several ways.
 Future<void> _press(WidgetTester tester) async {
-  final tab = find.byKey(const ValueKey('sign-in-tab-proxy'));
+  final tab = find.byKey(const ValueKey('sign-in-tab-negotiate'));
   if (tab.evaluate().isNotEmpty) {
     await tester.tap(tab);
     await tester.pumpAndSettle();
@@ -273,7 +273,7 @@ void main() {
     );
     expect(computer.tries, 0);
     expect(find.byType(TextField), findsNWidgets(2));
-    expect(find.byKey(const ValueKey('sign-in-tab-proxy')), findsNothing);
+    expect(find.byKey(const ValueKey('sign-in-tab-negotiate')), findsNothing);
   });
 
   testWidgets('after_success tries only where the button has worked', (
@@ -309,7 +309,7 @@ void main() {
       'there is no other way', (tester) async {
     final computer = _Computer([_token], sends: false);
     await _open(tester, Api(methods: _both), computer);
-    expect(find.byKey(const ValueKey('sign-in-tab-proxy')), findsNothing);
+    expect(find.byKey(const ValueKey('sign-in-tab-negotiate')), findsNothing);
     await _open(tester, Api(methods: const ['negotiate']), computer);
     expect(
       find.textContaining('cannot use the way of signing in'),
@@ -324,7 +324,7 @@ void main() {
       final api = Api(methods: const ['proxy', 'negotiate']);
       final computer = _Computer([_refused]);
       await _open(tester, api, computer);
-      await tester.tap(find.byKey(const ValueKey('sign-in-tab-certificate')));
+      await tester.tap(find.byKey(const ValueKey('sign-in-tab-negotiate')));
       await tester.pumpAndSettle();
       await tester.tap(find.text(_button));
       await tester.pumpAndSettle();
@@ -352,8 +352,8 @@ void main() {
         () => waits(['password']),
       ]);
       final board = await _open(tester, api, computer);
-      expect(find.textContaining('asks for your password too'), findsOneWidget);
       expect(find.byType(TextField), findsNWidgets(2));
+      expect(find.text('Start again'), findsOneWidget);
       await tryToSignIn(tester, 'alice', 'pw');
       expect(jsonDecode(api.sent('/v1/auth/login')!.body), {
         'pending': 'waiting-1',

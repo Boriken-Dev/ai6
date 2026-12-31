@@ -3,7 +3,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/green_ink/green_ink_page.dart';
-import 'package:outer_office/routes/oo_filters.dart';
+import 'package:outer_office/widgets/oo_list_bar.dart';
 import 'package:outer_office/routes/oo_scope.dart';
 
 import 'links_test.dart' show demoAt;
@@ -29,7 +29,7 @@ void main() {
       final request = find.byType(GreenInkRequestView);
       expect(request, findsOneWidget);
       final inbox = find.byType(GreenInkPage);
-      for (final own in [OoOperationPicker, OoFilterBar, OoAddFilter]) {
+      for (final own in [OoOperationPicker, OoListBar<void>]) {
         expect(
           find.descendant(of: inbox, matching: find.byType(own)),
           findsNothing,

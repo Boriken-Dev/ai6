@@ -13,6 +13,8 @@ import 'timeline_test.dart' as timeline;
 import 'table_finders.dart';
 import 'work_views_test.dart' show demoBoard, openAt;
 
+import 'package:caney/shell.dart' show SearchField;
+
 http.Response _json(Object? body) => http.Response(
   jsonEncode(body),
   200,
@@ -116,7 +118,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('9 selected'), findsOneWidget);
     for (final label in ['Cancel', 'Retry', 'Resume']) {
-      expect(find.widgetWithText(OutlinedButton, label), findsOneWidget);
+      expect(find.widgetWithText(TextButton, label), findsOneWidget);
     }
   });
 
@@ -175,10 +177,7 @@ void main() {
       size: const Size(1800, 1200),
     );
     expect(listedRows(tester).length, 9);
-    await tester.enterText(
-      find.byKey(const ValueKey('table-search')),
-      'run-021',
-    );
+    await tester.enterText(find.byType(SearchField), 'run-021');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(listedRows(tester), ['preview-run-021']);
@@ -255,10 +254,7 @@ void main() {
     await tester.tap(headerOf('When'));
     await tester.pumpAndSettle();
     expect(listedRows(tester), ['event:e4', 'event:e5']);
-    await tester.enterText(
-      find.byKey(const ValueKey('table-search')),
-      'resume',
-    );
+    await tester.enterText(find.byType(SearchField), 'resume');
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
     expect(listedRows(tester), ['event:e5']);

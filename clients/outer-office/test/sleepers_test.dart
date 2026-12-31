@@ -9,6 +9,8 @@ import 'package:outer_office/sleepers/sleeper_summary.dart';
 
 import 'shell_navigation.dart';
 
+import 'package:caney/shell.dart' show TableFilterBar;
+
 Map<String, Object?> sleeper(
   String name, {
   String authorization = 'authorized',
@@ -194,18 +196,18 @@ void main() {
     );
   });
 
-  testWidgets(
-    'the page has one Add filter, the table\'s, with the Sleeper field',
-    (tester) async {
-      final board = await signedIn(<Uri>[]);
-      addTearDown(board.dispose);
-      await open(tester, board);
-      expect(find.text('Add filter'), findsOneWidget);
-      await tester.tap(find.text('Add filter'));
-      await tester.pumpAndSettle();
-      expect(find.widgetWithText(SubmenuButton, 'sleeper'), findsOneWidget);
-    },
-  );
+  testWidgets('the page has one bar, the table\'s, with the Sleeper facet', (
+    tester,
+  ) async {
+    final board = await signedIn(<Uri>[]);
+    addTearDown(board.dispose);
+    await open(tester, board);
+    expect(
+      find.byWidgetPredicate((widget) => widget is TableFilterBar),
+      findsOneWidget,
+    );
+    expect(find.text('Sleeper'), findsWidgets);
+  });
 
   testWidgets('Authorize, Revoke, Disable and Run now need mission.control', (
     tester,

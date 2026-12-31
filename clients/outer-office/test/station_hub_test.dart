@@ -116,7 +116,7 @@ void main() {
       if (value.$2 case final marker?) {
         expect(find.text(marker), findsWidgets, reason: key);
       } else {
-        expect(find.byKey(const ValueKey('filter-station_id')), findsOneWidget);
+        expect(find.byKey(const ValueKey(('station_id', _hq))), findsOneWidget);
       }
     });
   }

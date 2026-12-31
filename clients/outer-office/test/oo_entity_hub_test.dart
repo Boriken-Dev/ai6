@@ -140,12 +140,7 @@ void main() {
       tester,
       '/missions?operation_id=G&state=failed',
     );
-    await tester.tap(
-      find.descendant(
-        of: find.byKey(const ValueKey('filter-operation_id')),
-        matching: find.byTooltip('Remove this filter'),
-      ),
-    );
+    await tester.tap(find.byKey(const ValueKey(('operation_id', 'G'))));
     await tester.pumpAndSettle();
     expect(locations(reported).last, ('/missions?state=failed', true));
   });

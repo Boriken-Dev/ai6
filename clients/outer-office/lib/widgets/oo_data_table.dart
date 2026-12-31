@@ -1,21 +1,19 @@
 import 'dart:async';
 
-import 'package:caney/shell.dart'
-    show ItemColumn, ItemTable, SegmentOption, SegmentedChoice;
+import 'package:caney/shell.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../assistant/pages.dart' show openLink;
-import '../routes/oo_filters.dart'
-    show OoFilterChoice, OoFilterMenu, addFilterEntries, routeFieldLabel;
+import '../routes/oo_filters.dart' show OoFilterChoice;
 import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoBreakpoints;
 import '../theme/oo_tokens.dart';
 import 'in_one_piece.dart';
 import 'in_terminal.dart';
+import 'oo_list_bar.dart';
 import 'oo_phone.dart';
-import 'oo_search_field.dart';
 
 /// How tall a table's rows are.
 enum OoDensity {
@@ -214,7 +212,7 @@ class OoOperationBadges extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
-    return OoBadgeLine(
+    return BadgeRow(
       children: [
         for (final operation in operations)
           Container(
@@ -320,7 +318,9 @@ class OoDataTable<T> extends StatefulWidget {
     this.empty,
     this.noun = 'rows',
     this.cardsBelow = OoBreakpoints.compact,
-    this.leading = const [],
+    this.tools = const [],
+    this.lead,
+    this.hidden = const [],
     this.current,
     this.narrowed = false,
     this.cardBuilder,
@@ -334,7 +334,7 @@ class OoDataTable<T> extends StatefulWidget {
 
   /// What a row is on a phone: a press opens it ([onOpen]), or unfolds its columns under it where
   /// a row opens nothing.
-  final OoBrief Function(BuildContext context, T row)? brief;
+  final ItemBrief Function(BuildContext context, T row)? brief;
 
   /// After the last row on a phone: a part of the page that is not what the person came for.
   final Widget? footer;
@@ -371,7 +371,7 @@ class OoDataTable<T> extends StatefulWidget {
   final List<OoFacet<T>> facets;
 
   /// Fields of the route the page narrows by itself, one value each (the page applies them to
-  /// [rows]); offered in the same "Add filter" menu as the [facets], so a page has one.
+  /// [rows]), with a value for each row that holds it; offered beside the [facets].
   final List<OoFilterChoice> fieldChoices;
   final List<OoPreset> presets;
   final List<OoBulkAction<T>> bulkActions;
@@ -394,8 +394,14 @@ class OoDataTable<T> extends StatefulWidget {
   /// Cards replace the table below this width.
   final double cardsBelow;
 
-  /// Controls placed first in the toolbar, such as a refresh; on cards they join the count's row.
-  final List<Widget> leading;
+  /// The page's own tools, first in the bar's row: `ToolButton`s and `ToolMenu`s.
+  final List<Widget> tools;
+
+  /// Said before the count, such as the one Operation the rows are of.
+  final String? lead;
+
+  /// Fields of the route the page shows by itself, which get no chip.
+  final List<String> hidden;
 
   /// The id of the row whose detail is open beside the table: marked apart from the checked rows.
   final String? current;
@@ -405,21 +411,14 @@ class OoDataTable<T> extends StatefulWidget {
 }
 
 class _OoDataTableState<T> extends State<OoDataTable<T>> {
-  final _search = TextEditingController();
-  final _searchFocus = FocusNode();
-  Timer? _debounce;
+  final _searchFocus = FocusNode(debugLabel: 'table search');
   final _selected = <String>{};
   final _hidden = <String>{};
   bool? _cards;
 
-  /// The rows a phone shows with their columns under them.
-  final _unfolded = <String>{};
-  final _tools = GlobalKey<OoToolRowState>();
-
   @override
   void initState() {
     super.initState();
-    _search.text = widget.route['text'] ?? '';
     _hidden.addAll([
       for (final column in widget.columns)
         if (!column.defaultVisible) column.id,
@@ -432,8 +431,6 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_slash);
     OoTablePreferences.density.removeListener(_changed);
-    _debounce?.cancel();
-    _search.dispose();
     _searchFocus.dispose();
     super.dispose();
   }
@@ -441,10 +438,6 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
   @override
   void didUpdateWidget(OoDataTable<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final text = widget.route['text'] ?? '';
-    if (_search.text.trim() != text && !_searchFocus.hasFocus) {
-      _search.text = text;
-    }
     final ids = {for (final row in widget.rows) widget.rowId(row)};
     _selected.removeWhere((id) => !ids.contains(id));
   }
@@ -464,11 +457,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
       return false;
     }
     if (ModalRoute.of(context)?.isCurrent == false) return false;
-    if (_tools.currentState case final tools?) {
-      tools.openSearch();
-    } else {
-      _searchFocus.requestFocus();
-    }
+    _searchFocus.requestFocus();
     return true;
   }
 
@@ -482,6 +471,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
   (String, bool)? _byDefault;
   List<Object?>? _byBeside;
   List<T> _narrowed = const [];
+  List<TableFacet>? _counted;
 
   List<T> get _shown {
     if (widget.narrowed) return widget.rows;
@@ -504,6 +494,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     _byFacets = facets;
     _byDefault = widget.defaultSort;
     _byBeside = widget.beside;
+    _counted = null;
     return _narrowed = narrowRows(
       rows: rows,
       route: widget.route,
@@ -526,20 +517,6 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     if (route != widget.route) widget.onRoute(route);
   }
 
-  void _applySearch() {
-    final text = _search.text.trim();
-    try {
-      _route(widget.route.withField('text', text.isEmpty ? null : text));
-    } on FormatException {
-      // A text the route refuses (too long) is not applied.
-    }
-  }
-
-  void _typed(String _) {
-    _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), _applySearch);
-  }
-
   void _sort(OoColumn<T> column) {
     final route = widget.route;
     final current = route.sort ?? widget.defaultSort?.$1;
@@ -558,50 +535,41 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     }
   }
 
-  void _toggleFacet(OoFacet<T> facet, String value, bool on) {
-    final held = widget.route.listOf(facet.id).toList();
-    if (on && !held.contains(value)) held.add(value);
-    if (!on) held.remove(value);
-    _route(widget.route.withField(facet.id, held));
-  }
-
-  List<T> get _selectedRows => [
-    for (final row in widget.rows)
-      if (_selected.contains(widget.rowId(row))) row,
-  ];
+  void _sortBy(String id) =>
+      _sort(widget.columns.firstWhere((each) => each.id == id));
 
   @override
   Widget build(BuildContext context) {
     if (widget.rows.isEmpty && widget.empty != null) return widget.empty!;
     final shown = _shown;
-    final tokens = OoTokens.of(context);
+    final phone = onPhone(context);
     return LayoutBuilder(
       builder: (context, box) {
         final cards = _cards ?? box.maxWidth < widget.cardsBelow;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (onPhone(context))
-              _phoneTools(context, shown.length, cards)
-            else ...[
-              _toolbar(context, shown.length, cards),
-              if (widget.presets.isNotEmpty) _presets(),
-            ],
-            if (_selected.isNotEmpty && widget.bulkActions.isNotEmpty)
-              _bulkBar(tokens),
+            _bar(
+              context,
+              shown,
+              cards,
+              // The bar's tools do not wrap: the choice is too wide beside them on less.
+              densityShown: !cards && box.maxWidth >= 1200,
+            ),
+            if (!phone && widget.presets.isNotEmpty) _presets(),
             Expanded(
-              child: onPhone(context) && widget.footer != null
+              child: phone && widget.footer != null
                   ? SingleChildScrollView(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           _table(context, shown, cards, scrolls: false),
                           Padding(
-                            padding: const EdgeInsets.fromLTRB(
+                            padding: EdgeInsets.fromLTRB(
                               8,
                               8,
                               8,
-                              ooUnderAction,
+                              8 + PageAction.roomUnderOf(context),
                             ),
                             child: widget.footer,
                           ),
@@ -616,112 +584,137 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     );
   }
 
-  /// The one row a phone has over the rows, with the page's own tools in it.
-  Widget _phoneTools(BuildContext context, int count, bool cards) {
-    final route = widget.route;
-    final page = OoToolPage.toolsOf(context);
-    final sort = route.sort;
+  /// The one row over the rows: the search, what narrows them, the page's tools and the table's.
+  Widget _bar(
+    BuildContext context,
+    List<T> shown,
+    bool cards, {
+    required bool densityShown,
+  }) {
     final total = widget.rows.length;
-    final short = widget.narrowed || count == total
-        ? '$count'
-        : '$count of $total';
-    final noun = total == 1 && widget.noun.endsWith('s')
-        ? widget.noun.substring(0, widget.noun.length - 1)
-        : widget.noun;
-    final chips = [
-      ...?page?.chips(),
-      for (final facet in widget.facets)
-        if (route.listOf(facet.id).isNotEmpty)
-          _facetChip(facet, selected: true),
-      if (sort != null)
-        OoSetChip(
-          key: const ValueKey('filter-sort'),
-          label:
-              'Sorted by ${widget.columns.where((column) => column.id == sort).firstOrNull?.label ?? sort}',
-          onRemove: () =>
-              _route(route.withField('sort', null).withField('order', null)),
-        ),
-    ];
-    final filters = [
-      for (final preset in widget.presets)
-        MenuItemButton(
-          key: ValueKey('preset-${preset.label}'),
-          leadingIcon: Icon(
-            preset.active(route) ? Icons.check : Icons.filter_alt_outlined,
-          ),
-          onPressed: () => _route(preset.apply(route)),
-          child: Text(preset.label),
-        ),
-      for (final facet in widget.facets)
-        SubmenuButton(
-          menuChildren: _checklist(facet),
-          child: Text(facet.label),
-        ),
-      ...addFilterEntries(
-        route: route,
-        onRoute: _route,
-        choices: widget.fieldChoices,
-      ),
-    ];
-    return OoToolRow(
-      key: _tools,
-      count: [?page?.countText, '$short $noun'].join(' · '),
-      countKey: const ValueKey('table-count'),
-      search: OoToolSearch(
-        fieldKey: const ValueKey('table-search'),
-        hint: 'Search ${widget.noun}',
-        controller: _search,
-        focusNode: _searchFocus,
-        onChanged: _typed,
-        onSubmitted: (_) => _applySearch(),
-        onClear: () {
-          _search.clear();
-          _applySearch();
-        },
-      ),
-      tools: [
-        ...?page?.icons(context),
-        if (filters.isNotEmpty)
-          OoFilterMenu(
-            compact: true,
-            buttonKey: const ValueKey('add-filter'),
-            menuChildren: filters,
-          ),
-        // A table sorts by its headers, and has columns to choose.
-        if (!cards)
-          _columnsMenu(density: true)
-        else if (!widget.narrowed)
-          _sortMenu(),
-        _viewMode(cards),
-        ...widget.leading,
-        ?page?.refreshIcon,
+    final counted = widget.narrowed || shown.length == total
+        ? ooCounted(shown.length, widget.noun)
+        : '${shown.length} of ${ooCounted(total, widget.noun)}';
+    final sort = widget.route.sort ?? widget.defaultSort?.$1;
+    final ascending = widget.route['order'] != null
+        ? widget.route['order'] == 'asc'
+        : (widget.route.sort != null || (widget.defaultSort?.$2 ?? true));
+    // Cards have no header to sort by; a page that sorts itself has a menu of its own.
+    final sorts = cards && !widget.narrowed;
+    return OoListBar<T>(
+      route: widget.route,
+      onRoute: _route,
+      count: [?widget.lead, counted].join(' · '),
+      facets: [
+        ..._facets(),
+        ...ooChoiceFacets(widget.route, widget.fieldChoices),
       ],
-      chips: [
-        ...chips,
-        if (chips.length > 1)
-          TextButton(
-            key: const ValueKey('clear-filters'),
-            onPressed: () => _route(route.cleared),
-            child: const Text('Clear filters'),
-          ),
+      hidden: widget.hidden,
+      searchFocus: _searchFocus,
+      foldBelow: cards ? double.infinity : 600,
+      selection: widget.bulkActions.isEmpty ? null : _selection(shown),
+      columns: sorts
+          ? [
+              for (final column in widget.columns)
+                ItemColumn<T>(
+                  id: column.id,
+                  label: column.label,
+                  sortable: column.sortable,
+                  cell: (_, _) => null,
+                ),
+            ]
+          : const [],
+      sort: sort == null ? null : (column: sort, ascending: ascending),
+      onSort: sorts ? _sortBy : null,
+      tools: [
+        ...widget.tools,
+        if (densityShown) _density(),
+        if (!cards) _columnsMenu(density: !densityShown),
+        if (onPhone(context) && widget.presets.isNotEmpty) _presetMenu(),
+        ToolButton(
+          key: const ValueKey('view-mode'),
+          icon: cards ? Icons.table_rows_outlined : Icons.view_agenda,
+          tooltip: cards ? 'Show as a table' : 'Show as cards',
+          onPressed: () => setState(() => _cards = !cards),
+        ),
       ],
     );
   }
 
-  Widget _viewMode(bool cards) => IconButton(
-    key: const ValueKey('view-mode'),
-    tooltip: cards ? 'Show as a table' : 'Show as cards',
-    icon: Icon(cards ? Icons.table_rows_outlined : Icons.view_agenda),
-    onPressed: () => setState(() => _cards = !cards),
+  /// The facets, each value with how many rows would hold it.
+  List<TableFacet> _facets() {
+    if (widget.facets.isEmpty) return const [];
+    if (!widget.narrowed) {
+      if (_counted case final counted?) return counted;
+    }
+    final route = widget.route;
+    final facets = {for (final facet in widget.facets) facet.id: facet};
+    final counted =
+        TableFilters(
+          query: route['text'] ?? '',
+          chosen: {for (final id in facets.keys) id: route.listOf(id).toSet()},
+        ).apply<T>(
+          widget.rows,
+          searchText: widget.searchText,
+          facets: [
+            for (final facet in widget.facets)
+              TableFacet(
+                facet.id,
+                label: facet.label,
+                multiple: true,
+                values: [
+                  for (final value in _options(facet))
+                    TableFacetValue(value, label: facet.labelOf(value)),
+                ],
+              ),
+          ],
+          valuesOf: (row, id) => facets[id]!.values(row),
+        );
+    return _counted = counted.facets;
+  }
+
+  TableSelection<T> _selection(List<T> shown) => TableSelection<T>(
+    rows: shown,
+    rowId: widget.rowId,
+    selected: _selected,
+    onClear: () => setState(_selected.clear),
+    actions: [
+      for (final action in widget.bulkActions)
+        TableAction<T>(
+          action.label,
+          enabled: action.enabled,
+          onPressed: (rows) async {
+            await action.onSelected(rows);
+            if (mounted) setState(_selected.clear);
+          },
+        ),
+    ],
   );
 
-  /// Which columns a table shows, and with [density] how tall its rows are, where a phone has no
-  /// room for a control of its own.
-  Widget _columnsMenu({bool density = false}) => MenuAnchor(
-    builder: (context, controller, _) => IconButton(
+  /// How tall the rows are; where the bar has no room for it, the Columns menu holds it.
+  Widget _density() => ConstrainedBox(
+    constraints: const BoxConstraints(maxWidth: 400),
+    child: InOnePiece(
+      child: SegmentedChoice<OoDensity>(
+        key: const ValueKey('density'),
+        label: 'Row density',
+        compact: true,
+        options: const [
+          SegmentOption(value: OoDensity.compact, label: 'Compact'),
+          SegmentOption(value: OoDensity.comfortable, label: 'Comfortable'),
+        ],
+        selected: OoTablePreferences.density.value,
+        onChanged: (chosen) => unawaited(OoTablePreferences.choose(chosen)),
+      ),
+    ),
+  );
+
+  /// Which columns a table shows, and with [density] how tall its rows are.
+  Widget _columnsMenu({required bool density}) => MenuAnchor(
+    builder: (context, controller, _) => ToolButton(
       key: const ValueKey('columns'),
+      icon: Icons.view_column_outlined,
       tooltip: 'Columns',
-      icon: const Icon(Icons.view_column_outlined),
       onPressed: () =>
           controller.isOpen ? controller.close() : controller.open(),
     ),
@@ -752,178 +745,6 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     ],
   );
 
-  Widget _toolbar(BuildContext context, int count, bool cards) {
-    final route = widget.route;
-    final active = [
-      for (final facet in widget.facets)
-        if (route.listOf(facet.id).isNotEmpty) facet,
-    ];
-    final idle = [
-      for (final facet in widget.facets)
-        if (route.listOf(facet.id).isEmpty) facet,
-    ];
-    final fields = addFilterEntries(
-      route: route,
-      onRoute: _route,
-      choices: widget.fieldChoices,
-    );
-    final density = OoTablePreferences.density.value;
-    Widget search({double? width}) => SizedBox(
-      width: width,
-      child: OoSearchField(
-        fieldKey: const ValueKey('table-search'),
-        controller: _search,
-        focusNode: _searchFocus,
-        onChanged: _typed,
-        onSubmitted: (_) => _applySearch(),
-        hint: 'Search ${widget.noun} (/)',
-        onClear: () {
-          _search.clear();
-          _applySearch();
-        },
-      ),
-    );
-    final addFilter = idle.isNotEmpty || fields.isNotEmpty
-        ? OoFilterMenu(
-            buttonKey: const ValueKey('add-filter'),
-            menuChildren: [
-              for (final facet in idle)
-                SubmenuButton(
-                  menuChildren: _checklist(facet),
-                  child: Text(facet.label),
-                ),
-              ...fields,
-            ],
-          )
-        : null;
-    final clear = route.filtered && !widget.narrowed
-        ? TextButton(
-            key: const ValueKey('clear-filters'),
-            onPressed: () => _route(route.cleared),
-            child: const Text('Clear filters'),
-          )
-        : null;
-    final countText = Text(
-      widget.narrowed
-          ? '$count ${widget.noun}'
-          : '$count of ${widget.rows.length} ${widget.noun}',
-      key: const ValueKey('table-count'),
-      style: Theme.of(context).textTheme.labelMedium,
-    );
-    if (cards) {
-      // Cards: the search and Add filter share one row, the facets held and the count with
-      // the sort and the view choice the next. Density and Columns are of a table only, and
-      // the sort a header gives lives in a menu.
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(child: search()),
-                if (addFilter != null) ...[const SizedBox(width: 8), addFilter],
-              ],
-            ),
-            if (active.isNotEmpty || clear != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    for (final facet in active)
-                      _facetChip(facet, selected: true),
-                    ?clear,
-                  ],
-                ),
-              ),
-            Row(
-              children: [
-                Expanded(
-                  child: Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [...widget.leading, countText],
-                  ),
-                ),
-                if (!widget.narrowed) _sortMenu(),
-                _viewMode(cards),
-              ],
-            ),
-          ],
-        ),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          ...widget.leading,
-          search(width: 240),
-          for (final facet in active) _facetChip(facet, selected: true),
-          ?addFilter,
-          ?clear,
-          countText,
-          InOnePiece(
-            child: SegmentedChoice<OoDensity>(
-              key: const ValueKey('density'),
-              label: 'Row density',
-              compact: true,
-              options: const [
-                SegmentOption(value: OoDensity.compact, label: 'Compact'),
-                SegmentOption(
-                  value: OoDensity.comfortable,
-                  label: 'Comfortable',
-                ),
-              ],
-              selected: density,
-              onChanged: (chosen) =>
-                  unawaited(OoTablePreferences.choose(chosen)),
-            ),
-          ),
-          _viewMode(cards),
-          _columnsMenu(),
-        ],
-      ),
-    );
-  }
-
-  /// The sort a header gives on a table, as a menu for cards: each sortable column both ways.
-  /// It writes the route's `sort` and `order` as the header does.
-  Widget _sortMenu() {
-    final route = widget.route;
-    final sort = route.sort ?? widget.defaultSort?.$1;
-    final ascending = route['order'] != null
-        ? route['order'] == 'asc'
-        : (route.sort != null || (widget.defaultSort?.$2 ?? true));
-    return PopupMenuButton<(String?, String?)>(
-      key: const ValueKey('sort-menu'),
-      tooltip: 'Sort',
-      icon: const Icon(Icons.sort),
-      onSelected: (choice) => _route(
-        route.withField('sort', choice.$1).withField('order', choice.$2),
-      ),
-      itemBuilder: (context) => [
-        for (final column in widget.columns)
-          if (column.sortable)
-            for (final up in const [true, false])
-              CheckedPopupMenuItem(
-                key: ValueKey('sort-${column.id}-${up ? 'asc' : 'desc'}'),
-                value: (column.id, up ? 'asc' : 'desc'),
-                checked: sort == column.id && ascending == up,
-                child: Text(
-                  '${column.label}, ${up ? 'ascending' : 'descending'}',
-                ),
-              ),
-      ],
-    );
-  }
-
   List<OoColumn<T>> get _visible => [
     for (final column in widget.columns)
       if (!_hidden.contains(column.id)) column,
@@ -943,37 +764,19 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     );
   }
 
-  List<Widget> _checklist(OoFacet<T> facet) {
-    final held = widget.route.listOf(facet.id);
-    return [
-      for (final value in _options(facet))
-        CheckboxMenuButton(
-          key: ValueKey('facet-${facet.id}-$value'),
-          closeOnActivate: false,
-          value: held.contains(value),
-          onChanged: (on) => _toggleFacet(facet, value, on ?? false),
-          child: Text(facet.labelOf(value)),
+  Widget _presetMenu() => ToolMenu(
+    key: const ValueKey('presets'),
+    icon: Icons.bookmarks_outlined,
+    tooltip: 'Views',
+    items: () => [
+      for (final preset in widget.presets)
+        ShellMenuItem(
+          label: preset.label,
+          checked: preset.active(widget.route),
+          onPressed: () => _route(preset.apply(widget.route)),
         ),
-    ];
-  }
-
-  Widget _facetChip(OoFacet<T> facet, {required bool selected}) {
-    final held = widget.route.listOf(facet.id);
-    return MenuAnchor(
-      menuChildren: _checklist(facet),
-      builder: (context, controller, _) => InputChip(
-        key: ValueKey('facet-chip-${facet.id}'),
-        selected: selected,
-        label: Text(
-          '${facet.label}: ${[for (final value in held) facet.labelOf(value)].join(', ')}',
-        ),
-        onPressed: () =>
-            controller.isOpen ? controller.close() : controller.open(),
-        onDeleted: () => _route(widget.route.withField(facet.id, null)),
-        deleteButtonTooltipMessage: 'Remove this filter',
-      ),
-    );
-  }
+    ],
+  );
 
   Widget _presets() => Padding(
     padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
@@ -990,37 +793,6 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
       ],
     ),
   );
-
-  Widget _bulkBar(OoTokens tokens) {
-    final rows = _selectedRows;
-    return Container(
-      key: const ValueKey('bulk-bar'),
-      color: tokens.surface,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Wrap(
-        spacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Text('${rows.length} selected'),
-          for (final action in widget.bulkActions)
-            OutlinedButton.icon(
-              onPressed: action.enabled?.call(rows) == false
-                  ? null
-                  : () async {
-                      await action.onSelected(rows);
-                      if (mounted) setState(_selected.clear);
-                    },
-              icon: action.icon == null ? null : Icon(action.icon, size: 16),
-              label: Text(action.label),
-            ),
-          TextButton(
-            onPressed: () => setState(_selected.clear),
-            child: const Text('Clear selection'),
-          ),
-        ],
-      ),
-    );
-  }
 
   /// The rows under their header, or as cards: caney's [ItemTable] draws them, keeps the
   /// keyboard's place by the row's id and builds what is in view. What a cell shows is ours.
@@ -1044,26 +816,37 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
       rows: shown,
       current: widget.current,
       rowId: widget.rowId,
-      rowName: widget.searchText,
+      // A brief row is named by its brief.
+      rowName: brief == null ? widget.searchText : null,
       columns: [
-        // A brief row has its actions with the rest, once it is unfolded.
+        // An unfolded brief row leaves out its first column, taking it for the name. Ours can hold
+        // what the brief does not, such as the link to the row's page.
+        if (brief != null)
+          ItemColumn<T>(id: '-brief', label: '', cell: (_, _) => null),
         for (final (at, column) in _visible.indexed)
-          if (brief == null || !column.actions)
-            ItemColumn<T>(
-              id: column.id,
-              label: column.label,
-              width: column.width,
-              flex: column.flex,
-              sortable: column.sortable,
-              actions: column.actions,
-              cell: (context, row) => _cell(
+          ItemColumn<T>(
+            id: column.id,
+            label: column.label,
+            width: column.width,
+            flex: column.flex,
+            sortable: column.sortable,
+            actions: column.actions,
+            cell: (context, row) {
+              final cell = _cell(
                 context,
                 column,
                 row,
                 detail: at == 0 && !cards && !compact,
-              ),
-            ),
-        if (cards && brief == null && widget.cardActions != null)
+              );
+              // A name alone is already said above.
+              return brief != null &&
+                      cell is Text &&
+                      cell.data == brief(context, row).name
+                  ? null
+                  : cell;
+            },
+          ),
+        if (cards && widget.cardActions != null)
           ItemColumn<T>(
             id: '-actions',
             label: '',
@@ -1072,15 +855,9 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
           ),
       ],
       sort: sort == null ? null : (column: sort, ascending: ascending),
-      onSort: (id) => _sort(widget.columns.firstWhere((each) => each.id == id)),
-      onOpen:
-          widget.onOpen ??
-          (brief == null ? null : (row) => _unfold(widget.rowId(row))),
-      below: brief == null
-          ? null
-          : (context, row) => _unfolded.contains(widget.rowId(row))
-                ? _rest(context, row)
-                : null,
+      onSort: _sortBy,
+      onOpen: widget.onOpen,
+      brief: brief == null ? null : (row) => brief(context, row),
       scrolls: scrolls,
       onOpenAside: address == null
           ? null
@@ -1102,12 +879,11 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
                 ..addAll(ids);
             })
           : null,
-      card: brief == null
-          ? widget.cardBuilder
-          : (context, row) => _brief(context, row, brief(context, row)),
+      card: brief == null ? widget.cardBuilder : null,
       cardsBelow: cards ? double.infinity : 0,
+      // The table keeps by itself the room the page's action floats over.
       padding: phone
-          ? EdgeInsets.fromLTRB(8, 0, 8, scrolls ? ooUnderAction : 0)
+          ? EdgeInsets.fromLTRB(8, 0, 8, scrolls ? 8 : 0)
           : const EdgeInsets.fromLTRB(16, 0, 16, 24),
       empty: Center(
         child: Padding(
@@ -1118,59 +894,6 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
                 : 'No ${widget.noun}.',
           ),
         ),
-      ),
-    );
-  }
-
-  void _unfold(String id) =>
-      setState(() => _unfolded.remove(id) || _unfolded.add(id));
-
-  Widget _brief(BuildContext context, T row, OoBrief brief) {
-    final id = widget.rowId(row);
-    final open = _unfolded.contains(id);
-    return OoBriefLines(
-      brief,
-      trailing: OoUnfold(
-        key: ValueKey('unfold-$id'),
-        open: open,
-        name: brief.name,
-        onPressed: () => _unfold(id),
-      ),
-    );
-  }
-
-  /// Everything a brief row leaves out: each column under its name, then what can be done.
-  Widget _rest(BuildContext context, T row) {
-    final muted = Theme.of(context).textTheme.bodySmall
-        ?.copyWith(color: OoTokens.of(context).muted);
-    final actions = [
-      for (final column in widget.columns)
-        if (column.actions) ?_cell(context, column, row, detail: false),
-      ?widget.cardActions?.call(context, row),
-    ];
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final (at, column) in widget.columns.indexed)
-            if (!column.actions)
-              if (_cell(context, column, row, detail: at == 0)
-                  case final cell?) ...[
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: ExcludeSemantics(
-                    child: Text(column.label, style: muted),
-                  ),
-                ),
-                Semantics(container: true, label: column.label, child: cell),
-              ],
-          if (actions.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Wrap(spacing: 8, runSpacing: 4, children: actions),
-            ),
-        ],
       ),
     );
   }
@@ -1198,10 +921,6 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     );
   }
 }
-
-/// How a route field reads as a chip, for pages that show the table's state elsewhere.
-String ooTableFieldLabel(OoRoute route, String key) =>
-    routeFieldLabel(route, key);
 
 /// Whether a cell shows nothing: an empty box or an empty text.
 bool _isNothing(Widget cell) => switch (cell) {

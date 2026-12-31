@@ -282,10 +282,10 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
 
   List<Widget> _configureTools(OoRecordHome home) => [
     if (_onPhone(context) && widget.board.canReadRoster)
-      IconButton(
+      ToolButton(
+        icon: Icons.tune,
         tooltip: _configureLabel(home),
         onPressed: () => widget.onRoute(home.route()),
-        icon: const Icon(Icons.tune),
       ),
   ];
 

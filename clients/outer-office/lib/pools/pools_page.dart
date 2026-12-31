@@ -23,6 +23,10 @@ import '../shell/oo_link.dart';
 import '../shell/operation_names.dart';
 import '../theme/oo_code.dart';
 
+import 'package:caney/shell.dart' show ItemBrief, ItemTone, ToolButton;
+
+import '../widgets/oo_list_bar.dart';
+
 /// How much of one provider quota window an account has used.
 @immutable
 class QuotaWindowSummary {
@@ -604,30 +608,33 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
     final models = widget.board.canReadRoster
         ? ModelsSection(board: widget.board)
         : null;
-    return OoToolPage(
-      table: accounts.isNotEmpty,
-      tools: OoPageTools(
-        route: widget.route,
-        onRoute: widget.onRoute,
-        scope: scope,
-        narrower: const ['pool'],
-        own: const ['handler'],
-        refresh: ('Refresh account pools', () => unawaited(_load())),
-        // Who manages the pools of an Operation may at least make a new one for it.
-        action: switch (widget.board.poolManageOperations) {
-          final manage when manage.isNotEmpty && !widget.board.demo =>
-            AccountDialogButton(
-              board: widget.board,
-              operation: manage.contains(operation) ? operation : null,
-            ),
-          _ => null,
-        },
+    final tools = [
+      ...ooScopeTools(scope, widget.onRoute, const ['pool']),
+      ToolButton(
+        icon: Icons.refresh,
+        tooltip: 'Refresh account pools',
+        onPressed: () => unawaited(_load()),
       ),
+    ];
+    // Who manages the pools of an Operation may at least make a new one for it.
+    final manage = widget.board.demo
+        ? const <String>[]
+        : widget.board.poolManageOperations;
+    OoListPage page(OoAction? action) => OoListPage(
+      action: action,
+      bar: accounts.isNotEmpty
+          ? null
+          : OoListBar<void>(
+              route: widget.route,
+              onRoute: widget.onRoute,
+              searchable: false,
+              tools: tools,
+            ),
       notes: [
         if (_failed.isNotEmpty && (shown.length > 1 || accounts.isNotEmpty))
           OoReadFailures(failed: _failed, several: shown.length > 1),
       ],
-      body: scope.unreadable
+      body: (context) => scope.unreadable
           ? Center(
               child: Text(
                 'Operation ${OperationNames.of('${widget.route['operation_id']}')}\'s account pools '
@@ -682,6 +689,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
                       ),
                       rowId: (row) => '${row.row.pool}/${row.row.account}',
                       noun: 'pool accounts',
+                      tools: tools,
                       route: widget.route,
                       fieldChoices: [
                         (
@@ -719,12 +727,19 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
               ),
             ),
     );
+    if (manage.isEmpty) return page(null);
+    return AccountDialogOpener(
+      board: widget.board,
+      operation: manage.contains(operation) ? operation : null,
+      builder: (context, label, open) =>
+          page((label: label, icon: Icons.add, onPressed: open)),
+    );
   }
 
-  OoBrief _brief(BuildContext context, OoGrouped<PoolAccountSummary> row) {
+  ItemBrief _brief(BuildContext context, OoGrouped<PoolAccountSummary> row) {
     final account = row.row;
     final state = PoolAccountState.of(account);
-    return OoBrief(
+    return ItemBrief(
       name: '${account.pool}/${account.account}',
       sign: _accountSign(context, account),
       wrong: switch (state) {
@@ -732,7 +747,9 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
         PoolAccountState.limited => account.limitedLabel,
         PoolAccountState.needsPerson => account.needsPersonLabel,
       },
-      wrongColor: state.color(OoTokens.of(context)),
+      tone: state == PoolAccountState.limited
+          ? ItemTone.danger
+          : ItemTone.warning,
       rest: [
         if (account.highestUse case final use?) '${(use * 100).round()}% used',
         account.runs,

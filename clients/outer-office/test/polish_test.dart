@@ -1,5 +1,7 @@
 import 'package:caney/shell.dart' show SectionRail, ShellFrame;
 
+import 'package:caney/shell.dart' show TableFilterBar;
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -346,7 +348,14 @@ void main() {
       final stations = tile('Stations');
       final panel = tester.getRect(
         columns == 1
-            ? find.byTooltip('Search Operations')
+            ? find
+                  .descendant(
+                    of: find.byWidgetPredicate(
+                      (widget) => widget is TableFilterBar,
+                    ),
+                    matching: find.byTooltip('Search'),
+                  )
+                  .first
             : find.text('Search Operations'),
       );
       expect(
