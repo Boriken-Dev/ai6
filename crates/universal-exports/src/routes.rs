@@ -917,6 +917,7 @@ impl Gateway {
             .layer(axum::extract::DefaultBodyLimit::max(max_frame_bytes))
             .merge(base)
             .with_state(self.clone())
+            .layer(axum::middleware::from_fn(crate::finish_writes::finish_writes))
             .layer(axum::middleware::from_fn_with_state(
                 self.clone(),
                 station_auth::station_guard,

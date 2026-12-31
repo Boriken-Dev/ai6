@@ -40,6 +40,7 @@ mod documents;
 #[cfg(test)]
 mod documents_tests;
 mod factor_seal;
+mod finish_writes;
 #[cfg(test)]
 mod follow_up_tests;
 mod forwarded;
