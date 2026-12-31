@@ -115,8 +115,11 @@ async fn m_reads_a_dark_stations_logs_through_its_node() {
         call(
             tools,
             key,
-            "station_host_logs",
-            json!({"station": "dark-one", "lines": 5}),
+            "station_logs",
+            json!({
+                "station": "dark-one", "lines": 5, "unit": "node", "since": 600,
+                "contains": "check-in",
+            }),
         );
         call(
             tools,
@@ -130,7 +133,7 @@ async fn m_reads_a_dark_stations_logs_through_its_node() {
         !answered(&m_key, "station_host_status").is_empty()
     })
     .await;
-    let logs = &answered(&m_key, "station_host_logs")[0];
+    let logs = &answered(&m_key, "station_logs")[0];
     assert!(
         logs.contains("<ai6-data") && logs.contains("giving up"),
         "{logs}"
@@ -140,9 +143,60 @@ async fn m_reads_a_dark_stations_logs_through_its_node() {
     assert_eq!(ran[0].0, "dark-one");
     assert_eq!(
         ran[0].1,
-        ["ai6", "theater", "repair", "logs", "--lines", "5"].map(str::to_owned)
+        [
+            "ai6",
+            "theater",
+            "repair",
+            "logs",
+            "--lines",
+            "5",
+            "--unit",
+            "node",
+            "--since",
+            "600",
+            "--contains=check-in",
+        ]
+        .map(str::to_owned)
     );
     assert_eq!(ran[1].1[3], "status");
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn m_checks_another_station_by_its_check_in_and_its_host() {
+    let _only = M_CHARGE.lock().await;
+    let host = Recorded::new("policy \"none\": layers install");
+    let (state, m_key, _root) = m_acts("h9", "stn-h9", host.clone(), None, |tools, key, state| {
+        let mut check_in = crate::wire::CheckIn::default();
+        check_in.build = Some("v0.1.0-3-ga1b2c3d4e5f6".to_owned());
+        check_in.degraded = vec![crate::directorates::m::placement::Degradation::new(
+            "source-poll",
+            "G/tracker",
+            "poll failed: 503",
+            Vec::new(),
+        )];
+        state.intake.check_in("other-one", check_in).unwrap();
+        for station in ["other-one", "nowhere"] {
+            call(tools, key, "station_check", json!({ "station": station }));
+        }
+    })
+    .await;
+    headquarters_until(&state, "M checks both", || {
+        answered(&m_key, "station_check").len() == 2
+    })
+    .await;
+    let answers = answered(&m_key, "station_check");
+    let checked = data(&answers[0]);
+    assert_eq!(checked["built"]["commit"], "a1b2c3d4e5f6");
+    assert_eq!(checked["health"][0]["reason"], "poll failed: 503");
+    assert_eq!(checked["configuration"]["asked"]["outcome"], "ran");
+    assert!(answers[1].contains("unknown Station"), "{}", answers[1]);
+    let ran = host.ran();
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert_eq!(
+        (ran[0].0.as_str(), ran[0].1[3].as_str()),
+        ("other-one", "config-check")
+    );
     charges::close_all(&state).await;
 }
 
@@ -343,7 +397,6 @@ async fn a_station_charge_has_no_host_tools() {
     let names = |key: &str| super::station::TOOL_NAMES.lock().unwrap()[key].clone();
     for tool in [
         "station_host_status",
-        "station_host_logs",
         "station_host_exec",
         "station_host_read",
         "station_host_write",

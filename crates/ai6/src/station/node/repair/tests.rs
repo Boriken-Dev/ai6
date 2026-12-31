@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use super::*;
 use crate::bounds::Seconds;
+use crate::wire::station_host::LogUnit;
 
 /// One restart a fake host was asked for, with what the links named at that moment.
 #[derive(Debug, Clone)]
@@ -114,8 +115,8 @@ impl ServiceControl for Host {
         Ok(!self.running_is_bad())
     }
 
-    fn logs(&self, unit: &str, lines: usize) -> Result<String, String> {
-        Ok(format!("{unit}: the last {lines} lines"))
+    fn logs(&self, unit: &str, read: &LogRead) -> Result<LogText, String> {
+        Ok(LogText::new(format!("{unit}: {}", read.args().join(" "))))
     }
 
     fn config_check(&self, binary: &Path) -> Result<CheckRun, String> {
@@ -534,7 +535,12 @@ fn install_without_install_dir_is_unsupported_naming_the_setting() {
     assert_eq!(status.station_active, Some(true));
     assert!(status.current.is_none() && status.releases.is_empty());
     assert!(matches!(repair.restart().unwrap(), Report::Restart(_)));
-    assert!(matches!(repair.logs(7).unwrap(), Report::Logs(logs) if logs.text.contains("7 lines")));
+    let asked = LogRead::last(7).since(Some(60));
+    assert!(matches!(repair.logs(&asked).unwrap(), Report::Logs(logs)
+        if logs.text == "ai6-station.service: --lines 7 --since 60"));
+    let node = LogRead::default().unit(Some(LogUnit::Node));
+    assert!(matches!(repair.logs(&node).unwrap(), Report::Logs(logs)
+        if logs.unit == "ai6-theater.service" && logs.lines == 100));
 }
 
 #[test]
@@ -611,7 +617,9 @@ fn repair_live() {
             service.active(&unit_name).unwrap(),
             "not running after restart"
         );
-        assert!(service.logs(&unit_name, 5).is_ok());
+        assert!(service.logs(&unit_name, &LogRead::last(5)).is_ok());
+        let named = LogRead::last(5).contains(Some("no such words".to_owned()));
+        assert_eq!(service.logs(&unit_name, &named).unwrap().text, "");
         service.restart_after_answer(&unit_name).unwrap();
         std::thread::sleep(Duration::from_secs(3));
         assert!(

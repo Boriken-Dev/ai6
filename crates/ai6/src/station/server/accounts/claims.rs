@@ -1952,14 +1952,14 @@ secrets = ["second"]
             },
             &agent,
             None,
-            &[],
+            (&[], true),
             Site {
                 resuming: false,
                 on_station: true,
             },
             &mut environment,
         )
-        .map(|()| environment)
+        .map(|_| environment)
     }
 
     #[test]

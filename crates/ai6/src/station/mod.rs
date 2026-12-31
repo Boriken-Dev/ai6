@@ -7,6 +7,8 @@ pub mod account_host;
 #[cfg(feature = "daemon")]
 pub(crate) mod acp;
 #[cfg(feature = "daemon")]
+pub(crate) mod built;
+#[cfg(feature = "daemon")]
 pub mod config_check;
 #[cfg(feature = "daemon")]
 pub(crate) mod degraded;

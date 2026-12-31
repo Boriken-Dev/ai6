@@ -48,6 +48,8 @@ A harness may start a program from the directory of its own executable. A Statio
 The charge's Cable endpoint also lists tools that no other Run has. Every call checks again that this
 Station still runs the charge.
 
+- `station_check` and `station_logs`: why something fails ([Finding out why something
+  fails](charges.md#finding-out-why-something-fails)).
 - `station_report`: the Station's capacity and the Missions not over, each with how long its Run has
   made no progress and whether that counts as `stalled`; the **queue** (Missions this Station holds
   the claim on that have no Run here yet, and the briefs no Station has claimed); free space where
@@ -253,6 +255,51 @@ and at M's next pass when it came back by itself later.
 Station dies, its lease runs out, another certified Station takes the Headquarters lease, and once
 M's own charge lease has lapsed that Station claims M's charge and resumes its Run, so the healing
 goes on from the new Headquarters.
+
+## Adding a Station
+
+M adds a Station to a host it reaches, with one call and no person's shell on that host:
+
+```text
+station_add { id: "east", host: "ai6@east.example", trust_on_first_use: true, labels: { site: "east" }, dry_run: true }
+```
+
+The host is `host` (`[user@]host[:port]`, over ssh from Headquarters with `identity` or the account's own keys, and
+`host_key` or `trust_on_first_use`), or a `theater` by the way its record says (with the `station` that manages it).
+`dry_run` lists the steps and changes nothing. The steps, each told in the answer:
+
+1. **Host.** What it runs, for which CPU, as which account, with how much room. A Linux host with systemd; another is
+   refused with why.
+2. **Station record.** `station:<id>` is stored, as a copy of the record every Station shares, with `roles`, `labels`,
+   `[node] install_dir` and, for an account without root, `[node] user_units`. A configuration that is a directory of
+   files is not written: the answer holds the table to put there.
+3. **Release.** The programs and provider libraries this Headquarters runs are copied to `<install_dir>/incoming`. A
+   host with another CPU needs `release`, a directory on Headquarters with the `bin` and `lib` of a build for it.
+4. **Bootstrap file.** `ai6.cfg` opens the database this Headquarters opens and names its Universal Exports; the
+   password, the Station token and the certificate authorities are files beside it that the account alone reads. A
+   database or a gateway on Headquarters' loopback is not reachable from another host: the first stops the addition,
+   the second leaves the Station unpublished and is said.
+5. **Certificate.** Where a root is pinned, the host's `ai6` makes the Station's keys and M's key certifies them, for a
+   Station that may be Headquarters when its roles have `control`.
+6. **Service.** `ai6-station.service`, enabled: the system's for root, else the account's own, which `loginctl
+   enable-linger` keeps running while nobody is signed in.
+7. **Start.** The host's own `ai6 theater repair install` installs the release and starts it, and M waits `[node]
+   health_wait` for the check-in.
+
+What is there already is kept: after a failure the same call goes on from there, and for a Station that checks in it
+does nothing. An addition that takes longer than `[charges] heal_answer_wait` goes on, and the next call for that
+Station reads how it ended. Everything goes in the directories of the account the way in signs in as:
+
+| | root | another account |
+| --- | --- | --- |
+| Releases (`[node] install_dir`) | `/opt/ai6` | `~/.local/share/ai6` |
+| `ai6.cfg` and the files it names | `/etc/ai6` | `~/.config/ai6` |
+| State and keys | `/var/lib/ai6` | `~/.local/state/AI6` |
+
+The repair profile judges the whole call once, as `exec`, `write` and `install` (a dry run as `exec`): the `default`
+profile takes it, and one that holds a verb files a single request. Each act on the host is audited first as
+`station.host.act`, between `station.add.begin` and `station.add.end`, and no record holds a secret. An added Station
+is a Report of M's scope, kind `station-added`, with the steps. A harness on the new host still needs its own login.
 
 ## A Station stopped on purpose
 

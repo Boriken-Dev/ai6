@@ -37,6 +37,8 @@ pub use renewal::{CertificateStanding, Renewed, ask_station_renewal};
 pub use requests::{
     RequestStatus, SecretHome, SecretMover, SecretOutcome, SecretRequest, ask, status, withdraw,
 };
+#[cfg(feature = "cables-mcp")]
+pub(crate) use signing::StationKeys;
 pub use signing::{
     CERTIFICATE_FILE, Certificate, DEFAULT_CLOCK_SKEW, DEFAULT_DEVICE_LIFETIME_MAX,
     DEFAULT_REQUEST_LIFETIME, DEFAULT_REQUEST_LIFETIME_MAX, DEFAULT_REVOCATION_REFRESH,

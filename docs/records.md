@@ -1114,6 +1114,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `start_deadline` | 600 | **A started Run may stay silent for.** Seconds a Run this Station started may send no first event from its harness before it counts as a failed start: the Station gives its brief back to be placed again, this Station included. `none` never does. |
 | `control_timeout` | 120 | **A control may take.** Seconds an operator control may take to apply, and the longest the control loop may go without coming round, before the control is rejected back to the operator and the Station reports itself degraded; `none` never does. |
 | `shutdown_wait` | 2 | **Wait for each loop when stopping.** Seconds the Station waits for each of its loops when it stops. |
+| `faults_operation` | see meaning | **Operation for faults of AI6.** The Operation a fault of AI6 itself is filed in: a charge is told to propose a Mission there for one, with what it found. The charge still needs what lets it propose (a compartment with `mission.propose`, for one of another Operation). Default: none, which has charges tell a person in a Report. |
 <!-- schema:record.station.scheduler:end -->
 
 `[publisher]`: publication to Universal Exports.
@@ -1630,6 +1631,7 @@ dark; a change applies at its restart.
 | `dial` | `gateway` | **Nodes this one dials.** What this node keeps a link to: `gateway` (the Universal Exports this Station publishes to, through which every Station and person the node's grants let in reaches it, also while its Station is stopped) or the ID of a Station whose node listens. A host that cannot take inbound connections lists `gateway` and publishes no endpoint; a Station that does not publish keeps no such link. |
 | `station_unit` | see meaning | **Station service.** The service unit (Linux) or scheduled task (Windows) that runs the Station. Default: none, which is the platform's usual name, `ai6-station.service` or `AI6 Station`. |
 | `node_unit` | see meaning | **Node service.** The service unit (Linux) or scheduled task (Windows) that runs the node. Default: none, which is the platform's usual name, `ai6-theater.service` or `AI6 Node`. |
+| `user_units` | `false` | **Units of the account.** Whether those units are the account's own (`systemctl --user`), as for a Station that an account without root runs on a Linux host. Default: no, they are the system's. |
 | `restart_request` | see meaning | **Restart request file.** The file the node makes, empty, to have the Station's service restarted, on a Linux host where the node's account may not ask the service manager: a unit of the host's administrator watches for it, removes it and restarts the Station's service. The node's own service then has `Restart=always`, since the node restarts by ending. Default: none, which asks the service manager. |
 | `restart_request_wait` | 100 | **Restart request wait.** Seconds a restart asked for with `restart_request` has, from the file being made to the Station's service running as a new process. More than the service's stop may take, and less than `host_wait`, so that Headquarters reads the answer. |
 | `install_dir` | see meaning | **Release directory.** The directory that holds the Station's releases, `current` and `node`. Default: none, which leaves installing and rolling back a release unsupported on this host. |
@@ -1649,6 +1651,7 @@ dark; a change applies at its restart.
 | `health_stable` | 3 | **Release health check-ins.** Consecutive check-ins a new release's Station must make, with its process restarted, before the release counts as healthy. |
 | `host_wait` | 120 | **Host command time.** Seconds a command asked of a host runs when the asker names no limit. |
 | `host_output` | 256 KiB | **Host command output.** Bytes of each output stream a command asked of a host keeps. |
+| `log_search` | 200,000 | **Log lines searched.** Lines of a service's log looked through for a text, the newest first, when a log is read for the lines that hold it; past it the search ends and its answer says so. |
 | `answer_grace` | 2 | **Repair answer grace.** Seconds the node waits after answering a repair before it restarts a service, so the answer leaves first. |
 | `first_byte_wait` | 10 | **First byte time.** Seconds a connection to a port the Station shares with its node (the API port, and the peers port) has to send its first byte, which tells a Bohío link from HTTP and from TLS; a silent connection is closed. |
 | `first_byte_waiting` | 256 | **Silent connections.** Connections to the API port that may be waiting to send their first byte at one time; past it the one that has waited longest is closed. The peers port has `[station.peers] max_connections`. |

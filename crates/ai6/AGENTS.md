@@ -1500,7 +1500,7 @@ pub fn tls::system_roots() -> ureq::tls::TlsConfig;                        // fe
 `StationConfig::state_dir`, `protected_path` (a directory an assistant's
 interpreters may never read; the state and secrets directories always are, sent as
 `AssistantMode::station_paths`) and the bootstrap findings (sent at check-in in `settings.findings`, section `bootstrap`),
-`bootstrap_refusals` (the `Degradation`s of `Located::refused`, sent as
+`bootstrap` (the bootstrap file the Station started from), `bootstrap_refusals` (the `Degradation`s of `Located::refused`, sent as
 `degraded`), and `ServeConfig::secrets_dir`, carry the file into a Station.
 
 ## A credential read and written back (`ai6::directorates::m::provider_secrets`)
@@ -2739,7 +2739,7 @@ pub mod theater {                          // a machine behind a Bohio node as a
 }
 pub mod host {                              // another Station's host, asked by M's tools and by people through Headquarters; `HostService` is the one place that judges it
                                             // Ask, HostReply, Outcome, HostRequest, HostAnswer and the two actions are `ai6::wire::station_host`'s, re-exported here; that module builds without any feature (ai6ctl reads it)
-    pub enum Ask { Status, Logs { lines: Option<u32> }, ConfigCheck, Restart, Rollback { release: Option<String> }, Install { release, manifest: String, manifest_sha256: String }, Exec { argv, cwd, timeout_ms } }   // Serialize/Deserialize, tag `verb` (kebab-case); verb(), args() (what a decision covers), command() (`ai6 theater repair …` for the verbs), check()
+    pub enum Ask { Status, Logs(LogRead), ConfigCheck, Restart, Rollback { release: Option<String> }, Install { release, manifest: String, manifest_sha256: String }, Exec { argv, cwd, timeout_ms } }   // Serialize/Deserialize, tag `verb` (kebab-case); verb(), args() (what a decision covers), command() (`ai6 theater repair …` for the verbs), check()
     pub struct HostReply { pub verb: String, pub ok: bool, code: Option<i64>, stdout: String, stderr: String, truncated: bool, timed_out: bool }   // what the command left; stdout and stderr are data from the host
     pub enum Outcome { Ran(HostReply), Waiting { request: Box<RepairRequest>, rule: String }, Refused { reason: String } }   // tag `outcome`; Waiting: the profile holds the verb for a person's decision
     pub struct HostRequest { pub id, station /* the Headquarters that takes it */, target /* whose host */, actor /* person:<id> */: String, ask: Ask, reason: String, request: Option<String> }   // the relayed form, deny_unknown_fields
@@ -2748,6 +2748,9 @@ pub mod host {                              // another Station's host, asked by 
     pub struct NodeRun;                     // ::new(Arc<Plugins>): HostRun over the Station's Theater, `access = { station }`
     pub struct HostService;                 // ::new(run, registry, policy: Arc<EffectivePolicy>, request_life)
     impl HostService { pub fn ask(&self, actor: &str, station: &str, ask: &Ask, reason: &str, approved: Option<&str>) -> Result<Outcome, String>; }   // judge_station_repair(verb); Take: audit first (`station.host.act`, actor as given) then run; Decide: file `repair_requests`, or use `approved` once for exactly these arguments; Refuse: the rule's line
+    pub struct LogRead { pub lines: Option<u32> /* 100, wire::station_host::LOG_LINES */, unit: Option<LogUnit>, since: Option<u64> /* seconds back */, contains: Option<String> /* any case */ }   // ::last(lines), .unit(), .since(), .contains(), args()
+    pub enum LogUnit { Station, Node }      // FromStr, name()
+    // HostRun::own_service(&NodeLimits) -> Arc<dyn ServiceControl>: this host's service manager
     pub const REQUEST_ACTION: &str;         // station.host.repair.request
     pub const DECIDE_ACTION: &str;          // station.host.repair.decide
     pub fn decision_record(station: &str, by: &str, id: &str, approve: bool) -> AuditRecord;
@@ -2756,15 +2759,15 @@ pub mod repair {                            // `ai6 theater repair`: releases, t
     pub const RELEASES: &str; CURRENT: &str /* "current" */; NODE: &str /* "node" */; HISTORY: &str; PARTIAL: &str; INCOMING: &str /* "incoming" */; MANIFESTS: &str;
     pub const HEALTH_POLL: Duration;        // 1 s
     pub enum RepairError { Unsupported { setting, message }, Refused { message }, Failed { message } }   // Serialize/Deserialize, tag `kind`; Unsupported names `[node] install_dir`
-    pub trait ServiceControl { fn restart(&self, unit) -> Result<(), String>; fn restart_after_answer(&self, unit); fn active(&self, unit) -> Result<bool, String>; fn logs(&self, unit, lines) -> Result<String, String>; fn config_check(&self, binary: &Path) -> Result<CheckRun, String>; }
+    pub trait ServiceControl { fn restart(&self, unit) -> Result<(), String>; fn restart_after_answer(&self, unit); fn active(&self, unit) -> Result<bool, String>; fn logs(&self, unit, read: &LogRead) -> Result<LogText { text, truncated }, String>; fn config_check(&self, binary: &Path) -> Result<CheckRun, String>; }
     pub trait CheckIns { fn last_seen(&self, within: Duration) -> Result<Option<f64>, String>; }   // the Station's newest check-in
     pub trait Clock { fn now(&self) -> f64; fn pause(&self, Duration); }
-    pub struct SystemService /* ::new(answer_grace), .by(&NodeLimits): restarts by `restart_request` when it is set */; pub struct SystemClock; pub struct RegistryCheckIns; pub struct Unreadable;   // systemctl/journalctl or schtasks; the Registry's `stations`; check-ins that cannot be read (never healthy)
+    pub struct SystemService /* ::new(answer_grace), .by(&NodeLimits): restarts by `restart_request` when it is set, .configured_by(Option<PathBuf>): the bootstrap file `config_check` names */; pub struct SystemClock; pub struct RegistryCheckIns; pub struct Unreadable;   // systemctl/journalctl or schtasks; the Registry's `stations`; check-ins that cannot be read (never healthy)
     pub struct Manifest { pub version: u32 /* 1 */, release: String, files: Vec<ManifestFile> }   pub struct ManifestFile { pub path: String /* bin/.. or lib/.. */, sha256: String, executable: bool }
     pub fn sha256_hex(bytes: &[u8]) -> String;   pub fn failure_json(&RepairError) -> String;
     pub struct Repair;                      // ::new(limits: NodeLimits, control, check_ins, clock, poll)
     impl Repair {
-        pub fn status(&self) -> Result<Report, RepairError>;  pub fn logs(&self, lines: usize) -> Result<Report, RepairError>;  pub fn config_check(&self) -> Result<Report, RepairError>;  pub fn restart(&self) -> Result<Report, RepairError>;
+        pub fn status(&self) -> Result<Report, RepairError>;  pub fn logs(&self, read: &LogRead) -> Result<Report, RepairError>;  pub fn config_check(&self) -> Result<Report, RepairError>;  pub fn restart(&self) -> Result<Report, RepairError>;
         pub fn summarise(&self, manifest: &Path) -> Result<Report, RepairError>;   // Report::Manifest: the release, the manifest's SHA-256 and every file; shown to the approver
         pub fn install(&self, release: &str, manifest: &Path, manifest_sha256: Option<&str>) -> Result<Report, RepairError>;   // incoming/<id> (not a link) is staged, each file opened without following links and copied while hashed, the release made read-only; unhealthy within `health_wait` (health_stable check-ins from a new process) => taken back
         pub fn rollback(&self, release: Option<&str>) -> Result<Report, RepairError>;    // named, else the one before the current
@@ -2821,9 +2824,9 @@ pub struct HostAnswer { pub person: String, station: String, allowed: bool, at: 
 
 `NodeLimits` (`[node]`, `ai6::station::limits`): `listen` (none: the node opens no port of its own; endpoints listed here are bound beside the Station's ports), `first_byte_wait` 10 s, `first_byte_waiting` 256 (silent connections kept on the API port), `dial` (`["gateway"]`: Universal Exports, or a Station ID), `station_unit`
 and `node_unit` (none: `station_unit_name()` and `node_unit_name()` give the platform's usual `ai6-station.service` and
-`ai6-theater.service`, or `AI6 Station` and `AI6 Node` on Windows), `install_dir` (none),
+`ai6-theater.service`, or `AI6 Station` and `AI6 Node` on Windows), `user_units` (false; the units are the account's own, `systemctl --user`), `install_dir` (none),
 `restart_request` (none; a file whose presence asks a root unit for the Station's restart, for an account that may not ask systemd) and `restart_request_wait` 100 s, `releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB, `headquarters_grant` true, `file_roots` (none), `cache_life` 1 day, `clock_skew` 300 s (a document signed further ahead of the node's clock is left out), `strangers_kept` 64,
-`stranger_window` 60 s, `audit_queue` 1024, `command_audit_bytes` 2048, `health_stable` 3, `host_wait` 120 s, `host_output` 256 KiB, `answer_grace` 2 s; `validate()` (also refuses a unit name or install_dir that is a command). A change applies at the node's restart
+`stranger_window` 60 s, `audit_queue` 1024, `command_audit_bytes` 2048, `health_stable` 3, `host_wait` 120 s, `host_output` 256 KiB, `log_search` 200,000 lines, `answer_grace` 2 s; `validate()` (also refuses a unit name or install_dir that is a command). A change applies at the node's restart
 (`StationRuntime::restart_only_differs`). The check-in carries `node: { hosting: "in-process" }` while the Station serves
 the node itself, which it does only with `[station.node] in_process = true` in its bootstrap file.
 
@@ -2850,8 +2853,8 @@ a grant among `exec`, `shell`, `session`, `forward.connect`, `forward.listen`, `
 `config-check`, `restart`, `exec` (it runs any command, an install included), `read`, `write`, `list`, `install` and `rollback` unattended, and holds `power` and `account`. Requests for a decision are the factor family `repair_requests`
 (`registry::repair_requests`: `RepairRequest`, `RepairState`, trait `RepairRequestStore`: `put_repair_request`, `repair_request(id)`, `repair_requests()`,
 `decide_repair_request(id, by, approve, note, now) -> Decided` (once; not after `expires_at`), `take_repair_approval(id, station, verb, args, now) -> Taken` (once; only for the
-Station and arguments decided on); `decide_repair_request` returns `Decided::OwnRequest` for the asker); a request lasts `[node] repair_request_life` (24 h). M's tools `station_host_status`, `station_host_logs`, `station_host_exec` and
-`station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal` (each, and `station_host_exec`, takes `theater` for a Theater the Station manages) and `station_repair` are in M's charge only (`AreaDesk::host` for the node's verbs; `AreaDesk::host_act((station, theater), &HostAct, reason, request)` for the file, terminal and Theater acts: the Station must be in the Registry's check-ins and the Theater declared by that Station's configuration (`LiveConfig::theater_of`), else `unknown Station` / `unknown Theater`; the way there is `HostRun::client`; the verb is judged by `judge_station_repair` (`RepairFacts::VERBS` now has 13: `terminal`) through `head_of_station::perform`, the one function the Station's charge uses too, and audited as `charge:m` with `station=` and `theater=`); the Headquarters Station's worker answers people's relayed `HostRequest`s
+Station and arguments decided on); `decide_repair_request` returns `Decided::OwnRequest` for the asker); a request lasts `[node] repair_request_life` (24 h). M's tools `station_host_status`, `station_host_exec` and
+`station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal` (each, and `station_host_exec`, takes `theater` for a Theater the Station manages) and `station_repair` are in M's charge only (`AreaDesk::host` for the node's verbs; `AreaDesk::host_act((station, theater), &HostAct, reason, request)` for the file, terminal and Theater acts: the Station must be in the Registry's check-ins and the Theater declared by that Station's configuration (`LiveConfig::theaters_of`), else `unknown Station` / `unknown Theater`; the way there is `AreaDesk::way_to`: this Station's own transports for its own host and Theaters, else `HostRun::client`; the verb is judged by `judge_station_repair` (`RepairFacts::VERBS` now has 13: `terminal`) through `head_of_station::perform`, the one function the Station's charge uses too, and audited as `charge:m` with `station=` and `theater=`); the Headquarters Station's worker answers people's relayed `HostRequest`s
 (`GET /v1/station/host/next`, `POST /v1/station/host/{id}/result`) with `HostService`.
 `station_heal {station, reason?}` (M's charge only; `AreaDesk::heal_station`, blocks up to `[node] health_wait` twice) heals a
 dark Station: `status` (a Station running and checking in is left alone), `logs`, `restart`, then a wait for a Registry check-in
@@ -2862,6 +2865,13 @@ rule), the heal adds `station.heal.begin` / `station.heal.end`, and the outcome 
 open one whose Station has a check-in newer than that `<seen>` as `no_action` by `charge:m` (`assessments::assess`); the heal
 calls it and the Headquarters scan of M's charge calls it every pass. Answers `{station, result: healthy|restarted|
 rolled_back{release}|dark{why}, steps, report}`.
+`station_add` (M's charge only; `AreaDesk::add_station`, `charges/keep/add.rs`; arguments in `docs/chief-of-station.md`, "Adding a
+Station") adds a Station on a Linux host with systemd, reached over ssh or as a Theater: its `station` record, the release this
+Station runs, a bootstrap file for the same database, a certificate this Station signs (`Vault::certify_new_station`) and the
+service, then the wait for a check-in. It is judged once, as the repair verb `install` (a dry run as `exec`), each act on the host is
+audited, `station.add.begin` / `station.add.end` are added, and a Station that was added is a Report of kind `station-added`. What is
+there is kept, so the same call goes on after a failure and changes nothing on a Station that checks in. It outlasts its call as
+`station_heal` does, and answers `adding`. It needs `StationConfigBuilder::bootstrap(Located<Bootstrap>)`, which `ai6 serve` gives.
 With every feature on, a build that links `ai6` into a `cdylib` (the provider crates, which unify with `ai6`'s features in a
 workspace build and as dev-dependencies of `ai6`) carries bohio's `guatiao-source-remote`, which exports `guatiao_declares`
 beside the provider's own, and fails to link with `multiple definition of guatiao_declares`; the `ai6` binary and the
@@ -5246,6 +5256,7 @@ impl ChargeScope { pub fn operation(&self) -> Option<&str>; pub fn station(&self
 // Roster::station_charge(&self, station: &str) -> Option<Charge>: the Station's own record, else the `station:*` template re-scoped to `station:<id>`; None = uncovered.
 // pub fn coverage_gaps(charges: impl IntoIterator<Item = impl AsRef<str>>, known_stations: impl IntoIterator<Item = impl AsRef<str>>) -> Vec<String>: `m` when absent, and each known Station with neither its own `station:<id>` nor `station:*`; the gateway refuses a write that adds one.
 // A Station ID must be a charge scope name (no whitespace, control character or `:`, at most 128 bytes, not `*`); the Registry refuses others.
+// Check-in key `build: Option<String>`: the build of AI6 the Station runs, as `git describe` named its checkout.
 // Check-in key `charge_coverage: Vec<ChargeCoverage { scope, state: CoverageState, why, agent, lacks }>` (CoverageState: held, held-elsewhere, missing, unstartable);
 // a Station with its own scope missing or unstartable reports degraded `charge-missing` / `charge-unstartable` and takes no new Missions.
 /// `[charge.<scope>]`; ToValue, FromValue, Schema, Form; deny_unknown_fields.
@@ -7419,8 +7430,12 @@ Mission has that ID), resumed with the record's Run, or started fresh with the
 logbook when the resume is refused or fails before it answers. A Station's charge gets the
 Station tools (below) on its Cable endpoint, an Operation's `request_resources`, M's `raise_flag`,
 and every charge the area tools (`charges::keep::AreaDesk`: `board`, `settle_mission`,
-`retry_mission`, `resume_mission`, `cancel_mission`, `wake_charge`, `notify_person`; M's also `restart_charge` (audited `charge.restart`, actor `charge:m`) and `propose_charge` (a `charge-proposal` Report in M's scope carrying the record; it writes no configuration); a Station's also
+`retry_mission`, `resume_mission`, `cancel_mission`, `wake_charge`, `notify_person`; M's also `restart_charge` (audited `charge.restart`, actor `charge:m`) and `propose_charge` (a `charge-proposal` Report in M's scope carrying the record; it writes no configuration); M's and a Station's `station_logs {station?, unit?, since?, lines?, contains?}` and `station_check {station?}` (`charges::keep::look`; a Station's charge for its own Station only); a Station's also
 `mission_detail`, `open_reports` and `assess_report`, M's the decision tools for any Operation).
+`station_logs` on this Station reads through `HostRun::own_service`, on another through its node (`Ask::Logs`); it is judged as the
+repair verb `logs` for M and the host verb `read` for a Station's charge, and audited as `station.host.act` with `verb=logs`.
+A charge's opening names the build, its source and docs in the public repository, and where a fault of AI6 goes: a Mission
+proposed in `[scheduler] faults_operation` (`SchedulerLimits::faults_operation: Option<String>`, none), else a Report.
 `assess_report` also reaches the `m` scope and every scope with no charge for M's charge, and a Station's own scope for
 a Station's charge (`charges::settle`, through `assessments::assess` as `charge:<scope>`); a Report outside what the
 charge covers answers `no such report`. `notify_person {title, text, severity?, subject?, condition?}` and `raise_flag`

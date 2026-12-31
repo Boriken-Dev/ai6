@@ -15,6 +15,7 @@ use std::time::Duration;
 use super::act::{self, Act};
 use super::audit::{AuditSink, record};
 use super::local::unix_now;
+use super::repair::{ServiceControl, SystemService};
 use crate::directorates::m::policies::{EffectivePolicy, RepairWay};
 use crate::directorates::m::theaters::{Theater, TheaterAccess};
 use crate::directorates::q::transport::{Output, RunSpec, TransportClient};
@@ -23,10 +24,12 @@ use crate::directorates::registry::repair_requests::{
     RepairRequest, RepairRequestStore as _, Taken,
 };
 use crate::directorates::registry::store::AuditRecord;
+use crate::station::limits::NodeLimits;
 
 use crate::wire::station_host::PROGRAM;
 pub use crate::wire::station_host::{
-    Ask, DECIDE_ACTION, HostAnswer, HostReply, HostRequest, Outcome, REQUEST_ACTION,
+    Ask, DECIDE_ACTION, HostAnswer, HostReply, HostRequest, LogRead, LogUnit, Outcome,
+    REQUEST_ACTION,
 };
 
 impl HostReply {
@@ -72,6 +75,11 @@ pub trait HostRun: Send + Sync {
     fn client(&self, station: &str, theater: Option<&Theater>) -> Result<TransportClient, String> {
         let _ = (station, theater);
         Err("this host service runs commands only".to_owned())
+    }
+
+    /// The service manager of the host this Station itself runs on, asked as `limits` say.
+    fn own_service(&self, limits: &NodeLimits) -> Arc<dyn ServiceControl> {
+        Arc::new(SystemService::new(limits.answer_grace.0).by(limits))
     }
 }
 
@@ -135,7 +143,11 @@ pub struct HostService {
     wait: Duration,
     output: u64,
     command_bytes: usize,
+    mask: Option<Mask>,
 }
+
+/// Replaces the secret values the asker holds in a text that is kept.
+pub(crate) type Mask = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
 impl HostService {
     /// A service that runs through `run`, files requests in `registry`, is judged by `policy` and
@@ -156,7 +168,28 @@ impl HostService {
             wait: defaults.host_wait.0,
             output: defaults.host_output.get().unwrap_or(u64::MAX),
             command_bytes: defaults.command_audit_bytes as usize,
+            mask: None,
         }
+    }
+
+    /// Keeps no value `mask` replaces: not in an audit record, nor in a request a person reads. The
+    /// act itself runs with the words it was given.
+    #[must_use]
+    pub(crate) fn masking(mut self, mask: Mask) -> Self {
+        self.mask = Some(mask);
+        self
+    }
+
+    /// `text` as a record keeps it.
+    pub(crate) fn masked(&self, text: &str) -> String {
+        self.mask
+            .as_ref()
+            .map_or_else(|| text.to_owned(), |mask| mask(text))
+    }
+
+    /// Each of `words` as a record keeps it.
+    pub(crate) fn masked_words(&self, words: &[String]) -> Vec<String> {
+        words.iter().map(|word| self.masked(word)).collect()
     }
 
     /// Runs a command for `[node] host_wait`, keeps `[node] host_output` bytes of each stream and
@@ -221,6 +254,7 @@ impl HostService {
         approved: Option<&str>,
         ask: Option<&Ask>,
     ) -> Result<Option<Outcome>, String> {
+        let (args, reason) = (&self.masked_words(args)[..], &self.masked(reason)[..]);
         match way {
             RepairWay::Refuse(reason) => return Ok(Some(Outcome::Refused { reason })),
             RepairWay::Take => {}
@@ -409,7 +443,8 @@ impl HostService {
             ..RunSpec::default()
         };
         let sink = RegistrySink(Arc::clone(&self.registry));
-        let act = Act::new(actor, station, ask.verb(), &command)
+        let recorded = self.masked_words(&command);
+        let act = Act::new(actor, station, ask.verb(), &recorded)
             .cwd(cwd.as_deref())
             .limit(self.command_bytes);
         let output = act::audited(&sink, &act, || self.run.run(station, &spec))

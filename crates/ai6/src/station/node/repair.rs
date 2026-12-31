@@ -35,7 +35,13 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::bounds::Limit;
 use crate::station::limits::NodeLimits;
+use crate::wire::station_host::LogRead;
+
+mod log;
+pub(crate) use log::read as read_log;
+pub use log::{LogText, LogsReport};
 
 /// The directory of installed releases, in the install directory.
 pub const RELEASES: &str = "releases";
@@ -163,12 +169,13 @@ pub trait ServiceControl: Send + Sync {
         Ok(None)
     }
 
-    /// The last `lines` lines `unit` wrote to its log.
+    /// The lines of `unit`'s log that `read` asks for, the oldest first. `read.unit` is already
+    /// `unit`.
     ///
     /// # Errors
     ///
-    /// Why they could not be read.
-    fn logs(&self, unit: &str, lines: usize) -> Result<String, String>;
+    /// Why they could not be read, such as an account that may not read the service's journal.
+    fn logs(&self, unit: &str, read: &LogRead) -> Result<LogText, String>;
 
     /// Runs `binary config check` and returns its exit code and what it printed.
     ///
@@ -301,18 +308,6 @@ pub struct StatusReport {
     pub releases: Vec<String>,
     /// What could not be read, each with why.
     pub problems: Vec<String>,
-}
-
-/// What `logs` read.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LogsReport {
-    /// The unit whose log it is.
-    pub unit: String,
-    /// How many lines were asked for.
-    pub lines: usize,
-    /// The lines.
-    pub text: String,
 }
 
 /// What `restart` did.
@@ -857,22 +852,13 @@ impl Repair {
         }))
     }
 
-    /// The last `lines` lines of the Station's log.
+    /// The lines of the Station's log, or its node's, that `read` asks for.
     ///
     /// # Errors
     ///
     /// The log could not be read.
-    pub fn logs(&self, lines: usize) -> Result<Report, RepairError> {
-        let unit = self.limits.station_unit_name();
-        let text = self
-            .control
-            .logs(unit, lines)
-            .map_err(RepairError::failed)?;
-        Ok(Report::Logs(LogsReport {
-            unit: unit.to_owned(),
-            lines,
-            text,
-        }))
+    pub fn logs(&self, read: &LogRead) -> Result<Report, RepairError> {
+        read_log(self.control.as_ref(), &self.limits, read).map(Report::Logs)
     }
 
     /// Runs the current release's `ai6 config check`.
@@ -1410,6 +1396,10 @@ pub struct SystemService {
     answer_grace: Duration,
     #[cfg_attr(windows, allow(dead_code))]
     request: Option<Request>,
+    /// Lines of a log looked through for a text.
+    search: Limit,
+    /// The bootstrap file the configuration check reads; the platform's own when none.
+    config: Option<PathBuf>,
 }
 
 /// The file that asks a unit of the host's administrator to restart the Station's service.
@@ -1479,18 +1469,48 @@ impl SystemService {
             user: false,
             answer_grace,
             request: None,
+            search: NodeLimits::default().log_search,
+            config: None,
         }
     }
 
     /// Asks for the Station's restart by making `limits.restart_request`, when it names a file, and
-    /// has the node restart by ending its own process. Nothing changes on Windows.
+    /// has the node restart by ending its own process; asks the account's own manager when
+    /// `limits.user_units` says the units are there. Nothing changes on Windows.
     #[must_use]
     pub fn by(mut self, limits: &NodeLimits) -> Self {
+        self.user |= limits.user_units;
+        self.search = limits.log_search;
         self.request = limits.restart_request.as_ref().map(|file| Request {
             file: PathBuf::from(file),
             wait: limits.restart_request_wait.0,
         });
         self
+    }
+
+    /// The configuration check reads the bootstrap file at `path`.
+    #[must_use]
+    pub fn configured_by(mut self, path: Option<PathBuf>) -> Self {
+        self.config = path;
+        self
+    }
+
+    /// `binary config check` of the Station's own bootstrap file.
+    fn check(&self, binary: &Path) -> Result<CheckRun, String> {
+        let mut command = std::process::Command::new(binary);
+        command.args(["config", "check"]);
+        if let Some(path) = &self.config {
+            command.arg("--config").arg(path);
+        }
+        let done = command
+            .output()
+            .map_err(|error| format!("{} could not be run: {error}", binary.display()))?;
+        let mut output = String::from_utf8_lossy(&done.stdout).into_owned();
+        output.push_str(&String::from_utf8_lossy(&done.stderr));
+        Ok(CheckRun {
+            code: done.status.code(),
+            output,
+        })
     }
 
     /// The same, for the calling user's own units (`systemctl --user`).
@@ -1507,6 +1527,11 @@ impl SystemService {
         let mut command = std::process::Command::new(program);
         if self.user {
             command.arg("--user");
+            // A command that arrives over ssh may have no variable that says where the manager is.
+            if std::env::var_os("XDG_RUNTIME_DIR").is_none() {
+                let account = rustix::process::geteuid().as_raw();
+                command.env("XDG_RUNTIME_DIR", format!("/run/user/{account}"));
+            }
         }
         command
     }
@@ -1516,6 +1541,41 @@ impl SystemService {
         command
             .output()
             .map_err(|error| format!("{program} could not be run: {error}"))
+    }
+
+    /// Reads the journal `command` prints from its end until `read` has its lines, and what the
+    /// command said on standard error.
+    fn searched(
+        &self,
+        mut command: std::process::Command,
+        read: &LogRead,
+    ) -> Result<(LogText, String), String> {
+        use std::io::BufRead as _;
+        use std::process::Stdio;
+
+        let program = command.get_program().to_string_lossy().into_owned();
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("{program} could not be run: {error}"))?;
+        let Some(output) = child.stdout.take() else {
+            return Err(format!("{program} has no output"));
+        };
+        let lines = io::BufReader::new(output)
+            .split(b'\n')
+            .map_while(Result::ok)
+            .map(|line| String::from_utf8_lossy(&line).into_owned());
+        // The journal itself leaves out what is older than `--since`.
+        let found = log::pick(lines, read, self.search, (None, |_: &str| None));
+        // It may still be printing what nobody reads now.
+        let _ = child.kill();
+        let done = child
+            .wait_with_output()
+            .map_err(|error| format!("{program}: {error}"))?;
+        let said = String::from_utf8_lossy(&done.stderr).trim().to_owned();
+        Ok((found, said))
     }
 }
 
@@ -1578,27 +1638,40 @@ impl ServiceControl for SystemService {
         Ok((done.status.success() && !pid.is_empty() && pid != "0").then_some(pid))
     }
 
-    fn logs(&self, unit: &str, lines: usize) -> Result<String, String> {
+    fn logs(&self, unit: &str, read: &LogRead) -> Result<LogText, String> {
         let mut command = self.ctl("journalctl");
-        command.args(["-u", unit, "-n", &lines.to_string(), "--no-pager"]);
-        let done = Self::run(command)?;
-        if done.status.success() {
-            Ok(String::from_utf8_lossy(&done.stdout).into_owned())
-        } else {
-            Err(String::from_utf8_lossy(&done.stderr).trim().to_owned())
+        command.args(["-u", unit, "--no-pager"]);
+        if let Some(since) = read.since {
+            command.arg(format!("--since=-{since}s"));
         }
+        let (found, said) = if read.contains.is_some() {
+            command.arg("--reverse");
+            self.searched(command, read)?
+        } else {
+            command.args(["-n", &log::count(read).to_string()]);
+            let done = Self::run(command)?;
+            let said = String::from_utf8_lossy(&done.stderr).trim().to_owned();
+            if !done.status.success() {
+                return Err(said);
+            }
+            (
+                LogText::new(String::from_utf8_lossy(&done.stdout).into_owned()),
+                said,
+            )
+        };
+        let nothing = found
+            .text
+            .lines()
+            .all(|line| line.trim().is_empty() || line.starts_with("-- "));
+        // The manager succeeds with nothing and a hint when the account may not read the journal.
+        if nothing && !said.is_empty() {
+            return Err(said);
+        }
+        Ok(found)
     }
 
     fn config_check(&self, binary: &Path) -> Result<CheckRun, String> {
-        let mut command = std::process::Command::new(binary);
-        command.args(["config", "check"]);
-        let done = Self::run(command)?;
-        let mut output = String::from_utf8_lossy(&done.stdout).into_owned();
-        output.push_str(&String::from_utf8_lossy(&done.stderr));
-        Ok(CheckRun {
-            code: done.status.code(),
-            output,
-        })
+        self.check(binary)
     }
 }
 
@@ -1653,29 +1726,33 @@ impl ServiceControl for SystemService {
             .any(|line| line.trim_start().starts_with("Status:") && line.contains("Running")))
     }
 
-    fn logs(&self, unit: &str, lines: usize) -> Result<String, String> {
+    fn logs(&self, unit: &str, read: &LogRead) -> Result<LogText, String> {
+        if read.unit == Some(crate::wire::station_host::LogUnit::Node) {
+            return Err(format!(
+                "{unit}: a node's task keeps no log file on Windows; only the Station's is read"
+            ));
+        }
         let base = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
         let file = PathBuf::from(base)
             .join("AI6")
             .join("logs")
             .join("station.log");
-        let text = fs::read_to_string(&file)
-            .map_err(|error| format!("{unit}: {}: {error}", file.display()))?;
-        let all: Vec<&str> = text.lines().collect();
-        Ok(all[all.len().saturating_sub(lines)..].join("\n"))
+        let bytes =
+            fs::read(&file).map_err(|error| format!("{unit}: {}: {error}", file.display()))?;
+        let text = String::from_utf8_lossy(&bytes);
+        let after = read
+            .since
+            .map(|seconds| super::local::unix_now() - seconds as f64);
+        Ok(log::pick(
+            text.lines().rev().map(str::to_owned),
+            read,
+            self.search,
+            (after, log::stamp),
+        ))
     }
 
     fn config_check(&self, binary: &Path) -> Result<CheckRun, String> {
-        let done = std::process::Command::new(binary)
-            .args(["config", "check"])
-            .output()
-            .map_err(|error| format!("{} could not be run: {error}", binary.display()))?;
-        let mut output = String::from_utf8_lossy(&done.stdout).into_owned();
-        output.push_str(&String::from_utf8_lossy(&done.stderr));
-        Ok(CheckRun {
-            code: done.status.code(),
-            output,
-        })
+        self.check(binary)
     }
 }
 

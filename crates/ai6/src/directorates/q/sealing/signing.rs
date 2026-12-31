@@ -40,9 +40,13 @@ use super::{VaultError, base64_text, from_base64};
 use crate::directorates::m::policies::PolicyHandle;
 use crate::directorates::registry::sealed::SealedCopy;
 
+#[cfg(feature = "cables-mcp")]
+mod enrol;
 mod prompt;
 mod proof;
 mod revocation;
+#[cfg(feature = "cables-mcp")]
+pub(crate) use enrol::StationKeys;
 pub use prompt::{
     DeviceCertificate, DeviceChain, DeviceIdentity, PROMPT_KEY_FILE, PromptIdentity, PromptKey,
     PromptPublicKey, device_key_subject, device_proof_message, device_subject,

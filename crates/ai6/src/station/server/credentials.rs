@@ -725,7 +725,11 @@ pub(super) fn issue(
         mission.into(),
         agent,
         on,
-        (Some((mission, exposure)), &mission.loadouts, &unreviewed),
+        (
+            LoadoutSecrets::Mission(mission, exposure),
+            &mission.loadouts,
+            &unreviewed,
+        ),
         site,
         environment,
     )
@@ -750,36 +754,52 @@ pub(super) fn issue_for_assistant(
         holder,
         agent,
         on,
-        (None, &[], &unreviewed),
+        (LoadoutSecrets::None, &[], &unreviewed),
         site,
         environment,
     )
     .map(drop)
 }
 
-/// What a charge's Run of `agent` reaches its model with, under the name `holder` gives it: its
-/// route's account and secrets, and no loadout secret, since a charge reads untrusted text. Its
-/// `loadouts` are the charge's own, checked loaded. Blocks on the backend and the Registry.
+/// What a charge's Run of `agent` works with, under the name `holder` gives it: its route's account
+/// and secrets, and with `hands` the secrets of its own `loadouts` ([`charge`]). The triage Agent
+/// only reads and decides, so its Run is given none. Blocks on the backend and the Registry.
 pub(super) fn issue_for_charge(
     state: &DaemonState,
     holder: Holder<'_>,
     agent: &Agent,
     on: Option<&OnRoute>,
-    loadouts: &[String],
+    (loadouts, hands): (&[String], bool),
     site: super::accounts::Site,
     environment: &mut BTreeMap<String, String>,
-) -> Result<(), String> {
+) -> Result<ChargeSecrets, String> {
     let unreviewed = super::moved_requests::unreviewed(state, agent, loadouts, environment);
+    let mut secrets = charge::environment_only(state, loadouts);
+    let given = if hands {
+        LoadoutSecrets::Charge(&mut secrets)
+    } else {
+        LoadoutSecrets::None
+    };
     issue_for(
         state,
         holder,
         agent,
         on,
-        (None, loadouts, &unreviewed),
+        (given, loadouts, &unreviewed),
         site,
         environment,
-    )
-    .map(drop)
+    )?;
+    Ok(secrets)
+}
+
+/// Whose loadout secrets an issue hands over.
+enum LoadoutSecrets<'a> {
+    /// A Mission's Run, as its exposure and its approvals allow.
+    Mission(&'a Mission, &'a ExposureGate),
+    /// A charge's Run, and what it was given.
+    Charge(&'a mut ChargeSecrets),
+    /// Nobody's: the Run gets only what reaches its model.
+    None,
 }
 
 /// Whether the catalog entries `loadouts` the configuration declares are loaded on this Station:
@@ -890,12 +910,12 @@ fn issue_for(
     holder: Holder<'_>,
     agent: &Agent,
     on: Option<&OnRoute>,
-    (loadout_of, loadouts, unreviewed): (Option<(&Mission, &ExposureGate)>, &[String], &[String]),
+    (given, loadouts, unreviewed): (LoadoutSecrets<'_>, &[String], &[String]),
     site: super::accounts::Site,
     environment: &mut BTreeMap<String, String>,
 ) -> Result<Vec<String>, String> {
     let desk = &state.station.credentials;
-    let trial = loadout_of.is_some_and(|(mission, _)| mission.trial.is_some());
+    let trial = matches!(&given, LoadoutSecrets::Mission(mission, _) if mission.trial.is_some());
     let mission_id = holder.id;
     let trackers = TrackerCredentials::of(state, |name| std::env::var(name).ok());
     trackers.strip(environment);
@@ -933,17 +953,32 @@ fn issue_for(
     let reserved = super::accounts::credential_variables(state, catalog, holder.operation, agent);
     let mut leases = Leases::default();
     let mut withheld = Vec::new();
-    if let Some((mission, exposure)) = loadout_of.filter(|_| !trial) {
-        super::moved_requests::check_joined(catalog, loadouts, unreviewed, environment)?;
-        withheld = issue_loadout(
-            state,
-            (catalog, &broker),
-            mission,
-            exposure,
-            reserved.as_ref(),
-            environment,
-            &mut leases,
-        )?;
+    let joined = super::moved_requests::check_joined(catalog, loadouts, unreviewed, environment);
+    match given {
+        LoadoutSecrets::Mission(mission, exposure) if !trial => {
+            joined?;
+            withheld = issue_loadout(
+                state,
+                (catalog, &broker),
+                mission,
+                exposure,
+                reserved.as_ref(),
+                environment,
+                &mut leases,
+            )?;
+        }
+        LoadoutSecrets::Charge(secrets) => {
+            *secrets = charge::issue(
+                state,
+                (catalog, &broker),
+                (holder, agent),
+                loadouts,
+                (reserved.as_ref(), joined),
+                environment,
+                &mut leases,
+            )?;
+        }
+        LoadoutSecrets::Mission(..) | LoadoutSecrets::None => {}
     }
     if let Some(on) = on {
         issue_route_secrets(
@@ -982,6 +1017,7 @@ fn issue_for(
         leases.0.push(Issued {
             lease,
             approval: None,
+            renewed: false,
         });
     }
     trackers.strip(environment);
@@ -1467,6 +1503,8 @@ fn keep(state: &DaemonState, mission_id: &str, mut leases: Leases) -> Result<(),
 struct Issued {
     lease: SecretLease,
     approval: Option<String>,
+    /// Whether it is extended for as long as its Run lives: a charge's, which has no end.
+    renewed: bool,
 }
 
 /// Leases revoked when dropped.
@@ -1483,7 +1521,11 @@ impl Leases {
         definitions: &[SecretDefinition],
         environment: &mut BTreeMap<String, String>,
     ) -> Result<(), String> {
-        self.0.push(Issued { lease, approval });
+        self.0.push(Issued {
+            lease,
+            approval,
+            renewed: false,
+        });
         let lease = &self.0.last().ok_or("no lease to hand over")?.lease;
         for definition in definitions {
             lease
@@ -1531,7 +1573,7 @@ fn revoke(state: &DaemonState, mission_id: &str) {
     }
 }
 
-/// Revokes the leases whose time is up, and each green ink lease whose approval expired or was
+/// Extends the leases of the charges that live on, then revokes those whose time is up, and each green ink lease whose approval expired or was
 /// revoked, so a protected credential lasts no longer than the approval that unlocked it. A
 /// value already in a harness environment stays there; a backend that issues credentials of its
 /// own stops honouring them. An approval the Registry cannot read keeps its lease until the
@@ -1567,6 +1609,7 @@ pub(super) fn revoke_lapsed(state: &DaemonState) {
     let mut revoked = Vec::new();
     if let Ok(mut issued) = issued.lock() {
         for (mission, leases) in issued.iter_mut() {
+            charge::renew(leases, state.station.limits().secrets.lease_ttl.0);
             let (keep, gone): (Vec<_>, Vec<_>) =
                 std::mem::take(leases).into_iter().partition(|issued| {
                     issued.lease.is_active()
@@ -1689,12 +1732,16 @@ fn listed<'n>(state: &DaemonState, names: impl IntoIterator<Item = &'n String>) 
     listed
 }
 
+mod charge;
 mod masks;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod this_machine_tests;
 
+#[cfg(test)]
+pub(super) use charge::LEASED_ACTION;
+pub(super) use charge::{ChargeSecrets, changed as charge_changed};
 pub(super) use masks::remember_reattached;
 
 /// Whether `name` is one of [`CREDENTIAL_VARIABLES`].

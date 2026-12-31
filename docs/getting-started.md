@@ -237,6 +237,12 @@ once, and a second install that shares the folder is told each time the two take
 of one Registry that lies outside the folder. A listener whose address is taken names the address and the setting, such as
 `cannot listen on 127.0.0.1:7081 ([station] listen, or --listen)`.
 
+## A Station on another host
+
+Wake M's charge with a note that names the host: it adds a Station to a Linux host it reaches over ssh or as a Theater, with
+the release, the database and the Universal Exports its own Station uses
+([Adding a Station](chief-of-station.md#adding-a-station)).
+
 ## When a Run or the Station is stopped
 
 - **A Run is killed.** Kill a harness while it works (the process of the `claude` the Station

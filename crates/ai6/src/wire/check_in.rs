@@ -474,6 +474,9 @@ check_in! {
     /// Its certificate is to be renewed, and M's key may do it.
     #[serde(skip_serializing_if = "Option::is_none")]
     certificate_due: Option<CertificateDue> => field,
+    /// The build of AI6 the Station runs, as `git describe` named its checkout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    build: Option<String> => field,
 
 }
 

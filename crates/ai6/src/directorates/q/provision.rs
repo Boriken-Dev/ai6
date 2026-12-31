@@ -539,9 +539,14 @@ const DIGEST: &str = r#"[ -f "$1" ] || exit 0
 { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -d ' ' -f 1
 "#;
 
-/// Makes the file just written executable and moves it over the old one, which a running
+/// Gives the file just written its mode and moves it over the old one, which a running
 /// runner may still be executing.
-const PLACE: &str = r#"chmod 755 "$1" && mv -f "$1" "$2"
+const PLACE: &str = r#"chmod "$3" "$1" && mv -f "$1" "$2"
+"#;
+
+/// Makes the file that is about to be written, empty and its owner's alone.
+const PRIVATE: &str = r#"umask 077
+mkdir -p "$(dirname "$1")" && : > "$1" && chmod 600 "$1"
 "#;
 
 /// Looks over the Theater `client` reaches: the operating system, each program `requires`
@@ -816,7 +821,11 @@ pub struct ProvisionStep {
 }
 
 impl ProvisionStep {
-    fn new(name: impl Into<String>, status: StepStatus, detail: impl Into<String>) -> Self {
+    pub(crate) fn new(
+        name: impl Into<String>,
+        status: StepStatus,
+        detail: impl Into<String>,
+    ) -> Self {
         Self {
             name: name.into(),
             status,
@@ -1068,24 +1077,66 @@ fn place_file(
     destination: &str,
     (check, limits): (bool, &ProvisionLimits),
 ) -> ProvisionStep {
-    let bytes = match std::fs::read(source) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return ProvisionStep::new(
-                name,
-                StepStatus::Failed,
-                format!("{} on the Station: {error}", source.display()),
-            );
-        }
-    };
-    let wanted = PeerId::of(&bytes).hex();
-    let digest = |client: &TransportClient| {
-        run(
+    match std::fs::read(source) {
+        Ok(bytes) => place(
             client,
-            script(DIGEST, [destination]),
-            limits.command_timeout.0,
-        )
-        .and_then(|output| {
+            &Placing {
+                name,
+                source: &source.display().to_string(),
+                destination,
+                mode: MODE_PROGRAM,
+            },
+            bytes,
+            (check, limits),
+        ),
+        Err(error) => ProvisionStep::new(
+            name,
+            StepStatus::Failed,
+            format!("{} on the Station: {error}", source.display()),
+        ),
+    }
+}
+
+/// The mode of a file everyone may run.
+pub(crate) const MODE_PROGRAM: &str = "755";
+
+/// The mode of a file everyone may read.
+#[cfg(feature = "cables-mcp")]
+pub(crate) const MODE_SHARED: &str = "644";
+
+/// The mode of a file its owner alone may read, which is written so from its first byte.
+pub(crate) const MODE_PRIVATE: &str = "600";
+
+/// A file to put on a Theater.
+pub(crate) struct Placing<'a> {
+    /// The step it is, as the answer names it.
+    pub name: &'a str,
+    /// Where its bytes come from, in words.
+    pub source: &'a str,
+    /// Its path on the Theater.
+    pub destination: &'a str,
+    /// Its mode there.
+    pub mode: &'static str,
+}
+
+/// Puts `bytes` on the Theater as `file` says, unless the file there already has their SHA-256: written beside it, given
+/// its mode, moved over it and read back.
+pub(crate) fn place(
+    client: &TransportClient,
+    file: &Placing<'_>,
+    bytes: Vec<u8>,
+    (check, limits): (bool, &ProvisionLimits),
+) -> ProvisionStep {
+    let Placing {
+        name,
+        source,
+        destination,
+        mode,
+    } = *file;
+    let wanted = PeerId::of(&bytes).hex();
+    let timeout = limits.command_timeout.0;
+    let digest = || {
+        run(client, script(DIGEST, [destination]), timeout).and_then(|output| {
             if output.code == Some(0) {
                 Ok(String::from_utf8_lossy(&output.stdout.0).trim().to_owned())
             } else {
@@ -1093,15 +1144,10 @@ fn place_file(
             }
         })
     };
-    let present = match digest(client) {
+    let failed = |detail: String| ProvisionStep::new(name, StepStatus::Failed, detail);
+    let present = match digest() {
         Ok(present) => present,
-        Err(error) => {
-            return ProvisionStep::new(
-                name,
-                StepStatus::Failed,
-                format!("{destination} could not be read: {error}"),
-            );
-        }
+        Err(error) => return failed(format!("{destination} could not be read: {error}")),
     };
     if present == wanted {
         return ProvisionStep::new(name, StepStatus::Ok, format!("{destination} is current"));
@@ -1109,7 +1155,7 @@ fn place_file(
     let what = if present.is_empty() {
         format!("{destination} is missing")
     } else {
-        format!("{destination} differs from {}", source.display())
+        format!("{destination} differs from {source}")
     };
     if check {
         return ProvisionStep::new(
@@ -1119,55 +1165,49 @@ fn place_file(
         );
     }
     let partial = format!("{destination}.ai6-partial");
-    let written = client
-        .write_file(&WriteSpec {
-            path: partial.clone(),
-            data: Bytes(bytes),
-            append: false,
-            create_dirs: true,
-        })
-        .map_err(|error| describe(&error))
-        .and_then(|()| {
-            run(
-                client,
-                script(PLACE, [partial.as_str(), destination]),
-                limits.command_timeout.0,
-            )
-        })
-        .and_then(|output| {
+    let done = |body: &str, arguments: &[&str]| {
+        run(client, script(body, arguments.iter().copied()), timeout).and_then(|output| {
             if output.code == Some(0) {
                 Ok(())
             } else {
                 Err(failure(&output))
             }
-        });
+        })
+    };
+    let made = if mode == MODE_PRIVATE {
+        done(PRIVATE, &[&partial])
+    } else {
+        Ok(())
+    };
+    let written = made
+        .and_then(|()| {
+            client
+                .write_file(&WriteSpec {
+                    path: partial.clone(),
+                    data: Bytes(bytes),
+                    append: false,
+                    create_dirs: true,
+                })
+                .map_err(|error| describe(&error))
+        })
+        .and_then(|()| done(PLACE, &[&partial, destination, mode]));
     if let Err(error) = written {
-        return ProvisionStep::new(
-            name,
-            StepStatus::Failed,
-            format!("{destination} could not be written: {error}"),
-        );
+        return failed(format!("{destination} could not be written: {error}"));
     }
-    match digest(client) {
+    match digest() {
         Ok(after) if after == wanted => ProvisionStep::new(
             name,
             StepStatus::Changed,
-            format!("{what}; copied {}", source.display()),
+            format!("{what}; copied {source}"),
         ),
-        Ok(_) => ProvisionStep::new(
-            name,
-            StepStatus::Failed,
-            format!("{destination} was written but its SHA-256 does not match"),
-        ),
-        Err(error) => ProvisionStep::new(
-            name,
-            StepStatus::Failed,
-            format!("{destination} could not be read back: {error}"),
-        ),
+        Ok(_) => failed(format!(
+            "{destination} was written but its SHA-256 does not match"
+        )),
+        Err(error) => failed(format!("{destination} could not be read back: {error}")),
     }
 }
 
-fn script<'a>(body: &str, arguments: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+pub(crate) fn script<'a>(body: &str, arguments: impl IntoIterator<Item = &'a str>) -> Vec<String> {
     let mut argv = vec![
         "sh".to_owned(),
         "-c".to_owned(),
@@ -1178,7 +1218,11 @@ fn script<'a>(body: &str, arguments: impl IntoIterator<Item = &'a str>) -> Vec<S
     argv
 }
 
-fn run(client: &TransportClient, argv: Vec<String>, timeout: Duration) -> Result<Output, String> {
+pub(crate) fn run(
+    client: &TransportClient,
+    argv: Vec<String>,
+    timeout: Duration,
+) -> Result<Output, String> {
     run_in(client, argv, None, timeout)
 }
 
@@ -1200,7 +1244,7 @@ fn run_in(
 }
 
 /// The exit status and the last line of standard error.
-fn failure(output: &Output) -> String {
+pub(crate) fn failure(output: &Output) -> String {
     let status = if output.timed_out {
         "timed out".to_owned()
     } else {

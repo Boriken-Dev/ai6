@@ -409,7 +409,8 @@ pub(in crate::station::server) fn perform(
         policy,
         limits.repair_request_life.0,
     )
-    .limited(&limits);
+    .limited(&limits)
+    .masking(super::super::charges::masker(state, actor));
     let local = crate::directorates::m::theaters::LOCAL_THEATER;
     let mut args = vec![format!("target={}", place.theater.unwrap_or(local))];
     args.extend(act.words());
@@ -423,7 +424,7 @@ pub(in crate::station::server) fn perform(
     )? {
         return Ok(Acted::Held(held));
     }
-    let words = act.words();
+    let words = service.masked_words(&act.words());
     let sink = RegistrySink(Arc::clone(&state.intake));
     let record = Act::new(actor, place.station, verb, &words)
         .cwd(act.cwd())

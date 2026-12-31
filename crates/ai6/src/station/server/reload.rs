@@ -127,14 +127,14 @@ impl LiveConfig {
         live.unavailable.is_some() || live.refused.is_some()
     }
 
-    /// Theater `id` as the configuration of Station `station` declares it (the records scoped to
-    /// that Station and the global ones); none when it declares no such Theater.
+    /// The Theaters the configuration of Station `station` declares (the records scoped to that
+    /// Station and the global ones).
     ///
     /// # Errors
     ///
     /// Why the configuration cannot be read.
     #[cfg(feature = "cables-mcp")]
-    pub(super) fn theater_of(&self, station: &str, id: &str) -> Result<Option<Theater>, String> {
+    pub(super) fn theaters_of(&self, station: &str) -> Result<Theaters, String> {
         let source = self
             .source
             .as_ref()
@@ -142,7 +142,7 @@ impl LiveConfig {
         let snapshot = source
             .load_degraded(station)
             .map_err(|error| error.to_string())?;
-        Ok(snapshot.settings.theaters.find(id))
+        Ok(snapshot.settings.theaters)
     }
 
     /// The rules of the `policies` record that the system file's limits hold, set aside.

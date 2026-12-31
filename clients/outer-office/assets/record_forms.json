@@ -7275,7 +7275,7 @@
           },
           "format": "record:loadouts",
           "title": "Loadouts",
-          "description": "The catalog loadouts (`[loadout.<id>]`) the charge's own Runs are handed the environment of, combined in the order listed: the tools of a charge are its own, and no Agent's record names any. A loadout's secrets are never leased to a charge, which reads untrusted text.",
+          "description": "The catalog loadouts (`[loadout.<id>]`) the charge's own Runs are handed, combined in the order listed: their environment, and their secrets, leased as a Mission's Run is given them and renewed while the charge runs. A change of one, or of a secret, opens the charge's harness again. The tools of a charge are its own, so no server, overlay or sandbox of a loadout is applied, and no Agent's record names any. The triage Agent gets the environment alone.",
           "x-advanced": true,
           "default": []
         },
@@ -12721,6 +12721,14 @@
               "title": "Wait for each loop when stopping",
               "description": "Seconds the Station waits for each of its loops when it stops.",
               "default": 2.0
+            },
+            "faults_operation": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "Operation for faults of AI6",
+              "description": "The Operation a fault of AI6 itself is filed in: a charge is told to propose a Mission there for one, with what it found. The charge still needs what lets it propose (a compartment with `mission.propose`, for one of another Operation). Default: none, which has charges tell a person in a Report."
             }
           },
           "additionalProperties": false,
@@ -17358,6 +17366,12 @@
               "title": "Node service",
               "description": "The service unit (Linux) or scheduled task (Windows) that runs the node. Default: none, which is the platform's usual name, `ai6-theater.service` or `AI6 Node`."
             },
+            "user_units": {
+              "type": "boolean",
+              "title": "Units of the account",
+              "description": "Whether those units are the account's own (`systemctl --user`), as for a Station that an account without root runs on a Linux host. Default: no, they are the system's.",
+              "default": false
+            },
             "restart_request": {
               "type": [
                 "string",
@@ -17538,6 +17552,27 @@
               "default": 262144,
               "x-null-reads-as": "none"
             },
+            "log_search": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Log lines searched",
+              "description": "Lines of a service's log looked through for a text, the newest first, when a log is read for the lines that hold it; past it the search ends and its answer says so.",
+              "default": 200000,
+              "x-null-reads-as": "none"
+            },
             "answer_grace": {
               "type": "number",
               "minimum": 0,
@@ -17571,6 +17606,7 @@
             "dial": [
               "gateway"
             ],
+            "user_units": false,
             "restart_request_wait": 100.0,
             "releases_keep": 3,
             "health_wait": 120.0,
@@ -17588,6 +17624,7 @@
             "health_stable": 3,
             "host_wait": 120.0,
             "host_output": 262144,
+            "log_search": 200000,
             "answer_grace": 2.0,
             "first_byte_wait": 10.0,
             "first_byte_waiting": 256

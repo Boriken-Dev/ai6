@@ -15,6 +15,115 @@ pub const DECIDE_ACTION: &str = "station.host.repair.decide";
 /// found on the node's `PATH`.
 pub(crate) const PROGRAM: &str = "ai6";
 
+/// Which of a Station's two services a log is of.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LogUnit {
+    /// The Station's own.
+    #[default]
+    Station,
+    /// Its Bohío node's.
+    Node,
+}
+
+impl LogUnit {
+    /// The unit's word, as an argument and a record have it.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Station => "station",
+            Self::Node => "node",
+        }
+    }
+}
+
+impl std::str::FromStr for LogUnit {
+    type Err = String;
+
+    fn from_str(word: &str) -> Result<Self, String> {
+        match word {
+            "station" => Ok(Self::Station),
+            "node" => Ok(Self::Node),
+            other => Err(format!("{other:?} is not a unit here: station or node")),
+        }
+    }
+}
+
+/// How many lines a reading of a log answers with when it names no count.
+pub const LOG_LINES: u32 = 100;
+
+/// Which lines of a log to read: the newest that fit all of it.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LogRead {
+    /// How many lines at most; [`LOG_LINES`] when none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<u32>,
+    /// Whose log; the Station's when none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit: Option<LogUnit>,
+    /// Only what was written in the last so many seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
+    /// Only the lines that hold this text, in upper or lower case alike.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contains: Option<String>,
+}
+
+impl LogRead {
+    /// The last `lines` lines of the Station's log.
+    #[must_use]
+    pub fn last(lines: u32) -> Self {
+        Self {
+            lines: Some(lines),
+            ..Self::default()
+        }
+    }
+
+    /// Reads the log of `unit`.
+    #[must_use]
+    pub fn unit(mut self, unit: Option<LogUnit>) -> Self {
+        self.unit = unit;
+        self
+    }
+
+    /// Reads only what was written in the last `seconds`.
+    #[must_use]
+    pub fn since(mut self, seconds: Option<u64>) -> Self {
+        self.since = seconds;
+        self
+    }
+
+    /// Reads only the lines that hold `text`; every line when it is empty.
+    #[must_use]
+    pub fn contains(mut self, text: Option<String>) -> Self {
+        self.contains = text.filter(|text| !text.is_empty());
+        self
+    }
+
+    /// The arguments of `ai6 theater repair logs`, which are also what a record names.
+    #[must_use]
+    pub fn args(&self) -> Vec<String> {
+        let mut args = Vec::new();
+        if let Some(lines) = self.lines {
+            args.extend(["--lines".to_owned(), lines.to_string()]);
+        }
+        if let Some(unit) = self.unit {
+            args.extend(["--unit".to_owned(), unit.name().to_owned()]);
+        }
+        if let Some(since) = self.since {
+            args.extend(["--since".to_owned(), since.to_string()]);
+        }
+        if let Some(contains) = &self.contains {
+            // One argument, since the text may begin with a dash.
+            args.push(format!("--contains={contains}"));
+        }
+        args
+    }
+}
+
 /// What is asked of a Station's host.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,12 +131,8 @@ pub(crate) const PROGRAM: &str = "ai6";
 pub enum Ask {
     /// `ai6 theater repair status`.
     Status,
-    /// `ai6 theater repair logs`: the Station's log, the last `lines` of it.
-    Logs {
-        /// How many lines; the command's own default when none.
-        #[serde(default)]
-        lines: Option<u32>,
-    },
+    /// `ai6 theater repair logs`: the newest lines of the Station's log, or its node's.
+    Logs(LogRead),
     /// `ai6 theater repair config-check`.
     ConfigCheck,
     /// `ai6 theater repair restart`.
@@ -66,7 +171,7 @@ impl Ask {
     pub fn verb(&self) -> &'static str {
         match self {
             Self::Status => "status",
-            Self::Logs { .. } => "logs",
+            Self::Logs(_) => "logs",
             Self::ConfigCheck => "config-check",
             Self::Restart => "restart",
             Self::Rollback { .. } => "rollback",
@@ -80,7 +185,7 @@ impl Ask {
     pub fn args(&self) -> Vec<String> {
         match self {
             Self::Status | Self::ConfigCheck | Self::Restart => Vec::new(),
-            Self::Logs { lines } => lines.map(|lines| lines.to_string()).into_iter().collect(),
+            Self::Logs(read) => read.args(),
             Self::Rollback { release } => release.iter().cloned().collect(),
             Self::Install {
                 release,
@@ -127,11 +232,9 @@ impl Ask {
         };
         match self {
             Self::Status => repair(&["status"]),
-            Self::Logs { lines } => {
+            Self::Logs(read) => {
                 let mut argv = repair(&["logs"]);
-                if let Some(lines) = lines {
-                    argv.extend(["--lines".to_owned(), lines.to_string()]);
-                }
+                argv.extend(read.args());
                 argv
             }
             Self::ConfigCheck => repair(&["config-check"]),
@@ -169,6 +272,12 @@ impl Ask {
         match self {
             Self::Exec { argv, .. } if argv.first().is_none_or(|program| program.is_empty()) => {
                 Err("a command needs a program".to_owned())
+            }
+            Self::Logs(LogRead {
+                contains: Some(text),
+                ..
+            }) if text.contains(['\0', '\n', '\r']) => {
+                Err("the text looked for in a log is part of one line".to_owned())
             }
             Self::Install {
                 release,

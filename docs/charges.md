@@ -81,7 +81,7 @@ allow `00` as well, or the Agent cannot serve it.
 | `orders` | empty | **Standing orders.** Operator standing orders the charge reads at every wake, after the platform's own duties; they extend its duties, never its tools or area. An edit applies at its next wake. |
 | `orders_chars` | 8,000 | **Longest standing orders.** Characters the standing orders may run to; `none` lifts the bound. |
 | `triage` | none | **Triage Agent.** A second, cheap Agent that takes every wake first, in a Run of its own, with read-only tools over the charge's area and two decisions: it settles the wake, or escalates it to the charge's own Agent. It never acts. Without one, the charge's Agent takes every wake. |
-| `loadouts` | none | **Loadouts.** The catalog loadouts (`[loadout.<id>]`) the charge's own Runs are handed the environment of, combined in the order listed: the tools of a charge are its own, and no Agent's record names any. A loadout's secrets are never leased to a charge, which reads untrusted text. |
+| `loadouts` | none | **Loadouts.** The catalog loadouts (`[loadout.<id>]`) the charge's own Runs are handed, combined in the order listed: their environment, and their secrets, leased as a Mission's Run is given them and renewed while the charge runs. A change of one, or of a secret, opens the charge's harness again. The tools of a charge are its own, so no server, overlay or sandbox of a loadout is applied, and no Agent's record names any. The triage Agent gets the environment alone. |
 | `operation` | none | **Cables in Operation.** For M's or a Station's charge, the Operation its Cables are sent and received in, under that Operation's Cable grants; without one, no Cable wakes it. An Operation's charge is in its own Operation, which this may only repeat. |
 | `wake_every` | 3,600 | **Woken at least every.** Seconds after its last wake that the charge is woken with nothing else to tell it, while its area has open work (a Mission that is not over, a Report not yet assessed, a request waiting); `none` wakes it only on events. |
 | `wake_every_idle` | none | **Woken at least every, when idle.** As `wake_every`, while its area has no open work; `none` takes no timer turn then. Events still wake the charge. |
@@ -195,7 +195,23 @@ another route.
 
 The harness runs on the Station's host, in a directory of its own under the Station's state
 directory (`charges/charge--<scope>`), with its Agent's environment and its route's pool account.
-It is issued no loadout secret: a charge reads untrusted text.
+
+**The secrets of its loadouts** (`[charge.<scope>] loadouts`) are leased to it through the broker a
+Mission's Run uses, in the name of the charge's Run, and are in its environment under each secret's
+variable: a deploy key or an API token that the commands of its harness read by name. Its opening
+names each secret and its variable, never a value.
+
+- The lease is renewed while the charge runs and given back when it stops. It is recorded as a Run's
+  is: on its Operation's timeline, and for M's or a Station's charge as `charge.secrets.leased` in
+  the audit log. Names only.
+- When the loadout, a secret's record or its value changes, the harness is opened again before the
+  next turn and resumes its conversation, and the logbook says why (`reopened`).
+- A secret that cannot be read does not keep the charge from its turns: it runs without it, is told
+  its name and the reason, and the harness is opened again once it can be read. A green ink secret
+  is given for an approved step of a Mission, so a charge is told it goes without.
+- What the charge says or files holds no value: its logbook, ledger, Reports, notices and audit
+  records keep the replacement, as a Run's do ([Credentials](credentials.md)).
+- The triage Agent, which only reads and decides, is given none.
 
 ## Wakes
 
@@ -673,7 +689,9 @@ the charge's lease. A Mission outside the charge's scope answers as one that doe
 | `wake_charge` | Wakes another charge, with an optional note | any | Operations whose Missions it holds | Stations that hold its Missions, with no note or an AI6 code only |
 | `notify_person` | Files a Report in the charge's scope for a person, saying what it found, did and could not do | yes | yes | yes |
 | `verify_mission`, `redispatch` | Decide a Mission waiting for its outcome | any Operation | never | its Operation |
-| `station_heal`, `station_host_status`, `station_host_logs`, `station_host_exec`, `station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal`, `station_repair` | Heal a dark Station (status, log, restart, then a rollback to the release before when it does not check in within `[node] health_wait`, each step audited and one Report that closes itself when the Station checks in, see [Healing](chief-of-station.md#healing)); read, run a command on, read, write and list files on, drive a terminal on, or repair another Station's host through its node, or (`station_host_*` with `theater`) do the same on a Theater that Station manages, each audited first as `charge:m` with the Station and the Theater named and judged by the repair profile in force ([M on every Station and Theater](provider-libraries.md#m-on-every-station-and-theater)); a verb the profile holds files a request, and M is woken `repair_decided:<request>` | yes | never | never |
+| `station_logs`, `station_check` | A Station's log, and one answer with its configuration check, libraries, health, Sources and build ([Finding out why something fails](#finding-out-why-something-fails)) | any Station | its own Station | never |
+| `station_add` | Puts a Station on a host it reaches over ssh or as a Theater, starts it and waits for it to check in ([Adding a Station](chief-of-station.md#adding-a-station)) | yes | never | never |
+| `station_heal`, `station_host_status`, `station_host_exec`, `station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal`, `station_repair` | Heal a dark Station (status, log, restart, then a rollback to the release before when it does not check in within `[node] health_wait`, each step audited and one Report that closes itself when the Station checks in, see [Healing](chief-of-station.md#healing)); read, run a command on, read, write and list files on, drive a terminal on, or repair another Station's host through its node, or (`station_host_*` with `theater`) do the same on a Theater that Station manages, each audited first as `charge:m` with the Station and the Theater named and judged by the repair profile in force ([M on every Station and Theater](provider-libraries.md#m-on-every-station-and-theater)); a verb the profile holds files a request, and M is woken `repair_decided:<request>` | yes | never | never |
 
 Outcomes are an Operation's: its 00 is the first to verify its own Missions. A Station's charge
 decides none, and a `settle_mission` on a Mission waiting for its outcome is refused; with no
@@ -699,6 +717,32 @@ notices and flags it filed once they are handled: each kind's standing context s
 filed once handled, and the count of unassessed Reports a charge sees leaves out the Reports charges
 filed, so its own notices never make a backlog. The standing context of each kind says this is its job,
 names its tools and says what it never does.
+
+## Finding out why something fails
+
+A charge looks before it acts, with two tools that M's charge has for any Station and a Station's charge for its own:
+
+- `station_check { station }` answers at once with the configuration check (what a start on the stored configuration would
+  refuse or report), the provider libraries that loaded and those that did not with why, what keeps the Station from being
+  whole, each Source it polls with the step and error of its last failure, and the build of AI6 it runs with the addresses of
+  that build's source and documentation. For another Station M gets what its last check-in said and the answer of
+  `ai6 config check` on its host. `station_report` and `board` have the Missions, disk and Theaters.
+- `station_logs { station, unit, since, lines, contains }` reads the newest lines of the Station's service, or of its node's
+  with `unit = "node"`: at most `lines` (100), written in the last `since` seconds, holding `contains`. It reads the journal of
+  the service, or the Station's log file on Windows; another Station's through its node, so also when that Station is dark. A
+  text is looked for in the newest `[node] log_search` lines, and the answer keeps the newest lines that fit half of
+  `[node] host_output`; `truncated` says that either bound ended it. An account that may not read the service's journal is
+  answered with what the service manager says about it.
+
+Reading a log is an act on a host: audited first as `station.host.act`, and judged by the profile in force, M's as the repair verb
+`logs` and a Station's charge's as the host verb `read`. The `default` profile takes both.
+
+At its start each charge is told which build its Station runs, where the source and the documentation of that build are in the
+public repository, and where a fault of AI6 itself goes. With `[scheduler] faults_operation` in the `station` record, that is a
+Mission proposed in the Operation it names. M and an Operation's charge propose it with `propose_mission`, by the rules that hold
+for any proposal: into another Operation it needs a compartment with `mission.propose`. A Station's charge has no
+`propose_mission` and names the Operation in a Report. With no such setting, or where the proposal is refused, it is a Report
+filed with `notify_person`.
 
 ## Deciding Missions
 

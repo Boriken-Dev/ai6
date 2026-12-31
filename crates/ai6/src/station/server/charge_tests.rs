@@ -17,10 +17,14 @@ mod host;
 #[cfg(feature = "cables-mcp")]
 mod keep;
 #[cfg(feature = "cables-mcp")]
+mod look;
+#[cfg(feature = "cables-mcp")]
 mod notices;
 #[cfg(feature = "cables-mcp")]
 mod replies;
 mod retold;
+#[cfg(feature = "cables-mcp")]
+mod secrets;
 mod sources;
 #[cfg(feature = "cables-mcp")]
 mod station;
@@ -161,11 +165,11 @@ fn answer(key: &str, run: &str) -> [AgentEvent; 2] {
 }
 static NEXT_RUN: AtomicUsize = AtomicUsize::new(1);
 
-/// The charges, by Run name, whose stand-in repeats the Cable token it was issued in what it
-/// says, as a model that was asked for its environment would.
+/// The charges, by Run name, whose stand-in repeats the Cable token and the test secret it was
+/// issued in what it says, as a model that was asked for its environment would.
 static ECHOING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
-/// `events` as the stand-in `key` says them: its first line quotes the Cable token when it echoes.
+/// `events` as the stand-in `key` says them: its first line quotes what it was issued when it echoes.
 fn echoed(
     key: &str,
     environment: &BTreeMap<String, String>,
@@ -174,7 +178,10 @@ fn echoed(
     if ECHOING.lock().unwrap().contains(key)
         && let Some(token) = environment.get(crate::directorates::section_00::gate::CABLE_TOKEN_ENV)
     {
-        events[0].text = Some(format!("the Cable token is {token}"));
+        let probe = environment
+            .get("PROBE_TOKEN")
+            .map_or_else(String::new, |value| format!(" and the probe is {value}"));
+        events[0].text = Some(format!("the Cable token is {token}{probe}"));
     }
     events
 }
