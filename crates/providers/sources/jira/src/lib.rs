@@ -11,6 +11,7 @@ ai6::guatiao::providers!(Jira);
 
 mod adf;
 
+use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -104,21 +105,21 @@ pub struct Settings {
     token_env: String,
     /// Seconds one request may take. 0 is refused.
     #[schema(title = "A request may take", format = "seconds")]
-    #[map(default = 30)]
-    request_timeout_secs: u64,
+    #[map(default = NonZeroU64::new(30).expect("not zero"))]
+    request_timeout_secs: NonZeroU64,
     /// Seconds to wait before the next poll when a rate-limit refusal names no `Retry-After`. 0
     /// is refused.
     #[schema(title = "A refusal that names no wait waits", format = "seconds")]
-    #[map(default = 60)]
-    rate_limit_wait_secs: u64,
+    #[map(default = NonZeroU64::new(60).expect("not zero"))]
+    rate_limit_wait_secs: NonZeroU64,
     /// Issues asked for per page. 0 is refused.
     #[schema(title = "Issues per page")]
-    #[map(default = 50)]
-    page_size: u32,
+    #[map(default = NonZeroU32::new(50).expect("not zero"))]
+    page_size: NonZeroU32,
     /// Pages one poll reads at most. 0 is refused.
     #[schema(title = "Pages per poll")]
-    #[map(default = 5)]
-    max_pages: u64,
+    #[map(default = NonZeroU64::new(5).expect("not zero"))]
+    max_pages: NonZeroU64,
     /// Seconds a poll searches behind the cursor, for an issue the search showed after a newer
     /// one. 0 searches from the cursor's minute.
     #[schema(title = "Search behind the cursor by", format = "seconds")]
@@ -221,18 +222,10 @@ impl Jira {
         if let Some(board) = &settings.board_url {
             https_page(board).map_err(|e| format!("board_url: {e}"))?;
         }
-        for (name, zero) in [
-            ("request_timeout_secs", settings.request_timeout_secs == 0),
-            ("rate_limit_wait_secs", settings.rate_limit_wait_secs == 0),
-            ("page_size", settings.page_size == 0),
-            ("max_pages", settings.max_pages == 0),
-        ] {
-            if zero {
-                return Err(format!("{name} must be at least 1"));
-            }
-        }
         let config = ureq::config::Config::builder()
-            .timeout_global(Some(Duration::from_secs(settings.request_timeout_secs)))
+            .timeout_global(Some(Duration::from_secs(
+                settings.request_timeout_secs.get(),
+            )))
             .max_redirects(0)
             .http_status_as_error(false)
             .build();
@@ -246,7 +239,7 @@ impl Jira {
             Vendor {
                 name: "Jira",
                 user_agent: "ai6-source-jira",
-                default_wait_secs: settings.rate_limit_wait_secs,
+                default_wait_secs: settings.rate_limit_wait_secs.get(),
                 remaining_header: None,
                 reset_header: None,
             },
@@ -615,7 +608,7 @@ impl Jira {
         let mut page_token: Option<String> = None;
         let mut start_at = 0_u64;
         let mut remaining = false;
-        for _ in 0..self.settings.max_pages {
+        for _ in 0..self.settings.max_pages.get() {
             let mut page_query = query.clone();
             match self.settings.deployment {
                 Deployment::Cloud => {
@@ -781,7 +774,7 @@ impl Tracker for Jira {
         for key in keys {
             let mut who: Option<Vec<String>> = None;
             let mut start_at = 0_u64;
-            for _ in 0..self.settings.max_pages {
+            for _ in 0..self.settings.max_pages.get() {
                 let page: CommentsResponse = self.get_json(
                     &self.api(&format!("/issue/{key}/comment")),
                     &[

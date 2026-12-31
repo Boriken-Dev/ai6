@@ -76,11 +76,8 @@ fn text_keys(settings: &Map) -> Vec<String> {
 /// Where an account's `settings` hold its credentials.
 struct PoolBearing {
     schema: Option<Value>,
-    /// The settings held back by name.
+    /// The settings held back by name, for a kind no host reports.
     listed: Vec<String>,
-    /// Whether every name of `listed` is a credential's: the fixed names of an old kind are, what is taken for
-    /// one of a kind no host reports is not.
-    known: bool,
 }
 
 /// The bearing of an account naming `provider` and `kind`: what the kind's schema marks `x-sensitive`, as `reports`
@@ -91,25 +88,12 @@ fn pool_bearing(
     settings: &[&Map],
     reports: &ai6::providers::Reports,
 ) -> PoolBearing {
-    // An old `anthropic-auth-token` record holds its token as `auth_token` or `api_key`, the first of which the
-    // gateway's schema (that marks `api_key`) does not know: the record is judged as it is stored.
-    if let Some(keys) = ai6::directorates::q::legacy_credential_keys(provider, kind) {
-        return PoolBearing {
-            schema: None,
-            listed: keys.iter().map(|key| (*key).to_owned()).collect(),
-            known: true,
-        };
-    }
     let schema = ai6::providers::account_kind_schema(provider, kind, reports);
     let listed = match schema {
         Some(_) => Vec::new(),
         None => settings.iter().copied().flat_map(text_keys).collect(),
     };
-    PoolBearing {
-        schema,
-        listed,
-        known: false,
-    }
+    PoolBearing { schema, listed }
 }
 
 /// `definition`, a pool record, as it is shown: every credential an account's settings hold as a value is
@@ -287,11 +271,7 @@ pub(crate) fn keep_redacted_pool(
             )
             .map(|path| format!("{at}settings.{path}"));
         let chosen = chosen.into_iter().map(|key| format!("{at}{key}"));
-        let (credential_names, held) = if bearing.known {
-            (bearing.listed, Vec::new())
-        } else {
-            by_name(bearing.listed)
-        };
+        let (credential_names, held) = by_name(bearing.listed);
         let schema = bearing.schema.as_ref();
         let compared = SecretBearing {
             schemas: schema.as_slice(),
@@ -1835,11 +1815,6 @@ mod tests {
                     "api_key": {"secret": "team"},
                 }},
                 "unreported": {"kind": "elsewhere", "settings": {"token": PLANTED, "count": 3}},
-                "legacy": {"kind": "anthropic-auth-token", "settings": {
-                    "base_url": "http://gateway.example",
-                    "auth_token": PLANTED,
-                    "api_key": PLANTED,
-                }},
             },
         }))
     }
@@ -1876,10 +1851,6 @@ mod tests {
             json!({"secret": "team"}),
             "a reference to a named secret shows as it is"
         );
-        // The old kind holds its token as `auth_token`, which the gateway kind's schema does not mark.
-        assert_eq!(settings("legacy")["auth_token"], "<redacted>");
-        assert_eq!(settings("legacy")["api_key"], "<redacted>");
-        assert_eq!(settings("legacy")["base_url"], "http://gateway.example");
         // A kind no host reports: every text is taken for a credential, and a number is none.
         assert_eq!(settings("unreported")["token"], "<redacted>");
         assert_eq!(settings("unreported")["count"], 3);

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
+use std::num::NonZeroU64;
 use std::time::{Duration, Instant};
 
 use ai6::directorates::q::terminal::{
@@ -475,7 +476,7 @@ fn the_configured_chunk_and_waits_are_observed() {
         "--nocapture".to_owned(),
     ];
     let pty = Pty::try_from(PtyConfig {
-        read_chunk_bytes: 1,
+        read_chunk_bytes: NonZeroU64::new(1).unwrap(),
         drain_quiet_ms: 50,
         kill_wait_ms: 500,
         ..allowed_config()
@@ -498,13 +499,12 @@ fn the_configured_chunk_and_waits_are_observed() {
         "{}",
         String::from_utf8_lossy(&output)
     );
-    assert!(
-        Pty::try_from(PtyConfig {
-            read_chunk_bytes: 0,
-            ..allowed_config()
-        })
-        .is_err()
-    );
+    let refused = ai6::provider_settings::settings_from_text::<PtyConfig>(
+        ai6::bootstrap::format::Format::Toml,
+        "read_chunk_bytes = 0",
+    )
+    .unwrap_err();
+    assert!(refused.contains("read_chunk_bytes"), "{refused}");
     assert_eq!(
         PtyConfig::from_value(&BTreeMap::<String, String>::new().to_value().unwrap()).unwrap(),
         PtyConfig::default()

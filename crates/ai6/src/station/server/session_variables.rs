@@ -72,10 +72,7 @@ fn kind_of(account: &Account) -> Option<&'static str> {
     match account.kind() {
         AccountKind::Provided => match account.kind_id() {
             "anthropic-api-key" | "openai-api-key" => Some("api-key"),
-            crate::directorates::q::GATEWAY_KIND
-            | crate::directorates::q::LEGACY_AUTH_TOKEN
-            | "litellm"
-            | "openwebui" => Some("gateway"),
+            crate::directorates::q::GATEWAY_KIND | "litellm" | "openwebui" => Some("gateway"),
             _ => None,
         },
         // A login or a token of the harness's own plan.

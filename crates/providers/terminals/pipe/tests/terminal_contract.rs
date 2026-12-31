@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::{BufRead, IsTerminal, Write};
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -668,7 +669,7 @@ fn the_configured_tail_and_chunk_are_observed() {
     let noisy = [("AI6_PIPE_NOISY", "1".to_owned())];
     let small = Pipe::new(PipeConfig {
         stderr_tail_bytes: 128,
-        read_chunk_bytes: 7,
+        read_chunk_bytes: NonZeroU64::new(7).unwrap(),
         ..allowed_config()
     });
     let output = read_to_end(&start_child(small, "pipe_noisy_child", &noisy));
@@ -677,13 +678,12 @@ fn the_configured_tail_and_chunk_are_observed() {
     assert!(errors.len() <= 128, "{}", errors.len());
     assert!(errors.ends_with("AI6_ERR_1999\n"), "the last line is kept");
 
-    assert!(
-        Pipe::try_from(PipeConfig {
-            read_chunk_bytes: 0,
-            ..allowed_config()
-        })
-        .is_err()
-    );
+    let refused = ai6::provider_settings::settings_from_text::<PipeConfig>(
+        ai6::bootstrap::format::Format::Toml,
+        "read_chunk_bytes = 0",
+    )
+    .unwrap_err();
+    assert!(refused.contains("read_chunk_bytes"), "{refused}");
 }
 
 /// Asks for SIGTERM when the thread that started this process ends, as the Grok CLI does, and

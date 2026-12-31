@@ -434,7 +434,7 @@ fn a_moved_credential_that_is_not_named_here_keeps_the_others_from_being_leased(
 }
 
 #[test]
-fn a_mark_nobody_can_read_gives_the_value_to_nobody_and_an_old_setting_is_the_one_it_became() {
+fn a_mark_nobody_can_read_gives_the_value_to_nobody_and_one_is_for_its_own_setting() {
     use crate::directorates::q::secret_use::SecretUser;
     let given = |mark: &str, key: &str| {
         catalog(&format!(
@@ -448,7 +448,8 @@ fn a_mark_nobody_can_read_gives_the_value_to_nobody_and_an_old_setting_is_the_on
         })
     };
     assert!(!given("gw", "api_key"));
-    assert!(given("pool:global/gw/a/auth_token", "api_key"));
+    assert!(given("pool:global/gw/a/api_key", "api_key"));
+    assert!(!given("pool:global/gw/a/auth_token", "api_key"));
     assert!(!given("pool:global/gw/a/api_key", "auth_token"));
 }
 

@@ -14,6 +14,7 @@
 ai6::guatiao::providers!(Gitlab);
 
 use std::collections::BTreeMap;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -77,21 +78,21 @@ pub struct Settings {
     ca_file: Option<PathBuf>,
     /// Seconds one request may take. 0 is refused.
     #[schema(title = "A request may take", format = "seconds")]
-    #[map(default = 30)]
-    request_timeout_secs: u64,
+    #[map(default = NonZeroU64::new(30).expect("not zero"))]
+    request_timeout_secs: NonZeroU64,
     /// Seconds to wait before the next poll when a rate-limit refusal names no `Retry-After`. 0
     /// is refused.
     #[schema(title = "A refusal that names no wait waits", format = "seconds")]
-    #[map(default = 60)]
-    rate_limit_wait_secs: u64,
+    #[map(default = NonZeroU64::new(60).expect("not zero"))]
+    rate_limit_wait_secs: NonZeroU64,
     /// Issues, comments or labels asked for per page. 0 is refused.
     #[schema(title = "Items per page")]
-    #[map(default = 100)]
-    page_size: u32,
+    #[map(default = NonZeroU32::new(100).expect("not zero"))]
+    page_size: NonZeroU32,
     /// Pages one listing reads at most. 0 is refused.
     #[schema(title = "Pages per listing")]
-    #[map(default = 5)]
-    max_pages: u64,
+    #[map(default = NonZeroU64::new(5).expect("not zero"))]
+    max_pages: NonZeroU64,
     /// Seconds a poll searches behind the cursor, for an issue the listing showed after a newer
     /// one, or labelled within a minute of its last change, which GitLab leaves out of its
     /// `updated_at`. 0 searches from the cursor.
@@ -111,8 +112,8 @@ pub struct Settings {
     /// Merge requests one landing check reads at most, when it asks whether an issue's change is
     /// already on a branch. 0 is refused.
     #[schema(title = "Merge requests a landing check reads")]
-    #[map(default = 10)]
-    landed_reads: u64,
+    #[map(default = NonZeroU64::new(10).expect("not zero"))]
+    landed_reads: NonZeroU64,
     /// How long, in seconds, the project's labels and settings are remembered.
     #[schema(title = "Remember the project for", format = "seconds")]
     #[map(default = 600)]
@@ -178,19 +179,10 @@ impl Gitlab {
         if let Some(board) = &settings.board_url {
             https_page(board).map_err(|e| format!("board_url: {e}"))?;
         }
-        for (name, zero) in [
-            ("request_timeout_secs", settings.request_timeout_secs == 0),
-            ("rate_limit_wait_secs", settings.rate_limit_wait_secs == 0),
-            ("page_size", settings.page_size == 0),
-            ("max_pages", settings.max_pages == 0),
-            ("landed_reads", settings.landed_reads == 0),
-        ] {
-            if zero {
-                return Err(format!("{name} must be at least 1"));
-            }
-        }
         let config = ureq::config::Config::builder()
-            .timeout_global(Some(Duration::from_secs(settings.request_timeout_secs)))
+            .timeout_global(Some(Duration::from_secs(
+                settings.request_timeout_secs.get(),
+            )))
             .max_redirects(0)
             .http_status_as_error(false)
             .build();
@@ -204,7 +196,7 @@ impl Gitlab {
             Vendor {
                 name: "GitLab",
                 user_agent: "ai6-source-gitlab",
-                default_wait_secs: settings.rate_limit_wait_secs,
+                default_wait_secs: settings.rate_limit_wait_secs.get(),
                 remaining_header: Some("ratelimit-remaining"),
                 reset_header: Some("ratelimit-reset"),
             },
@@ -379,7 +371,7 @@ impl Gitlab {
         let mut first = true;
         let mut items = Vec::new();
         let mut more = false;
-        for _ in 0..self.settings.max_pages {
+        for _ in 0..self.settings.max_pages.get() {
             let response = self.get(&url, if first { query } else { &[] })?;
             first = false;
             let next = next_link(header(response.headers(), "link"))
@@ -643,7 +635,7 @@ impl Gitlab {
                 (entry.kind == "blob" && entry.path.to_ascii_lowercase().ends_with(".md"))
                     .then_some(entry.path)
             }));
-            if count < self.settings.page_size as usize {
+            if count < self.settings.page_size.get() as usize {
                 break;
             }
         }
@@ -896,7 +888,7 @@ impl Tracker for Gitlab {
                 requests
                     .into_iter()
                     .filter(|found| found.state == "merged" && found.target_branch == branch)
-                    .take(self.settings.landed_reads as usize)
+                    .take(self.settings.landed_reads.get() as usize)
                     .map(|found| Landing {
                         proof: LANDING_MERGED_PULL.to_owned(),
                         reference: format!("{project}!{}", found.iid),

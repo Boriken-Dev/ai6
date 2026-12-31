@@ -14,6 +14,7 @@
 ai6::guatiao::providers!(Github);
 
 use std::collections::BTreeMap;
+use std::num::{NonZeroU32, NonZeroU64};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -93,21 +94,21 @@ pub struct Settings {
     ca_file: Option<PathBuf>,
     /// Seconds one request may take. 0 is refused.
     #[schema(title = "A request may take", format = "seconds")]
-    #[map(default = 30)]
-    request_timeout_secs: u64,
+    #[map(default = NonZeroU64::new(30).expect("not zero"))]
+    request_timeout_secs: NonZeroU64,
     /// Seconds to wait before the next poll when a rate-limit refusal names no `Retry-After`. 0
     /// is refused.
     #[schema(title = "A refusal that names no wait waits", format = "seconds")]
-    #[map(default = 60)]
-    rate_limit_wait_secs: u64,
+    #[map(default = NonZeroU64::new(60).expect("not zero"))]
+    rate_limit_wait_secs: NonZeroU64,
     /// Issues asked for per page. 0 is refused.
     #[schema(title = "Issues per page")]
-    #[map(default = 100)]
-    page_size: u32,
+    #[map(default = NonZeroU32::new(100).expect("not zero"))]
+    page_size: NonZeroU32,
     /// Pages one poll reads at most. 0 is refused.
     #[schema(title = "Pages per poll")]
-    #[map(default = 5)]
-    max_pages: u64,
+    #[map(default = NonZeroU64::new(5).expect("not zero"))]
+    max_pages: NonZeroU64,
     /// Seconds a poll searches behind the cursor, for an issue the listing showed after a newer
     /// one. 0 searches from the cursor.
     #[schema(title = "Search behind the cursor by", format = "seconds")]
@@ -135,8 +136,8 @@ pub struct Settings {
     /// Pull requests one landing check reads at most, when it asks whether an issue's change is
     /// already on a branch. 0 is refused.
     #[schema(title = "Pull requests a landing check reads")]
-    #[map(default = 10)]
-    landed_reads: u64,
+    #[map(default = NonZeroU64::new(10).expect("not zero"))]
+    landed_reads: NonZeroU64,
     /// How long, in seconds, the repository's labels and settings are remembered.
     #[schema(title = "Remember the repository for", format = "seconds")]
     #[map(default = 600)]
@@ -203,19 +204,10 @@ impl Github {
         if let Some(board) = &settings.board_url {
             https_page(board).map_err(|e| format!("board_url: {e}"))?;
         }
-        for (name, zero) in [
-            ("request_timeout_secs", settings.request_timeout_secs == 0),
-            ("rate_limit_wait_secs", settings.rate_limit_wait_secs == 0),
-            ("page_size", settings.page_size == 0),
-            ("max_pages", settings.max_pages == 0),
-            ("landed_reads", settings.landed_reads == 0),
-        ] {
-            if zero {
-                return Err(format!("{name} must be at least 1"));
-            }
-        }
         let config = ureq::config::Config::builder()
-            .timeout_global(Some(Duration::from_secs(settings.request_timeout_secs)))
+            .timeout_global(Some(Duration::from_secs(
+                settings.request_timeout_secs.get(),
+            )))
             .max_redirects(0)
             .http_status_as_error(false)
             .build();
@@ -229,7 +221,7 @@ impl Github {
             Vendor {
                 name: "GitHub",
                 user_agent: "ai6-source-github",
-                default_wait_secs: settings.rate_limit_wait_secs,
+                default_wait_secs: settings.rate_limit_wait_secs.get(),
                 remaining_header: Some("x-ratelimit-remaining"),
                 reset_header: Some("x-ratelimit-reset"),
             },
@@ -433,7 +425,7 @@ impl Github {
         let mut labels = Vec::new();
         let mut url = self.endpoint(&format!("/repos/{}/labels", self.settings.repo));
         let mut first = true;
-        for _ in 0..self.settings.max_pages {
+        for _ in 0..self.settings.max_pages.get() {
             let response = self.get(
                 &url,
                 &if first {
@@ -539,7 +531,7 @@ impl Github {
         let mut url = self.issues_url();
         let mut first = true;
         let mut more = false;
-        for _ in 0..self.settings.max_pages {
+        for _ in 0..self.settings.max_pages.get() {
             let response = self.get(&url, if first { &query } else { &[] })?;
             first = false;
             let next = next_link(header(response.headers(), "link"))
@@ -690,7 +682,7 @@ impl Github {
         let mut url = url.to_owned();
         let mut first = true;
         let mut items = Vec::new();
-        for _ in 0..self.settings.max_pages {
+        for _ in 0..self.settings.max_pages.get() {
             let response = self.get(&url, if first { query } else { &[] })?;
             first = false;
             let next = next_link(header(response.headers(), "link"))
@@ -738,7 +730,10 @@ impl Github {
             }
         }
         let mut found = Vec::new();
-        for pull in pulls.into_iter().take(self.settings.landed_reads as usize) {
+        for pull in pulls
+            .into_iter()
+            .take(self.settings.landed_reads.get() as usize)
+        {
             let read: PullDto =
                 self.get_json(&self.endpoint(&format!("/repos/{repo}/pulls/{pull}")), &[])?;
             if read.merged_at.is_none() || read.base.name != branch {
@@ -865,7 +860,7 @@ impl Tracker for Github {
             }
             let mut url = self.endpoint(&format!("/repos/{}/{path}", self.settings.repo));
             let mut first = true;
-            for _ in 0..self.settings.max_pages {
+            for _ in 0..self.settings.max_pages.get() {
                 let response = self.get(&url, if first { &query } else { &[] })?;
                 first = false;
                 let next = next_link(header(response.headers(), "link"))

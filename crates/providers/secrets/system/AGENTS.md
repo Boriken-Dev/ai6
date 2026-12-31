@@ -15,7 +15,7 @@ module's calls to Credential Manager.
 ```rust
 pub const PROVIDER_ID: &str = "system";
 pub struct SystemSecrets { /* service, store */ }
-pub struct SystemConfig { pub service: String, pub program: Option<String>, pub timeout_secs: u64 }
+pub struct SystemConfig { pub service: String, pub program: Option<String>, pub timeout_secs: NonZeroU64 }
 pub trait Store: Send + Sync {
     fn get(&self, service: &str, key: &str) -> Result<Option<Zeroizing<String>>, StoreError>;
     fn put(&self, service: &str, key: &str, value: &str) -> Result<(), StoreError>;

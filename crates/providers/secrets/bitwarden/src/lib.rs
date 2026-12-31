@@ -16,6 +16,7 @@ ai6::guatiao::providers!(Bitwarden);
 mod proc;
 
 use std::fmt;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -74,8 +75,8 @@ pub struct BitwardenConfig {
     pub client_secret: Option<Secret<String>>,
     /// Seconds one call to `bw` may take; a call past it is stopped. Default 60.
     #[schema(title = "A call may take", format = "seconds")]
-    #[map(default = 60)]
-    pub timeout_secs: u64,
+    #[map(default = NonZeroU64::new(60).expect("not zero"))]
+    pub timeout_secs: NonZeroU64,
 }
 
 impl Default for BitwardenConfig {
@@ -89,7 +90,7 @@ impl Default for BitwardenConfig {
             password: None,
             client_id: None,
             client_secret: None,
-            timeout_secs: 60,
+            timeout_secs: NonZeroU64::new(60).expect("not zero"),
         }
     }
 }
@@ -200,7 +201,7 @@ impl Bitwarden {
     pub fn new(config: BitwardenConfig) -> Result<Self, String> {
         let runner = Arc::new(proc::Cli {
             program: config.program.clone(),
-            timeout: Duration::from_secs(config.timeout_secs),
+            timeout: Duration::from_secs(config.timeout_secs.get()),
         });
         Self::with_runner(config, runner)
     }
@@ -213,9 +214,6 @@ impl Bitwarden {
     pub fn with_runner(config: BitwardenConfig, runner: Arc<dyn Runner>) -> Result<Self, String> {
         if config.program.trim().is_empty() {
             return Err("program must name the Bitwarden CLI".to_owned());
-        }
-        if config.timeout_secs == 0 {
-            return Err("timeout_secs must be at least 1".to_owned());
         }
         let server = match config.server.as_deref().map(str::trim) {
             None => None,

@@ -21,6 +21,7 @@ mod proc;
 mod windows;
 
 use std::fmt;
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use ai6::directorates::q::secret_kind::{
@@ -49,8 +50,8 @@ pub struct SystemConfig {
     pub program: Option<String>,
     /// Seconds one call to the store may take; a call past it is stopped. Default 30.
     #[schema(title = "A call may take", format = "seconds")]
-    #[map(default = 30)]
-    pub timeout_secs: u64,
+    #[map(default = NonZeroU64::new(30).expect("not zero"))]
+    pub timeout_secs: NonZeroU64,
 }
 
 impl Default for SystemConfig {
@@ -58,7 +59,7 @@ impl Default for SystemConfig {
         Self {
             service: "ai6".to_owned(),
             program: None,
-            timeout_secs: 30,
+            timeout_secs: NonZeroU64::new(30).expect("not zero"),
         }
     }
 }
@@ -119,8 +120,8 @@ impl SystemSecrets {
     ///
     /// # Errors
     ///
-    /// A message for an empty `service` or a zero `timeout_secs`, or for a platform with no
-    /// store the provider knows.
+    /// A message for an empty `service` or `program`, or for a platform with no store the
+    /// provider knows.
     pub fn new(config: SystemConfig) -> Result<Self, String> {
         check(&config)?;
         let store = platform(&config)?;
@@ -158,9 +159,6 @@ fn check(config: &SystemConfig) -> Result<(), String> {
     if config.service.trim().is_empty() {
         return Err("service must name a namespace".to_owned());
     }
-    if config.timeout_secs == 0 {
-        return Err("timeout_secs must be at least 1".to_owned());
-    }
     if config
         .program
         .as_deref()
@@ -175,7 +173,7 @@ fn check(config: &SystemConfig) -> Result<(), String> {
 fn platform(config: &SystemConfig) -> Result<Arc<dyn Store>, String> {
     Ok(Arc::new(linux::SecretTool::new(
         config.program.as_deref().unwrap_or("secret-tool"),
-        std::time::Duration::from_secs(config.timeout_secs),
+        std::time::Duration::from_secs(config.timeout_secs.get()),
     )))
 }
 

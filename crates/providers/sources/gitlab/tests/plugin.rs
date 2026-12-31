@@ -81,6 +81,30 @@ fn the_host_refuses_a_misspelled_setting_before_the_provider_runs() {
     );
 }
 
+#[test]
+fn the_schema_refuses_a_setting_out_of_its_range_by_name() {
+    let plugins = plugins();
+    let schema = plugins.config_schema("gitlab").unwrap();
+    for zero in [
+        "request_timeout_secs",
+        "rate_limit_wait_secs",
+        "page_size",
+        "max_pages",
+        "landed_reads",
+    ] {
+        let refused = ai6::provider_settings::check_settings(
+            "gitlab",
+            schema,
+            &config(&format!("{zero} = 0")),
+        )
+        .unwrap_err();
+        assert!(
+            refused.contains(&format!("setting \"{zero}\"")) && refused.contains("between 1 and"),
+            "{refused}"
+        );
+    }
+}
+
 /// The newest build of `package`'s library. A verified load keeps a copy of each library it maps
 /// in memory for the life of the process, so a test maps the libraries it uses and not every
 /// plugin the target directory holds.

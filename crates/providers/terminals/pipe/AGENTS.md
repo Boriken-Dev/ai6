@@ -25,7 +25,7 @@ comment; the rest of the crate denies it.
   | Key | Default | What |
   | --- | --- | --- |
   | `stderr` | `tail` | `tail`, `merge` or `drop` (below) |
-  | `read_chunk_bytes` | 65536 | Bytes of one read of the output; 0 is refused |
+  | `read_chunk_bytes` | 65536 | Bytes of one read of the output (`NonZeroU64`); 0 is refused |
   | `drain_quiet_ms` | 200 | How long the output stays quiet, once the program has exited, before it ends while a process left behind holds the pipe |
   | `kill_wait_ms` | 2000 | How long `kill` waits for the program and its tree to have exited |
   | `stderr_tail_bytes` | 8192 | Bytes of the end of standard error `tail` keeps |

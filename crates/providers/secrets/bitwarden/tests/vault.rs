@@ -412,9 +412,6 @@ fn settings_that_cannot_work_are_refused_and_the_weaker_ones_are_the_operators_t
     with_session.client_id = Some("user.test".to_owned());
     with_session.client_secret = Some(Secret::new(CLIENT_SECRET.to_owned()));
     assert!(build(with_session).is_err());
-    let mut zero = session_config();
-    zero.timeout_secs = 0;
-    assert!(build(zero).is_err());
 
     let mut http = session_config();
     http.server = Some("http://vault.example".to_owned());

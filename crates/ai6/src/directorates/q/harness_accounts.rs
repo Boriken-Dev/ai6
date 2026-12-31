@@ -682,8 +682,7 @@ pub(crate) fn read_limits(
     Some(read.map_err(|error| error.message().to_owned()))
 }
 
-/// The id of `coqui-acp-gateway`'s account provider, which keeps `api-gateway` and, under its old name,
-/// `anthropic-auth-token`.
+/// The id of `coqui-acp-gateway`'s account provider, which keeps `api-gateway`.
 pub(crate) const GATEWAY_ACCOUNTS: &str = "api_gateway_accounts";
 /// The id of `coqui-acp-anthropic`'s account provider, which keeps `anthropic-api-key`.
 pub(crate) const ANTHROPIC_ACCOUNTS: &str = "anthropic_accounts";
@@ -1267,7 +1266,7 @@ mod tests {
         );
     }
 
-    /// What each kind AI6 maps by default is applied as: the grant that names it, the standard it provides, the key of
+    /// What a kind AI6 maps by default is applied as: the grant that names it, the standard it provides, the key of
     /// its credential, the variable a Run is given, and the variable that names its endpoint.
     const STORED: [(&str, &str, &str, &str, &str); 2] = [
         (
@@ -1278,7 +1277,7 @@ mod tests {
             "ANTHROPIC_BASE_URL",
         ),
         (
-            "anthropic-auth-token",
+            "api-gateway",
             "anthropic-api",
             "auth_token",
             "ANTHROPIC_AUTH_TOKEN",

@@ -1073,10 +1073,10 @@ fn a_stored_pool_account_that_sends_its_credential_over_plain_http_is_a_finding(
     let pool = stored(serde_json::json!({
         "handler": "claude",
         "account": {"token": {
-            "kind": "anthropic-auth-token",
+            "kind": "api-gateway",
             "settings": {
                 "base_url": "http://10.0.0.5:8080",
-                "auth_token": {"secret": "gateway-token"},
+                "api_key": {"secret": "gateway-token"},
             },
         }},
     }));
@@ -1092,10 +1092,10 @@ fn a_stored_pool_account_that_sends_its_credential_over_plain_http_is_a_finding(
     let secure = stored(serde_json::json!({
         "handler": "claude",
         "account": {"token": {
-            "kind": "anthropic-auth-token",
+            "kind": "api-gateway",
             "settings": {
                 "base_url": "https://gateway.example",
-                "auth_token": {"secret": "gateway-token"},
+                "api_key": {"secret": "gateway-token"},
             },
         }},
     }));
