@@ -2574,6 +2574,11 @@ pub ai6::directorates::m::mission::MissionState::Stalled
 pub ai6::directorates::m::mission::MissionState::Verifying
 pub ai6::directorates::m::mission::MissionState::Working
 impl ai6::directorates::m::mission::MissionState
+pub const fn ai6::directorates::m::mission::MissionState::is_over(self) -> bool
+pub const fn ai6::directorates::m::mission::MissionState::takes_interrupt(self) -> bool
+pub const fn ai6::directorates::m::mission::MissionState::takes_resume(self) -> bool
+pub const fn ai6::directorates::m::mission::MissionState::takes_retry(self) -> bool
+pub const fn ai6::directorates::m::mission::MissionState::takes_verdict(self) -> bool
 pub const fn ai6::directorates::m::mission::MissionState::word(self) -> &'static str
 impl core::cmp::PartialEq<ai6::directorates::m::mission::MissionState> for ai6::directorates::registry::runs::ResultState
 pub fn ai6::directorates::registry::runs::ResultState::eq(&self, &ai6::directorates::m::mission::MissionState) -> bool
@@ -7401,7 +7406,6 @@ pub fn ai6::directorates::q::choose_pools<'a>(impl core::iter::traits::collect::
 pub fn ai6::directorates::q::choose_route(&[ai6::PoolStrategy], &[ai6::RouteStanding], u16) -> core::option::Option<usize>
 pub fn ai6::directorates::q::default_provider_of(&str) -> core::option::Option<&'static str>
 pub fn ai6::directorates::q::is_default_provider(&str) -> bool
-pub fn ai6::directorates::q::legacy_credential_keys(core::option::Option<&str>, &str) -> core::option::Option<&'static [&'static str]>
 pub type ai6::directorates::q::SecretProviderLookup = (dyn core::ops::function::Fn(&str) -> core::result::Result<alloc::sync::Arc<ai6::directorates::q::secret_kind::SecretKeeper>, alloc::string::String> + core::marker::Send + core::marker::Sync)
 pub mod ai6::directorates::registry
 pub mod ai6::directorates::registry::account_logins
@@ -8829,6 +8833,7 @@ pub fn ai6::directorates::registry::backend::ChargeStore::acknowledge_charge(&se
 pub fn ai6::directorates::registry::backend::ChargeStore::charge(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::backend::ChargeStore::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::backend::ChargeStore::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::backend::ChargeStore::leave_resource_note(&self, &str, &str, ai6::directorates::registry::control_note::ResourceNote) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::backend::ChargeStore::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::backend::ChargeStore::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::backend::ChargeStore::send_charge_message(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
@@ -8839,6 +8844,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::acknowledge_charge(&self, 
 pub fn ai6::directorates::registry::sql::SqlRegistry::charge(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::leave_resource_note(&self, &str, &str, ai6::directorates::registry::control_note::ResourceNote) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::send_charge_message(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
@@ -8849,6 +8855,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::acknowledge_charge(&sel
 pub fn ai6::directorates::registry::store::FileRegistry::charge(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::store::FileRegistry::leave_resource_note(&self, &str, &str, ai6::directorates::registry::control_note::ResourceNote) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::send_charge_message(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
@@ -10087,7 +10094,7 @@ pub ai6::directorates::registry::charges::ChargeControl::by: alloc::string::Stri
 pub ai6::directorates::registry::charges::ChargeControl::id: alloc::string::String
 pub ai6::directorates::registry::charges::ChargeControl::lost_turn_at: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeControl::message: bool
-pub ai6::directorates::registry::charges::ChargeControl::note: alloc::string::String
+pub ai6::directorates::registry::charges::ChargeControl::note: ai6::directorates::registry::control_note::ControlNote
 pub ai6::directorates::registry::charges::ChargeControl::restart: bool
 pub ai6::directorates::registry::charges::ChargeControl::run: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::charges::ChargeControl::taken_at: core::option::Option<f64>
@@ -10215,6 +10222,7 @@ pub fn ai6::directorates::registry::charges::ChargeStore::acknowledge_charge(&se
 pub fn ai6::directorates::registry::charges::ChargeStore::charge(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::charges::ChargeStore::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::charges::ChargeStore::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::charges::ChargeStore::leave_resource_note(&self, &str, &str, ai6::directorates::registry::control_note::ResourceNote) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::charges::ChargeStore::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::charges::ChargeStore::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::charges::ChargeStore::send_charge_message(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
@@ -10225,6 +10233,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::acknowledge_charge(&self, 
 pub fn ai6::directorates::registry::sql::SqlRegistry::charge(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::leave_resource_note(&self, &str, &str, ai6::directorates::registry::control_note::ResourceNote) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::send_charge_message(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
@@ -10235,6 +10244,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::acknowledge_charge(&sel
 pub fn ai6::directorates::registry::store::FileRegistry::charge(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::store::FileRegistry::leave_resource_note(&self, &str, &str, ai6::directorates::registry::control_note::ResourceNote) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::send_charge_message(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
@@ -10325,6 +10335,55 @@ impl ai6::directorates::registry::contexts::RunContextStore for ai6::directorate
 pub fn ai6::directorates::registry::store::FileRegistry::conversation_contexts(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::contexts::RunContext>>
 pub fn ai6::directorates::registry::store::FileRegistry::file_run_context(&self, &ai6::directorates::registry::contexts::RunContext) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::run_context(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::contexts::RunContext>>
+pub mod ai6::directorates::registry::control_note
+pub enum ai6::directorates::registry::control_note::ControlNote
+pub ai6::directorates::registry::control_note::ControlNote::Resource(ai6::directorates::registry::control_note::ResourceNote)
+pub ai6::directorates::registry::control_note::ControlNote::Text(alloc::string::String)
+impl ai6::directorates::registry::control_note::ControlNote
+pub fn ai6::directorates::registry::control_note::ControlNote::is_empty(&self) -> bool
+pub fn ai6::directorates::registry::control_note::ControlNote::resource(&self) -> core::option::Option<&ai6::directorates::registry::control_note::ResourceNote>
+pub fn ai6::directorates::registry::control_note::ControlNote::text(&self) -> core::option::Option<&str>
+impl core::convert::From<&str> for ai6::directorates::registry::control_note::ControlNote
+pub fn ai6::directorates::registry::control_note::ControlNote::from(&str) -> Self
+impl core::default::Default for ai6::directorates::registry::control_note::ControlNote
+pub fn ai6::directorates::registry::control_note::ControlNote::default() -> Self
+impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::registry::control_note::ControlNote
+pub fn ai6::directorates::registry::control_note::ControlNote::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub enum ai6::directorates::registry::control_note::Provided
+pub ai6::directorates::registry::control_note::Provided::Account(ai6::directorates::registry::control_note::ProvidedAccount)
+pub ai6::directorates::registry::control_note::Provided::Place(ai6::directorates::registry::control_note::ProvidedPlace)
+pub enum ai6::directorates::registry::control_note::ResourceNote
+pub ai6::directorates::registry::control_note::ResourceNote::Answer(ai6::directorates::registry::control_note::ResourceAnswer)
+pub ai6::directorates::registry::control_note::ResourceNote::Request(ai6::directorates::registry::control_note::ResourceRequest)
+pub struct ai6::directorates::registry::control_note::ProvidedAccount
+pub ai6::directorates::registry::control_note::ProvidedAccount::agent: alloc::string::String
+pub ai6::directorates::registry::control_note::ProvidedAccount::note: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::control_note::ProvidedAccount::pools: alloc::vec::Vec<alloc::string::String>
+pub struct ai6::directorates::registry::control_note::ProvidedPlace
+pub ai6::directorates::registry::control_note::ProvidedPlace::agent: alloc::string::String
+pub ai6::directorates::registry::control_note::ProvidedPlace::agent_first: bool
+pub ai6::directorates::registry::control_note::ProvidedPlace::capacity: core::option::Option<usize>
+pub ai6::directorates::registry::control_note::ProvidedPlace::station: alloc::string::String
+pub ai6::directorates::registry::control_note::ProvidedPlace::theater: alloc::string::String
+impl serde_core::ser::Serialize for ai6::directorates::registry::control_note::ProvidedPlace
+pub fn ai6::directorates::registry::control_note::ProvidedPlace::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::registry::control_note::ProvidedPlace
+pub fn ai6::directorates::registry::control_note::ProvidedPlace::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub struct ai6::directorates::registry::control_note::ResourceAnswer
+pub ai6::directorates::registry::control_note::ResourceAnswer::answer: alloc::string::String
+pub ai6::directorates::registry::control_note::ResourceAnswer::kind: alloc::string::String
+pub ai6::directorates::registry::control_note::ResourceAnswer::provided: core::option::Option<ai6::directorates::registry::control_note::Provided>
+pub ai6::directorates::registry::control_note::ResourceAnswer::reason: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::control_note::ResourceAnswer::request: alloc::string::String
+pub ai6::directorates::registry::control_note::ResourceAnswer::station: alloc::string::String
+pub struct ai6::directorates::registry::control_note::ResourceRequest
+pub ai6::directorates::registry::control_note::ResourceRequest::agent: alloc::string::String
+pub ai6::directorates::registry::control_note::ResourceRequest::detail: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::control_note::ResourceRequest::id: alloc::string::String
+pub ai6::directorates::registry::control_note::ResourceRequest::kind: alloc::string::String
+pub ai6::directorates::registry::control_note::ResourceRequest::name: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::control_note::ResourceRequest::operation: alloc::string::String
+pub ai6::directorates::registry::control_note::ResourceRequest::station: alloc::string::String
 pub mod ai6::directorates::registry::controls
 #[non_exhaustive] pub enum ai6::directorates::registry::controls::ControlChange
 pub ai6::directorates::registry::controls::ControlChange::Keep
@@ -12569,6 +12628,7 @@ impl ai6::directorates::registry::reports::Tearline
 pub fn ai6::directorates::registry::reports::Tearline::classified(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::reports::Tearline::in_compartments(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::reports::Tearline::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub const ai6::directorates::registry::reports::FILERS: [(&str, &str); 10]
 pub const ai6::directorates::registry::reports::KNOWN_KINDS: [&str; 4]
 pub const ai6::directorates::registry::reports::RETIRED: &str
 pub trait ai6::directorates::registry::reports::ReportStore
@@ -12843,10 +12903,12 @@ pub ai6::directorates::registry::runs::Evidence::at: f64
 pub ai6::directorates::registry::runs::Evidence::collected: core::option::Option<ai6::directorates::registry::runs::Collected>
 pub ai6::directorates::registry::runs::Evidence::deliverable: ai6::directorates::m::deliverables::Deliverable
 pub ai6::directorates::registry::runs::Evidence::detail: alloc::string::String
+pub ai6::directorates::registry::runs::Evidence::older_than_input: core::option::Option<f64>
 pub ai6::directorates::registry::runs::Evidence::prior: bool
 pub ai6::directorates::registry::runs::Evidence::result: ai6::directorates::registry::runs::ProbeResult
 pub ai6::directorates::registry::runs::Evidence::run: core::option::Option<alloc::string::String>
 impl ai6::directorates::registry::runs::Evidence
+pub fn ai6::directorates::registry::runs::Evidence::dated(self, core::option::Option<f64>, &ai6::directorates::registry::runs::RunRecord) -> Self
 pub fn ai6::directorates::registry::runs::Evidence::freshness(&self, &ai6::directorates::registry::runs::RunRecord) -> ai6::directorates::registry::runs::Freshness
 pub fn ai6::directorates::registry::runs::Evidence::new(ai6::directorates::m::deliverables::Deliverable, ai6::directorates::registry::runs::ProbeResult, impl core::convert::Into<alloc::string::String>, f64) -> Self
 pub fn ai6::directorates::registry::runs::Evidence::produced_by(self, impl core::convert::Into<alloc::string::String>, f64, f64) -> Self
@@ -12889,6 +12951,7 @@ pub fn ai6::directorates::registry::runs::NewRunBuilder::comments_through(self, 
 pub fn ai6::directorates::registry::runs::NewRunBuilder::compacted_to(self, core::option::Option<u64>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::exposure(self, alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::handle(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::runs::NewRunBuilder::input(self, ai6::directorates::registry::runs::RunInput) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::launch(self, ai6::directorates::registry::runs::RunLaunch) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::loadouts(self, alloc::vec::Vec<ai6::directorates::registry::runs::RanLoadout>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::number(self, u32, core::option::Option<alloc::string::String>) -> Self
@@ -12930,6 +12993,11 @@ pub const fn ai6::directorates::registry::runs::RunEnd::new(ai6::directorates::r
 pub const fn ai6::directorates::registry::runs::RunEnd::signal(i64) -> Self
 impl core::fmt::Display for ai6::directorates::registry::runs::RunEnd
 pub fn ai6::directorates::registry::runs::RunEnd::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub struct ai6::directorates::registry::runs::RunInput
+pub ai6::directorates::registry::runs::RunInput::definition: alloc::string::String
+pub ai6::directorates::registry::runs::RunInput::sweep: core::option::Option<ai6::directorates::registry::brief_data::OriginSweep>
+impl ai6::directorates::registry::runs::RunInput
+pub fn ai6::directorates::registry::runs::RunInput::new(impl core::convert::Into<alloc::string::String>, core::option::Option<ai6::directorates::registry::brief_data::OriginSweep>) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::runs::RunLaunch
 pub ai6::directorates::registry::runs::RunLaunch::agent: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::runs::RunLaunch::clearance: core::option::Option<alloc::string::String>
@@ -12980,6 +13048,7 @@ pub ai6::directorates::registry::runs::RunRecord::exposure: alloc::vec::Vec<ai6:
 pub ai6::directorates::registry::runs::RunRecord::fence: u64
 pub ai6::directorates::registry::runs::RunRecord::handle: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::runs::RunRecord::id: alloc::string::String
+pub ai6::directorates::registry::runs::RunRecord::input: core::option::Option<ai6::directorates::registry::runs::RunInput>
 pub ai6::directorates::registry::runs::RunRecord::last_activity_at: core::option::Option<f64>
 pub ai6::directorates::registry::runs::RunRecord::launch: core::option::Option<ai6::directorates::registry::runs::RunLaunch>
 pub ai6::directorates::registry::runs::RunRecord::lease_expires: f64
@@ -13007,6 +13076,7 @@ pub ai6::directorates::registry::runs::RunRecord::window: core::option::Option<a
 impl ai6::directorates::registry::runs::RunRecord
 pub fn ai6::directorates::registry::runs::RunRecord::coverage_start(&self) -> core::option::Option<f64>
 pub fn ai6::directorates::registry::runs::RunRecord::evidence_flags(&self) -> alloc::vec::Vec<ai6::directorates::registry::runs::EvidenceFlag>
+pub fn ai6::directorates::registry::runs::RunRecord::input_given(&self) -> core::option::Option<f64>
 pub fn ai6::directorates::registry::runs::RunRecord::leased_at(&self, f64) -> bool
 pub fn ai6::directorates::registry::runs::RunRecord::takes_verdict(&self) -> core::result::Result<(), ai6::directorates::registry::runs::RunError>
 #[non_exhaustive] pub struct ai6::directorates::registry::runs::RunResult
@@ -13590,6 +13660,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::acknowledge_charge(&self, 
 pub fn ai6::directorates::registry::sql::SqlRegistry::charge(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::leave_resource_note(&self, &str, &str, ai6::directorates::registry::control_note::ResourceNote) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::send_charge_message(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
@@ -14148,6 +14219,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::acknowledge_charge(&sel
 pub fn ai6::directorates::registry::store::FileRegistry::charge(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::store::FileRegistry::leave_resource_note(&self, &str, &str, ai6::directorates::registry::control_note::ResourceNote) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::send_charge_message(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
@@ -14513,8 +14585,6 @@ pub fn ai6::directorates::registry::store::StationRecord::check_in(&self) -> &ai
 pub fn ai6::directorates::registry::store::StationRecord::into_check_in(self) -> ai6::wire::CheckIn
 pub fn ai6::directorates::registry::store::StationRecord::seen(&self) -> f64
 pub fn ai6::directorates::registry::store::StationRecord::station(&self) -> &str
-impl serde_core::ser::Serialize for ai6::directorates::registry::store::StationRecord
-pub fn ai6::directorates::registry::store::StationRecord::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::registry::store::StationRecord
 pub fn ai6::directorates::registry::store::StationRecord::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 #[non_exhaustive] pub struct ai6::directorates::registry::store::StationSettings
@@ -16619,6 +16689,7 @@ pub ai6::station::limits::NodeLimits::host_output: ai6_api::limit::Limit
 pub ai6::station::limits::NodeLimits::host_wait: ai6::bounds::Seconds
 pub ai6::station::limits::NodeLimits::install_dir: core::option::Option<alloc::string::String>
 pub ai6::station::limits::NodeLimits::listen: alloc::vec::Vec<alloc::string::String>
+pub ai6::station::limits::NodeLimits::log_search: ai6_api::limit::Limit
 pub ai6::station::limits::NodeLimits::node_unit: core::option::Option<alloc::string::String>
 pub ai6::station::limits::NodeLimits::refresh: ai6::bounds::Seconds
 pub ai6::station::limits::NodeLimits::releases_keep: u32
@@ -16629,6 +16700,7 @@ pub ai6::station::limits::NodeLimits::spool_max: ai6_api::limit::Limit
 pub ai6::station::limits::NodeLimits::station_unit: core::option::Option<alloc::string::String>
 pub ai6::station::limits::NodeLimits::stranger_window: ai6::bounds::Seconds
 pub ai6::station::limits::NodeLimits::strangers_kept: u32
+pub ai6::station::limits::NodeLimits::user_units: bool
 impl ai6::station::limits::NodeLimits
 pub fn ai6::station::limits::NodeLimits::node_unit_name(&self) -> &str
 pub fn ai6::station::limits::NodeLimits::station_unit_name(&self) -> &str
@@ -16789,6 +16861,7 @@ pub ai6::station::limits::SchedulerLimits::claim_exclusion: ai6::bounds::Seconds
 pub ai6::station::limits::SchedulerLimits::claim_progress: ai6::bounds::TimeLimit
 pub ai6::station::limits::SchedulerLimits::control_timeout: ai6::bounds::TimeLimit
 pub ai6::station::limits::SchedulerLimits::event_queue: ai6_api::limit::Limit
+pub ai6::station::limits::SchedulerLimits::faults_operation: core::option::Option<alloc::string::String>
 pub ai6::station::limits::SchedulerLimits::found_libraries: ai6_api::limit::Limit
 pub ai6::station::limits::SchedulerLimits::intake_runs: u32
 pub ai6::station::limits::SchedulerLimits::interval: ai6::bounds::Seconds
@@ -17069,6 +17142,7 @@ pub fn ai6::station::limits::NodeLimitsSetters::host_output(self, impl core::con
 pub fn ai6::station::limits::NodeLimitsSetters::host_wait(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::NodeLimitsSetters::install_dir(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
 pub fn ai6::station::limits::NodeLimitsSetters::listen(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
+pub fn ai6::station::limits::NodeLimitsSetters::log_search(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::NodeLimitsSetters::node_unit(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
 pub fn ai6::station::limits::NodeLimitsSetters::refresh(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::NodeLimitsSetters::releases_keep(self, u32) -> Self
@@ -17079,6 +17153,7 @@ pub fn ai6::station::limits::NodeLimitsSetters::spool_max(self, impl core::conve
 pub fn ai6::station::limits::NodeLimitsSetters::station_unit(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
 pub fn ai6::station::limits::NodeLimitsSetters::stranger_window(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::NodeLimitsSetters::strangers_kept(self, u32) -> Self
+pub fn ai6::station::limits::NodeLimitsSetters::user_units(self, bool) -> Self
 pub trait ai6::station::limits::OverlayLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::OverlayLimits> + core::marker::Sized
 pub fn ai6::station::limits::OverlayLimitsSetters::bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::OverlayLimitsSetters::context_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
@@ -17206,6 +17281,7 @@ pub fn ai6::station::limits::SchedulerLimitsSetters::claim_exclusion(self, impl 
 pub fn ai6::station::limits::SchedulerLimitsSetters::claim_progress(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub fn ai6::station::limits::SchedulerLimitsSetters::control_timeout(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub fn ai6::station::limits::SchedulerLimitsSetters::event_queue(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
+pub fn ai6::station::limits::SchedulerLimitsSetters::faults_operation(self, impl core::convert::Into<core::option::Option<alloc::string::String>>) -> Self
 pub fn ai6::station::limits::SchedulerLimitsSetters::found_libraries(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::SchedulerLimitsSetters::intake_runs(self, u32) -> Self
 pub fn ai6::station::limits::SchedulerLimitsSetters::interval(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
@@ -17421,8 +17497,7 @@ pub ai6::station::node::host::Ask::Install
 pub ai6::station::node::host::Ask::Install::manifest: alloc::string::String
 pub ai6::station::node::host::Ask::Install::manifest_sha256: alloc::string::String
 pub ai6::station::node::host::Ask::Install::release: alloc::string::String
-pub ai6::station::node::host::Ask::Logs
-pub ai6::station::node::host::Ask::Logs::lines: core::option::Option<u32>
+pub ai6::station::node::host::Ask::Logs(ai6::wire::station_host::LogRead)
 pub ai6::station::node::host::Ask::Restart
 pub ai6::station::node::host::Ask::Rollback
 pub ai6::station::node::host::Ask::Rollback::release: core::option::Option<alloc::string::String>
@@ -17433,6 +17508,14 @@ pub fn ai6::wire::station_host::Ask::check(&self) -> core::result::Result<(), al
 pub fn ai6::wire::station_host::Ask::command(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::wire::station_host::Ask::command_at(&self, core::option::Option<&str>, core::option::Option<&str>) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::wire::station_host::Ask::verb(&self) -> &'static str
+#[non_exhaustive] pub enum ai6::station::node::host::LogUnit
+pub ai6::station::node::host::LogUnit::Node
+pub ai6::station::node::host::LogUnit::Station
+impl ai6::wire::station_host::LogUnit
+pub fn ai6::wire::station_host::LogUnit::name(self) -> &'static str
+impl core::str::traits::FromStr for ai6::wire::station_host::LogUnit
+pub type ai6::wire::station_host::LogUnit::Err = alloc::string::String
+pub fn ai6::wire::station_host::LogUnit::from_str(&str) -> core::result::Result<Self, alloc::string::String>
 #[non_exhaustive] pub enum ai6::station::node::host::Outcome
 pub ai6::station::node::host::Outcome::Ran(ai6::wire::station_host::HostReply)
 pub ai6::station::node::host::Outcome::Refused
@@ -17468,22 +17551,36 @@ pub fn ai6::station::node::host::HostService::ask(&self, &str, &str, &ai6::wire:
 pub fn ai6::station::node::host::HostService::gate(&self, ai6::directorates::m::policies::RepairWay, (&str, &str), (&str, &[alloc::string::String]), &str, core::option::Option<&str>, core::option::Option<&ai6::wire::station_host::Ask>) -> core::result::Result<core::option::Option<ai6::wire::station_host::Outcome>, alloc::string::String>
 pub fn ai6::station::node::host::HostService::limited(self, &ai6::station::limits::NodeLimits) -> Self
 pub fn ai6::station::node::host::HostService::new(alloc::sync::Arc<dyn ai6::station::node::host::HostRun>, alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, alloc::sync::Arc<ai6::directorates::m::policies::EffectivePolicy>, core::time::Duration) -> Self
+#[non_exhaustive] pub struct ai6::station::node::host::LogRead
+pub ai6::station::node::host::LogRead::contains: core::option::Option<alloc::string::String>
+pub ai6::station::node::host::LogRead::lines: core::option::Option<u32>
+pub ai6::station::node::host::LogRead::since: core::option::Option<u64>
+pub ai6::station::node::host::LogRead::unit: core::option::Option<ai6::wire::station_host::LogUnit>
+impl ai6::wire::station_host::LogRead
+pub fn ai6::wire::station_host::LogRead::args(&self) -> alloc::vec::Vec<alloc::string::String>
+pub fn ai6::wire::station_host::LogRead::contains(self, core::option::Option<alloc::string::String>) -> Self
+pub fn ai6::wire::station_host::LogRead::last(u32) -> Self
+pub fn ai6::wire::station_host::LogRead::since(self, core::option::Option<u64>) -> Self
+pub fn ai6::wire::station_host::LogRead::unit(self, core::option::Option<ai6::wire::station_host::LogUnit>) -> Self
 pub struct ai6::station::node::host::NodeRun
 impl ai6::station::node::host::NodeRun
 pub fn ai6::station::node::host::NodeRun::new(alloc::sync::Arc<ai6::station::plugins::Plugins>) -> Self
 impl ai6::station::node::host::HostRun for ai6::station::node::host::NodeRun
 pub fn ai6::station::node::host::NodeRun::client(&self, &str, core::option::Option<&ai6::directorates::m::theaters::Theater>) -> core::result::Result<ai6::directorates::q::transport::TransportClient, alloc::string::String>
 pub fn ai6::station::node::host::NodeRun::locate(&self, &str) -> core::result::Result<(core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>), alloc::string::String>
+pub fn ai6::station::node::host::NodeRun::own_service(&self, &ai6::station::limits::NodeLimits) -> alloc::sync::Arc<dyn ai6::station::node::repair::ServiceControl>
 pub fn ai6::station::node::host::NodeRun::run(&self, &str, &ai6::directorates::q::transport::RunSpec) -> core::result::Result<ai6::directorates::q::transport::Output, alloc::string::String>
 pub const ai6::station::node::host::DECIDE_ACTION: &str
 pub const ai6::station::node::host::REQUEST_ACTION: &str
 pub trait ai6::station::node::host::HostRun: core::marker::Send + core::marker::Sync
 pub fn ai6::station::node::host::HostRun::client(&self, &str, core::option::Option<&ai6::directorates::m::theaters::Theater>) -> core::result::Result<ai6::directorates::q::transport::TransportClient, alloc::string::String>
 pub fn ai6::station::node::host::HostRun::locate(&self, &str) -> core::result::Result<(core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>), alloc::string::String>
+pub fn ai6::station::node::host::HostRun::own_service(&self, &ai6::station::limits::NodeLimits) -> alloc::sync::Arc<dyn ai6::station::node::repair::ServiceControl>
 pub fn ai6::station::node::host::HostRun::run(&self, &str, &ai6::directorates::q::transport::RunSpec) -> core::result::Result<ai6::directorates::q::transport::Output, alloc::string::String>
 impl ai6::station::node::host::HostRun for ai6::station::node::host::NodeRun
 pub fn ai6::station::node::host::NodeRun::client(&self, &str, core::option::Option<&ai6::directorates::m::theaters::Theater>) -> core::result::Result<ai6::directorates::q::transport::TransportClient, alloc::string::String>
 pub fn ai6::station::node::host::NodeRun::locate(&self, &str) -> core::result::Result<(core::option::Option<alloc::string::String>, core::option::Option<alloc::string::String>), alloc::string::String>
+pub fn ai6::station::node::host::NodeRun::own_service(&self, &ai6::station::limits::NodeLimits) -> alloc::sync::Arc<dyn ai6::station::node::repair::ServiceControl>
 pub fn ai6::station::node::host::NodeRun::run(&self, &str, &ai6::directorates::q::transport::RunSpec) -> core::result::Result<ai6::directorates::q::transport::Output, alloc::string::String>
 pub fn ai6::station::node::host::decision_record(&str, &str, &str, bool) -> ai6::directorates::registry::store::AuditRecord
 pub mod ai6::station::node::key
@@ -17573,9 +17670,15 @@ pub fn ai6::station::node::repair::Report::restart_node(&self) -> bool
 pub struct ai6::station::node::repair::CheckRun
 pub ai6::station::node::repair::CheckRun::code: core::option::Option<i32>
 pub ai6::station::node::repair::CheckRun::output: alloc::string::String
+#[non_exhaustive] pub struct ai6::station::node::repair::LogText
+pub ai6::station::node::repair::LogText::text: alloc::string::String
+pub ai6::station::node::repair::LogText::truncated: bool
+impl ai6::station::node::repair::LogText
+pub fn ai6::station::node::repair::LogText::new(impl core::convert::Into<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::station::node::repair::LogsReport
 pub ai6::station::node::repair::LogsReport::lines: usize
 pub ai6::station::node::repair::LogsReport::text: alloc::string::String
+pub ai6::station::node::repair::LogsReport::truncated: bool
 pub ai6::station::node::repair::LogsReport::unit: alloc::string::String
 #[non_exhaustive] pub struct ai6::station::node::repair::Manifest
 pub ai6::station::node::repair::Manifest::files: alloc::vec::Vec<ai6::station::node::repair::ManifestFile>
@@ -17613,7 +17716,7 @@ pub struct ai6::station::node::repair::Repair
 impl ai6::station::node::repair::Repair
 pub fn ai6::station::node::repair::Repair::config_check(&self) -> core::result::Result<ai6::station::node::repair::Report, ai6::station::node::repair::RepairError>
 pub fn ai6::station::node::repair::Repair::install(&self, &str, &std::path::Path, core::option::Option<&str>) -> core::result::Result<ai6::station::node::repair::Report, ai6::station::node::repair::RepairError>
-pub fn ai6::station::node::repair::Repair::logs(&self, usize) -> core::result::Result<ai6::station::node::repair::Report, ai6::station::node::repair::RepairError>
+pub fn ai6::station::node::repair::Repair::logs(&self, &ai6::wire::station_host::LogRead) -> core::result::Result<ai6::station::node::repair::Report, ai6::station::node::repair::RepairError>
 pub fn ai6::station::node::repair::Repair::new(ai6::station::limits::NodeLimits, alloc::sync::Arc<dyn ai6::station::node::repair::ServiceControl>, alloc::sync::Arc<dyn ai6::station::node::repair::CheckIns>, alloc::sync::Arc<dyn ai6::station::node::repair::Clock>, core::time::Duration) -> Self
 pub fn ai6::station::node::repair::Repair::restart(&self) -> core::result::Result<ai6::station::node::repair::Report, ai6::station::node::repair::RepairError>
 pub fn ai6::station::node::repair::Repair::rollback(&self, core::option::Option<&str>) -> core::result::Result<ai6::station::node::repair::Report, ai6::station::node::repair::RepairError>
@@ -17638,12 +17741,13 @@ pub fn ai6::station::node::repair::SystemClock::pause(&self, core::time::Duratio
 pub struct ai6::station::node::repair::SystemService
 impl ai6::station::node::repair::SystemService
 pub fn ai6::station::node::repair::SystemService::by(self, &ai6::station::limits::NodeLimits) -> Self
+pub fn ai6::station::node::repair::SystemService::configured_by(self, core::option::Option<std::path::PathBuf>) -> Self
 pub fn ai6::station::node::repair::SystemService::for_user(self) -> Self
 pub fn ai6::station::node::repair::SystemService::new(core::time::Duration) -> Self
 impl ai6::station::node::repair::ServiceControl for ai6::station::node::repair::SystemService
 pub fn ai6::station::node::repair::SystemService::active(&self, &str) -> core::result::Result<bool, alloc::string::String>
 pub fn ai6::station::node::repair::SystemService::config_check(&self, &std::path::Path) -> core::result::Result<ai6::station::node::repair::CheckRun, alloc::string::String>
-pub fn ai6::station::node::repair::SystemService::logs(&self, &str, usize) -> core::result::Result<alloc::string::String, alloc::string::String>
+pub fn ai6::station::node::repair::SystemService::logs(&self, &str, &ai6::wire::station_host::LogRead) -> core::result::Result<ai6::station::node::repair::LogText, alloc::string::String>
 pub fn ai6::station::node::repair::SystemService::restart(&self, &str) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::station::node::repair::SystemService::restart_after_answer(&self, &str) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::station::node::repair::SystemService::run_id(&self, &str) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
@@ -17675,14 +17779,14 @@ pub fn ai6::station::node::repair::SystemClock::pause(&self, core::time::Duratio
 pub trait ai6::station::node::repair::ServiceControl: core::marker::Send + core::marker::Sync
 pub fn ai6::station::node::repair::ServiceControl::active(&self, &str) -> core::result::Result<bool, alloc::string::String>
 pub fn ai6::station::node::repair::ServiceControl::config_check(&self, &std::path::Path) -> core::result::Result<ai6::station::node::repair::CheckRun, alloc::string::String>
-pub fn ai6::station::node::repair::ServiceControl::logs(&self, &str, usize) -> core::result::Result<alloc::string::String, alloc::string::String>
+pub fn ai6::station::node::repair::ServiceControl::logs(&self, &str, &ai6::wire::station_host::LogRead) -> core::result::Result<ai6::station::node::repair::LogText, alloc::string::String>
 pub fn ai6::station::node::repair::ServiceControl::restart(&self, &str) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::station::node::repair::ServiceControl::restart_after_answer(&self, &str) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::station::node::repair::ServiceControl::run_id(&self, &str) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
 impl ai6::station::node::repair::ServiceControl for ai6::station::node::repair::SystemService
 pub fn ai6::station::node::repair::SystemService::active(&self, &str) -> core::result::Result<bool, alloc::string::String>
 pub fn ai6::station::node::repair::SystemService::config_check(&self, &std::path::Path) -> core::result::Result<ai6::station::node::repair::CheckRun, alloc::string::String>
-pub fn ai6::station::node::repair::SystemService::logs(&self, &str, usize) -> core::result::Result<alloc::string::String, alloc::string::String>
+pub fn ai6::station::node::repair::SystemService::logs(&self, &str, &ai6::wire::station_host::LogRead) -> core::result::Result<ai6::station::node::repair::LogText, alloc::string::String>
 pub fn ai6::station::node::repair::SystemService::restart(&self, &str) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::station::node::repair::SystemService::restart_after_answer(&self, &str) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::station::node::repair::SystemService::run_id(&self, &str) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
@@ -18072,6 +18176,12 @@ pub ai6::station::pairing_wire::PairingAction::Invite(ai6::station::pairing_wire
 pub ai6::station::pairing_wire::PairingAction::ShowPin
 pub ai6::station::pairing_wire::PairingAction::Status
 pub ai6::station::pairing_wire::PairingAction::SubmitCode(ai6::station::pairing_wire::PairingSubmitRequest)
+pub enum ai6::station::pairing_wire::PairingReply
+pub ai6::station::pairing_wire::PairingReply::Device(ai6::station::pairing_wire::PairingDevice)
+pub ai6::station::pairing_wire::PairingReply::Invitation(ai6::station::pairing_wire::PairingInvitation)
+pub ai6::station::pairing_wire::PairingReply::Pin(ai6::station::pairing_wire::PairingShownPin)
+pub ai6::station::pairing_wire::PairingReply::Status(alloc::boxed::Box<ai6::station::pairing_wire::PairingStatus>)
+pub ai6::station::pairing_wire::PairingReply::Submitted(ai6::station::pairing_wire::PairingSubmitted)
 pub struct ai6::station::pairing_wire::DeskDevice
 pub ai6::station::pairing_wire::DeskDevice::expires: f64
 pub ai6::station::pairing_wire::DeskDevice::id: alloc::string::String
@@ -18093,7 +18203,7 @@ pub ai6::station::pairing_wire::DeskStatus::slots: alloc::vec::Vec<ai6::station:
 pub struct ai6::station::pairing_wire::PairingAnswer
 pub ai6::station::pairing_wire::PairingAnswer::error: core::option::Option<alloc::string::String>
 pub ai6::station::pairing_wire::PairingAnswer::id: alloc::string::String
-pub ai6::station::pairing_wire::PairingAnswer::payload: core::option::Option<ai6_api::opaque_json::OpaqueJson>
+pub ai6::station::pairing_wire::PairingAnswer::payload: core::option::Option<ai6::station::pairing_wire::PairingReply>
 pub ai6::station::pairing_wire::PairingAnswer::station_id: alloc::string::String
 pub ai6::station::pairing_wire::PairingAnswer::status: u16
 pub struct ai6::station::pairing_wire::PairingDevice
@@ -18150,6 +18260,9 @@ pub ai6::station::pairing_wire::PairingStatus::station_id: alloc::string::String
 pub struct ai6::station::pairing_wire::PairingSubmitRequest
 pub ai6::station::pairing_wire::PairingSubmitRequest::pin: alloc::string::String
 pub ai6::station::pairing_wire::PairingSubmitRequest::slot: core::option::Option<u8>
+pub struct ai6::station::pairing_wire::PairingSubmitted
+pub ai6::station::pairing_wire::PairingSubmitted::station_id: alloc::string::String
+pub ai6::station::pairing_wire::PairingSubmitted::submitted: bool
 pub fn ai6::station::pairing_wire::parse_pairing_duration(&str) -> core::result::Result<core::time::Duration, alloc::string::String>
 pub mod ai6::station::plugins
 #[non_exhaustive] pub enum ai6::station::plugins::PluginBuildError
@@ -18512,6 +18625,7 @@ pub struct ai6::station::server::StationConfigBuilder(_)
 impl ai6::station::server::StationConfigBuilder
 pub fn ai6::station::server::StationConfigBuilder::account_homes(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ai6::station::server::StationConfigBuilder::account_login(self, impl ai6::AccountLogin + 'static) -> Self
+pub fn ai6::station::server::StationConfigBuilder::bootstrap(self, ai6::bootstrap::Located<ai6::bootstrap::Bootstrap>) -> Self
 pub fn ai6::station::server::StationConfigBuilder::bootstrap_refusals(self, alloc::vec::Vec<ai6::directorates::m::placement::Degradation>) -> Self
 pub fn ai6::station::server::StationConfigBuilder::config_poll(self, core::time::Duration) -> Self
 pub fn ai6::station::server::StationConfigBuilder::headquarters_lease(self, core::time::Duration) -> Self
@@ -18838,13 +18952,22 @@ pub ai6::wire::assistant_events::PermissionMode::FullAccess
 pub ai6::wire::assistant_events::PermissionMode::Manual
 pub ai6::wire::assistant_events::PermissionMode::Plan
 impl ai6::wire::assistant_events::PermissionMode
+pub const ai6::wire::assistant_events::PermissionMode::ALL: [Self; 4]
+pub const ai6::wire::assistant_events::PermissionMode::MOST_ASKING_FIRST: [Self; 4]
+pub fn ai6::wire::assistant_events::PermissionMode::answers(self, core::option::Option<&str>) -> ai6::wire::assistant_events::PermissionVerdict
 pub fn ai6::wire::assistant_events::PermissionMode::id(self) -> &'static str
+pub const fn ai6::wire::assistant_events::PermissionMode::lets_through(self) -> &'static [&'static str]
+pub const fn ai6::wire::assistant_events::PermissionMode::otherwise(self) -> ai6::wire::assistant_events::PermissionVerdict
 pub enum ai6::wire::assistant_events::PermissionStatus
 pub ai6::wire::assistant_events::PermissionStatus::Allowed
 pub ai6::wire::assistant_events::PermissionStatus::Cancelled
 pub ai6::wire::assistant_events::PermissionStatus::Expired
 pub ai6::wire::assistant_events::PermissionStatus::Pending
 pub ai6::wire::assistant_events::PermissionStatus::Refused
+pub enum ai6::wire::assistant_events::PermissionVerdict
+pub ai6::wire::assistant_events::PermissionVerdict::Allow
+pub ai6::wire::assistant_events::PermissionVerdict::Ask
+pub ai6::wire::assistant_events::PermissionVerdict::Refuse
 pub enum ai6::wire::assistant_events::RouteValue
 pub ai6::wire::assistant_events::RouteValue::List(alloc::vec::Vec<alloc::string::String>)
 pub ai6::wire::assistant_events::RouteValue::Text(alloc::string::String)
@@ -20307,8 +20430,7 @@ pub ai6::wire::station_host::Ask::Install
 pub ai6::wire::station_host::Ask::Install::manifest: alloc::string::String
 pub ai6::wire::station_host::Ask::Install::manifest_sha256: alloc::string::String
 pub ai6::wire::station_host::Ask::Install::release: alloc::string::String
-pub ai6::wire::station_host::Ask::Logs
-pub ai6::wire::station_host::Ask::Logs::lines: core::option::Option<u32>
+pub ai6::wire::station_host::Ask::Logs(ai6::wire::station_host::LogRead)
 pub ai6::wire::station_host::Ask::Restart
 pub ai6::wire::station_host::Ask::Rollback
 pub ai6::wire::station_host::Ask::Rollback::release: core::option::Option<alloc::string::String>
@@ -20319,6 +20441,14 @@ pub fn ai6::wire::station_host::Ask::check(&self) -> core::result::Result<(), al
 pub fn ai6::wire::station_host::Ask::command(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::wire::station_host::Ask::command_at(&self, core::option::Option<&str>, core::option::Option<&str>) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::wire::station_host::Ask::verb(&self) -> &'static str
+#[non_exhaustive] pub enum ai6::wire::station_host::LogUnit
+pub ai6::wire::station_host::LogUnit::Node
+pub ai6::wire::station_host::LogUnit::Station
+impl ai6::wire::station_host::LogUnit
+pub fn ai6::wire::station_host::LogUnit::name(self) -> &'static str
+impl core::str::traits::FromStr for ai6::wire::station_host::LogUnit
+pub type ai6::wire::station_host::LogUnit::Err = alloc::string::String
+pub fn ai6::wire::station_host::LogUnit::from_str(&str) -> core::result::Result<Self, alloc::string::String>
 #[non_exhaustive] pub enum ai6::wire::station_host::Outcome
 pub ai6::wire::station_host::Outcome::Ran(ai6::wire::station_host::HostReply)
 pub ai6::wire::station_host::Outcome::Refused
@@ -20348,7 +20478,20 @@ pub ai6::wire::station_host::HostRequest::reason: alloc::string::String
 pub ai6::wire::station_host::HostRequest::request: core::option::Option<alloc::string::String>
 pub ai6::wire::station_host::HostRequest::station: alloc::string::String
 pub ai6::wire::station_host::HostRequest::target: alloc::string::String
+#[non_exhaustive] pub struct ai6::wire::station_host::LogRead
+pub ai6::wire::station_host::LogRead::contains: core::option::Option<alloc::string::String>
+pub ai6::wire::station_host::LogRead::lines: core::option::Option<u32>
+pub ai6::wire::station_host::LogRead::since: core::option::Option<u64>
+pub ai6::wire::station_host::LogRead::unit: core::option::Option<ai6::wire::station_host::LogUnit>
+impl ai6::wire::station_host::LogRead
+pub fn ai6::wire::station_host::LogRead::args(&self) -> alloc::vec::Vec<alloc::string::String>
+pub fn ai6::wire::station_host::LogRead::contains(self, core::option::Option<alloc::string::String>) -> Self
+pub fn ai6::wire::station_host::LogRead::last(u32) -> Self
+pub fn ai6::wire::station_host::LogRead::since(self, core::option::Option<u64>) -> Self
+pub fn ai6::wire::station_host::LogRead::unit(self, core::option::Option<ai6::wire::station_host::LogUnit>) -> Self
 pub const ai6::wire::station_host::DECIDE_ACTION: &str
+pub const ai6::wire::station_host::LOG_LINES: u32
+pub const ai6::wire::station_host::REPAIR_VERBS: [&str; 4]
 pub const ai6::wire::station_host::REQUEST_ACTION: &str
 pub mod ai6::wire::times
 pub fn ai6::wire::times::moment(f64) -> alloc::string::String
@@ -20536,6 +20679,7 @@ pub ai6::wire::ChargeLiveness::scope: alloc::string::String
 pub struct ai6::wire::CheckIn
 pub ai6::wire::CheckIn::agent_clearances: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::wire::AgentClearance>>
 pub ai6::wire::CheckIn::agent_roles: core::option::Option<alloc::vec::Vec<ai6::directorates::m::roster::AgentRole>>
+pub ai6::wire::CheckIn::build: core::option::Option<alloc::string::String>
 pub ai6::wire::CheckIn::certificate_due: core::option::Option<ai6::wire::CertificateDue>
 pub ai6::wire::CheckIn::charge_coverage: alloc::vec::Vec<ai6::wire::ChargeCoverage>
 pub ai6::wire::CheckIn::charges: alloc::vec::Vec<ai6::wire::ChargeLiveness>
@@ -20565,8 +20709,6 @@ pub ai6::wire::CheckIn::waiting_missions: core::option::Option<alloc::collection
 impl ai6::wire::CheckIn
 pub fn ai6::wire::CheckIn::extras(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6_api::opaque_json::OpaqueJson>
 pub fn ai6::wire::CheckIn::operation_policy(&self, &str) -> core::option::Option<&ai6::directorates::m::placement::OperationPolicy>
-impl<'de> serde_core::de::Deserialize<'de> for ai6::wire::CheckIn
-pub fn ai6::wire::CheckIn::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 pub struct ai6::wire::ControlLiveness
 pub ai6::wire::ControlLiveness::failed_back: u64
 pub ai6::wire::ControlLiveness::heartbeat: f64
@@ -20601,6 +20743,7 @@ pub ai6::wire::MissionRun::evidence: alloc::vec::Vec<ai6::directorates::registry
 pub ai6::wire::MissionRun::evidence_flags: alloc::vec::Vec<ai6::directorates::registry::runs::EvidenceFlag>
 pub ai6::wire::MissionRun::final_report: core::option::Option<alloc::string::String>
 pub ai6::wire::MissionRun::handle: core::option::Option<alloc::string::String>
+pub ai6::wire::MissionRun::input: core::option::Option<ai6::directorates::registry::runs::RunInput>
 pub ai6::wire::MissionRun::last_activity_at: core::option::Option<f64>
 pub ai6::wire::MissionRun::loadouts: alloc::vec::Vec<ai6::directorates::registry::runs::RanLoadout>
 pub ai6::wire::MissionRun::lost: core::option::Option<alloc::string::String>
@@ -21191,6 +21334,12 @@ pub ai6::PairingAction::Invite(ai6::station::pairing_wire::PairingInviteRequest)
 pub ai6::PairingAction::ShowPin
 pub ai6::PairingAction::Status
 pub ai6::PairingAction::SubmitCode(ai6::station::pairing_wire::PairingSubmitRequest)
+pub enum ai6::PairingReply
+pub ai6::PairingReply::Device(ai6::station::pairing_wire::PairingDevice)
+pub ai6::PairingReply::Invitation(ai6::station::pairing_wire::PairingInvitation)
+pub ai6::PairingReply::Pin(ai6::station::pairing_wire::PairingShownPin)
+pub ai6::PairingReply::Status(alloc::boxed::Box<ai6::station::pairing_wire::PairingStatus>)
+pub ai6::PairingReply::Submitted(ai6::station::pairing_wire::PairingSubmitted)
 #[non_exhaustive] pub enum ai6::PanelRefusal
 pub ai6::PanelRefusal::NoAgent
 pub ai6::PanelRefusal::NoAgent::seat: alloc::string::String
@@ -23545,10 +23694,12 @@ pub ai6::Evidence::at: f64
 pub ai6::Evidence::collected: core::option::Option<ai6::directorates::registry::runs::Collected>
 pub ai6::Evidence::deliverable: ai6::directorates::m::deliverables::Deliverable
 pub ai6::Evidence::detail: alloc::string::String
+pub ai6::Evidence::older_than_input: core::option::Option<f64>
 pub ai6::Evidence::prior: bool
 pub ai6::Evidence::result: ai6::directorates::registry::runs::ProbeResult
 pub ai6::Evidence::run: core::option::Option<alloc::string::String>
 impl ai6::directorates::registry::runs::Evidence
+pub fn ai6::directorates::registry::runs::Evidence::dated(self, core::option::Option<f64>, &ai6::directorates::registry::runs::RunRecord) -> Self
 pub fn ai6::directorates::registry::runs::Evidence::freshness(&self, &ai6::directorates::registry::runs::RunRecord) -> ai6::directorates::registry::runs::Freshness
 pub fn ai6::directorates::registry::runs::Evidence::new(ai6::directorates::m::deliverables::Deliverable, ai6::directorates::registry::runs::ProbeResult, impl core::convert::Into<alloc::string::String>, f64) -> Self
 pub fn ai6::directorates::registry::runs::Evidence::produced_by(self, impl core::convert::Into<alloc::string::String>, f64, f64) -> Self
@@ -23727,6 +23878,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::acknowledge_charge(&sel
 pub fn ai6::directorates::registry::store::FileRegistry::charge(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::store::FileRegistry::leave_resource_note(&self, &str, &str, ai6::directorates::registry::control_note::ResourceNote) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::store::FileRegistry::send_charge_message(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
@@ -24644,6 +24796,7 @@ pub fn ai6::directorates::registry::runs::NewRunBuilder::comments_through(self, 
 pub fn ai6::directorates::registry::runs::NewRunBuilder::compacted_to(self, core::option::Option<u64>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::exposure(self, alloc::vec::Vec<ai6::directorates::medical::exposure::Exposure>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::handle(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::runs::NewRunBuilder::input(self, ai6::directorates::registry::runs::RunInput) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::launch(self, ai6::directorates::registry::runs::RunLaunch) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::loadouts(self, alloc::vec::Vec<ai6::directorates::registry::runs::RanLoadout>) -> Self
 pub fn ai6::directorates::registry::runs::NewRunBuilder::number(self, u32, core::option::Option<alloc::string::String>) -> Self
@@ -24798,7 +24951,7 @@ pub ai6::OverlaySkill::path: alloc::string::String
 pub struct ai6::PairingAnswer
 pub ai6::PairingAnswer::error: core::option::Option<alloc::string::String>
 pub ai6::PairingAnswer::id: alloc::string::String
-pub ai6::PairingAnswer::payload: core::option::Option<ai6_api::opaque_json::OpaqueJson>
+pub ai6::PairingAnswer::payload: core::option::Option<ai6::station::pairing_wire::PairingReply>
 pub ai6::PairingAnswer::station_id: alloc::string::String
 pub ai6::PairingAnswer::status: u16
 pub struct ai6::PairingDevice
@@ -24855,6 +25008,9 @@ pub ai6::PairingStatus::station_id: alloc::string::String
 pub struct ai6::PairingSubmitRequest
 pub ai6::PairingSubmitRequest::pin: alloc::string::String
 pub ai6::PairingSubmitRequest::slot: core::option::Option<u8>
+pub struct ai6::PairingSubmitted
+pub ai6::PairingSubmitted::station_id: alloc::string::String
+pub ai6::PairingSubmitted::submitted: bool
 #[non_exhaustive] pub struct ai6::PanelCandidate
 pub ai6::PanelCandidate::id: alloc::string::String
 pub ai6::PanelCandidate::models: alloc::collections::btree::set::BTreeSet<alloc::string::String>
@@ -25656,6 +25812,11 @@ pub const ai6::directorates::m::identity::RunId::KINDS: guatiao::value::convert:
 pub fn ai6::directorates::m::identity::RunId::from_value(&guatiao::value::value::Value) -> core::result::Result<Self, guatiao::value::convert::MapError>
 impl guatiao::value::convert::ToValue for ai6::directorates::m::identity::RunId
 pub fn ai6::directorates::m::identity::RunId::to_value_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::value::error::ValueError>
+#[non_exhaustive] pub struct ai6::RunInput
+pub ai6::RunInput::definition: alloc::string::String
+pub ai6::RunInput::sweep: core::option::Option<ai6::directorates::registry::brief_data::OriginSweep>
+impl ai6::directorates::registry::runs::RunInput
+pub fn ai6::directorates::registry::runs::RunInput::new(impl core::convert::Into<alloc::string::String>, core::option::Option<ai6::directorates::registry::brief_data::OriginSweep>) -> Self
 #[non_exhaustive] pub struct ai6::RunLaunch
 pub ai6::RunLaunch::agent: core::option::Option<alloc::string::String>
 pub ai6::RunLaunch::clearance: core::option::Option<alloc::string::String>
@@ -25769,6 +25930,7 @@ pub ai6::RunRecord::exposure: alloc::vec::Vec<ai6::directorates::medical::exposu
 pub ai6::RunRecord::fence: u64
 pub ai6::RunRecord::handle: core::option::Option<alloc::string::String>
 pub ai6::RunRecord::id: alloc::string::String
+pub ai6::RunRecord::input: core::option::Option<ai6::directorates::registry::runs::RunInput>
 pub ai6::RunRecord::last_activity_at: core::option::Option<f64>
 pub ai6::RunRecord::launch: core::option::Option<ai6::directorates::registry::runs::RunLaunch>
 pub ai6::RunRecord::lease_expires: f64
@@ -25796,6 +25958,7 @@ pub ai6::RunRecord::window: core::option::Option<alloc::string::String>
 impl ai6::directorates::registry::runs::RunRecord
 pub fn ai6::directorates::registry::runs::RunRecord::coverage_start(&self) -> core::option::Option<f64>
 pub fn ai6::directorates::registry::runs::RunRecord::evidence_flags(&self) -> alloc::vec::Vec<ai6::directorates::registry::runs::EvidenceFlag>
+pub fn ai6::directorates::registry::runs::RunRecord::input_given(&self) -> core::option::Option<f64>
 pub fn ai6::directorates::registry::runs::RunRecord::leased_at(&self, f64) -> bool
 pub fn ai6::directorates::registry::runs::RunRecord::takes_verdict(&self) -> core::result::Result<(), ai6::directorates::registry::runs::RunError>
 pub struct ai6::RunRecordFile
@@ -26393,6 +26556,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::acknowledge_charge(&self, 
 pub fn ai6::directorates::registry::sql::SqlRegistry::charge(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::charges(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::charges::ChargeRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::claim_charge(&self, &str, &str, &str, core::time::Duration) -> core::result::Result<ai6::directorates::registry::charges::ChargeRecord, ai6::directorates::registry::charges::ChargeError>
+pub fn ai6::directorates::registry::sql::SqlRegistry::leave_resource_note(&self, &str, &str, ai6::directorates::registry::control_note::ResourceNote) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::request_charge_wake(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::restart_charge(&self, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeWake, ai6::directorates::registry::charges::ChargeError>
 pub fn ai6::directorates::registry::sql::SqlRegistry::send_charge_message(&self, &str, &str, &str) -> core::result::Result<ai6::directorates::registry::charges::ChargeControl, ai6::directorates::registry::charges::ChargeError>
@@ -26788,6 +26952,7 @@ pub struct ai6::StationConfigBuilder(_)
 impl ai6::station::server::StationConfigBuilder
 pub fn ai6::station::server::StationConfigBuilder::account_homes(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ai6::station::server::StationConfigBuilder::account_login(self, impl ai6::AccountLogin + 'static) -> Self
+pub fn ai6::station::server::StationConfigBuilder::bootstrap(self, ai6::bootstrap::Located<ai6::bootstrap::Bootstrap>) -> Self
 pub fn ai6::station::server::StationConfigBuilder::bootstrap_refusals(self, alloc::vec::Vec<ai6::directorates::m::placement::Degradation>) -> Self
 pub fn ai6::station::server::StationConfigBuilder::config_poll(self, core::time::Duration) -> Self
 pub fn ai6::station::server::StationConfigBuilder::headquarters_lease(self, core::time::Duration) -> Self
@@ -26870,8 +27035,6 @@ pub fn ai6::directorates::registry::store::StationRecord::check_in(&self) -> &ai
 pub fn ai6::directorates::registry::store::StationRecord::into_check_in(self) -> ai6::wire::CheckIn
 pub fn ai6::directorates::registry::store::StationRecord::seen(&self) -> f64
 pub fn ai6::directorates::registry::store::StationRecord::station(&self) -> &str
-impl serde_core::ser::Serialize for ai6::directorates::registry::store::StationRecord
-pub fn ai6::directorates::registry::store::StationRecord::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::registry::store::StationRecord
 pub fn ai6::directorates::registry::store::StationRecord::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 #[non_exhaustive] pub struct ai6::StationReport
