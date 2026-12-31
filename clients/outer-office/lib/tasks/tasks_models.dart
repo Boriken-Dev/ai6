@@ -3,6 +3,9 @@ import 'package:flutter/foundation.dart';
 import '../main.dart';
 import '../shell/attention_summary.dart';
 import '../shell/missions_board.dart';
+import '../wire/enums.g.dart';
+
+export '../wire/enums.g.dart' show ConfirmStatus;
 
 /// Through which door a Mission was queued, as `GET /v1/missions?via=` takes it.
 enum QueuedVia {
@@ -160,26 +163,12 @@ class AssistantProposal {
   final double? expiresAt;
 }
 
-/// What a Confirm came to.
-enum ConfirmStatus {
-  done,
-  held,
-  failed,
-  changed;
-
-  static ConfirmStatus named(Object? word) => switch (word) {
-    'done' => done,
-    'held' => held,
-    'changed' => changed,
-    _ => failed,
-  };
-}
-
 /// The answer to `POST /v1/user/assistant/proposals/{id}/confirm`.
 @immutable
 class ProposalConfirmed {
   const ProposalConfirmed({
     required this.status,
+    this.word = '',
     required this.proposal,
     this.result,
     this.secret,
@@ -188,6 +177,7 @@ class ProposalConfirmed {
   factory ProposalConfirmed.fromJson(Map<String, dynamic> json) =>
       ProposalConfirmed(
         status: ConfirmStatus.named(json['status']),
+        word: json['status'] as String? ?? '',
         proposal: AssistantProposal.fromJson(
           json['proposal'] as Map<String, dynamic>,
         ),
@@ -195,7 +185,9 @@ class ProposalConfirmed {
         secret: json['secret'] as String?,
       );
 
-  final ConfirmStatus status;
+  /// `null` for an outcome this app does not know, which reads as [word].
+  final ConfirmStatus? status;
+  final String word;
 
   /// The new card when [status] is `changed`.
   final AssistantProposal proposal;

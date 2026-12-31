@@ -1,6 +1,7 @@
 //! Outer Office's models of what the gateway serves, written from the guatiao schemas of the shapes
 //! in [`crate::wire`]: `clients/outer-office/lib/wire/*.g.dart`, one file for the board, one for
-//! Missions and one for Stations, and beside them the table of the app's pages and the vocabularies.
+//! Missions and one for Stations, and beside them the table of the app's pages, the vocabularies and
+//! the enums the app must know when it is built.
 //!
 //! A shape's object is a Dart class with a `fromJson`; an object inside it is a class of its own,
 //! named for the one that holds it and the field. A schema that says nothing of a value's kind
@@ -13,8 +14,12 @@ use guatiao::schema::{FieldRef, KindRef, SchemaDoc, SchemaRef};
 use guatiao::{Schema, Value};
 
 use crate::wire::app_routes::{self, Kind, Page};
-use crate::wire::vocabularies::vocabularies;
-use crate::wire::{BoardMission, BoardOperation, BoardQueueEntry, BoardRun, StationBoard};
+use crate::wire::assistant_events::{LinkStatus, PermissionMode, PermissionVerdict};
+use crate::wire::assistant_proposals::ProposalConfirmStatus;
+use crate::wire::vocabularies::{vocabularies, words_of};
+use crate::wire::{
+    Attention, BoardMission, BoardOperation, BoardQueueEntry, BoardRun, StationBoard,
+};
 
 /// Where the models are written, from the repository's root.
 pub const DIR: &str = "clients/outer-office/lib/wire";
@@ -72,6 +77,7 @@ pub fn generated() -> Result<Vec<(String, String)>, String> {
     let mut all = models()?;
     all.push((format!("{DIR}/app_routes.g.dart"), route_table()));
     all.push((format!("{DIR}/vocabularies.g.dart"), words()?));
+    all.push((format!("{DIR}/enums.g.dart"), enums()?));
     Ok(all)
 }
 
@@ -101,6 +107,114 @@ fn words() -> Result<String, String> {
          const bundledVocabulariesJson = {};\n",
         raw(&json)?
     ))
+}
+
+/// A Dart enum of the words of `T`, spelled as the gateway spells them. A word this version does
+/// not know is read as `unknown`, when the gateway says what it is to be taken for.
+fn word_enum<T: Schema>(name: &str, about: &str, unknown: Option<&str>) -> Result<String, String> {
+    let words = words_of::<T>().map_err(|error| error.to_string())?;
+    let values: Vec<String> = words
+        .iter()
+        .map(|word| format!("  {}('{word}')", camel(word)))
+        .collect();
+    let (named, otherwise) = match unknown {
+        Some(word) => (
+            format!(
+                "  /// The value the gateway spells [word]: null for none, [{0}] for one this\n  \
+                 /// version does not know.\n  \
+                 static {name}? named(Object? word) {{\n    if (word == null) return null;\n",
+                camel(word)
+            ),
+            camel(word),
+        ),
+        None => (
+            format!(
+                "  /// The value the gateway spells [word], or null for none and for one this version\n  \
+                 /// does not know.\n  \
+                 static {name}? named(Object? word) {{\n"
+            ),
+            "null".to_owned(),
+        ),
+    };
+    Ok(format!(
+        "\n/// {about}\nenum {name} {{\n{};\n\n  const {name}(this.wire);\n\n  \
+         /// The gateway's spelling.\n  final String wire;\n\n{named}    \
+         for (final value in values) {{\n      if (value.wire == word) return value;\n    }}\n    \
+         return {otherwise};\n  }}\n}}\n",
+        values.join(",\n")
+    ))
+}
+
+/// The permission modes, each with what the gateway lets through under it.
+fn permission_modes() -> Result<String, String> {
+    let values: Vec<String> = PermissionMode::ALL
+        .iter()
+        .map(|mode| {
+            let kinds: Vec<String> = mode
+                .lets_through()
+                .iter()
+                .map(|kind| format!("'{kind}'"))
+                .collect();
+            format!(
+                "  {}('{}', {{{}}}, PermissionVerdict.{})",
+                camel(mode.id()),
+                mode.id(),
+                kinds.join(", "),
+                camel(&ai6_diptel::word_of(&mode.otherwise()))
+            )
+        })
+        .collect();
+    let order: Vec<String> = PermissionMode::MOST_ASKING_FIRST
+        .iter()
+        .map(|mode| camel(mode.id()))
+        .collect();
+    Ok(format!(
+        "\n/// How an own agent's requests to use a tool are answered.\nenum PermissionMode {{\n{};\n\n  \
+         const PermissionMode(this.wire, this.letsThrough, this.otherwise);\n\n  \
+         /// The gateway's spelling.\n  final String wire;\n\n  \
+         /// The kinds of tool, in ACP's words, let through without asking.\n  \
+         final Set<String> letsThrough;\n\n  \
+         /// What a request for any other kind gets.\n  final PermissionVerdict otherwise;\n\n  \
+         /// What a request for a tool of [kind] gets.\n  \
+         PermissionVerdict answers(String? kind) =>\n      \
+         letsThrough.contains(kind) ? PermissionVerdict.allow : otherwise;\n\n  \
+         /// Every mode, the one that asks the most before the agent acts first.\n  \
+         static const mostAskingFirst = [{}];\n\n  \
+         /// The mode the gateway spells [word], or null for none and for one this version does not\n  \
+         /// know.\n  \
+         static PermissionMode? named(Object? word) {{\n    \
+         for (final value in values) {{\n      if (value.wire == word) return value;\n    }}\n    \
+         return null;\n  }}\n}}\n",
+        values.join(",\n"),
+        order.join(", ")
+    ))
+}
+
+/// The enums the app must know when it is built.
+fn enums() -> Result<String, String> {
+    let mut out = format!("// Generated from the enums of crates/ai6/src/wire; {WRITTEN_BY}");
+    out.push_str(&word_enum::<PermissionVerdict>(
+        "PermissionVerdict",
+        "What a permission mode does with a request to use a tool.",
+        None,
+    )?);
+    out.push_str(&permission_modes()?);
+    out.push_str(&word_enum::<LinkStatus>(
+        "LinkStatus",
+        "Whether an own agent can be reached, as the gateway says it.",
+        None,
+    )?);
+    out.push_str(&word_enum::<Attention>(
+        "Attention",
+        "What an item or a Run is for the person: it waits for them, or it is worth their look.",
+        Some("worth_a_look"),
+    )?);
+    out.push_str(&word_enum::<ProposalConfirmStatus>(
+        "ConfirmStatus",
+        "What a Confirm of an outside assistant's proposal came to.",
+        None,
+    )?);
+    Ok(out)
 }
 
 fn dart_words(words: &[&str]) -> String {
@@ -510,6 +624,25 @@ mod tests {
             .find(|(path, _)| path.ends_with(file))
             .unwrap()
             .1
+    }
+
+    #[test]
+    fn the_enums_are_the_words_of_their_rust_enums() {
+        assert_eq!(
+            words_of::<PermissionMode>().unwrap(),
+            PermissionMode::ALL.map(PermissionMode::id)
+        );
+        let enums = dart_of("enums.g.dart");
+        for line in [
+            "  plan('plan', {'read', 'search', 'think'}, PermissionVerdict.refuse),",
+            "  fullAccess('full_access', {}, PermissionVerdict.allow);",
+            "  static const mostAskingFirst = [plan, manual, auto, fullAccess];",
+            "  needsPerson('needs_person'),",
+            "    return worthALook;",
+            "  changed('changed');",
+        ] {
+            assert!(enums.contains(line), "{line}\n{enums}");
+        }
     }
 
     #[test]

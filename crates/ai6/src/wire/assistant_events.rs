@@ -40,6 +40,58 @@ impl PermissionMode {
             Self::FullAccess => "full_access",
         }
     }
+
+    /// Every mode, in the order a person is offered them.
+    pub const ALL: [Self; 4] = [Self::Manual, Self::Plan, Self::Auto, Self::FullAccess];
+
+    /// Every mode, the one that asks the most before the agent acts first.
+    pub const MOST_ASKING_FIRST: [Self; 4] =
+        [Self::Plan, Self::Manual, Self::Auto, Self::FullAccess];
+
+    // The gateway answers a relayed request by these, and Outer Office, generated from them,
+    // the request of an agent it speaks to itself.
+
+    /// The kinds of tool, in ACP's words, that this mode lets through without asking.
+    #[must_use]
+    pub const fn lets_through(self) -> &'static [&'static str] {
+        match self {
+            Self::Manual | Self::FullAccess => &[],
+            Self::Plan => &["read", "search", "think"],
+            // A fetch sends the machine's data out, so Plan refuses it and Auto does not ask.
+            Self::Auto => &["read", "search", "think", "fetch", "edit"],
+        }
+    }
+
+    /// What a request for any other kind of tool gets.
+    #[must_use]
+    pub const fn otherwise(self) -> PermissionVerdict {
+        match self {
+            Self::Manual | Self::Auto => PermissionVerdict::Ask,
+            Self::Plan => PermissionVerdict::Refuse,
+            Self::FullAccess => PermissionVerdict::Allow,
+        }
+    }
+
+    /// What a request for a tool of `kind` gets.
+    #[must_use]
+    pub fn answers(self, kind: Option<&str>) -> PermissionVerdict {
+        match kind {
+            Some(kind) if self.lets_through().contains(&kind) => PermissionVerdict::Allow,
+            _ => self.otherwise(),
+        }
+    }
+}
+
+/// What a permission mode does with an agent's request to use a tool.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, guatiao::ToValue, guatiao::Schema,
+)]
+#[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
+pub enum PermissionVerdict {
+    Allow,
+    Refuse,
+    Ask,
 }
 
 /// Whether the agent a conversation runs on can be reached now, as the gateway says it.

@@ -249,6 +249,8 @@ class OwnAgentControls extends StatelessWidget {
     final tokens = OoTokens.of(context);
     final theme = Theme.of(context);
     final mode = controller.permissionMode;
+    final unknown = controller.unknownPermissionMode;
+    final chosen = unknown == null ? mode : null;
     final options = controller.agentOptions;
     final shown = pickers(options);
     final haveModel = shown.any(
@@ -276,7 +278,7 @@ class OwnAgentControls extends StatelessWidget {
                 for (final choice in PermissionMode.values)
                   ChoiceChip(
                     key: ValueKey('mode-${choice.wire}'),
-                    selected: choice == mode,
+                    selected: choice == chosen,
                     visualDensity: VisualDensity.compact,
                     avatar: choice == PermissionMode.fullAccess
                         ? Icon(
@@ -294,7 +296,7 @@ class OwnAgentControls extends StatelessWidget {
                     side: choice == PermissionMode.fullAccess
                         ? BorderSide(color: tokens.warning)
                         : null,
-                    onSelected: choice == mode
+                    onSelected: choice == chosen
                         ? null
                         : (_) => controller.setPermissionMode(choice),
                   ),
@@ -302,10 +304,10 @@ class OwnAgentControls extends StatelessWidget {
             ),
           ),
           Text(
-            permissionModeMeaning(mode),
+            unknown ?? permissionModeMeaning(mode),
             key: const ValueKey('permission-mode-meaning'),
             style: theme.textTheme.bodySmall?.copyWith(
-              color: mode == PermissionMode.fullAccess
+              color: chosen == PermissionMode.fullAccess
                   ? tokens.warning
                   : tokens.muted,
             ),

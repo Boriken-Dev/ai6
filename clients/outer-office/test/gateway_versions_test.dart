@@ -6,11 +6,15 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/access/access_api.dart';
+import 'package:outer_office/assistant/assistant_panel.dart';
 import 'package:outer_office/assistant/assistant_view.dart';
+import 'package:outer_office/controls/mission_actions.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/routes/oo_router.dart';
 import 'package:outer_office/shell/oo_shell.dart';
+import 'package:outer_office/tasks/tasks_models.dart';
+import 'package:outer_office/wire/vocabularies.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// The Operation actions the gateway's own access rules declare.
@@ -230,6 +234,55 @@ void main() {
       expect(_block(newer, [newer]), isNull);
       await board.logout();
       expect(_block(newer, [newer]), isNotNull, reason: 'signed out of it');
+    });
+
+    test('a state the gateway lets a control take enables it here', () async {
+      String? resume(String state) => missionControls(
+        state: state,
+        permitted: true,
+      ).singleWhere((option) => option.action == 'resume').unavailable;
+      expect(resume('hibernating'), isNotNull);
+      expect(resume('parked'), isNull);
+      final gateway = _Gateway({
+        '/v1/user/schemas': {
+          'type': 'object',
+          'properties': {
+            'resume_states': {
+              'type': 'string',
+              'enum': ['parked', 'hibernating'],
+            },
+            'report_filers': {
+              'type': 'string',
+              'enum': ['person', 'drone'],
+              'x-enum-labels': {'person': 'A person', 'drone': 'A drone'},
+            },
+          },
+        },
+      });
+      final board = await gateway.signIn();
+      expect(resume('hibernating'), isNull);
+      expect(Vocabularies.current.reportFilers.label('drone'), 'A drone');
+      await board.logout();
+      expect(resume('hibernating'), isNotNull, reason: 'signed out of it');
+      expect(Vocabularies.current.reportFilers.label('probe'), 'A probe');
+    });
+
+    test('a status or an outcome it does not know is said as it came', () {
+      expect(proposalStatus('archived').word, 'archived');
+      expect(proposalStatus('pending').word, 'Waiting for you');
+      final confirmed = ProposalConfirmed.fromJson({
+        'status': 'deferred',
+        'proposal': {
+          'id': 'p',
+          'origin': {'kind': 'key', 'id': 'k'},
+          'card': <String, Object?>{},
+          'exposed': false,
+          'status': 'pending',
+          'digest': 'd',
+        },
+      });
+      expect(confirmed.status, isNull);
+      expect(confirmed.word, 'deferred');
     });
 
     testWidgets(

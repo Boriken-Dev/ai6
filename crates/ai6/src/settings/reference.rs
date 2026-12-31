@@ -574,6 +574,7 @@ mod tests {
                 "clients/outer-office/lib/wire/station.g.dart",
                 "clients/outer-office/lib/wire/app_routes.g.dart",
                 "clients/outer-office/lib/wire/vocabularies.g.dart",
+                "clients/outer-office/lib/wire/enums.g.dart",
             ]
         );
     }
