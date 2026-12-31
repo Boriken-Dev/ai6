@@ -37,7 +37,7 @@ use crate::directorates::registry::sealed::{SealedCopy, SealedExpect, SealedReco
 
 pub(super) const STATION_PREFIX: &str = "secret-station/";
 pub(super) const COPY: &str = "cert";
-const PREV_COPY: &str = "cert.prev";
+pub(super) const PREV_COPY: &str = "cert.prev";
 
 pub(super) fn decode_copy(record: &SealedRecord, copy_key: &str) -> Option<StationCertificate> {
     let copy = record.copies.get(copy_key)?;
@@ -45,7 +45,7 @@ pub(super) fn decode_copy(record: &SealedRecord, copy_key: &str) -> Option<Stati
     StationCertificate::from_json(&text)
 }
 
-fn encode_copy(certificate: &StationCertificate) -> SealedCopy {
+pub(super) fn encode_copy(certificate: &StationCertificate) -> SealedCopy {
     SealedCopy {
         key: String::new(),
         sealed: base64_text(certificate.to_json().as_bytes()),

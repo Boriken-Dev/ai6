@@ -240,7 +240,8 @@ charge are told (`health`, flag `certificate-due`) and ask for a new one with
 The Station that holds M's key signs it at its next check-in: the same name, keys and purposes, the
 Station's prompt key, a higher serial and as long a life as before, but never longer than M's own
 certificate. It publishes it in the Registry, where the Station takes it by itself, also when the old
-one has ended. A Station that is unknown, or whose certificate is revoked, gets none.
+one has ended. A Station that is unknown, or whose certificate is revoked, gets none, and none is
+signed for a certificate from before a revoked one.
 
 The audit log has `station.certificate.renew` for the ask, then `station.certificate.renewed` with
 the serial, or `station.certificate.not-renewed` with why.
@@ -252,8 +253,9 @@ This is **renewal** with the Station's **same keys** (`sealing.key`, `sealing.si
 Station at a time.
 
 > **Compromised key:** this procedure does **not** rotate keys. A Station whose sealing or signing
-> key is compromised needs new keys (revoke the affected serial first, then provision new keys; key
-> replacement is not covered by `rotate-station` yet).
+> key is compromised needs new keys (revoke the serial it uses now first, with `--force`: a renewal
+> keeps the keys, so an earlier serial alone does not shut it out, and `revoke` says so; then
+> provision new keys; key replacement is not covered by `rotate-station` yet).
 
 1. Upgrade Universal Exports first. It must provide the Station-proof-only
    `GET /v1/station/credential` route, which verifies the candidate and audits a Station and serial

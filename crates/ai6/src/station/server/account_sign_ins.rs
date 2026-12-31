@@ -686,18 +686,12 @@ impl Run<'_> {
     fn sign_in(&self, plan: &Plan) -> Result<(), String> {
         let desk = &self.state.station.credentials.accounts;
         let root = desk.homes()?;
-        let home = std::fs::create_dir_all(&root)
-            .and_then(|()| {
-                tempfile::Builder::new()
-                    .prefix(HOME_PREFIX)
-                    .tempdir_in(&root)
-            })
-            .map_err(|error| {
-                format!(
-                    "a folder for the sign-in could not be made: {}",
-                    error.kind()
-                )
-            })?;
+        let home = sign_in_home(&root).map_err(|error| {
+            format!(
+                "a folder for the sign-in could not be made: {}",
+                error.kind()
+            )
+        })?;
         let inputs = ChosenSettings::from_value(&self.order.inputs)
             .map_err(|_| "what the method asks first is no set of settings".to_owned())?;
         let ended = self
@@ -1020,6 +1014,18 @@ impl Run<'_> {
 }
 
 /// The account's table in its pool's record, for what the sign-in made.
+/// A folder under `root` for one sign-in, private to the Station's user as a Mission's home is.
+fn sign_in_home(root: &Path) -> std::io::Result<tempfile::TempDir> {
+    std::fs::create_dir_all(root)?;
+    let home = tempfile::Builder::new()
+        .prefix(HOME_PREFIX)
+        .tempdir_in(root)?;
+    for dir in [root, home.path()] {
+        super::accounts::private(dir)?;
+    }
+    Ok(home)
+}
+
 fn account_body(plan: &Plan, signed: &Signed, named: &[(String, String)]) -> Map {
     let mut body = Map::new();
     let Some(provided) = plan.account.provided() else {

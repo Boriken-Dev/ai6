@@ -16,7 +16,9 @@ use super::signing::{PublicKey, sign_statement};
 use super::stations::{
     COPY, STATION_PREFIX, decode_copy, publish_station_rotation, station_certificate_revision,
 };
-use super::{Certificate, PromptPublicKey, Purpose, StationCertificate, Vault, VaultError};
+use super::{
+    Certificate, PromptPublicKey, Purpose, StationCertificate, Vault, VaultError, station_subject,
+};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::{SealedCopy, SealedExpect, SealedRecord};
 use crate::wire::CertificateDue;
@@ -215,7 +217,8 @@ impl Vault {
 
     /// Signs `station` a new certificate with M's key and publishes it, the one before kept beside
     /// it: the same name, keys and purposes, the prompt key the Station states, as long a life,
-    /// within that of M's own certificate. One that has ended is renewed too; a revoked one is not.
+    /// within that of M's own certificate. One that has ended is renewed too; a revoked one, or one
+    /// from before a revoked one, is not.
     /// Returns the new serial.
     ///
     /// # Errors
@@ -242,12 +245,28 @@ impl Vault {
             .certified_station_with(station, &held, false, now, false, true)
             .map_err(refused)?;
         let old = &held.certificate;
+        // The Registry's record can be put back to a certificate from before the revoked one.
+        if let Some(revoked) = trust.last_revoked(&station_subject(station))
+            && revoked >= old.serial
+        {
+            return Err(refused(format!(
+                "its serial {revoked} is revoked, and the certificate held, {}, is from before it",
+                old.serial
+            )));
+        }
         let headquarters = old.purposes.contains(&Purpose::Headquarters);
         let prompt = stated_prompt_key(station, &record, &keys.answers).or(keys.prompt);
+        // Anyone can write the one before: it counts only when it is a certificate of this Station.
+        let previous = previous.filter(|previous| {
+            trust
+                .certified_station_with(station, previous, false, now, false, true)
+                .is_ok()
+        });
         let serial = previous
             .map_or(0, |previous| previous.certificate.serial)
             .max(old.serial)
-            + 1;
+            .checked_add(1)
+            .ok_or_else(|| refused("it has the highest serial there is".to_owned()))?;
         let until = (now + (old.not_after - old.not_before)).min(signer.certificate().not_after);
         let renewed = signer.certify_station(
             (station, &keys.sealing, &keys.answers, prompt.as_ref()),

@@ -4221,6 +4221,8 @@ fn secret_trust_command(
                 said.push_str(&format!("Wrote {}\n", out.display()));
             }
             if let Some((opened, writer)) = target {
+                let goes_on =
+                    station_rotation::still_certified(opened.registry.as_ref(), &subject, serial)?;
                 station_rotation::publish_revocation_audited(
                     opened.registry.as_ref(),
                     &opened.identity_dir,
@@ -4231,6 +4233,7 @@ fn secret_trust_command(
                 said.push_str(&format!(
                     "Stored the revocation of {subject}'s serial {serial} in the Registry\n"
                 ));
+                said.push_str(&goes_on.unwrap_or_default());
             }
             if said.is_empty() {
                 said = format!("{}\n", revocation.to_json());

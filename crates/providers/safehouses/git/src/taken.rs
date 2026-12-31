@@ -31,7 +31,7 @@ const HELD_MOST: usize = 256;
 /// An object directory with nothing of its own at first, which reads those of its stores. It is
 /// removed when dropped.
 pub(crate) struct Taken {
-    /// With a name nobody can guess and no one else can write.
+    /// For the user of this process alone: it reads a checkout that may be private.
     dir: tempfile::TempDir,
     stores: usize,
     /// Whether the last store's files are on another file system, where none gets a second name.
@@ -48,8 +48,11 @@ pub(crate) struct Taken {
 
 impl Taken {
     pub(crate) fn new(run: &Runner) -> Result<Self, Failure> {
-        let dir = tempfile::Builder::new()
-            .prefix("ai6-taken-")
+        let mut folder = tempfile::Builder::new();
+        folder.prefix("ai6-taken-");
+        #[cfg(unix)]
+        folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+        let dir = folder
             .tempdir()
             .map_err(|error| fail(&std::env::temp_dir(), error))?;
         let info = dir.path().join("info");
