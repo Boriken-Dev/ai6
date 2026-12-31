@@ -1301,6 +1301,58 @@ pub fn run_leases(
     Ok(notices)
 }
 
+/// Renews `reference`'s login now because its provider refused it with `why`. One that nothing
+/// here can renew, or that a renewal leaves as it was, is marked as needing a person; a renewal
+/// that fails counts as one of the round's. Nothing is done while the login already needs a
+/// person, waits after a failure, or is leased to another Station.
+///
+/// # Errors
+///
+/// When the Registry cannot be read or written.
+#[allow(clippy::too_many_arguments)]
+pub fn renew_refused(
+    vault: &Vault,
+    reference: &AccountRef,
+    account: &Account,
+    renewer: &dyn LoginRenewer,
+    scratch: &Path,
+    limits: &AccountLimits,
+    why: &str,
+    now: f64,
+) -> io::Result<Vec<LoginNotice>> {
+    let renewable = renewer.can_renew(account);
+    let mut taken = false;
+    vault.registry().change_login(reference, &mut |state| {
+        taken = false;
+        if let Some(state) = state
+            && state.needs_person.is_none()
+            && state.next_try.is_none_or(|next| next <= now)
+            && state.leased_at(now).is_none()
+        {
+            state.lease = Some(RenewalLease {
+                station: vault.station().to_owned(),
+                until: now + limits.renew_lease.0.as_secs_f64(),
+            });
+            taken = true;
+        }
+    })?;
+    if !taken {
+        return Ok(Vec::new());
+    }
+    let refused =
+        |how: &str| Outcome::Lost(format!("the service refuses the login ({why}), {how}"));
+    let outcome = if renewable {
+        let timeout = limits.renew_timeout.0.min(limits.renew_lease.0);
+        match renew_once(vault, reference, account, renewer, scratch, timeout, now) {
+            Outcome::Unchanged { .. } => refused("and a renewal left it as it was"),
+            other => other,
+        }
+    } else {
+        refused("and nothing here can renew it")
+    };
+    settle(vault, reference, outcome, limits, now)
+}
+
 /// What one renewal came to.
 enum Outcome {
     Renewed,

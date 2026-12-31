@@ -313,7 +313,60 @@ backend_tests!(
     one_with_no_way_to_renew_is_left_with_a_warning,
     a_planted_login_appears_in_no_row_notice_error_or_debug,
     a_lease_and_a_wait_after_a_failure_follow_the_registry_s_clock_not_the_station_s,
+    a_refused_login_is_renewed_at_once_and_marked_when_a_renewal_leaves_it,
 );
+
+fn a_refused_login_is_renewed_at_once_and_marked_when_a_renewal_leaves_it(store: &dyn Store) {
+    /// A renewal that succeeds and changes nothing.
+    struct Still;
+    impl LoginRenewer for Still {
+        fn renew(&self, _: &Account, _: &Path, _: Duration) -> RenewEnd {
+            RenewEnd::Success
+        }
+    }
+    let registry = store.handle();
+    let a = station(&registry, "a");
+    let root = tempfile::tempdir().unwrap();
+    let provider = Provider::new();
+    let limits = limits();
+    let account = pool_account(true);
+    let scratch = root.path().join("scratch");
+    add(&a, root.path(), NOW + 100.0, &["a"]);
+    let refused = |renewer: &dyn LoginRenewer, now: f64| {
+        renew_refused(
+            &a,
+            &reference(),
+            &account,
+            renewer,
+            &scratch,
+            &limits,
+            "status 401",
+            now,
+        )
+        .unwrap()
+    };
+
+    let notices = refused(&Rotating::new(&provider), NOW);
+    assert_eq!(notices[0].kind, NoticeKind::Renewed, "{notices:?}");
+    assert_eq!(revision(registry.as_ref()), Some(2));
+    assert_eq!(login_of(registry.as_ref()).needs_person, None);
+
+    let notices = refused(&Still, NOW + 1.0);
+    assert_eq!(notices[0].kind, NoticeKind::NeedsPerson, "{notices:?}");
+    let marked = login_of(registry.as_ref());
+    assert!(
+        marked
+            .needs_person
+            .as_deref()
+            .is_some_and(|why| why.contains("left it as it was")),
+        "{marked:?}"
+    );
+    assert_eq!(marked.lease, None);
+    assert!(
+        refused(&Still, NOW + 2.0).is_empty(),
+        "a marked login waits"
+    );
+}
 
 fn a_named_station_opens_and_a_run_home_holds_the_login(store: &dyn Store) {
     let registry = store.handle();

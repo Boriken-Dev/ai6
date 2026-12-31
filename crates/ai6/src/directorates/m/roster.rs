@@ -1049,7 +1049,7 @@ pub struct RosterSettings {
     #[schema(title = "Reports")]
     #[map(default)]
     pub reports: ReportSettings,
-    /// `[roster.usage]`: how long a reading of a pool account's usage stands.
+    /// `[roster.usage]`: how often a pool account's usage is read and how long a reading stands.
     #[schema(title = "Account usage")]
     #[map(default)]
     pub usage: UsageSettings,
@@ -1088,9 +1088,9 @@ impl Default for ModelCheckSettings {
     }
 }
 
-/// How long a reading of a pool account's usage stands: the `usage` table of the `roster` record.
-/// A Station reads an account only when something asks (a person, an Agent, or an event such as a
-/// route about to choose an account), and never on a timer.
+/// How often a pool account's usage is read and how long a reading stands: the `usage` table of
+/// the `roster` record. A Station also reads an account when something asks: a person, an Agent,
+/// or an event such as a route about to choose one.
 #[non_exhaustive]
 #[derive(
     Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
@@ -1104,12 +1104,20 @@ pub struct UsageSettings {
     #[map(default = UsageSettings::default().keep)]
     #[builder(rank = "descending")]
     pub keep: Seconds,
+    /// Seconds between the timed readings of each account a Station holds, by one Station for each
+    /// account: it frees an account whose allowance is back and finds a login the service no longer
+    /// takes. An account that can only be read during a turn is left out. 0 reads none on a timer.
+    #[schema(title = "Check each account's usage every")]
+    #[map(default = UsageSettings::default().every)]
+    #[builder(rank = "descending")]
+    pub every: Seconds,
 }
 
 impl Default for UsageSettings {
     fn default() -> Self {
         Self {
             keep: Seconds::new(60),
+            every: Seconds::new(900),
         }
     }
 }

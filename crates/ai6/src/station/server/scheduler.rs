@@ -187,8 +187,8 @@ pub(super) async fn scheduler_loop(base: DaemonState) {
             });
         }
         // What a person asked of an account's usage is answered here, and a limit another Station
-        // lifted resumes its Missions. A reading asks a harness, which may take a while: it never
-        // holds up the beat. Nothing here reads on a timer.
+        // lifted resumes its Missions, and one account due on the timer is read. A reading asks a
+        // harness, which may take a while: it never holds up the beat.
         if usage_reads::begin(&state) {
             let reading = state.clone();
             tokio::task::spawn_blocking(move || {

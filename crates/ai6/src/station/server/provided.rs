@@ -464,6 +464,7 @@ pub(super) fn held_value(
 /// # Errors
 ///
 /// Why the account could not be resolved or leased, or the provider's refusal, which names no credential.
+#[cfg(test)]
 pub(super) fn usage(
     state: &DaemonState,
     broker: &SecretBroker,
@@ -472,6 +473,18 @@ pub(super) fn usage(
     holder: &str,
     operation: Option<&str>,
 ) -> Result<coqui_acp_api::UsageReport, String> {
+    usage_or_refusal(state, broker, pool, account, holder, operation).map_err(|failed| failed.why)
+}
+
+/// The plan limits of a provided account, saying whether a failure is the service refusing its login.
+pub(super) fn usage_or_refusal(
+    state: &DaemonState,
+    broker: &SecretBroker,
+    pool: &AccountPool,
+    account: &Account,
+    holder: &str,
+    operation: Option<&str>,
+) -> Result<coqui_acp_api::UsageReport, harness_accounts::UsageFailure> {
     let name = id_of(pool, account);
     let resolved = resolve(state, pool, account)?;
     // Only an account the pool's harness takes is read.
@@ -512,7 +525,7 @@ pub(super) fn usage(
         }
     }
     let read = match failed {
-        Some(error) => Err(error),
+        Some(error) => Err(harness_accounts::UsageFailure::unread(error)),
         None => {
             let grant = resolved
                 .grant(name, provided.kind_id())
@@ -536,8 +549,11 @@ pub(super) fn usage(
         tracing::warn!("a credential lease for {holder} was not revoked: {error}");
     }
     let bytes = state.station.limits().accounts.error_bytes;
-    read.map_err(|error| scrub(&error, &values, bytes))
-        .map(|report| scrub_report(report, &values))
+    read.map_err(|failed| harness_accounts::UsageFailure {
+        why: scrub(&failed.why, &values, bytes),
+        ..failed
+    })
+    .map(|report| scrub_report(report, &values))
 }
 
 /// `report` with every one of `values` removed from every string in it (the account, the reason, the sources, and each
