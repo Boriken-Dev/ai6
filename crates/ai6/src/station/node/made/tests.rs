@@ -189,16 +189,21 @@ fn openings_at_once_read_their_secret_at_once() {
     let before = lab.given().len();
     let read = lab.door.asked.load(Ordering::SeqCst);
     lab.door.together.store(read + 4, Ordering::SeqCst);
-    std::thread::scope(|scope| {
-        let entering: Vec<_> = (0..4).map(|_| scope.spawn(|| lab.enter())).collect();
-        for entered in entering {
-            let asked = || lab.door.asked.load(Ordering::SeqCst);
-            entered
-                .join()
-                .unwrap()
-                .unwrap_or_else(|why| panic!("{why}; asked {} times, {read} before", asked()));
-        }
+    let began = Instant::now();
+    let ended: Vec<_> = std::thread::scope(|scope| {
+        let entering: Vec<_> = (0..4)
+            .map(|_| scope.spawn(|| (lab.enter(), began.elapsed())))
+            .collect();
+        entering
+            .into_iter()
+            .map(|entered| entered.join().unwrap())
+            .collect()
     });
+    let asked = lab.door.asked.load(Ordering::SeqCst);
+    assert!(
+        ended.iter().all(|(entered, _)| entered.is_ok()),
+        "{ended:?}; asked {asked} times, {read} before"
+    );
     assert_eq!(lab.given().len(), before + 4);
 }
 
