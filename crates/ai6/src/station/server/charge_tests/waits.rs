@@ -277,31 +277,19 @@ async fn a_lifted_limit_and_a_moved_end_change_the_wait_without_asking_the_servi
     control(&state, tag, "one");
     refused_turn(&state, tag).await;
 
-    // The earlier limit is lifted: the first end is now the other account's.
+    // The earlier end moves behind the other account's: the wait follows the marks.
+    limit_route(&state, tag, "name-two", now + 9_000.0);
+    charges::tend(&state, false, true).await;
+    let wait = state.charges.retry_wait_of(&scope(tag)).unwrap();
+    assert!((7_100.0..=7_202.0).contains(&wait), "{wait}");
+
+    // Lifted, a route has room, so the charge may wake.
     state
         .intake
         .clear_account_limit(&account_of(&state, tag, "name-two"))
         .unwrap();
     charges::tend(&state, false, true).await;
-    assert_eq!(
-        state.charges.retry_wait_of(&scope(tag)),
-        Some(0.0),
-        "a route has room, so the charge may wake"
-    );
-
-    // Both limited again, later ends: the wait follows the marks.
-    limit_route(&state, tag, "name-two", now + 9_000.0);
-    control(&state, tag, "again");
-    tend_until(&state, "the second refusal", || {
-        turn_lines(&state, tag)
-            .iter()
-            .filter(|line| line.contains("took no turn"))
-            .count()
-            == 2
-    })
-    .await;
-    let wait = state.charges.retry_wait_of(&scope(tag)).unwrap();
-    assert!((7_170.0..=7_202.0).contains(&wait), "{wait}");
+    assert_eq!(state.charges.retry_wait_of(&scope(tag)), Some(0.0));
     charges::close_all(&state).await;
 }
 

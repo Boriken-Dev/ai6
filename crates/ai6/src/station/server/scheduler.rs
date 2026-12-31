@@ -1729,8 +1729,13 @@ handler = \"mock-agent\"
                 .collect();
             if readable {
                 assert_eq!(masked, "refused: [redacted]", "a reason, and a Report");
+                // The Station files the last of it after the Mission's end.
+                let deadline = std::time::Instant::now() + Duration::from_secs(60);
+                while !ledger(&second).contains("tick 60") {
+                    assert!(std::time::Instant::now() < deadline, "{}", ledger(&second));
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
                 let kept = ledger(&second);
-                assert!(kept.contains("tick 60"), "{kept}");
                 assert!(!kept.contains(SECRET), "{kept}");
                 assert!(unmasked.is_empty(), "{unmasked:?}");
             } else {
