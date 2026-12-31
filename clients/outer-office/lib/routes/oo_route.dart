@@ -188,7 +188,8 @@ class OoRoute {
     final page = _named(location.path.substring(1));
     final keys = <String>[];
     final pairs = <String>[];
-    for (final pair in location.hasQuery ? location.query.split('&') : const []) {
+    for (final pair
+        in location.hasQuery ? location.query.split('&') : const []) {
       final equals = pair.indexOf('=');
       if (equals <= 0) {
         throw const FormatException('a query parameter is key=value');

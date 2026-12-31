@@ -217,10 +217,10 @@ void main() {
       agents.location,
       '/agents?q=a%2Cb%2Bc&handler=claude&handler=codex&sort=agent',
     );
-    expect(
-      OoRoute.fromLocation(Uri.parse(agents.location)).listOf('handler'),
-      ['claude', 'codex'],
-    );
+    expect(OoRoute.fromLocation(Uri.parse(agents.location)).listOf('handler'), [
+      'claude',
+      'codex',
+    ]);
     // An older link loses its search and its direction, and opens the page.
     expect(
       OoRoute.fromLocation(Uri.parse('/runs?state=working&text=x&order=desc')),

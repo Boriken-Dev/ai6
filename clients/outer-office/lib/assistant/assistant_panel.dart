@@ -385,9 +385,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
       if (!mounted && widget.images == null) return;
       pictures.addAll(found.images);
       if (mounted) {
-        setState(
-          () => _notice = refusedImagesNotice(context, found.refused),
-        );
+        setState(() => _notice = refusedImagesNotice(context, found.refused));
       }
     });
   }

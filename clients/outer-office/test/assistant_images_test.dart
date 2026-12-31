@@ -142,27 +142,38 @@ Future<(FakeChannel, FakePicker)> showPanel(
 }
 
 void main() {
-  test('a picture is sent without its text chunks, and only pictures are', () async {
-    // A chunk naming where the picture was taken, before the end chunk.
-    final chunk = [
-      0, 0, 0, 7, ...ascii.encode('tEXt'), ...ascii.encode('GPS\u0000lat'),
-      0, 0, 0, 0,
-    ];
-    final tagged = Uint8List.fromList([
-      ...png.sublist(0, png.length - 12),
-      ...chunk,
-      ...png.sublist(png.length - 12),
-    ]);
-    final found = await imagesToSend([
-      FakeFile('20261231_home.png', tagged),
-      FakeFile('plan.pdf', ascii.encode('%PDF-1.7')),
-    ]);
-    expect(found.images.single.mediaType, 'image/png');
-    expect(found.images.single.bytes, png);
-    expect(found.refused, [
-      (name: 'plan.pdf', why: PictureUnfit.notAPicture),
-    ]);
-  });
+  test(
+    'a picture is sent without its text chunks, and only pictures are',
+    () async {
+      // A chunk naming where the picture was taken, before the end chunk.
+      final chunk = [
+        0,
+        0,
+        0,
+        7,
+        ...ascii.encode('tEXt'),
+        ...ascii.encode('GPS\u0000lat'),
+        0,
+        0,
+        0,
+        0,
+      ];
+      final tagged = Uint8List.fromList([
+        ...png.sublist(0, png.length - 12),
+        ...chunk,
+        ...png.sublist(png.length - 12),
+      ]);
+      final found = await imagesToSend([
+        FakeFile('20261231_home.png', tagged),
+        FakeFile('plan.pdf', ascii.encode('%PDF-1.7')),
+      ]);
+      expect(found.images.single.mediaType, 'image/png');
+      expect(found.images.single.bytes, png);
+      expect(found.refused, [
+        (name: 'plan.pdf', why: PictureUnfit.notAPicture),
+      ]);
+    },
+  );
 
   testWidgets('a picture over the edge is scaled down before it is sent', (
     tester,

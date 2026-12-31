@@ -107,7 +107,10 @@ void main() {
     File('${root.path}/fonts.sha256')
         .writeAsStringSync('${'d' * 64}  notosans/v1/slice.woff2\n');
     final file = cdn.fontFiles('${root.path}/fonts.sha256').single;
-    expect(file.url.toString(), 'https://fonts.gstatic.com/s/notosans/v1/slice.woff2');
+    expect(
+      file.url.toString(),
+      'https://fonts.gstatic.com/s/notosans/v1/slice.woff2',
+    );
     expect(file.sha256, 'd' * 64);
   });
 

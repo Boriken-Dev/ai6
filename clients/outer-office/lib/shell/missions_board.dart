@@ -435,7 +435,8 @@ class MissionCard extends StatelessWidget {
     final line = stateLine(mission.state, mission.reason);
     final agent = brief?.agentId ?? mission.latest?.agent;
     final operation = OperationNames.of(mission.operationId);
-    final runs = '${mission.runs.length} run${mission.runs.length == 1 ? '' : 's'}';
+    final runs =
+        '${mission.runs.length} run${mission.runs.length == 1 ? '' : 's'}';
     return BriefCard(
       id: 'mission-${mission.operationId}-${mission.missionId}',
       briefBelow: double.infinity,
