@@ -48,6 +48,8 @@ A harness may start a program from the directory of its own executable. A Statio
 The charge's Cable endpoint also lists tools that no other Run has. Every call checks again that this
 Station still runs the charge.
 
+- `station_check` and `station_logs`: why something fails ([Finding out why something
+  fails](charges.md#finding-out-why-something-fails)).
 - `station_report`: the Station's capacity and the Missions not over, each with how long its Run has
   made no progress and whether that counts as `stalled`; the **queue** (Missions this Station holds
   the claim on that have no Run here yet, and the briefs no Station has claimed); free space where

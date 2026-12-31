@@ -369,8 +369,8 @@ prints `{"ok": false, "error": {"kind": …}}` with `kind` `unsupported` (naming
 | Verb | What it does |
 | --- | --- |
 | `status` | Whether the Station's unit runs, its newest check-in within `[node] health_wait`, the release `current` and `node` name, the installed releases |
-| `logs [--lines N]` | The last lines of the Station's log (`journalctl -u <unit>`, or `station.log` on Windows) |
-| `config-check` | The current release's `ai6 config check` |
+| `logs [--lines N] [--unit station\|node] [--since SECONDS] [--contains TEXT]` | The newest lines of the Station's log or its node's (`journalctl -u <unit>`; on Windows the Station's `station.log` only): those of the last `SECONDS` that hold `TEXT`, looked for in the newest `[node] log_search` lines |
+| `config-check` | The current release's `ai6 config check`, of the bootstrap file this command was given |
 | `restart` | Restarts `[node] station_unit` |
 | `manifest --manifest FILE` | Reads a manifest and prints the release, its SHA-256 and every file with its own: what an approver is shown; changes nothing |
 | `install RELEASE --manifest FILE [--manifest-sha256 HEX]` | Installs a release delivered to `incoming/RELEASE` |
@@ -464,7 +464,7 @@ record names, with `--config` and the bootstrap file it runs with), not whicheve
 
 | Who | How |
 | --- | --- |
-| M | `station_heal` (status, log, restart and, failing that, rollback, with a Report), `station_host_status`, `station_host_logs`, `station_host_exec`, `station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal`, `station_repair` (restart, config-check, rollback, install) and `station_add` (a Station on a [new host](chief-of-station.md#adding-a-station)), in M's charge only; a Station's or an Operation's charge has none of them ([M on every Station and Theater](provider-libraries.md#m-on-every-station-and-theater)) |
+| M | `station_heal` (status, log, restart and, failing that, rollback, with a Report), `station_host_status`, `station_logs`, `station_check`, `station_host_exec`, `station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal`, `station_repair` (restart, config-check, rollback, install) and `station_add` (a Station on a [new host](chief-of-station.md#adding-a-station)), in M's charge only; a Station's charge has `station_logs` and `station_check` for its own Station and none of the others, an Operation's charge none ([M on every Station and Theater](provider-libraries.md#m-on-every-station-and-theater)) |
 | A person | `POST /v1/user/stations/{id}/host/status`, `/logs` and `/repair`, relayed to the active Headquarters Station as pairing is; `ai6ctl stations host ID status\|logs\|repair VERB\|requests\|decide REQUEST`; the Host tab of the Station's page in Outer Office |
 | Moneypenny | Nothing: she has no host tool, and none of these routes is offered to her; nothing runs in the background |
 
