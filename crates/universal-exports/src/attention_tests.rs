@@ -446,17 +446,10 @@ async fn a_mission_no_charge_can_check_waits_for_a_person() {
     fixture.report(json!({"revision": "79"}));
     fixture.lifecycle("G", "mission-g", "run-g", "budget").await;
     let registry = &fixture.served.registry;
-    let run = registry
-        .open_run(
-            ai6::NewRun::builder("run-g", "mission-g", "worker")
-                .operation("G")
-                .build(),
-            Duration::from_secs(600),
-        )
-        .unwrap();
+    let run = registry.run("record-g").unwrap().unwrap();
     registry
         .update_run(
-            "run-g",
+            "record-g",
             "worker",
             run.fence,
             ai6::RunUpdate::default().result(ai6::RunResult::new(MissionState::Verifying)),
