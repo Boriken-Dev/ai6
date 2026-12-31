@@ -14041,7 +14041,7 @@
               "format": "seconds",
               "title": "Between login renewal rounds",
               "description": "Seconds between the Headquarters Station's rounds over the logins kept in the Registry; 0 runs none.",
-              "default": 600.0
+              "default": 240.0
             },
             "renew_within": {
               "type": "number",
@@ -14361,7 +14361,7 @@
             "models_every": 3600.0,
             "model_probes": 4,
             "model_probe_timeout": 20.0,
-            "renew_every": 600.0,
+            "renew_every": 240.0,
             "renew_within": 3600.0,
             "renew_after": 518400.0,
             "renew_timeout": 120.0,
