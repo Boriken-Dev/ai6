@@ -1166,10 +1166,12 @@ fn finish_retirement(
         {
             continue;
         }
-        let state = held
-            .get_str("put_request")
-            .and_then(|id| sealer.status(id, now));
-        if !done_as(&state, "put", other) {
+        // One with no request was sealed by the Station that recorded it.
+        let stored = match held.get_str("put_request") {
+            Some(id) => done_as(&sealer.status(id, now), "put", other),
+            None => values.contains(other),
+        };
+        if !stored {
             report.waiting.push(format!(
                 "secret {name:?}: its replacement {other:?} is not stored yet, so it stays"
             ));
@@ -2406,6 +2408,41 @@ mod tests {
             report.orphans.iter().any(|line| line.contains("gone")),
             "{report:?}"
         );
+    }
+
+    /// A key a Station sealed and recorded itself has no request of the gateway's: a key it replaced goes, and it
+    /// goes with its pool.
+    #[tokio::test]
+    async fn a_marked_secret_with_no_put_request_replaces_another_and_goes_with_its_pool() {
+        let rig = signed_rig().await;
+        put(&rig, &rig.served.operator, pool(PLANTED), None, true).await;
+        let first = stored_key(&rig);
+        put(&rig, &rig.served.operator, pool(LATER), None, true).await;
+        let second = stored_key(&rig);
+        rig.serve();
+        let mut record = secret(&rig, &second);
+        assert!(record.remove("put_request").is_some());
+        rig.source
+            .put(ConfigRecord::Secret, &ConfigScope::Global, &second, &record)
+            .unwrap();
+        rig.gateway.sweep_moved_credentials().await.unwrap();
+        rig.serve();
+        let report = rig.gateway.sweep_moved_credentials().await.unwrap();
+        assert_eq!(report.removed, [first], "{report:?}");
+        assert_eq!(values(&rig), std::slice::from_ref(&second));
+
+        let removed = reqwest::Client::new()
+            .delete(format!("{}/v1/user/roster/pool/gw", rig.served.base))
+            .bearer_auth(&rig.served.operator)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(removed.status(), StatusCode::OK);
+        rig.gateway.sweep_moved_credentials().await.unwrap();
+        rig.serve();
+        let report = rig.gateway.sweep_moved_credentials().await.unwrap();
+        assert_eq!(report.removed, [second], "{report:?}");
+        assert!(secret_names(&rig).is_empty() && values(&rig).is_empty());
     }
 
     /// A name made for one pool is never claimed by another, though their prefixes are the same, and a person with

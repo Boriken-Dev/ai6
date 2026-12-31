@@ -784,14 +784,10 @@ impl Run<'_> {
         }
         let vault = self.vault()?;
         let records = self.records()?;
-        let place = |key: &str| {
-            SecretPlace::of_account("global", &self.order.pool, &self.order.account, key)
-                .sealed_name()
-        };
         let named: Vec<(String, String)> = match &signed.made {
             Made::Keys(keys) => keys
                 .keys()
-                .map(|key| (key.to_owned(), place(key)))
+                .map(|key| (key.to_owned(), self.place(key).sealed_name()))
                 .collect(),
             Made::Login(_) | Made::SignIn(_) => Vec::new(),
         };
@@ -803,6 +799,11 @@ impl Run<'_> {
             .inspect_err(|_| {
                 undo(self.state, vault, &self.reference(), &sealed);
             })
+    }
+
+    /// The place the setting `key` of the account is written.
+    fn place(&self, key: &str) -> SecretPlace {
+        SecretPlace::of_account("global", &self.order.pool, &self.order.account, key)
     }
 
     fn mark(&self, home: &Path, named: &[(String, String)]) -> Result<(), String> {
@@ -952,11 +953,11 @@ impl Run<'_> {
             let mut changes = vec![(ConfigRecord::Pool, self.order.pool.clone(), pool)];
             let mut expected = vec![(ConfigRecord::Pool, self.order.pool.clone(), stored)];
             if let Sealed::Secrets(written) = sealed {
-                for ((_, name), (_, sealed_in)) in named.iter().zip(written) {
+                for ((key, name), (_, sealed_in)) in named.iter().zip(written) {
                     changes.push((
                         ConfigRecord::Secret,
                         name.clone(),
-                        secret_record(name, sealed_in, &operations),
+                        secret_record(name, &self.place(key), sealed_in, &operations),
                     ));
                     expected.push((ConfigRecord::Secret, name.clone(), None));
                 }
@@ -1134,12 +1135,19 @@ fn account_body(plan: &Plan, signed: &Signed, named: &[(String, String)]) -> Map
     body
 }
 
-/// The `[secret.<name>]` record of a key typed into a sign-in.
-fn secret_record(name: &str, scope: &Scope, operations: &[String]) -> StoredRecord {
+/// The `[secret.<name>]` record of a key typed into a sign-in for `place`: marked as a credential moved out of an
+/// account is, so that it goes when nothing names it any more.
+fn secret_record(
+    name: &str,
+    place: &SecretPlace,
+    scope: &Scope,
+    operations: &[String],
+) -> StoredRecord {
     let mut record = StoredRecord::new()
         .with("provider", REGISTRY_PROVIDER)
         .with("key", name)
-        .with("scope", scope.as_str());
+        .with("scope", scope.as_str())
+        .with("moved_from", place.to_string());
     if !operations.is_empty() {
         record.insert(
             "operations",
