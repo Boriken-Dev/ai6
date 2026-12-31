@@ -188,7 +188,7 @@ fn settle(
         };
         let open = find(&pool)
             .filter(|record| account_names(record).contains(&account))
-            .map(&globs)
+            .map(globs)
             .transpose()?;
         // A pool they may not know of answers as one there is not.
         let open = match open {
@@ -220,7 +220,7 @@ fn settle(
             )?,
         };
         let record = find(&pool);
-        let open = record.map(&globs).transpose()?;
+        let open = record.map(globs).transpose()?;
         rights.extend(match &open {
             Some((open, outside)) => judge.to_add(open, *outside),
             None => judge.to_add(&wanted, asked.outside_operations),

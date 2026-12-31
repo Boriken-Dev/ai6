@@ -143,8 +143,7 @@ fn merged(
                             steps: method.steps.clone(),
                             inputs: method
                                 .inputs
-                                .as_ref()
-                                .map(|schema| Value::clone(schema))
+                                .clone()
                                 .unwrap_or_else(|| Value::from(Map::new())),
                             keeps: method.keeps,
                             stations: Vec::new(),
