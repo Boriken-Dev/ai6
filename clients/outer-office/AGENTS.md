@@ -248,8 +248,8 @@ whose origin is not `https://` and the relying party ID is refused before the pr
   action through `PageAction`; a list ends with `ooListPadding`, which adds `PageAction.roomUnderOf`), `BriefCard` and
   `OoDataTable.brief` for a row (`ItemBrief`: name, what is wrong, one line of the rest; the arrow unfolds the whole),
   `BadgeRow`, and `HintButton` for a sentence that explains (`ooAboutTool`, and `ooAboutNote` for the same sentence on a
-  wide window). A `BriefCard` goes by its own width: its buttons go in `footer`, and `child` names what it is. `OoBrief` is for
-  the Mission card of the board alone, which has a menu where the arrow is. The bar's title opens `OoPage.purpose`; no page
+  wide window). A `BriefCard` goes by its own width: its buttons go in `footer`, its menu
+  in `menu`, and `child` names what it is. The bar's title opens `OoPage.purpose`; no page
   repeats either.
 - On a phone an open Run takes the top bar: `OoShell.barFor` with `RunPhoneBar` (`lib/shell/run_phone_bar.dart`), while
   the page heading and `RunDetail`'s own are not drawn (`openRunOf` decides for all three). Buttons that become two and a

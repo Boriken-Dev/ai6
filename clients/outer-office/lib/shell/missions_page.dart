@@ -522,7 +522,7 @@ class _MissionsPageState extends State<MissionsPage> {
                 : const EdgeInsets.fromLTRB(24, 8, 24, 36),
             sliver: SliverList.separated(
               itemCount: missions.length,
-              separatorBuilder: (_, _) => SizedBox(height: phone ? 6 : 12),
+              separatorBuilder: (_, _) => SizedBox(height: phone ? 0 : 12),
               itemBuilder: (context, index) {
                 final mission = missions[index];
                 return MissionCard(
