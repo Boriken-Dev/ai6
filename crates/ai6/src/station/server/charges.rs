@@ -1861,7 +1861,7 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
                 !control.note.is_empty(),
                 Detail::Control(Control::Note {
                     by: control.by.clone(),
-                    note: control.note.clone(),
+                    note: Box::new(control.note.clone()),
                     asked_at: control.at,
                 }),
             ),
@@ -3250,7 +3250,7 @@ fn verifying_runs(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
             ChargeEvent::new(
                 "verifying",
                 true,
-                Detail::Verifying(run_detail(state, &run)),
+                Detail::Verifying(Box::new(run_detail(state, &run))),
             )
             .keyed(format!("verifying:{}", run.id))
         })

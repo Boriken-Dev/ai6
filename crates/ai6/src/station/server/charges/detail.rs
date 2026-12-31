@@ -31,7 +31,7 @@ pub(in crate::station::server) enum Detail {
     /// A person's word, or a restart.
     Control(Control),
     /// A Mission that entered `verifying`.
-    Verifying(RunDetail),
+    Verifying(Box<RunDetail>),
     /// A person's approval of a Mission's step that nothing has taken up.
     ApprovalDecided(ApprovalDecided),
     /// A green ink request of the Operation's Missions that its charge decides.
@@ -79,7 +79,7 @@ pub(in crate::station::server) enum Control {
     /// A person's word, or a plain wake.
     Note {
         by: String,
-        note: ControlNote,
+        note: Box<ControlNote>,
         asked_at: f64,
     },
 }
