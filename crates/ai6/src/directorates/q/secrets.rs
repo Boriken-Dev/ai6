@@ -1,5 +1,5 @@
 //! Mission-scoped leases for secret references declared by an Agent loadout, each read or leased
-//! from the [`SecretProvider`](super::secret_kind::SecretProvider) its definition names.
+//! from the [`SecretKeeper`] its definition names.
 
 use super::secret_kind::{SecretKeeper, SecretSource};
 use super::{Loadout, LoadoutCatalog};

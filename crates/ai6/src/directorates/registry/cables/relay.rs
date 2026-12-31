@@ -3225,6 +3225,7 @@ impl CableRelayBuilder {
     }
 
     /// Sets the longest one inbox read waits ([`CableConfig`]'s `max_wait`).
+    #[cfg_attr(not(feature = "daemon"), allow(dead_code))]
     pub(crate) fn max_wait(self, max_wait: TimeLimit) -> Self {
         self.0.retune(|tuning| tuning.max_wait = max_wait);
         self

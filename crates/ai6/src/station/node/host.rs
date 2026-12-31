@@ -175,6 +175,7 @@ impl HostService {
     /// Keeps no value `mask` replaces: not in an audit record, nor in a request a person reads. The
     /// act itself runs with the words it was given.
     #[must_use]
+    #[cfg_attr(not(feature = "cables-mcp"), allow(dead_code))]
     pub(crate) fn masking(mut self, mask: Mask) -> Self {
         self.mask = Some(mask);
         self

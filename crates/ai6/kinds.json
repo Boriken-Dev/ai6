@@ -2,7 +2,7 @@
   "kinds": [
     {
       "name": "ai6_agent_handler",
-      "floor_hash": 1506216797,
+      "floor_hash": 1254328502,
       "object": false,
       "doc": "Starts or resumes the configured Agent implementation.\n\nA handler that answers every call itself also writes `impl AgentHandlerOffers for Mine {}`; one that passes calls\non to another implements [`AgentHandlerWrapper`] instead.",
       "slots": [
@@ -61,6 +61,16 @@
             "type": "value"
           },
           "doc": "How the harness talks over its standard input and output, which decides the terminal\nprovider the Station gives it; the default is [`HarnessStdio::Terminal`]. A handler\ndeclares a requirement here, never a provider."
+        },
+        {
+          "name": "takes_mid_turn_messages",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "bool"
+          },
+          "doc": "Whether a turn that is running takes more words: a [`Steer`] sent with\n[`AgentSession::send_message`] while it runs reaches the model before the turn ends, and the\nhandler says so with [`TAKEN_EVENT`]. The default: it does not, and they wait for the next.\n\n[`Steer`]: super::steer::Steer\n[`TAKEN_EVENT`]: super::steer::TAKEN_EVENT"
         },
         {
           "name": "assistant_scripts",

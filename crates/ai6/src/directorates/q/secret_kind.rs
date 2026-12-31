@@ -20,6 +20,7 @@ use guatiao::schema::read::SchemaRef;
 use guatiao::{Alloc, Map, Schema, Secret, Status, Value, ValueError};
 use zeroize::Zeroizing;
 
+#[cfg(feature = "daemon")]
 use super::guacara::GuacaraSecrets;
 
 /// The keys a secret's own fields may not use: the reference's (`provider`, `key`, `secret`) and
@@ -190,6 +191,7 @@ pub struct SecretRead {
 
 /// A request for a lease of one secret.
 #[derive(Debug, Clone)]
+#[cfg_attr(not(feature = "daemon"), allow(dead_code))]
 pub(crate) struct SecretLeaseAsk {
     /// The secret at the provider.
     pub(crate) key: String,
@@ -246,6 +248,7 @@ pub(crate) trait SecretPlace: Send + Sync {
 }
 
 /// The names of the fields of `T`.
+#[cfg_attr(not(feature = "daemon"), allow(dead_code))]
 pub(crate) fn field_names<T: Schema>() -> Vec<String> {
     let schema = T::schema().ok();
     schema
@@ -323,6 +326,7 @@ impl fmt::Debug for SecretKeeper {
 
 impl SecretKeeper {
     /// Over a built provider of Guácara's kind.
+    #[cfg(feature = "daemon")]
     #[must_use]
     pub fn new(provider: Box<dyn guacara_api::SecretProvider>) -> Self {
         Self::of(GuacaraSecrets::new(provider))
@@ -762,6 +766,7 @@ pub(crate) mod testing {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "daemon")]
     #[test]
     fn no_place_takes_a_field_a_secret_keeps_for_ai6() {
         let guacara = SecretKeeper::new(Box::new(testing::FakeSecrets));

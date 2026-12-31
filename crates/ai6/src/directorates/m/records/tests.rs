@@ -303,7 +303,7 @@ fn full_example(record: ConfigRecord) -> Value {
                 "rating_confirms": ["mission_done"],
                 "rating_bands": [80, 60, 40, 20]
             },
-            "usage": {"keep": 90},
+            "usage": {"keep": 90, "every": 3600},
             "model_check": {"every": 30}
         }),
         ConfigRecord::Review => json!({
@@ -734,6 +734,7 @@ fn family_example(record: ConfigRecord) -> Value {
             "body_bytes": 4096,
             "max_ttl": 3600,
             "default_ttl": 600,
+            "max_wait": 300,
             "cross_operation": "compartments"
         }),
         other => panic!("no example for {other:?}"),
