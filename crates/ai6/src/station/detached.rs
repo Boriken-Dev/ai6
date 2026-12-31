@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use guatiao::library::{Object, ProviderError};
 use guatiao::{Bytes, FromValue, Status, ToValue, Value};
 
+use crate::directorates::medical::watchdog::{HARNESS_MARKER, Watchdog};
 use crate::directorates::q::terminal::{ExitInfo, READ_TIMED_OUT, Spec, Terminal, TerminalRun};
 use crate::directorates::q::transport::{ReadSpec, RunSpec, TransportClient, describe};
 use crate::station::limits::DetachedLimits;
@@ -102,6 +103,7 @@ pub(crate) struct DetachedTerminal {
     prefix: String,
     relink: Option<Arc<dyn Fn() + Send + Sync>>,
     reach: ReachWatch,
+    watchdog: Option<Watchdog>,
 }
 
 impl DetachedTerminal {
@@ -131,7 +133,14 @@ impl DetachedTerminal {
             prefix,
             relink: None,
             reach: ReachWatch::default(),
+            watchdog: None,
         }
+    }
+
+    /// Tells `watchdog` of the wrapper's marker, which its harnesses' output is handed on without.
+    pub(crate) fn seen_by(mut self, watchdog: Watchdog) -> Self {
+        self.watchdog = Some(watchdog);
+        self
     }
 
     /// Notes in `reach` whether the harnesses this starts can be reached, and gives them up
@@ -244,6 +253,7 @@ impl Terminal for DetachedTerminal {
             unreachable: AtomicBool::new(false),
             relink: self.relink.clone(),
             reach: self.reach.clone(),
+            watchdog: self.watchdog.clone(),
         }
         .into_object())
     }
@@ -265,6 +275,7 @@ struct DetachedRun {
     unreachable: AtomicBool,
     relink: Option<Arc<dyn Fn() + Send + Sync>>,
     reach: ReachWatch,
+    watchdog: Option<Watchdog>,
 }
 
 impl DetachedRun {
@@ -335,6 +346,36 @@ impl DetachedRun {
         }
     }
 
+    /// [`Self::output`] without the wrapper's marker at the very start: it has no line end, so
+    /// it would be read as part of the harness's first line. Later the same bytes are the harness's.
+    fn harness_output(&self, limit: usize) -> Option<Vec<u8>> {
+        let start = *self
+            .offset
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            == 0;
+        if !start {
+            return self.output(limit);
+        }
+        let head = self.output(HARNESS_MARKER.len())?;
+        if head != HARNESS_MARKER {
+            // A marker still being written is waited for; anything else is the harness's.
+            return if HARNESS_MARKER.starts_with(&head) {
+                Some(Vec::new())
+            } else {
+                self.output(limit)
+            };
+        }
+        *self
+            .offset
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) += head.len() as u64;
+        if let Some(watchdog) = &self.watchdog {
+            watchdog.record_terminal_output(&head);
+        }
+        self.output(limit)
+    }
+
     /// The harness's exit code, once the wrapper has recorded it.
     fn exit_code(&self) -> Option<i64> {
         let read = self
@@ -372,7 +413,7 @@ impl TerminalRun for DetachedRun {
             if self.killed.load(Ordering::Acquire) {
                 return Ok(0);
             }
-            if let Some(bytes) = self.output(dst.len()) {
+            if let Some(bytes) = self.harness_output(dst.len()) {
                 if !bytes.is_empty() {
                     self.reach.reached();
                     return Ok(self.take(&bytes, dst));
@@ -380,7 +421,7 @@ impl TerminalRun for DetachedRun {
                 // The exit code is written after the last output, so output found after it
                 // is the end of what there is.
                 if self.exit_code().is_some() {
-                    let rest = self.output(dst.len()).unwrap_or_default();
+                    let rest = self.harness_output(dst.len()).unwrap_or_default();
                     return Ok(self.take(&rest, dst));
                 }
                 // A quiet harness is probed once per grace, to notice one that died unrecorded.
@@ -512,6 +553,90 @@ mod tests {
         let run = terminal.spawn(&spec.to_value().unwrap()).unwrap();
         assert_eq!(run.pid(), 0);
         run.kill().unwrap();
+    }
+
+    /// What `run` hands on until its output ends, fed to `watchdog` as the Station feeds it.
+    fn all_output(run: &Object<dyn TerminalRun>, watchdog: &Watchdog) -> String {
+        let mut all = Vec::new();
+        let mut buffer = [0u8; 4096];
+        for _ in 0..600 {
+            match run.read(&mut buffer, 50).unwrap() {
+                READ_TIMED_OUT => {}
+                0 => return String::from_utf8(all).unwrap(),
+                count => {
+                    let bytes = &buffer[..usize::try_from(count).unwrap()];
+                    watchdog.record_terminal_output(bytes);
+                    all.extend_from_slice(bytes);
+                }
+            }
+        }
+        panic!(
+            "the output did not end: {:?}",
+            String::from_utf8_lossy(&all)
+        );
+    }
+
+    #[test]
+    fn only_the_marker_at_the_start_of_the_output_is_taken_out_and_the_watchdog_sees_it() {
+        let marker = std::str::from_utf8(HARNESS_MARKER).unwrap();
+        let case = tempfile::tempdir().unwrap();
+        std::fs::create_dir(case.path().join("run")).unwrap();
+        let out = case.path().join("run").join("out");
+        let watchdog = Watchdog::default();
+        watchdog.start_after_marker();
+        let run = DetachedRun {
+            client: Arc::new(TransportClient::new(Box::new(
+                crate::station::transports::testing::DirTransport::new(case.path()),
+            ))),
+            limits: DetachedLimits::default(),
+            dir: "run".to_owned(),
+            pid: 1,
+            offset: Mutex::new(0),
+            killed: AtomicBool::new(false),
+            unreachable: AtomicBool::new(false),
+            relink: None,
+            reach: ReachWatch::default(),
+            watchdog: Some(watchdog.clone()),
+        }
+        .into_object();
+        std::fs::write(&out, &HARNESS_MARKER[..5]).unwrap();
+        assert_eq!(run.read(&mut [0u8; 64], 0).unwrap(), READ_TIMED_OUT);
+        std::fs::write(&out, format!("{marker}{{\"id\":1}}\n{marker}\n")).unwrap();
+        std::fs::write(case.path().join("run").join("exit"), "0").unwrap();
+        assert_eq!(
+            all_output(&run, &watchdog),
+            format!("{{\"id\":1}}\n{marker}\n")
+        );
+        assert!(watchdog.silent_since_start().is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_json_harness_behind_the_wrapper_answers_in_its_first_line() {
+        let case = tempfile::tempdir().unwrap();
+        let theater = crate::station::transports::testing::ShellTransport::new(case.path(), None);
+        let watchdog = Watchdog::default();
+        watchdog.start_after_marker();
+        let terminal = DetachedTerminal::new(
+            Arc::new(TransportClient::new(Box::new(theater))),
+            "m-1",
+            DetachedLimits::default(),
+        )
+        .seen_by(watchdog.clone());
+        let spec = Spec {
+            argv: vec![
+                "sh".to_owned(),
+                "-c".to_owned(),
+                r#"printf '{"id":1}\n'"#.to_owned(),
+            ],
+            cwd: None,
+            env: None,
+            rows: 24,
+            cols: 80,
+        };
+        let run = terminal.spawn(&spec.to_value().unwrap()).unwrap();
+        assert_eq!(all_output(&run, &watchdog), "{\"id\":1}\n");
+        assert!(watchdog.silent_since_start().is_none());
     }
 
     #[test]

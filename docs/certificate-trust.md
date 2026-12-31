@@ -127,9 +127,14 @@ Stations already publish with that token**, also set `AI6_EXPORTS_SHARED_STATION
 so that they keep working until step 6. A gateway that already pins a root refuses the token under
 `auto` as soon as it is upgraded, so set it before the upgrade. The gateway reports the setting.
 
-`ai6ctl login --first-start` presents that same token, so a gateway that refuses it refuses that
-sign-in too. Have [another way to sign in](access.md#providers) working before you turn the token
-off, or pin the root where it was never on.
+`ai6ctl login --first-start` presents that same token, so a gateway that refuses it gives no
+first-start sign-in, and says so. Sign in with a password instead: run `ai6ctl login --name NAME` on
+the gateway's host, NAME being the account that runs the gateway, with that account's password there
+(`sudo passwd NAME` gives it one). On a first-start gateway that account is the chief, no restart is
+needed, and the host's [own accounts](access.md#the-hosts-own-accounts) check the password.
+
+The other way is to start the gateway once with `AI6_EXPORTS_SHARED_STATION_TOKEN=on`, run
+`ai6ctl login --first-start`, then remove the setting and restart it.
 
 <a id="step-5"></a>
 ## 5. Restart the gateway and the Stations

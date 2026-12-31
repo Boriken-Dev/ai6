@@ -159,14 +159,24 @@ fn token_source(file: &std::path::Path) -> String {
 
 /// What a refusal of the first-start sign-in says: a gateway that is not a first start (it listens
 /// beyond loopback, or names a Station token or its keys) answers 403, and the way in then is the
-/// account's password. It answers 403 only to a token it accepts, so any other refusal says which
-/// file's token was sent.
+/// account's password. It answers 403 only to a token it accepts. A 401 that says more than that a
+/// sign-in is required is the gateway naming the way in, and is passed on; any other refusal says
+/// which file's token was sent.
 fn first_start_refusal(status: StatusCode, body: &[u8], token_file: &std::path::Path) -> String {
     if status == StatusCode::FORBIDDEN {
         return "this gateway is not a first start (it listens beyond loopback, or its \
                 configuration names its Station token or keys), so it gives no sign-in without \
                 a password: use `ai6ctl login --name NAME`"
             .to_owned();
+    }
+    let said = String::from_utf8_lossy(body);
+    let said = said.trim();
+    if status == StatusCode::UNAUTHORIZED
+        && !said.is_empty()
+        && !said.starts_with('{')
+        && said != "authentication is required"
+    {
+        return format!("Universal Exports returned HTTP {status}: {}", plain(said));
     }
     format!(
         "{}; {}",
@@ -413,6 +423,20 @@ mod tests {
             "Universal Exports returned HTTP 401 Unauthorized: authentication is required; the \
              Station token was read from state/station-token; for another install's gateway, name \
              its ai6.cfg with AI6_CONFIG (or --config)"
+        );
+    }
+
+    #[test]
+    fn a_first_start_the_gateway_answers_with_the_way_in_says_it() {
+        let said = first_start_refusal(
+            StatusCode::UNAUTHORIZED,
+            b"this gateway takes no shared Station token: run `ai6ctl login --name NAME`",
+            std::path::Path::new("station-token"),
+        );
+        assert_eq!(
+            said,
+            "Universal Exports returned HTTP 401 Unauthorized: this gateway takes no shared \
+             Station token: run `ai6ctl login --name NAME`"
         );
     }
 

@@ -216,6 +216,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A harness on a Theater with no runner starts.** The detached wrapper's marker is no longer part of the harness's first line, so an `acp` Agent's first answer is read there.
+- **A first-start sign-in that the gateway refuses names the way in.** Where the shared Station token is not accepted, `ai6ctl login --first-start` says to sign in with `ai6ctl login --name NAME` and the host password of the account that runs the gateway.
 - **M acts on its own Station's host and Theaters, and on a node behind another node.** The first asked its own node, which a Station without one does not have; the second was refused where the Station that manages it reaches it.
 - **A Run's chat draws each answer once.** An answer that the harness repeats when its turn ends was shown a second time, without its formatting.
 - **A gateway's first start reads a pages key kept as 32 raw bytes.** On loopback with no `[unex] station_token`, a `.key` that an earlier release left stopped the start with `stream did not contain valid UTF-8`; it is used as it is, as at every other start.

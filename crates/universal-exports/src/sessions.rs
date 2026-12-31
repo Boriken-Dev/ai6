@@ -1386,6 +1386,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_first_start_refused_for_the_shared_token_names_the_password_sign_in() {
+        for first_start in [true, false] {
+            let signing = Signing::started_on(
+                |_| (),
+                LoginLimits::default(),
+                |providers| providers,
+                first_start,
+                |gateway| gateway.station_auth(SharedStationToken::Refused, DEFAULT_REPLAY_ENTRIES),
+            )
+            .await;
+            let refused = first_start_token(&signing, "alice-id").await;
+            if first_start {
+                assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+                assert_eq!(
+                    refused.text().await.unwrap(),
+                    crate::station_auth::FIRST_START_NEEDS_PASSWORD
+                );
+                // Only who holds the token is told; and the sign-in it names works.
+                let other = reqwest::Client::new()
+                    .post(format!(
+                        "{}/v1/station/first-start-access-tokens",
+                        signing.base
+                    ))
+                    .bearer_auth("not-the-token")
+                    .json(&serde_json::json!({ "person_id": "alice-id" }))
+                    .send()
+                    .await
+                    .unwrap();
+                assert_eq!(other.text().await.unwrap(), "authentication is required");
+            } else {
+                assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+            }
+            assert_eq!(signing.login(None).await.status(), StatusCode::CREATED);
+        }
+    }
+
+    #[tokio::test]
     async fn the_first_start_token_lasts_what_a_sign_in_does_and_says_what_it_is() {
         let signing = Signing::started(
             |gateway| {

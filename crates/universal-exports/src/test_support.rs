@@ -213,6 +213,17 @@ impl Signing {
         providers: impl FnOnce(AccessProviders) -> AccessProviders,
         first_start: bool,
     ) -> Self {
+        Self::started_on(change, login, providers, first_start, |gateway| gateway).await
+    }
+
+    /// [`Self::started`] on the gateway as `set` leaves it.
+    pub(super) async fn started_on(
+        change: impl FnOnce(&mut ai6::UnexGatewayLimits),
+        login: LoginLimits,
+        providers: impl FnOnce(AccessProviders) -> AccessProviders,
+        first_start: bool,
+        set: impl FnOnce(Gateway) -> Gateway,
+    ) -> Self {
         let mut limits = ai6::UnexLimits::default();
         // The idle limit is its own tests': the others judge renewal by the cap alone.
         limits.gateway.session_idle = TimeLimit::UNBOUNDED;
@@ -238,6 +249,7 @@ impl Signing {
                 Arc::new(RoleAuthorizer::default()),
             )))
             .first_start_sign_in(first_start);
+        let gateway = set(gateway);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {

@@ -842,6 +842,7 @@ pub(super) async fn resume_mission(
                 &mission_id,
                 &forward,
                 &reach,
+                &watchdog,
                 #[cfg(feature = "cables-mcp")]
                 cable.as_ref(),
             );
