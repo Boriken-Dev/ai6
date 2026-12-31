@@ -22,7 +22,7 @@ use std::time::Duration;
 use super::{DaemonState, accounts, credentials};
 use crate::bounds::{Limit, TimeLimit};
 use crate::directorates::m::roster::{Agent, AgentRoute};
-use crate::directorates::q::{Account, AccountPool};
+use crate::directorates::q::{Account, AccountKind, AccountPool};
 use crate::directorates::section_00::agent::{AgentHandler, Answer, StartOptions};
 use crate::wire::ModelFound as Found;
 
@@ -325,6 +325,16 @@ fn route_source(agent: &Agent, route: &AgentRoute) -> String {
     )
 }
 
+/// Points the harnesses' own directories into `HOME`, where a harness login was written: [`base`] names the
+/// Station's, which hold no login.
+fn in_its_home(environment: &mut BTreeMap<String, String>) {
+    let Some(home) = environment.get("HOME").cloned() else {
+        return;
+    };
+    environment.insert("CLAUDE_CONFIG_DIR".to_owned(), format!("{home}/.claude"));
+    environment.insert("CODEX_HOME".to_owned(), format!("{home}/.codex"));
+}
+
 /// Runs `question` with the environment a Run on `account` would start with, its credential
 /// leased for the question alone and revoked after it. No account is claimed.
 pub(super) fn with_account<T>(
@@ -341,6 +351,9 @@ pub(super) fn with_account<T>(
         on_station: true,
     };
     let lease = accounts::hand_over(state, broker, pool, account, holder, site, &mut environment)?;
+    if account.kind() == AccountKind::HarnessLogin {
+        in_its_home(&mut environment);
+    }
     let answer = question(environment);
     if let Some(lease) = lease
         && let Err(error) = lease.revoke()
@@ -446,6 +459,31 @@ mod tests {
         found.options.models = models;
         found.options.efforts = efforts;
         found
+    }
+
+    #[test]
+    fn a_harness_login_is_read_from_the_home_it_was_written_to() {
+        let mut environment = BTreeMap::from([
+            ("HOME".to_owned(), "/homes/one".to_owned()),
+            (
+                "CLAUDE_CONFIG_DIR".to_owned(),
+                "/models-home/.claude".to_owned(),
+            ),
+            ("CODEX_HOME".to_owned(), "/models-home/.codex".to_owned()),
+        ]);
+        in_its_home(&mut environment);
+        let named = |kind: AccountKind, handler: &str| {
+            crate::directorates::q::harness_accounts::directory_variable(kind, handler)
+                .and_then(|variable| environment.get(&variable).cloned())
+        };
+        assert_eq!(
+            named(AccountKind::ConfigDir, "claude").as_deref(),
+            Some("/homes/one/.claude")
+        );
+        assert_eq!(
+            named(AccountKind::ConfigDir, "codex").as_deref(),
+            Some("/homes/one/.codex")
+        );
     }
 
     fn asked(answer: Found, before: &[Found]) -> Found {
