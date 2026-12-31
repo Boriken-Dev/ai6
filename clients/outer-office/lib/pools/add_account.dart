@@ -26,7 +26,13 @@ class AccountDialogOpener extends StatelessWidget {
 
   final MissionBoard board;
   final String? operation;
-  final Widget Function(BuildContext context, String label, VoidCallback open)
+
+  /// [open] adds an account, or signs in [again] to one.
+  final Widget Function(
+    BuildContext context,
+    String label,
+    void Function([AgainAccount? again]) open,
+  )
   builder;
 
   @override
@@ -38,9 +44,10 @@ class AccountDialogOpener extends StatelessWidget {
         builder: (context) => builder(
           context,
           words.add,
-          () => AccountDialogButton(
+          ([again]) => AccountDialogButton(
             board: board,
             operation: operation,
+            again: again,
           )._open(context, words),
         ),
       ),
@@ -131,6 +138,7 @@ class AccountChoices extends ChangeNotifier {
   String _newPoolName = '';
   Set<String>? _operations;
   bool _everyOperation = false;
+  bool _outside = false;
   Set<String>? _stations;
   String _runs = '';
 
@@ -178,6 +186,11 @@ class AccountChoices extends ChangeNotifier {
 
   void openToEveryOperation(bool every) => _set(() => _everyOperation = every);
 
+  /// Whether a new pool that names Operations also serves what is in none.
+  bool get outside => !_everyOperation && _outside;
+
+  void serveOutside(bool outside) => _set(() => _outside = outside);
+
   /// The Stations that may hold the login; null for every one, later ones too.
   Set<String>? get stations => _stations;
 
@@ -202,7 +215,8 @@ class AccountChoices extends ChangeNotifier {
               (_everyOperation
                   ? each.operations.isEmpty
                   : each.operations.length == wanted.length &&
-                        wanted.containsAll(each.operations)),
+                        wanted.containsAll(each.operations) &&
+                        each.outsideOperations == outside),
         )
         .firstOrNull;
   }
@@ -247,6 +261,7 @@ class AccountChoices extends ChangeNotifier {
         'operations': const ['*']
       else if (pool == null && _operations != null)
         'operations': _operations!.toList()..sort(),
+      if (pool == null && outside) 'outside_operations': true,
       if (stations != null) ...{
         'stations': stations.toList()..sort(),
         // Made at a server that may keep it, where one of them can.
@@ -508,6 +523,12 @@ class _AccountMoreState extends State<AccountMore> {
                   OperationNames.of(operation),
                   choices.operations.contains(operation),
                   () => choices.toggleOperation(operation),
+                ),
+              if (!choices.everyOperation)
+                _chip(
+                  words.outsideOperations,
+                  choices.outside,
+                  () => choices.serveOutside(!choices.outside),
                 ),
             ]),
           // What is stored as a secret can be read by every server that reads the pool's secrets.

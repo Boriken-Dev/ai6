@@ -154,7 +154,7 @@ void main() {
         '/missions?operation_id=G&mission_id=mission-007',
       ),
       (
-        '/pools',
+        '/pools?tab=usage',
         'Mission mission-007',
         '/missions?operation_id=G&mission_id=mission-007',
       ),

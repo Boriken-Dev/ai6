@@ -125,11 +125,12 @@ const routeTable = <String, List<RouteField>>{
   ],
   'pools': [
     RouteField('operation_id', RouteKind.identifier),
+    RouteField('tab', RouteKind.oneOf, ['logins', 'pools', 'usage']),
     RouteField('pool', RouteKind.identifier),
     RouteField('mission_id', RouteKind.identifier),
     RouteField('handler', RouteKind.list),
     RouteField('text', RouteKind.text),
-    RouteField('sort', RouteKind.oneOf, ['pool', 'handler', 'kind']),
+    RouteField('sort', RouteKind.oneOf, ['pool', 'handler', 'kind', 'login', 'service', 'state', 'left', 'checked', 'logins']),
     RouteField('order', RouteKind.oneOf, ['asc', 'desc']),
     RouteField('section', RouteKind.oneOf, ['configuration']),
     RouteField('key', RouteKind.identifier),

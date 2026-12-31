@@ -94,9 +94,9 @@ enum OoPage {
   ),
   pools(
     'pools',
-    'Account Pools',
+    'Accounts',
     OoIconName.pools,
-    'The accounts Runs draw from, and how much of each is used.',
+    'The logins Runs draw from, their pools and how much of each is used.',
   ),
   loadouts(
     'loadouts',

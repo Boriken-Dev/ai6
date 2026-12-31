@@ -37,6 +37,7 @@ class AccountPageWords {
       'Pool $pool has an account called $name already.';
   String get openTo => 'Operations that may use a new pool';
   String get everyOperation => 'Every Operation';
+  String get outsideOperations => 'Also M and the Stations\' charges';
   String get noOperation => 'Choose at least one Operation.';
   String get servers => 'Servers that may use the login';
   String get everyServer => 'Every server';
@@ -105,6 +106,8 @@ class SpanishAccountPageWords extends AccountPageWords {
   String get openTo => 'Operaciones que pueden usar un grupo nuevo';
   @override
   String get everyOperation => 'Todas las operaciones';
+  @override
+  String get outsideOperations => 'También M y los encargos de las estaciones';
   @override
   String get noOperation => 'Elige al menos una operación.';
   @override

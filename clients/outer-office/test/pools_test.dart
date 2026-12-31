@@ -197,7 +197,9 @@ void main() {
     await tester.pumpWidget(
       OuterOfficeApp(board: board, desktopWindows: false),
     );
-    await openPage(tester, 'Account Pools');
+    await openPage(tester, 'Accounts');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Usage'));
     await tester.pumpAndSettle();
 
     expect(asked.map((url) => url.path).toSet(), {
@@ -251,7 +253,9 @@ void main() {
       await tester.pumpWidget(
         OuterOfficeApp(board: board, desktopWindows: false),
       );
-      await openPage(tester, 'Account Pools');
+      await openPage(tester, 'Accounts');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Usage'));
       await tester.pumpAndSettle();
       expect(find.text('Models by account'), findsNothing);
 
@@ -260,7 +264,9 @@ void main() {
       await tester.pumpWidget(
         OuterOfficeApp(board: reader, desktopWindows: false),
       );
-      await openPage(tester, 'Account Pools');
+      await openPage(tester, 'Accounts');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Usage'));
       await tester.pumpAndSettle();
       final panel = tester.getRect(
         find.ancestor(
@@ -310,7 +316,7 @@ void main() {
     await tester.pumpWidget(
       OuterOfficeApp(board: board, desktopWindows: false),
     );
-    expect(await offersPage(tester, 'Account Pools'), isFalse);
+    expect(await offersPage(tester, 'Accounts'), isFalse);
     expect(asked, isEmpty);
   });
 }

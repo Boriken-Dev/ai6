@@ -23,9 +23,15 @@ import '../shell/oo_link.dart';
 import '../shell/operation_names.dart';
 import '../theme/oo_code.dart';
 
-import 'package:caney/shell.dart' show ItemBrief, ItemTone, ToolButton;
+import 'package:caney/shell.dart'
+    show ItemBrief, ItemTone, ShellMenuItem, ToolButton, ToolMenu;
 
+import '../roster/record_editor.dart' show RosterChanged;
+import '../roster/roster_page.dart';
 import '../widgets/oo_list_bar.dart';
+import 'account_dialogs.dart';
+
+part 'account_lists.dart';
 
 /// How much of one provider quota window an account has used.
 @immutable
@@ -281,7 +287,14 @@ class PoolAccountSummary {
     this.tokensToday = 0,
     this.login,
     this.usageRead,
+    this.priority = 0,
+    this.notices = const [],
   });
+
+  final int priority;
+
+  /// What using its kind brings with it, as its provider says it.
+  final List<String> notices;
 
   final String pool;
   final String account;
@@ -326,6 +339,8 @@ class PoolAccountSummary {
         ],
         otherRuns: json['other_runs'] as int? ?? 0,
         maxConcurrent: json['max_concurrent'] as int?,
+        priority: json['priority'] as int? ?? 0,
+        notices: [...?(json['notices'] as List<dynamic>?)?.cast<String>()],
         windows: [
           for (final window in json['windows'] as List<dynamic>)
             QuotaWindowSummary.fromJson(window as Map<String, dynamic>),
@@ -423,7 +438,8 @@ enum PoolAccountState {
   };
 }
 
-/// The pool accounts an Operation may draw from.
+/// One tab of the Accounts page: the pool accounts an Operation may draw from, as `logins`, as
+/// `pools` or as their `usage`.
 ///
 /// The [route] (page `pools`) names the Operation and may narrow the list to one `pool`.
 class AccountPoolsPage extends StatefulWidget {
@@ -431,9 +447,12 @@ class AccountPoolsPage extends StatefulWidget {
     required this.board,
     required this.route,
     required this.onRoute,
+    required this.tab,
     this.refreshEvery = RefreshSettings.defaultPools,
     super.key,
   });
+
+  final String tab;
 
   final MissionBoard board;
   final OoRoute route;
@@ -458,6 +477,12 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
   /// What may be signed in to, read while an account shown needs a person and this one may help.
   AccountOffers _offers = AccountOffers.none;
   Set<String> _offeredFor = const {};
+
+  /// The pool records, on the Pools tab of who may read them.
+  List<RosterRecord> _poolRecords = const [];
+
+  /// Opens the account dialog, while this person may add accounts.
+  void Function([AgainAccount? again])? _openDialog;
   late final AccountSignIns _signIns = widget.board.accountSignIns;
 
   OoScope get _scope => OoScope(widget.route, widget.board.poolOperations);
@@ -497,9 +522,21 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
     super.dispose();
   }
 
+  /// Reads the pool records where the tab lists pools.
+  Future<void> _loadRecords() async {
+    if (widget.tab != 'pools' || !widget.board.canReadRecords('pools')) return;
+    try {
+      final records = await widget.board.loadRoster('pools');
+      if (mounted) setState(() => _poolRecords = records.records);
+    } on Object {
+      // The pools the accounts name are still listed; the next read asks again.
+    }
+  }
+
   Future<void> _load() async {
+    final records = _loadRecords();
     final shown = _scope.shown;
-    if (shown.isEmpty) return;
+    if (shown.isEmpty) return records;
     setState(() => _loading = true);
     final read = await readEach(shown, widget.board.loadPools, _accounts);
     if (!mounted || shown.join('\n') != _scope.shown.join('\n')) return;
@@ -508,6 +545,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
       _failed = read.failed;
       _loading = false;
     });
+    await records;
     await _readOffers();
   }
 
@@ -520,7 +558,11 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
         if (account.needsPerson != null)
           accountKey(account.pool, account.account),
     };
-    if (_offeredFor.containsAll(needing)) return;
+    // The lists word a service as its offer does, so they read the offers once at least.
+    if (_offeredFor.containsAll(needing) &&
+        (widget.tab == 'usage' || !identical(_offers, AccountOffers.none))) {
+      return;
+    }
     try {
       final offers = await widget.board.loadAccountOffers();
       if (!mounted) return;
@@ -588,7 +630,8 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
   @override
   Widget build(BuildContext context) {
     final operations = widget.board.poolOperations;
-    if (operations.isEmpty) {
+    if (operations.isEmpty &&
+        !(widget.tab == 'pools' && _poolRecords.isNotEmpty)) {
       return const Center(
         child: Text('No account pool is visible to this account.'),
       );
@@ -605,6 +648,8 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
           row,
     ];
     final phone = onPhone(context);
+    final pools = widget.tab == 'pools' ? _pools(accounts) : const <_Pool>[];
+    final empty = widget.tab == 'pools' ? pools.isEmpty : accounts.isEmpty;
     final models = widget.board.canReadRoster
         ? ModelsSection(board: widget.board)
         : null;
@@ -622,7 +667,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
         : widget.board.poolManageOperations;
     OoListPage page(OoAction? action) => OoListPage(
       action: action,
-      bar: accounts.isNotEmpty
+      bar: !empty
           ? null
           : OoListBar<void>(
               route: widget.route,
@@ -631,7 +676,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
               tools: tools,
             ),
       notes: [
-        if (_failed.isNotEmpty && (shown.length > 1 || accounts.isNotEmpty))
+        if (_failed.isNotEmpty && (shown.length > 1 || !empty))
           OoReadFailures(failed: _failed, several: shown.length > 1),
       ],
       body: (context) => scope.unreadable
@@ -641,16 +686,16 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
                 'are not visible to this account.',
               ),
             )
-          : accounts.isEmpty && _error != null
+          : empty && _error != null
           ? OoEmptyState(
               icon: OoIconName.pools,
               title: _error!,
               body: 'Nothing is shown because it could not be read.',
               action: ('Try again', () => unawaited(_load())),
             )
-          : accounts.isEmpty && _loading
+          : empty && _loading
           ? const Center(child: CircularProgressIndicator())
-          : accounts.isEmpty
+          : empty
           ? OoEmptyState(
               icon: OoIconName.pools,
               title: switch ((pool, operation)) {
@@ -666,6 +711,10 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
                   'A pool shares logins among Runs. Without one, a Run uses '
                   'the login its Agent is given.',
             )
+          : widget.tab == 'logins'
+          ? _loginsList(accounts, tools)
+          : widget.tab == 'pools'
+          ? _poolsList(pools, tools)
           : LayoutBuilder(
               builder: (context, constraints) => Column(
                 children: [
@@ -727,12 +776,17 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
               ),
             ),
     );
-    if (manage.isEmpty) return page(null);
+    if (manage.isEmpty) {
+      _openDialog = null;
+      return page(null);
+    }
     return AccountDialogOpener(
       board: widget.board,
       operation: manage.contains(operation) ? operation : null,
-      builder: (context, label, open) =>
-          page((label: label, icon: Icons.add, onPressed: open)),
+      builder: (context, label, open) {
+        _openDialog = open;
+        return page((label: label, icon: Icons.add, onPressed: open));
+      },
     );
   }
 
@@ -819,11 +873,13 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
   }
 
   Future<void> _addStation(String operation, PoolAccountSummary account) async {
-    final station = await showDialog<String>(
-      context: context,
-      builder: (context) => const _StationNameDialog(),
+    final station = await askName(
+      context,
+      title: 'Add Station',
+      label: 'Station name',
+      action: 'Add',
     );
-    if (station == null || station.isEmpty || !mounted) return;
+    if (station == null || !mounted) return;
     await _change(operation, account, PoolLoginAddStation(station));
   }
 
@@ -1043,43 +1099,4 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
       cell: _poolActions,
     ),
   ];
-}
-
-/// Asks for the name of the Station to add; pops the trimmed name.
-class _StationNameDialog extends StatefulWidget {
-  const _StationNameDialog();
-
-  @override
-  State<_StationNameDialog> createState() => _StationNameDialogState();
-}
-
-class _StationNameDialogState extends State<_StationNameDialog> {
-  final _controller = TextEditingController();
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Add Station'),
-    content: TextField(
-      controller: _controller,
-      autofocus: true,
-      decoration: const InputDecoration(labelText: 'Station name'),
-      onSubmitted: (value) => Navigator.of(context).pop(value.trim()),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
-        child: const Text('Add'),
-      ),
-    ],
-  );
 }

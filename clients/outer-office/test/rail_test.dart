@@ -113,7 +113,7 @@ void main() {
         'Loadouts',
         'Overlays',
         'MCP Servers',
-        'Account Pools',
+        'Accounts',
         'Sandboxes',
         'Vault',
         'MACHINES',

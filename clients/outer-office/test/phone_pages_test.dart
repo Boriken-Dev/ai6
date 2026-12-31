@@ -17,7 +17,7 @@ const _wanted = {
   OoPage.runs: 'close-november',
   OoPage.greenInk: 'Waiting for green ink',
   OoPage.agents: '007',
-  OoPage.pools: 'claude-team/alpha',
+  OoPage.pools: 'alpha',
   OoPage.operations: 'atlas',
   OoPage.stations: 'station-control-01',
   OoPage.theaters: 'Theater local',
@@ -76,7 +76,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).hitTestable(), 'beta');
     await tester.pumpAndSettle(const Duration(milliseconds: 400));
-    expect(find.text('claude-team/alpha').hitTestable(), findsNothing);
+    expect(find.text('alpha').hitTestable(), findsNothing);
     await tester.tap(find.byTooltip('Close the search'));
     await tester.pumpAndSettle();
     final chip = find.text('Search: beta');
@@ -84,7 +84,7 @@ void main() {
     await tester.tap(chip);
     await tester.pumpAndSettle(const Duration(milliseconds: 400));
     expect(chip, findsNothing);
-    expect(find.text('claude-team/alpha').hitTestable(), findsOneWidget);
+    expect(find.text('alpha').hitTestable(), findsOneWidget);
   });
 
   testWidgets('a press anywhere on a row unfolds it and selects no text', (
