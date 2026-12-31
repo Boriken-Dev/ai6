@@ -366,6 +366,7 @@ async fn a_station_with_no_room_says_busy_and_a_charge_that_promises_more_is_ref
     );
     let asked = tokio::task::spawn_blocking(move || {
         asking.ask(resources::Asked {
+            operation: None,
             kind: "capacity".to_owned(),
             name: None,
             detail: None,
@@ -447,6 +448,7 @@ async fn an_answer_to_a_request_nobody_made_is_refused_and_audited() {
     );
     tokio::task::spawn_blocking(move || {
         asking.ask(resources::Asked {
+            operation: None,
             kind: "capacity".to_owned(),
             name: None,
             detail: None,

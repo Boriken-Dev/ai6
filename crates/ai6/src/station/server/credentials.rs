@@ -367,7 +367,7 @@ impl Finder {
             self.plugins
                 .secret_instance(&provider, Some(&config), asks_here)
         }
-        .map_err(|error| built_error(&provider, &error))?;
+        .map_err(|error| built_error(&provider, &error, self.plugins.config_schema(&provider)))?;
         let keeper = Arc::new(SecretKeeper::new(built)?);
         self.built
             .lock()
@@ -483,19 +483,46 @@ fn refuse_literals(
 }
 
 /// Why a provider could not be built, without the provider's own words where they could quote
-/// a credential it was given.
-fn built_error(provider: &str, error: &PluginBuildError) -> String {
+/// a credential it was given: of those only the names of settings `schema` declares are told.
+fn built_error(
+    provider: &str,
+    error: &PluginBuildError,
+    schema: Option<&guatiao::Value>,
+) -> String {
     match error {
-        PluginBuildError::InvalidConfiguration { .. } => format!(
-            "provider {provider:?} refused its settings; its reason is withheld, since it may \
-             quote a credential"
-        ),
+        PluginBuildError::InvalidConfiguration { reason, .. } => {
+            let named = named_settings(reason, schema);
+            let which = if named.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", named.join(", "))
+            };
+            format!(
+                "provider {provider:?} refused its settings{which}; its reason is withheld, since \
+                 it may quote a credential"
+            )
+        }
         PluginBuildError::Refused { .. } => format!(
             "provider {provider:?} could not be built; its reason is withheld, since it may \
              quote a credential"
         ),
         other => other.to_string(),
     }
+}
+
+/// The settings of `schema` that `reason` names, as whole words.
+fn named_settings(reason: &str, schema: Option<&guatiao::Value>) -> Vec<String> {
+    let Some(schema) = schema.and_then(guatiao::schema::read::SchemaRef::new) else {
+        return Vec::new();
+    };
+    let words: BTreeSet<&str> = reason
+        .split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-')))
+        .collect();
+    schema
+        .fields()
+        .map(|field| field.key().to_owned())
+        .filter(|key| words.contains(key.as_str()))
+        .collect()
 }
 
 /// The value of the `[secret.<name>]` the private source of `overlay` is fetched with, read for this

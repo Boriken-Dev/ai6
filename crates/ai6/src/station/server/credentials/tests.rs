@@ -16,6 +16,23 @@ use crate::station::plugins::Plugins;
 
 const PLANTED: &str = "pl4nted-s3cret-value";
 
+#[test]
+fn a_refused_setting_is_named_and_the_providers_words_are_not() {
+    let schema = <TestVaultConfig as Schema>::schema().unwrap();
+    let refused = |reason: String| {
+        let error = crate::station::plugins::PluginBuildError::InvalidConfiguration {
+            provider: "vault".to_owned(),
+            reason,
+        };
+        super::built_error("vault", &error, Some(&schema))
+    };
+    let told = refused(format!("`run` does not take {PLANTED:?}"));
+    assert!(told.contains("its settings (run);"), "{told}");
+    assert!(!told.contains(PLANTED), "{told}");
+    let told = refused(format!("runs out of {PLANTED:?}"));
+    assert!(told.contains("its settings;"), "{told}");
+}
+
 /// The runs each built vault was given, and the leases it revoked.
 static RUNS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static REVOKED: Mutex<Vec<String>> = Mutex::new(Vec::new());

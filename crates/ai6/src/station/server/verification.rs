@@ -575,14 +575,22 @@ fn probe_one(
     let git_wait = limits.git_timeout.0;
     match deliverable.kind {
         DeliverableKind::Branch => {
-            let address = match address {
-                Ok(address) => address,
-                Err(why) => return unprobed(why),
+            let Some(name) = target.or(own_branch) else {
+                return unprobed("no branch is named and the Mission has none");
             };
-            match target.or(own_branch) {
-                Some(name) => probes::branch(address, name, git_wait),
-                None => unprobed("no branch is named and the Mission has none"),
+            let (result, mut detail) = match address {
+                Ok(address) => probes::branch(address, name, git_wait),
+                Err(why) => unprobed(why),
+            };
+            if result != ProbeResult::Found
+                && let Some(checkout) = operation_checkout(state, mission)
+                && let Some(tip) = probes::local_branch_tip(&checkout, name, git_wait)
+            {
+                detail.push_str(&format!(
+                    "; not pushed, but {name} is in the Operation's checkout at {tip}"
+                ));
             }
+            (result, detail)
         }
         DeliverableKind::CommitOn => {
             let address = match address {
@@ -1259,6 +1267,17 @@ mod tests {
         // Once the work is there, the same probe finds it.
         let checkout = root.path().join("checkout");
         git(&checkout, &["branch", "never-pushed"]);
+        let mission = state.missions.lock().unwrap().get(&mission_id).cloned();
+        let branch = Deliverable::new(DeliverableKind::Branch, Some("never-pushed".to_owned()));
+        let unpushed = probe_all(&state, &mission.unwrap(), &[branch]);
+        assert_eq!(unpushed[0].result, ProbeResult::Missing);
+        assert!(
+            unpushed[0]
+                .detail
+                .contains("never-pushed is in the Operation's checkout at"),
+            "{}",
+            unpushed[0].detail
+        );
         git(&checkout, &["push", "origin", "never-pushed"]);
         std::fs::write(checkout.join("out.txt"), "done").unwrap();
         assert_eq!(probe_and_record(&state, &mission_id), Ok(2));

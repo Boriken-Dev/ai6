@@ -234,6 +234,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Saving a configuration record takes a fraction of the time.** The policy is checked once for a save, not once for each charge and rule.
+- **A change a person makes is audited though their connection ends while it is stored.** The gateway carries a write through to its end.
+- **A required MCP server that is away for a moment no longer ends a Mission.** It is asked again, and then the start or resume is tried again later with the reason shown.
+- **A refused setting of a secret provider is named in the Station's log,** without its value.
+- **A charge is told of a Mission's branch that was not pushed:** the look at the deliverable says where it is in the Operation's checkout.
 - **A Mission is not held for a file its report only mentions:** `added` before a bare file name is no promise of a file; one with its folder still is.
 - **A waiting Mission that names its Agent says what holds that Agent back,** and no longer lists every other Agent of the Operation before the reason.
 - **A harness on a Theater with no runner starts.** The detached wrapper's marker is no longer part of the harness's first line, so an `acp` Agent's first answer is read there.
