@@ -5188,6 +5188,8 @@ pub fn ai6::directorates::medical::usage::Budget::check(&self, &ai6::directorate
 pub fn ai6::directorates::medical::usage::Budget::is_limited(&self) -> bool
 pub fn ai6::directorates::medical::usage::Budget::merge(&self, &Self) -> Self
 pub fn ai6::directorates::medical::usage::Budget::preset(ai6::directorates::medical::usage::BudgetPreset) -> Self
+impl core::default::Default for ai6::directorates::medical::usage::Budget
+pub fn ai6::directorates::medical::usage::Budget::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::medical::usage::BudgetBreach
 pub ai6::directorates::medical::usage::BudgetBreach::level: ai6::directorates::medical::usage::BudgetLevel
 pub ai6::directorates::medical::usage::BudgetBreach::limit: u64
@@ -9553,6 +9555,26 @@ pub ai6::directorates::registry::brief_data::SourceOrigin::provider: alloc::stri
 pub struct ai6::directorates::registry::brief_data::SweepMark
 pub ai6::directorates::registry::brief_data::SweepMark::item: alloc::string::String
 pub ai6::directorates::registry::brief_data::SweepMark::updated: alloc::string::String
+pub mod ai6::directorates::registry::brief_state
+pub enum ai6::directorates::registry::brief_state::BriefState
+pub ai6::directorates::registry::brief_state::BriefState::Claimed
+pub ai6::directorates::registry::brief_state::BriefState::Done
+pub ai6::directorates::registry::brief_state::BriefState::Failed
+pub ai6::directorates::registry::brief_state::BriefState::Held
+pub ai6::directorates::registry::brief_state::BriefState::New
+impl ai6::directorates::registry::brief_state::BriefState
+pub const ai6::directorates::registry::brief_state::BriefState::ALL: [Self; 5]
+pub const fn ai6::directorates::registry::brief_state::BriefState::as_str(self) -> &'static str
+pub const fn ai6::directorates::registry::brief_state::BriefState::is_over(self) -> bool
+impl core::fmt::Display for ai6::directorates::registry::brief_state::BriefState
+pub fn ai6::directorates::registry::brief_state::BriefState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::str::traits::FromStr for ai6::directorates::registry::brief_state::BriefState
+pub type ai6::directorates::registry::brief_state::BriefState::Err = ai6::directorates::registry::brief_state::UnknownBriefState
+pub fn ai6::directorates::registry::brief_state::BriefState::from_str(&str) -> core::result::Result<Self, Self::Err>
+pub struct ai6::directorates::registry::brief_state::UnknownBriefState
+impl core::error::Error for ai6::directorates::registry::brief_state::UnknownBriefState
+impl core::fmt::Display for ai6::directorates::registry::brief_state::UnknownBriefState
+pub fn ai6::directorates::registry::brief_state::UnknownBriefState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub mod ai6::directorates::registry::cables
 #[non_exhaustive] pub enum ai6::directorates::registry::cables::CableAction
 pub ai6::directorates::registry::cables::CableAction::Discover
@@ -11972,7 +11994,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::mission_deleted(&self, 
 pub fn ai6::directorates::registry::store::FileRegistry::mission_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::run_revision(&self, &str) -> core::io::error::Result<core::option::Option<u64>>
 pub fn ai6::directorates::registry::store::FileRegistry::settled_before(&self, &str, f64, ai6_api::limit::Limit, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> core::io::error::Result<ai6::directorates::registry::purge::DueMissions>
-pub fn ai6::directorates::registry::purge::brief_revision(&str, u32, core::option::Option<&ai6::directorates::registry::outcome::MissionOutcome>) -> u64
+pub fn ai6::directorates::registry::purge::brief_revision(ai6::directorates::registry::brief_state::BriefState, u32, core::option::Option<&ai6::directorates::registry::outcome::MissionOutcome>) -> u64
 pub fn ai6::directorates::registry::purge::run_revision(&ai6::directorates::registry::runs::RunRecord) -> core::io::error::Result<u64>
 pub mod ai6::directorates::registry::quarantine
 #[non_exhaustive] pub struct ai6::directorates::registry::quarantine::Quarantine
@@ -13923,7 +13945,7 @@ pub ai6::directorates::registry::store::BriefSearch::agent: core::option::Option
 pub ai6::directorates::registry::store::BriefSearch::handle: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::store::BriefSearch::operation: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::store::BriefSearch::scan: ai6_api::limit::Limit
-pub ai6::directorates::registry::store::BriefSearch::state: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::store::BriefSearch::state: core::option::Option<ai6::directorates::registry::brief_state::BriefState>
 pub ai6::directorates::registry::store::BriefSearch::text: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::store::BriefSearch::ticket: core::option::Option<alloc::string::String>
 impl ai6::directorates::registry::store::BriefSearch
@@ -14358,7 +14380,7 @@ pub fn ai6::directorates::registry::store::FileRegistryBuilder::limits(self, ai6
 pub ai6::directorates::registry::store::FiledBrief::brief: ai6::directorates::registry::store::Brief
 pub ai6::directorates::registry::store::FiledBrief::outcome: core::option::Option<ai6::directorates::registry::outcome::MissionOutcome>
 pub ai6::directorates::registry::store::FiledBrief::runs: u32
-pub ai6::directorates::registry::store::FiledBrief::state: alloc::string::String
+pub ai6::directorates::registry::store::FiledBrief::state: ai6::directorates::registry::brief_state::BriefState
 #[non_exhaustive] pub struct ai6::directorates::registry::store::HeadquartersLease
 impl ai6::directorates::registry::store::HeadquartersLease
 pub fn ai6::directorates::registry::store::HeadquartersLease::expires(&self) -> f64
@@ -20366,7 +20388,6 @@ pub ai6::wire::trials::QueuedTrial::mission_id: alloc::string::String
 pub ai6::wire::trials::QueuedTrial::trial: ai6::directorates::registry::trials::Trial
 pub mod ai6::wire::vocabularies
 pub struct ai6::wire::vocabularies::VocabularySchema(_)
-pub const ai6::wire::vocabularies::BRIEF_STATES: [&str; 5]
 pub const ai6::wire::vocabularies::CONFIG_KINDS: [(&str, ai6::directorates::m::config::ConfigRecord); 17]
 pub const ai6::wire::vocabularies::ROSTER_KINDS: [(&str, ai6::directorates::m::config::ConfigRecord); 8]
 pub fn ai6::wire::vocabularies::vocabularies() -> core::result::Result<ai6::wire::vocabularies::VocabularySchema, guatiao::schema::doc::DocError>
@@ -20801,6 +20822,21 @@ pub ai6::Awaiting::Person
 pub ai6::BriefAuthority::Outside
 pub ai6::BriefAuthority::Person
 pub ai6::BriefAuthority::ZeroZero(alloc::string::String)
+pub enum ai6::BriefState
+pub ai6::BriefState::Claimed
+pub ai6::BriefState::Done
+pub ai6::BriefState::Failed
+pub ai6::BriefState::Held
+pub ai6::BriefState::New
+impl ai6::directorates::registry::brief_state::BriefState
+pub const ai6::directorates::registry::brief_state::BriefState::ALL: [Self; 5]
+pub const fn ai6::directorates::registry::brief_state::BriefState::as_str(self) -> &'static str
+pub const fn ai6::directorates::registry::brief_state::BriefState::is_over(self) -> bool
+impl core::fmt::Display for ai6::directorates::registry::brief_state::BriefState
+pub fn ai6::directorates::registry::brief_state::BriefState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::str::traits::FromStr for ai6::directorates::registry::brief_state::BriefState
+pub type ai6::directorates::registry::brief_state::BriefState::Err = ai6::directorates::registry::brief_state::UnknownBriefState
+pub fn ai6::directorates::registry::brief_state::BriefState::from_str(&str) -> core::result::Result<Self, Self::Err>
 #[non_exhaustive] pub enum ai6::BudgetLevel
 pub ai6::BudgetLevel::Limit
 pub ai6::BudgetLevel::Warn
@@ -22843,7 +22879,7 @@ pub ai6::BriefSearch::agent: core::option::Option<alloc::string::String>
 pub ai6::BriefSearch::handle: core::option::Option<alloc::string::String>
 pub ai6::BriefSearch::operation: core::option::Option<alloc::string::String>
 pub ai6::BriefSearch::scan: ai6_api::limit::Limit
-pub ai6::BriefSearch::state: core::option::Option<alloc::string::String>
+pub ai6::BriefSearch::state: core::option::Option<ai6::directorates::registry::brief_state::BriefState>
 pub ai6::BriefSearch::text: core::option::Option<alloc::string::String>
 pub ai6::BriefSearch::ticket: core::option::Option<alloc::string::String>
 impl ai6::directorates::registry::store::BriefSearch
@@ -22864,6 +22900,8 @@ pub fn ai6::directorates::medical::usage::Budget::check(&self, &ai6::directorate
 pub fn ai6::directorates::medical::usage::Budget::is_limited(&self) -> bool
 pub fn ai6::directorates::medical::usage::Budget::merge(&self, &Self) -> Self
 pub fn ai6::directorates::medical::usage::Budget::preset(ai6::directorates::medical::usage::BudgetPreset) -> Self
+impl core::default::Default for ai6::directorates::medical::usage::Budget
+pub fn ai6::directorates::medical::usage::Budget::default() -> Self
 #[non_exhaustive] pub struct ai6::BudgetBreach
 pub ai6::BudgetBreach::level: ai6::directorates::medical::usage::BudgetLevel
 pub ai6::BudgetBreach::limit: u64
@@ -24081,7 +24119,7 @@ pub fn ai6::directorates::registry::store::FileRegistryBuilder::limits(self, ai6
 pub ai6::FiledBrief::brief: ai6::directorates::registry::store::Brief
 pub ai6::FiledBrief::outcome: core::option::Option<ai6::directorates::registry::outcome::MissionOutcome>
 pub ai6::FiledBrief::runs: u32
-pub ai6::FiledBrief::state: alloc::string::String
+pub ai6::FiledBrief::state: ai6::directorates::registry::brief_state::BriefState
 #[non_exhaustive] pub struct ai6::FinalReport
 pub ai6::FinalReport::at: f64
 pub ai6::FinalReport::mission_id: alloc::string::String
@@ -27550,6 +27588,10 @@ pub ai6::UnexTimelineLimits::page: u64
 pub ai6::UnexTimelineLimits::text_chars: ai6_api::limit::Limit
 impl core::default::Default for ai6::directorates::m::unex_limits::UnexTimelineLimits
 pub fn ai6::directorates::m::unex_limits::UnexTimelineLimits::default() -> Self
+pub struct ai6::UnknownBriefState
+impl core::error::Error for ai6::directorates::registry::brief_state::UnknownBriefState
+impl core::fmt::Display for ai6::directorates::registry::brief_state::UnknownBriefState
+pub fn ai6::directorates::registry::brief_state::UnknownBriefState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct ai6::Unmet
 pub ai6::Unmet::name: alloc::string::String
 pub ai6::Unmet::reason: alloc::string::String
