@@ -431,6 +431,7 @@ mod client {
         ///
         /// Why the Station could not be reached or refused the tool call.
         pub fn call_tool<A: Serialize>(&self, name: &str, arguments: &A) -> Result<String, String> {
+            // typed-boundary: free-form rmcp takes a tool's arguments as a JSON object
             let Ok(Value::Object(arguments)) = serde_json::to_value(arguments) else {
                 return Err(format!("the arguments of {name} are not an object"));
             };

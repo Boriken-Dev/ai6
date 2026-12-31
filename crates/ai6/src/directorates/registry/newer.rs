@@ -26,7 +26,6 @@ use serde::de::{
     DeserializeOwned, DeserializeSeed, Deserializer, EnumAccess, IntoDeserializer, MapAccess,
     SeqAccess, VariantAccess, Visitor,
 };
-use serde_json::Value;
 
 use super::limits::RegistryLimits;
 use crate::bounds::Limit;
@@ -361,8 +360,11 @@ enum Step {
     At(usize),
 }
 
+// typed-boundary: free-form a stored record of any kind, compared member by member
+type Json = serde_json::Value;
+
 /// A field a read passed over: the steps that lead to it, and what it holds.
-type Passed = (Vec<Step>, Value);
+type Passed = (Vec<Step>, Json);
 
 /// The fields a read passed over.
 #[derive(Default)]
@@ -379,7 +381,7 @@ impl Seen {
         read
     }
 
-    fn passed(&self, key: String, value: Value) {
+    fn passed(&self, key: String, value: Json) {
         let mut path = self.path.borrow().clone();
         path.push(Step::Key(key));
         self.fields.borrow_mut().push((path, value));
@@ -766,7 +768,7 @@ pub(super) fn keep<T: DeserializeOwned + Serialize>(
     }
     let (Ok(known), Ok(mut whole)) = (
         serde_json::to_value(&known),
-        serde_json::from_slice::<Value>(&written),
+        serde_json::from_slice::<Json>(&written),
     ) else {
         return written;
     };
@@ -787,7 +789,7 @@ pub(super) fn keep<T: DeserializeOwned + Serialize>(
 }
 
 /// Sets `value` at `path` in `whole`, which took the place of `known`.
-fn put_back(whole: &mut Value, known: &Value, path: &[Step], value: Value) {
+fn put_back(whole: &mut Json, known: &Json, path: &[Step], value: Json) {
     let Some((first, rest)) = path.split_first() else {
         return;
     };
@@ -814,9 +816,9 @@ fn put_back(whole: &mut Value, known: &Value, path: &[Step], value: Value) {
 
 /// Where the entry `at` of `known` stands in `whole`. A field put back already makes an entry differ from the known one,
 /// so an entry counts as unchanged when it holds all that the known one does.
-fn now_at(whole: &[Value], known: &[Value], at: usize) -> Option<usize> {
+fn now_at(whole: &[Json], known: &[Json], at: usize) -> Option<usize> {
     let entry = known.get(at)?;
-    let same = |now: &Value, was: &Value| holds(now, was);
+    let same = |now: &Json, was: &Json| holds(now, was);
     if whole.get(at).is_some_and(|now| same(now, entry)) {
         return Some(at);
     }
@@ -837,12 +839,12 @@ fn now_at(whole: &[Value], known: &[Value], at: usize) -> Option<usize> {
 }
 
 /// Whether `now` is `was`, or `was` with more fields.
-fn holds(now: &Value, was: &Value) -> bool {
+fn holds(now: &Json, was: &Json) -> bool {
     match (now, was) {
-        (Value::Object(now), Value::Object(was)) => was
+        (Json::Object(now), Json::Object(was)) => was
             .iter()
             .all(|(key, was)| now.get(key).is_some_and(|now| holds(now, was))),
-        (Value::Array(now), Value::Array(was)) => {
+        (Json::Array(now), Json::Array(was)) => {
             now.len() == was.len() && now.iter().zip(was).all(|(now, was)| holds(now, was))
         }
         (now, was) => now == was,
@@ -864,7 +866,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use serde::Deserialize;
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
 

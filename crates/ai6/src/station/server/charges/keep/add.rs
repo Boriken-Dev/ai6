@@ -238,6 +238,14 @@ impl NewStation {
     }
 }
 
+/// What `station_add` answers while the addition goes on.
+#[derive(serde::Serialize)]
+struct StillAdding {
+    station: String,
+    result: &'static str,
+    next: &'static str,
+}
+
 impl AreaDesk {
     /// Adds a Station as M and answers within `[charges] heal_answer_wait`; an addition that takes
     /// longer goes on, and the next call for that Station reads how it ended. Blocks.
@@ -260,12 +268,10 @@ impl AreaDesk {
                 let desk = self.clone();
                 move || desk.add_station_now(&new)
             },
-            || {
-                serde_json::json!({
-                    "station": id,
-                    "result": "adding",
-                    "next": "it goes on: call station_add for this Station again to read how it ended",
-                })
+            || StillAdding {
+                station: id,
+                result: "adding",
+                next: "it goes on: call station_add for this Station again to read how it ended",
             },
         )
     }

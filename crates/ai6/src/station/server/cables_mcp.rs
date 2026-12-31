@@ -199,14 +199,17 @@ const HOST_ACTS: [&str; 5] = [
 /// Replaces the secret values its Run holds in a text the Station would keep.
 pub(super) type Masker = crate::station::node::host::Mask;
 
+// typed-boundary: free-form a tool's own answer, of any shape
+type Answer = serde_json::Value;
+
 /// Applies `mask` to every string within `value`.
-fn mask_within(value: &mut serde_json::Value, mask: &Masker) {
+fn mask_within(value: &mut Answer, mask: &Masker) {
     match value {
-        serde_json::Value::String(text) => *text = mask(text),
-        serde_json::Value::Array(items) => {
+        Answer::String(text) => *text = mask(text),
+        Answer::Array(items) => {
             items.iter_mut().for_each(|item| mask_within(item, mask));
         }
-        serde_json::Value::Object(fields) => {
+        Answer::Object(fields) => {
             fields.values_mut().for_each(|item| mask_within(item, mask));
         }
         _ => {}
