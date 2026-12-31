@@ -8263,6 +8263,7 @@ pub struct ai6::directorates::registry::assessments::QuestionAnswer<'a>
 pub ai6::directorates::registry::assessments::QuestionAnswer::again: core::option::Option<ai6::directorates::registry::assessments::AskedAgain<'a>>
 pub ai6::directorates::registry::assessments::QuestionAnswer::at: f64
 pub ai6::directorates::registry::assessments::QuestionAnswer::by: &'a str
+pub ai6::directorates::registry::assessments::QuestionAnswer::keeps: bool
 pub ai6::directorates::registry::assessments::QuestionAnswer::request: &'a str
 pub ai6::directorates::registry::assessments::QuestionAnswer::request_ttl: core::time::Duration
 pub ai6::directorates::registry::assessments::QuestionAnswer::text: core::option::Option<&'a str>
