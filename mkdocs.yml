@@ -90,8 +90,6 @@ nav:
           - ai6-theater-container: https://boriken-dev.github.io/ai6/rust/ai6_theater_container/index.html
           - ai6-safehouse-git: https://boriken-dev.github.io/ai6/rust/ai6_safehouse_git/index.html
           - ai6-safehouse-copy: https://boriken-dev.github.io/ai6/rust/ai6_safehouse_copy/index.html
-          - ai6-secret-system: https://boriken-dev.github.io/ai6/rust/ai6_secret_system/index.html
-          - ai6-secret-bitwarden: https://boriken-dev.github.io/ai6/rust/ai6_secret_bitwarden/index.html
           - ai6-source-github: https://boriken-dev.github.io/ai6/rust/ai6_source_github/index.html
           - ai6-source-gitlab: https://boriken-dev.github.io/ai6/rust/ai6_source_gitlab/index.html
           - ai6-source-jira: https://boriken-dev.github.io/ai6/rust/ai6_source_jira/index.html

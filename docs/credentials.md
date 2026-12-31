@@ -100,14 +100,13 @@ out](theaters.md#fitting-a-theater-out).
 
 ### Secret providers
 
-A secret's value is read by a **secret provider**, a Guatiao provider of kind `ai6_secret`.
-`[secret.<name>]` names one with `provider` (default `file`) and the secret there with `key`
-(default the secret's name); whatever further fields that provider declares sit beside them, flat.
-`provider`, `key`, `secret`, `env`, `green_ink`, `kinds` and `targets` are AI6's, and a provider
-that declares one of them as a field of its own is refused when the Station builds it. Outer Office lists
+A secret's value is read by a **secret provider**, a Guatiao provider of
+[Guácara](https://github.com/Boriken-Dev/guacara)'s kind `guacara_secrets`. `[secret.<name>]` names one with `provider`
+(default `file`), the item there with `key` (default the secret's name) and, where the item has several, its `field`.
+Outer Office lists
 the providers on its **Vault** page, under **Connections**.
 
-Three are built in, so they work before anything loads:
+`file` and `env` are built in and `inline` is no provider at all, so these work before anything loads:
 
 | Provider | `key` | Settings | Notes |
 | --- | --- | --- | --- |
@@ -431,41 +430,27 @@ then gets "not found" and nothing of the value is read or changed. This is avail
 of a Registry every Station writes directly; keep the Registry's own credentials per Station and revoke a Station's there
 too.
 
-Two providers that read from a store the person already uses ship as libraries beside the Station
-(`ai6-secret-system`, `ai6-secret-bitwarden`; build them with `cargo build -p ai6-secret-system -p
-ai6-secret-bitwarden` and list the libraries under `[station.plugins]`):
+Every other one is a provider library of Guácara's, built from its repository or taken from its release and listed under
+`[station.plugins]`. Two read a store the person already uses (`cargo build --release -p guacara-secrets-system-plugin -p
+guacara-secrets-bitwarden-plugin`):
 
-| Provider | `key` | Further field | Settings (the instance) |
-| --- | --- | --- | --- |
-| `system` | the entry's name | none | `service` (default `ai6`; the namespace entries live under), `program` (Linux: the `secret-tool` program), `timeout_secs` (default 30) |
-| `bitwarden` | the item's name or ID | `field`: `password` (default), `username`, `notes`, `uri`, `totp` or `custom:NAME` | `program` (default `bw`), `server`, `allow_http`, `data_dir`, `session` or `password`, `client_id` and `client_secret`, `timeout_secs` (default 60) |
+| Provider | `key` | Settings (the instance) |
+| --- | --- | --- |
+| `system` | the item's ID or title | `service` (default `guacara`; the namespace items live under) |
+| `bitwarden` | the item's ID or title | `server`, `allow_http`, `email` and `password` (the master password, to unlock with), `client_id` and `client_secret` (an API key, to log in with), `identity_url`, `api_url`, `device_id`, `ttl_secs` |
 
-- **`system`** is Windows Credential Manager (a generic credential `<service>/<key>`, the value as
-  UTF-16) and, on Linux, the Secret Service through libsecret's `secret-tool` (attributes `service`
-  and `account`; the value goes in and out on the program's standard input and output). It also
-  stores, so Outer Office's masked box can keep a value there. Reproduced: Windows 11 (Credential
-  Manager) and Linux with a stand-in `secret-tool`; the Secret Service itself has been
-  reproduced only where a person's run of the live test (below) says so. macOS's Keychain is not
-  implemented, and the provider refuses to build on any other platform. It keeps no revision.
-- **`bitwarden`** reads one field of one item of a Bitwarden or Vaultwarden vault through the
-  `bw` command line, which decrypts on the Station's host. An instance sets `session` (the key
-  `bw unlock --raw` prints) or `password` (the master password, to unlock with), and with
-  `client_id` and `client_secret` logs the CLI in first when it is not. The three secrets are
-  [secret references](#secret-providers) the Station reads when it builds the instance, held in memory,
-  and reach `bw` in its environment (`BW_SESSION`, `BW_PASSWORD`, `BW_CLIENTSECRET`), never in an
-  argument; a `BW_*` credential in the Station's own environment is not passed on. A session
-  from an unlock is kept and replaced once when it lapses. `data_dir` gives the CLI a state
-  directory of its own, which a provider that logs in needs so it never logs out a CLI a person
-  uses; `server` points that CLI at a Vaultwarden and is refused when the CLI is logged in to
-  another. A server address is `https`; `allow_http = true` accepts `http`, the reported choice for a
-  lab. It reads, and does not store or lease. A stale read follows the CLI's own vault copy: run
-  `bw sync` where it is out of date.
+- **`system`** is Windows Credential Manager, the macOS Keychain or, on Linux, the Secret Service. It also stores, so Outer
+  Office's masked box can keep a value there.
+- **`bitwarden`** reads and decrypts a Bitwarden or Vaultwarden vault from the server itself, with no program beside it. Its
+  secrets are [secret references](#secret-providers) the Station reads when it builds the instance and holds in memory. A
+  server sees each start as a new device unless `device_id` holds a UUID of the Station's own. A code of the moment is the
+  field `totp`, its seed `totp_seed`.
 
 ```toml
 [secret_provider.vault]
 provider = "bitwarden"
 server = "https://vault.example"
-data_dir = "/var/lib/ai6/bw"
+email = "station@example.com"
 client_id = "user.00000000-0000-0000-0000-000000000000"
 client_secret = { provider = "file", key = "bw-client-secret" }
 password = { provider = "file", key = "bw-master" }
@@ -486,12 +471,7 @@ key = "signing key"
 env = "SIGNING_KEY"
 ```
 
-Others load from `[station.plugins]` like any provider, under the same checks. A provider may lease
-(a vault whose leases expire): the Station then asks for a lease of the lease's time and revokes it
-when the lease ends; a provider that does not lease is read.
-
-A provider library of [Guácara](https://github.com/Boriken-Dev/guacara) (kind `guacara_secrets`) loads the same way and is an
-instance like any other. A secret's `key` is the item, by its ID or its exact title, and `field` its field; without `field` the
+A library loads under the same checks as any provider's, and one written in a script may serve the kind too. A secret's `key` is the item, by its ID or its exact title, and `field` its field; without `field` the
 item's main one is read, a login's password. **Name an item by its ID wherever somebody else writes to the vault:** a title is
 no more than text, and whoever may add an item there can give theirs the same one. An item or a field that is not there, a title
 two items have, a locked vault and an item that holds a browser's session are refused. Nobody is asked at the Station: a vault
@@ -527,28 +507,6 @@ secret nor a secret's name: a path, a folder, an account. Whoever answers there 
 - The policy reports a provider that asks the Station's own machine, by the switch or by an address
   (`facts.secrets.providers_asking_this_machine`), and one with a path outside the Station's secrets directory
   (`facts.secrets.providers_outside_secrets_dir`). A name that only the resolver leads back to this machine is not told.
-
-Guácara has providers of its own with the IDs `system` and `bitwarden`, which are not the two above. **Its `system` cannot read
-what `ai6-secret-system` wrote, nor the other way round, with the same `service` either: every value has to be stored again.**
-A record moves from one to the other by hand. Load one library for each ID: of two, the first that loads is used.
-
-| | `ai6-secret-bitwarden` | Guácara's `bitwarden` |
-| --- | --- | --- |
-| Reads through | the `bw` program | the server itself; no program is needed |
-| Settings only it has | `program`, `data_dir`, `session` | `email` (needed to unlock), `identity_url`, `api_url`, `device_id`, `ttl_secs` |
-| `field = "totp"` | the seed | the code of the moment; the seed is `totp_seed` |
-| A custom field | `custom:NAME` | `NAME`; one named like a field of the item itself is not reached |
-| No `field` | the password | the password, else the notes |
-| `username`, `notes`, `uri` (the first) | the same | the same |
-
-A server sees each start of Guácara's provider as a new device unless `device_id` holds a UUID of the Station's own.
-
-| | `ai6-secret-system` | Guácara's `system` |
-| --- | --- | --- |
-| `service` when not set | `ai6` | `guacara` |
-| Settings only it has | `program`, `timeout_secs` | none |
-| An entry | one value under `<service>/<key>` | an item of several fields, in a form of its own |
-| Systems | Windows, Linux | Windows, macOS, Linux |
 
 Take the library of a provider that asks another machine's Guácara, such as its `remote`, from the release that machine runs,
 and replace it when that Guácara is updated: two releases may speak differently on the link, and then they cannot connect.
