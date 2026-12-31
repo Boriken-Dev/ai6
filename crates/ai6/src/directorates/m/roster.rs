@@ -1469,6 +1469,7 @@ impl Roster {
     /// Checks that each charge names an Agent of the global roster, and Operations the roster has:
     /// an Operation's charge its own, and the Operation its Cables go in.
     fn check_charges(&self) -> Result<(), RosterError> {
+        let mut effective = None;
         for (scope, charge) in &self.charges {
             charge
                 .settings
@@ -1498,16 +1499,22 @@ impl Roster {
             }
             // An Operation's charge keeper is judged against `facts.charge.keeper_clearance`.
             if charge.scope.operation().is_some() {
-                let effective = crate::directorates::m::policies::PolicyLayers::new(
-                    crate::directorates::m::policies::Install::shipped()
-                        .map_err(|e| error(format!("policies: {e}")))?
-                        .clone(),
-                    None,
-                    self.policies.clone(),
-                )
-                .and_then(|layers| layers.effective())
-                .map_err(|e| error(format!("policies: {e}")))?;
-                effective
+                let policy = match &effective {
+                    Some(policy) => policy,
+                    None => effective.insert(
+                        crate::directorates::m::policies::Install::shipped()
+                            .and_then(|install| {
+                                crate::directorates::m::policies::PolicyLayers::new(
+                                    install.clone(),
+                                    None,
+                                    self.policies.clone(),
+                                )
+                            })
+                            .and_then(|layers| layers.effective())
+                            .map_err(|e| error(format!("policies: {e}")))?,
+                    ),
+                };
+                policy
                     .judge_charge_keeper(&scope.to_string(), agent, &entry.clearance())
                     .map_err(error)?;
             }

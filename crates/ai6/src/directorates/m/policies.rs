@@ -988,6 +988,18 @@ impl PolicyLayers {
                     section: section.clone(),
                 });
             }
+            // Binding builds the description of the section's whole type: once for the section, and
+            // once for each rule only to name the one that is wrong.
+            let mut whole = Profile::new();
+            for (key, rule) in keys {
+                if let (Ok(path), Ok(built)) = (key.parse(), rule.to_rule()) {
+                    whole.insert(path, built);
+                }
+            }
+            // Fewer entries: a rule that does not read, or two spellings of one key.
+            if whole.entries().len() == keys.len() && bind(section, &whole).is_ok() {
+                continue;
+            }
             for (key, rule) in keys {
                 let path: KeyPath =
                     key.parse()
@@ -1011,10 +1023,23 @@ impl PolicyLayers {
     }
 
     fn check_limits(&self) -> Result<(), PolicyError> {
-        for (name, policy) in &self.install.policies {
-            Self::check_rules(&format!("the shipped policy {name}"), &policy.rules)?;
+        /// The install last found to hold together: a program has one, and asks for each record it checks.
+        static HOLDS: std::sync::Mutex<Option<Install>> = std::sync::Mutex::new(None);
+        let holds = |install: &Install| {
+            let held = HOLDS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            held.as_ref() == Some(install)
+        };
+        if !holds(&self.install) {
+            for (name, policy) in &self.install.policies {
+                Self::check_rules(&format!("the shipped policy {name}"), &policy.rules)?;
+            }
+            Self::check_rules("install limits", &self.install.limits.limits)?;
+            *HOLDS
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(self.install.clone());
         }
-        Self::check_rules("install limits", &self.install.limits.limits)?;
         if let Some(system) = &self.system {
             Self::check_rules("system limits", &system.limits)?;
         }
