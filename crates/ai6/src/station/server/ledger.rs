@@ -292,7 +292,7 @@ impl MissionLedger {
     /// Words of the person `from` that reached the turn under way. They are an update of it, as a
     /// prompt would open another.
     fn said_by(&mut self, from: &str, text: &str, at: f64) {
-        self.write_split();
+        self.write_said();
         self.write_line(
             LineMeta {
                 run: None,
