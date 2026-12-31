@@ -537,6 +537,14 @@ pub(crate) fn turn_usage(usage: &Usage) -> Value {
     if let Some(reasoning) = reasoning {
         counts["thoughtTokens"] = json!(reasoning);
     }
+    if let Some(cost) = usage.turn_cost_micro_usd {
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "the ACP money amount is in dollars"
+        )]
+        let amount = cost as f64 / 1_000_000.0;
+        counts["cost"] = json!({"amount": amount, "currency": "USD"});
+    }
     counts
 }
 
@@ -623,8 +631,12 @@ pub(crate) fn config_options(options: &[ConfigOption], version: u8) -> Value {
                         if let Some(description) = &choice.description {
                             entry["description"] = json!(description);
                         }
+                        let mut meta = choice.meta.clone();
                         if !choice.selectable {
-                            entry["_meta"] = json!({ SELECTABLE_META_KEY: false });
+                            meta.insert(SELECTABLE_META_KEY.into(), Value::Bool(false));
+                        }
+                        if !meta.is_empty() {
+                            entry["_meta"] = Value::Object(meta);
                         }
                         entry
                     })

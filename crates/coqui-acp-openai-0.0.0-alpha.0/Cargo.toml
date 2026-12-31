@@ -1,4 +1,4 @@
-# coqui-acp/crates/coqui-acp-openai at d3d04384d919cbd8b8aa32975364fd80827a6dba, with what it inherits written out.
+# coqui-acp/crates/coqui-acp-openai at 278941f76ea9133394c3ee505df82ad78a583d1a, with what it inherits written out.
 [package]
 name = "coqui-acp-openai"
 description = "OpenAI API-key accounts, model listings and usage"

@@ -35,8 +35,10 @@ pub fn updates_of(events: &[crate::event::Event], version: u8) -> Vec<serde_json
         .collect()
 }
 pub use usage::UsageTracker;
-#[cfg(feature = "antigravity")]
+#[cfg(any(feature = "antigravity", feature = "kind"))]
 pub(crate) use usage::now;
+#[cfg(feature = "kind")]
+pub(crate) use usage::stamp;
 
 /// `path` when it is absolute by this platform's rules: a drive or UNC path on Windows, `/…` elsewhere. `what` names it
 /// in the refusal.
@@ -466,6 +468,8 @@ pub struct OptionValue {
     /// Whether it can be chosen: false for a value listed only because it is the one in use, which
     /// `session/set_config_option` refuses. It is told as `_meta[SELECTABLE_META_KEY] = false`.
     pub selectable: bool,
+    /// Extension data sent in the choice's `_meta`.
+    pub meta: Map<String, Value>,
 }
 
 impl OptionValue {
@@ -481,6 +485,7 @@ impl OptionValue {
             name: name.into(),
             description,
             selectable: true,
+            meta: Map::new(),
         }
     }
 

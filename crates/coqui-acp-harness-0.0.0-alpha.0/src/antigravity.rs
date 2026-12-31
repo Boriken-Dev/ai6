@@ -32,10 +32,12 @@ mod models;
 mod ports;
 mod status;
 
+pub use crate::agy_limit::limit_notice;
 pub use login::{
     AgyLogin, CONSUMER_SERVICE, Cause, ClientSource, GCP_SERVICE, KEYRING_SERVICE, KEYRING_USER,
-    Keyring, KeyringLookup, LoginError, LoginReading, LoginSettings, OAuthClient, SERVICE_VARIABLE,
-    Secret, SignedIn, Step, TOKEN_URL, USER_AGENT, USERINFO_URL, has_stored_login,
+    Keyring, KeyringLookup, LoginError, LoginReading, LoginSettings, OAuthClient,
+    RATE_LIMITED_WAIT, Refusal, SERVICE_VARIABLE, Secret, SignedIn, Step, TOKEN_URL, USER_AGENT,
+    USERINFO_URL, has_stored_login,
 };
 pub use models::{MODELS_ARGS, list_models, parse_models};
 pub use ports::loopback_listeners;
