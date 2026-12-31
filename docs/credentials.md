@@ -577,6 +577,7 @@ kind = "claude-oauth-token"     # from `claude setup-token`
 secret = "alice-token"          # a [secret.<name>]; default: the account's name
 max_concurrent = 2              # Runs at once on its login, across every Station; default: no limit
 priority = 1                    # ties, and the priority strategy; default 0
+off = false                     # true: takes no new Run; Runs that use it go on, and its login is still renewed
 
 [pool.claude-team.account.bob]
 kind = "config-dir"             # an existing login, for a plan that issues no token
@@ -809,7 +810,7 @@ a person approved.
   another account or by another Station: a Run is counted once, also after another Station takes
   it over. A resumed Run keeps its account while it has room, and
   [goes on on another](#a-run-goes-on-on-another-account) when it has none.
-- **Balancing**: `headroom` skips accounts that are limited or at `max_concurrent`, then
+- **Balancing**: `headroom` skips accounts that are limited, switched off or at `max_concurrent`, then
   takes the one whose most used quota window is lowest (an account whose provider has
   reported nothing counts as half used, the `station` record's `[accounts]
   unknown_use_permille`; a window past its reset counts as unused), then the

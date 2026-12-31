@@ -196,6 +196,9 @@ pub struct AccountProfile {
     pub priority: i64,
     /// The most Runs that may use it at once.
     pub max_concurrent: Option<usize>,
+    /// It is switched off: it takes no new Run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
     /// Labels shown with the account.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub labels: BTreeMap<String, String>,
@@ -224,6 +227,7 @@ impl AccountProfile {
             operations,
             priority: account.priority_value(),
             max_concurrent: account.concurrency(),
+            off: account.is_off(),
             labels: account.labels().clone(),
             sealed_login: account.keeps_login_files(),
             login: None,
@@ -540,6 +544,8 @@ pub struct AccountCandidate {
     pub priority: i64,
     /// The most Runs that may use it at once.
     pub max_concurrent: Option<usize>,
+    /// It is switched off: no claim picks it.
+    pub off: bool,
     /// Its login is kept sealed in the Registry, so it has room only where that can be opened.
     pub sealed_login: bool,
 }
@@ -577,6 +583,7 @@ impl AccountClaimRequest {
                     account: account.name().to_owned(),
                     priority: account.priority_value(),
                     max_concurrent: account.concurrency(),
+                    off: account.is_off(),
                     sealed_login: account.keeps_login_files(),
                 })
                 .collect(),
@@ -651,7 +658,7 @@ impl AccountClaimRequest {
 
 /// Which account a pool's `strategies` pick among `candidates` at `now`, given their states: each
 /// [`PoolStrategy`] settles the ties the ones before it left, after `prefer` when it has room. An account has room when it is
-/// not limited, its last reading does not say its allowance is used up until a reset to come, and
+/// not switched off, not limited, its last reading does not say its allowance is used up until a reset to come, and
 /// its login has fewer live claims than its `max_concurrent`. One whose use was read goes before
 /// one never read, which counts as `unknown_use` thousandths used. An account whose login is kept
 /// sealed also needs a login that `station` may use.
@@ -715,7 +722,9 @@ fn choose_among<'a, 's>(
                     state.map_or(unknown_use, |state| state.highest_use(now, unknown_use)),
                 ),
                 last_used: state.and_then(|state| state.last_used),
-                unavailable: if state.is_some_and(|state| state.out_until(now).is_some()) {
+                unavailable: if candidate.off {
+                    Some("switched off")
+                } else if state.is_some_and(|state| state.out_until(now).is_some()) {
                     Some("limited")
                 } else if state.is_some_and(|state| state.sign_in_needed.is_some()) {
                     Some("its login needs a sign-in")
@@ -1681,6 +1690,7 @@ mod tests {
         round_robin_and_priority_pick_as_they_say,
         a_used_up_account_is_not_taken_and_a_never_read_one_comes_last,
         a_run_keeps_its_preferred_account_while_it_has_room,
+        a_switched_off_account_takes_no_new_run,
         claims_are_released_on_run_end_and_lapse_with_a_dark_station,
         quota_reports_and_usage_are_kept_per_account,
         a_claim_in_another_pool_frees_the_missions_earlier_account,
@@ -2501,6 +2511,18 @@ mod tests {
         );
     }
 
+    fn a_switched_off_account_takes_no_new_run(store: &dyn Store) {
+        let registry = store.handle();
+        let off = |name: &str| Account::new(name, AccountKind::ClaudeOauthToken).switched_off();
+        let team = AccountPool::new("team", "claude")
+            .account(Account::new("a", AccountKind::ClaudeOauthToken))
+            .account(off("b"));
+        let asked = AccountClaimRequest::new(&team, "s", "m1", TTL).prefer("b");
+        assert_eq!(ask(registry.as_ref(), &asked).as_deref(), Some("a"));
+        let idle = AccountPool::new("idle", "claude").account(off("c"));
+        assert_eq!(claim(registry.as_ref(), &idle, "s", "m2"), None);
+    }
+
     fn a_run_keeps_its_preferred_account_while_it_has_room(store: &dyn Store) {
         let registry = store.handle();
         let pool = pool(PoolStrategy::Headroom, &[("a", 0, None), ("b", 0, Some(1))]);
@@ -2561,6 +2583,7 @@ mod tests {
             operations: vec!["G".to_owned()],
             priority: 1,
             max_concurrent: Some(2),
+            off: false,
             labels: BTreeMap::new(),
             sealed_login: false,
             login: None,

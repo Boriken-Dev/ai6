@@ -46,6 +46,7 @@ class _Pool {
 /// Where a login stands, in a few words.
 String _stateWords(PoolAccountSummary account) {
   if (account.needsPerson != null) return 'Needs you to sign in';
+  if (account.off) return 'Off';
   if (account.limitedUntil case final until? when account.isLimited) {
     return 'Limited, back ${ooRelativeTime(until)}';
   }
@@ -240,10 +241,7 @@ extension _AccountLists on _AccountPoolsPageState {
     final read = _readIn(row);
     final manage = account.login == null ? null : _manageIn(row);
     final edits = _editsRecords;
-    if (read == null &&
-        manage == null &&
-        !edits &&
-        _again(account) == null) {
+    if (read == null && manage == null && !edits && _again(account) == null) {
       return null;
     }
     return ToolMenu(
@@ -260,6 +258,11 @@ extension _AccountLists on _AccountPoolsPageState {
           ShellMenuItem(
             label: 'Rename',
             onPressed: () => unawaited(_renameLogin(account)),
+          ),
+        if (edits)
+          ShellMenuItem(
+            label: account.off ? 'Turn on' : 'Turn off',
+            onPressed: () => unawaited(_switchLogin(account)),
           ),
         ShellMenuItem(
           label: 'Sign in again',
@@ -390,6 +393,30 @@ extension _AccountLists on _AccountPoolsPageState {
       return 'Saved.';
     });
   }
+
+  /// Turned off it takes no new Run; Runs that use it go on, and its login is kept.
+  Future<void> _switchLogin(PoolAccountSummary account) => _records(() async {
+    final record = await _poolRecord(account.pool);
+    final accounts = record?.definition['account'];
+    final entry = accounts is Map<String, dynamic>
+        ? accounts[account.account]
+        : null;
+    if (record == null || entry is! Map<String, dynamic>) {
+      return 'Its pool\'s record does not hold it.';
+    }
+    await widget.board.saveRosterRecord('pools', account.pool, {
+      ...record.definition,
+      'account': {
+        ...accounts! as Map<String, dynamic>,
+        account.account: {
+          for (final MapEntry(:key, :value) in entry.entries)
+            if (key != 'off') key: value,
+          if (!account.off) 'off': true,
+        },
+      },
+    }, revision: record.revision);
+    return account.off ? 'Turned on.' : 'Turned off: it takes no new Run.';
+  });
 
   Future<void> _renameLogin(PoolAccountSummary account) async {
     final to = await askName(

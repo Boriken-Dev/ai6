@@ -1235,6 +1235,10 @@ struct RawAccount {
     #[map(default)]
     priority: i64,
     max_concurrent: Option<usize>,
+    /// Takes no new Run while set. A Run already on it goes on, and its login is still renewed.
+    #[serde(default)]
+    #[map(default)]
+    off: bool,
     #[serde(default)]
     #[map(default)]
     labels: BTreeMap<String, String>,
@@ -1510,6 +1514,9 @@ impl RawPool {
             }
             if let Some(limit) = raw.max_concurrent {
                 account = account.max_concurrent(limit);
+            }
+            if raw.off {
+                account = account.switched_off();
             }
             for (key, value) in raw.labels {
                 account = account.label(key, value);
@@ -3313,6 +3320,7 @@ labels = { plan = "max" }
 [pool.claude-team.account.bob]
 kind = "config-dir"
 dir = "/logins/bob"
+off = true
 
 [pool.codex-team]
 handler = "codex"
@@ -3332,6 +3340,7 @@ kind = "openai-api-key"
         assert_eq!(alice.secret_name(), Some("alice-token"));
         assert_eq!((alice.priority_value(), alice.concurrency()), (2, Some(1)));
         assert_eq!(alice.labels()["plan"], "max");
+        assert!(!alice.is_off() && team.get("bob").unwrap().is_off());
         assert_eq!(
             team.get("bob").unwrap().login_dir(),
             Some(std::path::Path::new("/logins/bob"))

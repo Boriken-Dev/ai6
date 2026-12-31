@@ -116,6 +116,7 @@ fn exercise(kind: Kind) -> Option<Exercise> {
                         operations: vec!["G".to_owned()],
                         priority: 1,
                         max_concurrent: None,
+                        off: false,
                         labels: std::collections::BTreeMap::new(),
                         sealed_login: false,
                         login: None,
