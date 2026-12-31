@@ -56,7 +56,7 @@ pub mod vocabularies;
 pub use ai6_api::OpaqueJson;
 pub(crate) use members::Ordered;
 #[cfg(feature = "daemon")]
-pub(crate) use members::{Items, Soft};
+pub(crate) use members::Outside;
 
 pub use check_in::{
     AgentClearance, AgentRetirement, CertificateDue, ChargeCoverage, ChargeLiveness, CheckIn,

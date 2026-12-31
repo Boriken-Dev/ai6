@@ -30,9 +30,10 @@ use crate::directorates::registry::tracker::{
 use crate::station::limits::SourceLimits;
 use crate::station::sources::{Reopen, SourceSetup, instance_comments, source_setups};
 use crate::station::tracker_decisions;
+use crate::wire::OpaqueJson;
 use crate::wire::issues::UpdatePayload;
-use crate::wire::{Items, OpaqueJson, Soft};
 use guatiao::{Status, library::ProviderError};
+use serde::de::IntoDeserializer as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -220,10 +221,10 @@ pub(crate) fn audit(registry: &dyn RegistryBackend, what: &str, entry: &OutboxEn
     if let Some(error) = &entry.error {
         event = event.detail(TimelineDetailKey::Reason, error.clone());
     }
-    let stored = Payload::of(entry);
     if matches!(what, "reviewed" | "refused")
-        && let Some(publication) = &stored.publication.0
-        && let (Some(publisher), Some(draft)) = (&publication.agent.0, &publication.draft.0)
+        && let Ok(stored) = Payload::of(entry)
+        && let Some(publication) = &stored.publication
+        && let (Some(publisher), Some(draft)) = (&publication.agent, &publication.draft)
     {
         let hex =
             |bytes: &[u8]| -> String { data_encoding::HEXLOWER.encode(&Sha256::digest(bytes)) };
@@ -758,7 +759,7 @@ pub(crate) fn drain_outbox(
                 }
                 // A link a person made that cannot be read does not stay.
                 if done.kind == OutboxKind::Link
-                    && Payload::of(&done).resolve.0
+                    && Payload::of(&done).is_ok_and(|payload| payload.resolve)
                     && done.settled()
                     && done.state != OutboxState::Posted
                 {
@@ -870,6 +871,7 @@ fn send(
         &entry.tracker,
     )
     .map_err(plain)?;
+    let payload = Payload::of(entry).map_err(plain)?;
     let tracker = trackers
         .entry((entry.operation.clone(), entry.tracker.clone()))
         .or_insert_with(|| build(&setup.provider, &setup.settings));
@@ -906,7 +908,7 @@ fn send(
             Ok(result(posted))
         }
         OutboxKind::Report => {
-            let phase = if Payload::of(entry).outcome.0.as_deref() == Some("done") {
+            let phase = if payload.outcome.as_deref() == Some("done") {
                 "done"
             } else {
                 "failed"
@@ -923,10 +925,7 @@ fn send(
             Ok(result(posted))
         }
         OutboxKind::Status => {
-            let phase = Payload::of(entry)
-                .phase
-                .0
-                .unwrap_or_else(|| "working".to_owned());
+            let phase = payload.phase.unwrap_or_else(|| "working".to_owned());
             let link = link.ok_or_else(|| plain("the issue is no longer linked"))?;
             let mut made = OutboxResult::default();
             let seen = link.phase.as_deref() == Some(phase.as_str());
@@ -972,11 +971,13 @@ fn send(
             Ok(made)
         }
         OutboxKind::Update => {
-            tracker.update(update_of(entry)).map_err(fail)?;
+            tracker
+                .update(update_of(&entry.item, payload))
+                .map_err(fail)?;
             Ok(OutboxResult::default())
         }
-        OutboxKind::Create => create_issue(tracker, entry),
-        OutboxKind::Link if Payload::of(entry).resolve.0 => {
+        OutboxKind::Create => create_issue(tracker, entry, payload),
+        OutboxKind::Link if payload.resolve => {
             let link = link.ok_or_else(|| plain("the issue is no longer linked"))?;
             let issue = tracker.issue(entry.item.clone()).map_err(fail)?;
             let url = issue.url.clone();
@@ -1005,61 +1006,71 @@ fn send(
             })
         }
         OutboxKind::Link => {
-            tracker.link(link_of(entry)).map_err(fail)?;
+            tracker.link(link_of(&entry.item, payload)).map_err(fail)?;
             Ok(OutboxResult::default())
         }
     }
 }
 
-/// What the Station reads of an outbox entry's payload, whatever kind the entry is. The Registry
-/// and the gateway hold the payload as they were given it, so a member of another type is read as
-/// absent and does not spoil the others.
-#[derive(Default, Deserialize)]
+/// What the Station reads of an outbox entry's payload, whatever kind the entry is. The Station
+/// and the gateway write it, so a member of another type refuses the payload.
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct Payload {
-    phase: Soft<Option<String>>,
-    outcome: Soft<Option<String>>,
-    resolve: Soft<bool>,
-    approvals: Soft<Option<Vec<OpaqueJson>>>,
-    add_labels: Items<String>,
-    remove_labels: Items<String>,
-    transition: Soft<Option<String>>,
-    add_assignees: Items<String>,
-    remove_assignees: Items<String>,
-    state: Soft<Option<String>>,
-    title: Soft<Option<String>>,
-    labels: Items<String>,
-    issue_type: Soft<Option<String>>,
-    priority: Soft<Option<String>>,
-    parent: Soft<Option<String>>,
-    parent_reference: Soft<Option<String>>,
-    parent_name: Soft<Option<String>>,
-    dropped: Items<String>,
-    proposal: Soft<Option<String>>,
-    index: Soft<Option<u64>>,
-    to: Soft<Option<String>>,
-    relation: Soft<Option<String>>,
-    url: Soft<Option<String>>,
-    publication: Soft<Option<Publication>>,
+    phase: Option<String>,
+    outcome: Option<String>,
+    resolve: bool,
+    approvals: Option<Vec<String>>,
+    add_labels: Vec<String>,
+    remove_labels: Vec<String>,
+    transition: Option<String>,
+    add_assignees: Vec<String>,
+    remove_assignees: Vec<String>,
+    state: Option<String>,
+    title: Option<String>,
+    labels: Vec<String>,
+    issue_type: Option<String>,
+    priority: Option<String>,
+    parent: Option<String>,
+    parent_reference: Option<String>,
+    parent_name: Option<String>,
+    dropped: Vec<String>,
+    proposal: Option<String>,
+    index: Option<u64>,
+    to: Option<String>,
+    relation: Option<String>,
+    url: Option<String>,
+    publication: Option<Publication>,
 }
 
 /// Who published an entry's text and what they were given to publish.
-#[derive(Default, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Publication {
-    agent: Soft<Option<String>>,
-    draft: Soft<Option<String>>,
+    agent: Option<String>,
+    draft: Option<String>,
 }
 
 impl Payload {
-    /// What `entry` holds; nothing when it holds no object.
-    pub(crate) fn of(entry: &OutboxEntry) -> Self {
-        entry.payload.read().unwrap_or_default()
+    /// What `entry` holds; nothing when it holds none.
+    ///
+    /// # Errors
+    ///
+    /// Naming what is wrong with it.
+    pub(crate) fn of(entry: &OutboxEntry) -> Result<Self, String> {
+        if entry.payload.is_null() {
+            return Ok(Self::default());
+        }
+        if !entry.payload.is_object() {
+            return Err("the entry's payload is not an object".to_owned());
+        }
+        serde_path_to_error::deserialize(entry.payload.as_deserializer().into_deserializer())
+            .map_err(|error| format!("the entry's payload cannot be read: {error}"))
     }
 
     /// The parent a `create` named by its reference, when it names one.
     pub(crate) fn parent_name(self) -> Option<String> {
-        self.parent_name.0
+        self.parent_name
     }
 }
 
@@ -1095,16 +1106,15 @@ struct ChildrenPayload<'a> {
 }
 
 /// The `TrackerUpdate` an `update` entry's payload describes.
-pub(crate) fn update_of(entry: &OutboxEntry) -> TrackerUpdate {
-    let payload = Payload::of(entry);
+fn update_of(item: &str, payload: Payload) -> TrackerUpdate {
     TrackerUpdate {
-        item: entry.item.clone(),
-        add_labels: payload.add_labels.0,
-        remove_labels: payload.remove_labels.0,
-        transition: payload.transition.0,
-        add_assignees: payload.add_assignees.0,
-        remove_assignees: payload.remove_assignees.0,
-        state: payload.state.0,
+        item: item.to_owned(),
+        add_labels: payload.add_labels,
+        remove_labels: payload.remove_labels,
+        transition: payload.transition,
+        add_assignees: payload.add_assignees,
+        remove_assignees: payload.remove_assignees,
+        state: payload.state,
     }
 }
 
@@ -1118,13 +1128,17 @@ pub(crate) fn release_held(registry: &dyn RegistryBackend, now: f64) {
         .into_iter()
         .filter(|entry| entry.state == OutboxState::Held)
     {
-        let Some(ids) = Payload::of(&entry).approvals.0 else {
-            continue;
+        let (ids, unread) = match Payload::of(&entry) {
+            Ok(payload) => match payload.approvals {
+                Some(ids) => (ids, None),
+                None => continue,
+            },
+            Err(reason) => (Vec::new(), Some(reason)),
         };
         let mut waiting = false;
-        let mut refusal = None;
-        for id in ids.iter().filter_map(OpaqueJson::read::<String>) {
-            match registry.approval(&entry.operation, &id, now) {
+        let mut refusal = unread.as_deref();
+        for id in &ids {
+            match registry.approval(&entry.operation, id, now) {
                 Ok(Some(ApprovalStatus::Decided(approval))) => match approval.decision {
                     Decision::Approved => {}
                     Decision::Rejected => refusal = Some("green ink was refused"),
@@ -1149,23 +1163,27 @@ pub(crate) fn release_held(registry: &dyn RegistryBackend, now: f64) {
 }
 
 /// The `IssueSpec` a `create` entry's payload describes.
-pub(crate) fn spec_of(entry: &OutboxEntry) -> IssueSpec {
-    let payload = Payload::of(entry);
+fn spec_of(body: &str, payload: Payload) -> IssueSpec {
     IssueSpec {
-        title: payload.title.0.unwrap_or_default(),
-        body: entry.body.clone(),
-        labels: payload.labels.0,
-        issue_type: payload.issue_type.0,
-        priority: payload.priority.0,
-        parent: payload.parent.0,
+        title: payload.title.unwrap_or_default(),
+        body: body.to_owned(),
+        labels: payload.labels,
+        issue_type: payload.issue_type,
+        priority: payload.priority,
+        parent: payload.parent,
     }
 }
 
 /// Creates an entry's issue. A child the tracker cannot attach, or whose parent lives in another
 /// tracker, names its parent in its text instead.
-fn create_issue(tracker: &dyn Tracker, entry: &OutboxEntry) -> Result<OutboxResult, SendFailure> {
-    let mut spec = spec_of(entry);
-    let stored = Payload::of(entry);
+fn create_issue(
+    tracker: &dyn Tracker,
+    entry: &OutboxEntry,
+    mut payload: Payload,
+) -> Result<OutboxResult, SendFailure> {
+    let parent_reference = payload.parent_reference.take();
+    let mut dropped = std::mem::take(&mut payload.dropped);
+    let mut spec = spec_of(&entry.body, payload);
     if let Some(parent) = spec.parent.clone() {
         let children = tracker.capabilities(Some(parent)).map_err(fail)?.children;
         if children == "none" {
@@ -1173,14 +1191,13 @@ fn create_issue(tracker: &dyn Tracker, entry: &OutboxEntry) -> Result<OutboxResu
         }
     }
     if spec.parent.is_none()
-        && let Some(reference) = stored.parent_reference.0
+        && let Some(reference) = parent_reference
     {
         spec.body = format!("Part of {reference}\n\n{}", spec.body);
     }
     let asked: Vec<String> = spec.labels.clone();
     let wanted_parent = spec.parent.clone();
     let issue = tracker.create(spec).map_err(fail)?;
-    let mut dropped = stored.dropped.0;
     dropped.extend(
         asked
             .iter()
@@ -1291,16 +1308,30 @@ fn advance_proposals(
         .into_iter()
         .filter(|proposal| proposal.state == ProposalState::Approved)
     {
-        let entries: Vec<OutboxEntry> = registry
+        let mut entries: Vec<(OutboxEntry, Payload)> = Vec::new();
+        let mut unread = None;
+        for entry in registry
             .outbox_entries(Some(&proposal.mission_id))
             .unwrap_or_default()
-            .into_iter()
-            .filter(|entry| Payload::of(entry).proposal.0.as_deref() == Some(proposal.id.as_str()))
-            .collect();
+        {
+            match Payload::of(&entry) {
+                Ok(payload) if payload.proposal.as_deref() == Some(proposal.id.as_str()) => {
+                    entries.push((entry, payload));
+                }
+                Ok(_) => {}
+                Err(reason) if entry.kind == OutboxKind::Create => unread = Some(reason),
+                Err(_) => {}
+            }
+        }
+        // It may be one of this proposal's: queuing again could create an issue twice.
+        if let Some(reason) = unread {
+            tracing::warn!("proposal {} not advanced: {reason}", proposal.id);
+            continue;
+        }
         for (index, spec) in proposal.specs.iter().enumerate() {
             if entries
                 .iter()
-                .any(|entry| Payload::of(entry).index.0 == Some(index as u64))
+                .any(|(_, payload)| payload.index == Some(index as u64))
             {
                 continue;
             }
@@ -1325,8 +1356,8 @@ fn advance_proposals(
         }
         let mut made = Vec::new();
         let mut failures = Vec::new();
-        for entry in entries.iter().filter(|entry| entry.settled()) {
-            let index = Payload::of(entry).index.0.unwrap_or(0) as usize;
+        for (entry, payload) in entries.iter().filter(|(entry, _)| entry.settled()) {
+            let index = payload.index.unwrap_or(0) as usize;
             let spec = proposal.specs.get(index);
             match (entry.state, entry.result.as_ref()) {
                 (OutboxState::Posted, Some(result)) => {
@@ -1643,16 +1674,16 @@ fn mark_ready(
 fn name_children_on_parents(
     registry: &dyn RegistryBackend,
     proposal: &IssueProposal,
-    entries: &[OutboxEntry],
+    entries: &[(OutboxEntry, Payload)],
     now: f64,
 ) {
-    let mut by_parent: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for entry in entries {
+    let mut by_parent: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for (entry, payload) in entries {
         let Some(result) = &entry.result else {
             continue;
         };
         let (Some(parent), Some(item), None) = (
-            Payload::of(entry).parent_name.0,
+            payload.parent_name.as_deref(),
             result.created_item.as_ref(),
             result.attached_to.as_ref(),
         ) else {
@@ -1664,7 +1695,7 @@ fn name_children_on_parents(
             .push(result.url.clone().unwrap_or_else(|| item.clone()));
     }
     for (parent, children) in by_parent {
-        let Some((tracker, item)) = reference(&parent) else {
+        let Some((tracker, item)) = reference(parent) else {
             continue;
         };
         let mut comment = OutboxEntry::new(
@@ -1689,13 +1720,12 @@ fn name_children_on_parents(
 }
 
 /// The `TrackerLink` a `link` entry's payload describes.
-pub(crate) fn link_of(entry: &OutboxEntry) -> TrackerLink {
-    let payload = Payload::of(entry);
+fn link_of(item: &str, payload: Payload) -> TrackerLink {
     TrackerLink {
-        from: entry.item.clone(),
-        to: payload.to.0,
-        relation: payload.relation.0.unwrap_or_else(|| "related".to_owned()),
-        url: payload.url.0,
+        from: item.to_owned(),
+        to: payload.to,
+        relation: payload.relation.unwrap_or_else(|| "related".to_owned()),
+        url: payload.url,
     }
 }
 
@@ -1888,6 +1918,14 @@ mod tests {
             assert_eq!(phase_of(failed, None), Some("failed"));
         }
         assert_eq!(phase_of(MissionState::Queued, None), None);
+    }
+
+    #[test]
+    fn a_payload_member_of_the_wrong_type_is_refused_naming_it() {
+        let mut entry = OutboxEntry::new("G", "m-1", "gh", "o/r#1", OutboxKind::Update, "m", 1.0);
+        entry.payload = serde_json::from_str(r#"{"add_labels":["bug",3]}"#).unwrap();
+        let refused = Payload::of(&entry).unwrap_err();
+        assert!(refused.contains("add_labels"), "{refused}");
     }
 }
 
