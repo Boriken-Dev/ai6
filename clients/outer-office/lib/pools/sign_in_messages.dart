@@ -115,6 +115,7 @@ class OfferedPool {
     : id = _text(map['id']),
       handler = _text(map['handler']),
       operations = _texts(map['operations']),
+      outsideOperations = map['outside_operations'] == true,
       accounts = _texts(map['accounts']),
       mayAdd = map['may_add'] == true;
 
@@ -122,6 +123,9 @@ class OfferedPool {
 
   /// The Operations it is open to; none for every one.
   final List<String> operations;
+
+  /// Whether, naming Operations, it also serves what is in none.
+  final bool outsideOperations;
   final List<String> accounts;
 
   /// Whether the person may add an account to it, or sign one of its accounts in again.

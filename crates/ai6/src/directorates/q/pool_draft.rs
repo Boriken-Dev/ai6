@@ -23,8 +23,8 @@ pub fn stand_in(handler: &str) -> Map {
     ])
 }
 
-/// `stored`, or without one a new pool of `handler` open to `operations`, with the account `body` in it, which at most
-/// `runs` Runs use at once.
+/// `stored`, or without one a new pool of `handler` open to `operations`, and with `outside_operations` to what is in
+/// no Operation too, with the account `body` in it, which at most `runs` Runs use at once.
 ///
 /// # Errors
 ///
@@ -34,6 +34,7 @@ pub fn pool_with(
     account: &AccountRef,
     handler: &str,
     operations: &[String],
+    outside_operations: bool,
     runs: Option<u64>,
     mut body: Map,
 ) -> Result<StoredRecord, String> {
@@ -50,6 +51,9 @@ pub fn pool_with(
                     "operations",
                     Value::from(List::from_iter(operations.iter().map(String::as_str))),
                 );
+                if outside_operations {
+                    made.insert("outside_operations", Value::from(true));
+                }
             }
             made
         }
@@ -96,6 +100,7 @@ mod tests {
                 &account,
                 "claude",
                 &operations,
+                false,
                 Some(2),
                 stand_in("claude"),
             )
@@ -110,12 +115,26 @@ mod tests {
                 .operations
                 .is_empty()
         );
+        let outside = pool_with(
+            None,
+            &account,
+            "claude",
+            &["G".to_owned()],
+            true,
+            None,
+            stand_in("claude"),
+        )
+        .unwrap();
+        let outside = pool_sealing(&outside).unwrap();
+        assert!(outside.outside_operations);
+        assert!(outside.secret_operations().is_empty(), "M must lease it");
         // An account there is stays as it is.
         let again = pool_with(
             Some(&named),
             &account,
             "claude",
             &[],
+            false,
             None,
             stand_in("claude"),
         );
@@ -126,6 +145,7 @@ mod tests {
             &second,
             "claude",
             &[],
+            false,
             None,
             stand_in("claude"),
         )

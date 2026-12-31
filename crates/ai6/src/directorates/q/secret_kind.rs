@@ -27,8 +27,9 @@ use zeroize::Zeroizing;
 
 /// The keys a secret's own fields may not use: the reference's (`provider`, `key`, `secret`) and
 /// AI6's (`env`, `green_ink`, `kinds`, `targets`, and the gateway's marks of a secret it made from a pool's credential:
-/// `moved_from`, `named_by`, `put_request`, `retired`, `remove_request`, `remove_attempts`, `remove_after`).
-pub const RESERVED_FIELDS: [&str; 14] = [
+/// `moved_from`, `made_for`, `named_by`, `put_request`, `retired`, `remove_request`, `remove_attempts`,
+/// `remove_after`).
+pub const RESERVED_FIELDS: [&str; 15] = [
     "provider",
     "key",
     "secret",
@@ -37,6 +38,7 @@ pub const RESERVED_FIELDS: [&str; 14] = [
     "kinds",
     "targets",
     "moved_from",
+    "made_for",
     "named_by",
     "put_request",
     "retired",

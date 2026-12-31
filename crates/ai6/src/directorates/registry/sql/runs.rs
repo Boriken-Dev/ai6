@@ -9,7 +9,7 @@ use std::io;
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use coqui_db::records::{Expr, Filter, Order, Query, Table};
+use coqui_db::records::{Expr, Filter, Order, Query, RecordTx, Table};
 use guatiao::Timestamp;
 
 use super::briefs::lease_in;
@@ -26,6 +26,7 @@ use crate::directorates::medical::exposure::{Exposure, Restriction};
 use crate::directorates::q::safehouse::SafeHouseCheckpoint;
 use crate::directorates::registry::accounts::AccountRef;
 use crate::directorates::registry::limits::RunLimits;
+use crate::directorates::registry::renames::Renaming;
 use crate::directorates::registry::runs::{
     BriefGeneration, Evidence, FinalReport, Judging, MissionVerdict, NewRun, OutcomeVerdict,
     RanLoadout, RanOn, RunEnd, RunError, RunInput, RunLaunch, RunQuery, RunRecord, RunResult,
@@ -418,6 +419,34 @@ impl From<RunRow> for RunRecord {
 
 fn term(tx: &mut Tx<'_>) -> io::Result<u64> {
     Ok(headquarters_in(tx)?.map_or(0, |lease| lease.term()))
+}
+
+/// Gives the Runs that name what `renaming` moves its new name. The caller holds the table.
+pub(super) fn rename_in(records: &mut RecordTx<'_>, renaming: &Renaming) -> io::Result<()> {
+    let filters = match renaming {
+        Renaming::Account { from, .. } => vec![
+            Filter::eq("account_pool", from.pool.as_str())
+                .and(Filter::eq("account_account", from.account.as_str())),
+        ],
+        Renaming::Pool { from, .. } => ["account_pool", "launch_pool", "ran_on_pool"]
+            .into_iter()
+            .map(|column| Filter::eq(column, from.as_str()))
+            .collect(),
+    };
+    for filter in filters {
+        let found = records.find(&TABLE, &filter, &Order::by_key(), usize::MAX)?;
+        for stored in found {
+            let mut record = RunRecord::from(stored.row.clone());
+            if renaming.rename_run(&mut record) {
+                let mut row = stored.row;
+                row.account = record.account;
+                row.launch = record.launch;
+                row.ran_on = record.ran_on.map(Into::into);
+                records.put(&TABLE, &row)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Waits for the earlier writers of Runs, before anything a write decides on is read.

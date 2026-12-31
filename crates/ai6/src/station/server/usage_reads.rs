@@ -3,8 +3,10 @@
 //! A reading goes to the account's provider with no model turn: through the harness's account
 //! provider for a Claude Code or Codex account (`account_usage::read_limits`, which sends the
 //! account's own credential to the provider's own endpoint), else through the handler that
-//! serves it ([`AgentHandler::usage`]). Nothing reads on a timer; a read starts from:
+//! serves it ([`AgentHandler::usage`]). A read starts from:
 //!
+//! - the timer: each account the Station holds, every `[roster.usage] every` seconds, by one
+//!   Station, one account a beat ([`tend`]);
 //! - a person: a request for the account's usage that the gateway left in the Registry
 //!   ([`UsageRequest`](crate::UsageRequest)), which a Station holding the account answers on its
 //!   next beat ([`tend`]);
@@ -24,6 +26,10 @@
 //! - a reset the provider moved later re-parks them to the new time;
 //! - a handler that learns its usage only during a turn (`needs_turn`), or only with a run
 //!   open, is never read: its account waits for the time the limit stated.
+//!
+//! A login the provider refuses in a reading a person or the timer started is renewed at once
+//! when it can be, and else marked as needing a person. A provider that does not answer marks
+//! nothing.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,6 +41,7 @@ use super::{DaemonState, accounts, credentials, models, park_mission};
 use crate::bounds::Limit;
 use crate::directorates::m::limits::parked_until;
 use crate::directorates::m::mission::MissionState;
+use crate::directorates::q::harness_accounts::UsageFailure;
 use crate::directorates::q::{AccountKind, AccountPool, harness_accounts, usage_standing};
 use crate::directorates::registry::accounts::{AccountRef, AccountState};
 use crate::directorates::section_00::agent::AgentHandler;
@@ -53,6 +60,8 @@ pub(super) enum Trigger {
     Limit,
     /// The account's login was renewed.
     Renewal,
+    /// `[roster.usage] every` seconds passed since the account was last read.
+    Timer,
 }
 
 impl Trigger {
@@ -63,6 +72,7 @@ impl Trigger {
             Self::Claim => "a claim",
             Self::Limit => "a limit",
             Self::Renewal => "a renewal",
+            Self::Timer => "the timer",
         }
     }
 }
@@ -74,6 +84,8 @@ pub(super) enum Read {
     NotPolled(String),
     /// The handler was asked and failed.
     Failed(String),
+    /// The provider answered and refused the login.
+    Refused(String),
     /// What the account's buckets are.
     Report(Box<UsageReport>),
 }
@@ -96,7 +108,9 @@ impl Reading {
                 format!("reading from {}s ago", now.saturating_sub(self.at).max(0))
             }
             Read::Report(_) => "read".to_owned(),
-            Read::NotPolled(why) | Read::Failed(why) => format!("not read: {why}"),
+            Read::NotPolled(why) | Read::Failed(why) | Read::Refused(why) => {
+                format!("not read: {why}")
+            }
         }
     }
 }
@@ -154,8 +168,8 @@ pub(super) fn end(state: &DaemonState) {
 }
 
 /// What a beat of the scheduler does for usage: answers the requests that wait for an account
-/// this Station holds, and resumes the Missions parked on an account whose limit another Station
-/// lifted. It reads an account only for a request that waits; nothing else starts a reading here.
+/// this Station holds, resumes the Missions parked on an account whose limit another Station
+/// lifted, and reads the one account that is most overdue on the timer.
 pub(super) fn tend(state: &DaemonState) {
     let Ok(states) = state.intake.accounts() else {
         return;
@@ -198,6 +212,84 @@ pub(super) fn tend(state: &DaemonState) {
             );
         }
     }
+    read_due(state, &states);
+}
+
+/// Reads the account that was checked longest ago among those `[roster.usage] every` seconds or
+/// more ago; one a beat, so the readings are spread. Taking it in the Registry first keeps any
+/// other Station from reading it too.
+fn read_due(state: &DaemonState, states: &[AccountState]) {
+    let every = state.roster.settings().usage.every.0.as_secs_f64();
+    if every <= 0.0 {
+        return;
+    }
+    let now = state.clock.now() as f64;
+    let Some((catalog, _)) = credentials::listing_broker(state) else {
+        return;
+    };
+    let pools: Vec<&AccountPool> = catalog.pools().collect();
+    let checked = |account: &AccountState| {
+        account
+            .usage_request
+            .as_ref()
+            .map(|request| request.done_at.unwrap_or(request.at))
+    };
+    let mut due: Vec<&AccountState> = states
+        .iter()
+        .filter(|account| {
+            account.profiles.contains_key(&state.station_id)
+                && usage_standing::check_due(account.usage_request.as_ref(), every, now)
+                && account.login.as_ref().is_none_or(|login| {
+                    login.needs_person.is_none()
+                        && (login.stations.is_empty() || login.stations.contains(&state.station_id))
+                })
+        })
+        .collect();
+    due.sort_by(|a, b| {
+        checked(a)
+            .unwrap_or(f64::NEG_INFINITY)
+            .total_cmp(&checked(b).unwrap_or(f64::NEG_INFINITY))
+    });
+    for account in due {
+        if !timed(state, &pools, account) {
+            continue;
+        }
+        match usage_standing::claim_check(state.intake.as_ref(), &account.account, every, now) {
+            Ok(true) => {
+                read(state, &account.account, Trigger::Timer);
+                return;
+            }
+            Ok(false) => {}
+            Err(error) => {
+                tracing::warn!("account {} was not checked: {error}", account.account);
+                return;
+            }
+        }
+    }
+}
+
+/// Whether this Station can read `account` with no turn: it serves it, and its provider or its
+/// handler answers between turns.
+fn timed(state: &DaemonState, pools: &[&AccountPool], account: &AccountState) -> bool {
+    let Some(member) = pools
+        .iter()
+        .find(|pool| pool.id() == account.account.pool)
+        .and_then(|pool| pool.get(&account.account.account))
+    else {
+        return false;
+    };
+    let Some(profile) = account.profile() else {
+        return false;
+    };
+    member.kind() == AccountKind::Provided
+        || harness_accounts::reads_limits(&profile.handler, member.kind())
+        || state
+            .plugins
+            .handler_from_settings(
+                &profile.handler,
+                &crate::provider_settings::ChosenSettings::new(),
+            )
+            .is_ok_and(|handler| unreadable(handler.as_ref()).is_none())
 }
 
 /// Reads `account` now, unless a reading made within `[roster.usage] keep` seconds stands, and
@@ -249,19 +341,50 @@ pub(super) fn read(state: &DaemonState, account: &AccountRef, trigger: Trigger) 
     let read = read_account(state, &held);
     let now = state.clock.now();
     locked(&state.usage_reads.kept).insert(key, (now, read.clone()));
-    match &read {
+    let reading = Reading {
+        read,
+        at: now,
+        kept: false,
+    };
+    // How it went is on the board; a person's waiting request is answered by `tend` instead.
+    if (!matches!(reading.read, Read::NotPolled(_)) || trigger == Trigger::Timer)
+        && let Err(error) = usage_standing::checked(
+            state.intake.as_ref(),
+            account,
+            now as f64,
+            &reading.result(now),
+            state.station.limits().accounts.usage_result_chars,
+        )
+    {
+        tracing::warn!("the check of account {account} was not recorded: {error}");
+    }
+    match &reading.read {
         Read::Report(report) => apply(state, &held, report, now, trigger),
-        Read::Failed(why) => tracing::info!(
+        Read::Failed(why) | Read::Refused(why) => tracing::info!(
             "usage of account {account} was not read, asked by {}: {why}",
             trigger.name()
         ),
         Read::NotPolled(_) => {}
     }
-    Some(Reading {
-        read,
-        at: now,
-        kept: false,
-    })
+    if let Read::Refused(why) = &reading.read
+        && matches!(trigger, Trigger::Timer | Trigger::Request)
+    {
+        refused(state, &held, why);
+    }
+    Some(reading)
+}
+
+/// The provider refused `account`'s login in a reading: a login kept in the Registry is renewed
+/// now or marked as needing a person, and any other credential is marked as needing a sign-in.
+fn refused(state: &DaemonState, account: &AccountState, why: &str) {
+    if account.login.is_some() {
+        super::logins::renew_refused(state, &account.account, why);
+    } else if let Err(error) = state.intake.mark_sign_in_needed(&account.account, why) {
+        tracing::warn!(
+            "account {} was not marked as needing a sign-in: {error}",
+            account.account
+        );
+    }
 }
 
 /// A Run is about to be given an account of `pools`, or a route that draws on them is about to
@@ -419,7 +542,7 @@ pub(super) fn read_through(
     from_report(
         handler
             .usage(environment)
-            .map_err(|error| error.to_string()),
+            .map_err(|error| UsageFailure::unread(error.to_string())),
     )
 }
 
@@ -443,12 +566,13 @@ fn scrubbed(read: Read, values: &[String], bytes: Limit) -> Read {
     match read {
         Read::Failed(why) => Read::Failed(super::provided::scrub(&why, values, bytes)),
         Read::NotPolled(why) => Read::NotPolled(super::provided::scrub(&why, values, bytes)),
+        Read::Refused(why) => Read::Refused(super::provided::scrub(&why, values, bytes)),
         report => report,
     }
 }
 
 /// What a report, or a refusal to give one, comes to: an account with no plan limits is not read.
-fn from_report(answer: Result<UsageReport, String>) -> Read {
+fn from_report(answer: Result<UsageReport, UsageFailure>) -> Read {
     match answer {
         Ok(report) if report.supported => Read::Report(Box::new(report)),
         Ok(report) => Read::NotPolled(
@@ -456,7 +580,8 @@ fn from_report(answer: Result<UsageReport, String>) -> Read {
                 .unsupported_because
                 .unwrap_or_else(|| "this account reports no usage".to_owned()),
         ),
-        Err(why) => Read::Failed(why),
+        Err(failed) if failed.refused => Read::Refused(failed.why),
+        Err(failed) => Read::Failed(failed.why),
     }
 }
 
@@ -482,17 +607,14 @@ fn read_account(state: &DaemonState, account: &AccountState) -> Read {
     let bytes = state.station.limits().accounts.error_bytes;
     // An account of a kind an account provider defines is read by that provider, with every credential it holds.
     if member.kind() == AccountKind::Provided {
-        return match super::provided::usage(
+        return from_report(super::provided::usage_or_refusal(
             state,
             &broker,
             pool,
             member,
             &holder,
             pool.sole_operation(),
-        ) {
-            Ok(report) => from_report(Ok(report)),
-            Err(reason) => Read::Failed(reason),
-        };
+        ));
     }
     let handler = match state.plugins.handler_from_settings(
         &profile.handler,
@@ -532,7 +654,13 @@ fn read_account(state: &DaemonState, account: &AccountState) -> Read {
                 }
             }
             match by_handler {
-                None => read_through(handler.as_ref(), environment.clone()),
+                None => match read_through(handler.as_ref(), environment.clone()) {
+                    report @ Read::Report(_) => report,
+                    other => match provider {
+                        Some(refused @ Read::Refused(_)) => refused,
+                        _ => other,
+                    },
+                },
                 Some(skipped) => provider.unwrap_or(skipped),
             }
         })();
@@ -930,6 +1058,113 @@ mod tests {
         let ask = account_state(&state, &account).usage_request.unwrap();
         assert!(!ask.waits());
         assert_eq!(ask.result.as_deref(), Some("reading from 0s ago"));
+    }
+
+    /// A state at `START` whose loadouts hold the pool account `pool/one` of Claude Code, declared
+    /// by this Station, and a second Station that holds it too.
+    fn timed_account(
+        root: &std::path::Path,
+        usage: &str,
+    ) -> (DaemonState, DaemonState, Arc<AtomicI64>, AccountRef) {
+        let (mut state, now) = limited_state(
+            root,
+            usage,
+            "[agent.007]\nhandler = \"mock-limit\"\n",
+            START,
+        );
+        let loadouts = crate::directorates::q::LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[pool.pool]\nhandler = \"claude\"\n\
+             [pool.pool.account.one]\nkind = \"claude-oauth-token\"\n",
+        )
+        .unwrap()
+        .into_builder()
+        .default_secret_provider("fake-secrets")
+        .build();
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .loadouts(loadouts)
+            .build();
+        let other = DaemonState {
+            station_id: "other".to_owned(),
+            missions: Arc::new(Mutex::new(Default::default())),
+            usage_reads: Default::default(),
+            failed_routes: Default::default(),
+            capacity_seen: Default::default(),
+            ..state.clone()
+        };
+        let account = AccountRef::new("pool", "one");
+        let held = AccountProfile {
+            handler: "claude".to_owned(),
+            ..profile()
+        };
+        for station in [&state.station_id, &other.station_id] {
+            state
+                .intake
+                .declare_account(&account, station, &held)
+                .unwrap();
+        }
+        (state, other, now, account)
+    }
+
+    #[test]
+    fn a_due_account_is_read_on_the_timer_once_by_one_of_two_stations() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, other, now, account) = timed_account(root.path(), "");
+        let first = counting(&state, room_for_model_a());
+        let second = counting(&other, room_for_model_a());
+        let total = || reads_of(&first) + reads_of(&second);
+        tend(&state);
+        tend(&other);
+        assert_eq!(total(), 1);
+        let checked = account_state(&state, &account).usage_request.unwrap();
+        assert_eq!(checked.done_at, Some(START as f64));
+        assert_eq!(checked.result.as_deref(), Some("read"));
+        now.store(START + 899, Ordering::SeqCst);
+        tend(&other);
+        tend(&state);
+        assert_eq!(total(), 1, "not due yet");
+        now.store(START + 900, Ordering::SeqCst);
+        tend(&other);
+        tend(&state);
+        assert_eq!(total(), 2);
+    }
+
+    #[test]
+    fn an_every_of_zero_reads_no_account_on_the_timer() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut state, _other, _now, _account) = timed_account(root.path(), "");
+        retune(&mut state, root.path(), "\n[roster.usage]\nevery = 0\n");
+        let reads = counting(&state, room_for_model_a());
+        tend(&state);
+        assert_eq!(reads_of(&reads), 0);
+    }
+
+    #[test]
+    fn a_refusal_on_the_timer_marks_the_account_and_a_provider_that_is_down_marks_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, _other, now, account) = timed_account(root.path(), "");
+        state
+            .usage_reads
+            .read_with(|_| Read::Failed("the provider did not answer".to_owned()));
+        tend(&state);
+        let held = account_state(&state, &account);
+        assert_eq!(held.sign_in_needed, None);
+        assert_eq!(
+            held.usage_request.unwrap().result.as_deref(),
+            Some("not read: the provider did not answer")
+        );
+        now.store(START + 900, Ordering::SeqCst);
+        state
+            .usage_reads
+            .read_with(|_| Read::Refused("the login was refused (status 401)".to_owned()));
+        tend(&state);
+        assert_eq!(
+            account_state(&state, &account).sign_in_needed.as_deref(),
+            Some("the login was refused (status 401)")
+        );
     }
 
     #[test]

@@ -77,7 +77,11 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
 - Timeline: an Operation's activity newest first (lifecycle, controls, Cables, Sleepers,
   audit), filtered by Operation and Mission, with older pages on request and new activity
   added on top every ten seconds; it needs `audit.read`.
-- Account pools: the pool accounts each Operation may draw from, with the Runs using
+- Accounts, in tabs: **Logins** (each login with its service, pool, state, what is left and when it was last checked;
+  a row's menu edits, renames, moves, signs in again or removes it), **Pools** (each pool's service, logins and
+  Operations; its menu edits, renames or removes it), **Usage** and, for who has it, **Configuration**. Changing a
+  record needs `config.manage` on `config:pool`. **Usage** shows the pool accounts each Operation may draw from, with
+  the Runs using
   each against its limit (other Operations' counted, not named), quota used per window, tokens today and until when a limited
   account waits, refreshed every fifteen seconds; it needs `pool.read`. **Read usage now** asks a Station holding the
   account to read its usage from its provider (the refresh reads only the Registry's board, never a provider), and the
@@ -177,7 +181,7 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   failed verification); the same three decisions are in the Mission's actions menu on the board and in
   the table. Without `mission.verify` the page says what deciding needs. After a decision a message
   says where the Mission stands.
-- Agents, Account pools and Green ink open on **All Operations**: every Operation the person
+- Agents, Accounts and Green ink open on **All Operations**: every Operation the person
   may read there, each one's rows under its name, an Operation that could not be read named with
   why. The picker narrows to one (`operation_id` in the route), and an action on a row goes to
   that row's Operation. The table's one **Add filter** narrows by a field the shown rows hold (Agent, Mission,
@@ -566,7 +570,7 @@ pages and may load what they need.
 A top bar, a rail of pages and the page, Overview after sign-in. The rail groups its pages by
 what a person is asking. **Work** holds Overview, Missions, Runs, Charges, Green Ink, Briefings, Tasks,
 Reports and Sleepers. **Operations and people** holds Operations and Agents, including Agent roles.
-**Quartermaster** holds Loadouts, Overlays, MCP Servers, Account Pools, Sandboxes and the Vault (page `secrets`:
+**Quartermaster** holds Loadouts, Overlays, MCP Servers, Accounts, Sandboxes and the Vault (page `secrets`:
 the secrets, and under Connections the stores they come from).
 **Machines** holds Stations and Theaters. **Administration** holds Access, Compartments, System
 settings, Timeline and Audit. A page shows only with its permission, and a group with no page

@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use ai6_api::account::{AccountHost, Ai6AccountProvider};
 use codex::ApplyOptions;
+use coqui_acp_api::guatiao::Status;
 use coqui_acp_api::guatiao::library::{Object, ProviderError};
 use coqui_acp_api::{
     AccountCatalog, AccountGrant, AccountKeeper, AccountLoss, AccountRenewal, AccountUsage,
@@ -610,6 +611,39 @@ pub(crate) fn apply_secret(
     )
 }
 
+/// Why a reading of an account's plan limits failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UsageFailure {
+    /// Why, naming no credential.
+    pub why: String,
+    /// The service answered and refused the login, or the login has ended; otherwise it did not answer, or the
+    /// account could not be asked, and nothing is known about the login.
+    pub refused: bool,
+}
+
+impl UsageFailure {
+    /// A failure that says nothing about the login.
+    pub(crate) fn unread(why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            refused: false,
+        }
+    }
+
+    fn of(error: ProviderError) -> Self {
+        Self {
+            why: error.message().to_owned(),
+            refused: error.status == Status::GUATIAO_ERR_GONE,
+        }
+    }
+}
+
+impl From<String> for UsageFailure {
+    fn from(why: String) -> Self {
+        Self::unread(why)
+    }
+}
+
 /// The plan limits of the account `account` of `pool`, read by its harness's account provider with the credential
 /// the account hands a Run, which `environment` holds as `hand_over` left it: a request to the provider's own
 /// endpoint (Claude's OAuth API, the ChatGPT backend), no program started and no model turn. `endpoint` replaces
@@ -625,7 +659,7 @@ pub(crate) fn read_limits(
     kind: AccountKind,
     environment: &BTreeMap<String, String>,
     endpoint: Option<&str>,
-) -> Option<Result<UsageReport, String>> {
+) -> Option<Result<UsageReport, UsageFailure>> {
     if !reads_limits(handler, kind) {
         return None;
     }
@@ -653,9 +687,10 @@ pub(crate) fn read_limits(
                 Harness::Codex => (codex::AUTH_FILE, codex::FILE_KEY),
             };
             let Ok(text) = std::fs::read_to_string(dir.join(file)) else {
-                return Some(Err(format!(
-                    "the account's directory holds no readable {file}"
-                )));
+                return Some(Err(UsageFailure {
+                    why: format!("the account's directory holds no readable {file}"),
+                    refused: false,
+                }));
             };
             let credentials: Credentials = [(key, text.as_str())].into_iter().collect();
             AccountGrant::new(id, harness.login_kind())
@@ -679,7 +714,7 @@ pub(crate) fn read_limits(
             codex_usage::read_limits(&grant, &options)
         }
     };
-    Some(read.map_err(|error| error.message().to_owned()))
+    Some(read.map_err(UsageFailure::of))
 }
 
 /// The id of `coqui-acp-gateway`'s account provider, which keeps `api-gateway`.
@@ -698,7 +733,7 @@ pub(crate) fn read_through(
     provider: &dyn Ai6AccountProvider,
     grant: AccountGrant,
     host: Object<dyn AccountHost>,
-) -> Result<UsageReport, String> {
+) -> Result<UsageReport, UsageFailure> {
     provider
         .usage(
             AccountUsageQuery::new(grant),
@@ -707,7 +742,7 @@ pub(crate) fn read_through(
             host,
         )
         .map(into_report)
-        .map_err(|error| error.message().to_owned())
+        .map_err(UsageFailure::of)
 }
 
 /// A keeper for a read: a key keeps no file that a program renews, so nothing is ever told to it.
@@ -1188,8 +1223,9 @@ mod tests {
         .unwrap()
         .expect_err("a 401 is a refusal");
         served.join().unwrap();
-        assert!(error.contains("renew"), "{error}");
-        assert!(!error.contains(CANARY), "{error}");
+        assert!(error.refused, "{error:?}");
+        assert!(error.why.contains("renew"), "{error:?}");
+        assert!(!error.why.contains(CANARY), "{error:?}");
     }
 
     #[test]
@@ -1219,7 +1255,7 @@ mod tests {
         let error = read_limits("claude", "team", "bob", AccountKind::ConfigDir, &env, None)
             .unwrap()
             .expect_err("no file");
-        assert!(error.contains(".credentials.json"), "{error}");
+        assert!(error.why.contains(".credentials.json"), "{error:?}");
     }
 
     #[test]

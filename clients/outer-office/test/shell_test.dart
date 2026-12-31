@@ -34,7 +34,7 @@ const railPages = [
   'Loadouts',
   'Overlays',
   'MCP Servers',
-  'Account Pools',
+  'Accounts',
   'Timeline',
   'Audit',
 ];

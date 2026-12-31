@@ -195,6 +195,36 @@ extension MissionBoardBoardTimeline on MissionBoard {
     };
   }
 
+  /// Gives [pool], or its [account], the name [to], or moves the account to [toPool]; returns
+  /// what to tell the person, in the gateway's words when it refuses.
+  Future<String> renamePool(
+    String pool, {
+    String? account,
+    String? to,
+    String? toPool,
+  }) async {
+    if (demo) return 'Preview: nothing was renamed.';
+    final response = await _userRequest(
+      'POST',
+      '/v1/user/pools/${Uri.encodeComponent(pool)}'
+          '${account == null ? '' : '/${Uri.encodeComponent(account)}'}/rename',
+      body: account == null ? {'to': to} : {'account': ?to, 'pool': ?toPool},
+    );
+    if (response.statusCode == 204) {
+      return toPool == null ? 'Renamed.' : 'Moved.';
+    }
+    try {
+      if (jsonDecode(utf8.decode(response.bodyBytes)) case {
+        'error': final String why,
+      }) {
+        return why;
+      }
+    } on FormatException {
+      // The status says enough.
+    }
+    return 'The gateway refused the change (HTTP ${response.statusCode}).';
+  }
+
   /// What this person can sign in to, and the pools they may add an account to (`pool.manage` on
   /// some Operation).
   Future<AccountOffers> loadAccountOffers() async {

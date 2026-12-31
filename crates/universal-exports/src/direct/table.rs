@@ -160,6 +160,16 @@ pub(super) fn routes() -> Vec<Route> {
         ),
         route(
             Method::POST,
+            "/v1/user/pools/{pool}/rename",
+            crate::account_names::rename_pool,
+        ),
+        route(
+            Method::POST,
+            "/v1/user/pools/{pool}/{account}/rename",
+            crate::account_names::rename_account,
+        ),
+        route(
+            Method::POST,
             "/v1/user/assistant/pools/{pool}/{account}/clear-limit",
             crate::pools::clear_assistant_limit,
         ),

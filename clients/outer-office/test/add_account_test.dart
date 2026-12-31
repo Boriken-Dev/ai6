@@ -9,8 +9,8 @@ import 'work_views_test.dart' show openAt;
 
 Finder _key(String key) => find.byKey(Key(key));
 
-/// The page's button: its words, or its name alone where the bar above the list is folded.
-Finder _add() => find.text('Add account').evaluate().isEmpty
+/// The page's Add account: its words where it floats, its name where the bar draws the icon.
+Finder _add() => find.byTooltip('Add account').evaluate().isNotEmpty
     ? find.byTooltip('Add account')
     : find.text('Add account');
 
@@ -45,7 +45,7 @@ void main() {
       tester,
     ) async {
       final gateway = await open(tester, size: size);
-      expect(find.text('claude/claude'), findsNothing);
+      expect(find.text('claude'), findsNothing);
       await press(tester, _add());
       await tester.pumpAndSettle();
       await press(tester, _key('login-method subscription'));
@@ -87,7 +87,7 @@ void main() {
       await tester.pumpAndSettle();
       await press(tester, _key('account-done'));
       await tester.pumpAndSettle();
-      expect(find.text('claude/claude'), findsOneWidget);
+      expect(find.text('claude'), findsWidgets);
       expect(find.textContaining('0451'), findsNothing);
       expect(tester.takeException(), isNull);
     });
@@ -104,6 +104,7 @@ void main() {
     await tester.pumpAndSettle();
     await press(tester, find.text('L'));
     await press(tester, find.text('station-a').last);
+    await press(tester, find.text('Also M and the Stations\' charges'));
     await tester.ensureVisible(_key('account-runs'));
     await tester.enterText(_key('account-runs'), '2');
     await tester.pump();
@@ -116,6 +117,7 @@ void main() {
       'account': 'claude',
       'operation': 'G',
       'operations': ['G', 'L'],
+      'outside_operations': true,
       'stations': ['station-a'],
       'station': 'station-a',
       'runs': 2,
@@ -154,7 +156,7 @@ void main() {
     await press(tester, _key('account-done'));
     await tester.pumpAndSettle();
     expect(find.text('Sign in again'), findsNothing);
-    expect(find.textContaining('Needs a person'), findsNothing);
+    expect(find.textContaining('Needs you to sign in'), findsNothing);
   });
 
   testWidgets('a provider\'s refusal of an account needs a person too', (
@@ -170,10 +172,8 @@ void main() {
         'sign_in_needed': 'the key was refused',
       });
     await open(tester, gateway: gateway);
-    expect(
-      find.textContaining('Needs a person: the key was refused'),
-      findsOneWidget,
-    );
+    expect(find.text('Needs you to sign in'), findsOneWidget);
+    expect(find.text('the key was refused'), findsOneWidget);
     expect(find.text('Sign in again'), findsOneWidget);
   });
 

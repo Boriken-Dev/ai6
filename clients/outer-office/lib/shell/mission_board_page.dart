@@ -200,6 +200,46 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     );
   }
 
+  /// The Accounts page: its logins, its pools, their usage and, for who has it, the pool records.
+  Widget _accountsPage(OoRoute route) {
+    final board = widget.board;
+    const home = OoRecordHome.pool;
+    final reads = board.canReadRecords(home.kind);
+    final records = reads || route['section'] != null;
+    Widget tab(String id) => AccountPoolsPage(
+      key: ValueKey('accounts-$id'),
+      board: board,
+      route: route,
+      onRoute: widget.onRoute,
+      tab: id,
+      refreshEvery: board.limits.refresh.pools,
+    );
+    return OoTabs(
+      selected: route['section'] != null ? 'configuration' : route['tab'],
+      empty: 'No account pool is visible to this account.',
+      onSelect: (id) => widget.onRoute(
+        id == 'configuration'
+            ? home.route()
+            : OoRoute(route.page)
+                  .withField('operation_id', route['operation_id'])
+                  .withField('tab', id == 'logins' ? null : id),
+      ),
+      tabs: [
+        if (board.poolOperations.isNotEmpty)
+          ('logins', 'Logins', tab('logins')),
+        if (board.poolOperations.isNotEmpty || reads)
+          ('pools', 'Pools', tab('pools')),
+        if (board.poolOperations.isNotEmpty) ('usage', 'Usage', tab('usage')),
+        if (records)
+          (
+            'configuration',
+            'Configuration',
+            _recordHome(route['section'] != null ? route : home.route(), home),
+          ),
+      ],
+    );
+  }
+
   Widget _agentPage(OoRoute route) {
     final board = widget.board;
     final onRoute = widget.onRoute;
@@ -506,18 +546,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
           ),
           overviewLabel: 'MCP Servers',
         ),
-        OoPage.pools => _withConfiguration(
-          route,
-          OoRecordHome.pool,
-          AccountPoolsPage(
-            board: board,
-            route: route,
-            onRoute: onRoute,
-            refreshEvery: board.limits.refresh.pools,
-          ),
-          overviewLabel: 'Usage',
-          canSeeOverview: board.poolOperations.isNotEmpty,
-        ),
+        OoPage.pools => _accountsPage(route),
         OoPage.sleepers => SleepersPage(
           board: board,
           route: route,

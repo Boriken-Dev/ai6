@@ -42,13 +42,15 @@ pub(crate) async fn services(
             let Some(sealing) = pool_sealing(&record) else {
                 continue;
             };
-            let may_add = judge.holds(&judge.to_add(&sealing.operations))?;
+            let may_add =
+                judge.holds(&judge.to_add(&sealing.operations, sealing.outside_operations))?;
             if may_add || judge.sees(&sealing.operations)? {
                 pools.push(SignInPool {
                     id,
                     handler: record.get_str("handler").unwrap_or_default().to_owned(),
                     accounts: account_names(&record),
                     operations: sealing.operations,
+                    outside_operations: sealing.outside_operations,
                     may_add,
                 });
             }

@@ -243,6 +243,7 @@ fn moving(record: ConfigRecord, definition: &StoredRecord) -> Option<pieces::Poo
             allowed: true,
             scope: "global".to_owned(),
             operations: Vec::new(),
+            outside_operations: false,
         }),
         _ => None,
     }
@@ -508,7 +509,7 @@ pub(crate) async fn prepare(
             notes: Vec::new(),
         };
         let mut asked: Vec<Asked> = Vec::new();
-        let operations = pieces::plain_operations(&sealing.operations);
+        let operations = sealing.secret_operations();
         let mut failed = None;
         for credential in &found {
             let name = credential.place.sealed_name();
@@ -698,11 +699,45 @@ fn marked(text: &str) -> Option<SecretPlace> {
     })
 }
 
-/// The place the secret record `record`, named `name` in `scope`, was made for: its mark names that scope, and its name
-/// has the shape given for the place. `None` for a record with no mark, an unreadable one, or one of another scope.
+/// The place the secret record `record`, named `name` in `scope`, is the credential of: its mark names that scope, and its
+/// name has the shape given for the place it was made for. `None` for a record with no mark, an unreadable one, or one
+/// of another scope.
 fn made_for(record: &StoredRecord, name: &str, scope: &ConfigScope) -> Option<SecretPlace> {
     marked(record.get_str("moved_from")?)
-        .filter(|place| place.scope == scope_label(scope) && place.is_sealed_name(name))
+        .filter(|place| place.scope == scope_label(scope) && named_for(record, place, name))
+}
+
+/// Whether `name` has the shape given for `place`, or for the place a rename has since moved the mark from (`made_for`).
+fn named_for(record: &StoredRecord, place: &SecretPlace, name: &str) -> bool {
+    match record.get_str("made_for") {
+        Some(first) => marked(first).is_some_and(|first| first.is_sealed_name(name)),
+        None => place.is_sealed_name(name),
+    }
+}
+
+/// The secrets of `scope` and of the global scope whose mark a rename has moved, each with the place it is the
+/// credential of now: what [`moved_secrets`](ai6::directorates::q::inline_seal::moved_secrets) cannot tell by name.
+pub(crate) fn renamed_secrets(
+    source: &dyn ai6::ConfigProvider,
+    scope: &ConfigScope,
+) -> Result<BTreeMap<String, SecretPlace>, ai6::RosterError> {
+    let mut found = BTreeMap::new();
+    let own = (*scope != ConfigScope::Global).then(|| scope.clone());
+    for scope in std::iter::once(ConfigScope::Global).chain(own) {
+        let secrets = match source.definitions(ConfigRecord::Secret, &scope) {
+            Ok(held) => held.records,
+            Err(error) if error.kind() == ai6::RosterErrorKind::ReadOnly => continue,
+            Err(error) => return Err(error),
+        };
+        for (name, record) in secrets {
+            if record.get_str("made_for").is_some()
+                && let Some(place) = made_for(&record, &name, &scope)
+            {
+                found.insert(name, place);
+            }
+        }
+    }
+    Ok(found)
 }
 
 fn is_retired(record: &StoredRecord) -> bool {
@@ -713,8 +748,9 @@ fn is_retired(record: &StoredRecord) -> bool {
 }
 
 /// The fields of a `[secret]` record that are the gateway's.
-const MARKS: [&str; 7] = [
+const MARKS: [&str; 8] = [
     "moved_from",
+    "made_for",
     "named_by",
     "put_request",
     "retired",
@@ -1009,7 +1045,7 @@ fn sweep(
                 ));
                 continue;
             }
-            if !mark.is_sealed_name(name) {
+            if !named_for(record, &mark, name) {
                 report.orphans.push(format!(
                     "secret {name:?}: its name is not the one given for {text:?}, so it is left alone"
                 ));

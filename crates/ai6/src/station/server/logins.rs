@@ -13,7 +13,7 @@ use std::time::Instant;
 use crate::directorates::q::login_admin::{Commands, apply_requests, reach_every};
 use crate::directorates::q::logins::{
     LoginNotice, NoAccountReader, NoticeKind, RunLogin, Synced, assign_renewals, login_accounts,
-    round_clock, run_leases, sealed_name,
+    renew_refused as q_renew_refused, round_clock, run_leases, sealed_name,
 };
 use crate::directorates::q::sealing::{
     CERTIFICATE_FILE, CertificateStanding, EPOCH_FILE, EpochStore, MARKS_FILE, Marks,
@@ -796,6 +796,49 @@ pub(super) fn run_renewals(state: &DaemonState) {
             tracing::warn!(%error, "logins for every Station were not sealed to those certified since");
         }
     }
+    moved(state, sealed);
+}
+
+/// The provider refused `account`'s login when its usage was read: it is renewed at once, or
+/// marked as needing a person. While the renewals of a round run, they are left to do it.
+pub(super) fn renew_refused(state: &DaemonState, account: &AccountRef, why: &str) {
+    let accounts = &state.station.credentials.accounts;
+    let (Some(vault), Some(catalog), Ok(scratch)) = (
+        accounts.logins.vault(),
+        state.station.credentials.catalog(),
+        accounts.homes(),
+    ) else {
+        return;
+    };
+    let logins = login_accounts(catalog.pools());
+    let Some((_, member)) = logins.iter().find(|(reference, _)| reference == account) else {
+        return;
+    };
+    if accounts.logins.renewing.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let mut sealed = Vec::new();
+    match q_renew_refused(
+        vault,
+        account,
+        member,
+        &renewer(state),
+        &scratch,
+        &state.station.limits().accounts,
+        why,
+        round_now(state),
+    ) {
+        Ok(notices) => {
+            for notice in notices {
+                tell(state, &notice);
+                if matches!(notice.kind, NoticeKind::Renewed | NoticeKind::Changed) {
+                    sealed.push(notice.account);
+                }
+            }
+        }
+        Err(error) => tracing::warn!("the refused login of {account} was not renewed: {error}"),
+    }
+    end_renewals(state);
     moved(state, sealed);
 }
 

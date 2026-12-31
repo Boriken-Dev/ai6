@@ -25,12 +25,16 @@ pub const RUN_SORTS: &[&str] = &["updated", "created", "state", "operation", "mi
 /// The two directions of a sort.
 pub const ORDERS: &[&str] = &["asc", "desc"];
 
+/// The tabs of the Accounts page before its configuration, in order; the first is the page's own.
+pub const ACCOUNT_TABS: &[&str] = &["logins", "pools", "usage"];
 /// Which door a Mission was queued through, as `GET /v1/missions?via=` takes it.
 pub const MISSION_VIA: &[&str] = &["moneypenny", "assistant"];
 /// What the Agents page sorts by.
 pub const AGENT_SORTS: &[&str] = &["agent", "handler", "model", "done"];
 /// What the Pools page sorts by.
-pub const POOL_SORTS: &[&str] = &["pool", "handler", "kind"];
+pub const POOL_SORTS: &[&str] = &[
+    "pool", "handler", "kind", "login", "service", "state", "left", "checked", "logins",
+];
 /// What the Timeline sorts by.
 pub const TIMELINE_SORTS: &[&str] = &["when", "operation", "event", "action"];
 /// What the Audit page sorts by.
@@ -406,6 +410,7 @@ impl Page {
             ],
             Self::Pools => &[
                 ("operation_id", Identifier),
+                ("tab", OneOf(ACCOUNT_TABS)),
                 ("pool", Identifier),
                 ("mission_id", Identifier),
                 ("handler", List),

@@ -23,7 +23,7 @@ use crate::RosterErrorKind;
 use crate::directorates::m::config::{
     ConfigProvider, ConfigRecord, ConfigScope, StoredRecord, acting_as,
 };
-use crate::directorates::q::inline_seal::{plain_operations, pool_sealing};
+use crate::directorates::q::inline_seal::pool_sealing;
 use crate::directorates::q::login_admin::{self as admin, Holders, SignInTo};
 use crate::directorates::q::login_standing as standing;
 use crate::directorates::q::pool_draft::{pool_with, stand_in};
@@ -551,7 +551,10 @@ impl Run<'_> {
             .loadouts
             .pool(&order.pool)
             .ok_or_else(|| format!("there is no pool {:?} any more", order.pool))?;
-        self.judged(Some(pool.operation_globs()))?;
+        self.judged(Some((
+            pool.operation_globs(),
+            pool.is_open_outside_operations(),
+        )))?;
         let account = pool
             .get(&order.account)
             .ok_or_else(|| format!("there is no account {reference} any more"))?
@@ -636,13 +639,14 @@ impl Run<'_> {
         })
     }
 
-    /// Refuses a pool that is open to other Operations, `now`, than when the person's right to it was judged.
-    fn judged(&self, now: Option<&[String]>) -> Result<(), String> {
+    /// Refuses a pool that is open to other Operations, `now`, or otherwise outside them, than when the person's
+    /// right to it was judged.
+    fn judged(&self, now: Option<(&[String], bool)>) -> Result<(), String> {
         let same = match (&self.order.judged, now) {
             (None, None) => true,
-            (Some(judged), Some(now)) => {
+            (Some(judged), Some((now, outside))) => {
                 let set = |of: &[String]| of.iter().cloned().collect::<BTreeSet<_>>();
-                set(judged) == set(now)
+                set(judged) == set(now) && self.order.judged_outside == outside
             }
             _ => false,
         };
@@ -667,16 +671,20 @@ impl Run<'_> {
         let opened = stored
             .map(|record| {
                 pool_sealing(record)
-                    .map(|pool| pool.operations)
                     .ok_or_else(|| format!("the record of pool {:?} cannot be read", order.pool))
             })
             .transpose()?;
-        self.judged(opened.as_deref())?;
+        self.judged(
+            opened
+                .as_ref()
+                .map(|pool| (pool.operations.as_slice(), pool.outside_operations)),
+        )?;
         pool_with(
             stored,
             &self.reference(),
             handler,
             &order.operations,
+            order.outside_operations,
             order.runs,
             body,
         )
@@ -915,7 +923,7 @@ impl Run<'_> {
                 .map(|(_, record)| record);
             let pool = self.pool_with(stored.as_ref(), &plan.handler, body.clone())?;
             let operations = pool_sealing(&pool)
-                .map(|pool| plain_operations(&pool.operations))
+                .map(|pool| pool.secret_operations())
                 .unwrap_or_default();
             let mut changes = vec![(ConfigRecord::Pool, self.order.pool.clone(), pool)];
             let mut expected = vec![(ConfigRecord::Pool, self.order.pool.clone(), stored)];

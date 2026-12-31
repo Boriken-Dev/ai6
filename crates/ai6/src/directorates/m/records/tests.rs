@@ -666,6 +666,7 @@ fn family_example(record: ConfigRecord) -> Value {
             "provider": "file",
             "key": "/run/token",
             "moved_from": "pool:global/p/a/api_key",
+            "made_for": "pool:global/q/a/api_key",
             "named_by": ["loadout:global/tools/secrets"],
             "put_request": "0123456789abcdef",
             "retired": false,
@@ -677,6 +678,7 @@ fn family_example(record: ConfigRecord) -> Value {
         ConfigRecord::Pool => json!({
             "handler": "claude",
             "operations": ["G"],
+            "outside_operations": true,
             "strategy": "round_robin",
             "login_command": ["claude", "login"],
             "named_only": true,

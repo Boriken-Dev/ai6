@@ -22,8 +22,9 @@ use serde::{Deserialize, Serialize};
 use super::db::{Row, Tx};
 use super::moves::{Family, forget_gone};
 use super::rows::{bounded, end, exact, seconds, unread};
-use super::runs::listed;
-use super::{SqlRegistry, account_logins, to_json};
+use super::runs::{self, listed};
+use super::{SqlRegistry, account_logins, login_reach, to_json};
+use crate::directorates::q::login_standing::sealed_name;
 use crate::directorates::registry::account_logins::{
     NamedLogin, beside, name, over_login_of, share,
 };
@@ -33,6 +34,8 @@ use crate::directorates::registry::accounts::{
     add_tokens, limited_until, report_in, validate_ref,
 };
 use crate::directorates::registry::limits::AccountLimits;
+use crate::directorates::registry::renames::{HeldLogin, RenameError, RenameStore, Renaming};
+use crate::directorates::registry::sealed::{parse_sealed, sealed_bytes};
 use crate::directorates::registry::store::invalid_data;
 
 /// The seats of this database.
@@ -1011,6 +1014,122 @@ impl AccountStore for SqlRegistry {
         self.update_account(account, |state| {
             change(&mut state.usage_request);
             state.usage_request.clone()
+        })
+    }
+}
+
+impl RenameStore for SqlRegistry {
+    fn rename_accounts(&self, renaming: &Renaming, _now: f64) -> Result<(), RenameError> {
+        renaming.validate()?;
+        let limits = self.current_limits();
+        let named = self.db.has(account_logins::TABLE_NAME);
+        let reach = self.db.has(login_reach::TABLE_NAME);
+        self.write(|tx, clock| {
+            let mut tables: Vec<&dyn AnyTable> = vec![&*TABLE, &*runs::TABLE];
+            if named {
+                tables.push(&*account_logins::TABLE);
+            }
+            if reach {
+                tables.push(&*login_reach::TABLE);
+            }
+            // The sealed names are read first: a text query takes no hold of the records.
+            let sealed: BTreeSet<String> = tx
+                .query("SELECT name FROM ai6_sealed_values", &[])?
+                .into_iter()
+                .map(|row| row.text(0))
+                .collect::<io::Result<_>>()?;
+            let moves = {
+                let mut held = SEATS.hold(tx.records()?, &tables).map_err(refused)?;
+                let records = held.tx();
+                let states = states_in(records)?;
+                let mut known: BTreeSet<AccountRef> =
+                    states.iter().map(|state| state.account.clone()).collect();
+                if let Renaming::Pool { from, .. } = renaming {
+                    let prefix = format!("login/{from}/");
+                    known.extend(sealed.iter().filter_map(|name| {
+                        let account = name.strip_prefix(&prefix)?;
+                        Some(AccountRef::new(from, account))
+                    }));
+                    if reach {
+                        known.extend(login_reach::reached(records, from)?);
+                    }
+                }
+                let moves = renaming.moves(&known);
+                let state =
+                    |account: &AccountRef| states.iter().find(|state| state.account == *account);
+                let on_them: Vec<HeldLogin> = moves
+                    .iter()
+                    .filter_map(|(from, _)| state(from))
+                    .flat_map(|state| {
+                        state.active.iter().map(|claim| HeldLogin {
+                            account: state.account.clone(),
+                            station: claim.station.clone(),
+                            mission: claim.mission.clone(),
+                        })
+                    })
+                    .collect();
+                if !on_them.is_empty() {
+                    return Err(RenameError::Held(on_them));
+                }
+                for (_, to) in &moves {
+                    let taken = state(to)
+                        .is_some_and(|state| state.login.is_some() || !state.active.is_empty());
+                    if taken || sealed.contains(&sealed_name(to)) {
+                        return Err(RenameError::Kept(to.clone()));
+                    }
+                }
+                for (from, to) in &moves {
+                    if let Some(state) = state(from) {
+                        let mut moved = state.clone();
+                        moved.account = to.clone();
+                        put_account(records, &moved, &limits.accounts)?;
+                        let key = [from.pool.as_str().into(), from.account.as_str().into()];
+                        records.delete(&TABLE, &key).map_err(io::Error::from)?;
+                    }
+                    if named {
+                        let of_it = Filter::eq("pool", from.pool.as_str())
+                            .and(Filter::eq("account", from.account.as_str()));
+                        for login in account_logins::read(records, &of_it)? {
+                            let station = &login.station;
+                            account_logins::keep(records, to, station, Some(&login.login))?;
+                            account_logins::keep(records, from, station, None)?;
+                        }
+                    }
+                    if reach {
+                        login_reach::move_reach(records, from, to)?;
+                    }
+                }
+                runs::rename_in(records, renaming)?;
+                moves
+            };
+            for (from, to) in &moves {
+                let (old, new) = (sealed_name(from), sealed_name(to));
+                if !sealed.contains(&old) {
+                    continue;
+                }
+                let Some(row) = tx.query_opt(
+                    "SELECT record FROM ai6_sealed_values WHERE name = $1",
+                    &[old.as_str().into()],
+                )?
+                else {
+                    continue;
+                };
+                let mut record = parse_sealed(row.text(0)?.as_bytes(), &limits.accounts)?;
+                record.name.clone_from(&new);
+                let text = String::from_utf8(sealed_bytes(&record, &limits.accounts)?)
+                    .map_err(|_| invalid_data("a sealed value's record is not UTF-8"))?;
+                tx.execute(
+                    "INSERT INTO ai6_sealed_values (name, record, revision) VALUES ($1, $2, $3) \
+                     ON CONFLICT (name) DO UPDATE SET record = excluded.record, \
+                     revision = excluded.revision",
+                    &[new.as_str().into(), text.into(), clock.into()],
+                )?;
+                tx.execute(
+                    "DELETE FROM ai6_sealed_values WHERE name = $1",
+                    &[old.as_str().into()],
+                )?;
+            }
+            Ok(())
         })
     }
 }

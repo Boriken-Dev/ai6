@@ -131,7 +131,7 @@ void main() {
     ) async {
       final board = await _board([]);
       addTearDown(board.dispose);
-      await openAt(tester, board, '/pools', size: size);
+      await openAt(tester, board, '/pools?tab=usage', size: size);
       if (name == 'phone') {
         await tester.tap(find.byTooltip(RegExp('^More about')).first);
         await tester.pumpAndSettle();
@@ -157,6 +157,9 @@ void main() {
           200,
           scrollable: find.byType(Scrollable).last,
         );
+        // Clear of the bar at the foot, which a row just in view may stand under.
+        await tester.ensureVisible(more);
+        await tester.pumpAndSettle();
         await tester.tap(more);
         await tester.pumpAndSettle();
       }
@@ -250,12 +253,17 @@ void main() {
     expect(says('delta', 'Limited, back'), findsOneWidget);
   });
 
-  testWidgets('the sign beside an account on Account Pools has its colour', (
+  testWidgets('the sign beside an account on the Usage tab has its colour', (
     tester,
   ) async {
     final board = await _board([]);
     addTearDown(board.dispose);
-    await openAt(tester, board, '/pools', size: const Size(1280, 800));
+    await openAt(
+      tester,
+      board,
+      '/pools?tab=usage',
+      size: const Size(1280, 800),
+    );
 
     final tokens = OoTokens.of(tester.element(find.text('team/beta')));
     Icon sign(String name) => tester.widget<Icon>(
@@ -274,14 +282,14 @@ void main() {
   testWidgets('the actions show only with pool.manage', (tester) async {
     final board = await _board([]);
     addTearDown(board.dispose);
-    await openAt(tester, board, '/pools');
+    await openAt(tester, board, '/pools?tab=usage');
     expect(find.text('Add Station'), findsNothing);
     expect(find.text('Remove login'), findsNothing);
     expect(find.byType(InputChip), findsNothing);
 
     final manager = await _board([], actions: _manage);
     addTearDown(manager.dispose);
-    await openAt(tester, manager, '/pools');
+    await openAt(tester, manager, '/pools?tab=usage');
     expect(find.text('Add Station'), findsNWidgets(2));
     expect(find.text('Remove login'), findsNWidgets(2));
     expect(find.byType(InputChip), findsNWidgets(2));
@@ -292,7 +300,12 @@ void main() {
     final writes = <http.Request>[];
     final board = await _board(writes, actions: _manage);
     addTearDown(board.dispose);
-    await openAt(tester, board, '/pools', size: const Size(1280, 1200));
+    await openAt(
+      tester,
+      board,
+      '/pools?tab=usage',
+      size: const Size(1280, 1200),
+    );
 
     await tester.tap(find.text('Add Station').first);
     await tester.pumpAndSettle();
@@ -372,7 +385,12 @@ void main() {
       ],
     );
     addTearDown(board.dispose);
-    await openAt(tester, board, '/pools', size: const Size(1280, 1200));
+    await openAt(
+      tester,
+      board,
+      '/pools?tab=usage',
+      size: const Size(1280, 1200),
+    );
     expect(
       find.textContaining(
         'not read: this handler learns its usage only during a turn',
@@ -403,7 +421,12 @@ void main() {
       }),
     );
     addTearDown(waiting.dispose);
-    await openAt(tester, waiting, '/pools', size: const Size(1280, 1200));
+    await openAt(
+      tester,
+      waiting,
+      '/pools?tab=usage',
+      size: const Size(1280, 1200),
+    );
     await tester.tap(find.text('Read usage now').first);
     await tester.pumpAndSettle();
     expect(
@@ -417,7 +440,12 @@ void main() {
   ) async {
     final refused = await _board([], writeStatus: 403);
     addTearDown(refused.dispose);
-    await openAt(tester, refused, '/pools', size: const Size(1280, 1200));
+    await openAt(
+      tester,
+      refused,
+      '/pools?tab=usage',
+      size: const Size(1280, 1200),
+    );
     await tester.tap(find.text('Read usage now').first);
     await tester.pumpAndSettle();
     expect(find.textContaining('HTTP 403'), findsOneWidget);
@@ -428,7 +456,12 @@ void main() {
     final writes = <http.Request>[];
     final board = await _board(writes, actions: _manage, writeStatus: 403);
     addTearDown(board.dispose);
-    await openAt(tester, board, '/pools', size: const Size(1280, 1200));
+    await openAt(
+      tester,
+      board,
+      '/pools?tab=usage',
+      size: const Size(1280, 1200),
+    );
     await tester.tap(find.byTooltip('Remove Station station-b'));
     await tester.pumpAndSettle();
     expect(find.textContaining('HTTP 403'), findsOneWidget);

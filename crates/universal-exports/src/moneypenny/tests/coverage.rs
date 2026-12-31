@@ -366,6 +366,20 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     (
         "POST",
+        "/v1/user/pools/{pool}/rename",
+        Cover::Exempt(
+            "a new name rewrites every record that names the pool; a person does it in the app",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/pools/{pool}/{account}/rename",
+        Cover::Exempt(
+            "a new name or pool rewrites every record that names the account; a person does it in the app",
+        ),
+    ),
+    (
+        "POST",
         "/v1/user/attach-grants",
         Cover::Exempt(
             "the answer is a bearer token for a terminal attach; a credential never goes through the chat",

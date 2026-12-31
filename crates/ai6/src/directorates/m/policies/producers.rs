@@ -284,7 +284,7 @@ fn print_the_rules() {
         ("registry", rule_lines::<RegistryRecord>("", &|_| true)),
         (
             "roster",
-            rule_lines::<RosterSettings>("", &|key| key != "usage.keep"),
+            rule_lines::<RosterSettings>("", &|key| key != "usage.keep" && key != "usage.every"),
         ),
         (
             "assistant",
@@ -366,7 +366,7 @@ pub(super) fn sweep_all(policy: &Judges) {
         record: ConfigRecord::Roster,
         key: ConfigRecord::SINGLETON_KEY,
         base: || RosterSettings::default().to_value().unwrap(),
-        unlisted: &["usage.keep"],
+        unlisted: &["usage.every", "usage.keep"],
         view: PhantomData,
     }
     .sweep(policy);

@@ -442,6 +442,10 @@ pub(crate) struct SecretForm {
     /// The pool setting a credential was moved from, as `pool:<pool>/<account>/<setting>`: the gateway sets it.
     #[schema(title = "Moved from", advanced)]
     moved_from: Option<String>,
+    /// The pool setting a moved credential's name was made for, when a rename has moved it since: the gateway sets
+    /// it.
+    #[schema(title = "Made for", advanced)]
+    made_for: Option<String>,
     /// The other places a person with the right to a moved credential named it, each as
     /// `<family>:<scope>/<key>/<place>`: the gateway sets it.
     #[schema(title = "Named by", advanced)]
@@ -590,6 +594,11 @@ pub(crate) struct PoolForm {
     #[schema(title = "Operations", format = "record:operations")]
     #[map(default)]
     operations: Vec<String>,
+    /// Also lets M and the Stations' own charges draw from it: they are in no Operation, so a pool
+    /// that names Operations serves them only with this.
+    #[schema(title = "Also M and the Stations' own charges")]
+    #[map(default)]
+    outside_operations: bool,
     /// How it picks among its accounts: one strategy, or several in order, each settling the ties
     /// the ones before it left.
     #[schema(title = "Strategy")]

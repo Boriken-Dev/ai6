@@ -1166,7 +1166,7 @@ impl FileRegistry {
         self.root.join("accounts")
     }
 
-    fn account_path(&self, account: &AccountRef) -> PathBuf {
+    pub(super) fn account_path(&self, account: &AccountRef) -> PathBuf {
         self.accounts_dir()
             .join(&account.pool)
             .join(format!("{}.json", account.account))
@@ -1241,7 +1241,7 @@ impl FileRegistry {
     }
 
     /// Every account as it is kept, by pool and name, with nothing of the others over its login.
-    fn kept_accounts(&self) -> io::Result<Vec<AccountState>> {
+    pub(super) fn kept_accounts(&self) -> io::Result<Vec<AccountState>> {
         let mut states = Vec::new();
         let pools = match fs::read_dir(self.accounts_dir()) {
             Ok(pools) => pools,
@@ -1274,7 +1274,29 @@ impl FileRegistry {
         Ok(states)
     }
 
-    fn write_account(&self, state: &AccountState) -> io::Result<()> {
+    /// Moves the files beside an account's record (the logins it leads to, who may hold it) to
+    /// the new name's.
+    pub(super) fn move_beside(&self, from: &AccountRef, to: &AccountRef) -> io::Result<()> {
+        let beside = |account: &AccountRef, path: &PathBuf| {
+            let extension = path.extension().unwrap_or_default();
+            self.account_path(account).with_extension(extension)
+        };
+        let mut files = vec![self.logins_path(from)];
+        files.push(self.account_path(from).with_extension("every"));
+        for file in files {
+            match fs::read(&file) {
+                Ok(bytes) => {
+                    self.write_atomic(&beside(to, &file), &bytes)?;
+                    fs::remove_file(&file)?;
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn write_account(&self, state: &AccountState) -> io::Result<()> {
         self.write_atomic(
             &self.account_path(&state.account),
             &state_bytes(state, &self.current_limits().accounts)?,

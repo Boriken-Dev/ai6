@@ -47,6 +47,7 @@ pub use super::principals::PrincipalStore;
 pub use super::purge::PurgeStore;
 pub use super::quarantine::QuarantineStore;
 pub use super::referrals::ReferralStore;
+pub use super::renames::{HeldLogin, RenameError, RenameStore, Renaming};
 pub use super::reports::ReportStore;
 pub use super::reviews::MissionReviewStore;
 pub use super::runs::RunStore;
@@ -117,6 +118,7 @@ pub trait RegistryBackend:
     + OoPreferenceStore
     + QuarantineStore
     + ReferralStore
+    + RenameStore
     + ReportStore
     + SealedStore
     + RunContextStore
@@ -225,6 +227,7 @@ impl<T> RegistryBackend for T where
         + OoPreferenceStore
         + QuarantineStore
         + ReferralStore
+        + RenameStore
         + ReportStore
         + SealedStore
         + RunContextStore

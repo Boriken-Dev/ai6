@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::sync::LazyLock;
 
-use coqui_db::records::{Filter, Order, Table};
+use coqui_db::records::{Filter, Order, RecordTx, Table};
 
 use super::SqlRegistry;
 use crate::directorates::registry::accounts::{AccountRef, validate_ref};
@@ -22,6 +22,37 @@ pub(super) const TABLE_NAME: &str = "ai6_rec_login_reach";
 
 pub(super) static TABLE: LazyLock<Table<LoginReachRow>> =
     LazyLock::new(|| Table::new::<LoginReachRow>(TABLE_NAME).key(&["pool", "account"]));
+
+/// The accounts of `pool` whose login every certified Station may hold. The caller holds the table.
+pub(super) fn reached(records: &mut RecordTx<'_>, pool: &str) -> io::Result<Vec<AccountRef>> {
+    let found = records.find(
+        &TABLE,
+        &Filter::eq("pool", pool),
+        &Order::by_key(),
+        usize::MAX,
+    )?;
+    Ok(found
+        .into_iter()
+        .map(|stored| AccountRef::new(stored.row.pool, stored.row.account))
+        .collect())
+}
+
+/// Says of `to` what was said of `from`. The caller holds the table.
+pub(super) fn move_reach(
+    records: &mut RecordTx<'_>,
+    from: &AccountRef,
+    to: &AccountRef,
+) -> io::Result<()> {
+    let key = [from.pool.as_str().into(), from.account.as_str().into()];
+    if records.delete(&TABLE, &key)? {
+        let row = LoginReachRow {
+            pool: to.pool.clone(),
+            account: to.account.clone(),
+        };
+        records.put(&TABLE, &row)?;
+    }
+    Ok(())
+}
 
 impl LoginReachStore for SqlRegistry {
     fn logins_of_every_station(&self) -> io::Result<BTreeSet<AccountRef>> {

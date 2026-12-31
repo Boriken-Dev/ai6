@@ -129,6 +129,9 @@ pub struct SignInPool {
     /// The Operations it is open to, as it declares them: none for every Operation.
     #[map(default)]
     pub operations: Vec<String>,
+    /// Whether it also serves what is in no Operation: M and the Stations' own charges.
+    #[map(default)]
+    pub outside_operations: bool,
     /// The names of its accounts.
     #[map(default)]
     pub accounts: Vec<String>,
@@ -198,6 +201,10 @@ pub struct SignInStart {
     /// Operation the person may manage pools of.
     #[map(default)]
     pub operations: Vec<String>,
+    /// Lets a new pool that names Operations also serve M and the Stations' own charges, which are
+    /// in no Operation.
+    #[map(default)]
+    pub outside_operations: bool,
     /// The Stations that may hold the login. Every Station with a certificate, now or later, when empty.
     #[map(default)]
     pub stations: Vec<String>,
@@ -220,6 +227,7 @@ impl fmt::Debug for SignInStart {
             .field("pool", &self.pool)
             .field("operation", &self.operation)
             .field("operations", &self.operations)
+            .field("outside_operations", &self.outside_operations)
             .field("stations", &self.stations)
             .field("runs", &self.runs)
             .field("station", &self.station)
@@ -240,6 +248,7 @@ impl SignInStart {
             pool: None,
             operation: None,
             operations: Vec::new(),
+            outside_operations: false,
             stations: Vec::new(),
             runs: None,
             station: None,
@@ -305,9 +314,15 @@ pub struct SignInOrder {
     /// The Operations a pool made by it is open to; `*` for every one.
     #[map(default)]
     pub operations: Vec<String>,
+    /// Whether a pool made by it also serves what is in no Operation.
+    #[map(default)]
+    pub outside_operations: bool,
     /// The Operations the pool was open to when the person's right to add to it was judged; none for a pool there was
     /// not. A pool that is open to others by the time the sign-in ends takes no account from it.
     pub judged: Option<Vec<String>>,
+    /// Whether that pool also served what is in no Operation when it was judged.
+    #[map(default)]
+    pub judged_outside: bool,
     /// The Stations that may hold the login; every certified one when empty.
     #[map(default)]
     pub stations: Vec<String>,
@@ -333,7 +348,9 @@ impl fmt::Debug for SignInOrder {
             .field("account", &self.account)
             .field("operation", &self.operation)
             .field("operations", &self.operations)
+            .field("outside_operations", &self.outside_operations)
             .field("judged", &self.judged)
+            .field("judged_outside", &self.judged_outside)
             .field("stations", &self.stations)
             .field("runs", &self.runs)
             .field("again", &self.again)

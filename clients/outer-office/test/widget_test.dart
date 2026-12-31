@@ -318,7 +318,7 @@ void main() {
       'Green Ink',
       'Briefings',
       'System settings',
-      'Account Pools',
+      'Accounts',
       'Timeline',
       'Audit',
     ]) {

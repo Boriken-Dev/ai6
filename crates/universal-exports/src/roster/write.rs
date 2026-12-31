@@ -1,6 +1,8 @@
 //! Reading, storing and removing roster records.
 
 use super::*;
+use ai6::{AccountRef, ConfigProvider, ConfigScope, RegistryBackend};
+use guatiao::{Map, TryAsRef};
 
 /// `GET /v1/user/roster/{kind}`: needs `roster.read`.
 pub(crate) async fn records(
@@ -307,8 +309,19 @@ pub(super) async fn restore_redacted(
 ) -> Result<Result<Restored, String>, ApiError> {
     let held = crate::config_secrets::placeholder_at(&definition).is_some();
     // A pool keeps a stored credential by the reference to the secret it was moved into as well.
+    let renamed = if record == ConfigRecord::Pool {
+        let (source, scope) = (source.clone(), scope.clone());
+        tokio::task::spawn_blocking(move || {
+            crate::inline_seal::renamed_secrets(source.as_ref(), &scope)
+        })
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::unavailable())?
+    } else {
+        Default::default()
+    };
     let moved = record == ConfigRecord::Pool
-        && !ai6::directorates::q::inline_seal::moved_secrets(&definition, key).is_empty();
+        && !ai6::directorates::q::inline_seal::moved_secrets(&definition, key, &renamed).is_empty();
     // An Operation under another one takes its safe house settings, whatever it sends itself.
     let under = record == ConfigRecord::Operation && definition.get("parent").is_some();
     if !held && !moved && !under {
@@ -344,7 +357,7 @@ pub(super) async fn restore_redacted(
             let kept = match record {
                 ConfigRecord::Unex => held::keep_redacted_unex(&mut definition, &stored),
                 ConfigRecord::Pool => {
-                    held::keep_redacted_pool(&mut definition, &key, &stored, &reports)
+                    held::keep_redacted_pool(&mut definition, &key, &stored, &reports, &renamed)
                 }
                 other => held::keep_redacted_settings(other, &mut definition, &stored, &reports),
             };
@@ -951,6 +964,8 @@ pub(crate) async fn remove_record(
     }
     let (retiring, retiring_scope, retiring_key) = (source.clone(), scope.clone(), key.clone());
     let actor = crate::actor_of(&person);
+    let registry = gateway.registry.clone();
+    let now = unix_timestamp()?;
     let outcome = tokio::task::spawn_blocking(move || -> Result<Removal, RosterError> {
         let _acting = ai6::acting_as(&actor);
         let mut kept = judged.kept;
@@ -976,6 +991,21 @@ pub(crate) async fn remove_record(
         if !names.is_empty() && !force {
             return Ok(Removal::Named(names));
         }
+        let mut accounts = Vec::new();
+        if record == ConfigRecord::Pool
+            && let Some(registry) = &registry
+        {
+            // `force` does not lift this: a Run's login is not taken from under it.
+            match held_logins(registry.as_ref(), &scope, &key, now) {
+                Ok(held) if held.is_empty() => {}
+                Ok(held) => return Ok(Removal::Held(held)),
+                Err(error) => {
+                    tracing::error!(%error, "the Runs using a pool could not be read");
+                    return Ok(Removal::Unread);
+                }
+            }
+            accounts = account_names_of(stored_record(source.as_ref(), record, &scope, &key)?);
+        }
         let before = (record == ConfigRecord::Operation).then(|| roster_of(source.as_ref()));
         let removed = [(record, key.clone(), None)];
         let removed = match source.change_if(&scope, &removed, &kept, &judged.families) {
@@ -992,7 +1022,13 @@ pub(crate) async fn remove_record(
                 let ceilings = before
                     .map(|before| ceiling_changes(before, roster_of(source.as_ref())))
                     .unwrap_or_default();
-                Removal::Removed(revision, names, ceilings)
+                let forgotten = match &registry {
+                    Some(registry) if !accounts.is_empty() => {
+                        forget_logins(source.as_ref(), registry.as_ref(), &key, accounts)?
+                    }
+                    _ => Vec::new(),
+                };
+                Removal::Removed(revision, names, ceilings, forgotten)
             }
             None => Removal::Gone,
         })
@@ -1002,8 +1038,15 @@ pub(crate) async fn remove_record(
     match outcome {
         Ok(Removal::Stale(changed)) => Ok(changed_response(changed)),
         Ok(Removal::Gone) => Err(ApiError::not_found()),
-        Ok(Removal::Named(names)) => {
-            let reason = format!("still named by {}; change those first", names.join(", "));
+        Ok(Removal::Unread) => Err(ApiError::unavailable()),
+        Ok(refused @ (Removal::Named(_) | Removal::Held(_))) => {
+            let reason = match refused {
+                Removal::Held(held) => format!("in use now: {}", held.join(", ")),
+                Removal::Named(names) => {
+                    format!("still named by {}; change those first", names.join(", "))
+                }
+                _ => return Err(ApiError::internal()),
+            };
             audit(
                 &gateway,
                 &person,
@@ -1018,7 +1061,7 @@ pub(crate) async fn remove_record(
             )
                 .into_response())
         }
-        Ok(Removal::Removed(revision, names, ceilings)) => {
+        Ok(Removal::Removed(revision, names, ceilings, forgotten)) => {
             crate::inline_seal::after_write(&retiring, &retiring_scope, (record, &retiring_key))
                 .await;
             let mut changes = ceilings.clone();
@@ -1039,6 +1082,11 @@ pub(crate) async fn remove_record(
                 target
             } else {
                 format!("{target}, forced: still named by {}", names.join(", "))
+            };
+            let target = if forgotten.is_empty() {
+                target
+            } else {
+                format!("{target}, logins forgotten: {}", forgotten.join(", "))
             };
             let response = settle(
                 &gateway,
@@ -1087,8 +1135,82 @@ enum Removal {
     Gone,
     /// Other records name it, and the request did not force.
     Named(Vec<String>),
-    /// Removed, what still named it, and what the removal does to the ceilings under it.
-    Removed(ai6::ConfigRevision, Vec<String>, Vec<String>),
+    /// Runs use logins of the pool now.
+    Held(Vec<String>),
+    /// Whether Runs use them could not be read.
+    Unread,
+    /// Removed, what still named it, what the removal does to the ceilings under it, and the
+    /// logins forgotten with it.
+    Removed(ai6::ConfigRevision, Vec<String>, Vec<String>, Vec<String>),
+}
+
+/// The Runs using a login of the pool `pool` now, each as `account by Mission on Station`; a
+/// Station's own record counts that Station's alone.
+fn held_logins(
+    registry: &dyn RegistryBackend,
+    scope: &ConfigScope,
+    pool: &str,
+    now: f64,
+) -> std::io::Result<Vec<String>> {
+    let book = registry.account_book(now)?;
+    let mut held = Vec::new();
+    for state in book
+        .accounts
+        .iter()
+        .filter(|each| each.account.pool == pool)
+    {
+        for claim in state.active.iter().filter(|each| each.expires >= book.now) {
+            if matches!(scope, ConfigScope::Station(station) if *station != claim.station) {
+                continue;
+            }
+            held.push(format!(
+                "{} by {} on {}",
+                state.account, claim.mission, claim.station
+            ));
+        }
+    }
+    Ok(held)
+}
+
+/// The names of a pool record's accounts.
+fn account_names_of(record: Option<StoredRecord>) -> Vec<String> {
+    record
+        .as_ref()
+        .and_then(|record| record.get("account"))
+        .and_then(TryAsRef::<Map>::try_as_ref)
+        .map(|accounts| {
+            accounts
+                .iter()
+                .map(|entry| entry.key().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Forgets the logins of the removed pool's `accounts`, unless another scope still declares the
+/// pool; the ones that held a login.
+fn forget_logins(
+    source: &dyn ConfigProvider,
+    registry: &dyn RegistryBackend,
+    pool: &str,
+    accounts: Vec<String>,
+) -> Result<Vec<String>, RosterError> {
+    for scope in source.scopes()? {
+        if stored_record(source, ConfigRecord::Pool, &scope, pool)?.is_some() {
+            return Ok(Vec::new());
+        }
+    }
+    let mut forgotten = Vec::new();
+    for name in accounts {
+        let account = AccountRef::new(pool, &name);
+        match ai6::directorates::q::login_standing::forget(registry, &account) {
+            Ok(true) => forgotten.push(name),
+            Ok(false) => {}
+            // The record is gone either way; the login is left for `ai6ctl` to forget.
+            Err(error) => tracing::error!(%error, %account, "a login could not be forgotten"),
+        }
+    }
+    Ok(forgotten)
 }
 
 /// An edit held back because a record of a trust-root family has a finding the stored one does not;

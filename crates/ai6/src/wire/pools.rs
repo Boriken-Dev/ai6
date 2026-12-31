@@ -33,3 +33,23 @@ pub struct BoardLoginRequest {
     /// When, as Unix seconds.
     pub at: f64,
 }
+
+/// The body of a rename-a-pool request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenamePool {
+    /// The pool's new name.
+    pub to: String,
+}
+
+/// The body of a rename-or-move-an-account request: each name left out stays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameAccount {
+    /// The pool to move it to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pool: Option<String>,
+    /// Its new name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}

@@ -926,7 +926,7 @@ pub struct RosterSettings {
     pub max_operation_depth: Limit,   // levels, a root the first; default 64; 0 refused
     pub max_compartment_rules: Limit, // read-in and cover pairs per compartment; default 10 000
     pub reports: ReportSettings,      // [roster.reports]: the Report lists (Reports, below)
-    pub usage: UsageSettings,         // [roster.usage]: `keep` (60 s), how long a reading of an account's usage stands; 0 reads at every ask
+    pub usage: UsageSettings,         // [roster.usage]: `keep` (60 s), how long a reading of an account's usage stands; 0 reads at every ask. `every: Seconds` (900): how often one Station reads the usage of each account it holds; 0 never
     pub model_check: ModelCheckSettings, // [roster.model_check]: `every` (60 s), how long an answer to a route's model check stands; 0 asks at every weighing, a longer one is reported
 }
 impl RosterSettings {   // Default: the defaults above
@@ -4343,10 +4343,22 @@ pub trait AccountStore {
     fn change_usage_request(&self, account: &AccountRef,
         change: &mut dyn FnMut(&mut Option<UsageRequest>)) -> io::Result<Option<UsageRequest>>;   // one write, as change_login
 }
+// ai6: renaming and moving pool accounts. `RenameStore` is on `RegistryBackend`.
+pub enum Renaming { Account { from: AccountRef, to: AccountRef }, Pool { from: String, to: String } }
+pub trait RenameStore { fn rename_accounts(&self, renaming: &Renaming, now: f64) -> Result<(), RenameError>; }   // sealed logins, usage, limits, standing and the Runs' records take the new name together, or nothing does
+pub enum RenameError { Held(Vec<HeldLogin>), Kept(AccountRef), Io(io::Error) }
+pub struct HeldLogin { pub account: AccountRef, pub station: String, pub mission: String }
+pub fn ai6::directorates::q::account_pool(id: &str, definition: &StoredRecord) -> Result<AccountPool, String>;   // a `[pool.<id>]` record read as the pool it declares
+// ai6::wire: `RenamePool { to }`, `RenameAccount { pool?, account? }`, the bodies of the gateway's rename routes.
+
 // ai6::directorates::q::usage_standing: a person's ask that a Station read an account's usage now.
 pub fn request(registry: &dyn RegistryBackend, account: &AccountRef, by: &str, now: f64) -> io::Result<UsageRequest>;
     // a request no Station answered is kept as it is, so a burst of asks is one
 pub fn answer(registry: &dyn RegistryBackend, account: &AccountRef, asked_at: f64, done_at: f64, result: &str, chars: Limit) -> io::Result<()>;
+pub const STATION_CHECK: &str;   // who a reading no person asked for is recorded as made by
+pub fn check_due(request: Option<&UsageRequest>, every: f64, now: f64) -> bool;
+pub fn claim_check(registry, account, every: f64, now: f64) -> io::Result<bool>;   // of the Stations that ask, one gets `true` and reads
+pub fn checked(registry, account, at: f64, result: &str, chars: Limit) -> io::Result<()>;   // unless a person's request waits
     // only the request made at `asked_at`; control characters dropped, `chars` kept (`[accounts] usage_result_chars`, 300) and the count left out in `UsageRequest.truncated`
 ```
 
@@ -5963,7 +5975,7 @@ impl Account { pub fn name(&self) -> &str; pub fn kind(&self) -> AccountKind;
     pub fn concurrency(&self) -> Option<usize>; pub fn labels(&self) -> &BTreeMap<String, String>;
     pub fn variable(&self, handler: &str) -> Option<String>;   // env, else the kind's, else CLAUDE_CONFIG_DIR/CODEX_HOME
 }
-pub struct AccountPool;   // AccountPool::new(id, handler) .operations(globs) .strategy(s) .strategies(in order; empty = Headroom) .account(a) .login_command(argv)
+pub struct AccountPool;   // AccountPool::new(id, handler) .operations(globs) .outside_operations(bool: with `operations` named, also what is in no Operation; .is_open_outside_operations()) .strategy(s) .strategies(in order; empty = Headroom) .account(a) .login_command(argv)
                           // .assistant_network(Option<NetworkPolicy>, hosts): Moneypenny's network on its accounts
 impl AccountPool { pub fn id(&self) -> &str; pub fn handler(&self) -> &str;
     pub fn assistant_network_policy(&self) -> Option<NetworkPolicy>; pub fn assistant_hosts(&self) -> &[String];
@@ -6015,6 +6027,7 @@ pub fn inline_credentials(definition: &StoredRecord, reports: &Reports) -> Resul
     // account as for one that signs in
 // directorates::q::secret_use: where a record names a secret, and who may be given one moved out of a pool or a secret provider. Such a secret's record
 // has `moved_from` and lists in `named_by` the other places a person with config.manage on config:secret named it at.
+// `made_for` keeps the place a secret was first moved from once a rename changed `moved_from`.
 pub struct SecretPlace { pub record: ConfigRecord, pub scope: String, pub key: String, pub steps: Vec<String> }
     // Display and parse: `<family>:<scope>/<key>/<step>/...`, a part's `%` and `/` as `%25` and `%2F`; of a pool the steps are the account and the setting
 impl SecretPlace {
@@ -6029,12 +6042,12 @@ pub enum SecretUser<'a> { Account { pool: &'a str, account: &'a str, key: Option
 pub fn rewrite(definition: &mut StoredRecord, path: &[String], secret: &str);   // the setting at `path` becomes `{ secret = secret }`
 pub fn secret_record(name: &str, scope: &str, operations: &[String], moved_from: &str, put_request: &str) -> StoredRecord;   // `[secret.<name>]`: provider `registry`, key, `scope`, `moved_from`, `put_request`
 pub struct MovedRef { pub account: String, pub key: String, pub secret: String }
-pub fn moved_secrets(definition: &StoredRecord, pool: &str) -> Vec<MovedRef>;   // the references the record holds in the is_sealed_name shape of the setting they sit in; the record's `moved_from` is the caller's to check
+pub fn moved_secrets(definition: &StoredRecord, pool: &str, renamed: &BTreeMap<String, SecretPlace>) -> Vec<MovedRef>;   // the references the record holds in the is_sealed_name shape of the setting they sit in; `renamed` gives a secret a rename moved the place it is the credential of now; the record's `moved_from` is the caller's to check
 pub fn references_secret(definition: &StoredRecord, name: &str) -> bool;   // `{ secret = name }` anywhere in the record
 pub fn wipe(text: &mut String);
 pub fn plain_operations(pool_operations: &[String]) -> Vec<String>;   // the pool's `operations` when none holds `*`, `?` or `[`, else none
-pub struct PoolSealing { pub allowed: bool, pub scope: String, pub operations: Vec<String> }
-pub fn pool_sealing(definition: &StoredRecord) -> Option<PoolSealing>;   // `allow_inline_credentials`, `credential_scope` (global), `operations`
+pub struct PoolSealing { pub allowed: bool, pub scope: String, pub operations: Vec<String>, pub outside_operations: bool, pub secret_operations: Vec<String> }
+pub fn pool_sealing(definition: &StoredRecord) -> Option<PoolSealing>;   // `allow_inline_credentials`, `credential_scope` (global), `operations`, `outside_operations`
 pub fn valid_scope(text: &str) -> bool;   // `global`, `operation:<id>` or `compartment:<id>`; `Scope::parse` uses it
 // directorates::q::sealing (feature `daemon`): values sealed to named Stations. X25519 sealed boxes
 // (crypto_box). What is sealed names its recipients, so a record edited in the Registry redirects nothing.
@@ -6153,6 +6166,7 @@ pub struct ProviderRenewer;   // ProviderRenewer::DEFAULT, Default; .claude_prog
 pub fn renewal_due(login: &LoginState, limits: &station::limits::AccountLimits, now: f64) -> bool;
 pub fn login_accounts(pools) -> Vec<(AccountRef, &Account)>;
 pub fn assign_renewals(registry, logins, renewer: &dyn LoginRenewer, headquarters: &str, live: &[String], limits, now) -> io::Result<Vec<LoginNotice>>;   // one lease, one write
+pub fn renew_refused(vault, reference: &AccountRef, account: &Account, renewer: &dyn LoginRenewer, scratch: &Path, limits, why: &str, now) -> io::Result<Vec<LoginNotice>>;   // a refused login is renewed at once, else marked as needing a person
 pub fn run_leases(vault, logins, renewer: &dyn LoginRenewer, scratch: &Path, limits, now) -> io::Result<Vec<LoginNotice>>;   // this Station's leases
 pub struct LoginNotice { pub account: AccountRef, pub kind: NoticeKind, pub text: String }   // Leased(station), Renewed, Unchanged, Failed, NeedsPerson, MayLapse
 // station::account_host (feature `daemon`): the host lent to an `ai6_account_provider` for one call (`ai6::account::AccountHost`).
@@ -6250,7 +6264,7 @@ their IDs is skipped); others load through `[station.plugins]` like any provider
 ABI; optional slots answer `GUATIAO_ERR_UNSUPPORTED` by default.
 
 ```rust
-pub const RESERVED_FIELDS: [&str; 14]; // provider, key, secret, env, green_ink, kinds, targets, moved_from, named_by, put_request, retired, remove_request, remove_attempts, remove_after
+pub const RESERVED_FIELDS: [&str; 15]; // provider, key, secret, env, green_ink, kinds, targets, moved_from, made_for, named_by, put_request, retired, remove_request, remove_attempts, remove_after
 pub const BUILT_IN: [&str; 3];         // file, env, inline
 #[guatiao::kind(name = "ai6_secret", wrapper)]
 // Beside it `impl SecretProviderOffers for Mine {}`; a provider passing calls on implements `SecretProviderWrapper` instead.
