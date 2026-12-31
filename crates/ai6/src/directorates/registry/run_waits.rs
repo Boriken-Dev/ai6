@@ -342,13 +342,15 @@ mod tests {
     }
 
     fn check_in(registry: &FileRegistry, kind: &str, scope: &str) {
-        let mut check_in = crate::wire::CheckIn::default();
-        check_in.degraded = vec![Degradation::new(
-            kind,
-            scope,
-            "pool/secret-name",
-            Vec::new(),
-        )];
+        let check_in = crate::wire::CheckIn {
+            degraded: vec![Degradation::new(
+                kind,
+                scope,
+                "pool/secret-name",
+                Vec::new(),
+            )],
+            ..Default::default()
+        };
         registry.check_in("station-1", check_in).unwrap();
     }
 

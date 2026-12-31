@@ -1508,8 +1508,9 @@ done
         use guatiao::library::ProviderError;
         use std::sync::{Arc, Mutex};
 
+        type Environment = Option<BTreeMap<String, String>>;
         #[derive(Clone, Default)]
-        struct Asked(Arc<Mutex<Vec<Option<BTreeMap<String, String>>>>>);
+        struct Asked(Arc<Mutex<Vec<Environment>>>);
         impl Transport for Asked {
             fn capabilities(&self) -> Result<Capabilities, ProviderError> {
                 Err(ProviderError::new(Status::GUATIAO_ERR_INTERNAL, "unused"))

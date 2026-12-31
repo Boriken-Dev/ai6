@@ -167,14 +167,16 @@ async fn m_checks_another_station_by_its_check_in_and_its_host() {
     let _only = M_CHARGE.lock().await;
     let host = Recorded::new("policy \"none\": layers install");
     let (state, m_key, _root) = m_acts("h9", "stn-h9", host.clone(), None, |tools, key, state| {
-        let mut check_in = crate::wire::CheckIn::default();
-        check_in.build = Some("v0.1.0-3-ga1b2c3d4e5f6".to_owned());
-        check_in.degraded = vec![crate::directorates::m::placement::Degradation::new(
-            "source-poll",
-            "G/tracker",
-            "poll failed: 503",
-            Vec::new(),
-        )];
+        let check_in = crate::wire::CheckIn {
+            build: Some("v0.1.0-3-ga1b2c3d4e5f6".to_owned()),
+            degraded: vec![crate::directorates::m::placement::Degradation::new(
+                "source-poll",
+                "G/tracker",
+                "poll failed: 503",
+                Vec::new(),
+            )],
+            ..Default::default()
+        };
         state.intake.check_in("other-one", check_in).unwrap();
         for station in ["other-one", "nowhere"] {
             call(tools, key, "station_check", json!({ "station": station }));
