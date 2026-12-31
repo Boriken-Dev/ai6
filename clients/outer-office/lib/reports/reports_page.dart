@@ -251,13 +251,7 @@ class _ReportsPageState extends State<ReportsPage> {
       id: 'origin',
       label: 'Filed by',
       values: (report) => [report.origin],
-      valueLabel: (value) => switch (value) {
-        'source' => 'A Source',
-        'agent' => 'An Agent',
-        'charge' => 'A charge',
-        'person' => 'A person',
-        _ => value,
-      },
+      valueLabel: Vocabularies.current.reportFilers.label,
     ),
     OoFacet(
       id: 'classification',
@@ -339,13 +333,11 @@ class _ReportsPageState extends State<ReportsPage> {
                 kinds.toSet().containsAll(known);
           },
         ),
-        for (final (label, state) in const [
-          ('Needs assessment', 'open'),
-          ('Assessed', 'assessed'),
-          ('Closed', 'closed'),
-        ])
+        for (final state in Vocabularies.current.reportStates.words)
           OoPreset(
-            label: label,
+            label: state == 'open'
+                ? 'Needs assessment'
+                : Vocabularies.current.reportStates.label(state),
             apply: (route) => route.withField('state', [state]),
             active: (route) {
               final states = route.listOf('state');

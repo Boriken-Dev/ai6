@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../assistant/surface_text.dart';
 import '../main.dart';
 import '../theme/oo_theme.dart';
+import '../wire/vocabularies.dart';
 import 'oo_markdown.dart';
 import 'oo_notices.dart';
 
@@ -44,7 +45,7 @@ class _MissionOutcomeSectionState extends State<MissionOutcomeSection> {
   }
 
   bool get _settled =>
-      const {'done', 'held', 'verifying'}.contains(widget.state);
+      Vocabularies.current.verdictStates.contains(widget.state);
 
   bool get _mayJudge =>
       _settled &&

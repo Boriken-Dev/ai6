@@ -255,6 +255,7 @@ typedef _Chrome = ({
   AssistantRunner runner,
   bool linkLost,
   PermissionMode permissionMode,
+  String? unknownPermissionMode,
   AgentOptions agentOptions,
   OoVersion waiting,
   bool ownAgents,
@@ -823,6 +824,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
       runner: controller.runner,
       linkLost: controller.linkLost,
       permissionMode: controller.permissionMode,
+      unknownPermissionMode: controller.unknownPermissionMode,
       agentOptions: controller.agentOptions,
       waiting: OoVersion(controller.waiting.drawn),
       ownAgents: widget.ownAgents?.available ?? false,
@@ -1255,7 +1257,8 @@ Object? revealStrings(Object? value) => switch (value) {
     icon: Icons.timer_off_outlined,
     word: 'Expired, nothing changed',
   ),
-  _ => (icon: Icons.hourglass_empty, word: 'Waiting for you'),
+  'pending' => (icon: Icons.hourglass_empty, word: 'Waiting for you'),
+  _ => (icon: Icons.help_outline, word: status),
 };
 
 /// `missions (G), mission (G/m-12)`: what she read this turn, each tool with the identifiers

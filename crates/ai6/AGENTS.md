@@ -3841,6 +3841,12 @@ impl ControlRecord { pub fn expired(&self, at: f64, station_seen: Option<f64>) -
 //   property for each list of words the app offers, orders and names, and vocabulary(name) for one of them; CONFIG_KINDS and
 //   ROSTER_KINDS, the record route kinds with their ConfigRecord. ai6::wire::app_routes: the app's pages (Page), the kind of
 //   each field of a page's link (Kind) and the words it takes. Outer Office's Dart copies of both are generated.
+//   The state lists are MissionState's own rules: is_over(), takes_retry(), takes_resume(), takes_interrupt(),
+//   takes_verdict(). `report_filers` is registry::reports::FILERS (each ReportFiler's `type` with its label),
+//   `station_repair_verbs` wire::station_host::REPAIR_VERBS.
+// ai6::wire::assistant_events (no feature): PermissionMode::{ALL, MOST_ASKING_FIRST}, lets_through() -> &[&str] (ACP tool
+//   kinds allowed without asking), otherwise() and answers(kind: Option<&str>) -> PermissionVerdict { Allow, Refuse, Ask }.
+//   Outer Office's `lib/wire/enums.g.dart` is generated from these, LinkStatus, Attention and ProposalConfirmStatus.
 // ai6::wire::login: NegotiateRequest { pending, ttl_seconds, session_cookie } (POST /v1/auth/negotiate; unknown keys refused);
 //   LoginRequest gains challenge: Option<String> (method "passkey"); PasskeyChallengeRequest { pending },
 //   PasskeyChallenge { challenge, options, expires_in }, PasskeyBegun { options }, PasskeyFinish { answer, label },

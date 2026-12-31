@@ -124,6 +124,10 @@ impl LogRead {
     }
 }
 
+/// The verbs of [`Ask`] a person is offered for a Station's host, in order: those that change or
+/// check it. `status` and `logs` are read where they show, and `exec` is the command line's.
+pub const REPAIR_VERBS: [&str; 4] = ["restart", "config-check", "rollback", "install"];
+
 /// What is asked of a Station's host.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -380,4 +384,24 @@ pub struct HostAnswer {
     /// Why it was not asked.
     #[serde(default)]
     pub error: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_offered_verb_is_one_a_host_is_asked() {
+        let asks = [
+            Ask::Restart,
+            Ask::ConfigCheck,
+            Ask::Rollback { release: None },
+            Ask::Install {
+                release: String::new(),
+                manifest: String::new(),
+                manifest_sha256: String::new(),
+            },
+        ];
+        assert_eq!(asks.map(|ask| ask.verb()), REPAIR_VERBS);
+    }
 }

@@ -75,8 +75,9 @@ pub struct ProposalConfirm {
 }
 
 /// What a Confirm came to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum ProposalConfirmStatus {
     /// The route ran and made the change.

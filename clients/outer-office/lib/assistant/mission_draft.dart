@@ -8,6 +8,7 @@ import '../theme/oo_tokens.dart';
 import 'assistant_panel.dart' show proposalStatus;
 import 'entry_kind.dart';
 import '../widgets/oo_inline.dart';
+import '../wire/vocabularies.dart';
 
 /// Where a Mission of an Operation would run now, in words: the best place, or why none.
 class DraftPlacement {
@@ -68,7 +69,8 @@ class MissionStanding {
 
   /// Whether its Runs have nothing more to do without a person.
   bool get settled =>
-      const {'done', 'failed', 'held', 'verifying'}.contains(state);
+      Vocabularies.current.endedStates.contains(state) ||
+      Vocabularies.current.verdictStates.contains(state);
 }
 
 /// What a Mission draft card reads of the board: where it would run, and how it stands once

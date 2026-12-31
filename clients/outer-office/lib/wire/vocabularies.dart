@@ -106,6 +106,21 @@ class Vocabularies {
       if (!endedStates.contains(state)) state,
   ];
 
+  /// The states from which a retry queues a Mission's next Run.
+  Vocabulary get retryStates => _list('retry_states');
+
+  /// The states in which a Mission's Run can be resumed.
+  Vocabulary get resumeStates => _list('resume_states');
+
+  /// The states in which a Mission's Run can be interrupted.
+  Vocabulary get interruptStates => _list('interrupt_states');
+
+  /// The states of a Run with an outcome to check and to give a verdict on.
+  Vocabulary get verdictStates => _list('verdict_states');
+
+  /// The states of a filed brief whose work has not ended.
+  Vocabulary get openBriefStates => _list('open_brief_states');
+
   /// The states of a filed brief, which the search of Missions takes.
   Vocabulary get briefStates => _list('brief_states');
 
@@ -114,6 +129,12 @@ class Vocabularies {
 
   /// The kinds of account a harness keeps itself, which take no provider and no settings.
   Vocabulary get accountKinds => _list('account_kinds');
+
+  /// What a person can ask of a Station's host, in order.
+  Vocabulary get stationRepairVerbs => _list('station_repair_verbs');
+
+  /// Who or what can file a Report.
+  Vocabulary get reportFilers => _list('report_filers');
 
   /// Where a Report stands, in the order it moves through them.
   Vocabulary get reportStates => _list('report_states');

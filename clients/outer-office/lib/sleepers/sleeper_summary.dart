@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart' show immutable;
 
+import '../wire/vocabularies.dart';
+
 /// The last window of a Sleeper that fired and what became of its Mission.
 @immutable
 class SleeperLast {
@@ -38,7 +40,7 @@ class SleeperLast {
   );
 
   /// Whether its Run has not ended: queued, held or claimed.
-  bool get inFlight => const {'new', 'held', 'claimed'}.contains(state);
+  bool get inFlight => Vocabularies.current.openBriefStates.contains(state);
 
   /// The state as a person reads it.
   String get stateWords => switch (state) {

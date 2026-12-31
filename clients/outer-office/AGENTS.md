@@ -50,7 +50,8 @@ an export. Moneypenny's picture is her portrait, not the drawn mark.
   tests: change both sides together.
 - Words, choices and labels are the gateway's: `Vocabularies.current` (`lib/wire/vocabularies.dart`, from
   `GET /v1/user/schemas`) and the pages' fields and tabs (`lib/wire/app_routes.g.dart`). Never write such a list in
-  Dart; add it to `crates/ai6/src/wire/vocabularies.rs` and generate. A word the app does not know is shown as it
+  Dart, a set of states included; add it to `crates/ai6/src/wire/vocabularies.rs` and generate. What the code has to
+  switch on (a permission mode) is an enum of `lib/wire/enums.g.dart`, generated from the Rust enum. A word the app does not know is shown as it
   came, never an error, but one from a link only on the filter a person can remove; a gateway without the routes leaves the
   bundled lists in force. `test/gateway_versions_test.dart` holds both directions.
 - What AI6 knows (memories, tradecraft, rules, contacts) is on the Reports page (`lib/reports/`), by kind and

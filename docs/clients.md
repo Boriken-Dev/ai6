@@ -384,7 +384,7 @@ once a person has signed in and again whenever their sign-in is renewed:
 
 | Route | What it answers |
 | --- | --- |
-| `GET /v1/user/schemas` | Every list of words as one JSON Schema object, a property for each list: the actions of an Operation and of a Station, the states of a Mission, the verdicts, outcomes and likelihoods of a Report, the clearances, the kinds of record and what each is called. A list is an `enum`, with `x-enum-labels` where a person reads something other than the word |
+| `GET /v1/user/schemas` | Every list of words as one JSON Schema object, a property for each list: the actions of an Operation and of a Station, the states of a Mission, the verdicts, outcomes and likelihoods of a Report, the clearances, the kinds of record and what each is called, the states in which a Mission can be retried, resumed, interrupted or judged, who files a Report and what can be asked of a Station's host. A list is an `enum`, with `x-enum-labels` where a person reads something other than the word |
 | `GET /v1/user/schemas/{name}` | One list, such as `operation_actions`; `404` for a name it does not have |
 | `GET /v1/user/view-catalog` | The [A2UI catalog](assistant.md#views-she-shows) Moneypenny's views are checked against |
 | `GET /v1/user/roster/{kind}/schema` | The schema and form of a kind of record |

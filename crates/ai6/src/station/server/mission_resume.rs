@@ -108,10 +108,7 @@ pub(super) async fn resume_mission(
             "a trial is run once; queue another trial to repeat it",
         ));
     }
-    if !matches!(
-        mission.state,
-        MissionState::Blocked | MissionState::Stalled | MissionState::Parked
-    ) {
+    if !mission.state.takes_resume() {
         return Err(conflict(
             "Only a blocked, stalled or parked Mission can resume",
         ));

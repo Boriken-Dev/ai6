@@ -242,6 +242,8 @@ class _TasksPageState extends State<TasksPage> {
             );
           case ConfirmStatus.failed:
             _notes[proposal.id] = answer.result ?? 'It could not be applied.';
+          case null:
+            _notes[proposal.id] = answer.result ?? answer.word;
         }
       });
       if (answer.status == ConfirmStatus.done && !board.demo) {

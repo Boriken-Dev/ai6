@@ -2,6 +2,9 @@ import 'package:flutter/foundation.dart';
 
 import '../routes/oo_route.dart';
 import '../routes/oo_router.dart';
+import '../wire/enums.g.dart';
+
+export '../wire/enums.g.dart' show Attention;
 
 /// Whether a condition holds, as the gateway judged it from the Station's report and the audit
 /// log.
@@ -19,29 +22,6 @@ enum AttentionCondition {
     'historical' => historical,
     'unverified' => unverified,
     _ => current,
-  };
-}
-
-/// What an item or a Run is for the person, as the gateway says it: it waits for them, or it is
-/// worth their look. A word the app does not know is read as [worthALook].
-enum Attention {
-  /// Something only a person can give: a decision, an answer, a secret, a sign-in.
-  needsPerson('needs_person'),
-
-  /// A fault or a change, with nothing waiting on the person.
-  worthALook('worth_a_look');
-
-  const Attention(this.word);
-
-  /// The gateway's spelling.
-  final String word;
-
-  /// The attention a gateway [word] names; `null` (no word, as a Run that needs neither says)
-  /// stays `null`, and a word not known is [worthALook].
-  static Attention? named(Object? word) => switch (word) {
-    null => null,
-    'needs_person' => needsPerson,
-    _ => worthALook,
   };
 }
 

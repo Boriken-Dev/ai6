@@ -226,6 +226,20 @@ pub enum ReportFiler {
     BuiltIn,
 }
 
+/// Each [`ReportFiler`]'s `type`, with what a person reads for it.
+pub const FILERS: [(&str, &str); 10] = [
+    ("source", "A Source"),
+    ("agent", "An Agent"),
+    ("charge", "A charge"),
+    ("person", "A person"),
+    ("assistant", "Moneypenny"),
+    ("outside", "An outside assistant"),
+    ("probe", "A probe"),
+    ("review", "A review"),
+    ("watchdog", "The Watchdog"),
+    ("built_in", "This build"),
+];
+
 impl ReportFiler {
     /// Whether a person wrote the text. Everything else is untrusted.
     pub fn is_person(&self) -> bool {
@@ -2255,6 +2269,60 @@ mod tests {
             note.contains("station-dark:b cleared 1970-01-01T00:00:30Z: b is back"),
             "{note}"
         );
+    }
+
+    /// A new filer does not compile here until it is given a word.
+    #[test]
+    fn every_filer_has_its_word_and_what_a_person_reads_for_it() {
+        let text = String::new;
+        let filers = [
+            ReportFiler::Source {
+                source: text(),
+                item: text(),
+            },
+            ReportFiler::Agent {
+                agent: text(),
+                run: text(),
+                mission: text(),
+            },
+            ReportFiler::Charge {
+                agent: text(),
+                scope: text(),
+                run: text(),
+            },
+            ReportFiler::Person { person: text() },
+            ReportFiler::Assistant { person: text() },
+            ReportFiler::Outside {
+                person: text(),
+                origin: text(),
+            },
+            ReportFiler::Probe { probe: text() },
+            ReportFiler::Review { mission: text() },
+            ReportFiler::Watchdog,
+            ReportFiler::BuiltIn,
+        ];
+        let words: Vec<String> = filers
+            .iter()
+            .map(|filer| {
+                match filer {
+                    ReportFiler::Source { .. }
+                    | ReportFiler::Agent { .. }
+                    | ReportFiler::Charge { .. }
+                    | ReportFiler::Person { .. }
+                    | ReportFiler::Assistant { .. }
+                    | ReportFiler::Outside { .. }
+                    | ReportFiler::Probe { .. }
+                    | ReportFiler::Review { .. }
+                    | ReportFiler::Watchdog
+                    | ReportFiler::BuiltIn => {}
+                }
+                serde_json::to_value(filer).unwrap()["type"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(words, FILERS.map(|(word, _)| word));
     }
 
     #[test]

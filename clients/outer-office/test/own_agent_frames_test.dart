@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
+import 'package:outer_office/wire/enums.g.dart';
 
 class _FakeChannel implements AssistantChannel {
   final _incoming = StreamController<String>.broadcast(sync: true);
@@ -51,6 +52,36 @@ void main() {
         'from': 'conv-old',
       });
       own.dispose();
+    },
+  );
+
+  test(
+    'a permission mode the app does not know is kept as it came and asks',
+    () {
+      final channel = _FakeChannel();
+      final controller = AssistantController(
+        token: 'tok',
+        connect: () => channel,
+      );
+      controller.open();
+      channel.push({
+        'type': 'permission_mode',
+        'permission_mode': 'supervised',
+      });
+      expect(controller.unknownPermissionMode, 'supervised');
+      expect(controller.permissionMode, PermissionMode.manual);
+      expect(controller.permissionMode.answers('read'), PermissionVerdict.ask);
+      channel.push({'type': 'permission_mode', 'permission_mode': 'plan'});
+      expect(controller.unknownPermissionMode, isNull);
+      expect(
+        controller.permissionMode.answers('read'),
+        PermissionVerdict.allow,
+      );
+      expect(
+        controller.permissionMode.answers('fetch'),
+        PermissionVerdict.refuse,
+      );
+      controller.dispose();
     },
   );
 

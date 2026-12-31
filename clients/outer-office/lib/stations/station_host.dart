@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../theme/oo_theme.dart';
+import '../wire/vocabularies.dart';
 
 /// What a Station's host did when asked, as Headquarters answered: it ran, it waits for a
 /// person's decision, or the repair profile refused it.
@@ -158,14 +159,12 @@ class StationHostPanel extends StatefulWidget {
 }
 
 class _StationHostPanelState extends State<StationHostPanel> {
-  static const _verbs = ['restart', 'config-check', 'rollback', 'install'];
-
   final _lines = TextEditingController(text: '100');
   final _release = TextEditingController();
   final _manifest = TextEditingController();
   final _manifestHash = TextEditingController();
   final _reason = TextEditingController();
-  String _verb = _verbs.first;
+  String _verb = Vocabularies.current.stationRepairVerbs.words.first;
   bool _loading = true;
   bool _busy = false;
   String? _error;
@@ -437,7 +436,9 @@ class _StationHostPanelState extends State<StationHostPanel> {
                       key: const ValueKey('host-verb'),
                       value: _verb,
                       items: [
-                        for (final verb in _verbs)
+                        for (final verb
+                            in Vocabularies.current.stationRepairVerbs
+                                .including([_verb]))
                           DropdownMenuItem(value: verb, child: Text(verb)),
                       ],
                       onChanged: _busy

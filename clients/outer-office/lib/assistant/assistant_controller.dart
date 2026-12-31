@@ -9,12 +9,15 @@ import '../routes/oo_route.dart';
 import '../routes/socket_uri.dart';
 import '../settings/oo_config.dart' show ChatSettings;
 import '../shell/oo_freshness.dart' show ooClock;
+import '../wire/enums.g.dart';
 import 'acp_agent_session.dart';
 import 'agent_connector.dart' show McpWithheld, ProviderSession;
 import 'assistant_view.dart' show ViewLimits;
 import 'images.dart' show OutgoingImage;
 import 'provider_chat.dart';
 import 'waiting_messages.dart';
+
+export '../wire/enums.g.dart' show LinkStatus, PermissionMode;
 
 /// A text channel to Universal Exports' Moneypenny socket; tests give a fake one.
 typedef AssistantChannel = LiveTextChannel;
@@ -128,39 +131,6 @@ class AssistantRunner {
     }
     return const AssistantRunner.pool();
   }
-}
-
-/// Whether an own agent can be reached, as the gateway says it.
-enum LinkStatus {
-  connected('connected'),
-  lost('lost');
-
-  const LinkStatus(this.wire);
-  final String wire;
-
-  /// The status the gateway named, or null when it named none (a Pool conversation).
-  static LinkStatus? fromWire(Object? raw) {
-    for (final status in values) {
-      if (status.wire == raw) return status;
-    }
-    return null;
-  }
-}
-
-/// How an own-agent tool permission request is answered.
-enum PermissionMode {
-  manual('manual'),
-  plan('plan'),
-  auto('auto'),
-  fullAccess('full_access');
-
-  const PermissionMode(this.wire);
-  final String wire;
-
-  static PermissionMode fromWire(Object? raw) => values.firstWhere(
-    (mode) => mode.wire == raw,
-    orElse: () => PermissionMode.manual,
-  );
 }
 
 @immutable
@@ -346,7 +316,25 @@ class AssistantController extends ChangeNotifier {
   /// The conversation runs on an own agent that the gateway says it cannot reach.
   bool get linkLost => runner.isOwnAgent && link == LinkStatus.lost;
 
-  PermissionMode permissionMode = PermissionMode.manual;
+  PermissionMode get permissionMode => _permissionMode;
+  set permissionMode(PermissionMode mode) {
+    _permissionMode = mode;
+    _unknownMode = null;
+  }
+
+  PermissionMode _permissionMode = PermissionMode.manual;
+
+  /// The mode as the gateway named it, when this app does not know it: shown as it came, while
+  /// [permissionMode] stays Manual, which asks before each request.
+  String? get unknownPermissionMode => _unknownMode;
+  String? _unknownMode;
+
+  void _heardMode(Object? word) {
+    final known = PermissionMode.named(word);
+    permissionMode = known ?? PermissionMode.manual;
+    if (known == null && word is String) _unknownMode = word;
+  }
+
   AgentOptions agentOptions = const AgentOptions();
   final AssistantRunner? initialRunner;
   final String? initialFrom;
@@ -583,8 +571,8 @@ class AssistantController extends ChangeNotifier {
         if (conversationId case final id?) onConversation?.call(id);
         busy = message['busy'] == true;
         runner = AssistantRunner.fromJson(message['runner']);
-        link = LinkStatus.fromWire(message['link']);
-        permissionMode = PermissionMode.fromWire(message['permission_mode']);
+        link = LinkStatus.named(message['link']);
+        _heardMode(message['permission_mode']);
         agentOptions = AgentOptions.fromJson(message['agent_options']);
         costMicroUsd =
             ((message['usage'] as Map?)?['cost_micro_usd'] as num?)?.toInt() ??
@@ -671,9 +659,9 @@ class AssistantController extends ChangeNotifier {
           ];
         }
       case 'link':
-        link = LinkStatus.fromWire(message['link']);
+        link = LinkStatus.named(message['link']);
       case 'permission_mode':
-        permissionMode = PermissionMode.fromWire(message['permission_mode']);
+        _heardMode(message['permission_mode']);
       case 'agent_options':
         agentOptions = AgentOptions.fromJson(message['agent_options']);
       case 'reveal':
@@ -1148,7 +1136,7 @@ class AssistantController extends ChangeNotifier {
     if (run == null || !run.busy || ask.sessionId != run.sessionId) {
       return Future.value(null);
     }
-    final verdict = permissionVerdict(permissionMode, ask.kind);
+    final verdict = permissionMode.answers(ask.kind);
     // An agent that offers nothing to allow with is refused, never asked for what it cannot do.
     if (verdict == PermissionVerdict.allow && ask.allowing == null ||
         verdict == PermissionVerdict.refuse) {
@@ -1257,27 +1245,6 @@ class _ProviderRun {
   String get sessionId => session.session.sessionId;
 }
 
-/// What a permission mode does with a tool request of [kind] from an agent the page speaks to:
-/// let it through, refuse it, or ask the person. The modes mean what they mean on a relay.
-PermissionVerdict permissionVerdict(PermissionMode mode, String? kind) {
-  // A fetch sends the machine's data out, so Plan refuses it; Auto lets it through.
-  const looking = {'read', 'search', 'think'};
-  return switch (mode) {
-    PermissionMode.manual => PermissionVerdict.ask,
-    PermissionMode.plan =>
-      looking.contains(kind)
-          ? PermissionVerdict.allow
-          : PermissionVerdict.refuse,
-    PermissionMode.auto =>
-      looking.contains(kind) || kind == 'fetch' || kind == 'edit'
-          ? PermissionVerdict.allow
-          : PermissionVerdict.ask,
-    PermissionMode.fullAccess => PermissionVerdict.allow,
-  };
-}
-
-enum PermissionVerdict { allow, refuse, ask }
-
 /// What the card and the conversation say when the only allowance an agent offers is its
 /// permanent one; the gateway says the same on a relay.
 const permanentAllowanceNote = 'This allows it permanently in your agent.';
@@ -1288,14 +1255,8 @@ const permanentAllowanceNote = 'This allows it permanently in your agent.';
 /// sent.
 String? agentModeFor(PermissionMode mode, List<String> offered) {
   if (offered.contains(mode.wire)) return mode.wire;
-  const mostAskingFirst = [
-    PermissionMode.plan,
-    PermissionMode.manual,
-    PermissionMode.auto,
-    PermissionMode.fullAccess,
-  ];
-  final wanted = mostAskingFirst.indexOf(mode);
-  for (final asking in mostAskingFirst.take(wanted)) {
+  final wanted = PermissionMode.mostAskingFirst.indexOf(mode);
+  for (final asking in PermissionMode.mostAskingFirst.take(wanted)) {
     if (offered.contains(asking.wire)) return asking.wire;
   }
   return null;

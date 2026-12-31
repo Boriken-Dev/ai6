@@ -3,10 +3,7 @@
 use super::*;
 
 pub(super) fn is_terminal_state(state: MissionState) -> bool {
-    matches!(
-        state,
-        MissionState::Done | MissionState::Failed | MissionState::Blown | MissionState::Abandoned
-    )
+    state.is_over()
 }
 
 pub(super) struct FinishOutcome {

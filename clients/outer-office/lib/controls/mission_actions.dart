@@ -241,7 +241,7 @@ List<MissionControlOption> missionControls({
       label: _labels['retry']!,
       icon: Icons.replay,
       unavailable: when(
-        current == 'stalled' || ended.contains(current),
+        Vocabularies.current.retryStates.contains(current),
         switch (current) {
           'queued' => 'The Mission is already queued.',
           'quarantined' =>
@@ -266,7 +266,7 @@ List<MissionControlOption> missionControls({
       label: _labels['resume']!,
       icon: Icons.play_arrow_outlined,
       unavailable: when(
-        const {'parked', 'blocked', 'stalled'}.contains(current),
+        Vocabularies.current.resumeStates.contains(current),
         'Only a parked, blocked or stalled Mission can resume.',
       ),
     ),
@@ -275,7 +275,7 @@ List<MissionControlOption> missionControls({
       label: _labels['interrupt']!,
       icon: Icons.pause_circle_outline,
       unavailable: when(
-        current == 'working',
+        Vocabularies.current.interruptStates.contains(current),
         'Only a working Run can be interrupted.',
       ),
     ),

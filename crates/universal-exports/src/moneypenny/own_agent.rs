@@ -39,6 +39,7 @@ use super::{
     knowledge, now, or_unknown, recap_with_heading, stopped,
 };
 use crate::{Gateway, Person, resolve_signed_in};
+use ai6::wire::assistant_events::PermissionVerdict;
 
 const LOST_LINK_NOTICE: &str = "Your agent is not connected.";
 const BUSY_LINK_NOTICE: &str = "Your agent is busy in another conversation.";
@@ -1294,14 +1295,9 @@ fn agent_mode_for(mode: PermissionMode, offered: &[String]) -> Option<String> {
     if let Some(id) = offered.iter().find(|id| id.as_str() == mode.id()) {
         return Some(id.clone());
     }
-    const STRICTEST_FIRST: [PermissionMode; 4] = [
-        PermissionMode::Plan,
-        PermissionMode::Manual,
-        PermissionMode::Auto,
-        PermissionMode::FullAccess,
-    ];
-    let wanted = STRICTEST_FIRST.iter().position(|known| *known == mode)?;
-    STRICTEST_FIRST[..wanted]
+    let order = PermissionMode::MOST_ASKING_FIRST;
+    let wanted = order.iter().position(|known| *known == mode)?;
+    order[..wanted]
         .iter()
         .find_map(|known| offered.iter().find(|id| id.as_str() == known.id()))
         .cloned()
@@ -1638,47 +1634,21 @@ async fn handle_permission(
         .map(|conv| conv.permission_mode)
         .unwrap_or_default();
 
-    enum Action {
-        Allow,
-        Refuse,
-        Ask,
-    }
-    // Plan allows what only looks: a fetch sends the machine's data out, so it asks like the rest
-    // would in the other modes, and is refused here.
-    let looks = matches!(kind.as_deref(), Some("read" | "search" | "think"));
-    let read_like = looks || kind.as_deref() == Some("fetch");
-    let action = match mode {
-        PermissionMode::FullAccess => Action::Allow,
-        PermissionMode::Plan => {
-            if looks {
-                Action::Allow
-            } else {
-                Action::Refuse
-            }
+    let verdict = match mode.answers(kind.as_deref()) {
+        PermissionVerdict::Allow | PermissionVerdict::Ask if allow_opt.is_none() => {
+            PermissionVerdict::Refuse
         }
-        PermissionMode::Auto => {
-            if read_like || kind.as_deref() == Some("edit") {
-                Action::Allow
-            } else {
-                Action::Ask
-            }
-        }
-        PermissionMode::Manual => Action::Ask,
-    };
-
-    let action = match action {
-        Action::Allow | Action::Ask if allow_opt.is_none() => Action::Refuse,
         other => other,
     };
-    match action {
-        Action::Allow => {
+    match verdict {
+        PermissionVerdict::Allow => {
             if permanent {
                 note_permanent_allowance(&assistant, &conversation_id, &title);
             }
             return select_outcome(allow_opt.as_deref());
         }
-        Action::Refuse => return select_outcome(reject_opt.as_deref()),
-        Action::Ask => {}
+        PermissionVerdict::Refuse => return select_outcome(reject_opt.as_deref()),
+        PermissionVerdict::Ask => {}
     }
 
     let request_id = format!("perm-{}", Uuid::new_v4().simple());
