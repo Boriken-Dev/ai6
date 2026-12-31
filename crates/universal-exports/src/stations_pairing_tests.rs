@@ -159,13 +159,13 @@ async fn pairing_relays_to_headquarters_by_default_and_never_audits_secrets() {
             "id": id,
             "station_id": "hq",
             "status": 200,
-            "payload": {
+            "payload": {"kind": "invitation", "body": {
                 "station_id": "hq",
                 "id": "inv-1",
                 "link": "ai6-join:sha256:00/SECRETBASE32TOKEN@127.0.0.1:7443",
                 "uses": 1,
                 "valid_for": "1h"
-            },
+            }},
             "error": null
         });
         let mut mismatched = answer.clone();
@@ -304,7 +304,7 @@ async fn pairing_status_projects_only_the_non_secret_fields_for_moneypenny() {
                 "id": id,
                 "station_id": "hq",
                 "status": 200,
-                "payload": {
+                "payload": {"kind": "status", "body": {
                     "station_id": "hq",
                     "listening": true,
                     "options": {"invitation": true, "device": true, "pin": true, "pin_attempts": 1},
@@ -312,7 +312,7 @@ async fn pairing_status_projects_only_the_non_secret_fields_for_moneypenny() {
                     "slots": [],
                     "device_code": "test-device-code",
                     "invite": "test-invitation"
-                }
+                }}
             }))
             .send().await.unwrap();
             assert_eq!(posted.status(), StatusCode::NO_CONTENT);
@@ -528,13 +528,13 @@ async fn thirty_two_plus_waiters_on_an_offline_station_do_not_block_polling_hq()
                 "id": id,
                 "station_id": "hq",
                 "status": 200,
-                "payload": {
+                "payload": {"kind": "status", "body": {
                     "station_id": "hq",
                     "listening": true,
                     "options": {"invitation": true, "device": true, "pin": false, "pin_attempts": 1},
                     "pin": null,
                     "slots": []
-                }
+                }}
             }))
             .send()
             .await
@@ -652,13 +652,13 @@ async fn device_flow_relay_audits_non_secret_result_forwards_actor_and_requires_
                     "id": id,
                     "station_id": "hq",
                     "status": 200,
-                    "payload": {
+                    "payload": {"kind": "device", "body": {
                         "station_id": "hq",
                         "id": peer_id,
                         "source": "10.0.0.2:4444",
                         "label": "lab-worker",
                         "expires": 2000000000.0
-                    },
+                    }},
                     "error": null
                 }))
                 .send()
