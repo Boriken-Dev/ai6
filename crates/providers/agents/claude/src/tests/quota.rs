@@ -47,10 +47,11 @@ fn a_limit_carries_the_kind_claude_code_names_or_its_words_say() {
     let rate = result("API Error: Request rejected (429)", Some(429));
     assert_eq!(rate.kind, Some(LimitKind::RateLimit));
     assert!(rate.can_continue());
-    let window = result(
-        "API Error: 429 prompt is too long for the context window",
-        Some(429),
-    );
+    // The words may be the model's: a full window is told by Claude Code's own reason alone.
+    let words = "API Error: 429 prompt is too long for the context window";
+    assert_eq!(result(words, Some(429)).kind, Some(LimitKind::RateLimit));
+    let window = json!({ "type": "result", "is_error": true, "result": words, "terminal_reason": "prompt_too_long" });
+    let window = decoded(&window, b"{}".to_vec()).unwrap().limit.unwrap();
     assert_eq!(window.kind, Some(LimitKind::ContextWindow));
     assert_eq!(window.continuable, Some(false));
     assert!(!window.can_continue());
