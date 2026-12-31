@@ -301,7 +301,7 @@ async fn m_adds_a_station_over_ssh_and_a_second_call_changes_nothing() {
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o600);
-    let acts = state.intake.list_audit_by_action(ACT_ACTION, 1000).unwrap();
+    let acts = state.intake.list_audit_by_action(ACT_ACTION, 500).unwrap();
     assert!(
         acts.iter().any(|act| act.target.contains("verb=install"))
             && acts.iter().all(|act| act.actor == "charge:m"),

@@ -136,6 +136,7 @@ async fn a_charge_finds_the_reason_of_a_failing_source_from_its_tools_alone() {
             json!({ "station": "elsewhere" }),
         );
     });
+    charges::tend(&state, false, true).await;
     wake(
         &state,
         &format!("station:{station}"),

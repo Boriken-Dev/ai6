@@ -1306,6 +1306,7 @@ mod tests {
     async fn verifying_from(state: &DaemonState, name: &str, definition: Option<&str>) -> String {
         let mission_id = mission_for(state, name, "shipper");
         let mut brief = super::super::placement_tests::pinned_brief(&mission_id, &[]);
+        brief.mission_id = Some(mission_id.clone());
         brief.data.sleeper = Some(SleeperOrigin {
             operation: "G".to_owned(),
             name: "daily".to_owned(),
