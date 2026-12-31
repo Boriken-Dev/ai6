@@ -607,6 +607,7 @@ others. Pools are `pool` records beside the loadouts (edited the same ways); in 
 [pool.claude-team]
 handler = "claude"              # the AgentHandler whose Runs draw from it
 operations = ["ai6-*"]          # globs on Operation IDs or an ancestor's; default: every Operation
+outside_operations = true       # with named Operations: also M and the Stations' own charges
 strategy = "headroom"           # or "round_robin" or "priority", or several in order
 
 [pool.claude-team.account.alice]
@@ -828,6 +829,9 @@ a person approved.
   keeps its loadout alone. `named_only = true` on a pool keeps it from every Agent and route
   that does not name it, so a pool of one source is not drawn by every other Agent of its
   handler.
+- **What is in no Operation** (M and the Stations' own charges) draws only from a pool open to every
+  Operation, or from one that says `outside_operations = true`. The board and the rights to manage
+  such a pool stay those of the Operations it names.
 - **One account per Run**: the Station removes every provider credential variable from the
   Run's environment (the secret variables Claude Code's and Codex's account providers list, such as
   `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `OPENAI_API_KEY`,
@@ -904,6 +908,28 @@ given; pooled Runs always get one. Other variables that point a harness elsewher
 (`ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`) are left as the
 Agent's environment sets them: an Agent that sets them sends its pooled Runs there with
 the account's credential.
+
+### Renaming and moving
+
+A pool or an account takes a new name, and an account moves to another pool, in one step:
+
+- `POST /v1/user/pools/{pool}/rename` with `{"to": "<name>"}`.
+- `POST /v1/user/pools/{pool}/{account}/rename` with `{"account": "<name>", "pool": "<pool>"}`, each
+  left out to stay. The other pool must serve the same handler.
+
+Both take `config.manage` on `config:pool` and are audited (`pool.rename`, `pool.account.rename`). The
+sealed login with its Stations, the limit, the standing and the Runs on record move with the name, and
+every record that names it is rewritten: an Agent's or a route's `pool`, an Operation's `pools`, the
+holds on a route, and a credential the gateway moved out of the pool. A Station takes the new name at
+its next check-in, with no new sign-in. An account that reads the secret named like itself is given
+that `secret`, so it reads the same one under its new name.
+
+Nothing changes while a Run holds one of the logins (`409`, naming the Run), when the new name is
+taken, or when a record would not be accepted. A pool holds at least one account: the last one is not
+moved out of a pool an Agent or Operation names.
+
+Removing a pool is refused while a Run holds one of its logins (`422`, naming the Run, also with `force`), and
+forgets the logins it had, unless another scope still declares a pool of that name.
 
 ## Logins kept in the Registry
 
@@ -1103,7 +1129,7 @@ ai6 pools sign-in fleet proxy --replace                    # sign in again
 ### Adding an account from your screen
 
 A person who holds `pool.manage` can add an account without a shell on any host. The sign-in runs on a Station, and
-its steps come to the person's screen. In Outer Office it is **Add account** on the Account Pools page:
+its steps come to the person's screen. In Outer Office it is **Add account** on the Accounts page:
 
 1. Choose the service and the way to sign in, among those the Stations you may use offer now.
 2. Open the page it shows and confirm the code there, or paste the code or key it asks for.
@@ -1145,7 +1171,7 @@ Its Runs go to the next account or route. Nothing renews it; a person signs in a
 ai6 pools add-login POOL ACCOUNT --handler H --replace
 ```
 
-which clears the mark. The state is shown on the Account Pools page of Outer Office, with **Sign in again** where you may
+which clears the mark. The state is shown on the Accounts page of Outer Office, with **Sign in again** where you may
 and that command where you may not, and in `ai6ctl pools`, and it is an item (`login_needs_person`) of the summary of what needs a person
 (`GET /v1/user/attention`, the Overview page, and Moneypenny's `attention` tool), read per Operation with
 `pool.read`, once per account however many Operations may draw it.
@@ -1328,10 +1354,15 @@ with no rate-limit headers) is not read; one it cannot be asked about from here 
 harness keeps) is read by the handler as the table says. Another handler, `antigravity` and `acp`, is read by the
 handler alone.
 
-A Station reads an account only when something asks, never on a timer:
+A Station reads an account on a timer and when something asks:
 
+- **The timer**: every account a Station holds is read once every `[roster.usage] every` seconds (900;
+  0 never), by one of the Stations that hold it, one account at each beat so they are spread out. Only
+  what can be read between turns is read: it starts no model turn. A login the service refuses there is
+  renewed at once if it can be, else marked as [needing a person](#needs-a-person); a service that does
+  not answer is no refusal, marks nothing and is tried again at the next round.
 - **A person**: `ai6ctl pools usage POOL ACCOUNT --operation <id>`, the **Read usage now** button of Outer
-  Office's Account Pools page, or `POST /v1/user/operations/{id}/pools/{pool}/{account}/usage` (`pool.read`).
+  Office's Accounts page, or `POST /v1/user/operations/{id}/pools/{pool}/{account}/usage` (`pool.read`).
   The gateway reaches no Station, so the ask is a record in the Registry that a Station holding the account
   answers at its next beat; the call returns the account's board entry once one has (`200`), or `202` when
   none has within 20 seconds. The board shows the last ask, `usage_read`: when, and `read`, `reading from 5s
@@ -1355,7 +1386,7 @@ waiting on an account are the parked ones whose record names it (`parked_on`: th
 need, none for a routed Agent), so a restarted Station, or one that finds the limit lifted by another
 Station's read, resumes them. A handler that learns its usage only during a turn, for an account its harness's provider cannot read, is never read: its account
 waits for the time the limit stated. The board shows each window with the models it covers and when it was
-read (`ai6ctl pools`, column `READ_UNIX`, and the Account Pools page).
+read (`ai6ctl pools`, column `READ_UNIX`, and the Accounts page).
 
 The `[roster.usage]` table:
 
@@ -1363,6 +1394,7 @@ The `[roster.usage]` table:
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `keep` | 60 | **Keep a reading of an account's usage for.** Seconds a reading of an account's usage stands: a request for the same account within it is answered from the reading, so a burst of asks reaches the provider once. 0 reads at every ask. |
+| `every` | 900 | **Check each account's usage every.** Seconds between the timed readings of each account a Station holds, by one Station for each account: it frees an account whose allowance is back and finds a login the service no longer takes. An account that can only be read during a turn is left out. 0 reads none on a timer. |
 <!-- schema:record.roster.usage:end -->
 
 ## What a Run can start with
