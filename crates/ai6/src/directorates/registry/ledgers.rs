@@ -172,6 +172,10 @@ struct TypedLine {
 #[derive(Deserialize)]
 #[serde(tag = "sessionUpdate", rename_all = "snake_case")]
 enum Shown {
+    /// A person's words that reached a turn already under way.
+    UserMessageChunk {
+        content: ShownText,
+    },
     AgentMessageChunk {
         content: ShownText,
     },
@@ -189,8 +193,18 @@ struct ShownText {
 }
 
 fn typed_by(line: &str, person: &str) -> bool {
-    opens_turn(line)
-        && serde_json::from_str::<TypedLine>(line).is_ok_and(|line| line.meta.from == person)
+    opens_turn(line) && from_of(line).is_some_and(|from| from == person)
+}
+
+/// Whether `line` is what `person` wrote into a turn already under way.
+fn said_into(line: &str, person: &str) -> bool {
+    line.contains(r#""user_message_chunk""#) && from_of(line).is_some_and(|from| from == person)
+}
+
+fn from_of(line: &str) -> Option<String> {
+    serde_json::from_str::<TypedLine>(line)
+        .ok()
+        .map(|line| line.meta.from)
 }
 
 fn moment(at: Option<&str>) -> f64 {
@@ -201,9 +215,9 @@ fn moment(at: Option<&str>) -> f64 {
 }
 
 impl RunLedger {
-    /// The newest `turns` turns that `person` began, before the line `before` when it is given:
-    /// what they typed and what was answered. Nobody else's turn and no wake of the Station's is
-    /// in it.
+    /// The newest `turns` turns that `person` began or wrote into, before the line `before` when it
+    /// is given: what they typed and what was answered. Of a turn they wrote into, that is from
+    /// their words on. Nobody else's words are in it.
     ///
     /// # Errors
     ///
@@ -219,23 +233,40 @@ impl RunLedger {
                 .unwrap_or(usize::MAX)
                 .min(self.lines.len())
         });
+        // Each as (the line its turn opens at, the line it is shown from).
         let mut starts = Vec::new();
         let mut older = false;
+        // The first words of `person` in the turn whose lines are being passed.
+        let mut joined = None;
         for index in (0..end).rev() {
-            if typed_by(&self.lines[index], person) {
+            let line = &self.lines[index];
+            if said_into(line, person) {
+                joined = Some(index);
+            }
+            if !opens_turn(line) {
+                continue;
+            }
+            let from = if typed_by(line, person) {
+                Some(index)
+            } else {
+                joined
+            };
+            joined = None;
+            if let Some(from) = from {
                 if !turns.allows(starts.len() + 1) {
                     older = true;
                     break;
                 }
-                starts.push(index);
+                starts.push((index, from));
             }
         }
         starts.reverse();
         let mut page = ConversationPage::default();
         if older {
-            page.before = starts.first().map(|first| self.line_number(*first));
+            // The line past the oldest one's opening, so the next page ends where that turn begins.
+            page.before = starts.first().map(|(start, _)| self.line_number(*start));
         }
-        for start in starts {
+        for (start, from) in starts {
             let past = (start + 1..self.lines.len())
                 .find(|index| opens_turn(&self.lines[*index]))
                 .unwrap_or(self.lines.len());
@@ -244,8 +275,17 @@ impl RunLedger {
                 ..self.without_lines()
             };
             for (offset, line) in turn.document()?.lines.into_iter().enumerate() {
+                if start + offset < from {
+                    continue;
+                }
                 let at = moment(line.at.as_deref());
-                for event in shown(line.body, person) {
+                let theirs = line
+                    .meta
+                    .as_ref()
+                    .and_then(|meta| meta.get("dev.coqui.ai6/from"))
+                    .and_then(|from| from.as_str())
+                    == Some(person);
+                for event in shown(line.body, person, theirs) {
                     let mut frame = HubFrame::new(at, event);
                     frame.seq = self.line_number(start + offset);
                     page.frames.push(frame);
@@ -271,8 +311,9 @@ impl RunLedger {
     }
 }
 
-/// What a line of a turn `person` began is as attaching shows it.
-fn shown(body: Body, person: &str) -> Vec<HubEvent> {
+/// What a line of a turn `person` began or wrote into is as attaching shows it; `theirs` when the
+/// line says it is their own.
+fn shown(body: Body, person: &str, theirs: bool) -> Vec<HubEvent> {
     let turn = |state| {
         HubEvent::Turn(HubTurn {
             state,
@@ -303,6 +344,12 @@ fn shown(body: Body, person: &str) -> Vec<HubEvent> {
             ]
         }
         Body::Update { update } => match serde_json::from_value(update) {
+            Ok(Shown::UserMessageChunk { content }) if theirs => {
+                vec![HubEvent::Prompt(HubPrompt {
+                    from: person.to_owned(),
+                    text: content.text,
+                })]
+            }
             Ok(Shown::AgentMessageChunk { content }) => {
                 vec![told("text", Some(content.text), Vec::new())]
             }

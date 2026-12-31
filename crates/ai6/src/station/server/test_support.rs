@@ -951,7 +951,8 @@ crate::guatiao::local_providers!(
         super::charge_tests::MockClaudeShapedHandler,
         super::charge_tests::MockCodexShapedHandler,
         super::charge_tests::MockAskingHandler,
-        super::charge_tests::MockDeskHandler
+        super::charge_tests::MockDeskHandler,
+        super::charge_tests::MockSteeringChargeHandler
     ]
 );
 

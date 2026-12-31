@@ -539,6 +539,41 @@ impl AgentHandler for MockDeskHandler {
 
 impl AgentHandlerOffers for MockDeskHandler {}
 
+/// What the stand-in that takes words mid-turn does with them, by the charge's Run name: `take`
+/// (says it has them and ends the turn), `keep` (says it has them and goes on) or `drop` (ends the
+/// turn without them).
+static STEERED: Mutex<BTreeMap<String, &str>> = Mutex::new(BTreeMap::new());
+
+/// A stand-in whose running turn takes more words, as [`STEERED`] says. A message that is `hold`,
+/// or a wake that holds `hold-wake`, begins a turn that goes on.
+#[derive(Default, Provider)]
+#[provider(AgentHandler, id = "mock-charge-steer", name = "Mock Charge Steer", crate = crate::guatiao)]
+pub(super) struct MockSteeringChargeHandler;
+
+impl AgentHandler for MockSteeringChargeHandler {
+    fn start(
+        &self,
+        request: AgentStart,
+        terminal: Object<dyn AgentTerminal>,
+    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        MockChargeHandler.start(request, terminal)
+    }
+
+    fn resume(
+        &self,
+        request: AgentResume,
+        terminal: Object<dyn AgentTerminal>,
+    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        MockChargeHandler.resume(request, terminal)
+    }
+
+    fn takes_mid_turn_messages(&self) -> Result<bool, ProviderError> {
+        Ok(true)
+    }
+}
+
+impl AgentHandlerOffers for MockSteeringChargeHandler {}
+
 struct ChargeRun {
     key: String,
     run: String,
@@ -644,6 +679,26 @@ impl AgentSession for ChargeRun {
     }
 
     fn send_message(&self, message: AgentMessage) -> Result<(), ProviderError> {
+        if let Some(steer) = crate::Steer::decode(&message.text) {
+            CALLS.lock().unwrap().push(Call {
+                how: "steer",
+                key: self.key.clone(),
+                run: self.run.clone(),
+                text: steer.text,
+                ..Call::default()
+            });
+            let how = STEERED.lock().unwrap().get(&self.key).copied();
+            let mut events = self.events.lock().unwrap();
+            if matches!(how, Some("take" | "keep")) {
+                events.push_back(event(crate::TAKEN_EVENT, Some(steer.id)));
+                events.push_back(event("text", Some("read it".to_owned())));
+            }
+            if matches!(how, Some("take" | "drop")) {
+                self.holding.store(false, Ordering::Release);
+                events.push_back(event("completed", None));
+            }
+            return Ok(());
+        }
         if let Some(command) = crate::SessionCommand::parse(&message.text).unwrap() {
             return self.command(&command);
         }
@@ -659,8 +714,15 @@ impl AgentSession for ChargeRun {
         if SLOW.lock().unwrap().contains(&self.key) {
             std::thread::sleep(Duration::from_millis(800));
         }
-        if message.text == "hold" {
+        if message.text == "hold" || message.text.contains("hold-wake") {
             self.holding.store(true, Ordering::Release);
+            // A harness says something once its turn has begun.
+            if STEERED.lock().unwrap().contains_key(&self.key) {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push_back(event("tool", Some("looking".to_owned())));
+            }
             return Ok(());
         }
         if let Some(error) = TOOL_ERRORS.lock().unwrap().get(&self.key).cloned() {

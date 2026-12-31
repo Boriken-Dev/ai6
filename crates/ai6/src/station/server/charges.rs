@@ -41,6 +41,7 @@ pub(super) mod oversight;
 #[cfg(feature = "cables-mcp")]
 pub(super) mod settle;
 mod standing;
+mod steering;
 pub(super) mod triage;
 mod turn;
 pub(super) mod unowned;
@@ -411,6 +412,10 @@ pub(super) struct Live {
     /// The IDs of the Registry's controls that stand for the prompts in `prompts`, which the wake
     /// scan leaves to those prompts' own turns.
     prompt_controls: Mutex<BTreeSet<String>>,
+    /// The messages handed to the turn under way, on top of what began it.
+    steered: Mutex<steering::Steered>,
+    /// When the turn under way was recorded as begun, as Unix seconds.
+    turn_began: Mutex<f64>,
     /// A person asked to interrupt the turn under way.
     interrupt: AtomicBool,
     /// Who it is to the Cable relay, bound to its Run once it has one; `None` for a
@@ -1031,6 +1036,8 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
             port,
             prompts: Mutex::new(VecDeque::new()),
             prompt_controls: Mutex::default(),
+            steered: Mutex::default(),
+            turn_began: Mutex::new(0.0),
             interrupt: AtomicBool::new(false),
             scope: charge.scope.clone(),
             key: run_key(&charge.scope),
@@ -1221,6 +1228,9 @@ async fn stop(state: &DaemonState, live: &Arc<Live>, why: &str) {
         &live.port,
         why,
     );
+    if let Ok(mut steered) = live.steered.lock() {
+        *steered = steering::Steered::default();
+    }
     if let Ok(mut prompts) = live.prompts.lock() {
         prompts.clear();
     }
@@ -2502,6 +2512,7 @@ async fn run_turn(
         .iter()
         .filter_map(|event| event.control.clone())
         .collect();
+    live.begins_turn(now);
     let _ = write(state, live, ChargeUpdate::default().started(now, started)).await;
     let agent = live.settings().settings.agent;
     // The approvals no step has taken up ride on this turn, and are counted against it.
@@ -2539,6 +2550,7 @@ async fn run_turn(
     .await
     .unwrap_or_else(|_| turn::Outcome::refused("the turn's thread failed".to_owned()));
     live.set_woken_by(Vec::new());
+    steering::settle(state, live, &outcome).await;
     live.room.turn(false, "station");
     let kinds: Vec<&str> = events.iter().map(|event| event.kind).collect();
     let mut update = ChargeUpdate::default().woke(now, true);
@@ -2927,6 +2939,8 @@ struct PersonPrompt {
     /// The control the Registry holds for it, taken when its turn ends: a Station that stops first
     /// leaves it for the charge's next wake.
     control: Option<String>,
+    /// The Run ledger holds the words already, as a turn that was tried again left them.
+    recorded: bool,
 }
 
 /// How people attached to a charge's Run type into it and interrupt it.
@@ -2967,6 +2981,7 @@ impl RunPort for ChargePort {
                 person: person.to_owned(),
                 text: text.to_owned(),
                 control: Some(control.id),
+                recorded: false,
             });
             // Under the queue's lock, so no turn can take it before the people are told of it.
             accepted();
@@ -3020,6 +3035,7 @@ fn take_messages(state: &DaemonState, live: &Arc<Live>, record: &ChargeRecord) {
                 person: control.by.clone(),
                 text: text.to_owned(),
                 control: Some(control.id.clone()),
+                recorded: false,
             });
             queued = true;
         }
@@ -3033,8 +3049,9 @@ fn take_messages(state: &DaemonState, live: &Arc<Live>, record: &ChargeRecord) {
     }
 }
 
-/// Takes the prompts people made, one turn each, while the charge is free. A turn under way
-/// takes what waits when it ends, so a prompt made during a wake runs after it and never in it.
+/// Takes the prompts people made, one turn each, while the charge is free. A turn under way whose
+/// harness takes more words is handed them as it goes ([`steering`]); what it did not take, and
+/// all of it for any other harness, runs after.
 async fn drain_prompts(state: &DaemonState, live: &Arc<Live>) {
     loop {
         if live.closing.load(Ordering::Acquire) {
@@ -3086,12 +3103,9 @@ async fn person_turn(state: &DaemonState, live: &Arc<Live>, prompt: PersonPrompt
     // Taken in the write that records the turn running, as a wake is: a Station that finds it begun
     // and never ended runs it once more and no oftener.
     let started = prompt.control.iter().cloned().collect();
-    let _ = write(
-        state,
-        live,
-        ChargeUpdate::default().started(unix_now(), started),
-    )
-    .await;
+    let began = unix_now();
+    live.begins_turn(began);
+    let _ = write(state, live, ChargeUpdate::default().started(began, started)).await;
     live.room.turn(true, &prompt.person);
     let (taking, live_for_turn, charge) = (state.clone(), live.clone(), live.settings());
     let (person, text, previous) = (prompt.person.clone(), prompt.text.clone(), record.clone());
@@ -3107,6 +3121,7 @@ async fn person_turn(state: &DaemonState, live: &Arc<Live>, prompt: PersonPrompt
     })
     .await
     .unwrap_or_else(|_| turn::Outcome::refused("the turn's thread failed".to_owned()));
+    steering::settle(state, live, &outcome).await;
     // Read before the frame that ends the turn, so the log's time is never later than the last frame
     // a person saw.
     let now = unix_now();
