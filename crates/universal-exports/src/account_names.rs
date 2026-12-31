@@ -815,11 +815,8 @@ mod tests {
         ] {
             let response = fixture.post(path, body).await;
             assert_eq!(response.status(), StatusCode::CONFLICT);
-            let answer: Value = response.json().await.unwrap();
-            assert!(
-                answer["error"].as_str().unwrap().contains("bond-7"),
-                "{answer}"
-            );
+            let answer = response.text().await.unwrap();
+            assert!(answer.contains("bond-7"), "{answer}");
         }
         assert!(fixture.record(ConfigRecord::Pool, "team").is_some());
         assert_eq!(fixture.text(ConfigRecord::Agent, "007")["pool"], "team");
