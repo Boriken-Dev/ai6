@@ -673,7 +673,7 @@ fn family_example(record: ConfigRecord) -> Value {
             "remove_attempts": null,
             "remove_after": null
         }),
-        ConfigRecord::SecretProvider => json!({"provider": "file"}),
+        ConfigRecord::SecretProvider => json!({"provider": "file", "ask_this_machine": false}),
         ConfigRecord::Pool => json!({
             "handler": "claude",
             "operations": ["G"],

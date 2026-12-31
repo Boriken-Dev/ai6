@@ -1,4 +1,3 @@
-use std::sync::Barrier;
 use std::sync::atomic::AtomicBool;
 
 use agentic_host::Environment;
@@ -22,8 +21,8 @@ const PLANTED: &str = "planted-door-code";
 struct Door {
     code: Mutex<Option<String>>,
     asked: AtomicUsize,
-    /// Every reading waits here for the others, once it is set.
-    together: Mutex<Option<Arc<Barrier>>>,
+    /// A reading ends only once this many were begun.
+    together: AtomicUsize,
     /// Readings do not end while this stands.
     stuck: AtomicBool,
 }
@@ -50,11 +49,9 @@ impl RecordSecrets for Door {
         assert_eq!(record, (ConfigRecord::Theater, "lab"));
         assert!(format!("{reference:?}").contains("door"));
         self.asked.fetch_add(1, Ordering::SeqCst);
-        let together = self.together.lock().unwrap().clone();
-        if let Some(together) = together {
-            together.wait();
-        }
-        while self.stuck.load(Ordering::SeqCst) {
+        while self.stuck.load(Ordering::SeqCst)
+            || self.asked.load(Ordering::SeqCst) < self.together.load(Ordering::SeqCst)
+        {
             std::thread::sleep(Duration::from_millis(20));
         }
         let code = self.code.lock().unwrap().clone();
@@ -190,7 +187,8 @@ fn openings_at_once_read_their_secret_at_once() {
     // The making of the node reads the secret once by itself, so it is made before the readings wait for each other.
     lab.enter().unwrap();
     let before = lab.given().len();
-    *lab.door.together.lock().unwrap() = Some(Arc::new(Barrier::new(4)));
+    let read = lab.door.asked.load(Ordering::SeqCst);
+    lab.door.together.store(read + 4, Ordering::SeqCst);
     std::thread::scope(|scope| {
         let entering: Vec<_> = (0..4).map(|_| scope.spawn(|| lab.enter())).collect();
         for entered in entering {
@@ -198,7 +196,7 @@ fn openings_at_once_read_their_secret_at_once() {
             entered
                 .join()
                 .unwrap()
-                .unwrap_or_else(|why| panic!("{why}; asked {} times", asked()));
+                .unwrap_or_else(|why| panic!("{why}; asked {} times, {read} before", asked()));
         }
     });
     assert_eq!(lab.given().len(), before + 4);
