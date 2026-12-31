@@ -115,6 +115,10 @@ key = "/etc/ai6/litellm.key"
   private Operation does: such a route is passed over, with the reason in the route list, and an
   Agent with only such routes answers that it has none. A person who sets it `false` lets
   those routes carry her conversations, and the default profile lists the value as outside it.
+- **A limit takes another account of the route first.** When the route's pool has another account
+  with room, the same message goes there, with the conversation's own history
+  ([a Run goes on on another account](credentials.md#a-run-goes-on-on-another-account)); the
+  person is told from which account to which.
 - **A limit moves her to the next route, within the same turn, if the turn did nothing yet.** When a
   harness reports a limit the route's account is marked for every Station. If the harness had
   shown no text and started no tool call for that message, the Station closes it, starts the next

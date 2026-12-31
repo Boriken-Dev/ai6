@@ -1419,9 +1419,11 @@ parked by a provider that gave no reset time waits the wait the refusal states, 
 `retry-after`, or words such as "try again in 90 seconds"), as it is; a time already past, or none at all,
 waits `limit_fallback_secs` (30 minutes by default) instead of retrying in a loop. The reset time wins over the
 stated wait, and the stated wait over the fallback. The safe house
-stays in place. When the time comes the daemon resumes the **same Run** and
-tells it to carry on; the Mission returns to `working`. Parking survives a daemon restart,
-and an operator can resume a parked Mission early with the ordinary resume request. The reason it is
+stays in place. When the time comes, or an account of its pools has room sooner, the daemon
+resumes the **same Run** and tells it to carry on; the Mission returns to `working`. Parking survives a daemon restart,
+and an operator can resume a parked Mission early with the ordinary resume request
+(`ai6ctl mission resume`): it takes another account when the Run's own has no room, and is refused
+only when none has, naming when the soonest frees. The reason it is
 parked and when it goes on are kept on the Run's record, and shown wherever the Mission's state is
 (`ai6ctl mission`, `missions products`, `describe`, the Mission's page).
 
@@ -1434,15 +1436,15 @@ An Operation chooses the response with `on_limit` ([settings](operations.md#prov
 
 - `rotate` (the default, also for a Mission outside any Operation) first marks the Run's [pool account](credentials.md#account-pools)
   limited until the reset and frees it. When another account of the Agent's pools has
-  headroom, a Run whose history goes with it (Claude Code on an environment
-  credential, moving to another environment credential) is parked only until the next
-  scheduler pass and resumed, same Run, on that account; otherwise (a Codex or
-  `config-dir` Run, or no environment account with headroom) it is queued again as a new
-  run,
-  told it continues an earlier one, and starts on the other account. The timeline records
-  `account` / `limited` with the account, the reset and what happens next. A Run with no
-  pool account, or whose pools have no account with headroom, parks as for `wait`.
-- `wait` parks as above.
+  room, the Run is parked only until the next scheduler pass and resumed, **same Run**, on
+  that account, [with its history](credentials.md#a-run-goes-on-on-another-account). When
+  its history cannot go with it, it is queued again as a new run, told it continues an
+  earlier one, and starts on the other account. The timeline records `account` / `limited`
+  with the account, the reset and what happens next, then `account` / `moved` from which
+  account to which, or `account` / `not_moved` and why. A Run with no pool account, or
+  whose pools have no account with room, parks as for `wait`.
+- `wait` parks the Run. It goes on when its reset comes, or sooner when **any** account of
+  its pools has room.
 - `backup` posts the next qualified Agent, as [Organization](organization.md) describes,
   among those whose handler differs from the limited one. The Mission is queued again for
   that Agent as a **new run** (a new Run record whose predecessor is the limited
