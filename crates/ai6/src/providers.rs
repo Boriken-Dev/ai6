@@ -1,13 +1,11 @@
 //! The providers a host reports: what each serves and the schema and form of its configuration.
 
-use guatiao::library::Kind as _;
 use guatiao::schema::{FieldRef, KindRef, SchemaDoc, SchemaRef, ValidationError};
 use guatiao::{Alloc, FromValue, List, Map, TryAsMut, TryAsRef, Value};
 use guatiao_serde::SerdeValue;
 use serde::{Deserialize, Serialize};
 
 use crate::directorates::m::provider_secrets::{SecretBearing, in_place, is_secret, leads_nowhere};
-use crate::directorates::q::SecretProvider;
 use crate::provider_settings::{ChosenSettings, section_of, validate_given};
 use crate::wire::sign_in::SignInKeeps;
 
@@ -194,14 +192,11 @@ impl ProviderEntry {
     }
 
     /// Whether it serves the Guatiao kind `kind`. A provider of `ai6_account_provider` (a script's) serves
-    /// [`ACCOUNT_PROVIDER_KIND`] as well: both are an account provider to whoever chooses one. So does one of
-    /// [`GUACARA_KIND`] serve AI6's own kind of secret provider.
+    /// [`ACCOUNT_PROVIDER_KIND`] as well: both are an account provider to whoever chooses one.
     #[must_use]
     pub fn serves(&self, kind: &str) -> bool {
         self.kinds.iter().any(|served| {
-            served == kind
-                || (kind == ACCOUNT_PROVIDER_KIND && served == AI6_ACCOUNT_PROVIDER_KIND)
-                || (kind == <dyn SecretProvider>::NAME && served == GUACARA_KIND)
+            served == kind || (kind == ACCOUNT_PROVIDER_KIND && served == AI6_ACCOUNT_PROVIDER_KIND)
         })
     }
 
@@ -239,7 +234,7 @@ pub const ACCOUNT_PROVIDER_KIND: &str = "account_provider";
 /// of either kind is one an account's `provider` field may choose.
 pub const AI6_ACCOUNT_PROVIDER_KIND: &str = "ai6_account_provider";
 
-/// Guácara's kind of secret provider, which AI6 uses as one of its own (`ai6_secret`).
+/// Guácara's kind of secret provider: what a secret's `provider` field chooses.
 pub const GUACARA_KIND: &str = "guacara_secrets";
 
 /// The word for a provider of any of Bohío's source kinds (`bohio_exec`, `bohio_files`, `bohio_terminal`,
@@ -322,7 +317,7 @@ pub fn check_provider_settings<D: Serialize + ?Sized>(
 /// credential: a secret provider, an Operation's Source, a Theater's transport, a source of a Theater's own node and an
 /// Agent's handler.
 pub const READS_SECRETS: [&str; 5] = [
-    "ai6_secret",
+    GUACARA_KIND,
     "ai6_source",
     "host_exec",
     BOHIO_SOURCE_KIND,
@@ -1174,7 +1169,7 @@ mod tests {
     #[test]
     fn a_secret_provider_that_asks_another_machine_needs_its_address() {
         let schema = guatiao_value(json!({"type": "object", "properties": {
-            "provider": {"type": "string", "format": "provider:ai6_secret"},
+            "provider": {"type": "string", "format": "provider:guacara_secrets"},
             "ask_this_machine": {"type": "boolean"},
             "settings": {"type": "object", "format": "flat-settings-of:provider"},
         }}));
@@ -1232,7 +1227,7 @@ mod tests {
     #[test]
     fn a_secret_providers_credential_may_be_a_reference_wherever_its_schema_marks_one() {
         let schema = guatiao_value(json!({"type": "object", "properties": {
-            "provider": {"type": "string", "format": "provider:ai6_secret"},
+            "provider": {"type": "string", "format": "provider:guacara_secrets"},
             "settings": {"type": "object", "format": "flat-settings-of:provider"},
         }}));
         let secret = json!({"type": "string", "x-sensitive": true, "minLength": 12});
@@ -1240,7 +1235,7 @@ mod tests {
             "worker".to_owned(),
             vec![entry(
                 "vault",
-                "ai6_secret",
+                GUACARA_KIND,
                 Some(json!({"type": "object", "properties": {
                     "server": {"type": "string"},
                     "unlock": secret,

@@ -55,7 +55,6 @@ use crate::directorates::m::access::{
     Accounts, Authenticator, Authorizer, Directory, KIND_PREFIX, Negotiator, SignInPolicy,
 };
 use crate::directorates::q::ephemeral::TheaterProvider;
-use crate::directorates::q::guacara::GuacaraSecrets;
 #[cfg(feature = "host-node")]
 use crate::directorates::q::host::bohio::BohioReach;
 #[cfg(feature = "host-providers")]
@@ -63,7 +62,7 @@ use crate::directorates::q::host::ssh::SshReach;
 use crate::directorates::q::host::{HostTransport, Reach, Sources, TheaterEnvironment};
 use crate::directorates::q::outbound::SecretSet;
 use crate::directorates::q::safehouse::SafeHouseProvider;
-use crate::directorates::q::secret_kind::SecretProvider;
+use crate::directorates::q::secret_kind::SecretKeeper;
 use crate::directorates::q::terminal::{
     HarnessStdio, Terminal, TerminalOffer, TerminalRefusal, choose_terminal,
 };
@@ -1100,25 +1099,18 @@ impl Plugins {
         self.build::<dyn TheaterProvider>(provider, config)
     }
 
-    /// Returns the secret providers, the built-in `file`, `env` and `inline` among them, and
-    /// their reported availability.
+    /// Returns the secret providers, the built-in `file` and `env` among them, and their reported availability.
     pub fn secret_providers(&self) -> Vec<ProviderInfo> {
-        let mut found = providers(&self.registry, <dyn SecretProvider>::NAME);
-        for provider in providers(&self.registry, GUACARA_KIND) {
-            if !found.iter().any(|held| held.id == provider.id) {
-                found.push(provider);
-            }
-        }
-        found
+        providers(&self.registry, GUACARA_KIND)
     }
 
-    /// Constructs a secret provider from its ID and optional Guatiao config: one of `ai6_secret` as it is, or one of
-    /// Guácara's `guacara_secrets` read through AI6's kind. One that asks another machine is refused without its address.
+    /// Constructs a secret provider from its ID and optional Guatiao config; `inline` is the values written in the
+    /// references themselves. One that asks another machine is refused without its address.
     pub fn secret_provider(
         &self,
         provider: &str,
         config: Option<&Value>,
-    ) -> Result<Box<dyn SecretProvider>, PluginBuildError> {
+    ) -> Result<SecretKeeper, PluginBuildError> {
         self.secret_instance(provider, config, false)
     }
 
@@ -1129,25 +1121,22 @@ impl Plugins {
         provider: &str,
         config: Option<&Value>,
         asks_here: bool,
-    ) -> Result<Box<dyn SecretProvider>, PluginBuildError> {
-        match self.build::<dyn SecretProvider>(provider, config) {
-            Err(PluginBuildError::WrongKind { .. }) => {
-                let settings = config
-                    .or_else(|| self.defaults.get(provider))
-                    .and_then(|config| guatiao::TryAsRef::<guatiao::Map>::try_as_ref(config));
-                if !asks_here
-                    && let Some(reason) = lacks_an_address(self.config_schema(provider), settings)
-                {
-                    return Err(PluginBuildError::InvalidConfiguration {
-                        provider: provider.to_owned(),
-                        reason,
-                    });
-                }
-                self.build::<dyn guacara_api::SecretProvider>(provider, config)
-                    .map(|built| Box::new(GuacaraSecrets::new(built)) as Box<dyn SecretProvider>)
-            }
-            built => built,
+    ) -> Result<SecretKeeper, PluginBuildError> {
+        if provider == "inline" {
+            return Ok(SecretKeeper::inline());
         }
+        let settings = config
+            .or_else(|| self.defaults.get(provider))
+            .and_then(|config| guatiao::TryAsRef::<guatiao::Map>::try_as_ref(config));
+        if !asks_here && let Some(reason) = lacks_an_address(self.config_schema(provider), settings)
+        {
+            return Err(PluginBuildError::InvalidConfiguration {
+                provider: provider.to_owned(),
+                reason,
+            });
+        }
+        self.build::<dyn guacara_api::SecretProvider>(provider, config)
+            .map(SecretKeeper::new)
     }
 
     /// Whether the provider `id` is served by a script library: its library came through a source, where a native one is
@@ -2306,7 +2295,6 @@ fn is_ai6_kind(kind: &str) -> bool {
                 | "ai6_theater_provider"
                 | "ai6_source"
                 | "ai6_tracker"
-                | "ai6_secret"
                 | "guacara_secrets"
                 | "account_provider"
                 | "ai6_account_provider"
@@ -2316,9 +2304,9 @@ fn is_ai6_kind(kind: &str) -> bool {
 /// Whether a library written in a script may serve `kind`: one of AI6's kinds but `account_provider`, which is handed
 /// an account's credential in its grant and is lent no host, so only a native library serves it. A script serves
 /// `ai6_account_provider`, whose grant holds no credential and whose every call is lent a host that decides what the
-/// call may reach. Nor does it serve `guacara_secrets`: AI6 describes only its own kinds to a script's author.
+/// call may reach.
 fn is_script_kind(kind: &str) -> bool {
-    kind != "account_provider" && kind != GUACARA_KIND && is_ai6_kind(kind)
+    kind != "account_provider" && is_ai6_kind(kind)
 }
 
 /// Whether the library at `path` is a source file (it declares `source=`), which the scan adds
@@ -3365,7 +3353,7 @@ mod tests {
             .flat_map(|entry| entry.kinds.iter().map(String::as_str))
             .collect();
         assert!(
-            served.contains(&"ai6_secret") && served.contains(&"ai6_account_provider"),
+            served.contains(&GUACARA_KIND) && served.contains(&"ai6_account_provider"),
             "the linked providers did not register: {served:?}"
         );
         let missing: BTreeSet<String> =
@@ -3403,11 +3391,7 @@ mod tests {
         );
         assert!(entry.digest.starts_with("sha256:"));
         // A built-in secret provider is reported in the same way, with no change here.
-        assert!(
-            catalog
-                .iter()
-                .any(|entry| entry.serves(<dyn SecretProvider>::NAME))
-        );
+        assert!(catalog.iter().any(|entry| entry.serves(GUACARA_KIND)));
         // Past the budget the schema and form go and the digest stays.
         let bare = entry.clone().without_schema();
         assert!(bare.schema.is_none() && bare.form.is_none() && bare.schema_omitted);

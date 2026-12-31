@@ -8814,7 +8814,7 @@
       "properties": {
         "provider": {
           "type": "string",
-          "format": "provider:ai6_secret",
+          "format": "provider:guacara_secrets",
           "title": "Provider",
           "description": "The secret provider, from those the Stations report."
         },

@@ -2,19 +2,14 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Where secrets come from, as a Guatiao kind: a [`SecretProvider`] reads a secret by its key
-//! and the further fields it declares, and may also lease, revoke and store.
+//! Where secrets come from: every place is read through a [`SecretKeeper`], by a secret's key and the further fields
+//! the place takes, and may also lease, revoke and store.
 //!
-//! A provider is built from its instance's settings (`config`). [`SecretProvider::read`] answers
-//! a [`SecretRead`]; [`SecretProvider::fields`] declares the schema of what one secret names
-//! besides `key`. [`SecretProvider::lease`], [`SecretProvider::revoke`] and
-//! [`SecretProvider::store`] are optional: their default answers `GUATIAO_ERR_UNSUPPORTED`. Slot
-//! order is the ABI: a new slot is appended with a default body.
+//! A provider that is loaded or built in is one of Guácara's kind `guacara_secrets`: `file` and `env` ([`builtin`]) are
+//! registered by a Station before it scans for others, and a bootstrap file reads them before any library loads. Two
+//! places are no provider: a value written `inline` in the reference, and the values sealed in the Registry.
 //!
-//! `file`, `env` and `inline` are built in ([`builtin`]): a bootstrap file reads them before any
-//! library loads, and a Station registers them before it scans for others.
-//!
-//! Provider calls block; call them from `spawn_blocking`, never on an async worker.
+//! Calls block; make them from `spawn_blocking`, never on an async worker.
 
 use std::fmt;
 use std::io;
@@ -22,8 +17,10 @@ use std::path::{Path, PathBuf};
 
 use guatiao::library::ProviderError;
 use guatiao::schema::read::SchemaRef;
-use guatiao::{Alloc, FromValue, Map, Schema, Secret, Status, ToValue, Value, ValueError};
+use guatiao::{Alloc, Map, Schema, Secret, Status, Value, ValueError};
 use zeroize::Zeroizing;
+
+use super::guacara::GuacaraSecrets;
 
 /// The keys a secret's own fields may not use: the reference's (`provider`, `key`, `secret`) and
 /// AI6's (`env`, `green_ink`, `kinds`, `targets`, and the gateway's marks of a secret it made from a pool's credential:
@@ -47,10 +44,10 @@ pub const RESERVED_FIELDS: [&str; 15] = [
     "remove_after",
 ];
 
-/// The providers every program has without loading anything.
+/// The places every program has without loading anything.
 pub const BUILT_IN: [&str; 3] = ["file", "env", "inline"];
 
-/// The provider of values sealed in the Registry to named Stations. A Station makes it itself, so
+/// The place of values sealed in the Registry to named Stations. A Station makes it itself, so
 /// it needs a Registry and a sealing key: nothing a bootstrap file reads can be kept there.
 pub const REGISTRY_PROVIDER: &str = "registry";
 
@@ -183,120 +180,84 @@ impl fmt::Debug for SecretSource {
     }
 }
 
-/// What one secret names at its provider. Crosses as a value.
-#[derive(ToValue, FromValue, Schema, Default)]
-#[map(crate = ::guatiao)]
-pub struct SecretAsk {
-    /// The secret at the provider.
-    #[map(default)]
-    pub key: String,
-    /// The further fields the provider declared, by name.
-    #[map(default)]
-    pub fields: Map,
-}
-
-/// A secret's value as a provider read it. Crosses as a value.
-#[derive(ToValue, FromValue, Schema)]
-#[map(crate = ::guatiao)]
+/// A secret's value as it was read.
 pub struct SecretRead {
     /// The value.
     pub value: Secret<String>,
-    /// The provider's revision of it, when it keeps one: what a later [`SecretStore::expect`]
-    /// names.
+    /// The revision of it, where one is kept: what a later [`SecretKeeper::store`] expects.
     pub revision: Option<String>,
 }
 
-/// A request for a lease of one secret. Crosses as a value.
-#[derive(ToValue, FromValue, Schema, Default)]
-#[map(crate = ::guatiao)]
-pub struct SecretLeaseAsk {
+/// A request for a lease of one secret.
+#[derive(Debug, Clone)]
+pub(crate) struct SecretLeaseAsk {
     /// The secret at the provider.
-    #[map(default)]
-    pub key: String,
-    /// The further fields the provider declared, by name.
-    #[map(default)]
-    pub fields: Map,
+    pub(crate) key: String,
+    /// The further fields.
+    pub(crate) fields: SecretFields,
     /// Seconds the lease may last.
-    pub ttl_secs: f64,
-    /// The Station asking.
-    pub station: String,
+    pub(crate) ttl_secs: f64,
     /// The Mission, or other holder, the lease is for.
-    pub holder: String,
+    pub(crate) holder: String,
 }
 
-/// A lease a provider issued. Crosses as a value.
-#[derive(ToValue, FromValue, Schema)]
-#[map(crate = ::guatiao)]
+/// A lease a provider issued.
 pub struct SecretLeased {
-    /// What [`SecretProvider::revoke`] takes.
+    /// What [`SecretKeeper::revoke`] takes.
     pub lease: String,
     /// The value.
     pub value: Secret<String>,
 }
 
-/// A value to keep. Crosses as a value.
-#[derive(ToValue, FromValue, Schema)]
-#[map(crate = ::guatiao)]
-pub struct SecretStore {
-    /// The secret at the provider.
-    #[map(default)]
-    pub key: String,
-    /// The further fields the provider declared, by name.
-    #[map(default)]
-    pub fields: Map,
-    /// The value.
-    pub value: Secret<String>,
-    /// The revision this value replaces, as a read answered it: the provider refuses the store
-    /// with `GUATIAO_ERR_BUSY` when it holds another, so an older value never replaces a newer
-    /// one. `None` stores without a check.
-    pub expect: Option<String>,
-}
-
-/// What a store left. Crosses as a value.
-#[derive(ToValue, FromValue, Schema, Debug, Default)]
-#[map(crate = ::guatiao)]
+/// What a store left.
+#[derive(Debug, Default)]
 pub struct SecretStored {
-    /// The revision the provider now holds, when it keeps one.
+    /// The revision now held, where one is kept.
     pub revision: Option<String>,
 }
 
-/// Reads secrets by key, and may lease, revoke and store them.
-///
-/// A provider that answers every call itself also writes `impl SecretProviderOffers for Mine {}`; one that passes
-/// calls on to another implements [`SecretProviderWrapper`] instead.
-#[guatiao::kind(name = "ai6_secret", wrapper)]
-pub trait SecretProvider: Send + Sync {
-    /// Reads `ask` (a [`SecretAsk`] as a value) and answers a [`SecretRead`]. An error's text
-    /// never holds a value: AI6 withholds it from people anyway.
-    #[sensitive]
-    fn read(&self, ask: &Value) -> Result<Value, ProviderError>;
+/// What a [`SecretKeeper`] stands on. An error's text never holds a value.
+pub(crate) trait SecretPlace: Send + Sync {
+    /// The names of what one secret may say besides its key.
+    fn fields(&self) -> Vec<String>;
 
-    /// The JSON Schema, as a value, of the fields one secret names besides `key`. A field may
-    /// not take a name in [`RESERVED_FIELDS`]. The default declares none.
-    fn fields(&self) -> Result<Value, ProviderError> {
-        no_fields()
+    fn read(&self, key: &str, fields: &SecretFields) -> Result<SecretRead, ProviderError>;
+
+    /// `None` where the secret is not lent, and is read instead.
+    fn lease(&self, _ask: SecretLeaseAsk) -> Result<Option<SecretLeased>, ProviderError> {
+        Ok(None)
     }
 
-    /// Leases `ask` (a [`SecretLeaseAsk`] as a value) and answers a [`SecretLeased`]. A
-    /// provider that does not lease leaves the default, and is read instead.
-    #[sensitive]
-    fn lease(&self, ask: &Value) -> Result<Value, ProviderError> {
-        let _ = ask;
-        Err(not_offered("lease"))
-    }
-
-    /// Revokes the lease `lease`; one already gone is not an error.
-    fn revoke(&self, lease: &str) -> Result<(), ProviderError> {
-        let _ = lease;
+    /// Ends a lease; one already gone is not an error.
+    fn revoke(&self, _lease: &str) -> Result<(), ProviderError> {
         Err(not_offered("revoke"))
     }
 
-    /// Keeps `request` (a [`SecretStore`] as a value) and answers a [`SecretStored`].
-    #[sensitive]
-    fn store(&self, request: &Value) -> Result<Value, ProviderError> {
-        let _ = request;
+    /// Keeps `value`, only over the revision `expect` where it names one: `GUATIAO_ERR_BUSY` when another is held.
+    fn store(
+        &self,
+        _key: &str,
+        _fields: &SecretFields,
+        _value: &str,
+        _expect: Option<&str>,
+    ) -> Result<SecretStored, ProviderError> {
         Err(not_offered("store"))
     }
+}
+
+/// The names of the fields of `T`.
+pub(crate) fn field_names<T: Schema>() -> Vec<String> {
+    let schema = T::schema().ok();
+    schema
+        .as_ref()
+        .and_then(SchemaRef::new)
+        .map(|schema| {
+            schema
+                .fields()
+                .map(|field| field.key().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn not_offered(what: &str) -> ProviderError {
@@ -308,15 +269,6 @@ fn not_offered(what: &str) -> ProviderError {
 
 fn bad_value(message: &str) -> ProviderError {
     ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, message)
-}
-
-/// The schema of no further fields.
-fn no_fields() -> Result<Value, ProviderError> {
-    let mut schema = Map::new();
-    schema.set("type", "object");
-    schema.set("properties", Map::new());
-    schema.set("additionalProperties", false);
-    Ok(schema.into())
 }
 
 /// Why a store did not keep its value. `Debug` shows a provider's status, never its words.
@@ -355,9 +307,9 @@ impl fmt::Debug for SecretStoreError {
 
 impl std::error::Error for SecretStoreError {}
 
-/// A built provider with its models spelled as Rust types, and the further fields it declared.
+/// A place secrets are kept in, and the further fields it takes.
 pub struct SecretKeeper {
-    provider: Box<dyn SecretProvider>,
+    place: Box<dyn SecretPlace>,
     fields: Vec<String>,
 }
 
@@ -370,35 +322,23 @@ impl fmt::Debug for SecretKeeper {
 }
 
 impl SecretKeeper {
-    /// Wraps a built provider, reading the fields it declares.
-    ///
-    /// # Errors
-    ///
-    /// Why it is refused: its field schema cannot be read, or declares a name in
-    /// [`RESERVED_FIELDS`].
-    pub fn new(provider: Box<dyn SecretProvider>) -> Result<Self, String> {
-        let schema = provider
-            .fields()
-            .map_err(|_| "its field schema could not be read".to_owned())?;
-        let fields: Vec<String> = SchemaRef::new(&schema)
-            .map(|schema| {
-                schema
-                    .fields()
-                    .map(|field| field.key().to_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
-        if let Some(reserved) = fields
-            .iter()
-            .find(|field| RESERVED_FIELDS.contains(&field.as_str()))
-        {
-            return Err(format!(
-                "it declares the field `{reserved}`, which a secret keeps for AI6 \
-                 ({})",
-                RESERVED_FIELDS.join(", ")
-            ));
+    /// Over a built provider of Guácara's kind.
+    #[must_use]
+    pub fn new(provider: Box<dyn guacara_api::SecretProvider>) -> Self {
+        Self::of(GuacaraSecrets::new(provider))
+    }
+
+    /// The values written in the references themselves.
+    #[must_use]
+    pub fn inline() -> Self {
+        Self::of(Inline)
+    }
+
+    pub(crate) fn of(place: impl SecretPlace + 'static) -> Self {
+        Self {
+            fields: place.fields(),
+            place: Box::new(place),
         }
-        Ok(Self { provider, fields })
     }
 
     /// The fields one secret may name besides `key`.
@@ -406,7 +346,7 @@ impl SecretKeeper {
         &self.fields
     }
 
-    /// Refuses a field this provider did not declare, naming it and never its value.
+    /// Refuses a field this provider does not take, naming it and never its value.
     ///
     /// # Errors
     ///
@@ -416,7 +356,7 @@ impl SecretKeeper {
             .names()
             .find(|name| !self.fields.iter().any(|f| f == name))
         {
-            Some(unknown) => Err(format!("its provider declares no field `{unknown}`")),
+            Some(unknown) => Err(format!("its provider takes no field `{unknown}`")),
             None => Ok(()),
         }
     }
@@ -427,11 +367,7 @@ impl SecretKeeper {
     ///
     /// The provider's.
     pub fn read(&self, key: &str, fields: &SecretFields) -> Result<SecretRead, ProviderError> {
-        let ask = SecretAsk {
-            key: key.to_owned(),
-            fields: fields.to_map_in(Alloc::wiping())?,
-        };
-        decode(&self.provider.read(&encode(&ask)?)?)
+        self.place.read(key, fields)
     }
 
     /// Leases `key` with `fields` for `ttl_secs`; `None` from a provider that does not lease.
@@ -444,21 +380,14 @@ impl SecretKeeper {
         key: &str,
         fields: &SecretFields,
         ttl_secs: f64,
-        station: &str,
         holder: &str,
     ) -> Result<Option<SecretLeased>, ProviderError> {
-        let ask = SecretLeaseAsk {
+        self.place.lease(SecretLeaseAsk {
             key: key.to_owned(),
-            fields: fields.to_map_in(Alloc::wiping())?,
+            fields: fields.clone(),
             ttl_secs,
-            station: station.to_owned(),
             holder: holder.to_owned(),
-        };
-        match self.provider.lease(&encode(&ask)?) {
-            Ok(leased) => decode(&leased).map(Some),
-            Err(error) if error.status == Status::GUATIAO_ERR_UNSUPPORTED => Ok(None),
-            Err(error) => Err(error),
-        }
+        })
     }
 
     /// Revokes `lease`.
@@ -467,7 +396,7 @@ impl SecretKeeper {
     ///
     /// The provider's.
     pub fn revoke(&self, lease: &str) -> Result<(), ProviderError> {
-        self.provider.revoke(lease)
+        self.place.revoke(lease)
     }
 
     /// Stores `value` as `key` with `fields`, replacing only the revision `expect` names when it
@@ -483,39 +412,31 @@ impl SecretKeeper {
         value: &str,
         expect: Option<&str>,
     ) -> Result<SecretStored, SecretStoreError> {
-        let request = SecretStore {
-            key: key.to_owned(),
-            fields: fields
-                .to_map_in(Alloc::wiping())
-                .map_err(SecretStoreError::Failed)?,
-            value: Secret::new(value.to_owned()),
-            expect: expect.map(str::to_owned),
-        };
-        let encoded = request
-            .to_value_in(Alloc::wiping())
-            .map_err(|error| SecretStoreError::Failed(bad_value(&error.to_string())))?;
-        match self.provider.store(&encoded) {
-            Ok(stored) => decode(&stored).map_err(SecretStoreError::Failed),
-            Err(error) if error.status == Status::GUATIAO_ERR_BUSY => {
-                Err(SecretStoreError::Conflict)
-            }
-            Err(error) if error.status == Status::GUATIAO_ERR_UNSUPPORTED => {
-                Err(SecretStoreError::NotOffered)
-            }
-            Err(error) => Err(SecretStoreError::Failed(error)),
-        }
+        self.place
+            .store(key, fields, value, expect)
+            .map_err(|error| match error.status {
+                Status::GUATIAO_ERR_BUSY => SecretStoreError::Conflict,
+                Status::GUATIAO_ERR_UNSUPPORTED => SecretStoreError::NotOffered,
+                _ => SecretStoreError::Failed(error),
+            })
     }
 }
 
-fn encode(model: &impl ToValue) -> Result<Value, ProviderError> {
-    model
-        .to_value_in(Alloc::wiping())
-        .map_err(|_| bad_value("a request to the secret provider could not be built"))
-}
+/// `inline`: a secret is its own field `value`.
+struct Inline;
 
-fn decode<T: FromValue>(value: &Value) -> Result<T, ProviderError> {
-    // The reader's message names what it expected, never what it found.
-    T::from_value(value).map_err(|error| bad_value(&error.to_string()))
+impl SecretPlace for Inline {
+    fn fields(&self) -> Vec<String> {
+        vec!["value".to_owned()]
+    }
+
+    fn read(&self, _key: &str, fields: &SecretFields) -> Result<SecretRead, ProviderError> {
+        let value = read_inline(fields).map_err(|(_, message)| bad_value(&message))?;
+        Ok(SecretRead {
+            value: Secret::new(value.as_str().to_owned()),
+            revision: None,
+        })
+    }
 }
 
 /// Why a built-in provider could not read a secret: the kind of failure and a message naming
@@ -632,15 +553,16 @@ pub(crate) fn builtin_settings_check(provider: &str, settings: &SecretFields) ->
 
 /// The built-in providers, registered by a Station before it scans for others.
 pub mod builtin {
+    use std::io;
     use std::path::PathBuf;
 
-    use guatiao::library::ProviderError;
-    use guatiao::{Alloc, FromValue, Schema, Secret, Status, ToValue, Value};
-
-    use super::{
-        SecretAsk, SecretFields, SecretProvider, SecretProviderOffers, SecretRead, read_env,
-        read_file, read_inline,
+    use guacara_api::{
+        Answer as _, Field, Host, Outcome, ProviderInfo, Read, Reading, SecretProvider,
     };
+    use guatiao::library::ProviderError;
+    use guatiao::{FromValue, Schema, ToValue, Value};
+
+    use super::{ReadFailure, bad_value, read_env, read_file};
 
     /// `file`'s settings.
     #[derive(ToValue, FromValue, Schema, Debug, Clone, Default, PartialEq, Eq)]
@@ -657,21 +579,7 @@ pub mod builtin {
     #[map(crate = ::guatiao, deny_unknown_fields)]
     pub struct EnvSecretsConfig {}
 
-    /// `inline`'s settings: none.
-    #[derive(ToValue, FromValue, Schema, Debug, Clone, Default, PartialEq, Eq)]
-    #[map(crate = ::guatiao, deny_unknown_fields)]
-    pub struct InlineSecretsConfig {}
-
-    /// What an inline secret names: its value.
-    #[derive(ToValue, FromValue, Schema)]
-    #[map(crate = ::guatiao, deny_unknown_fields)]
-    pub struct InlineFields {
-        /// The value itself, kept in the configuration rather than named by a reference.
-        #[schema(title = "Value")]
-        pub value: Secret<String>,
-    }
-
-    /// Reads each secret from a file, `key` its path.
+    /// Reads each secret from a file, the item its path.
     #[derive(guatiao::Provider, Debug, Clone, Default)]
     #[provider(
         SecretProvider,
@@ -690,7 +598,7 @@ pub mod builtin {
         }
     }
 
-    /// Reads each secret from the reading process's environment, `key` the variable.
+    /// Reads each secret from the reading process's environment, the item the variable.
     #[derive(guatiao::Provider, Debug, Clone, Default)]
     #[provider(
         SecretProvider,
@@ -707,129 +615,65 @@ pub mod builtin {
         }
     }
 
-    /// Reads each secret from its own `value` field.
-    #[derive(guatiao::Provider, Debug, Clone, Default)]
-    #[provider(
-        SecretProvider,
-        id = "inline",
-        name = "Values written inline",
-        crate = ::guatiao,
-        config = InlineSecretsConfig
-    )]
-    pub struct InlineSecrets;
-
-    impl From<InlineSecretsConfig> for InlineSecrets {
-        fn from(_: InlineSecretsConfig) -> Self {
-            Self
-        }
-    }
-
-    fn fields_of(ask: &Value) -> Result<(SecretAsk, SecretFields), ProviderError> {
-        let ask = SecretAsk::from_value(ask).map_err(|error| {
-            ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, &error.to_string())
-        })?;
-        let fields = SecretFields::new(&ask.fields).map_err(|_| {
-            ProviderError::new(Status::GUATIAO_ERR_ALLOC, "the fields could not be read")
-        })?;
-        Ok((ask, fields))
-    }
-
+    /// The text `read` as the one field of an item.
     fn answer(
-        read: Result<zeroize::Zeroizing<String>, super::ReadFailure>,
-        alloc: Alloc,
+        read: Result<zeroize::Zeroizing<String>, ReadFailure>,
     ) -> Result<Value, ProviderError> {
-        let value = read.map_err(|(kind, message)| {
-            let status = if kind == std::io::ErrorKind::NotFound {
-                Status::GUATIAO_ERR_NOT_FOUND
-            } else {
-                Status::GUATIAO_ERR_BAD_VALUE
-            };
-            ProviderError::new(status, &message)
-        })?;
-        SecretRead {
-            value: Secret::new(value.as_str().to_owned()),
-            revision: None,
+        match read {
+            Ok(text) => Read::of(vec![Field::new("value", text.as_str())]).to_answer(),
+            Err((io::ErrorKind::NotFound, _)) => {
+                Read::not(Outcome::Missing, "no such secret").to_answer()
+            }
+            Err((_, message)) => Err(bad_value(&message)),
         }
-        .to_value_in(alloc)
-        .map_err(|error| ProviderError::new(Status::GUATIAO_ERR_ALLOC, &error.to_string()))
     }
 
     impl SecretProvider for FileSecrets {
-        fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
-            self.read_in(ask, Alloc::wiping())
+        fn describe(&self) -> Result<ProviderInfo, ProviderError> {
+            Ok(ProviderInfo::new("Secret files"))
         }
 
-        fn read_in(&self, ask: &Value, alloc: Alloc) -> Result<Value, ProviderError> {
-            let (ask, fields) = fields_of(ask)?;
-            if let Some(refused) = super::builtin_fields_check("file", &fields) {
-                return Err(ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, &refused));
-            }
-            answer(read_file(self.dir.as_deref(), &ask.key), alloc)
+        fn read(&self, request: Reading, _: &dyn Host) -> Result<Value, ProviderError> {
+            answer(read_file(self.dir.as_deref(), &request.item))
         }
     }
-
-    impl SecretProviderOffers for FileSecrets {}
 
     impl SecretProvider for EnvSecrets {
-        fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
-            self.read_in(ask, Alloc::wiping())
+        fn describe(&self) -> Result<ProviderInfo, ProviderError> {
+            Ok(ProviderInfo::new("Environment variables"))
         }
 
-        fn read_in(&self, ask: &Value, alloc: Alloc) -> Result<Value, ProviderError> {
-            let (ask, fields) = fields_of(ask)?;
-            if let Some(refused) = super::builtin_fields_check("env", &fields) {
-                return Err(ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, &refused));
-            }
-            answer(read_env(&ask.key), alloc)
+        fn read(&self, request: Reading, _: &dyn Host) -> Result<Value, ProviderError> {
+            answer(read_env(&request.item))
         }
     }
-
-    impl SecretProviderOffers for EnvSecrets {}
-
-    impl SecretProvider for InlineSecrets {
-        fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
-            self.read_in(ask, Alloc::wiping())
-        }
-
-        fn read_in(&self, ask: &Value, alloc: Alloc) -> Result<Value, ProviderError> {
-            let (_, fields) = fields_of(ask)?;
-            answer(read_inline(&fields), alloc)
-        }
-
-        fn fields(&self) -> Result<Value, ProviderError> {
-            InlineFields::schema().map_err(|error| {
-                ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &error.to_string())
-            })
-        }
-    }
-
-    impl SecretProviderOffers for InlineSecrets {}
 
     guatiao::local_providers!(
         id = "ai6-secrets",
         version = env!("CARGO_PKG_VERSION"),
-        providers = [FileSecrets, EnvSecrets, InlineSecrets]
+        providers = [FileSecrets, EnvSecrets]
     );
 }
 
 #[cfg(test)]
 pub(crate) mod testing {
-    //! A secret provider for tests: `fake-<key>-0451` for every key, leased, and its
-    //! revocations recorded by holder.
+    //! A secret provider for tests: `fake-<key>-0451` for every key, lent, and its check ins recorded by holder.
 
     use std::sync::Mutex;
 
+    use guacara_api::{
+        Acted, Acting, ActionInfo, Answer as _, Field, Host, ItemInfo, Looked, Looking,
+        ProviderInfo, Read, Reading, SecretProvider,
+    };
     use guatiao::library::ProviderError;
-    use guatiao::{Alloc, FromValue, Schema, Secret, Status, ToValue, Value};
+    use guatiao::{FromValue, Schema, Secret, ToValue, Value};
 
-    use super::{SecretLeaseAsk, SecretLeased, SecretProvider, SecretProviderOffers, SecretRead};
-
-    /// The leases the fake provider revoked, with the holder each was for.
+    /// The check outs that ended, with the holder each was for.
     pub(crate) static REVOKED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-    /// The leases the fake provider issued, with their holders.
+    /// The check outs, with their holders.
     pub(crate) static ISSUED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
-    /// How many of `holder`'s leases the fake provider revoked.
+    /// How many of `holder`'s check outs ended.
     pub(crate) fn revoked_for(holder: &str) -> usize {
         REVOKED
             .lock()
@@ -860,54 +704,73 @@ pub(crate) mod testing {
         }
     }
 
-    fn error(message: &str) -> ProviderError {
-        ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, message)
+    /// The item `id`, one that is lent.
+    pub(crate) fn lent(id: &str) -> ItemInfo {
+        let mut item = ItemInfo::default();
+        id.clone_into(&mut item.id);
+        "token".clone_into(&mut item.kind);
+        let mut check_out = ActionInfo::default();
+        "check_out".clone_into(&mut check_out.name);
+        item.actions = vec![check_out];
+        item
     }
 
     impl SecretProvider for FakeSecrets {
-        fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
-            let ask = super::SecretAsk::from_value(ask).map_err(|e| error(&e.to_string()))?;
-            SecretRead {
-                value: Secret::new(format!("fake-{}-0451", ask.key)),
-                revision: None,
-            }
-            .to_value_in(Alloc::wiping())
-            .map_err(|e| error(&e.to_string()))
+        fn describe(&self) -> Result<ProviderInfo, ProviderError> {
+            let mut info = ProviderInfo::new("Fake secrets");
+            (info.can_look, info.can_act) = (true, true);
+            Ok(info)
         }
 
-        fn lease(&self, ask: &Value) -> Result<Value, ProviderError> {
-            let ask = SecretLeaseAsk::from_value(ask).map_err(|e| error(&e.to_string()))?;
-            let lease = uuid::Uuid::new_v4().simple().to_string();
-            ISSUED
-                .lock()
-                .unwrap()
-                .push((ask.holder.clone(), lease.clone()));
-            SecretLeased {
-                lease,
-                value: Secret::new(format!("fake-{}-0451", ask.key)),
-            }
-            .to_value_in(Alloc::wiping())
-            .map_err(|e| error(&e.to_string()))
+        fn look(&self, request: Looking, _: &dyn Host) -> Result<Looked, ProviderError> {
+            Ok(Looked::of(lent(&request.item)))
         }
 
-        fn revoke(&self, lease: &str) -> Result<(), ProviderError> {
-            let holder = ISSUED
-                .lock()
-                .unwrap()
-                .iter()
-                .find(|(_, issued)| issued == lease)
-                .map(|(holder, _)| holder.clone())
-                .unwrap_or_default();
-            REVOKED.lock().unwrap().push((holder, lease.to_owned()));
-            Ok(())
+        fn read(&self, request: Reading, _: &dyn Host) -> Result<Value, ProviderError> {
+            let value = format!("fake-{}-0451", request.item);
+            Read::of(vec![Field::new("value", value.as_str())]).to_answer()
+        }
+
+        fn act(&self, request: Acting, _: &dyn Host) -> Result<Value, ProviderError> {
+            let mut acted = Acted::done(None);
+            if request.action == "check_out" {
+                let lease = uuid::Uuid::new_v4().simple().to_string();
+                let holder = request.caller.on_behalf.unwrap_or_default();
+                ISSUED.lock().unwrap().push((holder, lease.clone()));
+                acted.lease = Some(Secret::new(lease));
+            } else if let Some(lease) = request.lease {
+                let issued = ISSUED.lock().unwrap();
+                let holder = issued.iter().find(|(_, issued)| issued == lease.expose());
+                let holder = holder.map(|(holder, _)| holder.clone()).unwrap_or_default();
+                REVOKED
+                    .lock()
+                    .unwrap()
+                    .push((holder, lease.expose().clone()));
+            }
+            acted.to_answer()
         }
     }
-
-    impl SecretProviderOffers for FakeSecrets {}
 
     guatiao::local_providers!(
         id = "ai6-fake-secrets",
         version = env!("CARGO_PKG_VERSION"),
         providers = [FakeSecrets]
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_place_takes_a_field_a_secret_keeps_for_ai6() {
+        let guacara = SecretKeeper::new(Box::new(testing::FakeSecrets));
+        let registry = field_names::<crate::directorates::q::sealing::RegistrySecretFields>();
+        assert_eq!(guacara.fields(), ["field"]);
+        assert_eq!(SecretKeeper::inline().fields(), ["value"]);
+        assert!(registry.contains(&"scope".to_owned()));
+        for field in guacara.fields().iter().chain(&registry) {
+            assert!(!RESERVED_FIELDS.contains(&field.as_str()), "{field}");
+        }
+    }
 }

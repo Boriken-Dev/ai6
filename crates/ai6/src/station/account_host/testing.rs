@@ -10,13 +10,11 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use guatiao::Secret;
 use guatiao::library::ProviderError;
-use guatiao::{Alloc, FromValue, Secret, Status, ToValue, Value};
 
 use super::HostAudit;
-use crate::directorates::q::secret_kind::{
-    SecretAsk, SecretKeeper, SecretProvider, SecretProviderOffers, SecretRead,
-};
+use crate::directorates::q::secret_kind::{SecretFields, SecretKeeper, SecretPlace, SecretRead};
 use crate::directorates::q::{LoadoutCatalog, SecretBroker, SecretLease, SecretLeaseRequest};
 use crate::directorates::registry::store::AuditRecord;
 
@@ -178,21 +176,18 @@ pub(crate) fn value_of(key: &str) -> String {
 
 struct Reader;
 
-impl SecretProvider for Reader {
-    fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
-        let ask = SecretAsk::from_value(ask).map_err(|error| {
-            ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, &error.to_string())
-        })?;
-        SecretRead {
-            value: Secret::new(value_of(&ask.key)),
+impl SecretPlace for Reader {
+    fn fields(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn read(&self, key: &str, _: &SecretFields) -> Result<SecretRead, ProviderError> {
+        Ok(SecretRead {
+            value: Secret::new(value_of(key)),
             revision: None,
-        }
-        .to_value_in(Alloc::wiping())
-        .map_err(|error| ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &error.to_string()))
+        })
     }
 }
-
-impl SecretProviderOffers for Reader {}
 
 /// A lease of the secrets `names`, each of which reads [`value_of`] its own name, as a Station's broker would hold it
 /// for one call.
@@ -211,7 +206,7 @@ pub(crate) fn lease_of(names: &[&str]) -> Arc<SecretLease> {
         &format!("[loadout.007]\nsecrets = [{list}]\n{secrets}"),
     )
     .expect("a valid test loadout");
-    let keeper = Arc::new(SecretKeeper::new(Box::new(Reader)).expect("a keeper"));
+    let keeper = Arc::new(SecretKeeper::of(Reader));
     let broker = SecretBroker::new(Arc::new(catalog.clone()), move |provider| match provider {
         "reader" => Ok(keeper.clone()),
         other => Err(format!("no provider {other:?}")),

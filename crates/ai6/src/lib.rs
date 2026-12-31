@@ -238,8 +238,8 @@ pub use directorates::q::{
 pub use directorates::q::{
     Loadout, LoadoutCatalog, LoadoutCatalogBuilder, McpServer, QError, QErrorKind, RunEnv,
     SandboxError, SandboxProfile, SandboxRequest, SecretBroker, SecretDefinition, SecretError,
-    SecretFields, SecretInstance, SecretKeeper, SecretLease, SecretLeaseRequest, SecretProvider,
-    SecretProviderOffers, SecretProviderWrapper, SecretSource, SecretValue,
+    SecretFields, SecretInstance, SecretKeeper, SecretLease, SecretLeaseRequest, SecretSource,
+    SecretValue,
 };
 pub use directorates::registry::account_logins::SharedLogin;
 pub use directorates::registry::accounts::{

@@ -222,7 +222,7 @@ ProvidersReport demoProviders() => ProvidersReport.fromJson({
     {
       'id': 'bitwarden',
       'name': 'Bitwarden',
-      'kinds': ['ai6_secret'],
+      'kinds': ['guacara_secrets'],
       'hosts': ['station-a'],
       'schema': {
         'type': 'object',
@@ -245,7 +245,7 @@ ProvidersReport demoProviders() => ProvidersReport.fromJson({
     {
       'id': 'system',
       'name': 'The system store',
-      'kinds': ['ai6_secret'],
+      'kinds': ['guacara_secrets'],
       'hosts': ['station-a'],
     },
     for (final handler in ['claude', 'codex', 'acp'])

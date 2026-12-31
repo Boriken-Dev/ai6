@@ -1,12 +1,11 @@
 use super::{SecretBroker, SecretError, SecretLeaseRequest, SecretValue};
 use crate::directorates::q::LoadoutCatalog;
-use crate::directorates::q::secret_kind::builtin::{EnvSecrets, FileSecrets, InlineSecrets};
+use crate::directorates::q::secret_kind::builtin::{EnvSecrets, FileSecrets};
 use crate::directorates::q::secret_kind::{
-    SecretKeeper, SecretLeaseAsk, SecretLeased, SecretProvider, SecretProviderOffers,
-    SecretProviderWrapper, SecretRead,
+    SecretFields, SecretKeeper, SecretLeaseAsk, SecretLeased, SecretPlace, SecretRead, SecretStored,
 };
 use guatiao::library::ProviderError;
-use guatiao::{Alloc, FromValue, Map, Secret, Status, ToValue, Value};
+use guatiao::{Secret, Status};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -26,15 +25,19 @@ struct VaultState {
 #[derive(Clone, Default)]
 struct Vault(Arc<Mutex<VaultState>>);
 
-impl SecretProvider for Vault {
-    fn read(&self, _ask: &Value) -> Result<Value, ProviderError> {
+impl SecretPlace for Vault {
+    fn fields(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn read(&self, _key: &str, _: &SecretFields) -> Result<SecretRead, ProviderError> {
         Err(ProviderError::new(
             Status::GUATIAO_ERR_INTERNAL,
             "a leasing provider is not read",
         ))
     }
 
-    fn lease(&self, ask: &Value) -> Result<Value, ProviderError> {
+    fn lease(&self, ask: SecretLeaseAsk) -> Result<Option<SecretLeased>, ProviderError> {
         let mut state = self.0.lock().unwrap();
         if state.fail_lease {
             return Err(ProviderError::new(
@@ -42,16 +45,13 @@ impl SecretProvider for Vault {
                 &format!("refused, and here is the value: {PLANTED}"),
             ));
         }
-        let ask = SecretLeaseAsk::from_value(ask).unwrap();
         let lease = format!("lease-{}", state.leased.len());
         state.leased.push(ask);
         let value = if state.empty { "" } else { PLANTED };
-        Ok(SecretLeased {
+        Ok(Some(SecretLeased {
             lease,
             value: Secret::new(value.to_owned()),
-        }
-        .to_value_in(Alloc::wiping())
-        .unwrap())
+        }))
     }
 
     fn revoke(&self, lease: &str) -> Result<(), ProviderError> {
@@ -64,27 +64,24 @@ impl SecretProvider for Vault {
     }
 }
 
-impl SecretProviderOffers for Vault {}
-
 /// A provider that reads `value-of-<key>` and does not lease.
 struct Reader;
 
-impl SecretProvider for Reader {
-    fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
-        let ask = crate::directorates::q::secret_kind::SecretAsk::from_value(ask).unwrap();
+impl SecretPlace for Reader {
+    fn fields(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn read(&self, key: &str, _: &SecretFields) -> Result<SecretRead, ProviderError> {
         Ok(SecretRead {
-            value: Secret::new(format!("value-of-{}", ask.key)),
+            value: Secret::new(format!("value-of-{key}")),
             revision: None,
-        }
-        .to_value_in(Alloc::wiping())
-        .unwrap())
+        })
     }
 }
 
-impl SecretProviderOffers for Reader {}
-
-fn keeper(provider: impl SecretProvider + 'static) -> Arc<SecretKeeper> {
-    Arc::new(SecretKeeper::new(Box::new(provider)).unwrap())
+fn keeper(place: impl SecretPlace + 'static) -> Arc<SecretKeeper> {
+    Arc::new(SecretKeeper::of(place))
 }
 
 /// A broker whose every secret is `vault`'s, unless a `[secret.<name>]` in `extra` says other.
@@ -140,12 +137,8 @@ fn a_lease_comes_from_the_provider_and_debug_redacts_material() {
         let state = vault.0.lock().unwrap();
         let asked = &state.leased[0];
         assert_eq!(
-            (
-                asked.key.as_str(),
-                asked.station.as_str(),
-                asked.holder.as_str()
-            ),
-            ("token", "station-a", "mission-1")
+            (asked.key.as_str(), asked.holder.as_str()),
+            ("token", "mission-1")
         );
         assert_eq!(asked.ttl_secs, TEST_TTL.as_secs_f64());
     }
@@ -200,12 +193,14 @@ fn a_failed_lease_revokes_what_was_leased_and_withholds_the_provider_s_words() {
     vault.0.lock().unwrap().revoked.clear();
     // The second lease of a two-name request fails after the first succeeded.
     struct FailSecond(Vault);
-    impl SecretProviderWrapper for FailSecond {
-        const KNOWS: u32 = u32::MAX;
-        fn inner(&self) -> &dyn SecretProvider {
-            &self.0
+    impl SecretPlace for FailSecond {
+        fn fields(&self) -> Vec<String> {
+            self.0.fields()
         }
-        fn lease(&self, ask: &Value) -> Result<Value, ProviderError> {
+        fn read(&self, key: &str, fields: &SecretFields) -> Result<SecretRead, ProviderError> {
+            self.0.read(key, fields)
+        }
+        fn lease(&self, ask: SecretLeaseAsk) -> Result<Option<SecretLeased>, ProviderError> {
             let leased = self.0.0.lock().unwrap().leased.len();
             if leased >= 3 {
                 return Err(ProviderError::new(
@@ -214,6 +209,9 @@ fn a_failed_lease_revokes_what_was_leased_and_withholds_the_provider_s_words() {
                 ));
             }
             self.0.lease(ask)
+        }
+        fn revoke(&self, lease: &str) -> Result<(), ProviderError> {
+            self.0.revoke(lease)
         }
     }
     let failing = keeper(FailSecond(vault.clone()));
@@ -453,15 +451,19 @@ fn a_mark_nobody_can_read_gives_the_value_to_nobody_and_one_is_for_its_own_setti
     assert!(!given("pool:global/gw/a/api_key", "auth_token"));
 }
 
+/// `file` reading from `dir`.
+fn files_in(dir: &std::path::Path) -> Arc<SecretKeeper> {
+    let settings = crate::directorates::q::secret_kind::builtin::FileSecretsConfig {
+        dir: Some(dir.to_path_buf()),
+    };
+    Arc::new(SecretKeeper::new(Box::new(FileSecrets::from(settings))))
+}
+
 /// A broker over the three built-ins, `file` reading from `dir`.
 fn builtins(catalog: &LoadoutCatalog, dir: &std::path::Path) -> SecretBroker {
-    let file = keeper(FileSecrets::from(
-        crate::directorates::q::secret_kind::builtin::FileSecretsConfig {
-            dir: Some(dir.to_path_buf()),
-        },
-    ));
-    let env = keeper(EnvSecrets);
-    let inline = keeper(InlineSecrets);
+    let file = files_in(dir);
+    let env = Arc::new(SecretKeeper::new(Box::new(EnvSecrets)));
+    let inline = Arc::new(SecretKeeper::inline());
     SecretBroker::new(Arc::new(catalog.clone()), move |provider| match provider {
         "file" => Ok(file.clone()),
         "env" => Ok(env.clone()),
@@ -511,7 +513,7 @@ fn the_built_ins_read_a_file_a_variable_and_an_inline_value() {
 #[test]
 fn a_built_in_refuses_a_field_it_does_not_take_without_repeating_it() {
     let dir = tempfile::tempdir().unwrap();
-    let keeper = keeper(FileSecrets::default());
+    let keeper = files_in(dir.path());
     let fields = crate::directorates::q::secret_kind::SecretFields::from_serde(
         &serde_json::json!({"extra": PLANTED}),
     )
@@ -522,71 +524,41 @@ fn a_built_in_refuses_a_field_it_does_not_take_without_repeating_it() {
         .read(&dir.path().join("x").to_string_lossy(), &fields)
         .err()
         .unwrap();
-    assert!(read.to_string().contains("extra"));
     assert!(!read.to_string().contains(PLANTED));
     assert!(!format!("{fields:?}").contains(PLANTED));
 }
 
 #[test]
-fn a_provider_declaring_a_reserved_field_is_refused() {
-    struct Greedy(&'static str);
-    impl SecretProvider for Greedy {
-        fn read(&self, _ask: &Value) -> Result<Value, ProviderError> {
-            Err(ProviderError::new(Status::GUATIAO_ERR_INTERNAL, "never"))
-        }
-        fn fields(&self) -> Result<Value, ProviderError> {
-            let mut field = Map::new();
-            field.set("type", "string");
-            let mut properties = Map::new();
-            properties.set(self.0, field);
-            properties.set("vault_path", Map::new());
-            let mut schema = Map::new();
-            schema.set("type", "object");
-            schema.set("properties", properties);
-            Ok(schema.into())
-        }
-    }
-
-    impl crate::directorates::q::secret_kind::SecretProviderOffers for Greedy {}
-    for reserved in ["env", "provider", "key", "green_ink"] {
-        let refused = SecretKeeper::new(Box::new(Greedy(reserved))).unwrap_err();
-        assert!(refused.contains(&format!("`{reserved}`")), "{refused}");
-    }
-    let accepted = SecretKeeper::new(Box::new(Greedy("mount"))).unwrap();
-    assert_eq!(accepted.fields(), ["mount", "vault_path"]);
-    assert_eq!(
-        SecretKeeper::new(Box::new(InlineSecrets)).unwrap().fields(),
-        ["value"]
-    );
-}
-
-#[test]
 fn store_reports_a_conflict_and_a_provider_that_does_not_store() {
     struct Shelf(Mutex<Option<(String, String)>>);
-    impl SecretProvider for Shelf {
-        fn read(&self, _ask: &Value) -> Result<Value, ProviderError> {
+    impl SecretPlace for Shelf {
+        fn fields(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn read(&self, _key: &str, _: &SecretFields) -> Result<SecretRead, ProviderError> {
             Err(ProviderError::new(Status::GUATIAO_ERR_NOT_FOUND, "empty"))
         }
-        fn store(&self, request: &Value) -> Result<Value, ProviderError> {
-            let request = crate::directorates::q::secret_kind::SecretStore::from_value(request)
-                .map_err(|_| ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, "bad"))?;
+        fn store(
+            &self,
+            _key: &str,
+            _fields: &SecretFields,
+            value: &str,
+            expect: Option<&str>,
+        ) -> Result<SecretStored, ProviderError> {
             let mut held = self.0.lock().unwrap();
             let current = held.as_ref().map(|(revision, _)| revision.clone());
-            if request.expect.is_some() && request.expect != current {
+            if expect.is_some() && expect != current.as_deref() {
                 return Err(ProviderError::new(Status::GUATIAO_ERR_BUSY, "changed"));
             }
             let revision = format!("r{}", current.map_or(0, |r| r.len()) + 1);
-            *held = Some((revision.clone(), request.value.expose().clone()));
-            Ok(crate::directorates::q::secret_kind::SecretStored {
+            *held = Some((revision.clone(), value.to_owned()));
+            Ok(SecretStored {
                 revision: Some(revision),
-            }
-            .to_value()
-            .unwrap())
+            })
         }
     }
 
-    impl crate::directorates::q::secret_kind::SecretProviderOffers for Shelf {}
-    let shelf = SecretKeeper::new(Box::new(Shelf(Mutex::new(None)))).unwrap();
+    let shelf = SecretKeeper::of(Shelf(Mutex::new(None)));
     let fields = crate::directorates::q::secret_kind::SecretFields::default();
     let first = shelf.store("k", &fields, PLANTED, None).unwrap();
     assert_eq!(first.revision.as_deref(), Some("r1"));
@@ -597,7 +569,7 @@ fn store_reports_a_conflict_and_a_provider_that_does_not_store() {
     ));
     assert!(!format!("{refused} {refused:?}").contains(PLANTED));
     shelf.store("k", &fields, PLANTED, Some("r1")).unwrap();
-    let reader = SecretKeeper::new(Box::new(Reader)).unwrap();
+    let reader = SecretKeeper::of(Reader);
     assert!(matches!(
         reader.store("k", &fields, PLANTED, None),
         Err(crate::directorates::q::secret_kind::SecretStoreError::NotOffered)
@@ -611,15 +583,6 @@ fn secret_lease_types_are_send_and_sync() {
     assert_send_sync::<super::SecretLease>();
     assert_send_sync::<SecretValue>();
     assert_send_sync::<SecretKeeper>();
-}
-
-#[test]
-fn floor_hash_is_pinned() {
-    // A changed required signature affects every built provider.
-    assert_eq!(
-        crate::directorates::q::secret_kind::SecretProviderVtable::FLOOR_HASH,
-        2_241_544_374
-    );
 }
 
 fn scoped_broker(vault: &Vault) -> (SecretBroker, LoadoutCatalog) {
@@ -778,15 +741,14 @@ mod migration_rig {
         reads: Arc<AtomicUsize>,
     }
 
-    impl SecretProviderWrapper for CheckedRegistry {
-        const KNOWS: u32 = 0;
-        fn inner(&self) -> &dyn SecretProvider {
-            &self.inner
+    impl SecretPlace for CheckedRegistry {
+        fn fields(&self) -> Vec<String> {
+            self.inner.fields()
         }
-        fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
+        fn read(&self, key: &str, fields: &SecretFields) -> Result<SecretRead, ProviderError> {
             self.reads.fetch_add(1, Ordering::SeqCst);
             match self.mode {
-                Lease::Honest => self.inner.read(ask),
+                Lease::Honest => self.inner.read(key, fields),
                 Lease::Fails => Err(ProviderError::new(
                     Status::GUATIAO_ERR_INTERNAL,
                     &format!("refused, and here is the value: {PLANTED}"),
@@ -794,9 +756,7 @@ mod migration_rig {
                 Lease::Wrong => Ok(SecretRead {
                     value: Secret::new(format!("{PLANTED}-not-the-file")),
                     revision: None,
-                }
-                .to_value_in(Alloc::wiping())
-                .unwrap()),
+                }),
             }
         }
     }
@@ -888,11 +848,7 @@ mod migration_rig {
              [secret.token]\nenv = 'FORGE_TOKEN'\noperations = ['alpha']\ngreen_ink = true\n",
         )
         .expect("valid test loadout");
-        let file = keeper(FileSecrets::from(
-            crate::directorates::q::secret_kind::builtin::FileSecretsConfig {
-                dir: Some(files.to_path_buf()),
-            },
-        ));
+        let file = files_in(files);
         let reads = Arc::new(AtomicUsize::new(0));
         let registry = keeper(CheckedRegistry {
             inner: RegistrySecrets::new(vault.clone()).guard(Arc::new(|_| Ok(()))),

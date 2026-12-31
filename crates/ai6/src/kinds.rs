@@ -1,14 +1,13 @@
 //! AI6's provider kinds as data, for a provider written in a language with no access to these
 //! Rust traits.
 //!
-//! [`json()`] describes every kind AI6 declares ([`KINDS`]: `ai6_agent_handler`, `ai6_terminal`,
-//! `ai6_safehouse`, `ai6_theater_provider`, `ai6_source`, `ai6_tracker`, `ai6_secret`,
-//! `ai6_account_provider`, ...) and, through their slots, the object kinds they name (`agent_session`,
-//! `process_spawner`, `spawned_process`, `login_prompter`, `account_keeper` and `account_watch` from
-//! coqui-acp, `ai6_account_host`, `ai6_egress`, `ai6_agent_terminal`, `ai6_terminal_run`,
-//! `ai6_safehouse_run`) in guatiao's description format, the document a binding reads to build a
-//! provider's kinds. `kinds.json` beside this crate's `Cargo.toml` is that text, committed and held
-//! current by a test; a Station hands the same text to the sources of scripts.
+//! [`json()`] describes every kind AI6 declares ([`KINDS`]: `ai6_agent_handler`, `ai6_terminal`, `ai6_safehouse`,
+//! `ai6_theater_provider`, `ai6_source`, `ai6_tracker`, `ai6_account_provider`, ...), Guácara's `guacara_secrets`, and,
+//! through their slots, the object kinds they name (`agent_session`, `process_spawner`, `spawned_process`,
+//! `login_prompter`, `account_keeper` and `account_watch` from coqui-acp, `ai6_account_host`, `ai6_egress`,
+//! `ai6_agent_terminal`, `ai6_terminal_run`, `ai6_safehouse_run`) in guatiao's description format, the document a
+//! binding reads to build a provider's kinds. `kinds.json` beside this crate's `Cargo.toml` is that text, committed and
+//! held current by a test; a Station hands the same text to the sources of scripts.
 
 use agentic_host::{ExecSource, FilesSource, TerminalSource};
 use ai6_api::account::{AccountHost, Ai6AccountProvider, Egress};
@@ -22,11 +21,10 @@ use guatiao_serde::Presentation;
 use guatiao_serde::text::json;
 
 use crate::directorates::q::ephemeral::TheaterProvider;
-use crate::directorates::q::secret_kind::SecretProvider;
 use crate::directorates::q::terminal::{AgentTerminal, Terminal, TerminalRun};
 use crate::directorates::section_00::agent::AgentHandler;
 
-/// AI6's own kinds, the starting points of [`json()`]. A kind one of their slots names (another
+/// AI6's own kinds and Guácara's, the starting points of [`json()`]. A kind one of their slots names (another
 /// of AI6's, or one from a crate AI6 builds on, such as coqui-acp's `agent_session`) is described
 /// with it and need not be listed.
 pub const KINDS: &[Describe] = &[
@@ -39,7 +37,7 @@ pub const KINDS: &[Describe] = &[
     <dyn TheaterProvider as Kind>::describe,
     <dyn Source as Kind>::describe,
     <dyn Tracker as Kind>::describe,
-    <dyn SecretProvider as Kind>::describe,
+    <dyn guacara_api::SecretProvider as Kind>::describe,
     <dyn Egress as Kind>::describe,
     <dyn AccountHost as Kind>::describe,
     <dyn Ai6AccountProvider as Kind>::describe,

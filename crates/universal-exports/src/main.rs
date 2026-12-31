@@ -1209,10 +1209,9 @@ impl<'a> GatewaySecrets<'a> {
                     .scan(&self.settings.located.value.unex.plugins.scan_paths()),
             )
         });
-        let built = plugins
+        let keeper = plugins
             .secret_provider(&source.provider, None)
             .map_err(|_| format!("secret provider {:?} could not be built", source.provider))?;
-        let keeper = ai6::SecretKeeper::new(built)?;
         keeper.check_fields(&source.fields)?;
         Ok(keeper)
     }
@@ -2349,10 +2348,9 @@ fn read_reference(
                 .to_owned(),
         );
     }
-    let built = plugins
+    let keeper = plugins
         .secret_provider(&source.provider, None)
         .map_err(|_| format!("secret provider {:?} could not be built", source.provider))?;
-    let keeper = ai6::SecretKeeper::new(built)?;
     keeper.check_fields(&source.fields)?;
     keeper
         .read(&source.key, &source.fields)

@@ -1015,7 +1015,7 @@ reach = [\"ai6_source\"]
              [[library]]
 file = \"keeps.guatiao\"
 pin = \"sha256:{}\"
-reach = [\"ai6_secret\", \"ai6_source\"]
+reach = [\"guacara_secrets\", \"ai6_source\"]
 ",
             "0".repeat(64),
             "1".repeat(64),

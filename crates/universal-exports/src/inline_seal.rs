@@ -1516,7 +1516,7 @@ mod tests {
         // A provider that lists no kinds leaves its kinds to nobody: its credentials cannot be told.
         let silent = json!({"id": "silent_accounts", "name": "s", "version": "0", "digest": "",
             "kinds": ["account_provider"]});
-        let vault = json!({"id": "vault", "name": "v", "version": "0", "digest": "", "kinds": ["ai6_secret"],
+        let vault = json!({"id": "vault", "name": "v", "version": "0", "digest": "", "kinds": ["guacara_secrets"],
             "schema": {"type": "object", "properties": {
                 "unlock": {"type": "string", "x-sensitive": true},
                 "login": {"type": "object", "properties": {

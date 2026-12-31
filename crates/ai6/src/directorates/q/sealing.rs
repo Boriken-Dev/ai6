@@ -67,9 +67,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
 pub use super::secret_kind::REGISTRY_PROVIDER;
-use super::secret_kind::{
-    SecretAsk, SecretProvider, SecretProviderOffers, SecretRead, SecretStore, SecretStored,
-};
+use super::secret_kind::{SecretFields, SecretPlace, SecretRead, SecretStored, field_names};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::{SealedCopy, SealedExpect, SealedWriteError};
 
@@ -1043,15 +1041,18 @@ fn bad_value(message: &str) -> ProviderError {
     ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, message)
 }
 
-impl SecretProvider for RegistrySecrets {
-    fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
-        let ask = SecretAsk::from_value(ask).map_err(|error| bad_value(&error.to_string()))?;
-        let fields = RegistrySecretFields::from_value(&Value::from(
-            ask.fields
-                .clone_in(Alloc::wiping())
-                .map_err(|_| bad_value("the fields could not be read"))?,
-        ))
-        .map_err(|error| bad_value(&error.to_string()))?;
+fn registry_fields(fields: &SecretFields) -> Result<RegistrySecretFields, ProviderError> {
+    RegistrySecretFields::from_value(&Value::from(fields.to_map_in(Alloc::wiping())?))
+        .map_err(|error| bad_value(&error.to_string()))
+}
+
+impl SecretPlace for RegistrySecrets {
+    fn fields(&self) -> Vec<String> {
+        field_names::<RegistrySecretFields>()
+    }
+
+    fn read(&self, key: &str, fields: &SecretFields) -> Result<SecretRead, ProviderError> {
+        let fields = registry_fields(fields)?;
         // A secret reads from the scope it names, `global` when it names none: a value another
         // scope holds under the same name is not what was asked for. `any` takes whichever.
         let expected = match fields.scope.as_deref() {
@@ -1068,7 +1069,7 @@ impl SecretProvider for RegistrySecrets {
         };
         let opened = self
             .vault
-            .read_value_guarded(&ask.key, expected.as_ref(), &guard)
+            .read_value_guarded(key, expected.as_ref(), &guard)
             .map_err(|error| provider_error(&error))?;
         let item = items::decode(&opened.value, opened.revision)
             .map_err(|error| provider_error(&error))?;
@@ -1076,53 +1077,35 @@ impl SecretProvider for RegistrySecrets {
             .ok_or_else(|| bad_value("the secret has no such field"))?
             .value
             .clone();
-        let revision = opened.revision;
-        SecretRead {
+        Ok(SecretRead {
             value,
-            revision: Some(revision.to_string()),
-        }
-        .to_value_in(Alloc::wiping())
-        .map_err(|error| bad_value(&error.to_string()))
+            revision: Some(opened.revision.to_string()),
+        })
     }
 
-    fn fields(&self) -> Result<Value, ProviderError> {
-        RegistrySecretFields::schema()
-            .map_err(|error| ProviderError::new(Status::GUATIAO_ERR_INTERNAL, &error.to_string()))
-    }
-
-    fn store(&self, request: &Value) -> Result<Value, ProviderError> {
-        let request =
-            SecretStore::from_value(request).map_err(|error| bad_value(&error.to_string()))?;
-        let fields = RegistrySecretFields::from_value(&Value::from(
-            request
-                .fields
-                .clone_in(Alloc::wiping())
-                .map_err(|_| bad_value("the fields could not be read"))?,
-        ))
-        .map_err(|error| bad_value(&error.to_string()))?;
-        let expect = request
-            .expect
-            .as_deref()
+    fn store(
+        &self,
+        key: &str,
+        fields: &SecretFields,
+        value: &str,
+        expect: Option<&str>,
+    ) -> Result<SecretStored, ProviderError> {
+        let fields = registry_fields(fields)?;
+        let expect = expect
             .map(|revision| {
                 revision
                     .parse::<u64>()
                     .map_err(|_| bad_value("the expected revision is not this provider's"))
             })
             .transpose()?;
-        let now = Self::now();
-        let value = request.value.expose();
         let revision = self
-            .store_value(&request.key, value, expect, &fields, now)
+            .store_value(key, value, expect, &fields, Self::now())
             .map_err(|error| provider_error(&error))?;
-        SecretStored {
+        Ok(SecretStored {
             revision: Some(revision.to_string()),
-        }
-        .to_value_in(Alloc::wiping())
-        .map_err(|error| bad_value(&error.to_string()))
+        })
     }
 }
-
-impl SecretProviderOffers for RegistrySecrets {}
 
 #[cfg(test)]
 mod tests {
@@ -1273,7 +1256,7 @@ mod tests {
         let registry = registry(dir.path());
         let a = Arc::new(station(&registry, "a"));
         let b = station(&registry, "b");
-        let keeper = SecretKeeper::new(Box::new(RegistrySecrets::new(a))).unwrap();
+        let keeper = SecretKeeper::of(RegistrySecrets::new(a));
         assert_eq!(
             keeper.fields(),
             ["field", "stations", "scope", "operation", "pins"]
@@ -1310,7 +1293,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let registry = registry(dir.path());
         let a = Arc::new(station(&registry, "a"));
-        let writer = SecretKeeper::new(Box::new(RegistrySecrets::new(a.clone()))).unwrap();
+        let writer = SecretKeeper::of(RegistrySecrets::new(a.clone()));
         let fields = |text: serde_json::Value| SecretFields::from_serde(&text).unwrap();
         // No scope named, an Operation named: the value is the Operation's, not global.
         writer
@@ -1345,7 +1328,7 @@ mod tests {
         let log = asked.clone();
         let reader_of = |allowed: &'static str| {
             let log = log.clone();
-            SecretKeeper::new(Box::new(RegistrySecrets::new(a.clone()).guard(Arc::new(
+            SecretKeeper::of(RegistrySecrets::new(a.clone()).guard(Arc::new(
                 move |scope: &Scope| {
                     log.lock().unwrap().push(scope.to_string());
                     if scope.as_str() == allowed {
@@ -1354,8 +1337,7 @@ mod tests {
                         Err("not for this Run".to_owned())
                     }
                 },
-            ))))
-            .unwrap()
+            )))
         };
         // `any` takes whichever scope the value is in, so only the guard stands in the way.
         let any = fields(serde_json::json!({"scope": "any"}));
@@ -1380,10 +1362,7 @@ mod tests {
         let registry = registry(dir.path());
         let a = Arc::new(station(&registry, "a"));
         let b = station(&registry, "b");
-        let keeper = SecretKeeper::new(Box::new(
-            RegistrySecrets::new(a.clone()).guard(Arc::new(|_| Ok(()))),
-        ))
-        .unwrap();
+        let keeper = SecretKeeper::of(RegistrySecrets::new(a.clone()).guard(Arc::new(|_| Ok(()))));
         let fields = SecretFields::from_serde(
             &serde_json::json!({"stations": ["a", "b"], "scope": "operation:alpha"}),
         )

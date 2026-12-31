@@ -6,9 +6,13 @@ import { kindsOf } from 'guatiao/kinds';
 const kinds = kindsOf(__KINDS__);
 
 export class Echo extends Provider {
-  static kinds = [kinds.ai6_secret];
+  static kinds = [kinds.guacara_secrets];
 
-  read(ask) {
-    return { value: `js-secret:${ask.key}`, revision: null };
+  describe() {
+    return { title: 'Echo' };
+  }
+
+  read(request) {
+    return { outcome: 'done', fields: [{ name: 'value', value: `js-secret:${request.item}` }] };
   }
 }

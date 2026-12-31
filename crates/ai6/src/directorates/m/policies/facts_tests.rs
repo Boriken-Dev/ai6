@@ -197,7 +197,7 @@ pub(super) fn each_plugin_fact_names_the_libraries() {
     let old = LibraryPin::digest("old.so", sha1);
     let fine = LibraryPin::digest("fine.so", sha256);
     let mut reaching = LibraryPin::digest("reach.so", sha256);
-    reaching.reach = vec!["ai6_secret".to_owned()];
+    reaching.reach = vec!["guacara_secrets".to_owned()];
     let mut pins = PinSet::new();
     pins.libraries = vec![old, fine, reaching];
     let facts = PluginFacts::of(Some(&pins));

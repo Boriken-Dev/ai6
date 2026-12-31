@@ -17,7 +17,7 @@ use super::sources::{
     BundleLimits, bundle_files, bundle_sha256, is_manifest_name, pinned_sha256, read_manifest,
 };
 use super::*;
-use crate::directorates::q::secret_kind::{SecretFields, SecretKeeper};
+use crate::directorates::q::secret_kind::SecretFields;
 use crate::directorates::registry::sources::SourcePoll;
 
 const ECHO_JS: &str = include_str!("../../../tests/provlang/echo.js");
@@ -51,7 +51,7 @@ fn js_library(dir: &Path) -> PathBuf {
     library(
         dir,
         "secret_echo",
-        "type = \"js\"\nname = \"secret_echo\"\nkinds = [\"ai6_secret\"]\nversion = \"1.0.0\"\nmain = \"echo.js\"\npaths = [\".\"]\n",
+        "type = \"js\"\nname = \"secret_echo\"\nkinds = [\"guacara_secrets\"]\nversion = \"1.0.0\"\nmain = \"echo.js\"\npaths = [\".\"]\n",
         &[
             ("echo.js", &code),
             (
@@ -135,7 +135,7 @@ fn a_library_whose_paths_leave_its_directory_or_hold_a_link_cannot_be_pinned() {
     let manifest = library(
         scratch.path(),
         "escape",
-        "type = \"js\"\nname = \"escape\"\nkinds = [\"ai6_secret\"]\npaths = [\"../other\"]\n",
+        "type = \"js\"\nname = \"escape\"\nkinds = [\"guacara_secrets\"]\npaths = [\"../other\"]\n",
         &[],
     );
     let why =
@@ -148,7 +148,7 @@ fn a_library_whose_paths_leave_its_directory_or_hold_a_link_cannot_be_pinned() {
         let linked = library(
             scratch.path(),
             "linked",
-            "type = \"js\"\nname = \"linked\"\nkinds = [\"ai6_secret\"]\n",
+            "type = \"js\"\nname = \"linked\"\nkinds = [\"guacara_secrets\"]\n",
             &[],
         );
         std::os::unix::fs::symlink("/etc/hostname", linked.with_file_name("hostname")).unwrap();
@@ -244,7 +244,7 @@ fn an_unpinned_script_library_is_refused_under_strict_and_listed_for_approval() 
     let found = &summary.found[0];
     assert_eq!(found.file, "secret_echo.guatiao");
     assert_eq!(found.digest, digest.to_string());
-    assert_eq!(found.kinds, ["ai6_secret"]);
+    assert_eq!(found.kinds, ["guacara_secrets"]);
     assert_eq!(found.declared, ["type=js", "main=echo.js", "paths=."]);
     assert_eq!(found.verdict, "unpinned");
     // The entry a person approves is the one that accepts it.
@@ -385,8 +385,7 @@ fn a_secret_provider_written_in_javascript_is_pinned_and_serves_a_call() {
         "{summary:?}"
     );
     assert_eq!(summary.checked.len(), 2, "{summary:?}");
-    let keeper =
-        SecretKeeper::new(plugins.secret_provider("secret_echo_echo", None).unwrap()).unwrap();
+    let keeper = plugins.secret_provider("secret_echo_echo", None).unwrap();
     let read = keeper
         .read("db/password", &SecretFields::default())
         .unwrap();
@@ -621,7 +620,7 @@ fn a_javascript_entry_outside_the_bundle_is_refused() {
     let manifest = library(
         scratch.path(),
         "js",
-        "type = \"js\"\nname = \"js\"\nkinds = [\"ai6_secret\"]\nmain = \"../evil.js\"\n",
+        "type = \"js\"\nname = \"js\"\nkinds = [\"guacara_secrets\"]\nmain = \"../evil.js\"\n",
         &[],
     );
     assert!(
@@ -637,7 +636,7 @@ fn a_javascript_entry_outside_the_bundle_is_refused() {
     .unwrap();
     std::fs::write(
         &manifest,
-        "type = \"js\"\nname = \"js\"\nkinds = [\"ai6_secret\"]\n",
+        "type = \"js\"\nname = \"js\"\nkinds = [\"guacara_secrets\"]\n",
     )
     .unwrap();
     assert!(
@@ -665,7 +664,7 @@ fn a_huge_file_and_a_very_deep_tree_are_refused_before_anything_is_read() {
     let huge = library(
         scratch.path(),
         "huge",
-        "type = \"js\"\nname = \"huge\"\nkinds = [\"ai6_secret\"]\n",
+        "type = \"js\"\nname = \"huge\"\nkinds = [\"guacara_secrets\"]\n",
         &[],
     );
     // 2 GiB of nothing: a sparse file that reading would fill the memory with.
@@ -682,7 +681,7 @@ fn a_huge_file_and_a_very_deep_tree_are_refused_before_anything_is_read() {
     let deep = library(
         scratch.path(),
         "deep",
-        "type = \"js\"\nname = \"deep\"\nkinds = [\"ai6_secret\"]\n",
+        "type = \"js\"\nname = \"deep\"\nkinds = [\"guacara_secrets\"]\n",
         &[],
     );
     let mut at = deep.with_file_name("n");
@@ -700,7 +699,7 @@ fn a_library_over_the_file_or_manifest_limit_is_refused_and_a_raised_limit_is_re
     library(
         scratch.path(),
         "many",
-        "type = \"js\"\nname = \"many\"\nkinds = [\"ai6_secret\"]\n",
+        "type = \"js\"\nname = \"many\"\nkinds = [\"guacara_secrets\"]\n",
         &[("a", "1"), ("b", "2")],
     );
     let few = BundleLimits {
@@ -778,7 +777,7 @@ fn a_remote_manifest_that_names_a_child_is_refused_and_nothing_is_read() {
             scratch.path(),
             "peer",
             &format!(
-                "type = \"remote\"\nname = \"peer\"\nkinds = [\"ai6_secret\"]\nchild = [{child}]\n"
+                "type = \"remote\"\nname = \"peer\"\nkinds = [\"guacara_secrets\"]\nchild = [{child}]\n"
             ),
             &[],
         );
@@ -818,7 +817,7 @@ fn directories_count_toward_the_limit_and_paths_are_deduplicated_and_capped() {
     let manifest = library(
         scratch.path(),
         "dirs",
-        "type = \"js\"\nname = \"dirs\"\nkinds = [\"ai6_secret\"]\npaths = [\".\", \".\", \"d0\", \"./d0\"]\n",
+        "type = \"js\"\nname = \"dirs\"\nkinds = [\"guacara_secrets\"]\npaths = [\".\", \".\", \"d0\", \"./d0\"]\n",
         &[("d0/f.js", "1")],
     );
     for n in 1..12 {
@@ -892,7 +891,7 @@ fn bytecode_in_any_case_or_form_is_refused() {
         let manifest = library(
             scratch.path(),
             name,
-            &format!("type = \"js\"\nname = \"{name}\"\nkinds = [\"ai6_secret\"]\n"),
+            &format!("type = \"js\"\nname = \"{name}\"\nkinds = [\"guacara_secrets\"]\n"),
             &[(file, "")],
         );
         let why = pin_entry(&manifest).unwrap_err().to_string();
@@ -906,7 +905,7 @@ fn bytecode_is_refused_at_any_depth_and_an_empty_paths_is_the_manifests_director
     let manifest = library(
         scratch.path(),
         "py",
-        "type = \"js\"\nname = \"py\"\nkinds = [\"ai6_secret\"]\npaths = []\n",
+        "type = \"js\"\nname = \"py\"\nkinds = [\"guacara_secrets\"]\npaths = []\n",
         &[("a.js", "1")],
     );
     let script = read_manifest(&manifest, &BundleLimits::default()).unwrap();
@@ -933,7 +932,7 @@ fn a_link_on_the_way_to_a_paths_entry_and_a_name_that_is_not_utf8_are_refused() 
     let manifest = library(
         scratch.path(),
         "way",
-        "type = \"js\"\nname = \"way\"\nkinds = [\"ai6_secret\"]\npaths = [\"link/sub\"]\n",
+        "type = \"js\"\nname = \"way\"\nkinds = [\"guacara_secrets\"]\npaths = [\"link/sub\"]\n",
         &[],
     );
     std::os::unix::fs::symlink(&outside, manifest.with_file_name("link")).unwrap();
@@ -942,7 +941,7 @@ fn a_link_on_the_way_to_a_paths_entry_and_a_name_that_is_not_utf8_are_refused() 
     let plain = library(
         scratch.path(),
         "plain",
-        "type = \"js\"\nname = \"plain\"\nkinds = [\"ai6_secret\"]\n",
+        "type = \"js\"\nname = \"plain\"\nkinds = [\"guacara_secrets\"]\n",
         &[],
     );
     std::fs::write(
@@ -1033,12 +1032,13 @@ fn a_script_library_reaches_the_kinds_its_pin_approves_and_none_otherwise() {
     assert_eq!(
         reach_under(
             scratch.path(),
-            PinSet::new().library(
-                pin.clone()
-                    .reach(["ai6_secret", "ai6_source", "ai6_secret"])
-            )
+            PinSet::new().library(pin.clone().reach([
+                "guacara_secrets",
+                "ai6_source",
+                "guacara_secrets"
+            ]))
         ),
-        ["ai6_secret", "ai6_source"],
+        ["ai6_source", "guacara_secrets"],
         "sorted, with no repeat"
     );
     assert!(
@@ -1046,7 +1046,7 @@ fn a_script_library_reaches_the_kinds_its_pin_approves_and_none_otherwise() {
         "a library no pin accepts reaches nothing, though the profile loads it"
     );
     let other = LibraryPin::digest("secret_echo.guatiao", library_pin(b"another build"))
-        .reach(["ai6_secret"]);
+        .reach(["guacara_secrets"]);
     assert!(
         reach_under(scratch.path(), PinSet::new().library(other)).is_empty(),
         "a pin of other bytes approves nothing for these"
@@ -1071,13 +1071,13 @@ fn manifests_of(groups: &BTreeMap<Vec<String>, Vec<Value>>) -> Vec<usize> {
 fn python_libraries_of_different_reach_are_served_at_the_union_and_the_widening_is_reported() {
     let scripts = [
         accepted("reader", "python", &["ai6_source"]),
-        accepted("keeper", "python", &["ai6_secret"]),
+        accepted("keeper", "python", &["guacara_secrets"]),
         accepted("plain", "python", &[]),
     ];
     let (groups, weakening) = super::sources::reach_groups("python", &scripts);
     assert_eq!(
         groups.keys().cloned().collect::<Vec<_>>(),
-        [vec!["ai6_secret".to_owned(), "ai6_source".to_owned()]],
+        [vec!["ai6_source".to_owned(), "guacara_secrets".to_owned()]],
         "one interpreter holds every library's host: one scope, the union"
     );
     assert_eq!(manifests_of(&groups), [3]);
@@ -1085,10 +1085,10 @@ fn python_libraries_of_different_reach_are_served_at_the_union_and_the_widening_
         .expect("a library reaches more than its pin approves")
         .line();
     for needed in [
-        "reader gains ai6_secret",
+        "reader gains guacara_secrets",
         "keeper gains ai6_source",
-        "plain gains ai6_secret, ai6_source",
-        "python libraries = ai6_secret, ai6_source",
+        "plain gains ai6_source, guacara_secrets",
+        "python libraries = ai6_source, guacara_secrets",
     ] {
         assert!(weakening.contains(needed), "{needed}: {weakening}");
     }
@@ -1103,7 +1103,7 @@ fn python_libraries_of_different_reach_are_served_at_the_union_and_the_widening_
     // A type whose interpreters are one per library keeps each library's own reach.
     let scripts = [
         accepted("a", "js", &["ai6_source"]),
-        accepted("b", "js", &["ai6_secret"]),
+        accepted("b", "js", &["guacara_secrets"]),
         accepted("c", "python", &["ai6_source"]),
     ];
     let (groups, weakening) = super::sources::reach_groups("js", &scripts);
@@ -1151,7 +1151,7 @@ fn a_copy_of_a_source_for_another_reach_is_named_by_digest_and_reach_and_judged_
     std::fs::create_dir_all(&copies).unwrap();
     let one = fake_source(scratch.path(), "one", "source.so", b"first source");
     let other = fake_source(scratch.path(), "other", "source.so", b"another source");
-    let secret = ["ai6_secret".to_owned()];
+    let secret = ["guacara_secrets".to_owned()];
     let first = super::sources::scoped_copy(&copies, &one, &secret).unwrap();
     let second = super::sources::scoped_copy(&copies, &other, &secret).unwrap();
     assert_ne!(first, second, "two files with one name do not share a copy");
@@ -1203,7 +1203,7 @@ fn a_source_that_cannot_be_scoped_fails_the_whole_serve_and_nothing_opens_unscop
     // Two reaches, so two sources would be added.
     let scripts = [
         accepted("a", "js", &["ai6_source"]),
-        accepted("b", "js", &["ai6_secret"]),
+        accepted("b", "js", &["guacara_secrets"]),
     ];
     let added = std::cell::Cell::new(0);
     let mut registry = Registry::new("ai6-scope-error", "0.0.0");
@@ -1266,7 +1266,7 @@ fn a_script_library_cannot_declare_account_provider() {
             "keys.guatiao",
             PeerId::from_bytes(pinned_sha256(&manifest).unwrap()),
         )
-        .reach(["ai6_secret"]),
+        .reach(["guacara_secrets"]),
     );
     for profile in [PluginProfile::Strict, PluginProfile::Report] {
         let mut summary = PluginScanSummary::default();
@@ -1333,7 +1333,7 @@ fn a_manifest_type_and_an_odd_package_json_read_as_recorded() {
         let path = library(
             scratch.path(),
             name,
-            "type = \"js\"\nname = \"x\"\nkinds = [\"ai6_secret\"]\n",
+            "type = \"js\"\nname = \"x\"\nkinds = [\"guacara_secrets\"]\n",
             &[("package.json", package), ("echo.js", "export {};")],
         );
         text.push_str(&format!(

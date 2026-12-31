@@ -10,7 +10,7 @@ import 'package:outer_office/roster/reported_providers.dart';
 Map<String, Object?> _record({required bool flat}) => {
   'type': 'object',
   'properties': {
-    'provider': {'type': 'string', 'format': 'provider:ai6_secret'},
+    'provider': {'type': 'string', 'format': 'provider:guacara_secrets'},
     'settings': {
       'type': 'object',
       'additionalProperties': {},
@@ -21,7 +21,7 @@ Map<String, Object?> _record({required bool flat}) => {
 
 Map<String, Object?> _provider(String id, String other) => {
   'id': id,
-  'kinds': ['ai6_secret'],
+  'kinds': ['guacara_secrets'],
   'schema': {
     'type': 'object',
     'properties': {
@@ -37,7 +37,7 @@ ProvidersReport _report() => ProvidersReport.fromJson({
     _provider('other', 'region'),
     {
       'id': 'plain',
-      'kinds': ['ai6_secret'],
+      'kinds': ['guacara_secrets'],
     },
   ],
 });
@@ -63,19 +63,12 @@ OoFormModel _model(
 
 void main() {
   test(
-    'a provider of Guácara is offered where one of AI6 is, once and by its ID',
+    'a provider is offered for the kinds it serves and no other, by its ID',
     () {
       final report = ProvidersReport.fromJson({
         'providers': [
           _provider('vault', 'address'),
-          {
-            'id': 'bitwarden',
-            'kinds': ['guacara_secrets'],
-          },
-          {
-            'id': 'both',
-            'kinds': ['ai6_secret', 'guacara_secrets'],
-          },
+          _provider('bitwarden', 'server'),
           {
             'id': 'site',
             'kinds': ['ai6_source'],
@@ -85,11 +78,10 @@ void main() {
       List<String> ids(String kind) => [
         for (final provider in report.serving(kind)) provider.id,
       ];
-      expect(ids('ai6_secret'), ['bitwarden', 'both', 'vault']);
-      // It is no provider of any other kind.
+      expect(ids('guacara_secrets'), ['bitwarden', 'vault']);
       expect(ids('ai6_source'), ['site']);
-      expect(report.find('ai6_secret', 'bitwarden')?.id, 'bitwarden');
-      expect(report.find('ai6_secret', 'site'), isNull);
+      expect(report.find('guacara_secrets', 'bitwarden')?.id, 'bitwarden');
+      expect(report.find('guacara_secrets', 'site'), isNull);
     },
   );
 
@@ -272,7 +264,7 @@ void main() {
       'providers': [
         {
           'id': 'clash',
-          'kinds': ['ai6_secret'],
+          'kinds': ['guacara_secrets'],
           'schema': {
             'type': 'object',
             'properties': {

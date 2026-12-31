@@ -5673,7 +5673,7 @@ mod tests {
             ai6::LibraryPin::digest("lib.guatiao", coqui_peer::PeerId::from_bytes([7; 32]));
         let wide = digest
             .clone()
-            .reach(["ai6_source", "ai6_secret", "ai6_secret"]);
+            .reach(["ai6_source", "guacara_secrets", "guacara_secrets"]);
         assert_ne!(pin_terms(&wide), pin_terms(&digest), "narrowing to none");
         assert_ne!(
             pin_terms(&wide),
@@ -5681,13 +5681,13 @@ mod tests {
             "narrowing to less"
         );
         assert!(
-            pin_terms(&wide).ends_with("reach ai6_secret, ai6_source"),
+            pin_terms(&wide).ends_with("reach ai6_source, guacara_secrets"),
             "{}",
             pin_terms(&wide)
         );
         assert_eq!(
             pin_terms(&wide),
-            pin_terms(&digest.reach(["ai6_secret", "ai6_source"])),
+            pin_terms(&digest.reach(["guacara_secrets", "ai6_source"])),
             "the order and repeats of a list say nothing"
         );
     }

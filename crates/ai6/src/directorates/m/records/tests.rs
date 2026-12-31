@@ -871,7 +871,6 @@ fn a_provider_format_names_the_kind_its_library_declares() {
 
     use crate::directorates::q::ephemeral::TheaterProvider;
     use crate::directorates::q::safehouse::SafeHouseProvider;
-    use crate::directorates::q::secret_kind::SecretProvider;
     use crate::directorates::q::terminal::Terminal;
     use crate::directorates::section_00::agent::AgentHandler;
     use agentic_host::ExecSource;
@@ -881,7 +880,7 @@ fn a_provider_format_names_the_kind_its_library_declares() {
         ("ai6_safehouse", <dyn SafeHouseProvider>::NAME),
         ("host_exec", <dyn ExecSource>::NAME),
         ("ai6_theater_provider", <dyn TheaterProvider>::NAME),
-        ("ai6_secret", <dyn SecretProvider>::NAME),
+        ("guacara_secrets", <dyn guacara_api::SecretProvider>::NAME),
         ("ai6_terminal", <dyn Terminal>::NAME),
     ] {
         assert_eq!(kind, declared);

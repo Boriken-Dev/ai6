@@ -204,7 +204,7 @@ const _reported = <String, Object?>{
     {
       'id': 'file',
       'name': 'File',
-      'kinds': ['ai6_secret'],
+      'kinds': ['guacara_secrets'],
       'hosts': ['station-a'],
       'schema': {
         'type': 'object',

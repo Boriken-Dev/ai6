@@ -42,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **A loadout can be opened to Operations.** `operations` on a loadout names where whoever may file a Mission may ask for it, and `description` says what it is for. They read those two and nothing of what it holds, with `ai6ctl loadouts open --operation ID` or `GET /v1/user/operations/{id}/loadouts`. Unset opens it to none, and one that names a secret still takes `config.read`.
 - **Outer Office on the desktop opens its windows where they were.** The main window, Moneypenny's and a Run's keep their size and place, and the Runs that were open in windows open again after you sign in.
 
+### Removed
+
+- **AI6's own kind of secret provider, `ai6_secret`, and its libraries `ai6-secret-system` and `ai6-secret-bitwarden`.** Every secret provider is one of Guácara's kind `guacara_secrets`: load Guácara's `system` and `bitwarden` instead. Its `system` cannot read what the old one wrote, so those values are stored again; its `bitwarden` asks the server itself and takes `email` and `password` where the old one could take a `session` of the `bw` program. A script serves `guacara_secrets` too.
+
 ### Changed
 
 - **An Agent is a list of models in Outer Office.** Its form shows them as one ordered list in place of the handler, model, effort and Routes fields: service, model, effort, pool, and whether each can run now. Add, change, remove and reorder them, and choose whether a Run takes the one with the most usage left or the first in the list that has some. The Agents page names every model, and an Agent's **Routes and quota** tab is now **Models and quota**.

@@ -332,7 +332,7 @@ async fn a_library_a_station_found_is_approved_by_whoever_holds_plugin_manage_an
             ConfigRecord::Plugin,
             &station(),
             "ai6_plain.dll",
-            &crate::rec(json!({"pin": old_digest, "reach": ["ai6_source", "ai6_secret"]})),
+            &crate::rec(json!({"pin": old_digest, "reach": ["ai6_source", "guacara_secrets"]})),
         )
         .unwrap();
     let held: serde_json::Value = approve(served.operator.clone(), plain(false, None))
@@ -343,7 +343,7 @@ async fn a_library_a_station_found_is_approved_by_whoever_holds_plugin_manage_an
     assert!(
         held["changes"].as_array().unwrap().iter().any(|line| {
             let line = line.as_str().unwrap();
-            line.contains("reach") && line.contains("ai6_secret, ai6_source")
+            line.contains("reach") && line.contains("ai6_source, guacara_secrets")
         }),
         "{held}"
     );
@@ -352,7 +352,7 @@ async fn a_library_a_station_found_is_approved_by_whoever_holds_plugin_manage_an
     assert_eq!(done.status(), StatusCode::OK);
     assert_eq!(
         stored("ai6_plain.dll"),
-        Some(json!({"pin": plain_digest, "reach": ["ai6_source", "ai6_secret"]})),
+        Some(json!({"pin": plain_digest, "reach": ["ai6_source", "guacara_secrets"]})),
         "the reach is kept"
     );
     source

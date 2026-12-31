@@ -1608,7 +1608,7 @@ mod tests {
         let reports = vec![(
             "station-1".to_owned(),
             vec![
-                reported("vault", "ai6_secret"),
+                reported("vault", "guacara_secrets"),
                 reported("tracker", "ai6_source"),
                 reported("link", "host_exec"),
                 reported("gate", "bohio_source"),
@@ -1671,8 +1671,8 @@ mod tests {
         let reports = vec![(
             "station-1".to_owned(),
             vec![
-                reported("vault", "ai6_secret"),
-                reported("other", "ai6_secret"),
+                reported("vault", "guacara_secrets"),
+                reported("other", "guacara_secrets"),
                 reported("tracker", "ai6_source"),
                 reported("cli", "ai6_agent_handler"),
             ],
@@ -1778,7 +1778,7 @@ mod tests {
 
     #[test]
     fn a_credential_a_schema_marks_in_the_entries_of_a_list_is_held_back() {
-        let mut entry = reported("vault", "ai6_secret");
+        let mut entry = reported("vault", "guacara_secrets");
         entry.schema = Some(
             serde_json::from_value(json!({"type": "object", "properties": {
                 "logins": {"type": "array", "items": {"type": "object", "properties": {

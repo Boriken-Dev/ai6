@@ -336,7 +336,6 @@ impl SecretBroker {
                 &source.key,
                 &source.fields,
                 request.ttl.as_secs_f64(),
-                &request.station,
                 &request.mission_id,
             )
             .map_err(|_| SecretError::Backend)?;

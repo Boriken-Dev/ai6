@@ -13,7 +13,7 @@ Map<String, Object?> _record({required bool flat}) => {
   'type': 'object',
   'properties': {
     'name': {'type': 'string', 'title': 'Name'},
-    'provider': {'type': 'string', 'format': 'provider:ai6_secret'},
+    'provider': {'type': 'string', 'format': 'provider:guacara_secrets'},
     'settings': {
       'type': 'object',
       'additionalProperties': {},

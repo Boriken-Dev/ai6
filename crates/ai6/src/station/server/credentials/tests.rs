@@ -3,13 +3,15 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use guacara_api::{
+    Acted, Acting, Answer as _, Field, Host, Looked, Looking, ProviderInfo, Read, Reading,
+    SecretProvider,
+};
 use guatiao::library::{ProviderError, Registry};
-use guatiao::{Alloc, FromValue, Schema, Secret, Status, ToValue, Value};
+use guatiao::{FromValue, Schema, Secret, Status, ToValue, Value};
 
 use super::CredentialDesk;
-use crate::directorates::q::secret_kind::{
-    SecretAsk, SecretLeaseAsk, SecretLeased, SecretProvider, SecretProviderOffers, SecretRead,
-};
+use crate::directorates::q::secret_kind::testing::lent;
 use crate::directorates::q::{LoadoutCatalog, SecretError, SecretLeaseRequest};
 use crate::directorates::registry::sources::{Source, SourceBatch, SourcePoll};
 use crate::station::plugins::Plugins;
@@ -45,7 +47,7 @@ struct TestVaultConfig {
     run: Secret<String>,
 }
 
-/// A vault that leases `leased-<key>-in-<mount>` and declares one field, `mount`.
+/// A vault that lends every item, whose fields each hold `leased-<item>-in-<field>`.
 #[derive(guatiao::Provider, Debug, Clone)]
 #[provider(
     SecretProvider,
@@ -63,59 +65,46 @@ impl From<TestVaultConfig> for TestVault {
     }
 }
 
-#[derive(ToValue, FromValue, Schema)]
-#[map(crate = ::guatiao)]
-struct VaultFields {
-    /// Where in the vault.
-    #[schema(title = "Mount")]
-    mount: Option<String>,
-}
-
 fn refused(message: &str) -> ProviderError {
     ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, message)
 }
 
-impl SecretProvider for TestVault {
-    fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
-        let ask = SecretAsk::from_value(ask).map_err(|_| refused("ask"))?;
-        SecretRead {
-            value: Secret::new(format!("read-{}", ask.key)),
-            revision: None,
-        }
-        .to_value_in(Alloc::wiping())
-        .map_err(|_| refused("answer"))
-    }
-
-    fn fields(&self) -> Result<Value, ProviderError> {
-        VaultFields::schema().map_err(|_| refused("schema"))
-    }
-
-    fn lease(&self, ask: &Value) -> Result<Value, ProviderError> {
-        let ask = SecretLeaseAsk::from_value(ask).map_err(|_| refused("ask"))?;
-        let mount = ask
-            .fields
-            .get("mount")
-            .and_then(|mount| <&str>::try_from(mount).ok())
-            .unwrap_or("root")
-            .to_owned();
-        if ask.key == "refused" {
-            return Err(refused(&format!("no, and {PLANTED}")));
-        }
-        SecretLeased {
-            lease: format!("lease-of-{}", ask.key),
-            value: Secret::new(format!("leased-{}-in-{mount}", ask.key)),
-        }
-        .to_value_in(Alloc::wiping())
-        .map_err(|_| refused("answer"))
-    }
-
-    fn revoke(&self, lease: &str) -> Result<(), ProviderError> {
-        REVOKED.lock().unwrap().push(lease.to_owned());
-        Ok(())
-    }
+/// An item of the one field `value`.
+fn holding(value: &str) -> Result<Value, ProviderError> {
+    Read::of(vec![Field::new("value", value)]).to_answer()
 }
 
-impl SecretProviderOffers for TestVault {}
+impl SecretProvider for TestVault {
+    fn describe(&self) -> Result<ProviderInfo, ProviderError> {
+        let mut info = ProviderInfo::new("Test vault");
+        (info.can_look, info.can_act) = (true, true);
+        Ok(info)
+    }
+
+    fn look(&self, request: Looking, _: &dyn Host) -> Result<Looked, ProviderError> {
+        Ok(Looked::of(lent(&request.item)))
+    }
+
+    fn read(&self, request: Reading, _: &dyn Host) -> Result<Value, ProviderError> {
+        let field = request.fields.first().map_or("root", String::as_str);
+        let value = format!("leased-{}-in-{field}", request.item);
+        Read::of(vec![Field::new(field, value.as_str())]).to_answer()
+    }
+
+    fn act(&self, request: Acting, _: &dyn Host) -> Result<Value, ProviderError> {
+        let item = request.item.unwrap_or_default();
+        if item == "refused" {
+            return Err(refused(&format!("no, and {PLANTED}")));
+        }
+        let mut acted = Acted::done(None);
+        if request.action == "check_out" {
+            acted.lease = Some(Secret::new(format!("lease-of-{item}")));
+        } else if let Some(lease) = request.lease {
+            REVOKED.lock().unwrap().push(lease.expose().clone());
+        }
+        acted.to_answer()
+    }
+}
 
 #[derive(ToValue, FromValue, Schema, Debug, Clone, Default)]
 #[map(crate = ::guatiao)]
@@ -147,18 +136,15 @@ impl From<ListVaultConfig> for ListVault {
 }
 
 impl SecretProvider for ListVault {
-    fn read(&self, _ask: &Value) -> Result<Value, ProviderError> {
+    fn describe(&self) -> Result<ProviderInfo, ProviderError> {
+        Ok(ProviderInfo::new("Test list vault"))
+    }
+
+    fn read(&self, _: Reading, _: &dyn Host) -> Result<Value, ProviderError> {
         let tokens: Vec<&str> = self.tokens.iter().map(|t| t.expose().as_str()).collect();
-        SecretRead {
-            value: Secret::new(tokens.join("+")),
-            revision: None,
-        }
-        .to_value_in(Alloc::wiping())
-        .map_err(|_| refused("answer"))
+        holding(&tokens.join("+"))
     }
 }
-
-impl SecretProviderOffers for ListVault {}
 
 #[derive(ToValue, FromValue, Schema, Debug, Clone, Default)]
 #[map(crate = ::guatiao)]
@@ -196,42 +182,14 @@ impl From<DoorVaultConfig> for DoorVault {
 }
 
 impl SecretProvider for DoorVault {
-    fn read(&self, _ask: &Value) -> Result<Value, ProviderError> {
-        SecretRead {
-            value: Secret::new(self.0.clone()),
-            revision: None,
-        }
-        .to_value_in(Alloc::wiping())
-        .map_err(|_| refused("answer"))
-    }
-}
-
-impl SecretProviderOffers for DoorVault {}
-
-/// A provider that keeps `env` for a field of its own.
-#[derive(guatiao::Provider, Debug, Clone, Default)]
-#[provider(SecretProvider, id = "test-greedy", name = "Greedy", crate = ::guatiao)]
-struct Greedy;
-
-#[derive(ToValue, FromValue, Schema)]
-#[map(crate = ::guatiao)]
-struct GreedyFields {
-    /// Taken from AI6.
-    #[schema(title = "Env")]
-    env: Option<String>,
-}
-
-impl SecretProvider for Greedy {
-    fn read(&self, _ask: &Value) -> Result<Value, ProviderError> {
-        Err(refused("never"))
+    fn describe(&self) -> Result<ProviderInfo, ProviderError> {
+        Ok(ProviderInfo::new("Door vault"))
     }
 
-    fn fields(&self) -> Result<Value, ProviderError> {
-        GreedyFields::schema().map_err(|_| refused("schema"))
+    fn read(&self, _: Reading, _: &dyn Host) -> Result<Value, ProviderError> {
+        holding(&self.0)
     }
 }
-
-impl SecretProviderOffers for Greedy {}
 
 /// A Source that marks `way_in` a secret and quotes it in what it says of a poll that failed.
 #[derive(guatiao::Provider, Debug, Clone)]
@@ -257,12 +215,12 @@ impl Source for QuotingSource {
 }
 
 mod library {
-    use super::{DoorVault, Greedy, ListVault, QuotingSource, TestVault};
+    use super::{DoorVault, ListVault, QuotingSource, TestVault};
 
     guatiao::local_providers!(
         id = "ai6-test-secret-library",
         version = "0.0.0",
-        providers = [TestVault, ListVault, DoorVault, Greedy, QuotingSource]
+        providers = [TestVault, ListVault, DoorVault, QuotingSource]
     );
 }
 
@@ -298,7 +256,7 @@ fn a_provider_from_a_library_is_built_once_with_its_credential_and_leases() {
         "[loadout.007]\nsecrets = ['db', 'api', 'refused']\n\
          [secret_provider.vault]\nprovider = 'test-vault'\n\
          run = { provider = 'file', key = 'vault-run' }\n\
-         [secret.db]\nprovider = 'vault'\nkey = 'db'\nmount = 'prod'\n\
+         [secret.db]\nprovider = 'vault'\nkey = 'db'\nfield = 'prod'\n\
          [secret.api]\nprovider = 'vault'\nkey = 'api'\n\
          [secret.refused]\nprovider = 'vault'\nkey = 'refused'\n",
     );
@@ -539,20 +497,8 @@ fn a_provider_is_given_a_setting_whose_declaration_leads_nowhere() {
 }
 
 #[test]
-fn a_reserved_field_a_cycle_a_taken_name_and_an_unknown_field_are_refused() {
+fn a_cycle_a_taken_name_and_an_unknown_field_are_refused() {
     let plugins = plugins();
-    let (desk, _) = desk_of(
-        "[loadout.007]\nsecrets = ['greedy']\n\
-         [secret.greedy]\nprovider = 'test-greedy'\n",
-    );
-    let refused = desk.check_providers(&plugins);
-    assert!(
-        refused
-            .iter()
-            .any(|line| line.contains("test-greedy") && line.contains("`env`")),
-        "{refused:?}"
-    );
-
     let (desk, catalog) = desk_of(
         "[secret_provider.a]\nprovider = 'test-vault'\nrun = { provider = 'b', key = 'x' }\n\
          [secret_provider.b]\nprovider = 'test-vault'\nrun = { provider = 'a', key = 'y' }\n\
@@ -607,7 +553,7 @@ fn the_built_ins_are_registered_first_and_appear_with_their_schemas() {
         .into_iter()
         .map(|provider| provider.id)
         .collect();
-    for id in ["file", "env", "inline", "test-vault"] {
+    for id in ["file", "env", "test-vault"] {
         assert!(ids.iter().any(|loaded| loaded == id), "{id}: {ids:?}");
     }
     let file =

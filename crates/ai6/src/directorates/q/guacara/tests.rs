@@ -2,10 +2,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use guacara_api::{EnvVar, Ran, SecretProvider as _};
 use guacara_secrets_memory::{Memory, MemorySettings, SeedField, SeedItem};
+use guatiao::Map;
 
 use super::super::secret_kind::{SecretFields, SecretKeeper, SecretStoreError};
 use super::*;
@@ -52,7 +53,7 @@ fn vault(password: Option<&str>) -> SecretKeeper {
 }
 
 fn keeper(provider: impl guacara_api::SecretProvider + 'static) -> SecretKeeper {
-    SecretKeeper::new(Box::new(GuacaraSecrets::new(Box::new(provider)))).expect("a keeper")
+    SecretKeeper::new(Box::new(provider))
 }
 
 fn field(name: &str) -> SecretFields {
@@ -199,7 +200,7 @@ impl guacara_api::SecretProvider for Lends {
 
 fn leased(keeper: &SecretKeeper, key: &str, seconds: f64) -> SecretLeased {
     keeper
-        .lease(key, &SecretFields::default(), seconds, "s1", "m1")
+        .lease(key, &SecretFields::default(), seconds, "m1")
         .unwrap()
         .expect("a lease")
 }
@@ -221,15 +222,10 @@ fn an_item_that_is_not_lent_is_read_and_one_somebody_has_is_refused() {
     let lends = Lends::new();
     let keeper = keeper(lends.clone());
     let none = SecretFields::default();
-    assert!(
-        keeper
-            .lease("forge", &none, 60.0, "s1", "m1")
-            .unwrap()
-            .is_none()
-    );
+    assert!(keeper.lease("forge", &none, 60.0, "m1").unwrap().is_none());
     assert!(
         vault(None)
-            .lease("forge", &none, 60.0, "s1", "m1")
+            .lease("forge", &none, 60.0, "m1")
             .unwrap()
             .is_none()
     );
@@ -238,7 +234,7 @@ fn an_item_that_is_not_lent_is_read_and_one_somebody_has_is_refused() {
     CHECK_OUT.clone_into(&mut acting.action);
     acting.caller = Caller::new("another");
     lends.vault.act(acting, &StationHost).unwrap();
-    let refused = keeper.lease("shared", &none, 60.0, "s1", "m1");
+    let refused = keeper.lease("shared", &none, 60.0, "m1");
     assert_eq!(
         refused.err().map(|error| error.status),
         Some(Status::GUATIAO_ERR_REFUSED)
@@ -262,7 +258,7 @@ fn two_leases_of_one_check_out_end_it_with_the_last_and_last_as_long_as_the_long
 #[test]
 fn a_check_out_nobody_gets_the_value_of_is_given_back() {
     let lends = Lends::new();
-    let unread = keeper(lends.clone()).lease("shared", &field("pin"), 60.0, "s1", "m1");
+    let unread = keeper(lends.clone()).lease("shared", &field("pin"), 60.0, "m1");
     assert_eq!(
         unread.err().map(|error| error.status),
         Some(Status::GUATIAO_ERR_NOT_FOUND)
@@ -272,8 +268,8 @@ fn a_check_out_nobody_gets_the_value_of_is_given_back() {
     lends.slow.store(true, Ordering::Release);
     let late = GuacaraSecrets::new(Box::new(lends.clone())).deadline(Duration::from_secs(2));
     let running = late.running.clone();
-    let late = SecretKeeper::new(Box::new(late)).unwrap();
-    let refused = late.lease("shared", &SecretFields::default(), 60.0, "s1", "m1");
+    let late = SecretKeeper::of(late);
+    let refused = late.lease("shared", &SecretFields::default(), 60.0, "m1");
     assert_eq!(
         refused.err().map(|error| error.status),
         Some(Status::GUATIAO_ERR_BUSY)
@@ -281,7 +277,7 @@ fn a_check_out_nobody_gets_the_value_of_is_given_back() {
     assert_eq!(lends.for_another(), Outcome::Waiting);
     lends.slow.store(false, Ordering::Release);
     let until = Instant::now() + Duration::from_secs(20);
-    while running.load(Ordering::Acquire) != 0 {
+    while *running.now.lock().unwrap() != 0 {
         assert!(Instant::now() < until, "the late call does not end");
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -308,20 +304,32 @@ fn a_provider_that_hangs_ends_at_the_deadline_and_is_not_asked_without_end() {
     let hangs: Provider = Box::new(Hangs(std::sync::Mutex::new(held)));
     let secrets = GuacaraSecrets::new(hangs).deadline(Duration::from_millis(50));
     let running = secrets.running.clone();
-    let keeper = SecretKeeper::new(Box::new(secrets)).unwrap();
+    let keeper = SecretKeeper::of(secrets);
     let none = SecretFields::default();
     for _ in 0..RUNNING {
         assert_eq!(status(&keeper, "k", &none), Status::GUATIAO_ERR_BUSY);
     }
-    assert_eq!(running.load(Ordering::Acquire), RUNNING);
+    assert_eq!(*running.now.lock().unwrap(), RUNNING);
     let refused = keeper.read("k", &none).err().unwrap();
     assert!(refused.message().contains("earlier calls"));
     drop(let_go);
     let until = Instant::now() + Duration::from_secs(20);
-    while running.load(Ordering::Acquire) != 0 {
+    while *running.now.lock().unwrap() != 0 {
         assert!(Instant::now() < until, "a call that ended keeps its place");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn more_calls_at_once_than_may_run_wait_their_turn() {
+    let vault = Arc::new(vault(None));
+    let calls: Vec<_> = (0..RUNNING * 8)
+        .map(|_| {
+            let vault = vault.clone();
+            std::thread::spawn(move || vault.read("forge", &SecretFields::default()).is_ok())
+        })
+        .collect();
+    assert!(calls.into_iter().all(|call| call.join().unwrap()));
 }
 
 #[test]

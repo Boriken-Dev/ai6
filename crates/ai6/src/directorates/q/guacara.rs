@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! A provider of Guácara's kind `guacara_secrets`, used as a [`SecretProvider`] of AI6.
+//! A provider of Guácara's kind `guacara_secrets` as a place AI6 reads secrets from.
 //!
 //! A secret's `key` is the item, by its ID or by its exact title, and its further field `field` is the field of it; without one
 //! the item's main field is read. A field that is not there is an error, never an empty value. Nobody is asked anything: a
@@ -12,11 +12,10 @@
 //! lease is revoked. Any other item is read.
 //!
 //! Every call ends at a deadline, on a thread of its own. A provider that never returns keeps its thread, so an instance
-//! has at most [`RUNNING`] of them and refuses the next call.
+//! has at most [`RUNNING`] of them: the next call waits its turn, and is refused when none comes by its deadline.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use guacara_api::{
@@ -24,11 +23,10 @@ use guacara_api::{
     ProviderInfo, Read, Reading, Run, Writing, Written,
 };
 use guatiao::library::ProviderError;
-use guatiao::{Alloc, FromValue, Map, Schema, Secret, Status, ToValue, Value};
+use guatiao::{Alloc, FromValue, Schema, Secret, Status, ToValue, Value};
 
 use super::secret_kind::{
-    SecretAsk, SecretLeaseAsk, SecretLeased, SecretProvider, SecretProviderOffers, SecretRead,
-    SecretStore, SecretStored,
+    SecretFields, SecretLeaseAsk, SecretLeased, SecretPlace, SecretRead, SecretStored, field_names,
 };
 
 /// How long one read or store may take, the search for the item included.
@@ -73,11 +71,11 @@ impl Held {
 /// What is checked out, by the lease's ID. Held over a check out or a check in, so that one never ends the other.
 type Leases = Mutex<BTreeMap<String, Held>>;
 
-/// A `guacara_secrets` provider as one of AI6's.
+/// A `guacara_secrets` provider AI6 reads.
 pub(crate) struct GuacaraSecrets {
     provider: Arc<Provider>,
     host: Arc<dyn Host>,
-    running: Arc<AtomicUsize>,
+    running: Arc<Running>,
     leases: Arc<Leases>,
     deadline: Duration,
 }
@@ -113,14 +111,15 @@ impl GuacaraSecrets {
         work: impl FnOnce(&Call) -> Result<T, ProviderError> + Send + 'static,
         undo: impl FnOnce(&Call, T) + Send + 'static,
     ) -> Result<T, ProviderError> {
-        let slot = Slot::take(&self.running).ok_or_else(|| {
-            busy("the secret provider still works on earlier calls that did not end")
+        let until = Instant::now() + self.deadline;
+        let slot = Slot::take(&self.running, self.deadline).ok_or_else(|| {
+            busy("the call waited its whole time for its turn: the secret provider still works on earlier calls")
         })?;
         let call = Call {
             provider: self.provider.clone(),
             host: self.host.clone(),
             time: self.deadline,
-            until: Instant::now() + self.deadline,
+            until,
         };
         // With no room in it, what is sent was received.
         let (tell, told) = mpsc::sync_channel(0);
@@ -134,7 +133,7 @@ impl GuacaraSecrets {
                 }
             })
             .map_err(|_| internal("no thread could be started for the secret provider"))?;
-        match told.recv_timeout(self.deadline) {
+        match told.recv_timeout(until.saturating_duration_since(Instant::now())) {
             Ok(answer) => answer,
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 Err(busy("the secret provider did not answer in time"))
@@ -146,20 +145,36 @@ impl GuacaraSecrets {
     }
 }
 
+/// How many calls of an instance run now.
+#[derive(Default)]
+struct Running {
+    now: Mutex<usize>,
+    ended: Condvar,
+}
+
 /// One of the calls an instance may run at once, given back when it ends.
-struct Slot(Arc<AtomicUsize>);
+struct Slot(Arc<Running>);
 
 impl Slot {
-    fn take(running: &Arc<AtomicUsize>) -> Option<Self> {
-        let slot = Self(running.clone());
-        // One too many is given back by the drop.
-        (running.fetch_add(1, Ordering::AcqRel) < RUNNING).then_some(slot)
+    /// `None` when no call ended within `wait`.
+    fn take(running: &Arc<Running>, wait: Duration) -> Option<Self> {
+        let now = running.now.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut now, _) = running
+            .ended
+            .wait_timeout_while(now, wait, |now| *now >= RUNNING)
+            .unwrap_or_else(PoisonError::into_inner);
+        if *now >= RUNNING {
+            return None;
+        }
+        *now += 1;
+        Some(Self(running.clone()))
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+        *self.0.now.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        self.0.ended.notify_one();
     }
 }
 
@@ -284,7 +299,7 @@ impl Call {
         Ok((held, read))
     }
 
-    /// Checks the item `key` names out for `holder`, for `time`, and reads it. One that is not lent is unsupported.
+    /// Checks the item `key` names out for `holder`, for `time`, and reads it. `None` when it is not lent.
     fn lease(
         &self,
         key: &str,
@@ -292,20 +307,14 @@ impl Call {
         field: Option<String>,
         time: Duration,
         leases: &Leases,
-    ) -> Result<SecretLeased, ProviderError> {
+    ) -> Result<Option<SecretLeased>, ProviderError> {
         let can = self.provider.describe()?;
-        let not_lent = || {
-            ProviderError::new(
-                Status::GUATIAO_ERR_UNSUPPORTED,
-                "this secret provider does not lend the item",
-            )
-        };
         if !can.can_act {
-            return Err(not_lent());
+            return Ok(None);
         }
         let item = self.item(key, &can)?;
         if !item.lent {
-            return Err(not_lent());
+            return Ok(None);
         }
         let mut leases = leases.lock().unwrap_or_else(PoisonError::into_inner);
         let now = Instant::now();
@@ -335,10 +344,10 @@ impl Call {
             Ok((field, _)) => {
                 let lease = uuid::Uuid::new_v4().to_string();
                 leases.insert(lease.clone(), held);
-                Ok(SecretLeased {
+                Ok(Some(SecretLeased {
                     lease,
                     value: field.value,
-                })
+                }))
             }
             Err(error) => {
                 // What could not be read is the answer; a check in that fails as well ends by its time.
@@ -378,7 +387,13 @@ impl Call {
         }
     }
 
-    fn write(&self, store: SecretStore, field: Option<String>) -> Result<Written, ProviderError> {
+    fn write(
+        &self,
+        key: String,
+        field: Option<String>,
+        value: &Secret<String>,
+        expect: Option<String>,
+    ) -> Result<Written, ProviderError> {
         let can = self.provider.describe()?;
         if !can.can_write {
             return Err(ProviderError::new(
@@ -387,20 +402,20 @@ impl Call {
             ));
         }
         let mut writing = Writing::default();
-        match self.item(&store.key, &can) {
+        match self.item(&key, &can) {
             Ok(item) => writing.item = Some(item.id),
             Err(error) if error.status == Status::GUATIAO_ERR_NOT_FOUND => {
-                if store.expect.is_some() {
+                if expect.is_some() {
                     return Err(busy("the item is not there any more"));
                 }
-                writing.item = Some(store.key);
+                writing.item = Some(key);
                 writing.create_only = true;
             }
             Err(error) => return Err(error),
         }
         let name = field.unwrap_or_else(|| "password".to_owned());
-        writing.fields = vec![Field::new(name, store.value.expose().as_str())];
-        writing.expect = store.expect;
+        writing.fields = vec![Field::new(name, value.expose().as_str())];
+        writing.expect = expect;
         writing.caller = self.caller()?;
         let written = Written::from_answer(&self.provider.write(writing, &*self.host)?)?;
         if written.outcome.is_done() {
@@ -478,8 +493,8 @@ fn internal(why: &str) -> ProviderError {
     ProviderError::new(Status::GUATIAO_ERR_INTERNAL, why)
 }
 
-fn field_of(fields: &Map) -> Result<Option<String>, ProviderError> {
-    ItemFields::from_value(&Value::from(fields.clone()))
+fn field_of(fields: &SecretFields) -> Result<Option<String>, ProviderError> {
+    ItemFields::from_value(&Value::from(fields.to_map_in(Alloc::wiping())?))
         .map(|fields| fields.field.filter(|name| !name.is_empty()))
         .map_err(|_| bad_value("the secret's fields are not ones an item has"))
 }
@@ -491,36 +506,22 @@ fn key_of(key: &str) -> Result<(), ProviderError> {
     Ok(())
 }
 
-impl SecretProvider for GuacaraSecrets {
-    fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
-        self.read_in(ask, Alloc::wiping())
+impl SecretPlace for GuacaraSecrets {
+    fn fields(&self) -> Vec<String> {
+        field_names::<ItemFields>()
     }
 
-    fn read_in(&self, ask: &Value, alloc: Alloc) -> Result<Value, ProviderError> {
-        let ask =
-            SecretAsk::from_value(ask).map_err(|_| bad_value("not a request for a secret"))?;
-        key_of(&ask.key)?;
-        let field = field_of(&ask.fields)?;
-        let (field, read) = self.timed(move |call| call.read(&ask.key, field))?;
-        SecretRead {
+    fn read(&self, key: &str, fields: &SecretFields) -> Result<SecretRead, ProviderError> {
+        key_of(key)?;
+        let (key, field) = (key.to_owned(), field_of(fields)?);
+        let (field, read) = self.timed(move |call| call.read(&key, field))?;
+        Ok(SecretRead {
             value: field.value,
             revision: read.revision,
-        }
-        .to_value_in(alloc)
-        .map_err(|_| internal("the secret could not be handed over"))
+        })
     }
 
-    fn fields(&self) -> Result<Value, ProviderError> {
-        ItemFields::schema().map_err(|error| internal(&error.to_string()))
-    }
-
-    fn lease(&self, ask: &Value) -> Result<Value, ProviderError> {
-        self.lease_in(ask, Alloc::wiping())
-    }
-
-    fn lease_in(&self, ask: &Value, alloc: Alloc) -> Result<Value, ProviderError> {
-        let ask = SecretLeaseAsk::from_value(ask)
-            .map_err(|_| bad_value("not a request for a lease of a secret"))?;
+    fn lease(&self, ask: SecretLeaseAsk) -> Result<Option<SecretLeased>, ProviderError> {
         key_of(&ask.key)?;
         let field = field_of(&ask.fields)?;
         let time = Duration::try_from_secs_f64(ask.ttl_secs)
@@ -531,10 +532,12 @@ impl SecretProvider for GuacaraSecrets {
         self.timed_or(
             move |call| call.lease(&ask.key, &ask.holder, field, time, &leases),
             // Nobody has the lease; what cannot be given back ends by its time.
-            move |call, leased| drop(call.revoke(&leased.lease, &undone)),
-        )?
-        .to_value_in(alloc)
-        .map_err(|_| internal("the secret could not be handed over"))
+            move |call, leased| {
+                if let Some(leased) = leased {
+                    let _ = call.revoke(&leased.lease, &undone);
+                }
+            },
+        )
     }
 
     fn revoke(&self, lease: &str) -> Result<(), ProviderError> {
@@ -542,25 +545,22 @@ impl SecretProvider for GuacaraSecrets {
         self.timed(move |call| call.revoke(&lease, &leases))
     }
 
-    fn store(&self, request: &Value) -> Result<Value, ProviderError> {
-        self.store_in(request, Alloc::wiping())
-    }
-
-    fn store_in(&self, request: &Value, alloc: Alloc) -> Result<Value, ProviderError> {
-        let store = SecretStore::from_value(request)
-            .map_err(|_| bad_value("not a request to keep a secret"))?;
-        key_of(&store.key)?;
-        let field = field_of(&store.fields)?;
-        let written = self.timed(move |call| call.write(store, field))?;
-        SecretStored {
+    fn store(
+        &self,
+        key: &str,
+        fields: &SecretFields,
+        value: &str,
+        expect: Option<&str>,
+    ) -> Result<SecretStored, ProviderError> {
+        key_of(key)?;
+        let (key, field) = (key.to_owned(), field_of(fields)?);
+        let (value, expect) = (Secret::new(value.to_owned()), expect.map(str::to_owned));
+        let written = self.timed(move |call| call.write(key, field, &value, expect))?;
+        Ok(SecretStored {
             revision: written.revision,
-        }
-        .to_value_in(alloc)
-        .map_err(|_| internal("the answer could not be handed over"))
+        })
     }
 }
-
-impl SecretProviderOffers for GuacaraSecrets {}
 
 /// The variables a provider's program is started with: what finds programs and the user's folders. A Station's own
 /// environment can hold credentials, so nothing else of it is passed on.

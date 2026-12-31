@@ -121,7 +121,7 @@ fn a_secret_of_a_loadout_and_an_item_are_the_same_value() {
     let dir = tempfile::tempdir().unwrap();
     let registry = files(dir.path());
     let vault = vault_of(&registry, "a");
-    let secrets = SecretKeeper::new(Box::new(RegistrySecrets::new(vault.vault.clone()))).unwrap();
+    let secrets = SecretKeeper::of(RegistrySecrets::new(vault.vault.clone()));
     let none = SecretFields::default();
     secrets.store("key", &none, PLANTED, None).unwrap();
     let held = list(&vault);

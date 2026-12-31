@@ -6310,48 +6310,34 @@ impl SecretFields { pub fn new(&guatiao::Map) -> Result<Self, ValueError>; pub f
 
 ### Secret providers (`ai6::directorates::q::secret_kind`)
 
-A secret is read from a Guatiao provider of kind `ai6_secret`. `file`, `env` and `inline` are built
-in (`secret_kind::builtin`, registered by `Plugins` before any scan, so a library offering one of
-their IDs is skipped); others load through `[station.plugins]` like any provider. Slot order is the
-ABI; optional slots answer `GUATIAO_ERR_UNSUPPORTED` by default.
+A secret is read from a Guatiao provider of Guácara's kind `guacara_secrets` (`guacara_api::SecretProvider`). `file` and
+`env` are built in (`secret_kind::builtin`, registered by `Plugins` before any scan, so a library offering one of their IDs
+is skipped); others load through `[station.plugins]` like any provider. `inline` (a value in the reference) and `registry`
+are places without a kind. All are read through a `SecretKeeper`.
 
 ```rust
 pub const RESERVED_FIELDS: [&str; 15]; // provider, key, secret, env, green_ink, kinds, targets, moved_from, made_for, named_by, put_request, retired, remove_request, remove_attempts, remove_after
 pub const BUILT_IN: [&str; 3];         // file, env, inline
-#[guatiao::kind(name = "ai6_secret", wrapper)]
-// Beside it `impl SecretProviderOffers for Mine {}`; a provider passing calls on implements `SecretProviderWrapper` instead.
-pub trait SecretProvider: SecretProviderOffers + Send + Sync {
-    #[sensitive] fn read(&self, ask: &Value) -> Result<Value, ProviderError>;   // SecretAsk -> SecretRead
-    fn fields(&self) -> Result<Value, ProviderError>;   // JSON Schema of a secret's further fields; default none
-    #[sensitive] fn lease(&self, ask: &Value) -> Result<Value, ProviderError>;  // SecretLeaseAsk -> SecretLeased
-    fn revoke(&self, lease: &str) -> Result<(), ProviderError>;
-    #[sensitive] fn store(&self, request: &Value) -> Result<Value, ProviderError>; // SecretStore -> SecretStored;
-}                                       // GUATIAO_ERR_BUSY when it holds a revision other than `expect`
-// models (ToValue, FromValue, Schema; values are guatiao::Secret<String>, built in Alloc::wiping()):
-pub struct SecretAsk { key: String, fields: Map }
 pub struct SecretRead { value: Secret<String>, revision: Option<String> }
-pub struct SecretLeaseAsk { key: String, fields: Map, ttl_secs: f64, station: String, holder: String }
 pub struct SecretLeased { lease: String, value: Secret<String> }
-pub struct SecretStore { key: String, fields: Map, value: Secret<String>, expect: Option<String> }  // expect None: no check
 pub struct SecretStored { revision: Option<String> }
-pub struct SecretKeeper;   // a built provider with typed calls
+pub struct SecretKeeper;   // a place secrets are kept in; every call blocks, one to a provider at most 60 seconds
 impl SecretKeeper {
-    pub fn new(provider: Box<dyn SecretProvider>) -> Result<Self, String>;  // refuses a RESERVED_FIELDS field
+    pub fn new(provider: Box<dyn guacara_api::SecretProvider>) -> Self;     // `key`: the item's ID or exact title; one field, `field`
+    pub fn inline() -> Self;                                                // one field, `value`
     pub fn fields(&self) -> &[String];
-    pub fn check_fields(&self, fields: &SecretFields) -> Result<(), String>; // names an undeclared field
+    pub fn check_fields(&self, fields: &SecretFields) -> Result<(), String>; // names a field it does not take
     pub fn read(&self, key: &str, fields: &SecretFields) -> Result<SecretRead, ProviderError>;
-    pub fn lease(&self, key, fields, ttl_secs: f64, station, holder) -> Result<Option<SecretLeased>, ProviderError>; // None: does not lease
+    pub fn lease(&self, key, fields, ttl_secs: f64, holder) -> Result<Option<SecretLeased>, ProviderError>; // a check out; None: the item is not lent
     pub fn revoke(&self, lease: &str) -> Result<(), ProviderError>;
-    pub fn store(&self, key, fields, value: &str, expect: Option<&str>) -> Result<SecretStored, SecretStoreError>;
+    pub fn store(&self, key, fields, value: &str, expect: Option<&str>) -> Result<SecretStored, SecretStoreError>; // expect None: no check
 }
 pub enum SecretStoreError { Conflict, NotOffered, Failed(ProviderError) }   // #[non_exhaustive]
 // builtin: FileSecrets (config FileSecretsConfig { dir: Option<PathBuf> }; key a path, relative to
-// dir, one trailing newline dropped), EnvSecrets (key a variable), InlineSecrets (field `value`);
-// none takes another field; builtin::library is their local_providers! entry.
+// dir, one trailing newline dropped), EnvSecrets (key a variable); neither takes a field;
+// builtin::library is their local_providers! entry.
 // Account providers of the API-key kinds: `anthropic-api-key` is `coqui-acp-anthropic`'s (`anthropic_accounts`) and `openai-api-key` is `coqui-acp-openai`'s (`openai_accounts`), both linked in by `station::plugins`; `api-gateway` is `coqui-acp-gateway`'s (`api_gateway_accounts`), also linked in; `default_provider_of` names the one provider of each kind.
 // A Station reports each account provider's kinds (`providers::ProviderEntry::account_kinds`, `AccountKindEntry`: id, title, `settings` schema where a property marked `x-sensitive` is a credential, `form`, `provides`, `endpoints`, `key`, `renews`, `notices`, `logins`), read from `offers()`.
-// Loadable providers beside the Station: `ai6-secret-system` (`system`: Windows Credential Manager, the Linux
-// Secret Service) and `ai6-secret-bitwarden` (`bitwarden`: the `bw` CLI); each has its own API header.
 ```
 
 The Station builds one provider per `[secret_provider.<name>]` instance, or per provider named
@@ -8642,7 +8628,7 @@ Plugins::catalog() -> Vec<ProviderEntry>   // every loaded provider of every kin
 pub const PROVIDER_FORMAT, SETTINGS_FORMAT, FLAT_SETTINGS_FORMAT: &str;
 pub fn settings_of(format: &str) -> Option<(&str, Option<&str>)>;
 pub fn check_provider_settings(schema: &Value, definition: &Value, reports: &[(String, Vec<ProviderEntry>)]) -> Result<(), String>;
-pub const READS_SECRETS: [&str; 5];   // the kinds whose settings may name a secret in a credential's place: ai6_secret, ai6_source, host_exec, bohio_source, ai6_agent_handler
+pub const READS_SECRETS: [&str; 5];   // the kinds whose settings may name a secret in a credential's place: guacara_secrets, ai6_source, host_exec, bohio_source, ai6_agent_handler
 pub const BOHIO_SOURCE_KIND: &str;    // "bohio_source": in the catalog, each provider of one of Bohio's source kinds has it beside its own
 // The settings of each provider a record holds, whether or not it names the provider beside them (not an account's: `account_kind_schema`).
 pub fn each_settings(schema: &Value, record: &mut Value, visit: &mut dyn FnMut(HeldSettings<'_>));

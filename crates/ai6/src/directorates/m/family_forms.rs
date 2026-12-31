@@ -479,7 +479,7 @@ fn is_off(on: &bool) -> bool {
 #[map(deny_unknown_fields)]
 pub(crate) struct SecretProviderForm {
     /// The secret provider, from those the Stations report.
-    #[schema(title = "Provider", format = "provider:ai6_secret")]
+    #[schema(title = "Provider", format = "provider:guacara_secrets")]
     provider: String,
     /// For a provider that asks another machine: with no address in its settings, the Guácara on the Station's own machine is
     /// asked, and the secrets come from whatever answers there. Off, an address is needed.

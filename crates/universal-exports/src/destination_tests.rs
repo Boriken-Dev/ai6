@@ -142,7 +142,7 @@ pub(crate) async fn rig_over(roles: &str, location: Option<&str>, seals: bool) -
             "lost": {"$ref": "#/$defs/Nowhere"}
         }}}]});
     let secret = |id: &str| {
-        json!({"id": id, "name": id, "version": "0", "digest": "", "kinds": ["ai6_secret"],
+        json!({"id": id, "name": id, "version": "0", "digest": "", "kinds": ["guacara_secrets"],
         "schema": {"type": "object", "properties": {
             "unlock": {"type": "string", "x-sensitive": true},
             "second": {"type": "string", "x-sensitive": true},

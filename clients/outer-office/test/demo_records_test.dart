@@ -56,7 +56,10 @@ void main() {
     );
     final provider = demoRecords('secret_providers').single;
     expect(provider.definition['client_secret'], OoFormModel.redacted);
-    expect(demoProviders().find('ai6_secret', 'bitwarden')?.schema, isNotNull);
+    expect(
+      demoProviders().find('guacara_secrets', 'bitwarden')?.schema,
+      isNotNull,
+    );
   });
 
   testWidgets(

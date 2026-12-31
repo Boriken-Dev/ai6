@@ -121,13 +121,10 @@ class ProvidersReport {
   /// Providers whose schema is not the same on every host that has them.
   final List<String> differs;
 
-  /// The providers serving the Guatiao kind [kind], by ID. A Station uses one of Guácara's secret
-  /// providers (`guacara_secrets`) as one of its own kind.
+  /// The providers serving the Guatiao kind [kind], by ID.
   List<ReportedProvider> serving(String kind) => [
     for (final provider in providers)
-      if (provider.kinds.contains(kind) ||
-          (kind == 'ai6_secret' && provider.kinds.contains('guacara_secrets')))
-        provider,
+      if (provider.kinds.contains(kind)) provider,
   ]..sort((a, b) => a.id.compareTo(b.id));
 
   /// The provider [id] of [kind], when a host reports it.

@@ -313,7 +313,7 @@ impl Finder {
             if let Some(guard) = &self.guard {
                 provider = provider.guard(guard.clone());
             }
-            return Ok(Arc::new(SecretKeeper::new(Box::new(provider))?));
+            return Ok(Arc::new(SecretKeeper::of(provider)));
         }
         let instance = self.catalog.secret_providers().get(name);
         let (provider, settings) = match instance {
@@ -368,7 +368,7 @@ impl Finder {
                 .secret_instance(&provider, Some(&config), asks_here)
         }
         .map_err(|error| built_error(&provider, &error, self.plugins.config_schema(&provider)))?;
-        let keeper = Arc::new(SecretKeeper::new(built)?);
+        let keeper = Arc::new(built);
         self.built
             .lock()
             .map_err(|_| "the secret provider lock was poisoned".to_owned())?
