@@ -133,6 +133,10 @@ separately to each Station under the `global` scope key at start, wrapped for th
 sealed to; one it cannot open or wrap stays for another Station. The Registry holds only ciphertext
 and wraps.
 
+A value is also an **item** of a vault of Guácara's kind: it may have several fields (`username`, `password`, `file`, ...),
+a title, a kind and hosts, all encrypted together. A secret names the field it reads with `field` and reads the item's main
+one (a login's password) without it. A value that is one secret text stays that text.
+
 **Writing through the gateway.** The gateway holds no sealing key, so it cannot encrypt. `ai6ctl
 secret put NAME --scope S --stations a,b` (the value on standard input, never an argument), `rotate NAME`,
 `rotate-key SCOPE`, `grant SCOPE STATION`, `revoke SCOPE STATION` and `remove NAME --scope S` each send a

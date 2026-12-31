@@ -36,6 +36,8 @@ const NONCE_LEN: usize = 12;
 const KEY_LEN: usize = 32;
 const KEY_PREFIX: &str = "scope-key/";
 const VALUE_PREFIX: &str = "value/";
+/// What the record of who holds a value is named by (see [`super::registry_vault`]).
+pub(super) const HOLD_PREFIX: &str = "hold/";
 /// The term a value record carries: values are not signed, their key is what protects them.
 const VALUE_TERM: u64 = 0;
 
@@ -142,6 +144,16 @@ impl fmt::Debug for OpenedValue {
             .finish_non_exhaustive()
     }
 }
+
+/// A value as a vault finds it: what its record says, who can open it, and the value where this Station is one of them.
+pub(super) struct HeldValue {
+    pub(super) info: ValueInfo,
+    pub(super) members: BTreeSet<String>,
+    pub(super) value: Option<Zeroizing<String>>,
+}
+
+/// The key records a pass over many values has read, by scope.
+pub(super) type ReadKeys = BTreeMap<Scope, StoredKey>;
 
 /// A value's record, not its plaintext.
 #[derive(Debug, Clone, PartialEq)]
@@ -341,7 +353,7 @@ impl StoredValue {
 }
 
 /// A scope key's record, parsed: wraps by Station and the key IDs.
-struct StoredKey {
+pub(super) struct StoredKey {
     revision: u64,
     id: String,
     previous_id: Option<String>,
@@ -1096,34 +1108,134 @@ impl Vault {
             return Err(VaultError::WrongScope);
         }
         guard(&stored.scope)?;
-        let keys = match self.load_key(&stored.scope) {
-            Ok(keys) => keys,
-            Err(VaultError::NoScopeKey(_)) => return Err(VaultError::Unreadable),
-            Err(error) => return Err(error),
-        };
-        let key = if stored.key_id == keys.id {
-            self.current_key(&stored.scope, &keys)?
-        } else if keys.previous_id.as_deref() == Some(stored.key_id.as_str()) {
-            self.previous_key(&stored.scope, &keys)?
-        } else {
-            // The value is under a key the record no longer names: a rotation is writing.
-            self.current_key(&stored.scope, &keys)?;
-            return Err(VaultError::Stale);
-        };
-        let plain = decrypt(&key, name, &stored)?;
-        // Borrowed, so a plaintext that is not text is wiped with `plain` and not copied into an
-        // error.
-        let value = Zeroizing::new(
-            std::str::from_utf8(&plain)
-                .map_err(|_| VaultError::Unreadable)?
-                .to_owned(),
-        );
+        let keys = self.key_of(&stored)?;
+        let value = self.open_stored(name, &stored, &keys)?;
         Ok(OpenedValue {
             value,
             revision: stored.revision,
             scope: stored.scope,
             key_id: stored.key_id,
         })
+    }
+
+    /// The key record of the scope a value is in.
+    fn key_of(&self, stored: &StoredValue) -> Result<StoredKey, VaultError> {
+        match self.load_key(&stored.scope) {
+            Err(VaultError::NoScopeKey(_)) => Err(VaultError::Unreadable),
+            read => read,
+        }
+    }
+
+    fn open_stored(
+        &self,
+        name: &str,
+        stored: &StoredValue,
+        keys: &StoredKey,
+    ) -> Result<Zeroizing<String>, VaultError> {
+        let key = if stored.key_id == keys.id {
+            self.current_key(&stored.scope, keys)?
+        } else if keys.previous_id.as_deref() == Some(stored.key_id.as_str()) {
+            self.previous_key(&stored.scope, keys)?
+        } else {
+            // The value is under a key the record no longer names: a rotation is writing.
+            self.current_key(&stored.scope, keys)?;
+            return Err(VaultError::Stale);
+        };
+        let plain = decrypt(&key, name, stored)?;
+        // Borrowed, so a plaintext that is not text is wiped with `plain` and not copied into an
+        // error.
+        Ok(Zeroizing::new(
+            std::str::from_utf8(&plain)
+                .map_err(|_| VaultError::Unreadable)?
+                .to_owned(),
+        ))
+    }
+
+    /// The value `name` as it is found, opened where this Station is a member of its scope. `keys` holds the key records read
+    /// so far, for a pass over many values.
+    pub(super) fn held_value(
+        &self,
+        name: &str,
+        keys: &mut ReadKeys,
+    ) -> Result<Option<HeldValue>, VaultError> {
+        let label = value_name(name);
+        let Some(record) = self.registry.sealed_value(&label)? else {
+            return Ok(None);
+        };
+        self.marks
+            .accept(&label, VALUE_TERM, record.revision, None)?;
+        if is_gone(&record) {
+            return Ok(None);
+        }
+        let stored = StoredValue::parse(&record)?;
+        // A key read earlier in the pass may have been rotated since.
+        let known = |keys: &StoredKey| {
+            keys.id == stored.key_id || keys.previous_id.as_ref() == Some(&stored.key_id)
+        };
+        if !keys.get(&stored.scope).is_some_and(known) {
+            keys.insert(stored.scope.clone(), self.key_of(&stored)?);
+        }
+        let read = &keys[&stored.scope];
+        let value = match self.open_stored(name, &stored, read) {
+            Ok(value) => Some(value),
+            Err(VaultError::NotNamed) => None,
+            Err(error) => return Err(error),
+        };
+        Ok(Some(HeldValue {
+            members: read.current.keys().cloned().collect(),
+            value,
+            info: ValueInfo {
+                name: name.to_owned(),
+                scope: stored.scope,
+                key_id: stored.key_id,
+                revision: stored.revision,
+                written_at: record.written_at,
+            },
+        }))
+    }
+
+    /// The names of the values, in order, with no record read: one that was removed is among them.
+    pub(super) fn value_ids(&self) -> Result<Vec<String>, VaultError> {
+        let mut names: Vec<String> = self
+            .registry
+            .sealed_names_with_prefix(VALUE_PREFIX)?
+            .iter()
+            .filter_map(|name| name.strip_prefix(VALUE_PREFIX))
+            .map(str::to_owned)
+            .collect();
+        names.sort();
+        Ok(names)
+    }
+
+    /// The scopes that have a key, in order.
+    pub(super) fn scope_names(&self) -> Result<Vec<Scope>, VaultError> {
+        let names = self.registry.sealed_names_with_prefix(KEY_PREFIX)?;
+        let mut scopes = names
+            .iter()
+            .filter_map(|name| name.strip_prefix(KEY_PREFIX))
+            .filter_map(|name| Scope::parse(name).ok())
+            .collect::<Vec<_>>();
+        scopes.sort();
+        Ok(scopes)
+    }
+
+    /// The revision the value `name` is at, whether or not its record can be read.
+    pub(super) fn value_revision(&self, name: &str) -> Result<Option<u64>, VaultError> {
+        let record = self.registry.sealed_value(&value_name(name))?;
+        Ok(record
+            .filter(|record| !is_gone(record))
+            .map(|record| record.revision))
+    }
+
+    /// Removes the value `name` when it is at `revision`, whatever its scope, leaving a tombstone. No key is needed to take a
+    /// value away; who may is for the caller to have judged.
+    pub(super) fn remove_value_at(
+        &self,
+        name: &str,
+        revision: u64,
+        now: f64,
+    ) -> Result<(), VaultError> {
+        self.tombstone(name, revision, now)
     }
 
     /// Opens `name` with this Station's key and returns only its scope, revision, key ID and
@@ -1230,7 +1342,7 @@ impl Vault {
     pub fn migrate_legacy(&self, now: f64) -> Result<Vec<String>, VaultError> {
         let mut moved = Vec::new();
         for name in self.registry.sealed_revisions()?.into_keys() {
-            let reserved = ["login/", KEY_PREFIX, VALUE_PREFIX, "secret-"];
+            let reserved = ["login/", KEY_PREFIX, VALUE_PREFIX, HOLD_PREFIX, "secret-"];
             if reserved.iter().any(|prefix| name.starts_with(prefix)) {
                 continue;
             }

@@ -3857,7 +3857,7 @@ dependencies = [
 [[package]]
 name = "guacara"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/guacara?rev=2ad3a36d6a865d81857713521663714bddb6ef11#2ad3a36d6a865d81857713521663714bddb6ef11"
+source = "git+https://github.com/Boriken-Dev/guacara?rev=a0a5cef92a67d167cd8f82c3f263cafe0f5aa92a#a0a5cef92a67d167cd8f82c3f263cafe0f5aa92a"
 dependencies = [
  "coqui-syshttp",
  "coqui-transport",
@@ -3872,7 +3872,7 @@ dependencies = [
 [[package]]
 name = "guacara-api"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/guacara?rev=2ad3a36d6a865d81857713521663714bddb6ef11#2ad3a36d6a865d81857713521663714bddb6ef11"
+source = "git+https://github.com/Boriken-Dev/guacara?rev=a0a5cef92a67d167cd8f82c3f263cafe0f5aa92a#a0a5cef92a67d167cd8f82c3f263cafe0f5aa92a"
 dependencies = [
  "guatiao",
  "percent-encoding",
@@ -3881,7 +3881,7 @@ dependencies = [
 [[package]]
 name = "guacara-secrets-memory"
 version = "0.0.0"
-source = "git+https://github.com/Boriken-Dev/guacara?rev=2ad3a36d6a865d81857713521663714bddb6ef11#2ad3a36d6a865d81857713521663714bddb6ef11"
+source = "git+https://github.com/Boriken-Dev/guacara?rev=a0a5cef92a67d167cd8f82c3f263cafe0f5aa92a#a0a5cef92a67d167cd8f82c3f263cafe0f5aa92a"
 dependencies = [
  "guacara-api",
 ]
