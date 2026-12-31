@@ -723,7 +723,7 @@ async fn products_say_what_the_run_waits_for_to_who_may_read_the_mission() {
     registry
         .submit_brief(
             &serde_json::from_value(
-                json!({"title": "T", "body": "B", "id": "G-1", "operation": "G"}),
+                json!({"title": "T", "body": "B", "id": "G-1", "mission_id": "G-1", "operation": "G"}),
             )
             .unwrap(),
         )
@@ -746,12 +746,10 @@ async fn products_say_what_the_run_waits_for_to_who_may_read_the_mission() {
         .unwrap();
     let reader = fixture.served.viewer.clone();
     let path = "/v1/missions/G-1/products";
-    let product: Value = fixture
-        .request(&reader, Method::GET, path, None)
-        .await
-        .json()
-        .await
-        .unwrap();
+    let answer = fixture.request(&reader, Method::GET, path, None).await;
+    let (status, text) = (answer.status(), answer.text().await.unwrap());
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let product: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(product["run"]["wait"]["kind"], "check", "{product}");
     assert_eq!(product["run"]["wait"]["by"], "person", "{product}");
     assert_eq!(product["run"].get("final_report_untrusted"), None);
