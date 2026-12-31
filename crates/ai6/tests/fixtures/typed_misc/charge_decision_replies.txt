@@ -4,6 +4,7 @@
   {
     "mission": "G-3",
     "handle": "G-3.1.1",
+    "operation": "G",
     "number": 1,
     "state": "working",
     "agent": "007",
@@ -13,6 +14,7 @@
   {
     "mission": "manual--G-1",
     "handle": "manual--G-1.1.1",
+    "operation": "G",
     "number": 1,
     "state": "verifying",
     "agent": "007",
@@ -22,6 +24,7 @@
   {
     "mission": "manual--G-2",
     "handle": "manual--G-2.1.1",
+    "operation": "G",
     "number": 1,
     "state": "verifying",
     "agent": "007",
@@ -33,6 +36,7 @@
 == detail
 <ai6-data tool="mission_detail">
 {
+  "operation": "G",
   "mission": "manual--G-1",
   "handle": "manual--G-1.1.1",
   "number": 1,
@@ -88,6 +92,7 @@
 == detail decided
 <ai6-data tool="mission_detail">
 {
+  "operation": "G",
   "mission": "manual--G-1",
   "handle": "manual--G-1.1.1",
   "number": 1,
@@ -133,6 +138,7 @@
 == detail recommended
 <ai6-data tool="mission_detail">
 {
+  "operation": "G",
   "mission": "manual--G-2",
   "handle": "manual--G-2.1.1",
   "number": 1,
@@ -179,6 +185,7 @@
 [
   {
     "report": "src-9caf2b02a4321970b5be9a02578f76c5",
+    "operation": "G",
     "source": "github",
     "item": "o/r#1",
     "url": "https://example.invalid/1",
@@ -190,6 +197,7 @@
   },
   {
     "report": "src-79e548568cc4b644defc28f39b3a1b5a",
+    "operation": "G",
     "source": "github",
     "item": "o/r#2",
     "url": "https://example.invalid/1",
@@ -205,6 +213,7 @@
 <ai6-data tool="source_item">
 {
   "report": "src-9caf2b02a4321970b5be9a02578f76c5",
+  "operation": "G",
   "source": "github",
   "item": "o/r#1",
   "url": "https://example.invalid/1",
@@ -231,6 +240,7 @@
 <ai6-data tool="source_item">
 {
   "report": "src-79e548568cc4b644defc28f39b3a1b5a",
+  "operation": "G",
   "source": "github",
   "item": "o/r#2",
   "url": "https://example.invalid/1",

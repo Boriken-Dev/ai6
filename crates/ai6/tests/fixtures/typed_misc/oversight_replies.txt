@@ -124,7 +124,8 @@
       "kind": "merge",
       "target": "PR 2",
       "requested_at": "<masked>",
-      "expires_at": "<masked>"
+      "expires_at": "<masked>",
+      "operation": "G"
     }
   ]
 }
@@ -142,6 +143,7 @@
       "target": "PR 1",
       "requested_at": "<masked>",
       "expires_at": "<masked>",
+      "operation": "G",
       "decision": "approved",
       "signer": "alice",
       "at": 10.0
@@ -154,6 +156,7 @@
       "target": "PR 2",
       "requested_at": "<masked>",
       "expires_at": "<masked>",
+      "operation": "G",
       "decision": null
     }
   ]
