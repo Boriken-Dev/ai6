@@ -192,6 +192,7 @@
       "state": "queued",
       "failures": 1,
       "retry_in_secs": 5.0,
+      "needs_person": false,
       "waiting": null
     }
   ],
