@@ -1,21 +1,24 @@
-// Files the web app would otherwise fetch from a CDN, listed in `tool/cdn_files.json` for
-// each engine it names in `engine_revisions`. An engine's own files are those under
-// `/flutter-canvaskit/<revision>/`; the fallback fonts serve every engine listed.
+// Files the web app would otherwise fetch from a CDN. The engine's own, those under
+// `/flutter-canvaskit/<revision>/`, are listed in `tool/cdn_files.json` for each engine it
+// names in `engine_revisions`. The fallback fonts, which serve every engine, are
+// `caney:fonts`' to place, each held to its line of `tool/fonts.sha256`.
 //
 //   dart run tool/cdn_files.dart fill [--deps DIR] [--web build/web]
-//     Puts every file the web build serves itself (the Noto fallback fonts) into the build,
-//     each checked against its SHA-256, and checks the build's own engine files against
-//     its engine's entry; a build of an engine not listed is warned about. Run it after
-//     `flutter build web`. With --deps, files come from DIR/cdn/<host>/<path> (a checkout
-//     of the repository's `deps` branch); otherwise they are downloaded.
+//     Checks the build's own engine files against its engine's entry (a build of an engine
+//     not listed is warned about) and has `caney:fonts` put the fallback fonts into the
+//     build. Run it after `flutter build web`. With --deps, the fonts come from DIR/cdn
+//     (a checkout of the repository's `deps` branch); otherwise they are downloaded.
 //   dart run tool/cdn_files.dart mirror --out DIR [--deps DIR]
-//     Writes every listed file to DIR/<host>/<path>: the `cdn/` directory of `deps`.
-//   dart run tool/cdn_files.dart update --sdk FLUTTER_SDK [--web build/web] [--extra FILE]
-//     Rebuilds the list for the SDK's engine alone: its fallback fonts, the engine files of
-//     the build, and the URLs in FILE (one per line), downloading each once to hash it.
-//   dart run tool/cdn_files.dart add --sdk FLUTTER_SDK [--web build/web] [--extra FILE]
-//     As update, keeping the other engines listed: the files of the SDK's engine are
+//     Writes every file of both lists to DIR/<host>/<path>: the `cdn/` directory of `deps`.
+//   dart run tool/cdn_files.dart update [--web build/web] [--extra FILE]
+//     Rebuilds the list for the build's engine alone: the engine files of the build, and the
+//     URLs in FILE (one per line), downloading each once to hash it.
+//   dart run tool/cdn_files.dart add [--web build/web] [--extra FILE]
+//     As update, keeping the other engines listed: the files of the build's engine are
 //     replaced, and only those not listed yet are downloaded.
+//
+// After a Flutter update the fonts' list is written anew, and its diff is the review:
+//   dart run caney:fonts --to build/web --digests tool/fonts.sha256 --write-digests --yes
 
 import 'dart:async';
 import 'dart:convert';
@@ -26,9 +29,8 @@ import 'package:crypto/crypto.dart';
 
 const manifestPath = 'tool/cdn_files.json';
 
-/// Where the default build serves the fallback fonts; `web/flutter_bootstrap.js` names the
-/// same base.
-const fallbackBase = 'assets/fonts/fallback/';
+/// The fallback fonts' SHA-256s, as `sha256sum` writes them.
+const fontsList = 'tool/fonts.sha256';
 
 const fontsHost = 'fonts.gstatic.com';
 const engineHost = 'www.gstatic.com';
@@ -51,10 +53,7 @@ Future<void> main(List<String> arguments) async {
         if (out == null) return usage();
         await mirror(out: out, deps: options['deps']);
       case 'update' || 'add':
-        final sdk = options['sdk'];
-        if (sdk == null) return usage();
         await update(
-          sdk: sdk,
           web: options['web'] ?? 'build/web',
           extra: options['extra'],
           keepOthers: arguments.first == 'add',
@@ -74,8 +73,7 @@ void usage() {
   stderr.writeln(
     'usage: dart run tool/cdn_files.dart fill [--deps DIR] [--web DIR]\n'
     '       dart run tool/cdn_files.dart mirror --out DIR [--deps DIR]\n'
-    '       dart run tool/cdn_files.dart update|add --sdk FLUTTER_SDK [--web DIR] '
-    '[--extra FILE]',
+    '       dart run tool/cdn_files.dart update|add [--web DIR] [--extra FILE]',
   );
   exitCode = 64;
 }
@@ -90,8 +88,7 @@ class NotServed extends CdnFileError {
   NotServed(super.message);
 }
 
-/// One file a CDN serves: where it lives there, its digest and size, its licence, and
-/// where the web build serves it (null when the build already holds it, or never needs it).
+/// One file a CDN serves: where it lives there, its digest and size, and its licence.
 class CdnFile {
   CdnFile({
     required this.host,
@@ -99,7 +96,6 @@ class CdnFile {
     required this.sha256,
     required this.bytes,
     required this.licence,
-    this.serve,
   });
 
   factory CdnFile.fromJson(Map<String, dynamic> json) => CdnFile(
@@ -108,7 +104,6 @@ class CdnFile {
     sha256: json['sha256'] as String,
     bytes: json['bytes'] as int,
     licence: json['licence'] as String,
-    serve: json['serve'] as String?,
   );
 
   final String host;
@@ -116,7 +111,6 @@ class CdnFile {
   final String sha256;
   final int bytes;
   final String licence;
-  final String? serve;
 
   Uri get url => Uri.https(host, path);
 
@@ -126,7 +120,6 @@ class CdnFile {
     'sha256': sha256,
     'bytes': bytes,
     'licence': licence,
-    'serve': ?serve,
   };
 }
 
@@ -242,21 +235,38 @@ Future<void> pool<T>(
   await Future.wait([for (var i = 0; i < width; i++) worker()]);
 }
 
+/// Has `caney:fonts` put the fallback fonts into [web], from [deps] when given.
+Future<void> placeFonts(String web, String? deps) async {
+  final process = await Process.start(Platform.resolvedExecutable, [
+    'run',
+    'caney:fonts',
+    '--to',
+    web,
+    if (deps != null) ...['--from', '$deps/cdn/$fontsHost/s'],
+    '--digests',
+    fontsList,
+    '--yes',
+  ], mode: ProcessStartMode.inheritStdio);
+  if (await process.exitCode != 0) {
+    throw CdnFileError('caney:fonts did not place every font (above).');
+  }
+}
+
 Future<void> fill({
   required String web,
   String? deps,
   String manifestFile = manifestPath,
   void Function(String) warn = _warn,
+  Future<void> Function(String web, String? deps) fonts = placeFonts,
 }) async {
   final manifest = Manifest.read(manifestFile);
   final revision = buildEngineRevision(web);
-  // An engine not listed still serves its own CanvasKit; only fonts it added since the
-  // list was made would be missing, so the build goes on and says so.
+  // An engine not listed still serves its own CanvasKit, so the build goes on and says so.
   final listed = manifest.engineRevisions.contains(revision);
   if (!listed) {
     warn(
       'warning: the build is engine $revision, which $manifestFile does not list '
-      '(${manifest.engineRevisions.join(', ')}); run the add command for this SDK.',
+      '(${manifest.engineRevisions.join(', ')}); run the add command for this build.',
     );
   }
   final engineFiles = listed
@@ -280,34 +290,36 @@ Future<void> fill({
       );
     }
   }
-  final served = manifest.files.where((file) => file.serve != null).toList();
-  var bytes = 0;
-  await pool(served, (file) async {
-    final target = File('$web/${file.serve}');
-    await target.parent.create(recursive: true);
-    await target.writeAsBytes(await obtain(file, deps));
-    bytes += file.bytes;
-  });
-  stdout.writeln(
-    'Placed ${served.length} files (${(bytes / 1048576).toStringAsFixed(1)} MiB) '
-    'under $web/$fallbackBase; ${engineFiles.length} engine files match.',
-  );
+  stdout.writeln('${engineFiles.length} engine files match.');
+  await fonts(web, deps);
 }
 
 void _warn(String message) => stderr.writeln(message);
 
+/// The fallback fonts [list] names, as files of their host.
+List<CdnFile> fontFiles([String list = fontsList]) => [
+  for (final line in File(list).readAsLinesSync())
+    if (line.trim().split('  ') case [final digest, final path])
+      CdnFile(
+        host: fontsHost,
+        path: '/s/$path',
+        sha256: digest,
+        bytes: 0,
+        licence: 'OFL-1.1',
+      ),
+];
+
 Future<void> mirror({required String out, String? deps}) async {
-  final manifest = Manifest.read();
-  await pool(manifest.files, (file) async {
+  final files = [...Manifest.read().files, ...fontFiles()];
+  await pool(files, (file) async {
     final target = File('$out/${file.host}${file.path}');
     await target.parent.create(recursive: true);
     await target.writeAsBytes(await obtain(file, deps));
   });
-  stdout.writeln('Mirrored ${manifest.files.length} files into $out.');
+  stdout.writeln('Mirrored ${files.length} files into $out.');
 }
 
 Future<void> update({
-  required String sdk,
   required String web,
   String? extra,
   bool keepOthers = false,
@@ -320,20 +332,7 @@ Future<void> update({
     for (final file in listed.files)
       if (!ownFiles.contains(file)) file,
   ];
-  final source = File(
-    '$sdk/engine/src/flutter/lib/web_ui/lib/src/engine/font_fallback_data.dart',
-  );
-  if (!source.existsSync()) {
-    throw CdnFileError(
-      '${source.path} is missing: --sdk names a Flutter checkout.',
-    );
-  }
-  final fonts = RegExp(
-    r"'([a-z0-9]+/v[0-9]+/[A-Za-z0-9_\-.]+\.(?:woff2|ttf|otf))'",
-  ).allMatches(source.readAsStringSync()).map((match) => match.group(1)!);
-  final wanted = <(String, String, String, String?)>[
-    for (final font in {...fonts})
-      (fontsHost, '/s/$font', 'OFL-1.1', '$fallbackBase$font'),
+  final wanted = <(String, String, String)>[
     for (final entity in Directory('$web/canvaskit').listSync(recursive: true))
       if (entity is File)
         (
@@ -341,7 +340,6 @@ Future<void> update({
           '/flutter-canvaskit/$revision/'
               '${entity.path.substring('$web/canvaskit/'.length).replaceAll(r'\', '/')}',
           'BSD-3-Clause',
-          null,
         ),
     if (extra != null)
       for (final line in File(extra).readAsLinesSync())
@@ -350,14 +348,13 @@ Future<void> update({
             Uri.parse(line.trim()).host,
             Uri.parse(line.trim()).path,
             'see host',
-            null,
           ),
   ];
   final seen = {for (final file in kept) '${file.host}${file.path}'};
   final skipped = <String>[];
   final files = [...kept];
   await pool(wanted, (entry) async {
-    final (host, path, licence, serve) = entry;
+    final (host, path, licence) = entry;
     if (!seen.add('$host$path')) return;
     final List<int> bytes;
     try {
@@ -377,7 +374,6 @@ Future<void> update({
         sha256: sha256.convert(bytes).toString(),
         bytes: bytes.length,
         licence: licence,
-        serve: serve,
       ),
     );
   });

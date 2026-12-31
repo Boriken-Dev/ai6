@@ -511,33 +511,31 @@ picture and stands still): its graph and circles were measured from the AI6 bran
 which it replaces, and its label, `wallpaper-label.svg`, is outlined from Roboto, so no font is
 involved. It is crisp once the window rests, and the label is left out where it would not fit whole.
 
-The fallback fonts are the 727 Noto files the Flutter web engine can ask for (SIL Open
-Font License 1.1, `assets/fonts/LICENSE-Noto.txt`, on the licence page of the web app):
-34.4 MiB in all, of which Chinese (simplified, traditional and Hong Kong), Japanese and
-Korean are 25.3 MiB, Noto Color Emoji 2.0 MiB and every other script 7.1 MiB (Noto Sans
-for Latin, Greek and Cyrillic 0.2 MiB, Arabic 64 KiB, Hebrew 21 KiB, Devanagari 63 KiB,
-Thai 21 KiB). The engine fetches a file only when the text needs one of its characters;
-CJK comes in slices of about 60 KiB, emoji in ten of about 200 KiB.
+The fallback fonts are the 728 files the Flutter web engine can ask for: the Noto families
+(SIL Open Font License 1.1, `licences/Noto fonts.txt`) and one Roboto. Chinese, Japanese and
+Korean are most of their 36 MB. The engine fetches a file only when the text needs one of its
+characters; CJK comes in slices of about 60 KiB, emoji in ten of about 200 KiB.
 
-They are not in this repository. `tool/cdn_files.json` lists every file the web app would
-otherwise take from a CDN, with its host, path, size, SHA-256 and licence, for each Flutter
-engine in its `engine_revisions`: an engine's own files are those under
-`/flutter-canvaskit/<revision>/`, and the fonts serve them all. It lists the engine
-`tools/sdk/sdk.lock` names, and may list others, such as that of a vendored SDK.
-`tool/cdn_files.dart` fetches them:
+They are not in this repository. `tool/fonts.sha256` lists each with its SHA-256, and
+`dart run caney:fonts` places them. `tool/cdn_files.json` lists the engine's own files for each
+Flutter engine in its `engine_revisions`, those under `/flutter-canvaskit/<revision>/`: the
+engine `tools/sdk/sdk.lock` names, and maybe others, such as that of a vendored SDK.
 
-- `dart run tool/cdn_files.dart fill [--deps DEPS] [--web build/web]` puts the fonts into
-  the build and checks the build's engine files against its engine's entry. A build of an
-  engine the list does not name gets the fonts and a warning, with no engine check. With
-  `--deps`, a checkout of this repository's `deps` branch, it reads `DEPS/cdn/` and needs
-  no network; otherwise it downloads from `fonts.gstatic.com`. A file whose SHA-256 differs
-  from the list stops it.
-- `dart run tool/cdn_files.dart mirror --out DIR` writes every listed file to
+- `dart run tool/cdn_files.dart fill [--deps DEPS] [--web build/web]` checks the build's engine
+  files against its engine's entry and puts the fonts into the build, each held to its digest.
+  A build of an engine the list does not name gets the fonts and a warning, with no engine
+  check. With `--deps`, a checkout of this repository's `deps` branch, the fonts come from
+  `DEPS/cdn/` and no network is needed; otherwise they come from `fonts.gstatic.com`.
+- `dart run tool/cdn_files.dart mirror --out DIR` writes every file of both lists to
   `DIR/<host>/<path>`, which is how `deps` keeps its `cdn/`.
-- `dart run tool/cdn_files.dart update --sdk FLUTTER_SDK` rebuilds the list for one
-  Flutter engine, after `flutter build web`, from the engine's own fallback font table and
-  the build's `canvaskit/` files; `add` in its place keeps the other engines listed and
-  downloads only what the list does not have yet.
+- After a Flutter update, `dart run tool/cdn_files.dart update`, after `flutter build web`,
+  rebuilds the engine's list (`add` in its place keeps the other engines), and
+  `dart run caney:fonts --to build/web --digests tool/fonts.sha256 --write-digests --yes`
+  writes the fonts' list anew; its diff is the review.
+
+The licence page names the crates of the native libraries and of the web build's module, and the
+fonts, from `assets/native_notices.txt`. `dart run tool/native_notices.dart` writes it from the
+Guatiao revision `pubspec.lock` pins and the texts in `licences/`: run it when either changes.
 
 A web deployment may opt in with `[oo.assets] cdn` in the public `ai6.cfg` beside `index.html`,
 read by `web/flutter_bootstrap.js` before the engine starts:

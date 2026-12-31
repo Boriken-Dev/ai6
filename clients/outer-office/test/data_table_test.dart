@@ -233,7 +233,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('acp')));
     await tester.pumpAndSettle();
     expect(listedRows(tester), ['007', '0011', '006']);
-    expect(routes.last['handler'], 'claude,acp');
+    expect(routes.last['handler'], 'acp,claude');
     expect(find.text('3 of 4 agents'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('claude')));

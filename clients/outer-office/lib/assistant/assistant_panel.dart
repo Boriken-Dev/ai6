@@ -13,6 +13,7 @@ import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart'
         ChatTranscriptState,
         Composer,
         MessageBox;
+import 'package:caney/pictures.dart' show PictureRow;
 import 'package:caney/shell.dart' show ShellMenuItem, ToolButton, ToolMenu;
 import 'package:caney/window_files.dart'
     show
@@ -269,6 +270,10 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   ComposerImages? _ownImages;
 
+  /// The pictures being made ready, one call after another.
+  Future<void> _adds = Future.value();
+  int _addsLeft = 0;
+
   /// What the person is told of the files they gave that were not taken (a file that is no
   /// picture, a chooser a browser would not open), shown above the composer until they add
   /// more, dismiss it or send.
@@ -369,11 +374,20 @@ class _AssistantPanelState extends State<AssistantPanel> {
     super.dispose();
   }
 
-  /// Adds the pictures among [files], by their first bytes, and names the files that are none.
-  Future<void> _add(List<WindowFile> files) async {
-    final found = await imagesAmong(files);
-    _pictures.addAll(found.images);
-    if (mounted) setState(() => _notice = refusedImagesNotice(found.refused));
+  /// Adds the pictures among [files], in the order they were given, and names the other files.
+  Future<void> _add(List<WindowFile> files) {
+    final pictures = _pictures;
+    _addsLeft++;
+    return _adds = _adds.then((_) async {
+      final found = await imagesToSend(files);
+      _addsLeft--;
+      // A panel gone took its own pictures with it; the chat's outlast it.
+      if (!mounted && widget.images == null) return;
+      pictures.addAll(found.images);
+      if (mounted) {
+        setState(() => _notice = refusedImagesNotice(context, found.refused));
+      }
+    });
   }
 
   /// Adds the pictures the clipboard holds, read in the click that asked for them: a browser lets
@@ -442,6 +456,15 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   void _send() {
+    // A message goes with the pictures still being made ready for it.
+    if (_addsLeft > 0) {
+      unawaited(
+        _adds.then((_) {
+          if (mounted) _send();
+        }),
+      );
+      return;
+    }
     final text = _message.text;
     final agents = widget.ownAgents;
     if (text.trim().isEmpty ||
@@ -1009,21 +1032,17 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                   12,
                                   0,
                                 ),
-                                child: Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
+                                child: PictureRow(
+                                  key: const ValueKey('composer-images'),
+                                  pictures: [
                                     for (final (index, image)
                                         in _pictures.images.indexed)
-                                      ImageThumbnail(
-                                        key: ValueKey('composer-image-$index'),
-                                        image: MemoryImage(image.bytes),
-                                        label: 'Image ${index + 1}',
-                                        size: 64,
-                                        onRemove: () =>
-                                            _pictures.removeAt(index),
+                                      (
+                                        name: 'Image ${index + 1}',
+                                        bytes: image.bytes,
                                       ),
                                   ],
+                                  onRemove: _pictures.removeAt,
                                 ),
                               ),
                             ),

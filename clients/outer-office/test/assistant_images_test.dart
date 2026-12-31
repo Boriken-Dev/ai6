@@ -1,5 +1,8 @@
 import 'dart:convert';
+import 'dart:ui' as ui;
 
+// ignore: deprecated_member_use
+import 'package:caney/pictures.dart' show PictureUnfit;
 // ignore: deprecated_member_use
 import 'package:caney/window_files.dart';
 import 'package:flutter/services.dart';
@@ -97,6 +100,9 @@ AssistantController _controller(WidgetTester tester, FakeChannel channel) {
 
 Widget _app(Widget panel) => MaterialApp(home: Scaffold(body: panel));
 
+/// The thumbnail of the [n]th picture of the message being written.
+Finder thumbnail(int n) => find.bySemanticsLabel('Show Image $n larger');
+
 /// Pasted into the chat, as caney's paste area gives it.
 void paste(WidgetTester tester, List<WindowFile> files) =>
     tester.widget<FilePasteArea>(find.byType(FilePasteArea)).onFiles(files);
@@ -136,22 +142,56 @@ Future<(FakeChannel, FakePicker)> showPanel(
 }
 
 void main() {
-  test('only the four formats are taken, by their bytes', () {
-    expect(mediaTypeOf(png), 'image/png');
-    expect(
-      mediaTypeOf(Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0])),
-      'image/jpeg',
-    );
-    expect(mediaTypeOf(ascii.encode('GIF89a')), 'image/gif');
-    expect(
-      mediaTypeOf(ascii.encode('RIFF\x00\x00\x00\x00WEBPVP8 ')),
-      'image/webp',
-    );
-    expect(
-      mediaTypeOf(ascii.encode('<svg xmlns="http://www.w3.org/2000/svg"/>')),
-      isNull,
-    );
-    expect(mediaTypeOf(ascii.encode('%PDF-1.7')), isNull);
+  test(
+    'a picture is sent without its text chunks, and only pictures are',
+    () async {
+      // A chunk naming where the picture was taken, before the end chunk.
+      final chunk = [
+        0,
+        0,
+        0,
+        7,
+        ...ascii.encode('tEXt'),
+        ...ascii.encode('GPS\u0000lat'),
+        0,
+        0,
+        0,
+        0,
+      ];
+      final tagged = Uint8List.fromList([
+        ...png.sublist(0, png.length - 12),
+        ...chunk,
+        ...png.sublist(png.length - 12),
+      ]);
+      final found = await imagesToSend([
+        FakeFile('20261231_home.png', tagged),
+        FakeFile('plan.pdf', ascii.encode('%PDF-1.7')),
+      ]);
+      expect(found.images.single.mediaType, 'image/png');
+      expect(found.images.single.bytes, png);
+      expect(found.refused, [
+        (name: 'plan.pdf', why: PictureUnfit.notAPicture),
+      ]);
+    },
+  );
+
+  testWidgets('a picture over the edge is scaled down before it is sent', (
+    tester,
+  ) async {
+    final found = await tester.runAsync(() async {
+      final recorder = ui.PictureRecorder();
+      ui.Canvas(recorder).drawRect(
+        const ui.Rect.fromLTWH(0, 0, 3000, 100),
+        ui.Paint()..color = const ui.Color(0xff336699),
+      );
+      final drawn = await recorder.endRecording().toImage(3000, 100);
+      final data = await drawn.toByteData(format: ui.ImageByteFormat.png);
+      drawn.dispose();
+      return imagesToSend([FakeFile('wide.png', data!.buffer.asUint8List())]);
+    });
+    final sent = ByteData.sublistView(found!.images.single.bytes);
+    // The width in a PNG's header.
+    expect(sent.getUint32(16), 2048);
   });
 
   testWidgets(
@@ -160,18 +200,15 @@ void main() {
       final (channel, _) = await showPanel(tester);
       paste(tester, [FakeFile('shot.png', png)]);
       await tester.pumpAndSettle();
-      expect(find.bySemanticsLabel('Image 1, enlarge'), findsOneWidget);
+      expect(thumbnail(1), findsOneWidget);
 
-      await tester.tap(find.byKey(const ValueKey('composer-image-0')));
+      await tester.tap(thumbnail(1));
       await tester.pumpAndSettle();
-      final viewer = find.byKey(const ValueKey('image-viewer'));
-      expect(viewer, findsOneWidget);
-      final zoom = tester.widget<InteractiveViewer>(viewer);
-      expect(zoom.scaleEnabled && zoom.panEnabled && zoom.maxScale > 1, isTrue);
-      expect(find.bySemanticsLabel('Image 1, enlarged'), findsOneWidget);
+      final large = find.text('Image 1');
+      expect(large, findsOneWidget);
       await tester.tap(find.byTooltip('Close'));
       await tester.pumpAndSettle();
-      expect(viewer, findsNothing);
+      expect(large, findsNothing);
 
       await tester.enterText(find.byType(TextField), 'What is wrong here?');
       await tester.tap(find.byTooltip('Send'));
@@ -181,11 +218,7 @@ void main() {
       expect(sent['images'], [
         {'media_type': 'image/png', 'data': base64Encode(png)},
       ]);
-      expect(
-        find.bySemanticsLabel('Image 1, enlarge'),
-        findsNothing,
-        reason: 'sent',
-      );
+      expect(thumbnail(1), findsNothing, reason: 'sent');
     },
   );
 
@@ -361,10 +394,11 @@ void main() {
       });
       await tester.pumpAndSettle();
       expect(asked, ['abc']);
-      expect(find.byType(ImageThumbnail), findsOneWidget);
-      await tester.tap(find.byType(ImageThumbnail));
+      final stored = find.bySemanticsLabel('Show Your image 1 larger');
+      expect(stored, findsOneWidget);
+      await tester.tap(stored);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('image-viewer')), findsOneWidget);
+      expect(find.byTooltip('Close'), findsOneWidget);
     },
   );
 
@@ -393,12 +427,12 @@ void main() {
         await tester.pumpAndSettle();
         expect(
           find.text(
-            'plan.pdf is not a PNG, JPEG, WebP or GIF picture, so it was not added.',
+            'plan.pdf is not a picture that can be read, so it was not added.',
           ),
           findsOneWidget,
         );
-        expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
-        expect(find.byKey(const ValueKey('composer-image-1')), findsNothing);
+        expect(thumbnail(1), findsOneWidget);
+        expect(thumbnail(2), findsNothing);
         // Shown in the panel itself, which needs no scaffold, until it is dismissed.
         expect(find.byKey(const ValueKey('images-notice')), findsOneWidget);
         await tester.tap(find.byTooltip('Dismiss'));
@@ -412,7 +446,7 @@ void main() {
       paste(tester, [FakeFile('broken.png', png, fails: true)]);
       await tester.pumpAndSettle();
       expect(find.textContaining('broken.png is not'), findsOneWidget);
-      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+      expect(thumbnail(1), findsNothing);
     });
 
     testWidgets('several refused files are named in one note', (tester) async {
@@ -423,7 +457,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.text(
-          'a, b, c and 2 more are not PNG, JPEG, WebP or GIF pictures, so they were not added.',
+          'a, b, c and 2 more are not pictures that can be read, so they were not added.',
         ),
         findsOneWidget,
       );
@@ -435,7 +469,7 @@ void main() {
       final (channel, _) = await showPanel(tester);
       drop(tester, [FakeFile('shot.png', png)]);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      expect(thumbnail(1), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'Look.');
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
@@ -497,7 +531,7 @@ void main() {
           picker.accepts.single,
           containsAll(['image/png', '.jpg', '.webp']),
         );
-        expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+        expect(thumbnail(1), findsOneWidget);
       },
     );
 
@@ -517,7 +551,7 @@ void main() {
           isTrue,
           reason: 'as the paste key reads it',
         );
-        expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+        expect(thumbnail(1), findsOneWidget);
       },
     );
 
@@ -533,7 +567,7 @@ void main() {
         find.text('The clipboard holds no picture to add.'),
         findsOneWidget,
       );
-      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+      expect(thumbnail(1), findsNothing);
     });
 
     testWidgets('a chat that takes no images offers no Paste', (tester) async {
@@ -554,7 +588,7 @@ void main() {
         find.textContaining('did not open the file chooser'),
         findsOneWidget,
       );
-      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+      expect(thumbnail(1), findsNothing);
     });
 
     testWidgets('a chooser closed with nothing chosen says nothing', (
@@ -600,22 +634,22 @@ void main() {
       await tester.pumpAndSettle();
       paste(tester, [FakeFile('shot.png', png)]);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      expect(thumbnail(1), findsOneWidget);
 
       // The chat moves into its window: a new panel over the same draft.
       await tester.pumpWidget(const SizedBox());
       await showIn(tester, 'window', controller, images);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      expect(thumbnail(1), findsOneWidget);
       paste(tester, [FakeFile('second.png', png)]);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-1')), findsOneWidget);
+      expect(thumbnail(2), findsOneWidget);
 
       // And back: both are still there, and sending takes them.
       await tester.pumpWidget(const SizedBox());
       await showIn(tester, 'page', controller, images);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-1')), findsOneWidget);
+      expect(thumbnail(2), findsOneWidget);
       await tester.enterText(find.byType(TextField), 'Both.');
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
@@ -652,12 +686,12 @@ void main() {
           ),
         ),
       );
-      images.addAll([OutgoingImage.sniff(png)!]);
+      images.addAll([OutgoingImage('image/png', png)]);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-0')), findsNWidgets(2));
+      expect(thumbnail(1), findsNWidgets(2));
       await tester.tap(find.byTooltip('Remove Image 1').first);
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+      expect(thumbnail(1), findsNothing);
     });
   });
 
@@ -670,7 +704,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Look at this.');
       await tester.tap(find.byTooltip('Send'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+      expect(thumbnail(1), findsNothing);
 
       paste(tester, [FakeFile('later.png', png)]);
       await tester.pumpAndSettle();
@@ -682,8 +716,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Look at this.'), findsOneWidget);
-      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
-      expect(find.byKey(const ValueKey('composer-image-1')), findsOneWidget);
+      expect(thumbnail(1), findsOneWidget);
+      expect(thumbnail(2), findsOneWidget);
       expect(find.textContaining('Not sent'), findsOneWidget);
     });
 
@@ -718,11 +752,11 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await tester.pumpWidget(panel('window'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+      expect(thumbnail(1), findsNothing);
       channel.answer({'type': 'error', 'message': 'Not sent: too large.'});
       await tester.pumpAndSettle();
       expect(find.text('Look at this.'), findsOneWidget);
-      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      expect(thumbnail(1), findsOneWidget);
     });
 
     testWidgets('a message the gateway took is not given back by a later '
@@ -744,7 +778,7 @@ void main() {
       });
       channel.answer({'type': 'error', 'message': 'Station busy.'});
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+      expect(thumbnail(1), findsNothing);
       expect(
         find.text('Look at this.'),
         findsOneWidget,
@@ -772,7 +806,7 @@ void main() {
         },
       });
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+      expect(thumbnail(1), findsNothing);
       channel.answer({
         'type': 'entry',
         'entry': {
@@ -785,7 +819,7 @@ void main() {
         },
       });
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      expect(thumbnail(1), findsOneWidget);
       expect(
         find.descendant(
           of: find.byType(TextField),
@@ -821,7 +855,7 @@ void main() {
         'entry': {'id': 'e-5', 'role': 'error', 'text': 'Later.', 'at': 5.0},
       });
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+      expect(thumbnail(1), findsNothing);
     });
   });
 }

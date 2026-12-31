@@ -11,6 +11,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:caney/appearance.dart' show AppearanceChoice;
+import 'package:caney/licenses.dart' show addLicenses;
 import 'package:caney_forms/caney_forms.dart' show CaneyForm;
 import 'package:caney/sign_in.dart' show PasskeyAuthenticator;
 import 'package:caney/shell.dart'
@@ -188,7 +189,8 @@ Uri _apiOrigin(OoConfig config) => _apiOverride.isNotEmpty
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  LicenseRegistry.addLicense(() => fontLicenses(web: kIsWeb));
+  // The native crates' and the fonts' texts, which tool/native_notices.dart writes.
+  addLicenses('assets/native_notices.txt');
   if (kIsWeb) {
     unawaited(_startWeb());
     return;
@@ -239,26 +241,6 @@ Future<void> _startAndroid() async {
       },
     ),
   );
-}
-
-/// The licences of the fonts the app ships, for its licence page: Roboto, Cinzel and the
-/// Source Code Pro of code and terminals everywhere, and on the [web] the Noto fallback fonts
-/// its build serves.
-Stream<LicenseEntry> fontLicenses({required bool web}) async* {
-  yield LicenseEntryWithLineBreaks(const [
-    'Roboto',
-  ], await rootBundle.loadString('assets/fonts/LICENSE-Roboto.txt'));
-  yield LicenseEntryWithLineBreaks(const [
-    'Cinzel',
-  ], await rootBundle.loadString('assets/fonts/LICENSE-Cinzel.txt'));
-  yield LicenseEntryWithLineBreaks(const [
-    'Source Code Pro',
-  ], await rootBundle.loadString('assets/fonts/LICENSE-SourceCodePro.txt'));
-  if (web) {
-    yield LicenseEntryWithLineBreaks(const [
-      'Noto fonts',
-    ], await rootBundle.loadString('assets/fonts/LICENSE-Noto.txt'));
-  }
 }
 
 Future<void> _startWeb() async {

@@ -124,9 +124,9 @@ void main() {
       expect(tools, findsWidgets);
       for (var i = 0; i < tools.evaluate().length; i++) {
         final box = tester.getSize(tools.at(i));
-        // caney's side of a tool for a finger.
-        expect(box.width, greaterThanOrEqualTo(40));
-        expect(box.height, greaterThanOrEqualTo(40));
+        // Where a finger presses, a button of the bar takes 48 and is drawn at 40.
+        expect(box.width, greaterThanOrEqualTo(48));
+        expect(box.height, greaterThanOrEqualTo(48));
       }
     });
   }
@@ -134,7 +134,7 @@ void main() {
   testWidgets('a wide window keeps its fields and has no phone row', (
     tester,
   ) async {
-    await _open(tester, const Size(1280, 900), _at(OoPage.pools));
+    await _open(tester, const Size(1800, 900), _at(OoPage.pools));
     // The bar is not folded: its search is a field, not an icon.
     expect(_inBar(find.byTooltip('Search')), findsNothing);
     expect(find.text(OoPage.pools.purpose), findsOneWidget);

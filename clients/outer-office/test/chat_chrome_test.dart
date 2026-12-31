@@ -8,6 +8,7 @@ import 'package:outer_office/assistant/assistant_controller.dart';
 import 'package:outer_office/assistant/assistant_panel.dart';
 import 'package:outer_office/assistant/chat_parts.dart' show DrawnFrom;
 import 'package:outer_office/assistant/images.dart';
+import 'package:caney/pictures.dart' show PictureRow;
 import 'package:outer_office/assistant/own_agent_chat.dart';
 import 'package:outer_office/assistant/own_agent_page.dart'
     show AgentAdapter, AgentLink, AgentLinkCode, OwnAgentApi;
@@ -428,16 +429,16 @@ void main() {
       final images = ComposerImages();
       addTearDown(images.dispose);
       await _open(tester, images: images, takesImages: true);
-      expect(find.byType(ImageThumbnail), findsNothing);
+      expect(find.byType(PictureRow), findsNothing);
       final picture = await rootBundle.load(MoneypennyAvatar.asset);
       images.addAll([
         OutgoingImage('image/png', Uint8List.sublistView(picture)),
       ]);
       await tester.pump();
-      expect(find.byType(ImageThumbnail), findsOneWidget);
+      expect(find.byType(PictureRow), findsOneWidget);
       images.clear();
       await tester.pump();
-      expect(find.byType(ImageThumbnail), findsNothing);
+      expect(find.byType(PictureRow), findsNothing);
     });
   });
 

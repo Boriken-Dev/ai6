@@ -73,7 +73,7 @@ Running it again does nothing when the versions match.
 | Thing | Where it comes from | Verified by |
 | --- | --- | --- |
 | `sdk.lock` | this repository | it is the root of trust |
-| Pub cache, CDN files | the `deps` branch, at the commit the lock names | that commit; `pubspec.lock` hashes; `tool/cdn_files.json` |
+| Pub cache, CDN files | the `deps` branch, at the commit the lock names | that commit; `pubspec.lock` hashes; `tool/cdn_files.json`, `tool/fonts.sha256` |
 | Flutter | its git repository | the commit in the lock; the version, engine hash and web engine revision it reports |
 | Flutter's web SDK | a release on GitHub, at the address in `bin/internal/flutter_web_sdk.version` of the locked commit | SHA-256 in the lock, before it is unpacked; its address in the lock is the one the commit names |
 | `rustup-init` | static.rust-lang.org | SHA-256 in the lock |
@@ -251,7 +251,7 @@ lacks, so a new dependency cannot land ahead of a refreshed branch.
   floating stable, so a new compiler is still noticed.
 - **Flutter**: one change. Refresh the `deps` branch for the new engine, then update the lock
   (`flutter`, `flutter-upstream`, `flutter-web-engine`, `flutter-version`, `flutter-engine`, `dart`,
-  `flutter-web-sdk` with its archive's SHA-256, `deps`), `clients/outer-office/.metadata`, `tool/cdn_files.json` and the defaults of the `deps`
+  `flutter-web-sdk` with its archive's SHA-256, `deps`), `clients/outer-office/.metadata`, `tool/cdn_files.json`, `tool/fonts.sha256` and the defaults of the `deps`
   branch's Dockerfiles together. `flutter-web-engine` is the `engineRevision` of
   `bin/cache/flutter.version.json`; `check_lock.py` wants it among the list's `engine_revisions`
   (other engines listed are allowed) and in the `deps` README.

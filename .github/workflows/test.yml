@@ -159,7 +159,7 @@ jobs:
       - run: flutter analyze --fatal-infos
       # Before the tests, so the no-CDN check reads a real build/web.
       - run: flutter build web --release
-      # The Noto fallback fonts the build serves itself, checked against tool/cdn_files.json.
+      # The fallback fonts the build serves itself, checked against tool/fonts.sha256, and the engine's files.
       - run: dart run tool/cdn_files.dart fill --deps "$env:AI6_SDK_DEPS"
       - run: flutter test
       - run: flutter build windows --debug

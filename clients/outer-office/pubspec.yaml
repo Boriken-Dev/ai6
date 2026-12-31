@@ -21,11 +21,11 @@ dependencies:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966
+      ref: d4e93283b1f1e2465d9ea59bf0753a13b8d0dd8f
   caney_forms:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966
+      ref: d4e93283b1f1e2465d9ea59bf0753a13b8d0dd8f
       path: packages/caney_forms
   # The chat's model and widgets, shared with the other agent apps; all three from one coqui-acp
   # commit, since the two packages name coqui_acp by path.
@@ -62,22 +62,22 @@ dependencies:
   guatiao:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 59714ff29dde2e8a1213852ddb50d562cb200518
+      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
       path: bindings/dart/guatiao
   guatiao_intake:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 59714ff29dde2e8a1213852ddb50d562cb200518
+      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
       path: bindings/dart/guatiao_intake
   guatiao_flutter:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 59714ff29dde2e8a1213852ddb50d562cb200518
+      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
       path: bindings/dart/guatiao_flutter
   guatiao_serde:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 59714ff29dde2e8a1213852ddb50d562cb200518
+      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
       path: bindings/dart/guatiao_serde
   http: ^1.6.0
   # Draws the provisioning link of a one-time code app as a QR code.
@@ -97,21 +97,21 @@ dependency_overrides:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966
+      ref: d4e93283b1f1e2465d9ea59bf0753a13b8d0dd8f
   caney_core:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: 67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966
+      ref: d4e93283b1f1e2465d9ea59bf0753a13b8d0dd8f
       path: packages/caney_core
   guatiao:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 59714ff29dde2e8a1213852ddb50d562cb200518
+      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
       path: bindings/dart/guatiao
   guatiao_intake:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 59714ff29dde2e8a1213852ddb50d562cb200518
+      ref: 0f8ef9acf2ef1baa42c2e353cda02d13a5797597
       path: bindings/dart/guatiao_intake
 
 dev_dependencies:
@@ -130,10 +130,8 @@ flutter:
     - assets/brand/outer-office-mark.png
     - assets/brand/outer-office-notice.png
     - assets/record_forms.json
-    - assets/fonts/LICENSE-Cinzel.txt
-    - assets/fonts/LICENSE-Noto.txt
-    - assets/fonts/LICENSE-Roboto.txt
-    - assets/fonts/LICENSE-SourceCodePro.txt
+    # The licences of the native crates and the fonts.
+    - assets/native_notices.txt
     # The terminal's face, loaded with the first terminal and not before: an asset, since a web
     # page fetches every declared font at its start.
     - assets/fonts/SourceCodePro-Regular.otf
