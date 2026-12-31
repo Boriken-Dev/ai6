@@ -211,6 +211,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A long press in a dialog selects nothing of the page behind it.** While a dialog, a sheet or a menu is open over a page of Outer Office, the page's text is not selected, by a press, a drag or Select all.
+
 - **M acts on its own Station's host and Theaters, and on a node behind another node.** The first asked its own node, which a Station without one does not have; the second was refused where the Station that manages it reaches it.
 - **A Run's chat draws each answer once.** An answer that the harness repeats when its turn ends was shown a second time, without its formatting.
 - **A gateway's first start reads a pages key kept as 32 raw bytes.** On loopback with no `[unex] station_token`, a `.key` that an earlier release left stopped the start with `stream did not contain valid UTF-8`; it is used as it is, as at every other start.

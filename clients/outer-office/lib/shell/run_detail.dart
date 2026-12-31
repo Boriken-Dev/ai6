@@ -10,6 +10,7 @@ import '../routes/oo_route.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/oo_copy.dart';
+import '../theme/oo_theme.dart' show OoOverPage;
 import 'attention_summary.dart';
 import 'missions_board.dart';
 import 'oo_freshness.dart';
@@ -52,6 +53,7 @@ class RunMenu extends StatelessWidget {
     };
     return MenuAnchor(
       menuChildren: [
+        const OoOverPage(),
         MenuItemButton(
           onPressed: () => unawaited(
             copyToClipboard(
