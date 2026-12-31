@@ -448,3 +448,13 @@ fn the_first_work_in_an_empty_repository_is_saved() {
     let new = format!("{}:new.txt", saved.commit);
     assert_eq!(git(&remote, &["show", &new]), "new\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn what_is_taken_for_a_push_is_for_this_user_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let taken = crate::taken::Taken::new(&Runner::default()).unwrap();
+    let mode = fs::metadata(taken.objects()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}

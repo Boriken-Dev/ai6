@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use super::*;
+use crate::directorates::q::sealing::stations::{PREV_COPY, encode_copy};
 use crate::directorates::q::sealing::{
     Marks, PromptKey, Revocation, SealingKey, Signer, SigningKey, StationIdentity, Trust,
     previous_station_certificate, publish_revocation, publish_station_certificate,
@@ -258,6 +259,61 @@ fn a_revoked_or_unknown_station_gets_no_new_certificate_and_is_not_asked_for_aga
     assert_eq!(site.certificate("d").serial, 4);
     assert!(!site.copies("d").contains_key(ASK_COPY));
     assert!(hq.vault.renew_asked(&mut seen, NOW).unwrap().is_empty());
+}
+
+#[test]
+fn a_certificate_from_before_a_revoked_one_is_not_renewed() {
+    let site = Site::new();
+    let signer = site.signer(NOW + 90.0 * DAY);
+    let window = (NOW - DAY, NOW + 30.0 * DAY);
+    let hq = site.enrol("hq", Some(signer), (true, true), window);
+    let _d = site.enrol("d", None, (false, true), window);
+    let first = site.copies("d");
+    assert_eq!(hq.vault.renew_station("d", NOW).unwrap(), 5);
+    let revoked = Revocation::issue(&site.root, &station_subject("d"), 5, NOW);
+    publish_revocation(site.registry.as_ref(), &revoked, "root", NOW).unwrap();
+    // The Station puts back what it had before.
+    let name = format!("{STATION_PREFIX}d");
+    site.registry
+        .store_sealed(&name, &first, "d", SealedExpect::Any, NOW)
+        .unwrap();
+    let why = hq.vault.renew_station("d", NOW).unwrap_err().to_string();
+    assert!(why.contains("serial 5 is revoked"), "{why}");
+    assert_eq!(site.certificate("d").serial, 4);
+}
+
+#[test]
+fn a_station_whose_earlier_serial_is_revoked_is_renewed() {
+    let site = Site::new();
+    let signer = site.signer(NOW + 90.0 * DAY);
+    let window = (NOW - DAY, NOW + 30.0 * DAY);
+    let hq = site.enrol("hq", Some(signer), (true, true), window);
+    let _d = site.enrol("d", None, (false, true), window);
+    let revoked = Revocation::issue(&site.root, &station_subject("d"), 3, NOW);
+    publish_revocation(site.registry.as_ref(), &revoked, "root", NOW).unwrap();
+    assert_eq!(hq.vault.renew_station("d", NOW).unwrap(), 5);
+}
+
+#[test]
+fn a_previous_certificate_nobody_signed_does_not_raise_the_serial() {
+    let site = Site::new();
+    let signer = site.signer(NOW + 90.0 * DAY);
+    let window = (NOW - DAY, NOW + 30.0 * DAY);
+    let hq = site.enrol("hq", Some(signer), (true, true), window);
+    let _d = site.enrol("d", None, (false, true), window);
+    let mut forged = site.certificate("d");
+    forged.serial = u64::MAX;
+    let forged = StationCertificate {
+        certificate: forged,
+        issuer: None,
+    };
+    let mut copies = site.copies("d");
+    copies.insert(PREV_COPY.to_owned(), encode_copy(&forged));
+    let name = format!("{STATION_PREFIX}d");
+    site.registry
+        .store_sealed(&name, &copies, "someone", SealedExpect::Any, NOW)
+        .unwrap();
+    assert_eq!(hq.vault.renew_station("d", NOW).unwrap(), 5);
 }
 
 #[test]

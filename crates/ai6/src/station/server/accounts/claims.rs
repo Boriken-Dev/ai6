@@ -449,14 +449,14 @@ pub(in super::super) fn route_home(
 }
 
 #[cfg(unix)]
-pub(super) fn private(dir: &Path) -> std::io::Result<()> {
+pub(in super::super) fn private(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
 
 /// Windows keeps the inherited access list of the state directory; [`declare`] logs that.
 #[cfg(not(unix))]
-pub(super) fn private(_dir: &Path) -> std::io::Result<()> {
+pub(in super::super) fn private(_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 

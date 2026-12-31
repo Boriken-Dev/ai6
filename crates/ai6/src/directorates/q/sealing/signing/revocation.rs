@@ -137,6 +137,16 @@ impl Trust {
         !self.ignore_revocations && self.revoked.contains(subject, serial)
     }
 
+    /// The highest serial of `subject` that is revoked, by a revocation this Trust has read.
+    pub(in super::super) fn last_revoked(&self, subject: &str) -> Option<u64> {
+        if self.ignore_revocations {
+            return None;
+        }
+        let known = self.revoked.lock();
+        let of_it = known.held.keys().filter(|(whose, _)| whose == subject);
+        of_it.map(|(_, serial)| *serial).max()
+    }
+
     /// Takes `revocation` when a pinned root signed it; false when none did.
     ///
     /// # Errors

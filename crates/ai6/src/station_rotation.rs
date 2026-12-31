@@ -214,6 +214,42 @@ pub(crate) fn check_revoke_target(
     Ok(())
 }
 
+/// What to do besides revoking `serial` of `subject`, when the Registry holds a later certificate of
+/// that Station which may name the same keys: a renewal leaves them as they are.
+pub(crate) fn still_certified(
+    registry: &dyn RegistryBackend,
+    subject: &str,
+    serial: u64,
+) -> Result<Option<String>, String> {
+    let Some(station) = subject.strip_prefix("station:") else {
+        return Ok(None);
+    };
+    let (current, previous, _) =
+        station_certificate_revision(registry, station).map_err(|error| error.to_string())?;
+    let Some(current) = current.map(|held| held.certificate) else {
+        return Ok(None);
+    };
+    let replaced = previous
+        .map(|held| held.certificate)
+        .filter(|before| before.serial == serial);
+    let same = match &replaced {
+        Some(before) => before.sealing == current.sealing || before.key == current.key,
+        None => true,
+    };
+    Ok((current.serial > serial && same).then(|| {
+        let its = if replaced.is_some() {
+            "with"
+        } else {
+            "perhaps with"
+        };
+        format!(
+            "{station} goes on under serial {}, {its} the same keys. To shut it out, revoke that \
+             serial too, with --force\n",
+            current.serial
+        )
+    }))
+}
+
 pub(crate) fn publish_revocation_audited(
     registry: &dyn RegistryBackend,
     identity_dir: &Path,
@@ -1048,5 +1084,12 @@ mod tests {
         .unwrap();
         let records = registry.list_audit(10).unwrap();
         assert!(records.is_empty());
+        // The second has the keys of the first, so revoking the first alone shuts nobody out.
+        let said = still_certified(registry.as_ref(), "station:revguard", 1).unwrap();
+        assert!(said.unwrap().contains("under serial 2"));
+        let last = still_certified(registry.as_ref(), "station:revguard", 2).unwrap();
+        assert_eq!(last, None);
+        let other = still_certified(registry.as_ref(), "gateway", 1).unwrap();
+        assert_eq!(other, None);
     }
 }

@@ -787,3 +787,17 @@ fn a_station_that_stopped_between_sealing_and_recording_takes_the_login_back() {
     assert!(rig.homes().is_empty());
     rig.nowhere_on_disk(MADE[1], "after the start");
 }
+
+#[cfg(unix)]
+#[test]
+fn the_folder_of_a_sign_in_is_for_the_stations_user_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("accounts");
+    let home = super::sign_in_home(&root).unwrap();
+    for made in [root.as_path(), home.path()] {
+        let mode = std::fs::metadata(made).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "{}", made.display());
+    }
+}
