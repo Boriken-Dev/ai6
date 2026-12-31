@@ -576,8 +576,9 @@ impl Placement {
 
     /// Why placement found nothing, one clause per thing it ruled out. A request that names
     /// Stations is told only about those, and about each it names that never checked in
-    /// (`stations` are the facts placement judged): a Station ID matches exactly. A Theater made
-    /// for one Mission is left out: it is no place for another, and its name says whose it is.
+    /// (`stations` are the facts placement judged): a Station ID matches exactly. One that names
+    /// an Agent is told of no other. A Theater made for one Mission is left out: it is no place
+    /// for another, and its name says whose it is.
     pub fn why_none(&self, request: &PlacementRequest, stations: &[StationFacts]) -> String {
         let placed = self;
         let pinned = |station: &str| {
@@ -594,6 +595,12 @@ impl Placement {
                 .station
                 .as_deref()
                 .is_some_and(|station| !pinned(station))
+            {
+                continue;
+            }
+            if request.agent.is_some()
+                && rejection.agent.is_some()
+                && rejection.agent != request.agent
             {
                 continue;
             }
@@ -802,6 +809,16 @@ fn candidate_agents<'a>(
             }),
             None => candidates.push(agent),
         }
+    }
+    if let Some(wanted) = &request.agent
+        && !policy.agents.iter().any(|agent| &agent.id == wanted)
+    {
+        placement.rejections.push(PlacementRejection {
+            station: None,
+            theater: None,
+            agent: Some(wanted.clone()),
+            reason: "it is not posted to this Operation".to_owned(),
+        });
     }
     // Among equal priority: the most quota left, then the one that waited longest, then the order
     // of codenames. Facts the Station left out compare equal.
@@ -2116,6 +2133,29 @@ mod tests {
         }));
         let why = placement.why_none(&PlacementRequest::default(), &stations);
         assert!(!why.contains("m1"), "it names another Mission: {why}");
+    }
+
+    #[test]
+    fn a_mission_that_names_its_agent_is_not_told_of_the_others() {
+        let why = |agent: &str, stations: &[StationFacts]| {
+            let request = PlacementRequest {
+                agent: Some(agent.to_owned()),
+                ..PlacementRequest::default()
+            };
+            place(&policy(), &request, stations).why_none(&request, stations)
+        };
+        let mut other = station("a", 0);
+        other.handlers = Some(Vec::new());
+        let said = why("007", &[other.clone()]);
+        assert!(
+            said.starts_with("no place can take it: Station \"a\", Agent \"007\": "),
+            "{said}"
+        );
+        assert!(!said.contains("different Agent"), "{said}");
+        assert!(
+            why("nobody", &[other])
+                .contains("Agent \"nobody\": it is not posted to this Operation")
+        );
     }
 
     #[test]

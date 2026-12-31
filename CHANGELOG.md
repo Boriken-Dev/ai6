@@ -225,6 +225,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A waiting Mission that names its Agent says what holds that Agent back,** and no longer lists every other Agent of the Operation before the reason.
 - **A harness on a Theater with no runner starts.** The detached wrapper's marker is no longer part of the harness's first line, so an `acp` Agent's first answer is read there.
 - **A first-start sign-in that the gateway refuses names the way in.** Where the shared Station token is not accepted, `ai6ctl login --first-start` says to sign in with `ai6ctl login --name NAME` and the host password of the account that runs the gateway.
 - **A long press in a dialog selects nothing of the page behind it.** While a dialog, a sheet or a menu is open over a page of Outer Office, the page's text is not selected, by a press, a drag or Select all.
