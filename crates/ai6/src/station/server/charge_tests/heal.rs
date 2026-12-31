@@ -78,6 +78,7 @@ impl HostRun for Node {
                 unit: "ai6.service".to_owned(),
                 lines: 40,
                 text: "ai6: starting\nai6: the process was killed".to_owned(),
+                truncated: false,
             }),
             "restart" => Report::Restart(RestartReport {
                 unit: "ai6.service".to_owned(),

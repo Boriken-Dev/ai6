@@ -462,6 +462,9 @@ check_in! {
     /// The Bohío node, when the Station serves it itself: it stops with the Station.
     #[serde(skip_serializing_if = "Option::is_none")]
     node: Option<NodeReport> => field,
+    /// The build of AI6 the Station runs, as `git describe` named its checkout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    build: Option<String> => field,
 
 }
 

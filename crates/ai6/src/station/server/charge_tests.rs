@@ -17,6 +17,8 @@ mod host;
 #[cfg(feature = "cables-mcp")]
 mod keep;
 #[cfg(feature = "cables-mcp")]
+mod look;
+#[cfg(feature = "cables-mcp")]
 mod notices;
 #[cfg(feature = "cables-mcp")]
 mod replies;

@@ -21,7 +21,7 @@ use crate::directorates::registry::assessments::{self, Assessment, Context, Verd
 use crate::directorates::registry::reports::{
     ReportFilter, ReportLinkKind, ReportScope, ReportState,
 };
-use crate::station::node::host::{Ask, HostReply, HostService, Outcome};
+use crate::station::node::host::{Ask, HostReply, HostService, LogRead, Outcome};
 use crate::station::node::repair::{HEALTH_POLL, MoveReport, Report as NodeReport};
 use crate::station::server::DaemonState;
 
@@ -331,9 +331,7 @@ impl AreaDesk {
         let charges = &self.state.station.limits().charges;
         match self.heal_step(
             station,
-            &Ask::Logs {
-                lines: Some(charges.heal_log_lines),
-            },
+            &Ask::Logs(LogRead::last(charges.heal_log_lines)),
             reason,
             steps,
         )? {

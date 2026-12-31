@@ -396,6 +396,12 @@ pub struct SchedulerLimits {
     #[schema(title = "Wait for each loop when stopping")]
     #[map(default = SchedulerLimits::default().shutdown_wait)]
     pub shutdown_wait: Seconds,
+    /// The Operation a fault of AI6 itself is filed in: a charge is told to propose a Mission there
+    /// for one, with what it found. The charge still needs what lets it propose (a compartment with
+    /// `mission.propose`, for one of another Operation).
+    /// Default: none, which has charges tell a person in a Report.
+    #[schema(title = "Operation for faults of AI6")]
+    pub faults_operation: Option<String>,
 }
 
 impl Default for SchedulerLimits {
@@ -420,6 +426,7 @@ impl Default for SchedulerLimits {
             start_deadline: TimeLimit::secs(10 * 60),
             control_timeout: TimeLimit::secs(120),
             shutdown_wait: Seconds::new(2),
+            faults_operation: None,
         }
     }
 }
@@ -2814,6 +2821,11 @@ pub struct NodeLimits {
     #[schema(title = "Host command output", format = "bytes")]
     #[map(default = NodeLimits::default().host_output)]
     pub host_output: Limit,
+    /// Lines of a service's log looked through for a text, the newest first, when a log is read for
+    /// the lines that hold it; past it the search ends and its answer says so.
+    #[schema(title = "Log lines searched")]
+    #[map(default = NodeLimits::default().log_search)]
+    pub log_search: Limit,
     /// Seconds the node waits after answering a repair before it restarts a service, so the answer
     /// leaves first.
     #[schema(title = "Repair answer grace", format = "seconds")]
@@ -2860,6 +2872,7 @@ impl Default for NodeLimits {
             health_stable: 3,
             host_wait: Seconds::new(120),
             host_output: Limit::at(256 * 1024),
+            log_search: Limit::at(200_000),
             answer_grace: Seconds::new(2),
             first_byte_wait: Seconds::new(10),
             first_byte_waiting: 256,

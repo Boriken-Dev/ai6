@@ -721,11 +721,21 @@ enum TheaterCommand {
 enum RepairVerb {
     /// Whether the Station's unit runs and checks in, which release it runs, which are installed.
     Status,
-    /// The last lines of the Station's log.
+    /// The newest lines of the Station's log.
     Logs {
-        /// How many lines.
-        #[arg(long, default_value_t = 100)]
-        lines: usize,
+        /// How many lines at most.
+        #[arg(long, default_value_t = ai6::wire::station_host::LOG_LINES)]
+        lines: u32,
+        /// Whose log: `station`, or `node` for its Bohío node's.
+        #[arg(long, default_value = "station")]
+        unit: ai6::wire::station_host::LogUnit,
+        /// Only what was written in the last so many seconds.
+        #[arg(long, value_name = "SECONDS")]
+        since: Option<u64>,
+        /// Only the lines that hold this text, in upper or lower case alike; `[node] log_search`
+        /// lines are looked through at most.
+        #[arg(long, value_name = "TEXT")]
+        contains: Option<String>,
     },
     /// Run the current release's `ai6 config check`.
     ConfigCheck,
@@ -3230,9 +3240,12 @@ fn theater_repair(bootstrap: &BootstrapArg, opens: Opens, verb: RepairVerb) -> E
             .map_err(|error| RepairError::failed(error.to_string()))?
             .limits;
         let station = station_in(&located, &state_dir);
+        let bootstrap_file = located.path.clone();
         let check_ins = Arc::new(StationCheckIns::new(located, station, opens));
         let node_unit = limits.node_unit_name().to_owned();
-        let control = SystemService::new(limits.answer_grace.0).by(&limits);
+        let control = SystemService::new(limits.answer_grace.0)
+            .by(&limits)
+            .configured_by(bootstrap_file);
         let repair = Repair::new(
             limits,
             Arc::new(control.clone()),
@@ -3242,7 +3255,17 @@ fn theater_repair(bootstrap: &BootstrapArg, opens: Opens, verb: RepairVerb) -> E
         );
         let report = match verb {
             RepairVerb::Status => repair.status()?,
-            RepairVerb::Logs { lines } => repair.logs(lines)?,
+            RepairVerb::Logs {
+                lines,
+                unit,
+                since,
+                contains,
+            } => repair.logs(
+                &ai6::wire::station_host::LogRead::last(lines)
+                    .unit(Some(unit))
+                    .since(since)
+                    .contains(contains),
+            )?,
             RepairVerb::ConfigCheck => repair.config_check()?,
             RepairVerb::Restart => repair.restart()?,
             RepairVerb::Manifest { manifest } => repair.summarise(&manifest)?,

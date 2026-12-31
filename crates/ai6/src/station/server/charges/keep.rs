@@ -36,6 +36,7 @@ pub(in crate::station::server) use add::NewStation;
 mod heal;
 pub(in crate::station::server) use heal::close_healed;
 mod host;
+mod look;
 
 /// The tools a charge fixes its area with.
 #[derive(Clone)]

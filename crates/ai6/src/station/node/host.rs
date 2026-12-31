@@ -15,6 +15,7 @@ use std::time::Duration;
 use super::act::{self, Act};
 use super::audit::{AuditSink, record};
 use super::local::unix_now;
+use super::repair::{ServiceControl, SystemService};
 use crate::directorates::m::policies::{EffectivePolicy, RepairWay};
 use crate::directorates::m::theaters::{Theater, TheaterAccess};
 use crate::directorates::q::transport::{Output, RunSpec, TransportClient};
@@ -23,10 +24,12 @@ use crate::directorates::registry::repair_requests::{
     RepairRequest, RepairRequestStore as _, Taken,
 };
 use crate::directorates::registry::store::AuditRecord;
+use crate::station::limits::NodeLimits;
 
 use crate::wire::station_host::PROGRAM;
 pub use crate::wire::station_host::{
-    Ask, DECIDE_ACTION, HostAnswer, HostReply, HostRequest, Outcome, REQUEST_ACTION,
+    Ask, DECIDE_ACTION, HostAnswer, HostReply, HostRequest, LogRead, LogUnit, Outcome,
+    REQUEST_ACTION,
 };
 
 impl HostReply {
@@ -72,6 +75,11 @@ pub trait HostRun: Send + Sync {
     fn client(&self, station: &str, theater: Option<&Theater>) -> Result<TransportClient, String> {
         let _ = (station, theater);
         Err("this host service runs commands only".to_owned())
+    }
+
+    /// The service manager of the host this Station itself runs on, asked as `limits` say.
+    fn own_service(&self, limits: &NodeLimits) -> Arc<dyn ServiceControl> {
+        Arc::new(SystemService::new(limits.answer_grace.0).by(limits))
     }
 }
 

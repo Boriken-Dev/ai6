@@ -20,7 +20,7 @@ use ai6::RegistryBackend;
 use ai6::directorates::registry::repair_requests::{
     Decided, RepairRequest, RepairRequestStore as _,
 };
-use ai6::station::node::host::{Ask, HostAnswer, HostRequest};
+use ai6::station::node::host::{Ask, HostAnswer, HostRequest, LogRead};
 use ai6::wire::refusal::Refusal;
 use axum::Json;
 use axum::body::{Body, Bytes};
@@ -293,11 +293,13 @@ pub(crate) async fn logs(
     } else {
         serde_json::from_slice(&body).map_err(|_| ApiError::bad_request())?
     };
+    let mut read = LogRead::default();
+    read.lines = body.lines;
     relayed(
         &gateway,
         &headers,
         station,
-        Ask::Logs { lines: body.lines },
+        Ask::Logs(read),
         String::new(),
         None,
     )
