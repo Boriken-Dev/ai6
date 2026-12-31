@@ -3,8 +3,7 @@
 
 use std::sync::Arc;
 
-use guatiao::schema::read::SchemaRef;
-use guatiao::schema::validate::validate_value;
+use guatiao::schema::{FieldRef, SchemaRef, ValidationError, validate_map, vocab};
 use guatiao::{
     Alloc, FromValue, Map, MapError, Schema, ToValue, TryAsMut, TryAsRef, Value, ValueError,
 };
@@ -22,6 +21,41 @@ pub fn table_value(table: &toml::Table) -> Result<Value, String> {
         .map_err(|error: toml::de::Error| error.to_string())
 }
 
+/// Checks `settings` with [`validate_map`] against the properties of `schema`, a provider's settings schema, or
+/// with `section` only those marked with that `x-section`. What the settings leave out is not required (a Station
+/// adds its defaults, an Operation inherits), and a key that is not among those properties is always refused.
+///
+/// # Errors
+///
+/// guatiao's refusal of the first setting that is unknown or not acceptable; it never holds the value.
+pub(crate) fn validate_given(
+    schema: &Value,
+    section: Option<&str>,
+    settings: &Value,
+) -> Result<(), ValidationError> {
+    let mut properties = Map::new();
+    for field in SchemaRef::new(schema)
+        .iter()
+        .flat_map(|schema| schema.fields())
+        .filter(|field| section.is_none() || section_of(field) == section)
+    {
+        properties.set(field.key(), field.as_value().clone());
+    }
+    let mut given = Map::new();
+    given.set(vocab::TYPE, "object");
+    given.set(vocab::PROPERTIES, properties);
+    given.set(vocab::ADDITIONAL_PROPERTIES, false);
+    let given = Value::from(given);
+    SchemaRef::new(&given).map_or(Ok(()), |schema| validate_map(schema, settings))
+}
+
+/// The `x-section` a field is marked with.
+pub(crate) fn section_of<'a>(field: &FieldRef<'a>) -> Option<&'a str> {
+    field
+        .extra("x-section")
+        .and_then(|section| <&str>::try_from(section).ok())
+}
+
 /// The first key of `settings` that `schema` (a provider's configuration schema) does not
 /// declare, or whose value is not what the schema says, as a message naming `provider`. A key the
 /// settings leave out is not required here: the Station adds its own defaults before building.
@@ -30,25 +64,22 @@ pub fn table_value(table: &toml::Table) -> Result<Value, String> {
 ///
 /// The message above.
 pub fn check_settings(provider: &str, schema: &Value, settings: &Value) -> Result<(), String> {
-    let Some(schema) = SchemaRef::new(schema) else {
+    if SchemaRef::new(schema).is_none() {
         return Ok(());
-    };
-    let Some(map) = TryAsRef::<Map>::try_as_ref(settings) else {
-        return Err(format!("provider {provider:?}: settings must be a table"));
-    };
-    for entry in map {
-        let key = entry.key();
-        let Some(field) = schema.find(key) else {
-            let known: Vec<String> = schema.fields().map(|f| f.key().to_string()).collect();
-            return Err(format!(
-                "provider {provider:?}: unknown setting {key:?} (it has {})",
-                known.join(", ")
-            ));
-        };
-        validate_value(field, entry.value())
-            .map_err(|error| format!("provider {provider:?}: setting {key:?}: {error}"))?;
     }
-    Ok(())
+    if TryAsRef::<Map>::try_as_ref(settings).is_none() {
+        return Err(format!("provider {provider:?}: settings must be a table"));
+    }
+    validate_given(schema, None, settings).map_err(|error| match error {
+        ValidationError::UnknownOption { key, known } => format!(
+            "provider {provider:?}: unknown setting {key:?} (it has {})",
+            known.join(", ")
+        ),
+        ValidationError::BadValue { ref key, .. } => {
+            format!("provider {provider:?}: setting {key:?}: {error}")
+        }
+        error => format!("provider {provider:?}: {error}"),
+    })
 }
 
 /// A provider's settings type read from `text` written in `format`, for a provider's own tests.
@@ -82,14 +113,9 @@ pub fn check_agent_settings<'a>(
     keys: impl IntoIterator<Item = &'a str>,
 ) -> Result<(), String> {
     let schema = SchemaRef::new(schema);
-    fn section<'a>(field: &guatiao::schema::read::FieldRef<'a>) -> Option<&'a str> {
-        field
-            .extra("x-section")
-            .and_then(|section| <&str>::try_from(section).ok())
-    }
     for key in keys {
         match schema.as_ref().and_then(|schema| schema.find(key)) {
-            Some(field) if section(&field) == Some(AGENT_SECTION) => {}
+            Some(field) if section_of(&field) == Some(AGENT_SECTION) => {}
             Some(_) => {
                 return Err(format!(
                     "provider {provider:?}: setting {key:?} is a Station setting; set it in the \
@@ -100,7 +126,7 @@ pub fn check_agent_settings<'a>(
                 let known: Vec<&str> = schema
                     .iter()
                     .flat_map(|schema| schema.fields())
-                    .filter(|field| section(field) == Some(AGENT_SECTION))
+                    .filter(|field| section_of(field) == Some(AGENT_SECTION))
                     .map(|field| field.key())
                     .collect();
                 return Err(format!(
@@ -422,5 +448,51 @@ mod tests {
             serde_json::to_string(&sorted).unwrap(),
             r#"{"a":0,"b":{"y":[{"c":2,"d":1}],"z":1}}"#
         );
+    }
+
+    #[derive(Schema, FromValue)]
+    #[map(deny_unknown_fields)]
+    #[allow(dead_code, reason = "only its schema is read")]
+    struct Polled {
+        repo: String,
+        page_size: std::num::NonZeroU32,
+        #[schema(section = "agent")]
+        effort: Option<String>,
+    }
+
+    fn polled(json: &str) -> Result<(), String> {
+        check_settings("forge", &Polled::schema().unwrap(), settings(json).value())
+    }
+
+    #[test]
+    fn a_setting_out_of_its_range_or_unknown_is_refused_by_the_schema_and_one_left_out_is_not() {
+        polled("{}").unwrap();
+        polled(r#"{"page_size": 1}"#).unwrap();
+        let zero = polled(r#"{"page_size": 0}"#).unwrap_err();
+        assert!(
+            zero.starts_with("provider \"forge\": setting \"page_size\": ")
+                && zero.contains("between 1 and"),
+            "{zero}"
+        );
+        let typed = polled(r#"{"repo": 4417}"#).unwrap_err();
+        assert!(
+            typed.contains("\"repo\"") && !typed.contains("4417"),
+            "{typed}"
+        );
+        assert_eq!(
+            polled(r#"{"pages": 1}"#).unwrap_err(),
+            "provider \"forge\": unknown setting \"pages\" (it has repo, page_size, effort)"
+        );
+    }
+
+    #[test]
+    fn a_section_takes_only_its_own_settings() {
+        let schema = Polled::schema().unwrap();
+        let judge = |json| validate_given(&schema, Some(AGENT_SECTION), settings(json).value());
+        judge(r#"{"effort": "high"}"#).unwrap();
+        assert!(matches!(
+            judge(r#"{"repo": "o/r"}"#).unwrap_err(),
+            ValidationError::UnknownOption { key, known } if key == "repo" && known == ["effort"]
+        ));
     }
 }

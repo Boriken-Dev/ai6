@@ -1,15 +1,14 @@
 //! The providers a host reports: what each serves and the schema and form of its configuration.
 
 use guatiao::library::Kind as _;
-use guatiao::schema::validate::validate_value;
-use guatiao::schema::{FieldRef, KindRef, SchemaDoc, SchemaRef};
+use guatiao::schema::{FieldRef, KindRef, SchemaDoc, SchemaRef, ValidationError};
 use guatiao::{Alloc, FromValue, List, Map, TryAsMut, TryAsRef, Value};
 use guatiao_serde::SerdeValue;
 use serde::{Deserialize, Serialize};
 
 use crate::directorates::m::provider_secrets::{SecretBearing, in_place, is_secret, leads_nowhere};
 use crate::directorates::q::SecretProvider;
-use crate::provider_settings::ChosenSettings;
+use crate::provider_settings::{ChosenSettings, section_of, validate_given};
 use crate::wire::sign_in::SignInKeeps;
 
 /// One loaded provider as a Station reports it: what it serves, and the schema and form of its
@@ -922,33 +921,35 @@ pub fn check_kind_schema(
     settings: &ChosenSettings,
     inline: bool,
 ) -> Result<(), String> {
-    let schema = SchemaRef::new(schema_value);
-    let allowed: Vec<FieldRef<'_>> = schema
-        .as_ref()
-        .map(|schema| schema.fields().collect())
-        .unwrap_or_default();
     let credentials = credential_keys(schema_value);
+    let mut plain = Map::new();
     for (key, value) in settings.iter() {
-        let Some(field) = allowed.iter().find(|field| field.key() == key) else {
-            let names: Vec<&str> = allowed.iter().map(FieldRef::key).collect();
-            let has = if names.is_empty() {
-                "it takes none".to_owned()
-            } else {
-                format!("it takes {}", names.join(", "))
-            };
-            return Err(format!(
-                "{path}: provider {provider:?} kind {kind:?} has no setting {key:?} ({has})"
-            ));
-        };
         if credentials.iter().any(|credential| credential == key) {
             check_credential(path, provider, kind, key, value, inline)?;
         } else {
-            validate_value(*field, value).map_err(|error| {
-                format!("{path}: provider {provider:?} kind {kind:?} setting {key:?}: {error}")
-            })?;
+            plain.set(key, value.clone());
         }
     }
-    Ok(())
+    let whose = format!("{path}: provider {provider:?} kind {kind:?}");
+    validate_given(schema_value, None, &plain.into())
+        .map_err(|error| refused_setting(&whose, error))
+}
+
+/// guatiao's refusal of a setting, in the words of a record: `whose` names the place and the provider.
+fn refused_setting(whose: &str, error: ValidationError) -> String {
+    match error {
+        ValidationError::UnknownOption { key, known } if known.is_empty() => {
+            format!("{whose} has no setting {key:?} (it takes none)")
+        }
+        ValidationError::UnknownOption { key, known } => {
+            format!(
+                "{whose} has no setting {key:?} (it takes {})",
+                known.join(", ")
+            )
+        }
+        ValidationError::BadValue { ref key, .. } => format!("{whose} setting {key:?}: {error}"),
+        error => format!("{whose}: {error}"),
+    }
 }
 
 /// A credential of an account: a reference to a named secret, or, where the record allows it, a
@@ -1023,21 +1024,6 @@ fn check_settings(
     else {
         return Ok(());
     };
-    let schema = entry.schema_ref();
-    let allowed: Vec<FieldRef<'_>> = schema
-        .as_ref()
-        .map(|schema| schema.fields().collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|field| {
-            section.is_none_or(|section| {
-                field
-                    .extra("x-section")
-                    .and_then(|held| <&str>::try_from(held).ok())
-                    == Some(section)
-            })
-        })
-        .collect();
     // The Station reads the references in a credential's place before it builds a provider of these kinds, and of no
     // other.
     let reads = READS_SECRETS.contains(&kind);
@@ -1050,33 +1036,29 @@ fn check_settings(
         Some(written) => written.clone(),
         None => Map::new(),
     };
-    let credentials = match entry.schema.as_deref() {
+    let schema = entry.schema_ref();
+    let mut credentials = match entry.schema.as_deref() {
         Some(schema) if reads => credential_keys(schema),
         _ => Vec::new(),
     };
+    // One outside the section is refused with the other settings outside it.
+    credentials.retain(|key| {
+        let field = schema.as_ref().and_then(|schema| schema.find(key));
+        section.is_none() || field.is_some_and(|field| section_of(&field) == section)
+    });
+    // Whether what a reference names is long enough, or of the right form, is seen when it is read.
+    let mut judged = Map::new();
     for entry in given.iter() {
-        let (key, held): (&str, &Value) = (entry.key(), entry.value());
-        let Some(field) = allowed.iter().find(|field| field.key() == key) else {
-            let names: Vec<&str> = allowed.iter().map(FieldRef::key).collect();
-            let has = if names.is_empty() {
-                "it takes none".to_owned()
-            } else {
-                format!("it takes {}", names.join(", "))
-            };
-            return Err(format!(
-                "{path}: provider {chosen:?} has no setting {key:?} ({has})"
-            ));
-        };
-        // Whether what a reference names is long enough, or of the right form, is seen when it is read.
-        if credentials.iter().any(|credential| credential == key)
-            && given_by_reference(settings.get(key))
-        {
-            continue;
+        let key = entry.key();
+        let credential = credentials.iter().any(|credential| credential == key);
+        if !(credential && given_by_reference(settings.get(key))) {
+            judged.set(key, entry.value().clone());
         }
-        validate_value(*field, held)
-            .map_err(|error| format!("{path}: provider {chosen:?} setting {key:?}: {error}"))?;
     }
-    Ok(())
+    let none = Value::from(Map::new());
+    let schema = entry.schema.as_deref().unwrap_or(&none);
+    validate_given(schema, section, &judged.into())
+        .map_err(|error| refused_setting(&format!("{path}: provider {chosen:?}"), error))
 }
 
 #[cfg(test)]
@@ -1395,6 +1377,61 @@ mod tests {
         assert!(
             refused.contains("\"git\"") && refused.contains("\"colour\""),
             "{refused}"
+        );
+    }
+
+    #[test]
+    fn each_kind_of_provider_refuses_an_unknown_key_by_name_and_a_value_out_of_its_range() {
+        let schema = json!({"type": "object", "additionalProperties": false, "properties": {
+            "tries": {"type": "integer", "minimum": 1, "x-section": "agent"},
+            "program": {"type": "string"}
+        }});
+        let settings = |json: serde_json::Value| ChosenSettings::from_serde(&json).unwrap();
+        let kinds = READS_SECRETS.into_iter().chain([
+            "ai6_safehouse",
+            "ai6_terminal",
+            "ai6_tracker",
+            GUACARA_KIND,
+        ]);
+        for kind in kinds {
+            let reports = vec![(
+                "worker".to_owned(),
+                vec![entry("p", kind, Some(schema.clone()))],
+            )];
+            let check =
+                |section, json| check_settings("at", kind, "p", section, &settings(json), &reports);
+            assert_eq!(
+                check(None, json!({"tries": 1, "program": "x"})),
+                Ok(()),
+                "{kind}"
+            );
+            assert_eq!(
+                check(None, json!({"trys": 1})).unwrap_err(),
+                "at: provider \"p\" has no setting \"trys\" (it takes tries, program)",
+                "{kind}"
+            );
+            let refused = check(None, json!({"tries": 0})).unwrap_err();
+            assert!(
+                refused.starts_with("at: provider \"p\" setting \"tries\": "),
+                "{kind}: {refused}"
+            );
+            assert_eq!(
+                check(Some("agent"), json!({"program": "x"})).unwrap_err(),
+                "at: provider \"p\" has no setting \"program\" (it takes tries)",
+                "{kind}: a setting of the Station's"
+            );
+        }
+        let schema = guatiao_value(schema);
+        let account = |json| check_kind_schema("at", "p", "k", &schema, &settings(json), false);
+        assert_eq!(account(json!({"tries": 1})), Ok(()));
+        assert_eq!(
+            account(json!({"trys": 1})).unwrap_err(),
+            "at: provider \"p\" kind \"k\" has no setting \"trys\" (it takes tries, program)"
+        );
+        assert!(
+            account(json!({"tries": 0}))
+                .unwrap_err()
+                .starts_with("at: provider \"p\" kind \"k\" setting \"tries\": ")
         );
     }
 
