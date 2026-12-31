@@ -179,8 +179,18 @@ pub(super) fn routes() -> Vec<Route> {
         ),
         route(
             Method::GET,
+            "/v1/user/charges/{scope}/conversation",
+            crate::charges::conversation,
+        ),
+        route(
+            Method::GET,
             "/v1/user/charges/{scope}/document",
             crate::charges::document,
+        ),
+        route(
+            Method::POST,
+            "/v1/user/charges/{scope}/messages",
+            crate::charges::send,
         ),
         route(
             Method::POST,

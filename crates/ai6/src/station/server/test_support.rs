@@ -1621,10 +1621,15 @@ pub(super) fn files_holding(root: &Path, needle: &str) -> Vec<PathBuf> {
 }
 
 pub(super) fn credential_loadouts() -> crate::directorates::q::LoadoutCatalog {
+    credential_loadouts_from("fake-secrets")
+}
+
+/// As [`credential_loadouts`], with the secrets of `provider`.
+pub(super) fn credential_loadouts_from(provider: &str) -> crate::directorates::q::LoadoutCatalog {
     crate::directorates::q::LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, "[loadout.007]\nsecrets = [\"forge-token\", \"release-token\"]\n\n\
          [secret.release-token]\nenv = \"RELEASE_TOKEN\"\ngreen_ink = true\nkinds = [\"release\"]\n")
         .unwrap()
-        .into_builder().default_secret_provider("fake-secrets").build()
+        .into_builder().default_secret_provider(provider).build()
 }
 
 /// Ticks the drip harness emits before it completes, one every [`DRIP_INTERVAL`].

@@ -2250,10 +2250,11 @@ mod tests {
             ticks(&seen).0.len() >= 2
         })
         .await;
-        assert!(
-            format!("{seen:?}").contains(SECRET),
-            "the harness was given it"
-        );
+        let says = |event: &AgentEvent| {
+            let text = event.text.as_ref();
+            text.is_some_and(|text| text.contains(SECRET))
+        };
+        assert!(seen.iter().any(says), "the harness was given it: {seen:?}");
         go_dark(&a, &mission_id);
         publish_station_check_in(&b);
         assert!(schedule_intake_once(&b));

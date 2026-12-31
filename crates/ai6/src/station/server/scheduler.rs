@@ -1604,10 +1604,7 @@ handler = \"mock-agent\"
             );
             let station = |provider: &str| {
                 let mut state = runner_station_of(root.path(), &runner_dir, &agents);
-                let loadouts = credential_loadouts()
-                    .into_builder()
-                    .default_secret_provider(provider)
-                    .build();
+                let loadouts = credential_loadouts_from(provider);
                 state.station = state
                     .station
                     .clone()

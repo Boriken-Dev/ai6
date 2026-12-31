@@ -596,8 +596,10 @@ fn family_example(record: ConfigRecord) -> Value {
                 },
                 "sources": {
                     "source": {"desk": {"provider": "bench"}},
+                    "terminal": ["desk"],
                     "exec": ["desk"],
-                    "fs": ["desk"]
+                    "fs": ["desk"],
+                    "desktop": ["desk"]
                 }
             },
             "labels": {"os": "linux"},

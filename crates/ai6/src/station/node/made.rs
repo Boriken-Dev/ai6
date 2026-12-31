@@ -198,10 +198,10 @@ impl MadeNode {
     }
 
     /// `words` of a failed call without the secrets a source was given, and with the reason the link leaves out: why
-    /// the node was not made (`gone`), or why a secret the words name was not read.
-    pub(crate) fn told(&self, words: &str, gone: bool) -> String {
+    /// the node was not made, or why a secret the words name was not read.
+    pub(crate) fn told(&self, words: &str) -> String {
         let secrets = &self.recipe.secrets;
-        let why = self.lock().failed.clone().filter(|_| gone);
+        let why = self.lock().failed.clone();
         let why = why.or_else(|| secrets.why_unread(words));
         let words = secrets.redact(words);
         match why {

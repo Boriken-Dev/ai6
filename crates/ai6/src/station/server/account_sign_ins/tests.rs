@@ -702,11 +702,13 @@ fn a_typed_key_is_a_sealed_secret_the_account_names_and_takes_the_right_to_store
         panic!("one secret: {secrets:?}");
     };
     assert_eq!(secret.get_str("provider"), Some(REGISTRY_PROVIDER));
-    assert!(format!("{:?}", rig.pool().unwrap()).contains(name.as_str()));
+    let written = |record: &StoredRecord| serde_json::to_string(record).unwrap();
+    assert!(written(&rig.pool().unwrap()).contains(name.as_str()));
     assert_eq!(rig.own.read_value(name).unwrap().value.as_str(), KEY);
     assert_eq!(rig.other.read_value(name).unwrap().value.as_str(), KEY);
     rig.nowhere_on_disk(KEY, "done");
-    assert!(!format!("{secrets:?}{:?}", rig.audited()).contains(KEY));
+    assert!(!written(secret).contains(KEY));
+    assert!(!format!("{:?}", rig.audited()).contains(KEY));
 }
 
 #[test]

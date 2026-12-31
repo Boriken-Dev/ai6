@@ -1829,13 +1829,14 @@ mod tests {
         let (source, location) = sql_source(&directory);
         let store = SqlProvider::open(&location).unwrap();
         let roles = CONFIG_ROLES.replace("config:charge", "config:secret_provider");
-        // The viewer holds the right to the secrets as well, the operator to the providers alone.
+        // The viewer holds the right to the secrets as well, the operator to the providers alone. The first rule that
+        // matches decides.
         let both = ["config:secret_provider", "config:secret"].map(|scope| {
             format!(
                 "[[rule]]\nsubject = \"person:viewer-007\"\nscope = \"{scope}\"\nrole = \"config-managers\"\n"
             )
         });
-        let roles = format!("{ROLES}{roles}\n{}", both.concat());
+        let roles = format!("{}{ROLES}{roles}", both.concat());
         let served = served_with_roster(&roles, Some(source.clone())).await;
         let planted = "hunter2-planted";
         let put_as = async |token: &str, path: &str, definition: serde_json::Value| {

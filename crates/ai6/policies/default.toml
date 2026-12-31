@@ -319,6 +319,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "limits.charges.entry_bytes" = { expect = "at_least", value = "2048", note = "Longest logbook entry: a value above 2048, or no bound, lets more through than the default does" }
 "limits.charges.seen" = { expect = "at_least", value = "1024", note = "Events remembered per charge: a value above 1024, or no bound, lets more through than the default does" }
 "limits.charges.controls" = { expect = "at_least", value = "32", note = "Controls waiting per charge: a value above 32, or no bound, lets more through than the default does" }
+"limits.charges.message_bytes" = { expect = "at_least", value = "16384", note = "Longest message to a charge: a value above 16384, or no bound, lets more through than the default does" }
 "provider.loadout_bytes" = { expect = "at_least", value = "1048576", note = "Loadout document: a value above 1048576, or no bound, lets more through than the default does" }
 "provider.loadout_value_chars" = { expect = "at_least", value = "4096", note = "One loadout value, in characters: a value above 4096, or no bound, lets more through than the default does" }
 "provider.access_policy_bytes" = { expect = "at_least", value = "1048576", note = "Access policy: a value above 1048576, or no bound, lets more through than the default does" }

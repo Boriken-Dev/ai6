@@ -2100,7 +2100,7 @@ async fn ha_input_typed_at_a_reaches_the_station_linked_at_b_in_order_and_the_li
         .registry
         .factor_get("station-link-up", "worker")
         .unwrap()
-        .is_some()
+        .is_none_or(|note| note != "{}")
     {
         assert!(
             started.elapsed() < WAIT,
@@ -2140,7 +2140,7 @@ async fn the_end_of_an_old_link_does_not_take_away_the_note_of_a_new_one_at_the_
         "the old link's end leaves the new link's note"
     );
     rig.gateway.note_link_down("worker", &second);
-    assert!(link_note(&rig, "worker").is_none());
+    assert_eq!(link_note(&rig, "worker"), Some(serde_json::json!({})));
 }
 
 /// Plants input in `station:`, the post of the Runs no Station holds, as an older gateway left it.

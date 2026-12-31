@@ -233,6 +233,7 @@ pub ai6_api::safehouse::SafeHouseInfo::branch: core::option::Option<alloc::strin
 pub ai6_api::safehouse::SafeHouseInfo::detached: bool
 pub ai6_api::safehouse::SafeHouseInfo::isolated: bool
 pub ai6_api::safehouse::SafeHouseInfo::path: alloc::string::String
+pub ai6_api::safehouse::SafeHouseInfo::stale_base: core::option::Option<ai6_api::safehouse::StaleBase>
 pub ai6_api::safehouse::SafeHouseInfo::supports_history: bool
 pub struct ai6_api::safehouse::SafeHouseReport
 pub ai6_api::safehouse::SafeHouseReport::base: core::option::Option<alloc::string::String>
@@ -255,6 +256,10 @@ pub ai6_api::safehouse::SafeHouseSpec::source: alloc::string::String
 pub ai6_api::safehouse::SafeHouseSpec::state_root: alloc::string::String
 pub ai6_api::safehouse::SafeHouseSpec::title: alloc::string::String
 pub ai6_api::safehouse::SafeHouseSpec::trial: core::option::Option<bool>
+pub struct ai6_api::safehouse::StaleBase
+pub ai6_api::safehouse::StaleBase::base: alloc::string::String
+pub ai6_api::safehouse::StaleBase::committed_at: u64
+pub ai6_api::safehouse::StaleBase::reason: alloc::string::String
 pub trait ai6_api::safehouse::SafeHouseProvider: core::marker::Send + core::marker::Sync
 pub fn ai6_api::safehouse::SafeHouseProvider::has_slot(&self, ai6_api::safehouse::SafeHouseProviderSlot) -> bool
 pub fn ai6_api::safehouse::SafeHouseProvider::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>

@@ -289,6 +289,7 @@ registry limits.cables.records
 registry limits.charges.controls
 registry limits.charges.entry_bytes
 registry limits.charges.logbook
+registry limits.charges.message_bytes
 registry limits.charges.record_bytes
 registry limits.charges.records
 registry limits.charges.seen
