@@ -181,7 +181,7 @@ closed or the page is left; it tells its listeners when an account was made and 
 the wordmark and why the last sign-in or Run ended as its notice (`MissionBoard.loginError`). The flow does the loading, the
 unreachable panel with a retry, the later step, the time that runs out and the refusals; the page and `OoSignInBackend`
 (`lib/shell/sign_in_backend.dart`) hold none of that. The backend calls `GET /v1/auth/methods`, `POST /v1/auth/login`,
-`POST /v1/auth/passkey/challenge` and the proxy as they are, through `MissionBoard.signInStep`; the board keeps the waiting
+`POST /v1/auth/passkey/challenge` and the proxy as they are, through `MissionBoard.signInStep`; `negotiate`, the computer's Kerberos ticket (`lib/sso/`), is caney's kind, and is left out of the backend's `kinds` where this build can send none; the board keeps the waiting
 sign-in's token, methods and end in memory, and the backend drops the token before it answers `ended`. A refusal's `reason` (a word
 of coqui-access-signin's `Refusal`) is passed on; a `401` at a later step with none is `failed_or_ended`, worded as before. Never put
 a password, code or token in a log, a widget or a string. The page's own reasons (`origin`, `unreachable`, `try_later`, `http_NNN`,

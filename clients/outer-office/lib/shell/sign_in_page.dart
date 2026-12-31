@@ -41,44 +41,23 @@ class _SignInPageState extends State<SignInPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: _backend.ticketButton,
-    builder: (context, ticketButton, _) => OoWallpaperBuilder(
-      tokens: OoTokens.of(context),
-      builder: (context, wallpaper) => _flow(context, ticketButton, wallpaper),
-    ),
-  );
+  Widget build(BuildContext context) =>
+      OoWallpaperBuilder(tokens: OoTokens.of(context), builder: _flow);
 
-  Widget _flow(
-    BuildContext context,
-    SignInMethodKind? ticketButton,
-    ImageProvider? wallpaper,
-  ) {
+  Widget _flow(BuildContext context, ImageProvider? wallpaper) {
     final tokens = OoTokens.of(context);
     final why = widget.board.loginError;
-    final passwordToo =
-        widget.board.pendingSignIn != null &&
-        widget.board.pendingMethods.contains('password');
     return SignInFlow(
       backend: _backend,
       brand: ooBrand.signIn(),
       // The board swaps this page for the app once it has signed in.
       onSignedIn: () {},
-      strings: _stringsWith(ticketButton),
+      strings: _strings,
       reasonText: _reasonText,
-      labels: {?ticketButton: 'This computer'},
       background: signInBackground(tokens, wallpaper),
       // The account is a directory name or an e-mail address.
       accountHints: const [AutofillHints.username, AutofillHints.email],
-      notice: switch (why) {
-        final why? => SignInNotice(message: why),
-        null when passwordToo => const SignInNotice(
-          message:
-              'That was accepted. This sign-in asks for your password too.',
-          error: false,
-        ),
-        null => null,
-      },
+      notice: why == null ? null : SignInNotice(message: why),
       passkeys: _passkeys,
       frame: switch (widget.board.changeGateway) {
         null => null,
@@ -107,29 +86,16 @@ class _SignInPageState extends State<SignInPage> {
 const _organizationNote =
     'Continue with the account authenticated by your organization.';
 const _organizationButton = 'Continue with organization sign-in';
-const _ticketNote =
-    'Continue with the account you are signed in to this computer with.';
-const _ticketButton = "Use this computer's account";
 
-/// The words of the page, with those of the computer's ticket on the button [ticket].
-SignInStrings _stringsWith(SignInMethodKind? ticket) => _strings(
-  certificate: ticket == SignInMethodKind.certificate,
-  proxy: ticket == SignInMethodKind.proxy,
-);
-
-/// One for each thing a person may be told that caney's own do not say. [certificate] and
-/// [proxy]: whether that button is the ticket's.
-SignInStrings _strings({
-  required bool certificate,
-  required bool proxy,
-}) => SignInStrings(
+/// One for each thing a person may be told that caney's own do not say.
+const _strings = SignInStrings(
   submit: 'Continue',
   waitMessage: 'Too many sign-in tries.',
-  certificateNote: certificate ? _ticketNote : _organizationNote,
-  certificateButton: certificate ? _ticketButton : _organizationButton,
-  certificateRetry: certificate ? _ticketButton : _organizationButton,
-  proxyNote: proxy ? _ticketNote : _organizationNote,
-  proxyButton: proxy ? _ticketButton : _organizationButton,
+  certificateNote: _organizationNote,
+  certificateButton: _organizationButton,
+  certificateRetry: _organizationButton,
+  proxyNote: _organizationNote,
+  proxyButton: _organizationButton,
   proxyMethod: 'Organization',
   certificateMethod: 'Organization',
   passkeyButton: 'Use a passkey',

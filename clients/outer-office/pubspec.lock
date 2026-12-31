@@ -54,8 +54,8 @@ packages:
     dependency: "direct main"
     description:
       path: "."
-      ref: "558fa49715995108ad4ca02821367c7f8aec9b87"
-      resolved-ref: "558fa49715995108ad4ca02821367c7f8aec9b87"
+      ref: "67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966"
+      resolved-ref: "67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966"
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -63,8 +63,8 @@ packages:
     dependency: "direct overridden"
     description:
       path: "packages/caney_core"
-      ref: "558fa49715995108ad4ca02821367c7f8aec9b87"
-      resolved-ref: "558fa49715995108ad4ca02821367c7f8aec9b87"
+      ref: "67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966"
+      resolved-ref: "67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966"
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -72,8 +72,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/caney_forms"
-      ref: "558fa49715995108ad4ca02821367c7f8aec9b87"
-      resolved-ref: "558fa49715995108ad4ca02821367c7f8aec9b87"
+      ref: "67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966"
+      resolved-ref: "67ab739f0590aeb6ef1c81dd32cfbc9dab7ed966"
       url: "https://github.com/Boriken-Dev/caney.git"
     source: git
     version: "0.0.0-alpha.0"
@@ -775,6 +775,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.7.16"
+  toml:
+    dependency: transitive
+    description:
+      name: toml
+      sha256: "35a35f782228656a2af31e8c73d1353cc4ef3d683fd68af1111b44631879c05e"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.18.0"
   typed_data:
     dependency: transitive
     description:
