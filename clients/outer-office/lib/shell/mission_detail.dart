@@ -24,6 +24,7 @@ import 'oo_document_view.dart';
 import '../green_ink/green_ink_page.dart';
 import '../timeline/timeline_page.dart';
 import '../widgets/oo_entity_hub.dart';
+import '../wire/vocabularies.dart';
 
 /// The tabs of a Mission's hub this person may see, in order.
 List<String> missionHubTabs(
@@ -42,7 +43,7 @@ List<String> missionHubTabs(
     'brief',
     if (live) 'live',
     'runs',
-    if (const {'verifying', 'done', 'held'}.contains(mission.state))
+    if (Vocabularies.current.verdictStates.contains(mission.state))
       'verification',
     'review',
     'issues',

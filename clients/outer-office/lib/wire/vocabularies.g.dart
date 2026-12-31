@@ -178,6 +178,51 @@ const bundledVocabulariesJson = r'''
       ],
       "description": "The states in which a Mission has not ended and is for a person to look at."
     },
+    "retry_states": {
+      "type": "string",
+      "enum": [
+        "stalled",
+        "done",
+        "failed",
+        "blown",
+        "abandoned"
+      ],
+      "description": "The states from which a retry queues a Mission's next Run."
+    },
+    "resume_states": {
+      "type": "string",
+      "enum": [
+        "blocked",
+        "stalled",
+        "parked"
+      ],
+      "description": "The states in which a Mission's Run can be resumed."
+    },
+    "interrupt_states": {
+      "type": "string",
+      "enum": [
+        "working"
+      ],
+      "description": "The states in which a Mission's Run can be interrupted."
+    },
+    "verdict_states": {
+      "type": "string",
+      "enum": [
+        "done",
+        "held",
+        "verifying"
+      ],
+      "description": "The states of a Run with an outcome to check and to give a verdict on."
+    },
+    "open_brief_states": {
+      "type": "string",
+      "enum": [
+        "new",
+        "held",
+        "claimed"
+      ],
+      "description": "The states of a filed brief whose work has not ended."
+    },
     "brief_states": {
       "type": "string",
       "enum": [
@@ -346,6 +391,44 @@ const bundledVocabulariesJson = r'''
         "contact": "Contact"
       },
       "description": "The kinds of Report that hold what AI6 knows."
+    },
+    "station_repair_verbs": {
+      "type": "string",
+      "enum": [
+        "restart",
+        "config-check",
+        "rollback",
+        "install"
+      ],
+      "description": "What a person can ask of a Station's host, in order."
+    },
+    "report_filers": {
+      "type": "string",
+      "enum": [
+        "source",
+        "agent",
+        "charge",
+        "person",
+        "assistant",
+        "outside",
+        "probe",
+        "review",
+        "watchdog",
+        "built_in"
+      ],
+      "x-enum-labels": {
+        "source": "A Source",
+        "agent": "An Agent",
+        "charge": "A charge",
+        "person": "A person",
+        "assistant": "Moneypenny",
+        "outside": "An outside assistant",
+        "probe": "A probe",
+        "review": "A review",
+        "watchdog": "The Watchdog",
+        "built_in": "This build"
+      },
+      "description": "Who or what can file a Report."
     },
     "clearances": {
       "type": "string",

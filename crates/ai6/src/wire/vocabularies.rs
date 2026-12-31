@@ -9,6 +9,7 @@ use guatiao::{Schema, Value};
 use serde::Serialize;
 
 use super::app_routes::STATES;
+use super::station_host::REPAIR_VERBS;
 use crate::directorates::m::access::{ACTIONS, OPERATION_ACTIONS, STATION_ACTIONS};
 use crate::directorates::m::config::ConfigRecord;
 use crate::directorates::m::mission::MissionState;
@@ -17,7 +18,7 @@ use crate::directorates::m::roster::ClearanceLevel;
 use crate::directorates::m::scorecard::Judgment;
 use crate::directorates::q::harness_kinds;
 use crate::directorates::registry::assessments::{Confidence, Likelihood, OUTCOMES};
-use crate::directorates::registry::reports::{KNOWN_KINDS, ReportState};
+use crate::directorates::registry::reports::{FILERS, KNOWN_KINDS, ReportState};
 
 /// The record route kinds gated by `config.read` and `config.manage` on `config:<family>`, and the
 /// family each names.
@@ -126,22 +127,16 @@ fn judgment_words(word: &str) -> String {
     .to_owned()
 }
 
-/// Whether a Mission in `state` is over.
-fn ended(state: &str) -> bool {
-    matches!(state, "done" | "failed" | "blown" | "abandoned")
-}
-
 /// Whether a Mission in `state` may have a live Run to attach to.
-fn live(state: &str) -> bool {
-    matches!(state, "working" | "blocked" | "stalled")
+fn live(state: MissionState) -> bool {
+    use MissionState::{Blocked, Stalled, Working};
+    matches!(state, Working | Blocked | Stalled)
 }
 
 /// Whether a Mission in `state` has stopped short of an end and is for a person to look at.
-fn wants_a_person(state: &str) -> bool {
-    matches!(
-        state,
-        "blocked" | "stalled" | "quarantined" | "held" | "verifying"
-    )
+fn wants_a_person(state: MissionState) -> bool {
+    use MissionState::{Blocked, Held, Quarantined, Stalled, Verifying};
+    matches!(state, Blocked | Stalled | Quarantined | Held | Verifying)
 }
 
 /// `word` as a label: its underscores are spaces and its first letter is a capital.
@@ -155,7 +150,7 @@ fn spelled(word: &str) -> String {
 }
 
 /// The words of an enum, in its order, as its schema declares them.
-fn words_of<T: Schema>() -> Result<Vec<String>, DocError> {
+pub(crate) fn words_of<T: Schema>() -> Result<Vec<String>, DocError> {
     let schema = SchemaDoc::of::<T>()?;
     let listed = schema.extra("enum").map(<&[Value]>::try_from);
     Ok(listed
@@ -238,7 +233,13 @@ impl Vocabulary {
 fn all() -> Result<Vec<Vocabulary>, DocError> {
     let served = || ROSTER_KINDS.into_iter().chain(CONFIG_KINDS);
     let states = words_of::<MissionState>()?;
-    let of_states = |holds: fn(&str) -> bool| plain(states.iter().filter(|state| holds(state)));
+    let of_states = |holds: fn(MissionState) -> bool| {
+        plain(
+            states
+                .iter()
+                .filter(|word| ai6_diptel::from_word(word).is_some_and(holds)),
+        )
+    };
     let list = |name, about, words| Vocabulary { name, about, words };
     Ok(vec![
         list(
@@ -269,7 +270,7 @@ fn all() -> Result<Vec<Vocabulary>, DocError> {
         list(
             "ended_states",
             "The states in which a Mission is over.",
-            of_states(ended),
+            of_states(MissionState::is_over),
         ),
         list(
             "live_states",
@@ -280,6 +281,35 @@ fn all() -> Result<Vec<Vocabulary>, DocError> {
             "attention_states",
             "The states in which a Mission has not ended and is for a person to look at.",
             of_states(wants_a_person),
+        ),
+        list(
+            "retry_states",
+            "The states from which a retry queues a Mission's next Run.",
+            of_states(MissionState::takes_retry),
+        ),
+        list(
+            "resume_states",
+            "The states in which a Mission's Run can be resumed.",
+            of_states(MissionState::takes_resume),
+        ),
+        list(
+            "interrupt_states",
+            "The states in which a Mission's Run can be interrupted.",
+            of_states(MissionState::takes_interrupt),
+        ),
+        list(
+            "verdict_states",
+            "The states of a Run with an outcome to check and to give a verdict on.",
+            of_states(MissionState::takes_verdict),
+        ),
+        list(
+            "open_brief_states",
+            "The states of a filed brief whose work has not ended.",
+            plain(
+                BRIEF_STATES
+                    .into_iter()
+                    .filter(|state| !matches!(*state, "done" | "failed")),
+            ),
         ),
         list(
             "brief_states",
@@ -336,6 +366,16 @@ fn all() -> Result<Vec<Vocabulary>, DocError> {
             "report_kinds",
             "The kinds of Report that hold what AI6 knows.",
             labelled(KNOWN_KINDS, spelled),
+        ),
+        list(
+            "station_repair_verbs",
+            "What a person can ask of a Station's host, in order.",
+            plain(REPAIR_VERBS),
+        ),
+        list(
+            "report_filers",
+            "Who or what can file a Report.",
+            pairs(&FILERS),
         ),
         list(
             "clearances",
@@ -479,6 +519,10 @@ mod tests {
             "ended_states",
             "live_states",
             "attention_states",
+            "retry_states",
+            "resume_states",
+            "interrupt_states",
+            "verdict_states",
         ] {
             for state in words(name) {
                 assert!(known.contains(&state), "{name}: {state}");
