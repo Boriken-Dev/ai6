@@ -275,7 +275,7 @@ fn the_requests_sent_to_a_server_are_the_messages_fixed_for_them() {
             if line["method"].is_string() {
                 line.as_object_mut().unwrap().remove("id");
             }
-            if let Some(params) = line["params"].as_object_mut() {
+            if let Some(params) = line.get_mut("params").and_then(Value::as_object_mut) {
                 params.remove("_meta");
             }
             line

@@ -874,7 +874,7 @@ mod client {
                 .map(|request| {
                     let mut body: Value = serde_json::from_str(&request.body).unwrap();
                     body.as_object_mut().unwrap().remove("id");
-                    if let Some(params) = body["params"].as_object_mut() {
+                    if let Some(params) = body.get_mut("params").and_then(Value::as_object_mut) {
                         params.remove("_meta");
                     }
                     body
