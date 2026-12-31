@@ -33,6 +33,8 @@ impl ai6::Tracker for Gitlab {
     fn update(&self, update: TrackerUpdate) -> Result<(), ProviderError>;
     fn create(&self, spec: IssueSpec) -> Result<TrackerIssue, ProviderError>;
     fn link(&self, link: TrackerLink) -> Result<(), ProviderError>;
+    fn target(&self, lookup: TargetLookup) -> Result<TargetAnswer, ProviderError>;   // whether a merge request exists in the project, and its head branch
+    fn landed(&self, request: LandedRequest) -> Result<LandedAnswer, ProviderError>;   // what proves the issue's change is on a branch (below)
 }
 ```
 

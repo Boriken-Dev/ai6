@@ -5,8 +5,8 @@ signature, contract and gotchas, so a consuming agent skips the source. It ships
 the package and is self-contained. Development documentation lives with the source at
 <https://github.com/Boriken-Dev/ai6>.
 
-No features. MSRV: Rust 1.89. The crate depends on `ai6`, `coqui-acp-claude` (Claude Code's session: its process, stream-json
-parsing, control requests and exit), `serde`, `serde_json` and `toml`.
+No features. MSRV: Rust 1.89. The crate depends on `ai6`, `ai6-api` (feature `handler-terminal`), `coqui-acp-claude` (Claude Code's session: its process, stream-json
+parsing, control requests and exit), `serde`, `serde_json`, `tempfile`, `toml` and `tracing`.
 It exposes `ClaudeHandler` and `ClaudeConfig` from the root. The crate contains no
 `unsafe` code.
 
@@ -25,6 +25,7 @@ milliseconds.
 | `tail_line_bytes` | 512 | Bytes of each of those lines |
 | `close_wait_ms` | 2000 | How long `close` waits for Claude Code to have exited |
 | `exit_wait_ms` | 1000 | How long the end of the output waits for the exit status |
+| `models_wait_ms` | 30000 | How long a listing of the models an account may use waits for Claude Code to answer |
 | `initialize_wait_ms` | 30000 | How long a starting Run waits for Claude Code to answer `initialize`, which it does after its `SessionStart` hooks have run |
 | `allowed_tools` | empty | Permission rules added to the allow list; an Agent sets them in `handler_settings` |
 | `denied_tools` | empty | Rules added to the deny list; a deny rule beats an allow rule |

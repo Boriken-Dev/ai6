@@ -4,7 +4,7 @@ Header-file-style reference for the `ai6-agent-acp` crate. It ships inside the p
 self-contained. Development documentation lives at <https://github.com/Boriken-Dev/ai6>.
 
 No features. MSRV: Rust 1.89. Depends on `ai6` (features `acp`, `gate`), `coqui-acp`, the Agent
-Client Protocol SDK (`agent-client-protocol`), `futures`, `serde`, `serde_json` and `toml`.
+Client Protocol SDK (`agent-client-protocol`), `futures`, `serde`, `serde_json`, `toml`, `tracing` and `ureq`.
 Contains no `unsafe` code. Also builds the test binary `ai6-acp-fake-agent`.
 
 ```rust

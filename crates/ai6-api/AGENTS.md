@@ -9,7 +9,7 @@ Features: `handler-terminal` (adds `coqui-acp-harness` and the `handler_terminal
 
 | Module | Kind (`name =`) | Items |
 | --- | --- | --- |
-| `source` | `ai6_source` | `Source`, `SourceItem`, `SourcePoll`, `SourceBatch` |
+| `source` | `ai6_source` | `Source`, `SourceItem`, `SourcePoll`, `SourceBatch`, `SourceFacts` |
 | `source_http` (feature `source-http`) | | `SourceHttp`, `Vendor`, `Response`, `read_json`, `next_link`, `encode_segment`, `retry_wait`, `header`, `failure` |
 | `tracker` | `ai6_tracker` | `Tracker`, `TrackerCapabilities`, `TrackerIssue`, `Reply*`, `Tracker*`, `Source*` read types |
 | `safehouse` | `ai6_safehouse`, `ai6_safehouse_run` | `SafeHouseProvider`, `SafeHouseRun`, `SafeHouseSpec` and the values of its slots |

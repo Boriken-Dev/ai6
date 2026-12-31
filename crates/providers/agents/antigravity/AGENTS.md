@@ -5,7 +5,7 @@ signature, contract and gotchas, so a consuming agent skips the source. It ships
 and is self-contained. Development documentation lives with the source at
 <https://github.com/Boriken-Dev/ai6>.
 
-No features. MSRV: Rust 1.89. The crate depends on `ai6`, `serde`, `serde_json` and `toml`. It
+No features. MSRV: Rust 1.89. The crate depends on `ai6`, `coqui-acp-api`, `coqui-acp-harness` (feature `antigravity`), `serde`, `serde_json`, `toml` and `tracing`. It
 exposes `AntigravityHandler` and `AntigravityConfig` from the root, under the handler ID
 `antigravity`. The crate contains no `unsafe` code.
 

@@ -5,7 +5,7 @@ provider for AI6, so it can be used without reading its source. It ships inside 
 and is self-contained. Development documentation lives with the source at
 <https://github.com/Boriken-Dev/ai6>.
 
-No Cargo features. MSRV: Rust 1.89. Depends on `ai6` (no default features), `sha2`, and `rustix`
+No Cargo features. MSRV: Rust 1.89. Depends on `ai6` (no default features), `sha2`, `data-encoding`, `tempfile`, and `rustix`
 on Unix. The crate root exports `Git` and `GitConfig`. `Git` implements
 `ai6::directorates::q::safehouse::SafeHouseProvider`; the library is both an `rlib` and the
 Guatiao `cdylib` a Station loads. Provider ID: `git`. No unsafe code. Needs the `git`
@@ -18,6 +18,11 @@ them in `[providers.git]`.
 
 | Key | Default | What |
 | --- | --- | --- |
+| `base` | `HEAD` | The revision each Mission starts from |
+| `branch` | `{id}-{slug}` | The name each Mission's branch gets; `{id}`, `{slug}` and `{operation}` are filled in |
+| `isolate` | true | Give each Mission its own copy; off, Missions work in the source itself |
+| `checkpoint_remote` | none | The remote, by name or address, each Mission's work is saved to, so a later run on another Station carries on from it; empty pushes nothing |
+| `checkpoint_secs` | 300 | Seconds between saves of a running Mission's work |
 | `git_timeout_ms` | 120000 | Milliseconds one Git command may run before it is killed |
 | `measure_every_ms` | 250 | Milliseconds between measurements of a size-bounded command's directories |
 | `carry_bytes` | 268435456 | The most bytes of a repository's own files (index, list of refs, logs, configuration) that are read for one Git command, all together; a sparse file counts by its length, a small one for 4096. They are read within `git_timeout_ms`. Past either the command is not run, the error names the file and the setting, and the work stays where it is |

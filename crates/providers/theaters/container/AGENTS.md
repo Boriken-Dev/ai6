@@ -5,8 +5,8 @@ Theater provider for AI6, so it can be used without reading its source. It ships
 package and is self-contained. Development documentation lives with the source at
 <https://github.com/Boriken-Dev/ai6>.
 
-No Cargo features. MSRV: Rust 1.89. Depends on `ai6` (no default features), `serde` and
-`toml`. The crate root exports `ContainerTheaters`, which implements
+No Cargo features. MSRV: Rust 1.89. Depends on `ai6` (no default features), `agentic-host-child`,
+`serde` and `toml`. The crate root exports `ContainerTheaters`, which implements
 `ai6::directorates::q::ephemeral::TheaterProvider`, the `Engine` trait, `container_name` and
 the label names; the library is both an `rlib` and the Guatiao `cdylib` a Station loads.
 Provider ID: `ephemeral-container` (the `container` ID is the transport's). No unsafe code.

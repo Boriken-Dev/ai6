@@ -7,9 +7,9 @@ the package and is self-contained. Development documentation lives with the sour
 
 No features. MSRV: Rust 1.89. The crate depends on `ai6` (feature `gate`), `coqui-acp-codex`
 (the app server's session: its process, requests, approvals, interrupt, steer and exit), `serde_json`,
-`tempfile`, `agentic-host-process` (which kills the sandbox probe's process
+`tempfile`, `tracing`, `ai6-api` (feature `handler-terminal`), `agentic-host-process` (which kills the sandbox probe's process
 tree), and `libc` (Unix) or `windows-sys` (Windows). It re-exports `CodexHandler`,
-`CodexConfig`, `CodexLimitKind` and `EscalationUnderSandbox` from the root, beside the tool check's `TOOL_CHECK_ENV` and `KEPT_FEATURES`. Its
+`CodexConfig`, `CodexLimitKind` and `EscalationUnderSandbox` from the root, beside the tool check's `TOOL_CHECK_ENV` and `KEPT_FEATURES` and the transcript's `RECORD_FORMAT`. Its
 only `unsafe` code, on Windows, puts the probe in its Job Object before it runs.
 
 ## `CodexConfig`

@@ -8,8 +8,12 @@ Development documentation lives with the source at <https://github.com/Boriken-D
 | --- | --- | --- |
 | (none) | Public AI6 contracts without daemon dependencies. | Yes |
 | `daemon` | The Station's HTTP service, scheduler and Guatiao provider host, and the field runner. | No |
+| `host-providers` | The providers a Theater's way in is made from: this machine, ssh, adb, a container, a QEMU guest and WSL (Windows); part of `daemon`. | No |
+| `host-node` | The Bohío node a Station serves with its own key and grants (`ai6 theater serve`); part of `daemon`. | No |
 | `publisher` | Bounded lifecycle and raw terminal-byte publication to Universal Exports. | No |
 | `link-key` | `private_file::open_link_key`, a cabuya link key written owner-only; part of `publisher`. Adds `cabuya`. | No |
+| `tls-roots` | `ai6::tls`: the system's roots and a deployment's own authorities, as a trust for a TLS client. Adds `coqui-syshttp` and `rustls-native-certs`. | No |
+| `http` | `ai6::http`: the `ureq` agents every AI6 component makes its outbound calls with (the system proxy and trust); turns on `tls-roots` and `ai6-api`'s `source-http`. | No |
 | `cables-mcp` | Per-Run authenticated MCP tools for Agent-to-Agent Cables. | No |
 | `acp` | The Agent Client Protocol wire (`section_00::acp`): `AcpRun`, `AcpFacade`; part of `daemon`. Adds `agent-client-protocol`, `coqui-acp` and `futures`; no async runtime. | No |
 | `gate` | The green ink gate's client of a Station (`section_00::gate`), for agent providers; part of `daemon`. Adds `rmcp`'s client, `tokio` and `reqwest`. | No |
@@ -88,23 +92,24 @@ pub const ACTIONS: &[&str];   // sorted: access.manage, access.read, account.man
                               // agent.configure, agent.read, approval.class,
                               // approval.decide, assistant.external, assistant.memory.admin, assistant.own_agent, audit.read,
                               // cable.read, cable.send, charge.converse, compartment.cover, compartment.manage,
-                              // compartment.read, config.manage, config.read, mission.control, mission.create, mission.read, mission.review,
-                              // mission.status, mission.verify, pool.manage, pool.read, product.read, roster.manage,
-                              // roster.read, run.input, run.read,
+                              // compartment.read, config.manage, config.read, issue.comment, issue.create, issue.link, issue.update, memory.write,
+                              // mission.control, mission.create, mission.delete, mission.read, mission.review,
+                              // mission.status, mission.verify, plugin.manage, pool.manage, pool.read, product.read, roster.manage,
+                              // roster.read, run.context, run.delete, run.input, run.read,
                               // secret.provide, secret.reveal (operation:<id>; seeded on controller only, withheld by the default cap),
-                              // station.configure, station.read; cable.* on operation:<id>
+                              // station.configure, station.enroll, station.host, station.host.grant, station.read; cable.* on operation:<id>
                               // bound Moneypenny's Cables for the person;
                               // assistant.memory.admin on config:assistant reads another
                               // person's memory; assistant.own_agent on config:assistant lets a
                               // person link their own agent (every seeded role holds it); assistant.external on config:assistant
                               // lets an assistant outside AI6 act for the person at /v1/mcp (every seeded role holds it); access.read / access.manage read and change
                               // a policy at config:access (global) or operation:<id>
-pub const STATION_ACTIONS: &[&str];     // those that mean something at station:<id>: audit.read,
-                              // station.configure, station.enroll, station.read
+pub const STATION_ACTIONS: &[&str];     // those that mean something at station:<id>: approval.decide, audit.read,
+                              // charge.converse, station.configure, station.enroll, station.host, station.host.grant, station.read
 pub const OPERATION_ACTIONS: &[&str];   // the ACTIONS that mean something on an Operation:
-                              // agent.*, approval.*, cable.*, mission.*, pool.*, run.*,
-                              // audit.read, access.read, access.manage, compartment.cover,
-                              // product.read. A role bound at an
+                              // agent.*, approval.*, cable.*, issue.*, mission.*, pool.*, run.*, secret.*,
+                              // audit.read, access.read, access.manage, charge.converse, compartment.cover,
+                              // memory.write, product.read. A role bound at an
                               // `operation:` scope grants only these there
 pub fn role_authorizer() -> RoleAuthorizerBuilder;   // builder limited to SCOPE_KINDS
 pub fn access_from_text(format: Format, source: &str, max_bytes: Limit) -> Result<EffectiveAccess, AccessPolicyError>;
@@ -636,7 +641,7 @@ pub fn micro_usd(dollars: f64) -> u64;  pub fn utc_day(unix_seconds: i64) -> Str
 
 // exposure — which Runs read untrusted input
 pub struct Exposure { pub source: String /* brief:source | brief:registry_drop | brief:compartment | cable:X | product:OPERATION | tool:X | review */, pub at: f64 }
-pub enum Restriction { Proposals, Approvals, Cables, Secrets }
+pub enum Restriction { Proposals, Approvals, Cables, Secrets, Issues }   // Issues: it posts directly only on the issues whose text exposed it and the children it created; any other post waits for green ink
 pub struct ExposurePolicy;   // default() = strict; ::preset(Strict | Observe); .restricts(r); .exposed_by_tool(name)
 pub struct ExposureDefinition;   // [operation.ID.exposure]: preset, restrict = [..], tools = [..]
 pub struct ExposureGate;     // clone-shared per Run: new(policy, inherited, &RunLimits),
@@ -648,11 +653,13 @@ pub fn tool_source(tool: &str, limit: Limit) -> String;      // "tool:NAME" cut 
 pub fn brief_exposure(brief: &Brief, limits: &RunLimits) -> Vec<String>;  // sources the brief carries into its next Run
 
 // quarantine — when an Agent is stopped everywhere
-pub enum IncidentKind { Stall, Loop, Blown, Budget }
+pub enum IncidentKind { Stall, Loop, Blown, Budget, Lifted, LiftedKept, LiftedReset }   // the last three are lift marks: whether the incidents before still count (`Lifted` leaves it to `reset_on_lift`)
 pub struct Incident { pub kind: IncidentKind, pub at: f64, pub operation: Option<String>, pub mission: String }
 pub struct QuarantinePolicy { pub window_secs: u64 /* 86400 */, pub stalls: u32 /* 3 */,
                               pub budget_stops: u32 /* 2 */, pub blown: bool /* true */,
-                              pub lift_after_secs: u64 /* the window; 0 never lifts by itself */ }
+                              pub lift_after_secs: u64 /* the window; 0 never lifts by itself */,
+                              pub reroute: bool /* true: a Mission whose Agent is quarantined moves to the next qualified Agent for its role */,
+                              pub reset_on_lift: bool /* false: a lift that does not choose keeps the incidents before it */ }
 impl QuarantinePolicy {
     pub fn reason(&self, incidents: &[Incident], now: f64) -> Option<String>;
     /// A quarantine begun at `at` lifts by itself when `lift_after_secs` has passed since the later of
@@ -783,6 +790,7 @@ pub struct AgentRole {
     pub require_approval_before_done: bool,       // a done with no green ink decided in that run is held
     pub deliverables: Vec<String>,                // each `kind` or `kind:target` every Mission of the role owes; validated
     pub loadouts: Option<Vec<String>>,            // the catalog loadouts its Agents accept for its Missions; None accepts any
+    pub review: ReviewChoice,                     // which review policy applies to the role's Missions at each gate, before the Operation's
 }
 impl AgentRole {
     pub fn deliverables(self, Vec<String>) -> Self;
@@ -941,7 +949,6 @@ impl RosterSettings {   // Default: the defaults above
     pub fn validate(&self) -> Result<(), RosterError>;
 }
 pub const DEFAULT_MAX_OPERATION_DEPTH: usize = 64;
-pub fn config_dir() -> Result<PathBuf, RosterError>;
 
 // ai6::directorates::m::assistant, re-exported at the crate root
 #[derive(Default, Serialize, Deserialize)] // serde: unknown keys refused
@@ -985,8 +992,8 @@ pub struct AssistantGatewayLimits { pub conversations_per_person, conversations,
     proposal_ttl, hello_timeout, max_wait, sweep_every, shared_base_wait: Seconds }
 pub struct AssistantPageLimits { pub max_file_bytes, max_page_bytes, max_page_files, max_pages,
     max_person_bytes, max_total_bytes, inline_bytes, title_chars, max_feeds, feed_reads_per_minute,
-    staged_uploads, handoffs: Limit, pub default_ttl, open_ttl, handoff_ttl, live_refresh, upload_wait, stage_ttl, sweep_every: Seconds,
-    pub scripts, feeds, frame, sharing: bool, pub network: PageNetwork }   // [assistant.pages]; network
+    staged_uploads, handoffs, max_shares: Limit, pub default_ttl, open_ttl, handoff_ttl, live_refresh, upload_wait, stage_ttl, sweep_every: Seconds,
+    pub scripts, feeds, frame, sharing, public: bool, pub network: PageNetwork }   // [assistant.pages]; network
     // is own by default; validate() refuses a zero; the policy section `assistant` judges network (a quota moves either way)
 #[non_exhaustive] pub enum PageNetwork { Open, Own, None }   // lowercase; default Own; tighter(other)
 impl AssistantSettings { pub fn pages(&self) -> &AssistantPageLimits;
@@ -1164,7 +1171,7 @@ as JSON tables, root first and the Operation last, tables merging key by key at 
 and `cover_identity` replace (`roster`, `stations`, `pools`, `clearance`, `cover`,
 `on_limit`). Presets and defaults then apply once, so a child's `green_ink.kinds` alone keeps
 its parent's `preset`. Never inherited: `ai6::directorates::m::inherit::NOT_INHERITED`
-(`name`, `description`, `path`, `theater`, `config`, `workspace.source`, `sources`,
+(`name`, `description`, `path`, `repository`, `theater`, `config`, `workspace.source`, `sources`,
 `sleepers`, `parent`, `inherit`, `subtree`, `locked`), so a child neither reads its parent's checkout
 `.ai6/agents` file nor runs its Sleepers. `inherit = false` takes nothing from above it, and
 its own children take nothing from above it either; it stays in the tree for access, pools
@@ -1408,9 +1415,9 @@ pub struct UnexSettings { url: Option<String>, ca_file: Option<PathBuf>, client_
     factor_key_min_bytes: Option<u64>, state_dir: Option<PathBuf>, agent_link_identity: Option<SecretRef>,
     relay_key: Option<PathBuf>, browser_link_identity: Option<SecretRef>, pages_key: Option<SecretRef>, webtransport: bool,
     webtransport_listen: Option<SocketAddr>, plugins: PluginSettings, access: AccessSettings,
-    pages: PagesSettings, tls: UnexTlsSettings, liaison: LiaisonSettings }  // a Station publishes with url and station_token (else, with neither named, the token a loopback gateway of its user made in the state directory, bootstrap::local_token); client_cert is ai6ctl's keystore selection (auto, none, a thumbprint or subject query), read by no other program; paths resolved beside the file
+    pages: PagesSettings, tls: UnexTlsSettings, liaison: LiaisonSettings, link: UnexLinkSettings /* `[unex.link]`: the transports Stations dial their link on */ }  // a Station publishes with url and station_token (else, with neither named, the token a loopback gateway of its user made in the state directory, bootstrap::local_token); client_cert is ai6ctl's keystore selection (auto, none, a thumbprint or subject query), read by no other program; paths resolved beside the file
 pub struct Bootstrap { provider: ProviderSettings, registry: RegistrySettings, unex: UnexSettings,
-    station: StationSettings, oo: serde_json::Map<String, serde_json::Value> }  // oo: unread here
+    station: StationSettings, policies_file: Option<PathBuf>, oo: serde_json::Map<String, serde_json::Value> }  // policies_file: the system file of policy limits, `policies.cfg` beside this file when it exists; oo: unread here
 pub const DEFAULT_PAGES_LISTEN: SocketAddr;                              // 127.0.0.1:7083
 impl ProviderSettings { pub fn poll(&self) -> Duration;                    // DEFAULT_POLL; 0 turns reload off
                         pub fn start_retry(&self) -> Result<StartRetry, String>; }  // refuses a negative or non-finite factor
@@ -1772,15 +1779,13 @@ pub fn parse_document(path: &Path, format: Option<Format>, text: &str)
     -> Result<Vec<(ConfigRecord, String, StoredRecord)>, RosterError>;   // a document's records, keys sorted
 pub fn document_records(document: &guatiao::Value) -> Result<Vec<(ConfigRecord, String, StoredRecord)>, RosterError>;
 pub fn document_tables(record: ConfigRecord, records: impl IntoIterator<Item = (String, StoredRecord)>) -> StoredRecord;
-pub const IMPORT_ORDER: [ConfigRecord; 26];   // each family after those it refers to
-pub fn family_document(record: ConfigRecord, records) -> Result<String, RosterError>;   // TOML
-pub fn export(provider: &dyn ConfigProvider, dir: &Path) -> Result<usize, RosterError>;
+pub const IMPORT_ORDER: [ConfigRecord; 28];   // each family after those it refers to
 #[non_exhaustive] #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Display)]
 pub enum ConfigRecord { Operation, Agent, Role, Fragment, Assistant, Cover, Theater, Loadout, Sandbox,
-    Mcp, Overlay, Secret, Pool, Cables, Plugin, Station, Tls, Access, OperationAccess, Unex,
-    Roster, Compartment, Review, Charge, Registry }      // Charge: `[charge.<scope>]`, file `charges`, global
+    Mcp, Overlay, Secret, SecretProvider, Pool, Cables, Plugin, Station, Tls, Access, OperationAccess, Unex,
+    Roster, Compartment, Review, Charge, Registry, Cache, Policies }      // Charge: `[charge.<scope>]`, file `charges`, global
 impl ConfigRecord {
-    pub const ALL: [Self; 26];                  // Roster first
+    pub const ALL: [Self; 28];                  // Roster first
     pub const SINGLETON_KEY: &'static str;      // "settings": a singleton family's one record
     pub const fn name(self) -> &'static str;    // "operation", "agent", ... "unex", "roster"
     pub fn from_name(name: &str) -> Option<Self>;
@@ -2022,7 +2027,7 @@ pub struct TheaterSummary {                  // what a Station publishes; no use
     pub workdir: Option<String>,
     pub runner: bool,                        // a runner supervises harnesses there; omitted when false
     pub unavailable: Option<String>,
-    pub findings: Vec<SettingFinding>,       // what the Theater's record is outside the policy in force (section `theater:ID`)
+    pub notices: Vec<SettingsNotice>,        // settings the Station reports against their defaults, and credentials found on the Theater outside AI6's leases
     pub requires: Option<Requirements>,
     pub report: Option<ProbeReport>,         // the Station's last probe; absent until one finishes
     pub made_for: Option<String>,            // the Mission an ephemeral Theater was made for
@@ -2077,7 +2082,7 @@ pub trait TheaterProvider: Send + Sync {
     fn destroy(&self, name: &str) -> Result<(), ProviderError>; // one already gone is Ok
     fn list(&self, template: &str) -> Result<Value, ProviderError>; // MadeTheaters, oldest first
 }
-pub struct TheaterRequest { pub name: String, pub template: String, pub mission: String }
+pub struct TheaterRequest { pub name: String, pub template: String, pub mission: String, pub trial_workspace: Option<String> /* a trial's sole writable workspace on the Station, mounted at `/ai6-trial` */ }
 pub struct MadeTheater { pub name: String, pub template: String, pub mission: String,
     pub created_at: u64 /* default 0 */, pub transport: String,
     pub settings: ChosenSettings /* the transport's settings */ }
@@ -2263,6 +2268,8 @@ pub struct OperationPolicy {
     pub agents: Vec<AgentFacts>,
     pub placement: PlacementStrategy, // serde default Spread
     pub unknown_use_permille: Option<u16>, // what an Agent with no reported use counts as; None = the default of `[accounts] unknown_use_permille`
+    pub retention: RetentionPolicy,   // how long its settled Missions are kept
+    pub scorecard: ScorecardPolicy,   // what its scorecard covers
 }
 #[non_exhaustive]
 pub enum PlacementStrategy { Spread, Pack }   // default Spread; "spread" | "pack"
@@ -2321,6 +2328,7 @@ pub struct PlacementRequest {
     pub stations: Vec<String>,        // the Mission's narrowing; never widens the Operation's list
     pub agent: Option<String>, pub role: Option<String>, pub tags: Vec<String>,
     pub deciding_station: Option<String>, // wins a tie on load
+    pub brief: Option<String>,            // the brief being placed, by Registry key: a Station that gave it back for making no progress is left out while its exclusion lasts
 }
 #[non_exhaustive]
 pub struct PlacementChoice { pub station: String, pub theater: String, pub agent: String, pub handler: Option<String>, pub mode: ExecutionMode,
@@ -2385,12 +2393,12 @@ requested Agent, no handler configured, role or tag mismatch) have no `station`.
 pub const DEFAULT_LIMIT_FALLBACK_SECS: u64 = 1800;
 #[non_exhaustive] pub enum OnLimit { Rotate /* default */, Wait, Backup }   // serde: "rotate" | "wait" | "backup"
 // OnLimit: rotate, wait, backup.
-pub fn parked_until(now: i64, resets_at: Option<i64>, fallback_secs: u64, grace_secs: i64) -> i64
+pub fn parked_until(now: i64, resets_at: Option<i64>, retry_after_secs: Option<u64>, fallback_secs: u64, grace_secs: i64) -> i64
 ```
 
 `parked_until` honours a reset time in the future plus `grace_secs` (a Station passes
 `[accounts] reset_grace`, 15 s by default); a missing or
-already-past one waits `fallback_secs` so a limit that outlives its stated reset cannot
+already-past one waits the `retry_after_secs` the provider stated, else `fallback_secs`, so a limit that outlives its stated reset cannot
 loop. An Operation sets `on_limit = "rotate" | "wait" | "backup"` and `limit_fallback_secs`
 (above zero) in the `operations` file; an unknown value or zero fails the roster load. Whatever
 the policy, the Run's pool account is marked limited until the reset (or
@@ -2679,11 +2687,12 @@ pub mod grant {                             // Bohío's permissions as AI6 store
     pub fn parse_span(text: &str) -> Result<Duration, String>;                    // "90", "30s", "10m", "2h", "7d"
 }
 pub mod local {                             // grants made on the host: <state>/node/local-grants.json (private)
-    pub struct LocalGrant { pub peer, allow, fs_roots, programs, forward_connect, forward_listen: Vec<String>, expires_at: Option<f64>, issued_at: f64, audited: bool }
-    impl LocalGrant { pub fn new(peer, allow: Vec<String>, now: f64) -> Self; pub fn live(&self, now: f64) -> bool; pub fn grant(&self) -> Result<Grant, String>; }
+    pub struct LocalGrant { pub peer, allow, fs_roots, programs, forward_connect, forward_listen: Vec<String>, expires_at: Option<f64>, issued_at: f64, made_by: String }
+    impl LocalGrant { pub fn new(peer, allow: Vec<String>, now: f64) -> Self; pub fn digest(&self) -> String; pub fn live(&self, now: f64) -> bool; pub fn grant(&self) -> Result<Grant, String>; }
     pub struct LocalGrants;                 // read at every question; an unreadable file is an error, so the question fails closed
     impl LocalGrants { pub fn new(state_dir) -> Self; pub fn all(&self) -> io::Result<Vec<LocalGrant>>; pub fn grant_of(&self, peer: &str, now: f64) -> io::Result<Option<Grant>>;
-        pub fn add(&self, LocalGrant) -> Result<(), NodeError>; pub fn revoke(&self, peer: &str) -> Result<bool, NodeError>; pub fn mark_audited(&self, peers: &[String]) -> Result<(), NodeError>; }
+        pub fn add(&self, LocalGrant) -> Result<(), NodeError>; pub fn revoke(&self, peer: &str) -> Result<bool, NodeError>; pub fn seen(&self) -> io::Result<Vec<LocalGrantNotice>>; pub fn told(&self) -> BTreeSet<String>;
+        pub fn remember_told(&self, told: &BTreeSet<String>) -> Result<(), NodeError>; }
     pub struct LocalTrust;                  // Keys + Grants from the local file alone
     pub fn peer_id(text: &str) -> Result<PeerId, NodeError>;
     pub fn unix_now() -> f64;
@@ -2697,14 +2706,15 @@ pub mod serve {
 }
 pub mod trust {                             // who may connect and what each may do
     pub const CACHE_FILE: &str;             // "grants.json" (private): the last good Snapshot
-    pub const STRANGERS_KEPT: usize;        // 64
+    pub const FLOORS_FILE: &str;            // "floors.json" (private): the newest signing time seen of each document and signer's certificate
+    pub const DEFAULT_CLOCK_SKEW: f64;      // 300.0
     pub const LOCAL_GRANT_ACTION: &str;     // "station.host.grant.local"
     pub const KEY_PROVED_ACTION: &str;     // "station.host.key.proved"
-    pub struct Snapshot { pub taken_at: f64, pub nodes: Vec<StationNode> /* verified */, pub grants: Vec<NodeGrant>, pub headquarters: Option<String> /* holder of a live lease when read */, pub keys: Vec<BohioKey>, pub answers: Vec<HostAnswer> }
-    pub trait Source { fn snapshot(&self, now: f64) -> io::Result<Snapshot>; fn publish(&self) -> io::Result<()>; fn seed(&self, &NodeGrant) -> io::Result<()>; fn audit_local_grant(&self, station: &str, peer: &str, at: f64) -> io::Result<()>;
-        fn prove(&self, peer: &str, seen_at: f64) -> io::Result<Option<String>> /* default none: a pending key seen to handshake in time becomes proven, audited first */;
+    pub struct Snapshot { pub taken_at: f64, pub nodes: Vec<StationNode> /* verified */, pub eligible: Vec<String>, pub grants: Vec<NodeGrant>, pub headquarters: Option<String> /* holder of the lease when read */, pub headquarters_until: f64, pub keys: Vec<BohioKey>, pub answers: Vec<HostAnswer>, pub floors: BTreeMap<String, f64>, pub refused: Vec<String> /* not kept */ }
+    pub trait Source { fn snapshot(&self, now: f64, floors: &BTreeMap<String, f64>) -> io::Result<Snapshot>; fn holds_registry(&self) -> bool; fn publish(&self) -> io::Result<()>; fn audit_local_grant(&self, station: &str, notice: &LocalGrantNotice) -> io::Result<()>;
+        fn prove(&self, station: &str, peer: &str, seen_at: f64) -> io::Result<Option<String>> /* default none: a pending key seen to handshake in time becomes proven, audited first */;
         fn audit(&self, &AuditRecord) -> io::Result<()> /* default: refused */; }
-    pub struct RegistrySource;              // ::new(registry, Option<Described>, Option<Signer>): reads, verifies each node record, publishes the node's own
+    pub struct RegistrySource;              // ::new(registry, Option<Described>, Option<NodeTrust>): reads, verifies each node record, publishes the node's own
     pub struct TrustConfig;                 // ::new(state_dir, station, source).default_roots(..).clock(..)
     pub struct Trust;                       // Keys + Grants (bohio::node): Trust::new(config) -> Arc<Trust> starts from the kept snapshot
     impl Trust { pub fn refresh(&self) -> io::Result<()>; pub fn dark(&self) -> bool; pub fn current(&self) -> Option<Arc<Snapshot>>;
@@ -2769,6 +2779,7 @@ pub mod repair {                            // `ai6 theater repair`: releases, t
     pub trait Clock { fn now(&self) -> f64; fn pause(&self, Duration); }
     pub struct SystemService /* ::new(answer_grace), .by(&NodeLimits): restarts by `restart_request` when it is set, .configured_by(Option<PathBuf>): the bootstrap file `config_check` names */; pub struct SystemClock; pub struct RegistryCheckIns; pub struct Unreadable;   // systemctl/journalctl or schtasks; the Registry's `stations`; check-ins that cannot be read (never healthy)
     pub struct Manifest { pub version: u32 /* 1 */, release: String, files: Vec<ManifestFile> }   pub struct ManifestFile { pub path: String /* bin/.. or lib/.. */, sha256: String, executable: bool }
+    pub struct ManifestReport { pub release: String, sha256: String /* the manifest file's own */, files: usize, summary: String }   // what `manifest` read: what an install of it would put on the host
     pub fn sha256_hex(bytes: &[u8]) -> String;   pub fn failure_json(&RepairError) -> String;
     pub struct Repair;                      // ::new(limits: NodeLimits, control, check_ins, clock, poll)
     impl Repair {
@@ -2777,7 +2788,7 @@ pub mod repair {                            // `ai6 theater repair`: releases, t
         pub fn install(&self, release: &str, manifest: &Path, manifest_sha256: Option<&str>) -> Result<Report, RepairError>;   // incoming/<id> (not a link) is staged, each file opened without following links and copied while hashed, the release made read-only; unhealthy within `health_wait` (health_stable check-ins from a new process) => taken back
         pub fn rollback(&self, release: Option<&str>) -> Result<Report, RepairError>;    // named, else the one before the current
     }
-    pub enum Report { Status(StatusReport), Logs(LogsReport), ConfigCheck(CheckRun), Restart(RestartReport), Rollback(MoveReport), Install(MoveReport) }   // tag `verb`; ok(), restart_node()
+    pub enum Report { Status(StatusReport), Logs(LogsReport), ConfigCheck(CheckRun), Restart(RestartReport), Rollback(MoveReport), Install(MoveReport), Manifest(ManifestReport) }   // tag `verb`; ok(), restart_node()
     pub struct MoveReport { pub ok: bool, release: String, previous: Option<String>, rolled_back: bool, current: Option<String>, node_moved: bool, pruned: Vec<String>, reason: Option<String>, restart_node: bool }
 }
 pub mod dial { pub struct Target; pub fn targets(&Snapshot, entries: &[String], own_station: &str) -> Vec<Target> /* the Stations named; `gateway` is not one */; pub struct Dialer; }
@@ -2807,7 +2818,7 @@ pub struct StationNode { pub station, node_id, repair_id /* the key repairs dial
 // NodeGrantStore::host_documents() -> HostDocuments reads every family, one undecodable document named in `unreadable` and never failing the rest.
 pub enum NodeScope { Every, Station(String) }                   // "*", "station:<id>"
 pub enum NodeSubject { Headquarters, Station(String), Person(String) }   // "headquarters", "station:<id>", "person:<id>"
-pub struct NodeGrant { pub id: String, node: NodeScope, subject: NodeSubject, allow: Vec<String> /* Bohío names */, fs_roots, programs, forward_connect, forward_listen: Vec<String> /* Bohío's forward rules */, expires_at: Option<f64>, issued_by: String, issued_at: f64 }
+pub struct NodeGrant { pub id: String, node: NodeScope, subject: NodeSubject, allow: Vec<String> /* Bohío names */, fs_roots, programs, forward_connect, forward_listen: Vec<String> /* Bohío's forward rules */, expires_at: Option<f64>, issued_by: String, issued_at: f64, seal: Option<Seal> /* the gateway's signature */ }
 pub trait NodeGrantStore: FactorStore {                         // every Registry backend
     fn station_node(&self, station: &str) -> io::Result<Option<StationNode>>;  fn station_nodes(&self) -> io::Result<Vec<StationNode>>;
     fn publish_station_node(&self, &StationNode) -> io::Result<()>;
@@ -3189,8 +3200,8 @@ impl MissionEntry {
         // AlreadyExists when any Mission, current or former, was ever given it (without case)
     pub fn proposal(operation: &str, proposal_id: &str) -> Self; // <operation>-<n>, once per proposal
     pub fn review(operation: &str, review_id: &str) -> Self;     // <operation>-<n>, once per review
-    pub fn sleeper(operation: &str, name: &str, window: &str, station: Option<&str>) -> Self; // <operation>-<name>-<n>
-    pub fn standing(operation: &str, name: &str, station: Option<&str>) -> Self; // <operation>-<name>-<n>, one for every window
+    pub fn sleeper(operation: &str, name: &str, window: &str) -> Self; // <operation>-<name>-<n>
+    pub fn standing(operation: &str, name: &str) -> Self; // <operation>-<name>-<n>, one for every window
     pub fn follow_up(operation: &str, instance: &str, item: &str) -> Self;
         // the item's Mission's handle now and its next follow-up number from 2 (`G-gh-31-2`); a new
         // Mission each time; NotFound when the item has no Mission
@@ -3433,6 +3444,7 @@ impl RunStatus { pub fn is_closed(self) -> bool }   // Ended or Lost
     pub clearance: Option<String>,           // what the harness was launched at, which fixed its tools
     pub agent: Option<String>,               // the Agent codename it ran as; a scorecard groups by it
     pub overlays: Vec<IssuedDigest>,         // ai6::directorates::q::overlays: each overlay and its digest
+    pub pool: Option<String>,                // the pool its route names, when it names one
 }
 impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     pub fn overlays(self, Vec<IssuedDigest>) -> Self;
@@ -3472,6 +3484,8 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     pub claimed: Vec<Deliverable>,           // what the final report says it did, read by `m::claims::Claims`; data, probed like the rest
     pub evidence: Vec<Evidence>,             // what probes found of them, oldest first, bounded (evidence_entries)
     pub probe_requested: Option<f64>,        // when a person asked for a probe, until the Station ran it
+    pub comments_through: Option<String>,    // how far into its source issue's comments a standing window's brief reached: `created`, a tab and the comment's ID
+    pub compacted_to: Option<u64>,           // the tokens the conversation held when the Run took its first message, after its session was compacted or cleared; a later window counts from here
     pub recommendation: Option<MissionVerdict>,   // what a `desk` charge advises for a verifying run; settles nothing
     pub starts: Vec<RunStart>,               // every start, oldest first, bounded (start_entries, 32)
     pub ran_on: Option<RanOn>,               // the roster revision and route (handler, model, pool) the Run started on; absent before it was kept
@@ -3508,7 +3522,8 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     // `words` is the whole of it in a sentence, which every view shows, a time in it as `N (Unix seconds)`. A person checks when no
     // charge can: none is run, it is out of quota, its turns fail, it advised only, or it sent the Mission up.
 #[non_exhaustive] pub struct WorkspaceRollover { pub cause: RolloverCause, pub reason: String /* the provider's words */,
-    pub abandoned: String /* path */, pub changes: u32 /* it had reported */, pub kept: bool /* still on disk */, pub now: String }
+    pub abandoned: String /* path */, pub changes: u32 /* it had reported */, pub kept: bool /* still on disk */, pub now: String,
+    pub truncated: u64 /* characters of the refusal left out to keep the record within `[safehouses] rollover_reason_chars`; 0 when whole */ }
 #[non_exhaustive] pub enum RolloverCause { Missing, Refused }   // lowercase. Missing: the directory is gone
 #[non_exhaustive] pub struct RunEnd { pub by: RunEndKind, pub code: Option<i64>, pub signal: Option<i64> }
     // new(RunEndKind), exit_code(i64), signal(i64), from_reason(&str, fallback) (reads "exited with code N"); Display
@@ -3569,6 +3584,7 @@ pub struct RunUpdate  // default() .provider_id(id) .status(RunStatus) .parked_u
                           //   .probed() (answers a probe request) .started(RunStart) (appends, bounded)
 #[non_exhaustive] pub enum RunError { NotFound, Exists, Ended, Unsettled(String), HeldBy(String), Stale, Undelivered(Vec<m::deliverables::Open>) /* a `done` over open deliverables */,
     BriefMoved { key: String, station: String /* holds the brief now */, generation: u32 /* now */, launched: u32 },
+    WrongRun { named: String /* the Run the request named */, verifying: Option<String> /* the Run that holds verification, when one does */ },
     Io(io::Error) }
 
 /// Which Runs a read answers: those every condition given names. Default, new(): every Run.
@@ -3786,7 +3802,8 @@ impl Standing { pub fn count(&self, Judgment) -> u64 }
 #[non_exhaustive] pub struct ModelCard { pub model: Option<String>, pub standing: Standing }
 #[non_exhaustive] pub struct Scorecard { pub operation: String, pub window_days: u64, pub from: Option<f64>,
     pub until: f64, pub small_sample: u64, pub agents: Vec<AgentCard>, pub models: Vec<ModelCard>,
-    pub unattributed: u64 /* runs whose launch names no Agent: counted toward their model only */ }
+    pub unattributed: u64 /* runs whose launch names no Agent: counted toward their model only */,
+    pub trials: Vec<TrialResult> /* trial Runs and their grades; never in the standings */ }
 impl Scorecard { pub fn build(operation: &str, records: &[RunRecord],
     usage: &BTreeMap<String /* AI6 Run ID */, UsageTotals>, policy: &ScorecardPolicy, now: f64) -> Self }
 ```
@@ -3890,7 +3907,7 @@ impl ReportScope { pub fn operation(&self) -> Option<&str>; }
     // Standing: a known kind, current, which no verdict closes
 #[non_exhaustive] pub enum ReportFiler { Source { source, item }, Outside { person, origin } /* an assistant outside AI6 through a key or session token; source key `outside:ORIGIN` */, Agent { agent, run /* provider
     Run, or the Mission's ID until known */, mission }, Person { person }, Probe { probe },
-    Review { mission }, Watchdog, Assistant { person } /* Moneypenny for a person: untrusted */,
+    Review { mission }, Charge { agent, scope /* `m`, `operation:P`, `station:S` */, run }, Watchdog, Assistant { person } /* Moneypenny for a person: untrusted */,
     BuiltIn /* a guide the build ships (`m::guides`): never stored, its text not untrusted */ }
     // serde tag "type"; is_person(), run(), source_key()
 #[non_exhaustive] pub enum ReportLinkKind { Mission, Report, Decision, Evidence } // FromStr
@@ -3899,7 +3916,10 @@ pub struct ReportLink { pub kind: ReportLinkKind, pub id: String } // new(kind, 
     // new(text), classified, in_compartments; never above its Report, compartments within the Report's
 #[non_exhaustive] pub struct ReportAssessment { pub verdict, pub by, pub at: f64, pub comment: Option<String>,
     pub judgement: Option<Judgement>, pub waits_for: Option<String> /* the question, or the condition */,
-    pub until: Option<f64> /* when awaiting/later comes back */ } // new(verdict, by, at)
+    pub until: Option<f64> /* when awaiting/later comes back */,
+    pub loadouts: Option<Vec<String>> /* the catalog loadouts it chose, in the order they combine; an empty list is the choice of none */,
+    pub agent: Option<String> /* the Agent a `mission` assessment of a Source item chose for its Mission */,
+    pub role: Option<String> /* the Agent role a `mission` assessment of a Source item gives its first run */ } // new(verdict, by, at)
 #[non_exhaustive] pub struct ReportResolution { pub by, pub at: f64, pub note: Option<String>,
     pub outcome: Option<String> /* one of assessments::OUTCOMES */ } // new(by, at)
 #[non_exhaustive] pub struct Report { pub id, pub scope: ReportScope, pub kind, pub severity: Severity,
@@ -3921,7 +3941,8 @@ pub struct ReportLink { pub kind: ReportLinkKind, pub id: String } // new(kind, 
     pub last_reported: Option<f64>,
     pub condition: Option<ReportCondition>, // a tracked condition that closes the Report when it clears (the first, when several)
     pub also: Vec<ReportCondition>,         // the other conditions a notice about several is tied to; empty (and absent from the record) for one or none
-    pub cleared: Vec<ClearedCondition> }    // tied conditions that cleared while others stand; absent for a record of one
+    pub cleared: Vec<ClearedCondition>,
+    pub item: Option<SourceItem> }          // the Source item a Report of kind `source-item` was made from, as last polled; untrusted text    // tied conditions that cleared while others stand; absent for a record of one
 // ClearedCondition { condition, at: f64, note } (new(condition, at, note)). ConditionsJudged: Closed | Open { cleared, back }.
 // A build from before `also` and `cleared` refuses a record that carries them (deny_unknown_fields); one condition reads as before.
 // ReportCondition (reads/writes one line): StationDark{station} `station-dark:ID`, ChargeLapsed{scope}
@@ -3984,7 +4005,7 @@ pub struct ReportLimits { pub record_bytes, reports, text_bytes, name_bytes /* a
     pub versions /* 8: prior revisions of a known Report; 0 keeps none */, summary_bytes, topics,
     scope_entries /* 1024: standing known Reports in a scope */, scope_bytes /* 8 MiB */,
     proposals /* 64: open proposals in a scope */, index_bytes /* 512 KiB of words per Report */,
-    search_results /* 50 */, query_bytes /* 4 KiB */: Limit }
+    search_results /* 50 */, query_bytes /* 4 KiB */, knowledge_text_bytes /* bytes of the text of a memory, tradecraft, a rule or a contact */: Limit }
     // [registry.limits.reports]: sizes, counts and rates only
 
 // ai6::directorates::registry::backfill
@@ -4291,7 +4312,8 @@ impl AccountRef { pub fn new(pool, account) -> Self }
 pub struct AccountUse { pub mission: String, pub account: Option<AccountRef>, pub operation: Option<String> }   // a Run a Station has
 #[non_exhaustive] pub struct AccountBook { pub now: f64, pub accounts: Vec<AccountState> }   // the instant a claim would judge them at
 #[non_exhaustive] pub struct QuotaWindow { pub name: String, pub used_permille: Option<u16>,
-    pub resets_at: Option<f64>, pub status: Option<String>, pub observed_at: f64 }
+    pub resets_at: Option<f64>, pub status: Option<String>, pub observed_at: f64,
+    pub models: Vec<String> /* the models the window covers, when the provider names them; empty for every model */ }
 impl QuotaWindow { pub fn new(name, observed_at: f64) -> Self; .used_permille(u16) .resets_at(f64) .status(s);
     pub fn use_at(&self, now: f64, unknown: u16) -> u16 }   // 0 once reset; `unknown` when no figure
 #[non_exhaustive] pub struct AccountProfile { pub handler: String, pub kind: String,
@@ -4310,7 +4332,8 @@ impl AccountProfile { pub fn of(pool: &AccountPool, account: &str, operations: V
 #[non_exhaustive] pub struct SharedLogin { pub accounts: Vec<AccountRef>, pub active: Vec<AccountClaim>,
     pub max_concurrent: Option<usize> }   // what the other accounts over the login say; empty when there is none
 #[non_exhaustive] pub struct UsageRequest { pub by: String, pub at: f64, pub done_at: Option<f64>,
-    pub result: Option<String> /* `read`, `reading from 5s ago`, `not read: why`; no credential */ }
+    pub result: Option<String> /* `read`, `reading from 5s ago`, `not read: why`; no credential */,
+    pub truncated: u64 /* characters of the answer left out to keep it within `[accounts] usage_result_chars`; 0 when whole */ }
 impl UsageRequest { pub fn new(by, at: f64) -> Self; pub fn waits(&self) -> bool }   // nobody has answered
 impl AccountState { pub fn new(AccountRef) -> Self;
     pub fn profile(&self) -> Option<AccountProfile>;   // first Station's settings, operations of every Station
@@ -4318,13 +4341,13 @@ impl AccountState { pub fn new(AccountRef) -> Self;
     pub fn runs_on_login(&self, now) -> usize;   // its live claims and those of the others over its login
     pub fn login_cap(&self, own: Option<usize>) -> Option<usize>;   // the least of `own` and the others' max_concurrent
     pub fn is_limited(&self, now) -> bool; pub fn highest_use(&self, now, unknown: u16) -> u16; pub fn tokens_on_day(&self, now: i64) -> u64 }
-pub struct AccountCandidate { pub account: String, pub priority: i64, pub max_concurrent: Option<usize> }
+pub struct AccountCandidate { pub account: String, pub priority: i64, pub max_concurrent: Option<usize>, pub sealed_login: bool }
 pub struct AccountClaimRequest;   // ::new(&AccountPool, station, mission, ttl) .prefer(account) .excluding(account) .only(account)
                                   //   .operation(Option<String>) .in_use() (the first candidate, room or not)
                                   //   .unknown_use(permille) (default 500, [accounts] unknown_use_permille)
 impl AccountClaimRequest { pub fn pool(&self) -> &str; pub fn candidates(&self) -> &[AccountCandidate] }
 pub fn choose_account<'a>(strategies: &[PoolStrategy], candidates: &'a [AccountCandidate],
-    states: &BTreeMap<String, AccountState>, prefer: Option<&str>, now: f64, unknown_use: u16)
+    states: &BTreeMap<String, AccountState>, prefer: Option<&str>, now: f64, unknown_use: u16, station: &str)
     -> Option<&'a AccountCandidate>;
 
 pub trait AccountStore {
@@ -4531,7 +4554,7 @@ pub struct ApprovalAnswers;  // Default is empty; as_map() borrows the guatiao::
 #[non_exhaustive] pub struct ThreadEntry { pub kind: ThreadKind, pub by: String, pub at: f64, pub text: String, pub revision: u32, pub told_at: Option<f64> }
 #[non_exhaustive] pub struct Revising { pub run: RunId, pub reason: String, pub target: String, pub links: Vec<ApprovalLink>, pub options: Vec<ApprovalOption>, pub form: Option<ApprovalForm>,
     pub recommended: Option<String>, pub on_expiry: OnExpiry, pub at: f64, pub expires_at: f64 }   // new(..).options(..).form(..).recommending(Option<String>, OnExpiry)
-#[non_exhaustive] pub enum Amendment { Rework { by, note, at }, Say { by, text, at }, Reply { by, text, at }, Revise(Revising), Told { at } }
+#[non_exhaustive] pub enum Amendment { Rework { by, note, at }, Say { by, text, at }, Reply { by, text, at }, Revise(Revising), Told { at }, Withdraw { at } }
 #[non_exhaustive] pub struct ApprovalRequest { pub id: String /* green-ink-<sha256> */, pub operation: String,
     pub mission: MissionId, pub run: RunId, pub agent: String, pub scope: ActionScope,
     pub reason: String /* 1 to reason_bytes (2048), newlines allowed; never audited */, pub requested_at: f64, pub expires_at: f64,
@@ -4543,6 +4566,7 @@ pub struct ApprovalAnswers;  // Default is empty; as_map() borrows the guatiao::
     pub form: Option<ApprovalForm> /* validated by validate_form_schema */,
     pub recommended: Option<String> /* serde default: the `id` of one of `options`; refused otherwise */,
     pub on_expiry: OnExpiry /* serde default Park, omitted when Park; EnactRecommendation needs `recommended` */,
+    pub charge: bool /* the Operation's charge decides it first, audited as the charge's; a person may still decide it and replaces the charge's decision; the Mission waits either way */,
     pub unchecked: Vec<String> /* serde default, omitted when empty: step targets (`KIND TARGET`) the tracker could not be asked about; `unchecked(Vec<String>)` sets it */,
     pub re_asks: u32 /* serde default, omitted at 0: times the expiry asked it again, which only a re-arm signed `expiry` adds to */ }
 impl ApprovalRequest { pub fn links(self, Vec<ApprovalLink>) -> Self; }
@@ -4574,8 +4598,9 @@ impl Approval { pub fn is_live(&self, now: f64) -> bool;   // approved, not revo
                 pub fn parked(&self) -> bool;   // expired undecided under OnExpiry::Park
                 pub fn enacted_on_expiry(&self) -> bool }   // approved by the expiry (signer "expiry"), never a person
 #[non_exhaustive] pub struct Ruling { pub decision, pub signer, pub at, pub expires_at, pub note,
-    pub option: Option<String>, pub answers: Option<ApprovalAnswers> }
-impl Ruling { pub fn approve(signer, at, expires_at) -> Self; pub fn reject(signer, at, note: Option<String>) -> Self;
+    pub option: Option<String>, pub answers: Option<ApprovalAnswers>,
+    pub revision: u32 /* the revision of the request the person read and decides; refused when another revision waits */ }
+impl Ruling { pub fn approve(signer, revision: u32, at, expires_at) -> Self; pub fn reject(signer, revision: u32, at, note: Option<String>) -> Self;
               pub fn note(self, note) -> Self; pub fn option(self, option: String) -> Self;
               pub fn answers(self, answers: ApprovalAnswers) -> Self }
 pub enum ApprovalStatus { Pending(ApprovalRequest), Decided(Approval) }   // request(), name() -> String
@@ -4928,7 +4953,8 @@ pub enum LinkState { Proposed, Active, Unlinked }
 pub struct IssueLink { pub operation, mission_id, tracker, item: String, pub url: Option<String>,
     pub relation: LinkRelation, pub state: LinkState, pub linked_by: String /* m | agent:CODENAME | person:SUBJECT */,
     pub linked_at: f64, pub status_comment: Option<String>, pub phase: Option<String>,
-    pub branch: Option<String> /* the Mission's Git branch while it is unfinished (`set_issue_branch`); the Headquarters Station links the pull request with that head as `related` by `m` */ }
+    pub branch: Option<String> /* the Mission's Git branch while it is unfinished (`set_issue_branch`); the Headquarters Station links the pull request with that head as `related` by `m` */,
+    pub snapshot: Option<IssueSnapshot> /* what the issue said when it was last read */ }
 pub enum OutboxKind { Status, Report, Comment, Question, Update, Create, Link }
 pub enum OutboxState { Pending, Held, Sending, Posted, Refused, Failed }
 pub struct OutboxEntry { pub id: String, operation, mission_id, tracker, item: String, kind: OutboxKind,
@@ -4937,7 +4963,7 @@ pub struct OutboxEntry { pub id: String, operation, mission_id, tracker, item: S
     sent_at: Option<f64>, fence: Option<u64> }       // OutboxEntry::new(operation, mission, tracker, item, kind, actor, at)
 pub enum QuestionState { Open, Answered, Expired, Withdrawn }
 pub struct IssueQuestion { pub id: String /* q-… when empty */, mission_id, tracker, item, entry: String, asked_at: f64, expires_at: f64, state: QuestionState }
-pub enum ReplyState { Pending, Reopening, Delivered, Ignored }
+pub enum ReplyState { Pending, Reopening, Delivered, Ignored, Withheld }   // Withheld: stored without its text, only so it is not looked at again
 pub struct IssueReply { pub id /* the tracker's comment ID */, mission_id, tracker, item, author_id, author, body /* untrusted */, created: String, state: ReplyState, operator: bool, dropped: Option<DroppedReplies { count: u64, last: String }> /* on the oldest one kept: the comments with text that made room for newer ones, and the newest one's mark */ }
     // IssueReply::mark() is what RunRecord.comments_through names; has_text() is false for one kept without its text
 pub struct OutboxResult { pub comment_id: Option<String>, url: Option<String>, created_item: Option<String>,
@@ -5121,6 +5147,7 @@ pub struct Sleeper {
     pub standing: bool,          // one Mission, each window a run of it (default false)
     pub resume: bool,            // needs standing: resume the last run's Run
     pub sweep: Option<String>,   // a Source of the Operation: each scheduled or hand-run brief lists its items after the settled cursor (see Sweeps); needs a schedule
+    pub loadouts: Vec<String>,   // the catalog loadouts each brief asks for, in the order they combine; empty asks for none; checked as a person's assignment is
 }   // standing, resume and sweep are left out of the serialized form when unset, so the fingerprint
     // of a Sleeper that sets none of them is what it was before they existed
 impl Sleeper {
@@ -5137,7 +5164,7 @@ pub struct EventTrigger { pub source: String /* provider ID or source name */, p
 impl EventTrigger { pub fn parse(text: &str) -> Result<Self, String>; }
 pub struct SleeperEvent { pub instance: String, pub event: String, pub item: String, pub revision: String }
 impl SleeperEvent { pub fn label(&self) -> String; }   // "event-<16 hex>": stands where a window's label would
-pub struct SleeperAuthorization { pub fingerprint: String, pub authorized_by: String, pub at: i64, pub mark: Option<SleeperMark>, pub fire_request: Option<FireRequest> }
+pub struct SleeperAuthorization { pub fingerprint: String, pub authorized_by: String, pub at: i64, pub mark: Option<SleeperMark>, pub fire_request: Option<FireRequest>, pub disabled: bool /* an operator stopped the order minting briefs; an approval given again keeps it stopped */ }
 pub struct FireRequest { pub label: String, pub by: String, pub at: i64, pub supersede: bool }   // a run now waiting for the Run in flight to be superseded; the Headquarters Station fires it
 pub enum RunNow { Fired(String /* manual window label */), Requested(String), Refused(String /* why, in AI6's words */) }
 /// Runs the order now for `by`: only the approved current definition; a standing order with a Run in flight is refused unless `supersede` and a Station holds the Run.
@@ -5323,6 +5350,8 @@ impl ChargeScope { pub fn operation(&self) -> Option<&str>; pub fn station(&self
     pub max_named_per_report: Limit,      // 10; Stations, and Missions, a Report names that an event tells the present state of (`about`), per Report; none: all
     pub failing_after: Limit,             // 3; turns in a row that fail before the Station is degraded naming the charge; 0: the first; none: never
     pub max_text_chars: Limit,            // 500; characters of text one act records in the audit log and timeline; none: whole
+    pub loadouts: Vec<String>,            // the catalog loadouts the charge's own Runs are handed, combined in the order listed
+    pub max_redispatches: Limit,          // 3; times the charge may redispatch one Mission for another run as its own decisions; past it the Mission goes to M's charge, then to a person
 }
 impl ChargeDefinition {
     pub const DEFAULTS: Self; pub fn new(agent) -> Self;
@@ -5364,7 +5393,9 @@ pub struct ProvidedPlace { pub station, pub theater, pub agent: String, pub capa
     pub notices_unchanged: Option<NoticesUnchanged>, // { digest, turns }: timer turns in a row that found its own notices as they were; its timer waits longer for each; absent when none
     pub triage: ChargeTriage,   // the triage Agent's Run (agent, provider_id, handler, context_tokens) and turns, kept apart from the charge's
     pub ran_on: Option<RanOn>,   // the roster revision and route of the Run that took its last turn
-    pub running_since: Option<f64> }   // when the turn under way began; its Station writes it at the start and a turn's end clears it; trusted only under a live lease
+    pub running_since: Option<f64>,
+    pub approvals: Vec<ChargeApproval> /* the approvals a person signed in its Operation that no step has taken up, with the wakes that passed each by */,
+    pub context_tokens: Option<u64> /* tokens its conversation held at its last turn */ }   // when the turn under way began; its Station writes it at the start and a turn's end clears it; trusted only under a live lease
 impl ChargeRecord { pub fn turns_since(&self, since: f64) -> usize; }
 #[non_exhaustive] #[derive(Default)] pub struct ChargeUpdate { pub run: Option<Option<(String, String)>>,
     pub last_wake, pub next_wake: Option<Option<f64>>, pub turn_at, pub log: Vec<ChargeLogEntry>, pub seen: Option<Vec<String>>, pub taken_controls: Vec<String>,
@@ -5402,7 +5433,8 @@ a column a field, with the payload in one (`data`) and the entry's size beside i
 ```rust
 #[non_exhaustive] pub struct AssistantTurn { pub station: Option<String>, pub run: Option<String>,
     pub agent: Option<String>, pub route: Option<RouteRef>, pub account: Option<AccountRef>,
-    pub model: Option<String>, pub tokens: Option<u64> }               // Default
+    pub model: Option<String>, pub tokens: Option<u64>,
+    pub cost_micro_usd: Option<u64> /* millionths of a dollar the harness reported, retries included */ }               // Default
 #[non_exhaustive] pub struct AssistantLogEntry { pub id: String /* UUIDv7 */, pub conversation: String,
     pub person: String, pub at: f64, pub event: AssistantLogEvent, pub text: String,
     pub turn: Option<AssistantTurn>, pub cut_from: Option<u64>,
@@ -5492,7 +5524,7 @@ pub const DEFAULT_MAX_PER_SOURCE_PER_HOUR: u32 = 10;   // per Brief `source`
 pub const CHIEF_OF_STAFF_ROLE: &str = "chief-of-staff";
 pub const PROPOSAL_SOURCE: &str = "ai6-agent-proposal";
 
-#[non_exhaustive] pub enum FindingKind { Malformed, Duplicate, Rate, Budget, Screening, Review }
+#[non_exhaustive] pub enum FindingKind { Malformed, Duplicate, Rate, Budget, Screening, Review, Landed }
                   // snake_case; ::ALL
 #[non_exhaustive] pub struct Finding { pub kind: FindingKind, pub detail: String /* never brief text */, pub related: Option<String> }
 impl Finding { pub fn new(kind, detail) -> Self; pub fn related(self, mission_or_key) -> Self; }
@@ -5521,12 +5553,15 @@ pub struct VettingPolicy {   // Default: every check on
     pub rate_hold_secs: Option<u64>,           // 24 h: a rate-only hold returns to the queue; None keeps it
     pub max_proposal_reviews_per_hour: Option<u32>,             // 20; past it a proposal is held (rate)
     pub max_proposal_reviews_per_run_per_hour: Option<u32>, // 5, per proposing Run
+    pub charge_settles_held: bool,             // true: the Operation's charge settles the briefs held for a duplicate, the rate or work its tracker proves landed; off leaves them for a person
+    pub shipped_class_days: u64,               // 30: days the shipped class authorisations of kinds `proposal` and `issue-create` last; 0 ships none
 }
 impl VettingPolicy { pub fn off() -> Self; }
 pub struct VettingDefinition;   // the `[operation.ID.vetting]` table; .resolve() -> Result<VettingPolicy, String>
                                 // a rate limit of 0 is no limit; `vetting = "off"` (or "on") in TOML
 #[non_exhaustive] pub struct KnownWork { pub reference: String, pub title: String, pub url: Option<String>,
-    pub sleeper: Option<(String, String)> }   // Operation and Sleeper; windows of one Sleeper are no duplicates
+    pub sleeper: Option<(String, String)>,
+    pub trial: bool /* the brief is already an isolated trial */ }   // sleeper: Operation and Sleeper; windows of one Sleeper are no duplicates
 pub fn sleeper_of(brief: &Brief) -> Option<(String, String)>;   // data's Sleeper, with a Sleeper provenance naming it
 impl KnownWork { pub fn of(brief: &Brief, reference: impl Into<String>) -> Self; }
 #[non_exhaustive] #[derive(Default)]
@@ -5826,14 +5861,14 @@ Stations coordinate through the Registry:
 pub const STATION_ALPN: &[u8] = b"ai6-station/1";
 pub const IDENTITY_FILE: &str = "identity.pem";
 /// The sealing key `public_key` of `station`, signed by this identity, which signs and never decrypts.
-pub fn sign_sealing_key(identity: &Identity, station: &str, public_key: &str) -> Result<StationSealingKey, String>;
+pub fn sign_sealing_key(identity: &Identity, station: &str, public_key: &str, state_dir: &Path) -> Result<StationSealingKey, String>;
 /// A signature it carries must hold; `fingerprint`, when named, must be its certificate's.
 pub fn check_sealing_key(record: &StationSealingKey, fingerprint: Option<&str>) -> Result<(), ()>;
 // directorates/station::pairing (features `daemon` + `station-tls`): how two Stations come to pin each other. One TLS port, two ALPNs: `ai6-station/1` (strict: only an accepted certificate completes, the rest are recorded waiting; the Station answers `STATION_HELLO`, "ai6-station/1\n", and closes) and `coqui-pair/1` (admits a key-proven unknown certificate, carries only the pairing exchange).
 pub struct JoinLink { pub inviter: PeerId, pub secret: Option<[u8; 32]>, pub address: Option<String> }   // `ai6-join:sha256:HEX[/BASE32SECRET][@HOST:PORT]`: ::parse(text) Display; no secret = ask the inviter's operator (device flow); Debug hides the secret; the address is a hint, the id says who answers
-pub async fn join(&Identity, &TrustStore, &Policy, &JoinLink, address: &str, label: &str, show: impl FnOnce(&str), timeout: Duration) -> Result<Joined, PairFailure>;   // pins the inviter before sending anything; `show` gets the device-flow code before the wait for the operator
+pub async fn join(&Identity, &TrustStore, &Policy, &JoinLink, address: &str, label: &str, show: impl FnOnce(&str), effective: &EffectivePolicy, timeout: Duration) -> Result<Joined, PairFailure>;   // pins the inviter before sending anything; `show` gets the device-flow code before the wait for the operator
 pub async fn join_with_pin(&Identity, &TrustStore, &Policy, address: &str, pin: &str, timeout: Duration) -> Result<Joined, PairFailure>;   // `timeout` is `[peers] join_timeout` (15 minutes)
-pub async fn greet(&Identity, peer: &PeerId, &Policy, address: &str) -> Result<String, PairFailure>;   // an `ai6-station/1` connection pinned to `peer`; what the Station says
+pub async fn greet(&Identity, peer: &PeerId, &Policy, address: &str, effective: &EffectivePolicy, wait: Duration) -> Result<String, PairFailure>;   // an `ai6-station/1` connection pinned to `peer`; what the Station says
 pub struct Joined { pub peer: PeerId, pub mode: &'static str }   // PairFailure: Display, no secret in it
 pub struct PeerService;   // ::open(dir, Option<SocketAddr>, &Policy, &PeerLimits) -> Result<Option<Arc<Self>>, String> (None with no `listen`) .desk() -> PairingDesk .limits() -> PeerLimits .restarts() -> u64 .apply(&PeerLimits) -> Result<bool, String> .id() .listen() .serve(shutdown) / .serve_on(listener, shutdown); ServeConfig::peers(Arc<PeerService>) starts it with `ai6 serve` and mounts GET /internal/pairing, POST|DELETE /internal/pairing/pin, GET /internal/pairing/devices/{code}, POST /internal/pairing/devices/{code}/approve|deny
 // bootstrap::PeerSettings `[station.peers]` { listen }; pairing options live in station::limits::PeerLimits (`station` record's `[peers]` { invitation (true), device (true), pin (false), pin_ttl (600, none = never), device_ttl (600, none = never), pin_attempts (1), max_connections (256), handshake_timeout (10) }) ; what of it is outside the policy in force is a `station` `peers.*` finding, logged at start and change and published in the Station's `settings` and the pairing status; a `station` record edit that adds one takes a trust confirmation (`config::TRUST_ROOT`)
@@ -5841,7 +5876,7 @@ pub struct PeerService;   // ::open(dir, Option<SocketAddr>, &Policy, &PeerLimit
 pub fn open_identity(state_dir: &Path) -> Result<Identity, StationIdentityError>;
 pub fn open_peers(state_dir: &Path, policy: &Policy) -> Result<TrustStore, StationIdentityError>;
 pub fn trust_peers(store: TrustStore) -> Trust;
-pub fn client_config(identity: &Identity, server: &PeerId, policy: &Policy)
+pub fn client_config(identity: &Identity, server: &PeerId, policy: &Policy, effective: &EffectivePolicy)
     -> Result<Built<ClientConfig>, StationIdentityError>;
 pub fn server_config(identity: &Identity, trust: &Trust, policy: &Policy)
     -> Result<Built<ServerConfig>, StationIdentityError>;
@@ -6074,7 +6109,7 @@ pub struct RegistrySecrets;   // ::new(Arc<Vault>): SecretProvider `registry`, r
 // Scope-key records and secret requests are signed (sealing::signing). Strict by default: a Vault with no root refuses every record.
 pub struct SigningKey; pub struct PublicKey;   // Ed25519: SigningKey::generate() ::from_text(pkcs8 base64) .to_text() .public_key(); PublicKey::parse("ed25519:HEX") .to_text()
 pub enum Purpose { ScopeKeyRecords, SecretRequests, StationSealing, SecretAnswers, Headquarters, SecretPrompts, SecretFrontends, HostGrants } // kebab-case
-pub struct Certificate { pub subject, pub key, pub purposes, pub serial, pub not_before, pub not_after, pub issuer, pub signature }   // ::issue(root, subject, key, purposes, serial, (from, until)) .to_json() ::from_json(text); a lower serial than one a Station accepted retires the key
+pub struct Certificate { pub subject, pub key, pub purposes, pub sealing: Option<String>, pub prompt: Option<String> /* a Station's prompt key, signed over only when present */, pub serial, pub not_before, pub not_after, pub issuer, pub signature }   // ::issue(root, subject, key, purposes, serial, (from, until)) .to_json() ::from_json(text); a lower serial than one a Station accepted retires the key
 pub struct Trust;   // ::strict(roots) ::unsigned() (the reported choice); Default is strict with no root; ::builder(roots) -> TrustBuilder (strict; setters below; build())
 pub struct TrustFile { pub roots, pub unsigned, pub signer_file }   // sealing.trust (TRUST_FILE) beside sealing.key, a guatiao value whose file bytes are `to_bytes_of` of it (the marks, revocations, succession and addresses files are too: `ai6::station::state_encoding`, converted by `ai6::station::state_rewrite` and `ai6 identity rewrite`): ::open(path) .save(path) .trust(); a Registry writer cannot reach it
 pub struct Revocation { pub subject, pub serial, pub revoked_at, pub issuer, pub signature }   // ::issue(root, subject, serial, at) .to_json() ::from_json(text); a pinned root's statement that one serial no longer holds
@@ -6117,7 +6152,7 @@ pub const STATION_PROOF_MAX_BYTES: usize;   // 16 KiB
 impl VaultBuilder { pub fn trust(self, Trust) -> Self; pub fn signer(self, Signer) -> Self; pub fn clock(self, impl Fn() -> f64) -> Self; pub fn build(self) -> Vault; }   // Vault::builder(registry, station, key); also marks, m_signer_in_registry
 impl Vault { pub fn can_sign(&self) -> bool;
     pub fn seal_m_key(&self, &SigningKey, &Certificate, eligible: &[Recipient], now) -> Result<(), VaultError>;   // the registry fallback: sealed to the Headquarters-eligible Stations
-    pub fn open_m_signer(&self, term: impl Fn() -> Option<u64>) -> Result<Option<Signer>, VaultError>;
+    pub fn open_m_signer(&self) -> Result<Option<Signer>, VaultError>;
     pub fn resign_scope_keys(&self, now) -> Result<usize, VaultError>; }   // after the root certifies M's next key
 // VaultError also: Rollback(label), Rotating(scope), Refused(why), Unsigned(label), Untrusted(label, why), NoSigner, NoTerm
 // RegistrySecrets::guard(ReadGuard = Arc<dyn Fn(&Scope) -> Result<(), String>>): asked before a value opens, in the scope it is in; with none only `global` opens. Vault::read_value_guarded(name, expected, guard).
@@ -6833,13 +6868,15 @@ pub struct AssistantMode { pub mcp_servers: Vec<McpServerRef>,
                            pub network: RunNetwork /* serde default */,
                            pub files: Vec<String> /* serde default; directories it may write */,
                            pub read_only: Vec<String> /* serde default; relative paths scripts may not write */,
-                           pub context_file: Option<String> /* serde default; absolute, outside the working directory */ }
+                           pub context_file: Option<String> /* serde default; absolute, outside the working directory */,
+                           pub station_paths: Vec<String> /* serde default; the Station's own directories the interpreters may never read, besides those a handler denies itself */ }
 pub struct McpServerRef { pub name: String /* moneypenny */,
                           pub env_prefix: String /* AI6_MONEYPENNY_MCP: <prefix>_URL, <prefix>_TOKEN */ }
 pub struct RunNetwork { pub policy: NetworkPolicy /* denied (default) | limited | open; other text is refused */,
                               pub allowed_hosts: Vec<String>,
                               pub denied: Vec<String> /* serde default; denied::DenyEntry
-                                                         strings; empty denies nothing */ }
+                                                         strings; empty denies nothing */,
+                              pub locked: bool /* set when an ancestor Operation locks `web`: the policy is a ceiling a handler's own rules may not exceed */ }
 // Default: limited, no host, nothing denied. `open` reaches everything the Station reaches, the
 // Station's own machine included; only `denied` takes anything out.
 
@@ -7039,7 +7076,8 @@ impl SessionChange { pub fn event(&self, kind: &str, text: Option<String>) -> Ag
 // `acp:claude:quota_auto_resume`); a key it does not name is kept in `other` and tagged `acp:<key>`.
 #[derive(Default)] // serde; an empty field is left out
 pub struct TurnFacts { pub subagents: Vec<Subagent>, pub compactions: Vec<Compaction>, pub model_switch: Option<ModelSwitch>,
-    pub stop_error: Option<StopError>, pub quota_auto_resume: Option<String>, pub other: BTreeMap<String, serde_json::Value> }
+    pub stop_error: Option<StopError>, pub quota_auto_resume: Option<String>, pub other: BTreeMap<String, serde_json::Value>,
+    pub truncated: u64 /* subagents left out and answers cut short to keep the report within its bounds; 0 when nothing was */ }
 pub struct Subagent { pub agent_id: Option<String>, pub agent_type: Option<String>, pub text: Option<String> }
 pub struct Compaction { pub trigger: Option<String> }
 pub struct ModelSwitch { pub from: Option<String>, pub to: Option<String>, pub source: Option<String> }
@@ -7047,7 +7085,7 @@ pub struct StopError { pub error: String, pub details: Option<String> }
 impl TurnFacts { pub fn from_meta(meta: &BTreeMap<String, serde_json::Value>) -> Self;  // keys as the harness gives them (`claude:subagents`); keeps all
                  pub fn bounded(self, subagents: Limit, text_bytes: Limit) -> Self;  // cuts, and counts what it cut in `truncated` (tag `acp:ai6:truncated`)
                  pub fn is_empty(&self) -> bool;  pub fn event(&self) -> AgentEvent;
-                 pub fn of(event: &AgentEvent) -> Option<Self>;  pub fn tags(&self) -> BTreeMap<String, serde_json::Value>; }
+                 pub fn of(event: &AgentEvent) -> Option<Self>;  pub fn record(&self, at: i64) -> TurnRecord; }
                                                      // Debug redacts the token
 impl AssistantJob { pub fn validate(&self, limits: &AssistantLimits) -> Result<(), String>; }
 #[derive(Default)] // serde: every key default, unknown keys refused
@@ -7099,7 +7137,7 @@ pub struct AssistantReport { pub station_id: String, pub conversation_id: String
     pub run: Option<AssistantRun> /* default, omitted when None */,
     pub events: Vec<AssistantEvent> }
 pub struct AssistantRun { pub account: Option<AccountRef>, pub model: Option<String>,
-    pub tokens: Option<u64> }   // what the harness ran on for these events; Default
+    pub tokens: Option<u64>, pub cost_micro_usd: Option<u64> }   // what the harness ran on for these events; Default
 impl AssistantReport { pub fn cut_texts(&mut self, limits: &AssistantLimits); } // each text to
     // event_bytes, on a char boundary; the desk cuts every report it sends
 pub struct AssistantEvent { pub kind: AssistantEventKind, pub text: Option<String>, pub tools: Vec<String>,
@@ -7548,7 +7586,8 @@ pub const OUTCOMES: [&str; 7]; // mission_done, mission_failed, decision_approve
 impl Verdict { pub fn parse(word: &str, &VerdictParts, now: f64) -> Result<Self, String>; pub fn word(&self) -> &'static str; }
 pub struct VerdictParts<'a> { of, mission, question, via, ask, condition: Option<&str>, wait_seconds: Option<u64> } // Default
 #[non_exhaustive] pub struct Assessment<'a> { report, verdict, reason, by, at, credibility: Option<u8>,
-    priority: Option<&str>, judgement: Option<Judgement>, referring: Option<Referring> /* only with Decision */ } // new(report, verdict, reason, by, at), believed, prioritised, judged, referring
+    priority: Option<&str>, judgement: Option<Judgement>, referring: Option<Referring> /* only with Decision */,
+    agent: Option<&str>, role: Option<&str>, loadouts: Option<&[String]> /* what a `mission` assessment chooses for the Mission of a Source item */ } // new(report, verdict, reason, by, at), believed, prioritised, judged, referring
 pub struct Context<'a> { pub settings: &ReportSettings, pub reads: &dyn Fn(&ReportScope) -> bool,
     pub request_ttl: Duration, pub agent: &str } // within(settings, reads): the default request TTL, agent "report"
 pub fn assess(store: &dyn RegistryBackend, &Assessment, &Context) -> io::Result<Report>;
@@ -8389,6 +8428,7 @@ pub struct SafeHouseSpec {
     pub clone: Option<SafeHouseClone>, // a clone of `source` on branch `base` instead; overrides the rest
     pub repository: Option<String>, // the address of the repository `source` is a checkout of, as the Station keeps it; a provider asks the remote there, never one `source` names (key omitted when None: nothing is asked)
     pub allow_rewritten_base: bool, // default false (key omitted when false): publish work whose base branch was rewritten or whose history left its base
+    pub trial: Option<bool>, // a throwaway trial clone, whose base may be a commit and which may never publish
 }
 pub struct SafeHouseClone {
     pub path: String,          // the working directory; must not exist
@@ -8504,7 +8544,7 @@ impl PluginPolicyBuilder {   // Default; build() -> PluginPolicy
 }
 pub struct PluginScanSummary { pub profile: String, pub scanned: Vec<String> /* the paths looked in */, pub loaded, skipped, failed, unreadable: Vec<String>,
     pub checked: Vec<LibraryCheck>, pub refused: Vec<String>, pub notices: Vec<SettingsNotice>,
-    pub notes: Vec<String>, pub source_settings: Vec<SourceSettingsEntry> }
+    pub notes: Vec<String>, pub source_settings: Vec<SourceSettingsEntry>, pub found: Vec<FoundLibrary> /* the libraries behind `refused` a person could approve, read without running them */ }
 pub struct SourceSettingsEntry { pub serves: String, pub file: String,
     pub schema: SerdeValue /* the source file's settings schema */, pub form: Option<SerdeValue> }
 pub struct LibraryCheck { pub path: String, pub digest: String /* sha256:HEX */,
@@ -8527,7 +8567,8 @@ pub fn log_scan(summary: &PluginScanSummary);           // refusals and reports,
 pub enum PluginProfile { Strict, Report, Off }           // lowercase; FromStr; default_for(pins: bool)
 pub struct PublisherKey;                                 // "ed25519:" + 64 hex; from_bytes, as_bytes
 pub enum Require { Either /* default */, Both }
-pub struct LibraryPin { pub file: String, pub pin: Option<coqui_peer::PeerId>, pub publisher: Option<PublisherKey>, pub require: Require }
+pub struct LibraryPin { pub file: String, pub pin: Option<coqui_peer::PeerId>, pub publisher: Option<PublisherKey>, pub require: Require,
+    pub reach: Vec<String> /* for a script library: the provider kinds its code may see and call; none by default */ }
 impl LibraryPin { digest(file, pin) / publisher(file, key) / with_pin / with_publisher / requiring_both }
 pub struct PinSet { pub libraries: Vec<LibraryPin> /* [[library]] */ }
 impl PinSet {
@@ -8573,7 +8614,9 @@ beside its provider's `[providers.<id>]` table: both are keys of the provider's 
 ```rust
 pub struct ProviderEntry { pub id, name, version: String, pub kinds: Vec<String> /* "ai6_safehouse", ... */,
     pub library, unavailable: Option<String>, pub schema, form: Option<serde_json::Value> /* the configuration's JSON Schema and its form */,
-    pub schema_omitted: bool, pub digest: String }   // Serialize + Deserialize; the check-in carries `providers: [ProviderEntry]`
+    pub schema_omitted: bool, pub digest: String,
+    pub account_kinds: Vec<AccountKindEntry> /* the kinds of account an account provider offers; empty for any other */,
+    pub sign_ins: Vec<SignInEntry> /* the ways a person adds an account through it from their own screen */ }   // Serialize + Deserialize; the check-in carries `providers: [ProviderEntry]`
 impl ProviderEntry { pub fn without_schema(self) -> Self; pub fn serves(&self, kind: &str) -> bool }
 // ProviderEntry::sign_ins: Vec<SignInEntry { id, title, description, steps, inputs: Option<SerdeValue> (a schema), kind, handlers, keeps: SignInKeeps, unavailable: Option<String> }>:
 //   the ways a Station can sign somebody in who is somewhere else, from each account provider's offers and, on a harness's handler, that harness's own

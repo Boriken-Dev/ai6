@@ -6,7 +6,7 @@ self-contained. Development documentation lives with the source at
 <https://github.com/Boriken-Dev/ai6>.
 
 No Cargo features. MSRV: Rust 1.89. Depends on `ai6` (no default features), `ureq`, `url`,
-`data-encoding`, `serde`, `serde_json` and `toml`. The library is both an `rlib` and the
+`data-encoding`, `serde`, `serde_json`, `time` and `toml`. The library is both an `rlib` and the
 Guatiao `cdylib` a Station loads. Unsafe code is forbidden.
 
 ## API
@@ -32,6 +32,7 @@ impl ai6::Tracker for Jira {
     fn update(&self, update: TrackerUpdate) -> Result<(), ProviderError>;
     fn create(&self, spec: IssueSpec) -> Result<TrackerIssue, ProviderError>;
     fn link(&self, link: TrackerLink) -> Result<(), ProviderError>;
+    fn landed(&self, request: LandedRequest) -> Result<LandedAnswer, ProviderError>;   // what proves the issue's change is on a branch (below)
 }
 ```
 

@@ -5,8 +5,8 @@ for AI6, so it can be used without reading its source. It ships inside the packa
 self-contained. Development documentation lives with the source at
 <https://github.com/Boriken-Dev/ai6>.
 
-No Cargo features. MSRV: Rust 1.89. Depends on `ai6` (no default features) and
-`portable-pty`; `libc` and `nix` (`term`) on Unix and `windows-sys` on Windows. The crate root exports
+No Cargo features. MSRV: Rust 1.89. Depends on `ai6` (no default features),
+`agentic-host-process`, `tracing` and `portable-pty`; `libc` and `nix` (`term`) on Unix and `windows-sys` on Windows. The crate root exports
 `Pty` (and its `PtyConfig`), which implements `ai6::directorates::q::terminal::Terminal`; the library is both an
 `rlib` and the Guatiao `cdylib` a Station loads. Provider ID: `pty`. Unsafe code is
 limited to the platform calls that own the process tree (`agentic-host-process`, shared with

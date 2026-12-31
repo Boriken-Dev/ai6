@@ -30,6 +30,7 @@ impl ai6::Tracker for Github {
     fn issue(&self, item: String) -> Result<TrackerIssue, ProviderError>;
     fn replies(&self, request: ReplyPoll) -> Result<ReplyBatch, ProviderError>;
     fn pull_for_branch(&self, branch: String) -> Result<Option<String>, ProviderError>;   // the open pull request with that head branch, as `owner/name#N`
+    fn target(&self, lookup: TargetLookup) -> Result<TargetAnswer, ProviderError>;   // whether a pull request exists in the repository, and its head branch
     fn landed(&self, request: LandedRequest) -> Result<LandedAnswer, ProviderError>;   // what proves the issue's change is on a branch (below)
     fn post(&self, post: TrackerPost) -> Result<PostedComment, ProviderError>;
     fn update(&self, update: TrackerUpdate) -> Result<(), ProviderError>;

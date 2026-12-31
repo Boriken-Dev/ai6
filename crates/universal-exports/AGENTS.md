@@ -43,6 +43,7 @@ pub struct GatewayLimits {
     pub client_slots: ai6::Limit,           // 100,000; none takes the slot check away
     pub station_token_min_bytes: usize,     // 32
     pub origin_bytes: ai6::Limit,           // 2,048
+    pub socket_buffer_bytes: usize,         // bytes the write buffer of a browser's socket holds at least
 }
 impl From<&ai6::UnexGatewayLimits> for GatewayLimits {}   // the `unex` record's [gateway]
 
@@ -460,6 +461,7 @@ pub struct BoardRun {
     pub exposure: Vec<String>,   // untrusted input the Run read, from its Registry record
     pub station_id: Option<String>, // the Station holding it, from its Registry record
     pub agent: Option<String>,   // the Agent its Mission's published brief names
+    pub attention: Option<ai6::wire::Attention>, // what the Run is for the person, by the gateway's one rule: `needs_person` while it waits for one, `worth_a_look` when it stalled, failed or is held; absent when neither
 }
 
 #[non_exhaustive]
@@ -514,6 +516,7 @@ pub struct StationBoard {
     pub headquarters_station: Option<String>,
     pub gateway_degraded: Vec<ai6::Degradation>,   // what keeps the gateway itself from being whole (a stored record or `ai6.cfg` field it left out); only for a person who reads a Station
     pub operations: Vec<BoardOperation>,   // every Operation the person may read, in ID order
+    pub gateway_settings: Option<ai6::wire::SettingsStatus>, // what the gateway's own settings are against the policy in force; absent for a person who reads no Station
 }
 
 #[non_exhaustive]
@@ -535,6 +538,9 @@ pub struct EffectiveOperation {
     pub origins: BTreeMap<String, String>,                      // dotted key -> Operation that wrote it
     pub revision: String,
     pub exposure_restrictions: Vec<ai6::Restriction>,           // what an exposed Run is held to once the preset and `restrict` apply, in a stable order
+    pub checkout: Option<String>,                               // the checkout path the asked Station reads: the Operation's `path` after its `[ops] paths` and `base`; absent when no Station was asked for or it has no `path`
+    pub station: Option<String>,                                // the Station the view was asked for
+    pub locks_below: Vec<EffectiveCeiling>,                     // what binds an Operation placed under this one: for each locked key, the tightest ceiling among this Operation and its ancestors
 }
 // `POST /v1/user/resources/apply` answers each created or changed Operation record with `exposure: { before?, after }` (the same restrictions, as
 // `ai6::directorates::m::roster::exposure_in` resolves them over the stored Operations with the document laid over: inherited from its parents, in a
@@ -1108,7 +1114,7 @@ are an Audit route's (not both).
 
 ### Links to a person's own agent (`moneypenny/links.rs`)
 
-`Gateway::agent_links(identity_path) -> Result<Gateway, GatewayError>` serves the links: the
+`Gateway::agent_links(identity) -> Result<Gateway, GatewayError>` serves the links: the
 gateway's own key (made the first time, Noise; the `universal-exports` command keeps it at `[unex]
 agent_link_identity`, else `{unex state dir}/moneypenny/agent-link-identity`, and gateways on one Registry
 share one file or are pinned by each relay) and the routes below; without it they answer `503`, and a code
@@ -1232,7 +1238,7 @@ request with `Origin: null` (the page's own credentialed fetch) gets `Access-Con
 null` and `-Credentials: true`. Every page response carries the sandbox CSP (no
 `allow-same-origin`), `nosniff`, `no-referrer`, `no-store`, CORP `cross-origin`; no `/v1` route
 answers CORS or reads the page cookie, a client certificate or the page authenticator.
-`tls_server_config(chain_pem, key_pem) -> Result<rustls::ServerConfig, String>` asks for a client
+`tls_server_config(chain, key) -> Result<rustls::ServerConfig, String>` asks for a client
 certificate it does not require and takes any whose key is proven (trust is the page
 authenticator's); `Gateway::serve_tls(listener, config, shutdown)` serves HTTP/1.1 on it.
 

@@ -19,8 +19,8 @@ for values, schemas and channel frames. There are no optional dependencies.
 
 Every public item is imported from the crate root, except the `station` module's: what a
 Station sends Universal Exports, each body one type used by both sides (`CheckIn`,
-`PublishedSource`, `PublishedSources`, `SOURCE_FACTS_KEY`, `RunRegistered`, `LifecycleReport`,
-`ControlReport`). They derive guatiao's `ToValue`, `FromValue` and `Schema` and serde's
+`PublishedSource`, `PublishedSources`, `SOURCE_FACTS_KEY`, `RuleView`, `SettingFinding`, `SettingsClass`,
+`NoticeKind`, `SettingsNotice`, `SettingsStatus`, `RunRegistered`, `LifecycleReport`, `ControlReport`). They derive guatiao's `ToValue`, `FromValue` and `Schema` and serde's
 `Serialize` and `Deserialize`; the JSON is serde's, a reader ignores keys it does not know and
 an absent key reads as its default. A `CheckIn` key that holds another type refuses the
 check-in, naming the key. There are no feature-gated items.
@@ -50,7 +50,7 @@ identifies one operator control request.
 
 ```rust
 pub enum RunState {
-    Queued, Working, Blocked, Stalled, Parked, Quarantined, Held, Done, Failed, Abandoned,
+    Queued, Working, Blocked, Stalled, Parked, Quarantined, Held, Verifying, Done, Failed, Abandoned,
 }
 // ToValue, FromValue, Schema: the wire spelling is the snake_case variant name ("queued", "working", ...)
 pub struct RunSnapshot {
@@ -97,6 +97,7 @@ impl MissionControl {
                action: ControlAction) -> Self;
     pub fn builder(control_id: ControlId, operation_id: OperationId, mission_id: MissionId,
                    action: ControlAction) -> MissionControlBuilder;   // over new()
+    pub fn into_builder(self) -> MissionControlBuilder;
     pub fn control_id(&self) -> &ControlId;
     pub fn operation_id(&self) -> &OperationId;
     pub fn mission_id(&self) -> &MissionId;
@@ -187,11 +188,11 @@ pub fn control_frames(
 pub struct FrameReceiver;
 pub enum IncomingFrame {
     Lifecycle(LifecycleEvent), Terminal(TerminalData), Resize(TerminalResize),
-    Control(MissionControl), Closed(u64)
+    Control(MissionControl), Gap(TerminalGap), Closed(u64)
 }
 impl FrameReceiver {
     pub fn new() -> Self;
-    pub fn accept(&mut self, frame: &[u8]) -> Result<Option<IncomingFrame>, FrameDecodeError>;
+    pub fn accept(&mut self, bytes: &[u8]) -> Result<Option<IncomingFrame>, FrameDecodeError>;
 }
 ```
 

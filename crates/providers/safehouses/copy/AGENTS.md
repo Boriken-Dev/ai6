@@ -15,6 +15,7 @@ Station in `[providers.copy]`:
 
 | Key | Default | What |
 | --- | --- | --- |
+| `isolate` | true | Give each Mission its own copy; off, Missions work in the source itself |
 | `name_chars` | 72 | Characters of an Operation or Mission ID kept in the name of its directory, before the hash of the whole ID |
 
 ## Behaviour of `open(SafeHouseSpec)`
