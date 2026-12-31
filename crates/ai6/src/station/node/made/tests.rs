@@ -194,7 +194,11 @@ fn openings_at_once_read_their_secret_at_once() {
     std::thread::scope(|scope| {
         let entering: Vec<_> = (0..4).map(|_| scope.spawn(|| lab.enter())).collect();
         for entered in entering {
-            entered.join().unwrap().unwrap();
+            let asked = || lab.door.asked.load(Ordering::SeqCst);
+            entered
+                .join()
+                .unwrap()
+                .unwrap_or_else(|why| panic!("{why}; asked {} times", asked()));
         }
     });
     assert_eq!(lab.given().len(), before + 4);

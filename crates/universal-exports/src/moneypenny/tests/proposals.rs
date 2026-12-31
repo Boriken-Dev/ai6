@@ -1216,8 +1216,8 @@ async fn fixed_cards_of_green_ink_decisions_and_their_digest() {
         made[0]["summary"],
         format!(
             "Sign in green ink: let 007 push Push the reviewed branch (origin/review) in \
-             Mission mission-g. The approval lasts 600 seconds. The request expires at Unix \
-             time {at} (request {} revision 1, Operation G; approve: \
+             Mission mission-g. The approval lasts 600 seconds. The request expires at \
+             {at} (Unix seconds) (request {} revision 1, Operation G; approve: \
              {{\"expires_in_secs\":600,\"note\":\"ok\",\"option\":\"safe\"}})",
             request.id
         )
@@ -1225,8 +1225,8 @@ async fn fixed_cards_of_green_ink_decisions_and_their_digest() {
     assert_eq!(
         made[1]["summary"],
         format!(
-            "Refuse 007 push origin/main in Mission mission-g. The request expires at Unix \
-             time {at} (request {} revision 1, Operation G; reject: {{}})",
+            "Refuse 007 push origin/main in Mission mission-g. The request expires at \
+             {at} (Unix seconds) (request {} revision 1, Operation G; reject: {{}})",
             request.id
         )
     );
