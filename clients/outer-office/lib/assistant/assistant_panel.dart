@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:coqui_acp_chat/coqui_acp_chat.dart' show AgentCommandInfo;
+import 'package:caney/diff.dart' show DiffView, TextDiff, readDiff;
+import 'package:coqui_acp_chat/coqui_acp_chat.dart'
+    show AgentCommandInfo, toolDiffLimits;
 import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart'
     show
         ChatEntryData,
@@ -10,9 +12,7 @@ import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart'
         ChatTranscript,
         ChatTranscriptState,
         Composer,
-        DiffView,
-        MessageBox,
-        patchLines;
+        MessageBox;
 import 'package:caney/shell.dart' show ShellMenuItem, ToolButton, ToolMenu;
 import 'package:caney/window_files.dart'
     show
@@ -666,7 +666,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                 ),
               ),
             ),
-            DiffView(lines: patchLines(revealInvisible(diff))),
+            _NoticeDiff(diff),
           ],
         ),
         _ => null,
@@ -1559,4 +1559,31 @@ class _DropPictures extends StatelessWidget {
     },
     child: child,
   );
+}
+
+/// A notice's unified diff, read once for each text, so that what was opened in it stays open.
+class _NoticeDiff extends StatefulWidget {
+  const _NoticeDiff(this.patch);
+
+  final String patch;
+
+  @override
+  State<_NoticeDiff> createState() => _NoticeDiffState();
+}
+
+class _NoticeDiffState extends State<_NoticeDiff> {
+  late TextDiff _diff = _read();
+
+  TextDiff _read() =>
+      readDiff(revealInvisible(widget.patch), limits: toolDiffLimits);
+
+  @override
+  void didUpdateWidget(_NoticeDiff old) {
+    super.didUpdateWidget(old);
+    if (old.patch != widget.patch) _diff = _read();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      DiffView.inline(diff: _diff, style: ooCode);
 }
