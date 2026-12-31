@@ -2,8 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:caney/pictures.dart'
+    show FittedPicture, PictureRow, PictureUnfit, fitPicture, picturesAmong;
 import 'package:caney/window_files.dart' show PickAnswer, WindowFile;
 import 'package:material_ui/material_ui.dart';
+
+/// The most bytes and pixels of an edge a picture is sent with: the gateway's default for a
+/// message's image, and more than a model looks at.
+const _sentBytes = 5 * 1024 * 1024;
+const _sentEdge = 2048;
 
 /// An image the person adds to a message, before it is sent.
 class OutgoingImage {
@@ -18,31 +25,6 @@ class OutgoingImage {
     'media_type': mediaType,
     'data': base64Encode(bytes),
   };
-
-  /// [bytes] as an image when they are one of the four formats, by their first bytes rather
-  /// than a name or a type someone gave them.
-  static OutgoingImage? sniff(Uint8List bytes) => switch (mediaTypeOf(bytes)) {
-    final type? => OutgoingImage(type, bytes),
-    null => null,
-  };
-}
-
-/// The format of [bytes] by their signature; `null` for anything but PNG, JPEG, WebP and GIF.
-String? mediaTypeOf(Uint8List bytes) {
-  bool starts(List<int> prefix, [int at = 0]) =>
-      bytes.length >= at + prefix.length &&
-      [for (var i = 0; i < prefix.length; i++) bytes[at + i]].join(',') ==
-          prefix.join(',');
-  if (starts(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])) {
-    return 'image/png';
-  }
-  if (starts(const [0xFF, 0xD8, 0xFF])) return 'image/jpeg';
-  if (starts(const [0x47, 0x49, 0x46, 0x38])) return 'image/gif';
-  if (starts(const [0x52, 0x49, 0x46, 0x46]) &&
-      starts(const [0x57, 0x45, 0x42, 0x50], 8)) {
-    return 'image/webp';
-  }
-  return null;
 }
 
 /// The media types the file chooser offers, and the extensions a desktop's chooser filters by.
@@ -74,40 +56,56 @@ typedef ClipboardReader = Future<List<WindowFile>> Function(
   bool alsoWithText,
 });
 
-/// What [imagesAmong] made of the files the person gave: the pictures, and the names of those
-/// that were none.
-typedef ImagesFound = ({List<OutgoingImage> images, List<String> refused});
+/// A file that did not become a picture, and why.
+typedef RefusedImage = ({String name, PictureUnfit why});
 
-/// The pictures among [files], by their first bytes rather than a name or a type: a file that
-/// is not a PNG, JPEG, WebP or GIF is named in `refused`, never dropped in silence. A file that
-/// cannot be read is named too.
-Future<ImagesFound> imagesAmong(List<WindowFile> files) async {
+/// The pictures among the files the person gave, as they are sent, and the files that are none.
+typedef ImagesFound = ({
+  List<OutgoingImage> images,
+  List<RefusedImage> refused,
+});
+
+/// Each picture of [files] made small enough to send and without its metadata, a photograph's
+/// place among it, turned upright since a model may not heed EXIF. Every other file is in
+/// `refused`, never dropped in silence.
+Future<ImagesFound> imagesToSend(List<WindowFile> files) async {
+  final found = await picturesAmong(files);
   final images = <OutgoingImage>[];
-  final refused = <String>[];
-  for (final file in files) {
-    try {
-      final image = OutgoingImage.sniff(await file.readAsBytes());
-      if (image == null) {
-        refused.add(file.name);
-      } else {
-        images.add(image);
-      }
-    } on Object {
-      refused.add(file.name);
+  final refused = <RefusedImage>[...found.others];
+  for (final (:name, :bytes) in found.pictures) {
+    switch (await fitPicture(
+      bytes,
+      maxBytes: _sentBytes,
+      maxEdge: _sentEdge,
+      upright: true,
+    )) {
+      case FittedPicture(:final bytes, :final type):
+        images.add(OutgoingImage(type, bytes));
+      case final PictureUnfit why:
+        refused.add((name: name, why: why));
     }
   }
   return (images: images, refused: refused);
 }
 
-/// What the person says of files [imagesAmong] refused; null when there are none.
-String? refusedImagesNotice(List<String> refused) {
+/// What the person says of the files [imagesToSend] refused; null when there are none.
+String? refusedImagesNotice(BuildContext context, List<RefusedImage> refused) {
   if (refused.isEmpty) return null;
-  final names = refused.length > 3
-      ? '${refused.take(3).join(', ')} and ${refused.length - 3} more'
-      : refused.join(', ');
-  return refused.length == 1
-      ? '$names is not a PNG, JPEG, WebP or GIF picture, so it was not added.'
-      : '$names are not PNG, JPEG, WebP or GIF pictures, so they were not added.';
+  final unread = [
+    for (final file in refused)
+      if (file.why == PictureUnfit.notAPicture) file.name,
+  ];
+  final names = unread.length > 3
+      ? '${unread.take(3).join(', ')} and ${unread.length - 3} more'
+      : unread.join(', ');
+  return [
+    if (unread.length == 1)
+      '$names is not a picture that can be read, so it was not added.',
+    if (unread.length > 1)
+      '$names are not pictures that can be read, so they were not added.',
+    for (final (:name, :why) in refused)
+      if (why != PictureUnfit.notAPicture) '$name: ${why.message(context)}',
+  ].join('\n');
 }
 
 /// The pictures added to the message being written. It lives beside the draft's text in the
@@ -142,82 +140,6 @@ class ComposerImages extends ChangeNotifier {
 /// Reads an image of the conversation by its digest; `null` when it is not there any more.
 typedef ImageLoader = Future<Uint8List?> Function(String sha256);
 
-/// [image] as a thumbnail that opens [ImageViewer] on a tap.
-class ImageThumbnail extends StatelessWidget {
-  const ImageThumbnail({
-    required this.image,
-    this.label = 'Image',
-    this.size = 96,
-    this.onRemove,
-    super.key,
-  });
-
-  final ImageProvider image;
-  final String label;
-  final double size;
-
-  /// Shows a control that takes the image away, before it is sent.
-  final VoidCallback? onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final thumbnail = Semantics(
-      button: true,
-      label: '$label, enlarge',
-      child: InkWell(
-        onTap: () => ImageViewer.show(context, image, label: label),
-        borderRadius: BorderRadius.circular(8),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(8),
-          child: Image(
-            // Decoded at the size it is drawn, covering the square: a photograph taken at 12
-            // megapixels is not kept decoded for a thumbnail of 64.
-            image: ResizeImage(
-              image,
-              width: size.round(),
-              height: size.round(),
-              policy: ResizeImagePolicy.cover,
-              useLogicalSize: true,
-            ),
-            width: size,
-            height: size,
-            fit: BoxFit.cover,
-            excludeFromSemantics: true,
-            errorBuilder: (_, _, _) => SizedBox(
-              width: size,
-              height: size,
-              child: const Icon(Icons.broken_image_outlined),
-            ),
-          ),
-        ),
-      ),
-    );
-    final remove = onRemove;
-    if (remove == null) return thumbnail;
-    return Stack(
-      children: [
-        thumbnail,
-        Positioned(
-          top: 2,
-          right: 2,
-          child: IconButton.filledTonal(
-            // Small, so most of the thumbnail still opens the image.
-            iconSize: 14,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 24, height: 24),
-            style: IconButton.styleFrom(
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            tooltip: 'Remove $label',
-            onPressed: remove,
-            icon: const Icon(Icons.close),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
 /// An image of the conversation, stored at the gateway, read through [loader].
 class StoredImage extends StatefulWidget {
   const StoredImage({
@@ -250,9 +172,8 @@ class _StoredImageState extends State<StoredImage> {
   Widget build(BuildContext context) => FutureBuilder<Uint8List?>(
     future: _bytes,
     builder: (context, snapshot) => switch (snapshot.data) {
-      final bytes? => ImageThumbnail(
-        image: MemoryImage(bytes),
-        label: widget.label,
+      final bytes? => PictureRow(
+        pictures: [(name: widget.label, bytes: bytes)],
         size: widget.size,
       ),
       null => SizedBox.square(
@@ -270,26 +191,15 @@ class _StoredImageState extends State<StoredImage> {
   );
 }
 
-/// An image enlarged over the app, panned and zoomed with the pointer, the wheel or two fingers.
+/// A drawing enlarged over the app, panned and zoomed with the pointer, the wheel or two fingers.
 class ImageViewer extends StatelessWidget {
   const ImageViewer({required this.child, this.label = 'Image', super.key});
 
-  /// What is enlarged: an [Image], or a drawing.
+  /// What is enlarged.
   final Widget child;
   final String label;
 
-  /// Opens [image] enlarged; Escape or the close control ends it.
-  static Future<void> show(
-    BuildContext context,
-    ImageProvider image, {
-    String label = 'Image',
-  }) => showWidget(
-    context,
-    Image(image: image, semanticLabel: '$label, enlarged'),
-    label: label,
-  );
-
-  /// Opens [child] enlarged, as [show] does an image.
+  /// Opens [child] enlarged; Escape or the close control ends it.
   static Future<void> showWidget(
     BuildContext context,
     Widget child, {

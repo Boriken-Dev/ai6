@@ -3,7 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:outer_office/assistant/images.dart';
+import 'package:caney/pictures.dart' show PictureRow;
 
 /// What a picture of the conversation costs in memory when it is drawn as a thumbnail: decoded at
 /// the size it is drawn, not at the size it was taken.
@@ -37,7 +37,10 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: Center(
-              child: ImageThumbnail(image: MemoryImage(bytes!), size: 64),
+              child: PictureRow(
+                pictures: [(name: name, bytes: bytes!)],
+                size: 64,
+              ),
             ),
           ),
         ),
