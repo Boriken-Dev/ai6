@@ -19,12 +19,22 @@ use crate::directorates::registry::run_waits::{HANDOFF, HANDOFFS_READ};
 use crate::directorates::registry::runs::{OutcomeVerdict, RunRecord};
 use crate::directorates::registry::store::AuditRecord;
 
-/// How the Missions of `operation` are covered, when they are not: it has no charge, or its
-/// charge's Agent cannot be started here.
+/// The scope of the charge that keeps `operation`: its own, an ancestor's, else the one it would
+/// have of its own.
+pub(in crate::station::server) fn keeper_scope(state: &DaemonState, operation: &str) -> ChargeScope {
+    let current = state.current();
+    let keeper = current.roster.charge_keeper(operation).unwrap_or(operation);
+    ChargeScope::Operation(keeper.to_owned())
+}
+
+/// How the Missions of `operation` are covered, when they are not: no charge keeps it, or the
+/// Agent of the one that does cannot be started here.
 pub(in crate::station::server) fn gap(state: &DaemonState, operation: &str) -> Option<String> {
-    let scope = ChargeScope::Operation(operation.to_owned()).to_string();
+    let scope = keeper_scope(state, operation).to_string();
     match area::charge_in_force(state, &scope) {
-        None => Some(format!("it has no charge (`{scope}`)")),
+        None => Some(format!(
+            "no charge keeps it (neither `{scope}` nor one of an Operation above it)"
+        )),
         Some(charge) => super::handlers_lacking(state, &charge).map(|lacks| {
             if lacks.is_empty() {
                 format!("the Agent of `{scope}` is not on the roster")
@@ -159,8 +169,9 @@ pub(in crate::station::server) fn m_may_decide(
     }
     let Some(gap) = gap(state, operation) else {
         return Err(format!(
-            "the charge of Operation {operation} covers this Mission and decides it; M decides it \
-             only while that charge is missing or cannot be started, or after the charge sends it up"
+            "`{}` keeps Operation {operation}, covers this Mission and decides it; M decides it \
+             only while that charge is missing or cannot be started, or after the charge sends it up",
+            keeper_scope(state, operation)
         ));
     };
     let after = area::charge_in_force(state, M_SCOPE)

@@ -15,7 +15,7 @@ use super::super::compartments::Reader;
 use super::super::reports::{AnswerCall, AssessCall, ReportDesk};
 use super::super::{DaemonState, agents, leases, verification};
 use super::detail::reply;
-use super::unowned;
+use super::{area, unowned};
 use crate::directorates::m::approvals::DEFAULT_REQUEST_TTL;
 use crate::directorates::m::charges::ChargeScope;
 use crate::directorates::m::deliverables::{self, Deliverable};
@@ -57,7 +57,7 @@ impl<'a> From<&'a String> for Target<'a> {
     }
 }
 
-/// An Operation's charge at work on its Missions.
+/// An Operation's charge at work on the Missions it keeps.
 #[derive(Clone)]
 pub(in crate::station::server) struct DecisionDesk {
     pub(in crate::station::server) state: DaemonState,
@@ -116,14 +116,14 @@ impl DecisionDesk {
         self.any
     }
 
-    /// The Operation a decision on `record` is made in.
-    fn operation_of(&self, record: &RunRecord) -> Result<String, String> {
-        if self.any {
-            // A Mission with no Operation is decided under no Operation's name.
-            Ok(record.operation.clone().unwrap_or_default())
-        } else {
-            Ok(self.operation.clone())
-        }
+    /// The Operations the charge keeps now, its own first.
+    pub(super) fn kept(&self) -> Vec<String> {
+        area::kept(&self.state.current().roster, &self.operation)
+    }
+
+    /// Whether the charge keeps `operation` now.
+    pub(in crate::station::server) fn keeps(&self, operation: &str) -> bool {
+        area::keeps(&self.state.current().roster, &self.operation, operation)
     }
 
     fn operation_only(&self) -> Result<(), String> {
@@ -146,8 +146,8 @@ impl DecisionDesk {
         }
     }
 
-    /// The latest run at the Mission `name` names (a UID or a handle), when the Operation is
-    /// the charge's.
+    /// The latest run at the Mission `name` names (a UID or a handle), when the charge keeps its
+    /// Operation.
     fn latest(&self, name: &str) -> Result<RunRecord, String> {
         let intake = &self.state.intake;
         let latest = match intake.latest_run(name).ok().flatten() {
@@ -164,7 +164,7 @@ impl DecisionDesk {
         };
         latest
             .filter(|record| {
-                self.any || record.operation.as_deref() == Some(self.operation.as_str())
+                self.any || record.operation.as_deref().is_some_and(|op| self.keeps(op))
             })
             .ok_or_else(|| "that is not a Mission of your Operation".to_owned())
     }
@@ -173,7 +173,8 @@ impl DecisionDesk {
     /// would be on ([`decisions::check_judged`]).
     fn verifying(&self, target: Target<'_>) -> Result<(RunRecord, String), String> {
         let latest = self.latest(target.mission)?;
-        let operation = self.operation_of(&latest)?;
+        // A Mission with no Operation is decided under no Operation's name.
+        let operation = latest.operation.clone().unwrap_or_default();
         let record = decisions::check_judged(
             self.state.intake.as_ref(),
             &operation,
@@ -222,22 +223,33 @@ impl DecisionDesk {
                 .is_some_and(|hold| hold.id == record.id)
     }
 
-    /// Your Operation's Missions that are not settled: the run of each that is judged when none is
+    /// The Missions of the Operations you keep that are not settled: the run of each that is judged when none is
     /// named, with its state. That is the latest, unless it was lost while an earlier one is
     /// verifying.
     pub(in crate::station::server) fn missions(&self) -> Result<String, String> {
         let mut latest: BTreeMap<String, RunRecord> = BTreeMap::new();
-        let find = |mut asked: RunQuery| {
-            if !self.any {
-                asked = asked.operation(self.operation.as_str());
-            }
-            self.state
-                .intake
-                .find_runs(&asked)
-                .map_err(|error| error.to_string())
+        let kept = if self.any {
+            Vec::new()
+        } else {
+            self.kept()
         };
-        let open = find(RunQuery::new().open())?;
-        for record in find(RunQuery::new().latest())? {
+        let find = |asked: fn() -> RunQuery| -> Result<Vec<RunRecord>, String> {
+            let intake = &self.state.intake;
+            let asked: Vec<RunQuery> = if self.any {
+                vec![asked()]
+            } else {
+                kept.iter()
+                    .map(|operation| asked().operation(operation.as_str()))
+                    .collect()
+            };
+            let mut found = Vec::new();
+            for query in asked {
+                found.extend(intake.find_runs(&query).map_err(|error| error.to_string())?);
+            }
+            Ok(found)
+        };
+        let open = find(|| RunQuery::new().open())?;
+        for record in find(|| RunQuery::new().latest())? {
             match latest.get(&record.mission_id) {
                 Some(held) if held.number >= record.number => {}
                 _ => {
@@ -262,6 +274,7 @@ impl DecisionDesk {
             .map(|record| MissionRow {
                 mission: &record.mission_id,
                 handle: &record.handle,
+                operation: record.operation.as_deref(),
                 number: record.number,
                 state: record.result.as_ref().map(|result| result.state.as_str()),
                 agent: record
@@ -544,14 +557,28 @@ pub(in crate::station::server) const CHARGE_HELD: [FindingKind; 3] = [
 ];
 
 impl DecisionDesk {
-    /// Whether the Operation's charge may settle held briefs: its settings give them to it, the
-    /// effective policy accepts that, and its clearance is above `desk`.
+    /// Whether the charge may settle the held briefs of an Operation it keeps.
     pub(in crate::station::server) fn may_settle_held(&self) -> Result<(), String> {
         self.operation_only()?;
-        let operation = self
-            .state
+        let mut refused = None;
+        for operation in self.kept() {
+            match self.settles_held_in(&operation) {
+                Ok(()) => return Ok(()),
+                Err(reason) => {
+                    refused.get_or_insert(reason);
+                }
+            }
+        }
+        Err(refused.unwrap_or_default())
+    }
+
+    /// Whether the charge may settle the held briefs of `operation`: that Operation's settings
+    /// give them to it, the effective policy accepts that, and its clearance is above `desk`.
+    pub(super) fn settles_held_in(&self, operation: &str) -> Result<(), String> {
+        let current = self.state.current();
+        let operation = current
             .roster
-            .operation(&self.operation)
+            .operation(operation)
             .map_err(|error| error.to_string())?;
         if !operation.vetting.charge_settles_held
             || !self.state.config.effective_policy().accepts_operation(
@@ -573,20 +600,25 @@ impl DecisionDesk {
         Ok(())
     }
 
-    /// The held brief `key` of the Operation, when its charge may settle what it is held for.
-    fn held_of_charge(&self, key: &str) -> Result<HeldBrief, String> {
+    /// The held brief `key` and the Operation that holds it, when the charge may settle what it
+    /// is held for.
+    fn held_of_charge(&self, key: &str) -> Result<(HeldBrief, String), String> {
         self.may_settle_held()?;
-        let held = self
-            .state
-            .intake
-            .held_briefs(
-                &self.operation,
-                self.state.intake.limits().held.results.or_max(),
-            )
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .find(|held| held.brief.key() == key)
-            .ok_or("your Operation holds no such brief")?;
+        let most = self.state.intake.limits().held.results.or_max();
+        let mut found = None;
+        for operation in self.kept() {
+            let held = self
+                .state
+                .intake
+                .held_briefs(&operation, most)
+                .map_err(|error| error.to_string())?;
+            if let Some(held) = held.into_iter().find(|held| held.brief.key() == key) {
+                found = Some((held, operation));
+                break;
+            }
+        }
+        let (held, operation) = found.ok_or("your Operation holds no such brief")?;
+        self.settles_held_in(&operation)?;
         if let Some(kind) = held
             .vetting
             .kinds()
@@ -598,16 +630,23 @@ impl DecisionDesk {
                 ai6_diptel::word_of(&kind)
             ));
         }
-        Ok(held)
+        Ok((held, operation))
     }
 
     /// Audits and puts on the timeline what the charge did to a held brief.
-    fn record_held(&self, key: &str, action: &str, reason: &str, at: f64) -> Result<(), String> {
+    fn record_held(
+        &self,
+        operation: &str,
+        key: &str,
+        action: &str,
+        reason: &str,
+        at: f64,
+    ) -> Result<(), String> {
         let audit = AuditRecord {
             id: uuid::Uuid::new_v4().to_string(),
             actor: self.by(),
             action: format!("mission.brief.{action}"),
-            operation: self.operation.clone(),
+            operation: operation.to_owned(),
             resource: None,
             target: key.to_owned(),
             at,
@@ -616,7 +655,7 @@ impl DecisionDesk {
             .intake
             .record_audit(&audit)
             .map_err(|error| error.to_string())?;
-        let event = TimelineEvent::new("intake", action, self.operation.clone(), at)
+        let event = TimelineEvent::new("intake", action, operation.to_owned(), at)
             .mission(key)
             .actor(self.by())
             .detail(TimelineDetailKey::Reason, reason.to_owned());
@@ -634,13 +673,13 @@ impl DecisionDesk {
         if reason.trim().is_empty() {
             return Err("a release needs its reason".to_owned());
         }
-        self.held_of_charge(key)?;
+        let (_, operation) = self.held_of_charge(key)?;
         let at = unix_seconds();
         self.state
             .intake
-            .release_held(&self.operation, key, &self.by(), at)
+            .release_held(&operation, key, &self.by(), at)
             .map_err(|error| error.to_string())?;
-        self.record_held(key, "released", reason, at)?;
+        self.record_held(&operation, key, "released", reason, at)?;
         reply(&HeldDecided {
             brief: key,
             state: "queued",
@@ -658,7 +697,7 @@ impl DecisionDesk {
         if reason.trim().is_empty() {
             return Err("a settlement needs its reason".to_owned());
         }
-        let held = self.held_of_charge(key)?;
+        let (held, operation) = self.held_of_charge(key)?;
         let Some(finding) = held
             .vetting
             .findings
@@ -682,9 +721,9 @@ impl DecisionDesk {
         let at = unix_seconds();
         self.state
             .intake
-            .settle_held(&self.operation, key, &by, &outcome)
+            .settle_held(&operation, key, &by, &outcome)
             .map_err(|error| error.to_string())?;
-        self.record_held(key, "confirmed", reason, at)?;
+        self.record_held(&operation, key, "confirmed", reason, at)?;
         reply(&HeldDecided {
             brief: key,
             state: "already_implemented",
@@ -715,9 +754,18 @@ impl DecisionDesk {
             return Err("your clearance is desk, so a person decides green ink".to_owned());
         }
         let by = self.by();
+        // A request is filed under the Operation it was asked in.
+        let mut operation = self.operation.clone();
+        for kept in self.kept() {
+            let found = self.state.intake.approval(&kept, request, unix_seconds());
+            if found.map_err(|error| error.to_string())?.is_some() {
+                operation = kept;
+                break;
+            }
+        }
         let decided = super::super::green_ink::decide_by_charge(
-            &self.state,
-            &self.operation,
+            &self.state.current(),
+            &operation,
             request,
             &super::super::green_ink::ChargeRuling {
                 by: &by,
@@ -791,30 +839,45 @@ impl DecisionDesk {
         })
     }
 
-    /// The Operation's Source items that wait for a decision, the longest waiting first.
+    /// The Source items of the Operations you keep that wait for a decision, the longest waiting
+    /// first.
     pub(in crate::station::server) fn items(&self) -> Result<String, String> {
         self.operation_only()?;
-        let open = self
-            .state
-            .intake
-            .reports(
-                &ReportFilter::all()
-                    .in_scope(ReportScope::Operation(self.operation.clone()))
-                    .of_kind(ITEM_KIND)
-                    .in_state(ReportState::Open),
-            )
-            .map_err(|error| error.to_string())?;
-        let mut rows: Vec<&Report> = open.iter().collect();
-        rows.sort_by(|a, b| a.created.total_cmp(&b.created));
-        let rows: Vec<ItemRow<'_>> = rows.into_iter().map(item_row).collect();
+        let mut open = Vec::new();
+        for operation in self.kept() {
+            let filter = ReportFilter::all()
+                .in_scope(ReportScope::Operation(operation))
+                .of_kind(ITEM_KIND)
+                .in_state(ReportState::Open);
+            open.extend(
+                self.state
+                    .intake
+                    .reports(&filter)
+                    .map_err(|error| error.to_string())?,
+            );
+        }
+        open.sort_by(|a, b| a.created.total_cmp(&b.created));
+        let rows: Vec<ItemRow<'_>> = open.iter().map(item_row).collect();
         Ok(fenced("source_items", &rows))
     }
 
     /// One Source item as the Source reported it, with the words of the item.
     pub(in crate::station::server) fn item(&self, id: &str) -> Result<String, String> {
         self.operation_only()?;
-        let report = source_items::item_report(self.state.intake.as_ref(), &self.operation, id)
-            .map_err(|error| error.to_string())?;
+        let mut found = Err("your Operation has no such item".to_owned());
+        for (at, operation) in self.kept().iter().enumerate() {
+            let item = source_items::item_report(self.state.intake.as_ref(), operation, id);
+            match item {
+                Ok(report) => {
+                    found = Ok(report);
+                    break;
+                }
+                // Its own Operation's refusal is the one it reads.
+                Err(error) if at == 0 => found = Err(error.to_string()),
+                Err(_) => {}
+            }
+        }
+        let report = found?;
         let row = ItemDetail {
             row: item_row(&report),
             text: &report.text,
@@ -860,7 +923,7 @@ impl DecisionDesk {
             );
         }
         self.above_desk("your clearance is desk, so a person assesses a report")?;
-        let ttl = self.question_ttl();
+        let ttl = self.question_ttl(&self.operation_of_report(&call.report));
         ReportDesk::new(self.state.clone()).assess(&self.reader(), &call, &self.by(), ttl)
     }
 
@@ -875,11 +938,20 @@ impl DecisionDesk {
         Ok(())
     }
 
-    /// How long a question to those who sign waits for them.
-    fn question_ttl(&self) -> std::time::Duration {
+    /// The Operation of the Report `id` when the charge keeps it, else the charge's own.
+    fn operation_of_report(&self, id: &str) -> String {
+        match self.state.intake.report(id).ok().flatten().map(|r| r.scope) {
+            Some(ReportScope::Operation(operation)) if self.keeps(&operation) => operation,
+            _ => self.operation.clone(),
+        }
+    }
+
+    /// How long a question of `operation` to those who sign waits for them.
+    fn question_ttl(&self, operation: &str) -> std::time::Duration {
         self.state
+            .current()
             .roster
-            .operation(&self.operation)
+            .operation(operation)
             .map_or(DEFAULT_REQUEST_TTL, |operation| {
                 operation.green_ink.request_ttl()
             })
@@ -897,11 +969,19 @@ impl DecisionDesk {
                 "your clearance is desk, so you answer with text and a person asks the question",
             )?;
         }
+        let asked_in = self
+            .kept()
+            .into_iter()
+            .find(|operation| {
+                let referral = self.state.intake.referral(operation, &call.request);
+                referral.is_ok_and(|referral| referral.is_some())
+            })
+            .unwrap_or_else(|| self.operation.clone());
         ReportDesk::new(self.state.clone()).answer_question(
             &self.reader(),
             call,
             &self.by(),
-            self.question_ttl(),
+            self.question_ttl(&asked_in),
         )
     }
 
@@ -925,12 +1005,15 @@ impl DecisionDesk {
             return Err("say why the approval cannot be enacted".to_owned());
         }
         let now = unix_seconds();
-        let Some(ApprovalStatus::Decided(decided)) = self
-            .state
-            .intake
-            .approval(&self.operation, approval, now)
-            .map_err(|error| error.to_string())?
-        else {
+        let mut found = None;
+        for operation in self.kept() {
+            let status = self.state.intake.approval(&operation, approval, now);
+            if let Some(status) = status.map_err(|error| error.to_string())? {
+                found = Some((status, operation));
+                break;
+            }
+        }
+        let Some((ApprovalStatus::Decided(decided), operation)) = found else {
             return Err("that is no decided approval of your Operation".to_owned());
         };
         if !decided.is_live(now) || decided.used_at.is_some() || decided.spent_at.is_some() {
@@ -949,7 +1032,7 @@ impl DecisionDesk {
             ..ReportFiling::default()
         }
         .into_report(
-            ReportScope::Operation(self.operation.clone()),
+            ReportScope::Operation(operation.clone()),
             ReportFiler::Charge {
                 agent: self.agent.clone(),
                 scope: format!("operation:{}", self.operation),
@@ -974,7 +1057,7 @@ impl DecisionDesk {
             id: uuid::Uuid::new_v4().to_string(),
             actor: self.by(),
             action: "approval.not_enacted".to_owned(),
-            operation: self.operation.clone(),
+            operation,
             resource: Some(format!("mission:{}", request.mission)),
             target: request.id.clone(),
             at: now,
@@ -1012,6 +1095,10 @@ fn item_row(report: &Report) -> ItemRow<'_> {
     let item = report.item.as_ref();
     ItemRow {
         report: &report.id,
+        operation: match &report.scope {
+            ReportScope::Operation(operation) => Some(operation.as_str()),
+            _ => None,
+        },
         source: match &report.filer {
             ReportFiler::Source { source, .. } => Some(source.as_str()),
             _ => None,
@@ -1034,6 +1121,8 @@ fn item_row(report: &Report) -> ItemRow<'_> {
 struct MissionRow<'a> {
     mission: &'a str,
     handle: &'a Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation: Option<&'a str>,
     number: u32,
     state: Option<&'a str>,
     agent: Option<&'a str>,
@@ -1113,6 +1202,9 @@ struct Decided<'a> {
 #[derive(Serialize)]
 struct ItemRow<'a> {
     report: &'a str,
+    /// The Operation the item is for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation: Option<&'a str>,
     source: Option<&'a str>,
     item: Option<&'a str>,
     url: Option<&'a str>,

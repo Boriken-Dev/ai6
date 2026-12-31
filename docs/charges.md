@@ -15,6 +15,7 @@ Mission.
 
 The Operation's charge decides the Missions that wait in `verifying`
 ([Missions](missions.md#verifying)) and what the Operation's [Sources](#source-items) report. The
+An Operation with no charge of its own is kept by [an ancestor's](#an-operation-with-no-charge-of-its-own). The
 Station's charge, the [Chief of Station](chief-of-station.md#chief-of-station), keeps its Station fit and
 provides what the Operations ask of it. [M's charge](#m-and-the-board) watches the whole deployment.
 This page describes the Run they all run in.
@@ -34,6 +35,29 @@ a Station that goes dark stops renewing, and once the lease lapses another Stati
 the charge takes it over with a higher fencing token, so nothing the dark Station writes afterwards
 is accepted. A Station that finds another holds a charge it was running closes its harness there.
 M's charge moves with the Headquarters lease; a Station's charge does not move.
+
+### An Operation with no charge of its own
+
+An Operation is kept by its own charge; with none, by that of its nearest ancestor (its `parent`,
+that one's parent, and so on) that has one; with none there either, M covers it as it covers any
+unkept scope. Nothing about this is stored: a charge or an Operation added, removed or moved counts
+from the next look.
+
+The charge above does there what it does in its own Operation: it is woken for and told of the
+Missions that end, held briefs, green ink requests, questions, Reports, Source items and stuck work,
+and a Cable to the Operation reaches it. Its tools take that Operation's Missions, briefs, requests
+and Reports, each event names the Operation it is about, and `propose_mission` and
+`request_resources` take it in `operation`. The Operation's own settings still count for its work
+(budget, roster, green ink, held briefs, limits, workspace). The charge acts with the clearance its
+Agent has in the charge's own Operation, so a lower `clearance` ceiling below binds the Agents of
+the Missions there and not the charge; it reads there as that Operation's own charge would, and
+reaches nothing in another branch.
+
+A charge record added to such an Operation takes it over: the open work is the new charge's, the
+one above no longer sees it, and what was decided stays decided. That holds also while the new
+charge cannot be started, when M covers it. Removing the record hands the work back the same way.
+
+`ai6 config check` says which charge keeps such an Operation, as does Outer Office.
 
 ## Configuration
 
@@ -258,7 +282,7 @@ when and why it is judged stuck. A Mission is stuck when it stands where nothing
 | `charge-unclaimed` | (M only) a charge on the roster (an Operation's, or a live Station's, template included) that no Station ever claimed | when M first saw it | `stuck_charge_after` |
 
 M's charge is told of every Station's and Operation's; a Station's charge of the Missions whose Run
-is its Station's; an Operation's charge of its Operation's. Each threshold is a setting of the
+is its Station's; an Operation's charge of those of the Operations it keeps. Each threshold is a setting of the
 charge's record with a default and no floor (`0` flags at once); `none` turns the condition off. A
 Mission is told once per Run: a new Run, or a Mission that comes back to the condition under another
 Run, is told again. The Registry does not date a `blocked` or `verifying` Mission still being held, so
@@ -694,7 +718,8 @@ profile does hold, remain the audited way to act.
 ## Keeping the area working
 
 A charge owns its area. M's charge acts across all of AI6 (every Operation and Station), a Station's
-charge in its Station, an Operation's charge in its Operation. Each tool is audited before it acts,
+charge in its Station, an Operation's charge in [the Operations it keeps](#an-operation-with-no-charge-of-its-own),
+which is what "its Operation" means below. Each tool is audited before it acts,
 with the charge as the actor (`charge:m`, `charge:station:<id>`, `charge:operation:<codename>`); an
 audit record that cannot be written refuses the act. Each also checks that the Station still holds
 the charge's lease. A Mission outside the charge's scope answers as one that does not exist.

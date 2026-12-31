@@ -171,9 +171,22 @@ pub(super) fn cable_endpoints(
     endpoints
 }
 
+/// Whether `agent`, taking part from `own`, is the charge that keeps `operation`, an Operation
+/// below its own.
+pub(super) fn cables_keeper(roster: &Roster, agent: &str, own: &str, operation: &str) -> bool {
+    let below = roster
+        .charge_keeper(operation)
+        .is_some_and(|keeper| keeper != operation);
+    below
+        && roster.keeping_charge(operation).is_some_and(|charge| {
+            charge.settings.agent == agent
+                && charge.settings.cable_operation(&charge.scope) == Some(own)
+        })
+}
+
 /// Where a Cable waits when its addressee has no live Run: the Agent `target` names in each
-/// Operation it serves, or for the Operation it names (its coordinating role) the Agent of its
-/// charge, marked as the charge, or with no charge its 00 Agents.
+/// Operation it serves, or for the Operation it names (its coordinating role) the Agent of the
+/// charge that keeps it, marked as the charge, or with none its 00 Agents.
 pub(super) fn cable_residents(
     roster: &Roster,
     station: &str,
@@ -228,14 +241,10 @@ pub(super) fn cable_residents(
         }
         (CableScope::Operation, Some(name)) => {
             if let Ok(operation) = roster.operation(name) {
-                let charge = roster.charges().get(&format!(
-                    "{}{}",
-                    crate::directorates::m::charges::OPERATION_PREFIX,
-                    operation.id
-                ));
-                if let Some(charge) = charge {
+                if let Some(charge) = roster.keeping_charge(&operation.id) {
+                    let keeper = roster.charge_keeper(&operation.id);
                     if let Ok(agent) = roster
-                        .agent(Some(&operation.id), &charge.settings.agent)
+                        .agent(keeper, &charge.settings.agent)
                         .or_else(|_| roster.agent(None, &charge.settings.agent))
                     {
                         serve(operation, &agent);

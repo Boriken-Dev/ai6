@@ -156,7 +156,9 @@ impl AreaDesk {
     fn allows(&self, view: &MissionView) -> Result<(), String> {
         let ours = match &self.scope {
             ChargeScope::M => true,
-            ChargeScope::Operation(own) => view.operation.as_deref() == Some(own.as_str()),
+            ChargeScope::Operation(own) => view.operation.as_deref().is_some_and(|operation| {
+                area::keeps(&self.state.current().roster, own, operation)
+            }),
             ChargeScope::Station(own) => view.station.as_deref() == Some(own.as_str()),
             ChargeScope::EveryStation => false,
         };
@@ -962,7 +964,9 @@ impl AreaDesk {
                     .map_err(|error| error.to_string())?;
                 views.iter().any(|view| match (&target, own) {
                     (ChargeScope::Operation(op), ChargeScope::Station(_)) => {
-                        view.operation.as_deref() == Some(op.as_str())
+                        view.operation.as_deref().is_some_and(|operation| {
+                            area::keeps(&self.state.current().roster, op, operation)
+                        })
                     }
                     (ChargeScope::Station(st), ChargeScope::Operation(_)) => {
                         view.station.as_deref() == Some(st.as_str())
@@ -989,7 +993,10 @@ impl AreaDesk {
                              it with no note, or an AI6 code"
                         ));
                     }
-                    ChargeScope::Operation(into) if into != from => {
+                    // The charge that keeps `from` reads it already.
+                    ChargeScope::Operation(into)
+                        if !area::keeps(&self.state.current().roster, into, from) =>
+                    {
                         let compartment = self.compartment_between(from, into)?;
                         crossing = format!(" {from}->{into} {compartment}");
                     }

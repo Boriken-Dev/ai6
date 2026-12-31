@@ -8,6 +8,7 @@
 //! and needs `charge.converse`, since the logbook is what attaching replays. Both read the
 //! Registry and the roster and are not audited, as the roster's reads are not.
 
+use std::collections::BTreeMap;
 use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed, unix_timestamp};
 use ai6::directorates::m::charges::{
     ChargeDefinition, ChargeScope, EVERY_STATION_SCOPE, coverage_gaps,
@@ -54,6 +55,9 @@ pub(crate) struct ChargeView {
     ran_on: Option<RanOn>,
     /// Whether the roster has a record for it.
     configured: bool,
+    /// The scope of the charge above that keeps an Operation with no record of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kept_by: Option<String>,
     /// The Station that holds its lease, while the lease is live.
     #[serde(skip_serializing_if = "Option::is_none")]
     station: Option<String>,
@@ -476,10 +480,24 @@ struct Sources {
     /// The scopes M and every known Station need and the roster does not give; empty when the
     /// gateway serves no roster to judge.
     gaps: Vec<String>,
+    /// Each Operation a charge above keeps, by its scope, with that charge's scope.
+    kept: BTreeMap<String, String>,
     records: Vec<ChargeRecord>,
     configured: Vec<(String, StoredRecord)>,
     agents: Vec<(String, StoredRecord)>,
     now: f64,
+}
+
+/// The scope of each Operation that a charge above keeps, with that charge's scope.
+fn kept_scopes(roster: &ai6::Roster) -> BTreeMap<String, String> {
+    let scope = |operation: &str| format!("operation:{operation}");
+    roster
+        .operations()
+        .filter_map(|operation| {
+            let keeper = roster.charge_keeper(&operation.id)?;
+            (keeper != operation.id).then(|| (scope(&operation.id), scope(keeper)))
+        })
+        .collect()
 }
 
 async fn sources(gateway: &Gateway) -> Result<Sources, ApiError> {
@@ -512,9 +530,17 @@ async fn sources(gateway: &Gateway) -> Result<Sources, ApiError> {
     } else {
         Vec::new()
     };
+    let source = gateway.roster.clone();
+    let kept = tokio::task::spawn_blocking(move || {
+        let roster = source.as_deref().and_then(crate::roster::roster_of);
+        roster.map(|roster| kept_scopes(&roster)).unwrap_or_default()
+    })
+    .await
+    .map_err(|_| ApiError::internal())?;
     Ok(Sources {
         stations,
         gaps,
+        kept,
         records,
         configured,
         agents: roster_of(gateway, ConfigRecord::Agent).await,
@@ -613,6 +639,7 @@ async fn view(
         route,
         ran_on: record.as_ref().and_then(|record| record.ran_on.clone()),
         configured: configured.is_some(),
+        kept_by: sources.kept.get(scope).cloned(),
         station: record
             .as_ref()
             .filter(|_| held)
@@ -682,6 +709,7 @@ pub(crate) async fn list(
         .map(|record| record.scope.clone())
         .chain(sources.configured.iter().map(|(key, _)| key.clone()))
         .chain(sources.gaps.iter().cloned())
+        .chain(sources.kept.keys().cloned())
         .chain(
             sources
                 .configured

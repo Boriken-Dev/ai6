@@ -100,7 +100,8 @@ class BoardTalk implements TalkSource {
     }
     final charges = [
       for (final charge in read)
-        if (!charge.missing && !charge.isTemplate) BoardTalk.charge(charge),
+        if (!charge.missing && !charge.isTemplate && charge.keptBy == null)
+          BoardTalk.charge(charge),
     ];
     return [
       for (final group in const [operationsGroup, othersGroup])

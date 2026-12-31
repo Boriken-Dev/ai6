@@ -72,7 +72,7 @@ pub struct RosterRecords {
 }
 
 /// The resolved roster, or `None` when the source cannot be read.
-fn roster_of(source: &dyn ai6::ConfigProvider) -> Option<ai6::Roster> {
+pub(crate) fn roster_of(source: &dyn ai6::ConfigProvider) -> Option<ai6::Roster> {
     source.load("").ok().map(|snapshot| snapshot.roster)
 }
 

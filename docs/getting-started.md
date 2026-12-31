@@ -270,7 +270,8 @@ no harness process of a Run that ended.
   first split: an Agent for each, which extends it and is posted to that Operation, named by its charge). A new root Operation that sets no `clearance` ceiling is given `00`, which
   its keeper needs; one that sets a lower ceiling keeps it and is told it has no charge. A child that
   sets none keeps its parent's ceiling, which may be locked, and is given a charge only when that
-  ceiling is `00`.
+  ceiling is `00`. An Operation left without a charge is [kept by the nearest one
+  above](charges.md#an-operation-with-no-charge-of-its-own); only one with none above it is left to M.
 - `ai6ctl apply` (`POST /v1/user/resources/apply`) seeds the same charge for each Operation it
   creates, once. It writes only what the document says, so a new Operation whose ceiling is not `00`
   once the records are stored is told it has no charge (write `clearance = "00"` in it), and a

@@ -47,6 +47,7 @@ class ChargeSummary {
     this.missing = false,
     this.why,
     this.fromTemplate = false,
+    this.keptBy,
     this.station,
     this.lastWake,
     this.contextTokens,
@@ -71,6 +72,7 @@ class ChargeSummary {
       missing: json['missing'] as bool? ?? false,
       why: json['why'] as String?,
       fromTemplate: json['from_template'] as bool? ?? false,
+      keptBy: json['kept_by'] as String?,
       station: json['station'] as String?,
       held: json['held'] as bool? ?? false,
       leaseExpires: (json['lease_expires'] as num?)?.toDouble(),
@@ -123,6 +125,9 @@ class ChargeSummary {
 
   /// Whether a Station has no record of its own and the `station:*` template keeps it.
   final bool fromTemplate;
+
+  /// The scope of the charge above that keeps this Operation, which has none of its own.
+  final String? keptBy;
 
   /// The Station holding its lease; `null` when none does.
   final String? station;

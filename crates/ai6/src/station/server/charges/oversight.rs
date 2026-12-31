@@ -1,8 +1,8 @@
-//! What an Operation's charge reads of its Operation, and nothing else: find Missions, see one
-//! with its brief and outcome, its attempts, the briefs held back, its timeline and the green ink
-//! waiting.
+//! What an Operation's charge reads of the Operations it keeps, and nothing else: find Missions,
+//! see one with its brief and outcome, its attempts, the briefs held back, its timeline and the
+//! green ink waiting.
 //!
-//! Every tool is read-only and works from the Operation the charge was started for; a Mission of
+//! Every tool is read-only and works from the Operations the charge keeps; a Mission of
 //! any other Operation answers as one that does not exist, and so does a Mission nobody
 //! filed. Text that came from outside the Operation (a brief, an outcome, a held brief's name)
 //! is fenced as data and cut at `[oversight] text_bytes`; the reads that cross an Operation are
@@ -108,6 +108,9 @@ struct Attempts<'a> {
 
 #[derive(Serialize)]
 struct Held<'a> {
+    /// The Operation, when it is one below the charge's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation: Option<String>,
     mission: String,
     handle: String,
     title_untrusted: String,
@@ -161,6 +164,8 @@ struct RequestRow<'a> {
     target: &'a str,
     requested_at: f64,
     expires_at: f64,
+    /// The Operation it was asked in.
+    operation: &'a str,
 }
 
 /// A request with its decision, `null` while it waits.
@@ -181,7 +186,15 @@ impl DecisionDesk {
         self.state.station.limits().oversight.clone()
     }
 
-    /// The brief of the Mission `name` names (a UID or any handle), when it is the Operation's.
+    /// `operation` when it is one below the charge's own.
+    fn below(&self, operation: Option<&str>) -> Option<String> {
+        operation
+            .filter(|operation| *operation != self.operation)
+            .map(str::to_owned)
+    }
+
+    /// The brief of the Mission `name` names (a UID or any handle), when the charge keeps its
+    /// Operation.
     fn filed(&self, name: &str) -> Result<FiledBrief, String> {
         let intake = &self.state.intake;
         let key = match intake.resolve_mission(name) {
@@ -192,7 +205,10 @@ impl DecisionDesk {
             .filed_brief(&key)
             .ok()
             .flatten()
-            .filter(|filed| filed.brief.operation.as_deref() == Some(self.operation.as_str()))
+            .filter(|filed| {
+                let operation = filed.brief.operation.as_deref();
+                operation.is_some_and(|operation| self.keeps(operation))
+            })
             .ok_or_else(|| UNKNOWN_MISSION.to_owned())
     }
 
@@ -213,12 +229,12 @@ impl DecisionDesk {
         Ok(page)
     }
 
-    /// The Operation's Missions that match, newest first, with their status and no brief.
+    /// The kept Operations' Missions that match, newest first, with their status and no brief.
     pub(in crate::station::server) fn search(&self, find: Find) -> Result<String, String> {
         let limits = self.read_limits();
         let page = self.page(find.limit)?;
         let given = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
-        let search = BriefSearch {
+        let mut search = BriefSearch {
             operation: Some(self.operation.clone()),
             text: given(find.text),
             handle: given(find.handle),
@@ -237,11 +253,20 @@ impl DecisionDesk {
                 limits.text_bytes
             ));
         }
-        let found = self
-            .state
-            .intake
-            .search_briefs(&search, page.saturating_add(1))
-            .map_err(|error| error.to_string())?;
+        let kept = self.kept();
+        let mut found = Vec::new();
+        for operation in &kept {
+            search.operation = Some(operation.clone());
+            found.extend(
+                self.state
+                    .intake
+                    .search_briefs(&search, page.saturating_add(1))
+                    .map_err(|error| error.to_string())?,
+            );
+        }
+        if kept.len() > 1 {
+            found.sort_by(|a, b| b.brief.created.cmp(&a.brief.created));
+        }
         let more = found.len() > page;
         let missions: Vec<Row> = found
             .iter()
@@ -305,17 +330,26 @@ impl DecisionDesk {
     /// The briefs vetting is holding back for a person, newest first.
     pub(in crate::station::server) fn held(&self, limit: Option<usize>) -> Result<String, String> {
         let page = self.page(limit)?;
-        let held = self
-            .state
-            .intake
-            .held_briefs(&self.operation, page.saturating_add(1))
-            .map_err(|error| error.to_string())?;
-        let more = held.len() > page;
-        let may = self.may_settle_held().is_ok();
-        let held: Vec<Held<'_>> = held
+        let kept = self.kept();
+        let mut found = Vec::new();
+        for operation in &kept {
+            let held = self
+                .state
+                .intake
+                .held_briefs(operation, page.saturating_add(1))
+                .map_err(|error| error.to_string())?;
+            let may = self.may_settle_held().is_ok() && self.settles_held_in(operation).is_ok();
+            found.extend(held.into_iter().map(|held| (operation.as_str(), may, held)));
+        }
+        if kept.len() > 1 {
+            found.sort_by(|a, b| b.2.held_at.total_cmp(&a.2.held_at));
+        }
+        let more = found.len() > page;
+        let held: Vec<Held<'_>> = found
             .iter()
             .take(page)
-            .map(|held| Held {
+            .map(|(operation, may, held)| Held {
+                operation: self.below(Some(operation)),
                 mission: held.brief.key(),
                 handle: held.brief.shown_handle(),
                 title_untrusted: held.brief.display_name(256),
@@ -328,7 +362,7 @@ impl DecisionDesk {
                     .map(|kind| format!("{kind:?}"))
                     .collect(),
                 findings: &held.vetting.findings,
-                yours: may
+                yours: *may
                     && held
                         .vetting
                         .kinds()
@@ -339,40 +373,48 @@ impl DecisionDesk {
         Ok(fenced("held_briefs", &HeldBriefs { held, more }))
     }
 
-    /// What happened to a Mission, or to the Operation, newest first.
+    /// What happened to a Mission, or to the kept Operations, newest first.
     pub(in crate::station::server) fn timeline(
         &self,
         mission: Option<&str>,
         limit: Option<usize>,
     ) -> Result<String, String> {
         let page = self.page(limit)?;
-        let key = match mission {
-            Some(name) => Some(self.filed(name)?.brief.key()),
-            None => None,
+        let (operations, key) = match mission {
+            Some(name) => {
+                let brief = self.filed(name)?.brief;
+                let operation = brief.operation.clone().unwrap_or_default();
+                (vec![operation], Some(brief.key()))
+            }
+            None => (self.kept(), None),
         };
-        let mut asked = EventQuery::new(self.operation.as_str()).newest(page.saturating_add(1));
-        if let Some(key) = key {
-            asked = asked.mission(key);
+        let mut events = Vec::new();
+        for operation in operations {
+            let mut asked = EventQuery::new(operation.as_str()).newest(page.saturating_add(1));
+            if let Some(key) = &key {
+                asked = asked.mission(key.clone());
+            }
+            events.extend(
+                self.state
+                    .intake
+                    .find_events(&asked)
+                    .map_err(|error| error.to_string())?,
+            );
         }
-        let mut events = self
-            .state
-            .intake
-            .find_events(&asked)
-            .map_err(|error| error.to_string())?;
         events.sort_by(|a, b| b.at.total_cmp(&a.at));
         let more = events.len() > page;
         events.truncate(page);
         Ok(fenced("timeline", &Timeline { events, more }))
     }
 
-    fn pending(&self) -> Result<Reading<ApprovalRequest>, String> {
+    fn pending(&self, operation: &str) -> Result<Reading<ApprovalRequest>, String> {
         self.state
             .intake
-            .pending_approvals_reading(&self.operation, self.state.clock.now() as f64)
+            .pending_approvals_reading(operation, self.state.clock.now() as f64)
             .map_err(|error| error.to_string())
     }
 
-    /// The green ink waiting for a decision in the Operation, or every request a Mission's
+    /// The green ink waiting for a decision in the kept Operations, or every request a Mission's
     /// Agents made with its decision.
     pub(in crate::station::server) fn approvals(
         &self,
@@ -381,11 +423,12 @@ impl DecisionDesk {
         let now = self.state.clock.now() as f64;
         match mission {
             Some(name) => {
-                let key = self.filed(name)?.brief.key();
+                let brief = self.filed(name)?.brief;
+                let (key, operation) = (brief.key(), brief.operation.unwrap_or_default());
                 let reading = self
                     .state
                     .intake
-                    .mission_approvals_reading(&self.operation, &key, now)
+                    .mission_approvals_reading(&operation, &key, now)
                     .map_err(|error| error.to_string())?;
                 let unreadable = reading.notice();
                 let approvals = reading.rows.iter().map(status_row).collect();
@@ -399,9 +442,17 @@ impl DecisionDesk {
                 ))
             }
             None => {
-                let reading = self.pending()?;
-                let unreadable = reading.notice();
-                let pending = reading.rows.iter().map(request_row).collect();
+                let readings = self
+                    .kept()
+                    .iter()
+                    .map(|operation| self.pending(operation))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let notices: Vec<String> = readings.iter().filter_map(Reading::notice).collect();
+                let unreadable = (!notices.is_empty()).then(|| notices.join("; "));
+                let pending = readings
+                    .iter()
+                    .flat_map(|reading| reading.rows.iter().map(request_row))
+                    .collect();
                 Ok(fenced(
                     "approvals",
                     &Pending {
@@ -423,6 +474,7 @@ fn request_row(request: &ApprovalRequest) -> RequestRow<'_> {
         target: &request.scope.target,
         requested_at: request.requested_at,
         expires_at: request.expires_at,
+        operation: &request.operation,
     }
 }
 

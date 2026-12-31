@@ -3520,10 +3520,14 @@ impl CableTools {
         ) else {
             return "Mission proposal requires a bound Run".to_owned();
         };
-        let elsewhere = args
-            .operation
-            .as_deref()
-            .filter(|operation| *operation != principal.operation());
+        // What a charge keeps is its own.
+        let elsewhere = args.operation.as_deref().filter(|operation| {
+            *operation != principal.operation()
+                && !self
+                    .decision_desk
+                    .get()
+                    .is_some_and(|desk| desk.keeps(operation))
+        });
         let compartment = match (elsewhere, self.compartment_desk.get().cloned()) {
             (None, _) => None,
             (Some(_), None) => return "Mission proposal permission is unavailable".to_owned(),
@@ -3541,7 +3545,8 @@ impl CableTools {
                 }
             }
         };
-        let target = elsewhere.unwrap_or(principal.operation()).to_owned();
+        let target = args.operation.as_deref().unwrap_or(principal.operation());
+        let target = target.to_owned();
         let mut data = BriefData::default();
         let mut sources: Vec<String> = Vec::new();
         if self.exposure.restricts(Restriction::Proposals) || compartment.is_some() {

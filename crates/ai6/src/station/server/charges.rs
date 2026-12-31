@@ -45,6 +45,8 @@ mod steering;
 pub(super) mod triage;
 mod turn;
 pub(super) mod unowned;
+#[cfg(all(test, feature = "cables-mcp"))]
+mod kept_tests;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -64,7 +66,7 @@ use crate::directorates::m::charges::{
     Charge, ChargeScope, EVERY_STATION_SCOPE, M_SCOPE, STATION_PREFIX,
 };
 use crate::directorates::m::placement::unmet_labels;
-use crate::directorates::m::roster::Operation;
+use crate::directorates::m::roster::{Operation, Roster};
 use crate::directorates::medical::exposure::ExposureGate;
 use crate::directorates::registry::approvals::Decision;
 use crate::directorates::registry::assessments::DECISION_KIND;
@@ -444,7 +446,6 @@ impl Live {
     /// or lapsed, and offering it wakes nothing.
     fn standing_events(
         &self,
-        operation: &str,
         after: Option<u64>,
     ) -> (Vec<ChargeEvent>, Vec<String>) {
         let mut events = Vec::new();
@@ -459,6 +460,7 @@ impl Live {
             if held.record.answered {
                 continue;
             }
+            let operation = decided.operation.clone();
             let mut decided = decided.clone();
             decided.passed = held.record.wakes;
             events.push(ChargeEvent::new(
@@ -473,7 +475,7 @@ impl Live {
                     Detail::Health(Health::ApprovalUnconsumed {
                         request: id.clone(),
                         mission: held.record.mission.clone(),
-                        operation: operation.to_owned(),
+                        operation,
                         wakes: held.record.wakes,
                         expires_at: held.record.expires_at,
                         tool: "approval_not_enacted",
@@ -505,8 +507,8 @@ impl Live {
     }
 
     /// The approvals the charge has passed by `after` times that no person has been told of yet,
-    /// each marked told.
-    fn passed_by(&self, after: Option<u64>) -> Vec<ChargeApproval> {
+    /// each marked told, with the Operation it is in.
+    fn passed_by(&self, after: Option<u64>) -> Vec<(Option<String>, ChargeApproval)> {
         let Some(after) = after else {
             return Vec::new();
         };
@@ -522,7 +524,8 @@ impl Live {
             })
             .map(|held| {
                 held.record.reported = true;
-                held.record.clone()
+                let operation = held.decided.as_ref().map(|d| d.operation.clone());
+                (operation, held.record.clone())
             })
             .collect()
     }
@@ -968,6 +971,9 @@ async fn post(state: &DaemonState, charge: Charge) {
         let _ = write(state, &live, ChargeUpdate::default().idle()).await;
     }
     take_messages(state, &live, &record);
+    if let Some(seen) = let_go(state, &live, &record) {
+        let _ = write(state, &live, ChargeUpdate::default().seen(seen)).await;
+    }
     let record_approvals = record.approvals.clone();
     let (looking, live_for_scan) = (state.clone(), live.clone());
     let events = tokio::task::spawn_blocking(move || scan(&looking, &live_for_scan, &record))
@@ -1264,6 +1270,7 @@ fn run_detail(state: &DaemonState, record: &RunRecord) -> RunDetail {
             body: filed.brief.body,
         });
     RunDetail {
+        operation: record.operation.clone(),
         mission: record.mission_id.clone(),
         handle: record.handle.clone(),
         number: record.number,
@@ -1419,8 +1426,45 @@ fn unsettled_sleepers(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
         .collect()
 }
 
-/// A decided approval of the charge's Operation that no step has taken up, with the turns that
-/// passed it by.
+/// What separates, in the key of an event about an Operation a charge keeps below its own, that
+/// Operation's codename.
+const BELOW: &str = " in:";
+
+/// `key`, naming `operation` when a charge of `scope` keeps it below its own.
+fn key_in(key: String, scope: &ChargeScope, operation: Option<&str>) -> String {
+    match (scope.operation(), operation) {
+        (Some(own), Some(operation)) if own != operation => format!("{key}{BELOW}{operation}"),
+        _ => key,
+    }
+}
+
+/// Whether `key` is about an Operation the charge of `scope` keeps no longer.
+fn left(roster: &Roster, scope: &ChargeScope, key: &str) -> bool {
+    scope.operation().is_some_and(|own| {
+        key.rsplit_once(BELOW)
+            .is_some_and(|(_, operation)| !area::keeps(roster, own, operation))
+    })
+}
+
+/// Drops what waits for `live` about an Operation it keeps no longer, and forgets it was told of
+/// one, so it is told again should the Operation come back. Answers the record's seen keys without
+/// those, when there were any.
+fn let_go(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Option<Vec<String>> {
+    let roster = state.current().roster;
+    let gone = |key: &str| left(&roster, &live.scope, key);
+    if let Ok(mut waiting) = live.waiting.lock() {
+        waiting.retain(|event| !event.key.as_deref().is_some_and(gone));
+    }
+    if let Ok(mut told) = live.told.lock() {
+        told.retain(|key| !gone(key));
+    }
+    let mut seen = record.seen.clone();
+    seen.retain(|key| !gone(key));
+    (seen.len() != record.seen.len()).then_some(seen)
+}
+
+/// A decided approval of an Operation the charge keeps that no step has taken up, with the turns
+/// that passed it by.
 #[derive(Debug)]
 pub(in crate::station::server) struct Standing {
     record: ChargeApproval,
@@ -1431,25 +1475,28 @@ pub(in crate::station::server) struct Standing {
 /// The approvals standing, shared with the charge's tools so an answer reaches them.
 type Standings = Arc<Mutex<BTreeMap<String, Standing>>>;
 
-/// Reads the approvals a person signed in the charge's Operation whose step nothing has taken up
-/// and keeps them with the turns each has stood through. They are offered at every turn until the
+/// Reads the approvals a person signed, in the Operations the charge of `own` keeps, whose step
+/// nothing has taken up and keeps them with the turns each has stood through. They are offered at every turn until the
 /// Mission runs again, the charge answers or they lapse, and never wake the charge themselves: a
 /// charge with open work looks in every `wake_every`. Returns whether any stands that the charge
 /// has not answered. Blocks on the Registry.
-fn refresh_approvals(state: &DaemonState, live: &Live, operation: &str) -> bool {
+fn refresh_approvals(state: &DaemonState, live: &Live, own: &str) -> bool {
     let now = state.clock.now() as f64;
-    let unused = match state.intake.unused_approvals(operation, now) {
-        Ok(unused) => unused,
-        Err(error) => {
-            tracing::warn!("charge {}: approvals unreadable: {error}", live.scope);
-            return false;
+    let mut unused = Vec::new();
+    for operation in area::kept(&state.current().roster, own) {
+        match state.intake.unused_approvals(&operation, now) {
+            Ok(found) => unused.extend(found.into_iter().map(|a| (operation.clone(), a))),
+            Err(error) => {
+                tracing::warn!("charge {}: approvals unreadable: {error}", live.scope);
+                return false;
+            }
         }
-    };
+    }
     let Ok(mut standing) = live.approvals.lock() else {
         return false;
     };
-    standing.retain(|id, _| unused.iter().any(|approval| &approval.request.id == id));
-    for approval in unused {
+    standing.retain(|id, _| unused.iter().any(|(_, approval)| &approval.request.id == id));
+    for (operation, approval) in unused {
         let request = &approval.request;
         let held = standing
             .entry(request.id.clone())
@@ -1461,6 +1508,7 @@ fn refresh_approvals(state: &DaemonState, live: &Live, operation: &str) -> bool 
         held.record.mission = request.mission.to_string();
         held.record.expires_at = approval.expires_at;
         held.decided = Some(ApprovalDecided {
+            operation,
             request: request.id.clone(),
             mission: request.mission.to_string(),
             agent: request.agent.clone(),
@@ -1479,12 +1527,12 @@ fn refresh_approvals(state: &DaemonState, live: &Live, operation: &str) -> bool 
 
 /// Puts in front of a person each approval the charge has passed by: one Report each, filed once
 /// (it is marked told on the record). Blocks on the Registry.
-fn tell_people(state: &DaemonState, operation: &str, passed: &[ChargeApproval]) {
-    for approval in passed {
+fn tell_people(state: &DaemonState, own: &str, passed: &[(Option<String>, ChargeApproval)]) {
+    for (operation, approval) in passed {
         super::observations::observe(
             state,
             super::observations::Observed {
-                operation,
+                operation: operation.as_deref().unwrap_or(own),
                 filer: ReportFiler::Probe {
                     probe: "charge".to_owned(),
                 },
@@ -1508,7 +1556,7 @@ fn tell_people(state: &DaemonState, operation: &str, passed: &[ChargeApproval]) 
     }
 }
 
-/// The green ink requests of the Operation's Missions that its charge decides, each told once per
+/// The green ink requests of `operation`'s Missions that a charge decides, each told once per
 /// asking and each revision (a request asked again or revised is told afresh). Blocks on the Registry.
 fn green_ink_requests(
     state: &DaemonState,
@@ -1534,6 +1582,7 @@ fn green_ink_requests(
                 "green_ink",
                 true,
                 Detail::GreenInk(GreenInkAsked {
+                    operation: operation.to_owned(),
                     request: request.id.clone(),
                     mission: request.mission.to_string(),
                     agent: request.agent.clone(),
@@ -1555,23 +1604,26 @@ fn green_ink_requests(
                     tool: "decide_green_ink",
                 }),
             )
-            .keyed(format!(
-                "green-ink:{}:{}:{}",
-                request.id, request.re_asks, request.revision
+            .keyed(key_in(
+                format!(
+                    "green-ink:{}:{}:{}",
+                    request.id, request.re_asks, request.revision
+                ),
+                scope,
+                Some(operation),
             ))
         })
         .collect()
 }
 
-/// What people wrote on the questions the Operation's charge referred and it has not answered, each
-/// told once. Blocks on the Registry.
+/// What people wrote on the questions of `operation` that a charge referred and none has answered,
+/// each told once to the one that keeps it. Blocks on the Registry.
 fn question_words(state: &DaemonState, scope: &ChargeScope, operation: &str) -> Vec<ChargeEvent> {
     let now = state.clock.now() as f64;
     let Ok(pending) = state.intake.pending_approvals(operation, now) else {
         // `green_ink_requests` reads the same and says why it could not.
         return Vec::new();
     };
-    let by = format!("charge:{scope}");
     pending
         .into_iter()
         .filter(|request| request.scope.kind == DECISION_KIND)
@@ -1581,13 +1633,15 @@ fn question_words(state: &DaemonState, scope: &ChargeScope, operation: &str) -> 
                 return None;
             }
             let referral = match state.intake.referral(operation, &request.id) {
-                Ok(referral) => referral.filter(|referral| referral.by == by)?,
+                // A question passes with its Operation, whichever Operation's charge referred it.
+                Ok(referral) => referral.filter(|r| r.by.starts_with("charge:operation:"))?,
                 Err(error) => {
                     tracing::warn!("charge {scope}: a question it referred is unreadable: {error}");
                     return None;
                 }
             };
             let detail = Detail::QuestionWords(QuestionWords {
+                operation: operation.to_owned(),
                 request: request.id.clone(),
                 report: referral.report,
                 question: request.reason.clone(),
@@ -1606,21 +1660,21 @@ fn question_words(state: &DaemonState, scope: &ChargeScope, operation: &str) -> 
                 tool: "answer_question",
             });
             Some(
-                ChargeEvent::new("question_words", true, detail).keyed(format!(
-                    "question-words:{}:{}",
-                    request.id,
-                    request.thread.len()
+                ChargeEvent::new("question_words", true, detail).keyed(key_in(
+                    format!("question-words:{}:{}", request.id, request.thread.len()),
+                    scope,
+                    Some(operation),
                 )),
             )
         })
         .collect()
 }
 
-/// Marks what people wrote on the questions of `events` as told to the charge. Blocks on the
-/// Registry.
-fn told_question_words(state: &DaemonState, operation: &str, requests: &[String]) {
+/// Marks what people wrote on the questions of `requests`, each with its Operation, as told to the
+/// charge. Blocks on the Registry.
+fn told_question_words(state: &DaemonState, requests: &[(String, String)]) {
     let now = state.clock.now() as f64;
-    for request in requests {
+    for (operation, request) in requests {
         let told = crate::Amendment::Told { at: now };
         match state.intake.amend_approval(operation, request, &told, now) {
             // Decided or expired meanwhile: nothing is left to mark.
@@ -1637,7 +1691,7 @@ fn told_question_words(state: &DaemonState, operation: &str, requests: &[String]
 /// told once. Screening and review holds stay with a person and never reach it. Blocks on the
 /// Registry.
 #[cfg(feature = "cables-mcp")]
-fn held_briefs(state: &DaemonState, operation: &str) -> Vec<ChargeEvent> {
+fn held_briefs(state: &DaemonState, scope: &ChargeScope, operation: &str) -> Vec<ChargeEvent> {
     let Ok(record) = state.roster.operation(operation) else {
         return Vec::new();
     };
@@ -1667,6 +1721,7 @@ fn held_briefs(state: &DaemonState, operation: &str) -> Vec<ChargeEvent> {
                 "held_brief",
                 true,
                 Detail::HeldBrief(HeldBriefAsked {
+                    operation: operation.to_owned(),
                     brief: held.brief.key(),
                     title: held.brief.title.clone(),
                     held_at: held.held_at,
@@ -1674,13 +1729,17 @@ fn held_briefs(state: &DaemonState, operation: &str) -> Vec<ChargeEvent> {
                     tools: ["release_held_brief", "settle_held_brief"],
                 }),
             )
-            .keyed(format!("held:{}:{}", held.brief.key(), held.held_at))
+            .keyed(key_in(
+                format!("held:{}:{}", held.brief.key(), held.held_at),
+                scope,
+                Some(operation),
+            ))
         })
         .collect()
 }
 
 /// The green ink requests that expired undecided after their re-asks and stay parked. The
-/// Operation's charge is told at once; M's charge, when the Operation has none, or when the
+/// charge that keeps the Operation is told at once; M's charge, when none does, or when the
 /// request has stood parked for M's `stuck_blocked_after`. Nothing parks unseen. Blocks on the
 /// Registry.
 fn unanswered_green_ink(state: &DaemonState, scope: &ChargeScope, waited: f64) -> Vec<ChargeEvent> {
@@ -1688,7 +1747,7 @@ fn unanswered_green_ink(state: &DaemonState, scope: &ChargeScope, waited: f64) -
     let asks = state.station.limits().approvals.re_asks;
     let window = state.station.limits().charges.unanswered_window.0;
     let operations: Vec<String> = match scope {
-        ChargeScope::Operation(operation) => vec![operation.clone()],
+        ChargeScope::Operation(own) => area::kept(&state.current().roster, own),
         ChargeScope::M => state
             .roster
             .operations()
@@ -1698,10 +1757,7 @@ fn unanswered_green_ink(state: &DaemonState, scope: &ChargeScope, waited: f64) -
     };
     let mut found = Vec::new();
     for operation in operations {
-        let has_charge = state
-            .roster
-            .charges()
-            .contains_key(&ChargeScope::Operation(operation.clone()).to_string());
+        let has_charge = state.roster.charge_keeper(&operation).is_some();
         let Ok(expired) =
             state
                 .intake
@@ -1740,9 +1796,10 @@ fn unanswered_green_ink(state: &DaemonState, scope: &ChargeScope, waited: f64) -
                         tool: "notify_person",
                     }),
                 )
-                .keyed(format!(
-                    "green-ink-unanswered:{}:{}",
-                    request.id, approval.at
+                .keyed(key_in(
+                    format!("green-ink-unanswered:{}:{}", request.id, approval.at),
+                    scope,
+                    Some(&operation),
                 )),
             );
         }
@@ -1820,13 +1877,14 @@ fn look_at_area(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
         .stuck
         .iter()
         .map(|stuck| {
+            let operation = stuck.view.as_ref().and_then(|view| view.operation.as_deref());
             // Run IDs, handles and reasons are AI6's own words; nothing here is written outside.
             ChargeEvent::new(
                 "stuck",
                 false,
                 Detail::Stuck(area::stuck_detail(stuck, now)),
             )
-            .keyed(stuck.key.clone())
+            .keyed(key_in(stuck.key.clone(), &live.scope, operation))
         })
         .collect()
 }
@@ -1880,14 +1938,17 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
     }
     found.extend(verifying_runs(state, live));
     found.extend(look_at_area(state, live));
-    if let ChargeScope::Operation(operation) = &live.scope {
-        if refresh_approvals(state, live, operation) {
+    let roster = state.current().roster;
+    if let ChargeScope::Operation(own) = &live.scope {
+        if refresh_approvals(state, live, own) {
             live.open_work.store(true, Ordering::Release);
         }
-        found.extend(green_ink_requests(state, &live.scope, operation));
-        found.extend(question_words(state, &live.scope, operation));
-        #[cfg(feature = "cables-mcp")]
-        found.extend(held_briefs(state, operation));
+        for operation in area::kept(&roster, own) {
+            found.extend(green_ink_requests(state, &live.scope, &operation));
+            found.extend(question_words(state, &live.scope, &operation));
+            #[cfg(feature = "cables-mcp")]
+            found.extend(held_briefs(state, &live.scope, &operation));
+        }
     }
     found.extend(unanswered_green_ink(
         state,
@@ -1902,10 +1963,10 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
         for quarantine in quarantines {
             let ours = match &live.scope {
                 ChargeScope::M => true,
-                ChargeScope::Operation(operation) => quarantine
+                ChargeScope::Operation(own) => quarantine
                     .operation
                     .as_deref()
-                    .is_none_or(|quarantined| quarantined == operation),
+                    .is_none_or(|quarantined| area::keeps(&roster, own, quarantined)),
                 ChargeScope::Station(station) => quarantine.by == format!("station:{station}"),
                 ChargeScope::EveryStation => false,
             };
@@ -1922,11 +1983,15 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
                             by: quarantine.by.clone(),
                         }),
                     )
-                    .keyed(format!(
-                        "quarantine:{}:{}:{}",
-                        quarantine.agent,
-                        quarantine.operation.as_deref().unwrap_or("*"),
-                        quarantine.at
+                    .keyed(key_in(
+                        format!(
+                            "quarantine:{}:{}:{}",
+                            quarantine.agent,
+                            quarantine.operation.as_deref().unwrap_or("*"),
+                            quarantine.at
+                        ),
+                        &live.scope,
+                        quarantine.operation.as_deref(),
                     )),
                 );
             }
@@ -2344,12 +2409,9 @@ pub(super) async fn wake_text(state: &DaemonState, scope: &str) -> String {
         .await
         .unwrap();
     let standing = match &live.scope {
-        ChargeScope::Operation(operation) => {
-            live.standing_events(
-                operation,
-                live.settings().settings.approval_unconsumed_wakes.get(),
-            )
-            .0
+        ChargeScope::Operation(_) => {
+            live.standing_events(live.settings().settings.approval_unconsumed_wakes.get())
+                .0
         }
         _ => Vec::new(),
     };
@@ -2510,10 +2572,9 @@ async fn run_turn(
     let agent = live.settings().settings.agent;
     // The approvals no step has taken up ride on this turn, and are counted against it.
     let (standing, offered) = match &live.scope {
-        ChargeScope::Operation(operation) => live.standing_events(
-            operation,
-            live.settings().settings.approval_unconsumed_wakes.get(),
-        ),
+        ChargeScope::Operation(_) => {
+            live.standing_events(live.settings().settings.approval_unconsumed_wakes.get())
+        }
         _ => (Vec::new(), Vec::new()),
     };
     let shown: Vec<&ChargeEvent> = events.iter().chain(standing.iter()).collect();
@@ -2677,20 +2738,18 @@ async fn run_turn(
         update = update.ran_on(ran_on);
     }
     update.context_tokens = outcome.context_tokens;
-    let asked: Vec<String> = events
+    let asked: Vec<(String, String)> = events
         .iter()
         .filter_map(|event| match &event.detail {
-            Detail::QuestionWords(words) => Some(words.request.clone()),
+            Detail::QuestionWords(words) => {
+                Some((words.operation.clone(), words.request.clone()))
+            }
             _ => None,
         })
         .collect();
-    if let ChargeScope::Operation(operation) = &live.scope
-        && !asked.is_empty()
-    {
-        let (state, operation) = (state.clone(), operation.clone());
-        let _ =
-            tokio::task::spawn_blocking(move || told_question_words(&state, &operation, &asked))
-                .await;
+    if !asked.is_empty() {
+        let state = state.clone();
+        let _ = tokio::task::spawn_blocking(move || told_question_words(&state, &asked)).await;
     }
     let mut seen = record.seen.clone();
     seen.extend(events.iter().filter_map(|event| event.key.clone()));
@@ -3235,6 +3294,7 @@ fn verifying_runs(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
         }
     };
     let now = unix_now();
+    let roster = state.current().roster;
     runs.into_iter()
         .filter(|run| {
             !run.status.is_closed()
@@ -3244,7 +3304,10 @@ fn verifying_runs(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
                 && !verification::is_probing(&run.id)
         })
         .filter(|run| match own {
-            Some(operation) => run.operation.as_deref() == Some(operation),
+            Some(own) => run
+                .operation
+                .as_deref()
+                .is_some_and(|operation| area::keeps(&roster, own, operation)),
             None => unowned::for_m(state, run, now),
         })
         .map(|run| {
@@ -3254,7 +3317,11 @@ fn verifying_runs(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
                 true,
                 Detail::Verifying(Box::new(run_detail(state, &run))),
             )
-            .keyed(format!("verifying:{}", run.id))
+            .keyed(key_in(
+                format!("verifying:{}", run.id),
+                &live.scope,
+                run.operation.as_deref(),
+            ))
         })
         .collect()
 }

@@ -346,6 +346,7 @@ impl Gateway {
             }
         }
         if let Some(registry) = self.registry.clone() {
+            let roster = self.roster.clone();
             missions = tokio::task::spawn_blocking(move || {
                 let shown = missions.iter().map(|mission| mission.mission_id.as_str());
                 let records = registry
@@ -358,7 +359,9 @@ impl Gateway {
                         .or_default()
                         .push(record.clone());
                 }
-                let waits = ai6::RunWaits::new(registry.as_ref(), unix_now());
+                let roster = roster.as_deref().and_then(crate::roster::roster_of);
+                let waits =
+                    ai6::RunWaits::new(registry.as_ref(), unix_now()).roster(roster.as_ref());
                 let mut attempts = runs_by_mission(records);
                 for mission in &mut missions {
                     mission.wait = by_mission

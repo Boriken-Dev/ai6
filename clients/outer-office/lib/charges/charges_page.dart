@@ -135,9 +135,13 @@ class _ChargesPageState extends State<ChargesPage> {
   );
 
   Widget _body(BuildContext context, List<ChargeSummary> charges) {
-    final selected = charges
+    final picked = charges
         .where((charge) => charge.scope == _selected)
         .firstOrNull;
+    // An Operation kept from above opens the charge that keeps it.
+    final selected = picked?.keptBy == null
+        ? picked
+        : charges.where((charge) => charge.scope == picked?.keptBy).firstOrNull;
     return LayoutBuilder(
       builder: (context, box) {
         final split = box.maxWidth >= _splitFrom;
@@ -164,7 +168,7 @@ class _ChargesPageState extends State<ChargesPage> {
                 label: const Text('Refresh'),
               ),
             ),
-            for (final charge in charges)
+            for (final charge in charges.where((c) => c.keptBy == null))
               if (charge.missing)
                 MissingChargeCard(
                   board: widget.board,
@@ -738,6 +742,37 @@ class _ChargeOfScopeState extends State<ChargeOfScope> {
   late Future<List<ChargeSummary>> _charges = widget.board.loadCharges();
   String _tab = 'live';
 
+  /// The charge [keeper] above, which looks after a scope with none of its own.
+  Widget _keptBy(List<ChargeSummary> charges, String keeper) {
+    final above = charges.where((charge) => charge.scope == keeper).firstOrNull;
+    final title = 'Kept by $keeper';
+    const why =
+        'This Operation has no charge of its own, so the one above looks '
+        'after it.';
+    if (above == null) {
+      return OoEmptyState(icon: OoIconName.runs, title: title, body: why);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          child: Text('$title. $why', key: const ValueKey('charge-kept-by')),
+        ),
+        Expanded(
+          child: _ChargeDetail(
+            key: ValueKey(above.scope),
+            board: widget.board,
+            charge: above,
+            tab: _tab,
+            onTab: (tab) => setState(() => _tab = tab),
+            onClose: null,
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder<List<ChargeSummary>>(
     future: _charges,
@@ -769,6 +804,7 @@ class _ChargeOfScopeState extends State<ChargeOfScope> {
               'Charges records set them up.',
         );
       }
+      if (charge.keptBy case final keeper?) return _keptBy(charges, keeper);
       if (charge.missing) {
         return Padding(
           padding: const EdgeInsets.all(16),

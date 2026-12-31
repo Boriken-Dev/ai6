@@ -178,7 +178,9 @@ impl KnowledgeCaller for RunReader<'_> {
                 mission: mission.clone(),
             },
             None => {
-                let scope = format!("operation:{}", self.reader.operation);
+                // A charge files under its own scope, also where it reads in one below.
+                let own = self.state.roster.charge_keeper(&self.reader.operation);
+                let scope = format!("operation:{}", own.unwrap_or(&self.reader.operation));
                 ReportFiler::Charge {
                     agent,
                     run: self.run.clone().unwrap_or_else(|| scope.clone()),
@@ -585,6 +587,28 @@ impl ReportDesk {
         self.state.intake.limits().reports.name_bytes.or_max()
     }
 
+    /// `reader` as it reads in `operation`: a charge that keeps an Operation below its own reads
+    /// there as that Operation's charge would. Anyone else is `reader` as it is.
+    fn reading_in(&self, reader: &Reader, operation: Option<&str>) -> Reader {
+        let mut reading = reader.clone();
+        if !self.m
+            && reader.mission.is_none()
+            && let Some(operation) = operation
+            && self.state.current().roster.charge_keeper(operation) == Some(&reader.operation)
+        {
+            reading.operation = operation.to_owned();
+        }
+        reading
+    }
+
+    /// [`reading_in`](Self::reading_in) the Operation whose Report `id` is.
+    fn reading_report(&self, reader: &Reader, id: &str) -> Reader {
+        match self.state.intake.report(id).ok().flatten().map(|r| r.scope) {
+            Some(ReportScope::Operation(operation)) => self.reading_in(reader, Some(&operation)),
+            _ => reader.clone(),
+        }
+    }
+
     /// Who `reader` is now and what is granted now, for `work`. An Agent off the roster holds
     /// nothing, and neither does anyone when the grants cannot be read.
     fn with_reader<T>(
@@ -595,9 +619,14 @@ impl ReportDesk {
         work: impl FnOnce(&DaemonState, &RunReader<'_>) -> T,
     ) -> Result<T, String> {
         let state = self.state.current();
+        // A charge holds the clearance it has in its own Operation wherever it reads.
+        let held_in = match reader.mission {
+            None => state.roster.charge_keeper(&reader.operation),
+            Some(_) => None,
+        };
         let clearance = agents::effective(
             &state,
-            (!self.m).then_some(reader.operation.as_str()),
+            (!self.m).then_some(held_in.unwrap_or(&reader.operation)),
             &reader.agent,
         )
         .map_err(|_| UNAVAILABLE.to_owned())?
@@ -684,17 +713,14 @@ impl ReportDesk {
         })
     }
 
-    /// Refuses `report` when the Operation's charge could not read it: its classification above
-    /// the charge Agent's clearance, or a compartment the charge is not read in to. What an
+    /// Refuses `report` when the charge that keeps the Operation could not read it: its
+    /// classification above the charge Agent's clearance, or a compartment the charge is not read
+    /// in to. What an
     /// Operation's Runs file is then always one its charge can read and assess; with no charge
     /// for the Operation, the filer's own clearance is the only bound.
     fn within_charge_clearance(&self, reader: &Reader, report: &Report) -> Result<(), String> {
         let state = self.state.current();
-        let Some(charge) = state
-            .roster
-            .charges()
-            .get(&format!("operation:{}", reader.operation))
-        else {
+        let Some(charge) = state.roster.keeping_charge(&reader.operation) else {
             return Ok(());
         };
         let agent = &charge.settings.agent;
@@ -752,8 +778,9 @@ impl ReportDesk {
         Ok(())
     }
 
-    /// The Reports of `scope` (the Run's Operation when left out) or tied to `mission`, in
-    /// a charge's order, each as far as the Run may see it, fenced.
+    /// The Reports of `scope` (the Run's Operation when left out, and for a charge each one it
+    /// keeps) or tied to `mission`, in a charge's order, each as far as the Run may see it,
+    /// fenced.
     pub(super) fn list(
         &self,
         reader: &Reader,
@@ -766,12 +793,75 @@ impl ReportDesk {
         if let Some(wanted) = state_filter {
             filter = filter.in_state(wanted.parse::<ReportState>()?);
         }
-        let scope = match (scope, &mission) {
-            (Some(scope), _) => Some(scope.parse::<ReportScope>()?),
-            (None, Some(_)) => None,
-            (None, None) => Some(ReportScope::Operation(reader.operation.clone())),
+        // Each read is made as the charge of the Operation it is in would make it.
+        let reads: Vec<(Reader, Option<ReportScope>)> = match (scope, &mission) {
+            (Some(scope), _) => {
+                let scope = scope.parse::<ReportScope>()?;
+                let reader = match &scope {
+                    ReportScope::Operation(operation) => self.reading_in(reader, Some(operation)),
+                    _ => reader.clone(),
+                };
+                vec![(reader, Some(scope))]
+            }
+            (None, Some(mission)) => {
+                let operation = self.mission_operation(mission);
+                vec![(self.reading_in(reader, operation.as_deref()), None)]
+            }
+            (None, None) => self
+                .operations_read(reader)
+                .into_iter()
+                .map(|operation| {
+                    let scope = ReportScope::Operation(operation.clone());
+                    (self.reading_in(reader, Some(&operation)), Some(scope))
+                })
+                .collect(),
         };
-        let answer = self.with_reader(reader, station, None, |state, caller| {
+        let mut shown = Vec::new();
+        for (reader, scope) in reads {
+            let answer = self.listed(&reader, station, scope, mission.as_deref(), &filter)?;
+            match answer {
+                Reply::Refused(refused) => {
+                    return Ok(serde_json::to_string(&refused).unwrap_or_default());
+                }
+                Reply::Done(listed) => shown.extend(listed.reports),
+            }
+        }
+        Ok(fenced("reports", &Listed { reports: shown }))
+    }
+
+    /// The Operations `reader` lists when it names no scope.
+    fn operations_read(&self, reader: &Reader) -> Vec<String> {
+        if self.m || reader.mission.is_some() {
+            return vec![reader.operation.clone()];
+        }
+        super::charges::area::kept(&self.state.current().roster, &reader.operation)
+    }
+
+    /// The Operation `mission` is in, as this Station or the brief it was filed with says.
+    fn mission_operation(&self, mission: &str) -> Option<String> {
+        let state = &self.state;
+        let here = state.missions.lock().ok().and_then(|missions| {
+            missions
+                .get(mission)
+                .and_then(|found| found.operation_id.clone())
+        });
+        here.or_else(|| {
+            let filed = state.intake.filed_brief(mission).ok().flatten();
+            filed.and_then(|filed| filed.brief.operation)
+        })
+    }
+
+    /// One scope's part of [`list`](Self::list), as `reader`.
+    fn listed(
+        &self,
+        reader: &Reader,
+        station: Option<&str>,
+        scope: Option<ReportScope>,
+        mission: Option<&str>,
+        filter: &ReportFilter,
+    ) -> Result<Reply<Listed>, String> {
+        let mut filter = filter.clone();
+        self.with_reader(reader, station, None, |state, caller| {
             if let Some(scope) = &scope {
                 if !(caller.reads_scope(scope) || caller.reads_known_scope(scope)) {
                     return refused(format!("{scope} is not yours to read"));
@@ -780,25 +870,11 @@ impl ReportDesk {
             }
             if let Some(mission) = mission {
                 // A Mission the Run may not read answers as one with no Reports.
-                let own = caller.reader.mission.as_deref() == Some(mission.as_str());
-                let here = state.missions.lock().ok().and_then(|missions| {
-                    missions
-                        .get(&mission)
-                        .and_then(|found| found.operation_id.clone())
-                });
+                let own = caller.reader.mission.as_deref() == Some(mission);
                 let readable = own
-                    || here
-                        .or_else(|| {
-                            state
-                                .intake
-                                .filed_brief(&mission)
-                                .ok()
-                                .flatten()
-                                .and_then(|filed| filed.brief.operation)
-                        })
-                        .is_some_and(|operation| {
-                            caller.reads_scope(&ReportScope::Operation(operation))
-                        });
+                    || self.mission_operation(mission).is_some_and(|operation| {
+                        caller.reads_scope(&ReportScope::Operation(operation))
+                    });
                 if !readable {
                     return Reply::Done(Listed {
                         reports: Vec::new(),
@@ -823,10 +899,6 @@ impl ReportDesk {
                 .map(|report| self.shown(state, caller, report))
                 .collect();
             Reply::Done(Listed { reports: shown })
-        })?;
-        Ok(match answer {
-            Reply::Refused(refused) => serde_json::to_string(&refused).unwrap_or_default(),
-            Reply::Done(listed) => fenced("reports", &listed),
         })
     }
 
@@ -838,6 +910,7 @@ impl ReportDesk {
         station: Option<&str>,
         id: &str,
     ) -> Result<String, String> {
+        let reader = &self.reading_report(reader, id);
         let answer = self.with_reader(reader, station, None, |state, caller| {
             let report = match crate::directorates::m::guides::find(id) {
                 Some(shipped) => shipped.clone(),
@@ -888,6 +961,7 @@ impl ReportDesk {
         by: &str,
         request_ttl: Duration,
     ) -> Result<String, String> {
+        let reader = &self.reading_report(reader, &call.report);
         let answer = self.with_reader(reader, None, None, |state, caller| {
             let report = match self.readable(state, caller, &call.report) {
                 Ok(report) => report,
@@ -1154,6 +1228,7 @@ impl ReportDesk {
         why: &str,
         by: &str,
     ) -> Result<String, String> {
+        let reader = &self.reading_report(reader, report);
         let answer = self.with_reader(reader, None, None, |state, caller| {
             let report = match self.readable(state, caller, report) {
                 Ok(report) => report,
@@ -1183,6 +1258,12 @@ impl ReportDesk {
         by: &str,
         request_ttl: Duration,
     ) -> Result<String, String> {
+        // A question is kept by the Operation whose Report it is on.
+        let asked_in = self.operations_read(reader).into_iter().find(|operation| {
+            let referral = self.state.intake.referral(operation, &call.request);
+            referral.is_ok_and(|referral| referral.is_some())
+        });
+        let reader = &self.reading_in(reader, asked_in.as_deref());
         let answer = self.with_reader(reader, None, None, |state, caller| {
             let (store, now) = (state.intake.as_ref(), state.clock.now() as f64);
             let operation = &reader.operation;

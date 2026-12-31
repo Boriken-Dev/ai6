@@ -1,5 +1,6 @@
 //! Scope authorization, audience expansion and quota enforcement for Cables.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
@@ -1014,6 +1015,7 @@ impl CableSendRequest {
 
 type EndpointSource = dyn Fn() -> Vec<CableEndpoint> + Send + Sync;
 type LineageSource = dyn Fn(&str) -> Vec<String> + Send + Sync;
+type KeepsSource = dyn Fn(&str, &str, &str) -> bool + Send + Sync;
 type ResidentSource = dyn Fn(&CableTarget) -> Vec<CableEndpoint> + Send + Sync;
 type AuditSink = dyn Fn(&CableAuditRecord) + Send + Sync;
 type DurableAudit = dyn Fn(&CableAuditRecord) -> Result<(), String> + Send + Sync;
@@ -1057,6 +1059,7 @@ pub struct CableRelay {
     policy: RwLock<CablePolicy>,
     endpoints: Arc<EndpointSource>,
     lineage: Arc<LineageSource>,
+    keeps: Arc<KeepsSource>,
     residents: Option<Arc<ResidentSource>>,
     tuning: RwLock<Arc<Tuning>>,
     now: Arc<dyn Fn() -> f64 + Send + Sync>,
@@ -1086,6 +1089,7 @@ impl CableRelay {
             policy: RwLock::new(policy),
             endpoints: Arc::new(endpoints),
             lineage: Arc::new(|_: &str| Vec::new()),
+            keeps: Arc::new(|_: &str, _: &str, _: &str| false),
             residents: None,
             tuning: RwLock::new(Arc::new(Tuning {
                 channels,
@@ -1255,6 +1259,35 @@ impl CableRelay {
                         .iter()
                         .any(|recipient| recipient.agent() == sender)
             })
+    }
+
+    /// Whether `agent`, which takes part from `own` with no Mission, is the charge that keeps
+    /// `operation`, an Operation below its own.
+    fn keeps(&self, agent: &str, own: &str, mission: Option<&str>, operation: &str) -> bool {
+        mission.is_none() && own != operation && (self.keeps)(agent, own, operation)
+    }
+
+    /// `principal` as `cable` reaches it: a charge takes what is sent to an Operation it keeps,
+    /// or to itself from one, as that Operation's charge would.
+    fn reading<'a>(&self, cable: &Cable, principal: &'a CablePrincipal) -> Cow<'a, CablePrincipal> {
+        let operation = match cable.target().scope() {
+            CableScope::Operation => cable.target().name(),
+            CableScope::Agent => Some(cable.sender_operation()),
+            _ => None,
+        };
+        let own = principal.operation.as_str();
+        let mission = principal.mission_id.as_deref();
+        match operation {
+            Some(operation)
+                if principal.peer.is_none()
+                    && self.keeps(&principal.agent, own, mission, operation) =>
+            {
+                let mut reading = principal.clone();
+                reading.operation = operation.to_owned();
+                Cow::Owned(reading)
+            }
+            _ => Cow::Borrowed(principal),
+        }
     }
 
     /// Whether `cable`, sent across an Operation, may still reach `principal`: the grant that let
@@ -1662,9 +1695,10 @@ impl CableRelay {
                 continue;
             }
             let in_compartment = cable.target().scope() == CableScope::Compartment;
+            let reading = self.reading(&cable, principal);
             // What was granted when the Cable went is asked again now. Unreadable, it stays
             // where it is; a grant that is gone refuses it.
-            let Some(crossing) = self.delivery_allowed(&cable, principal) else {
+            let Some(crossing) = self.delivery_allowed(&cable, &reading) else {
                 continue;
             };
             if recipient.state() == CableState::Queued {
@@ -1705,7 +1739,7 @@ impl CableRelay {
                 // Nothing is delivered across an Operation that the log does not hold first.
                 if state == CableState::Delivered
                     && self
-                        .audit_crossing_read(principal, &cable, crossing.clone().unwrap_or(None))
+                        .audit_crossing_read(&reading, &cable, crossing.clone().unwrap_or(None))
                         .is_err()
                 {
                     continue;
@@ -1893,7 +1927,7 @@ impl CableRelay {
             });
             let crossing = held_by
                 .as_ref()
-                .map(|held_by| self.delivery_allowed(&cable, held_by));
+                .map(|held_by| self.delivery_allowed(&cable, &self.reading(&cable, held_by)));
             // What is granted cannot be read: it stays held for a later release.
             if matches!(crossing, Some(None)) {
                 continue;
@@ -1902,7 +1936,7 @@ impl CableRelay {
                 (true, Some(Some(Ok(compartment))), Some(held_by)) => {
                     // Nothing is delivered across an Operation that the log does not hold first.
                     if self
-                        .audit_crossing_read(&held_by, &cable, compartment)
+                        .audit_crossing_read(&self.reading(&cable, &held_by), &cable, compartment)
                         .is_err()
                     {
                         continue;
@@ -2277,7 +2311,13 @@ impl CableRelay {
                 && principal.mission_id.is_none()
                 && principal.run_id.is_some()
                 && endpoint.agent == principal.agent
-                && endpoint.operation == principal.operation)
+                && (endpoint.operation == principal.operation
+                    || self.keeps(
+                        &principal.agent,
+                        &principal.operation,
+                        None,
+                        &endpoint.operation,
+                    )))
         });
         waiting.sort_by(|left, right| {
             (left.operation != principal.operation)
@@ -2742,11 +2782,22 @@ impl CableRelay {
                 let operation = target.name().unwrap_or("");
                 endpoints
                     .into_iter()
-                    .filter(|endpoint| {
-                        endpoint.operation == operation
+                    .filter_map(|mut endpoint| {
+                        let within = endpoint.operation == operation
                             || (self.lineage)(&endpoint.operation)
                                 .iter()
-                                .any(|ancestor| ancestor == operation)
+                                .any(|ancestor| ancestor == operation);
+                        if within {
+                            return Some(endpoint);
+                        }
+                        // The charge that keeps it from above is reached there, as its own
+                        // charge would be.
+                        let (agent, own) = (&endpoint.agent, &endpoint.operation);
+                        let mission = endpoint.mission_id.as_deref();
+                        self.keeps(agent, own, mission, operation).then(|| {
+                            endpoint.operation = operation.to_owned();
+                            endpoint
+                        })
                     })
                     .collect()
             }
@@ -2836,11 +2887,27 @@ impl CableRelay {
         {
             return Err(CableRelayError::Unavailable);
         }
+        // What a charge sends into an Operation it keeps, or a Run of one sends to that charge
+        // itself, stays inside what it keeps.
+        let leaves = |endpoint: &CableEndpoint| {
+            let kept = sender.peer.is_none()
+                && (self.keeps(
+                    &sender.agent,
+                    &sender.operation,
+                    sender.mission_id.as_deref(),
+                    &endpoint.operation,
+                ) || (target.scope() == CableScope::Agent
+                    && self.keeps(
+                        &endpoint.agent,
+                        &endpoint.operation,
+                        endpoint.mission_id.as_deref(),
+                        &sender.operation,
+                    )));
+            endpoint.operation != sender.operation && !kept
+        };
         let crossing_checked = in_compartment
             || (self.tuning().cross_operation == CrossOperation::Compartments
-                && candidates
-                    .iter()
-                    .any(|endpoint| endpoint.operation != sender.operation));
+                && candidates.iter().any(leaves));
         let compiled = if crossing_checked {
             // What is granted cannot be read: this send crosses nothing.
             match self.compartments_now() {
@@ -2877,7 +2944,7 @@ impl CableRelay {
             {
                 continue;
             }
-            let crosses = endpoint.operation != sender.operation;
+            let crosses = leaves(&endpoint);
             let compartment = if in_compartment || (crosses && crossing_checked) {
                 let replying = original.as_ref().is_some_and(|original| {
                     original.sender_agent() == endpoint.agent
@@ -3106,6 +3173,18 @@ impl CableRelayBuilder {
         lineage: impl Fn(&str) -> Vec<String> + Send + Sync + 'static,
     ) -> Self {
         self.0.lineage = Arc::new(lineage);
+        self
+    }
+
+    /// Sets which charge keeps an Operation below its own: `keeps` is asked whether `agent`,
+    /// taking part from `own` with no Mission, is the one that keeps `operation`. It is then
+    /// reached by what is sent there, and what passes between the two crosses nothing. Without
+    /// it, a charge takes part in its own Operation alone.
+    pub fn keeps(
+        mut self,
+        keeps: impl Fn(&str, &str, &str) -> bool + Send + Sync + 'static,
+    ) -> Self {
+        self.0.keeps = Arc::new(keeps);
         self
     }
 

@@ -10,6 +10,7 @@ use super::run_waits::{RunWait, RunWaits};
 use super::runs::{RunRecord, RunStatus, holds_verification};
 use super::store::{FiledBrief, Lease, run_answers_window};
 use crate::bounds::Limit;
+use crate::directorates::m::roster::Roster;
 
 /// Marks a text cut at a compartment's `max_product_bytes`.
 pub const CUT_MARKER: &str = "… [cut]";
@@ -239,7 +240,7 @@ pub fn mission_product(
 }
 
 /// How the Mission `mission`'s Run stands at `now`, for a reader who may read the Mission; `None`
-/// for one with no Run.
+/// for one with no Run. `roster` says which charge keeps its Operation.
 ///
 /// # Errors
 ///
@@ -248,9 +249,10 @@ pub fn product_run(
     registry: &dyn RegistryBackend,
     mission: &str,
     now: f64,
+    roster: Option<&Roster>,
 ) -> std::io::Result<Option<ProductRun>> {
     let runs = registry.mission_runs(mission)?;
-    let wait = RunWaits::new(registry, now).of(&runs);
+    let wait = RunWaits::new(registry, now).roster(roster).of(&runs);
     // The report of the Run that waits, though a later one was lost.
     let shown = wait.as_ref().map(|wait| wait.run_id.clone()).or_else(|| {
         runs.iter()

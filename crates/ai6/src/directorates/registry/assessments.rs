@@ -1392,9 +1392,13 @@ pub fn answer_question(
     else {
         return Err(missing());
     };
+    // An Operation's question passes with the Operation to whichever charge keeps it now.
+    let of_an_operation = |name: &str| name.starts_with("charge:operation:");
     let kept = store
         .referral(operation, answer.request)?
-        .filter(|referral| referral.by == answer.by)
+        .filter(|referral| {
+            referral.by == answer.by || (of_an_operation(&referral.by) && of_an_operation(answer.by))
+        })
         .ok_or_else(missing)?;
     let report = store.report(&kept.report)?.ok_or_else(missing)?;
     if !request.expects_agent() {

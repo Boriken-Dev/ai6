@@ -937,6 +937,7 @@ where
     let cable_live = live_config.clone();
     let cable_roster = roster.clone();
     let (lineage_live, lineage_roster) = (live_config.clone(), roster.clone());
+    let (keeps_live, keeps_roster) = (live_config.clone(), roster.clone());
     let (resident_live, resident_roster, resident_site) =
         (live_config.clone(), roster.clone(), station_id.clone());
     let cable_missions = missions.clone();
@@ -965,6 +966,12 @@ where
             .into_iter()
             .map(str::to_owned)
             .collect()
+    })
+    .keeps(move |agent, own, operation| {
+        let roster = keeps_live
+            .roster()
+            .unwrap_or_else(|| keeps_roster.clone());
+        cables_keeper(&roster, agent, own, operation)
     })
     .residents(move |target| {
         let roster = resident_live
