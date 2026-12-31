@@ -31,8 +31,6 @@ pub ai6_diptel::station::CheckIn::runnable_operations: alloc::vec::Vec<alloc::st
 pub ai6_diptel::station::CheckIn::running: usize
 pub ai6_diptel::station::CheckIn::settings: core::option::Option<ai6_diptel::station::SettingsStatus>
 pub ai6_diptel::station::CheckIn::source_facts: core::option::Option<ai6_diptel::station::PublishedSources>
-impl ai6_diptel::station::CheckIn
-pub const ai6_diptel::station::CheckIn::KEYS: &'static [&'static str]
 #[non_exhaustive] pub struct ai6_diptel::station::ControlReport
 pub ai6_diptel::station::ControlReport::outcome: alloc::string::String
 pub ai6_diptel::station::ControlReport::reason: core::option::Option<alloc::string::String>
