@@ -2995,7 +2995,7 @@ async fn a_queued_mission_is_withdrawn_with_a_note_and_a_placed_one_is_told_to_c
         )
     );
     let filed = registry.filed_brief(&queued.key()).unwrap().unwrap();
-    assert_eq!(filed.state, "failed");
+    assert_eq!(filed.state, ai6::BriefState::Failed);
 
     let placed = registry
         .enter_brief(
