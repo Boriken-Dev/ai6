@@ -51,11 +51,11 @@ written beside it replaces its value.
 <!-- schema:record.operation.budget:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `preset` | none | **Starting point.** A starting point the values below are laid over. Measuring only sets no limit. |
-| `run_tokens` | none | **Tokens per Run.** The tokens one Run may use. Leave it empty for no limit. |
-| `mission_tokens` | none | **Tokens per Mission.** The tokens all of a Mission's Runs may use. Leave it empty for no limit. |
-| `mission_cost_usd` | none | **Dollars per Mission.** The dollars all of a Mission's Runs may spend. Leave it empty for no limit. |
-| `operation_cost_usd_per_day` | none | **Dollars per day.** The dollars an Operation's Missions may spend in one UTC day. Leave it empty for no limit. |
+| `preset` | `observe` | **Starting point.** A starting point the values below are laid over. Measuring only sets no limit. |
+| `run_tokens` | the preset's | **Tokens per Run.** The tokens one Run may use. Leave it empty for no limit. An Agent takes its Operation's, and the Agent it extends. |
+| `mission_tokens` | the preset's | **Tokens per Mission.** The tokens all of a Mission's Runs may use. Leave it empty for no limit. An Agent takes its Operation's, and the Agent it extends. |
+| `mission_cost_usd` | the preset's | **Dollars per Mission.** The dollars all of a Mission's Runs may spend. Leave it empty for no limit. An Agent takes its Operation's, and the Agent it extends. |
+| `operation_cost_usd_per_day` | the preset's | **Dollars per day.** The dollars an Operation's Missions may spend in one UTC day. Leave it empty for no limit. An Agent takes its Operation's, and the Agent it extends. |
 | `warn_at` | 0.8 | **Warn at.** The share of a limit at which a warning goes out, above 0 and at most 1. |
 <!-- schema:record.operation.budget:end -->
 

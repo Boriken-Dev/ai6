@@ -243,7 +243,7 @@ pub enum BudgetPreset {
 }
 
 /// Spending limits. Every field is optional and an unset limit is not enforced.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Budget {
     /// Tokens one Run may use.
     pub run_tokens: Option<u64>,
@@ -258,11 +258,28 @@ pub struct Budget {
     pub warn_at_permille: Option<u16>,
 }
 
+fn default_preset() -> BudgetPreset {
+    BudgetPreset::Observe
+}
+
+impl Default for Budget {
+    fn default() -> Self {
+        Self::preset(default_preset())
+    }
+}
+
 impl Budget {
     /// The limits of a named preset.
     pub fn preset(preset: BudgetPreset) -> Self {
         match preset {
-            BudgetPreset::Observe => Self::default(),
+            // Observe is this value. `Default` calls `preset`, so this arm builds the value itself.
+            BudgetPreset::Observe => Self {
+                run_tokens: None,
+                mission_tokens: None,
+                mission_cost_micro_usd: None,
+                operation_cost_micro_usd_per_day: None,
+                warn_at_permille: None,
+            },
             BudgetPreset::Strict => Self {
                 run_tokens: Some(STRICT_RUN_TOKENS),
                 mission_tokens: Some(STRICT_MISSION_TOKENS),
@@ -379,24 +396,31 @@ pub fn micro_usd(dollars: f64) -> u64 {
 #[map(deny_unknown_fields)]
 pub struct BudgetDefinition {
     /// A starting point the values below are laid over. Measuring only sets no limit.
-    #[schema(title = "Starting point")]
+    #[schema(title = "Starting point", default = Some(default_preset()))]
     preset: Option<BudgetPreset>,
-    /// The tokens one Run may use. Leave it empty for no limit.
+    /// The tokens one Run may use. Leave it empty for no limit. Default: the preset's; an Agent
+    /// takes its Operation's, and the Agent it extends.
     #[schema(title = "Tokens per Run")]
     run_tokens: Option<u64>,
-    /// The tokens all of a Mission's Runs may use. Leave it empty for no limit.
+    /// The tokens all of a Mission's Runs may use. Leave it empty for no limit. Default: the
+    /// preset's; an Agent takes its Operation's, and the Agent it extends.
     #[schema(title = "Tokens per Mission")]
     mission_tokens: Option<u64>,
-    /// The dollars all of a Mission's Runs may spend. Leave it empty for no limit.
+    /// The dollars all of a Mission's Runs may spend. Leave it empty for no limit. Default: the
+    /// preset's; an Agent takes its Operation's, and the Agent it extends.
     #[schema(title = "Dollars per Mission")]
     #[form(unit = "USD")]
     mission_cost_usd: Option<f64>,
     /// The dollars an Operation's Missions may spend in one UTC day. Leave it empty for no limit.
+    /// Default: the preset's; an Agent takes its Operation's, and the Agent it extends.
     #[schema(title = "Dollars per day")]
     #[form(unit = "USD")]
     operation_cost_usd_per_day: Option<f64>,
-    /// The share of a limit at which a warning goes out, above 0 and at most 1. Default: 0.8.
-    #[schema(title = "Warn at")]
+    /// The share of a limit at which a warning goes out, above 0 and at most 1.
+    #[schema(
+        title = "Warn at",
+        default = Some(f64::from(DEFAULT_WARN_AT_PERMILLE) / 1_000.0)
+    )]
     warn_at: Option<f64>,
 }
 
@@ -696,5 +720,58 @@ mod tests {
             "past the representable years"
         );
         assert_eq!(utc_day(i64::MIN), "-9999-01-01");
+    }
+
+    fn schema_default(key: &str) -> Option<guatiao::Value> {
+        let section = "record.operation.budget";
+        let node = crate::settings::schema(section).unwrap_or_else(|| panic!("no {section}"));
+        let fields =
+            crate::settings::fields(&node).unwrap_or_else(|| panic!("{section} is not a table"));
+        fields
+            .into_iter()
+            .find(|field| field.key() == key)
+            .unwrap_or_else(|| panic!("{section} has no {key}"))
+            .default()
+            .cloned()
+    }
+
+    #[test]
+    fn the_schema_defaults_are_the_policy_defaults() {
+        use guatiao::{FromValue, ToValue};
+
+        let preset = BudgetPreset::from_value(schema_default("preset").as_ref().unwrap()).unwrap();
+        assert_eq!(Budget::preset(preset), Budget::default());
+        assert_eq!(
+            schema_default("warn_at").unwrap(),
+            (f64::from(DEFAULT_WARN_AT_PERMILLE) / 1_000.0)
+                .to_value()
+                .unwrap()
+        );
+        for key in [
+            "run_tokens",
+            "mission_tokens",
+            "mission_cost_usd",
+            "operation_cost_usd_per_day",
+        ] {
+            assert!(schema_default(key).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_record_that_names_one_value_keeps_the_policy_for_the_rest() {
+        let definition: BudgetDefinition =
+            crate::directorates::m::records::from_toml("run_tokens = 10\n").unwrap();
+        assert_eq!(definition.run_tokens, Some(10));
+        assert!(definition.preset.is_none());
+        assert!(definition.mission_tokens.is_none());
+        assert!(definition.mission_cost_usd.is_none());
+        assert!(definition.operation_cost_usd_per_day.is_none());
+        assert!(definition.warn_at.is_none());
+        let budget = definition.resolve().unwrap();
+        assert_eq!(budget.run_tokens, Some(10));
+        assert_eq!(budget.mission_tokens, None);
+        assert_eq!(budget.mission_cost_micro_usd, None);
+        assert_eq!(budget.operation_cost_micro_usd_per_day, None);
+        assert_eq!(budget.warn_at_permille, None);
     }
 }

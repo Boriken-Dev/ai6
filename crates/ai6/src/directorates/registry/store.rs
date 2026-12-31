@@ -2,6 +2,7 @@
 //! Headquarters lease, audit records and access tokens.
 
 use crate::TimelineDetailKey;
+use crate::directorates::registry::brief_state::BriefState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::fs::{File, OpenOptions};
@@ -954,8 +955,8 @@ impl FileRegistry {
     /// The stored text of the brief under `key`, in whatever state it is.
     #[cfg(test)]
     pub(crate) fn stored_brief(&self, key: &str) -> Option<String> {
-        BRIEF_STATES.iter().find_map(|state| {
-            fs::read_to_string(self.root.join(state).join(format!("{key}.json"))).ok()
+        BriefState::ALL.into_iter().find_map(|state| {
+            fs::read_to_string(self.root.join(state.as_str()).join(format!("{key}.json"))).ok()
         })
     }
 
@@ -1041,14 +1042,14 @@ impl FileRegistry {
     /// Sets the handle on every copy of the brief `key` the Registry holds, under the lock the
     /// caller holds. What the brief says, and its provenance, stay as they were.
     fn rehandle_locked(&self, key: &str, handle: &str) -> io::Result<()> {
-        for state in BRIEF_STATES {
-            let path = self.root.join(state).join(format!("{key}.json"));
+        for state in BriefState::ALL {
+            let path = self.root.join(state.as_str()).join(format!("{key}.json"));
             let bytes = match fs::read(&path) {
                 Ok(bytes) => bytes,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
             };
-            let bytes = if state == "held" {
+            let bytes = if state == BriefState::Held {
                 let mut held: super::vetting::HeldBrief = serde_json::from_slice(&bytes)
                     .map_err(|error| invalid_data(error.to_string()))?;
                 held.brief.handle = Some(handle.to_owned());
@@ -1102,10 +1103,10 @@ impl FileRegistry {
     }
 
     /// Sets a finished brief's provenance from what the Registry kept for it in `state`.
-    pub(super) fn attach_spent_provenance(&self, state: &str, brief: &mut Brief) {
+    pub(super) fn attach_spent_provenance(&self, state: BriefState, brief: &mut Brief) {
         let kept = fs::read(
             self.root
-                .join(state)
+                .join(state.as_str())
                 .join(format!("{}.provenance", brief.key())),
         )
         .ok()
@@ -1345,8 +1346,13 @@ impl FileRegistry {
         let mut brief = proposal.brief.clone();
         brief.enter_as(self.allot_locked(&MissionEntry::proposal(operation, proposal_id))?);
         let key = brief.key();
-        for state in ["claimed", "done", "failed"] {
-            if self.root.join(state).join(format!("{key}.json")).exists() {
+        for state in [BriefState::Claimed, BriefState::Done, BriefState::Failed] {
+            if self
+                .root
+                .join(state.as_str())
+                .join(format!("{key}.json"))
+                .exists()
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     "Mission proposal brief already exists in a terminal intake state",
@@ -1394,9 +1400,14 @@ impl FileRegistry {
     /// lease, cancel request and vetting clearance. Returns the briefs and leases removed.
     pub(super) fn purge_brief_locked(&self, key: &str) -> io::Result<(u64, u64)> {
         let mut briefs = 0;
-        for state in BRIEF_STATES {
+        for state in BriefState::ALL {
             for suffix in ["outcome.json", "reported", "provenance", "log", "json"] {
-                let gone = remove_existing(&self.root.join(state).join(format!("{key}.{suffix}")))?;
+                let gone = remove_existing(
+                    &self
+                        .root
+                        .join(state.as_str())
+                        .join(format!("{key}.{suffix}")),
+                )?;
                 briefs += u64::from(gone && suffix == "json");
             }
         }
@@ -1489,18 +1500,14 @@ enum StoredBalance {
     Unread(OpaqueJson),
 }
 
-/// The state directories a brief can be in, furthest along first: a brief finished without a
-/// claim leaves its queued copy behind.
-const BRIEF_STATES: [&str; 5] = ["done", "failed", "claimed", "held", "new"];
-
 /// A brief as the Registry holds it, in whatever state it is.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
 pub struct FiledBrief {
     /// The brief.
     pub brief: Brief,
-    /// `new`, `held`, `claimed`, `done` or `failed`.
-    pub state: String,
+    /// Where it is.
+    pub state: BriefState,
     /// How many times it was claimed.
     pub runs: u32,
     /// The outcome filed for it, once it finished.
@@ -1516,8 +1523,8 @@ pub struct BriefSearch {
     pub operation: Option<String>,
     /// Only Missions assigned this Agent.
     pub agent: Option<String>,
-    /// Only briefs in this state: `new`, `held`, `claimed`, `done` or `failed`.
-    pub state: Option<String>,
+    /// Only briefs in this state.
+    pub state: Option<BriefState>,
     /// A piece of a handle, compared without case. A handle the Mission was ever given, written
     /// whole, finds it too.
     pub handle: Option<String>,
@@ -1556,7 +1563,7 @@ impl BriefSearch {
         };
         if !same(&self.operation, brief.operation.as_deref())
             || !same(&self.agent, brief.agent.as_deref())
-            || !same(&self.state, Some(filed.state.as_str()))
+            || self.state.is_some_and(|wanted| wanted != filed.state)
         {
             return false;
         }
@@ -2034,8 +2041,8 @@ impl FileRegistry {
     }
 
     /// The brief in state directory `state` under `key`.
-    fn filed_in(&self, state: &str, key: &str) -> io::Result<Option<FiledBrief>> {
-        let path = self.root.join(state).join(format!("{key}.json"));
+    fn filed_in(&self, state: BriefState, key: &str) -> io::Result<Option<FiledBrief>> {
+        let path = self.root.join(state.as_str()).join(format!("{key}.json"));
         let bytes = match fs::read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -2048,7 +2055,7 @@ impl FileRegistry {
         {
             return Err(invalid_data("filed brief exceeds the size limit"));
         }
-        let mut brief = if state == "held" {
+        let mut brief = if state == BriefState::Held {
             serde_json::from_slice::<super::vetting::HeldBrief>(&bytes)
                 .map_err(|error| invalid_data(error.to_string()))?
                 .brief
@@ -2057,17 +2064,21 @@ impl FileRegistry {
                 .map_err(|error| invalid_data(error.to_string()))?
         };
         brief.validate()?;
-        if matches!(state, "done" | "failed") {
+        if state.is_over() {
             self.attach_spent_provenance(state, &mut brief);
         }
-        let outcome = match fs::read(self.root.join(state).join(format!("{key}.outcome.json"))) {
+        let outcome = match fs::read(
+            self.root
+                .join(state.as_str())
+                .join(format!("{key}.outcome.json")),
+        ) {
             Ok(bytes) => Some(read_outcome(&bytes, "filed outcome")?),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
         Ok(Some(FiledBrief {
             brief,
-            state: state.to_owned(),
+            state,
             runs: self.runs_of(key),
             outcome,
         }))
@@ -2077,7 +2088,7 @@ impl FileRegistry {
 impl BriefStore for FileRegistry {
     fn filed_brief(&self, key: &str) -> io::Result<Option<FiledBrief>> {
         validate_registry_key(key)?;
-        for state in BRIEF_STATES {
+        for state in BriefState::ALL {
             if let Some(filed) = self.filed_in(state, key)? {
                 return Ok(Some(filed));
             }
@@ -2094,7 +2105,7 @@ impl BriefStore for FileRegistry {
     ) -> io::Result<bool> {
         validate_registry_key(key)?;
         let _registry_lock = self.lock()?;
-        let Some(filed) = self.filed_in("failed", key)? else {
+        let Some(filed) = self.filed_in(BriefState::Failed, key)? else {
             return Ok(false);
         };
         if !filed.outcome.as_ref().is_some_and(MissionOutcome::is_lost) {
@@ -2122,8 +2133,8 @@ impl BriefStore for FileRegistry {
     fn filed_briefs(&self, operation: &str, limit: usize) -> io::Result<Vec<FiledBrief>> {
         let mut found = Vec::new();
         let mut seen = BTreeSet::new();
-        for state in BRIEF_STATES {
-            let entries = match fs::read_dir(self.root.join(state)) {
+        for state in BriefState::ALL {
+            let entries = match fs::read_dir(self.root.join(state.as_str())) {
                 Ok(entries) => entries,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
@@ -2164,15 +2175,11 @@ impl BriefStore for FileRegistry {
         let mut seen = BTreeSet::new();
         let mut examined = 0usize;
         let scan = search.scan.or_max();
-        for state in BRIEF_STATES {
-            if search
-                .state
-                .as_deref()
-                .is_some_and(|wanted| wanted != state)
-            {
+        for state in BriefState::ALL {
+            if search.state.is_some_and(|wanted| wanted != state) {
                 continue;
             }
-            let entries = match fs::read_dir(self.root.join(state)) {
+            let entries = match fs::read_dir(self.root.join(state.as_str())) {
                 Ok(entries) => entries,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
@@ -2613,7 +2620,7 @@ impl BriefStore for FileRegistry {
         let Some(filed) = self.filed_brief(&key)? else {
             return Ok(Reentry::Unknown);
         };
-        if !matches!(filed.state.as_str(), "done" | "failed") || !again(&filed.brief) {
+        if !filed.state.is_over() || !again(&filed.brief) {
             return Ok(Reentry::Unchanged(Box::new(filed)));
         }
         // Queued first: a crash before the old record goes leaves it finished and queued, as a
@@ -2624,7 +2631,7 @@ impl BriefStore for FileRegistry {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        let finished = self.root.join(&filed.state);
+        let finished = self.root.join(filed.state.as_str());
         for suffix in ["outcome.json", "reported", "provenance", "log", "json"] {
             match fs::remove_file(finished.join(format!("{key}.{suffix}"))) {
                 Ok(()) => {}
@@ -2641,7 +2648,7 @@ impl BriefStore for FileRegistry {
         let Some(filed) = self.filed_brief(key)? else {
             return Ok(Reentry::Unknown);
         };
-        if filed.state != "failed" {
+        if filed.state != crate::BriefState::Failed {
             return Ok(Reentry::Unchanged(Box::new(filed)));
         }
         let mut entered = queued(&filed.brief);
@@ -2690,7 +2697,7 @@ impl BriefStore for FileRegistry {
         let Some(filed) = self.filed_brief(key)? else {
             return Ok(None);
         };
-        if !matches!(filed.state.as_str(), "done" | "failed") {
+        if !filed.state.is_over() {
             return Ok(None);
         }
         let attempts_path = self.root.join("claims").join(format!("{key}.json"));
@@ -2718,7 +2725,7 @@ impl BriefStore for FileRegistry {
             &self.root.join("leases").join(format!("{key}.json")),
             &record,
         )?;
-        let finished = self.root.join(&filed.state);
+        let finished = self.root.join(filed.state.as_str());
         for suffix in ["outcome.json", "reported", "provenance", "log", "json"] {
             match fs::remove_file(finished.join(format!("{key}.{suffix}"))) {
                 Ok(()) => {}
@@ -2744,7 +2751,7 @@ impl BriefStore for FileRegistry {
         let Some(filed) = self.filed_brief(&key)? else {
             return Ok(false);
         };
-        if filed.state != "new" || !asks_differently(&filed.brief, &entered) {
+        if filed.state != crate::BriefState::New || !asks_differently(&filed.brief, &entered) {
             return Ok(false);
         }
         self.write_brief(&self.root.join("new").join(format!("{key}.json")), &entered)?;
@@ -6731,7 +6738,14 @@ mod tests {
                 .finish(&claimed, &outcome, ok, None, Some("station-a"))
                 .unwrap();
             let filed = registry.filed_brief(&key).unwrap().unwrap();
-            assert_eq!(filed.state, if ok { "done" } else { "failed" });
+            assert_eq!(
+                filed.state,
+                if ok {
+                    crate::BriefState::Done
+                } else {
+                    crate::BriefState::Failed
+                }
+            );
             assert_eq!(
                 filed.brief.provenance.as_ref().map(|found| found.origin),
                 Some(bona_fides::Origin::Operator),
@@ -6866,7 +6880,7 @@ mod tests {
             Some(LeaseRecovery::Failed)
         );
         let filed = registry.filed_brief(&key).unwrap().unwrap();
-        assert_eq!(filed.state, "failed");
+        assert_eq!(filed.state, crate::BriefState::Failed);
 
         assert!(registry.refile_lost(&key, &done, true, None).unwrap());
         let filed = registry.filed_brief(&key).unwrap().unwrap();

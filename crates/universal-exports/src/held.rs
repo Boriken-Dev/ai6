@@ -851,7 +851,7 @@ mod tests {
         let response: serde_json::Value = response.json().await.unwrap();
         assert_eq!(response["state"], "already_implemented");
         let filed = served.registry.filed_brief(&brief.key()).unwrap().unwrap();
-        assert_eq!(filed.state, "done");
+        assert_eq!(filed.state, ai6::BriefState::Done);
         let Some(ai6::MissionOutcome::AlreadyImplemented(settled)) = filed.outcome else {
             panic!("settled as already implemented");
         };
@@ -920,7 +920,7 @@ mod tests {
         );
         assert!(served.registry.list_new().unwrap().is_empty());
         let filed = served.registry.filed_brief(&key).unwrap().unwrap();
-        assert_eq!(filed.state, "failed");
+        assert_eq!(filed.state, ai6::BriefState::Failed);
         assert!(
             served
                 .registry
@@ -1071,7 +1071,7 @@ mod tests {
         assert_eq!(status["reason"], "withdrawn by operator-007");
         assert_eq!(
             served.registry.filed_brief(&key).unwrap().unwrap().state,
-            "failed"
+            ai6::BriefState::Failed
         );
         assert!(
             crate::controls::tests::take(&served, "hq").await.is_none(),

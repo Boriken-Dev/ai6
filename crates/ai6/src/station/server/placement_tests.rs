@@ -501,7 +501,7 @@ async fn a_settled_brief_stops_retrying_and_its_mission_is_dropped_across_a_rest
     state.intake.recover(&lapsed, 5, "test").unwrap().unwrap();
     assert!(schedule_intake_once(&state));
     let filed = state.intake.filed_brief(&key).unwrap().unwrap();
-    assert_eq!(filed.state, "failed");
+    assert_eq!(filed.state, crate::BriefState::Failed);
     assert!(
         filed
             .outcome
@@ -551,7 +551,7 @@ async fn an_agent_not_posted_to_the_operation_fails_the_brief_once_naming_it() {
     assert!(state.retry_after.lock().unwrap().is_empty());
     assert!(schedule_intake_once(&state));
     let filed = state.intake.filed_brief(&key).unwrap().unwrap();
-    assert_eq!(filed.state, "failed");
+    assert_eq!(filed.state, crate::BriefState::Failed);
     assert_eq!(filed.outcome.unwrap().reason(), Some(reason.as_str()));
 
     // Nothing is left to try.
@@ -592,7 +592,7 @@ async fn a_cancel_ends_a_mission_looping_in_its_start() {
     assert!(schedule_intake_once(&state));
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,
-        "failed"
+        crate::BriefState::Failed
     );
     state.retry_after.lock().unwrap().clear();
     schedule_queued_once(&state).await;
@@ -639,7 +639,7 @@ async fn a_mission_ai6_failed_is_not_taken_for_a_lost_run_to_try_again() {
     );
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,
-        "failed"
+        crate::BriefState::Failed
     );
 }
 
@@ -658,7 +658,7 @@ async fn a_retry_an_operator_asked_for_runs_though_its_brief_is_settled() {
     assert!(schedule_intake_once(&state));
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,
-        "failed"
+        crate::BriefState::Failed
     );
     let control = ai6_diptel::MissionControl::new(
         ai6_diptel::ControlId::new("c-1").unwrap(),
@@ -738,7 +738,11 @@ async fn a_mission_whose_harness_is_missing_waits_for_a_person_and_starts_once_i
     }
     schedule_intake_once(&state);
     let filed = state.intake.filed_brief(&id).unwrap().unwrap();
-    assert_eq!(filed.state, "claimed", "its brief is not failed");
+    assert_eq!(
+        filed.state,
+        crate::BriefState::Claimed,
+        "its brief is not failed"
+    );
     assert_eq!(counts(key, |counts| counts.starts), 0);
 
     let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
@@ -1045,7 +1049,11 @@ async fn a_missing_mcp_command_is_a_waiting_reason() {
     schedule_intake_once(&state);
     schedule_intake_once(&state);
     let filed = state.intake.filed_brief(&brief.key()).unwrap().unwrap();
-    assert_eq!(filed.state, "new", "it is neither placed nor failed");
+    assert_eq!(
+        filed.state,
+        crate::BriefState::New,
+        "it is neither placed nor failed"
+    );
     let reasons = waits_for(&state, &brief.key());
     assert_eq!(reasons.len(), 1, "{reasons:?}");
     assert!(
@@ -1063,7 +1071,11 @@ async fn a_missing_mcp_command_is_a_waiting_reason() {
     fs::write(bin.join(file), "").unwrap();
     schedule_intake_once(&state);
     let filed = state.intake.filed_brief(&brief.key()).unwrap().unwrap();
-    assert_eq!(filed.state, "claimed", "placed once the command is there");
+    assert_eq!(
+        filed.state,
+        crate::BriefState::Claimed,
+        "placed once the command is there"
+    );
 }
 
 #[tokio::test]
@@ -1339,7 +1351,7 @@ async fn a_cancel_its_station_never_confirms_settles_the_brief_after_the_setting
     );
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,
-        "claimed"
+        crate::BriefState::Claimed
     );
 
     // Asked a moment ago: not yet.
@@ -1347,7 +1359,7 @@ async fn a_cancel_its_station_never_confirms_settles_the_brief_after_the_setting
     schedule_intake_once(&state);
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,
-        "claimed"
+        crate::BriefState::Claimed
     );
 
     // The first request is the one that counts; one that old is settled.
@@ -1370,7 +1382,7 @@ async fn a_cancel_its_station_never_confirms_settles_the_brief_after_the_setting
     assert!(state.intake.request_cancel(&key, unix_now()).unwrap());
     schedule_intake_once(&state);
     let filed = state.intake.filed_brief(&key).unwrap().unwrap();
-    assert_eq!(filed.state, "failed");
+    assert_eq!(filed.state, crate::BriefState::Failed);
     let outcome = filed.outcome.unwrap();
     assert_eq!(outcome.reason(), Some(controls::CANCEL_UNCONFIRMED));
     assert_eq!(
@@ -1405,7 +1417,7 @@ async fn a_mission_retried_after_its_settlement_runs_on() {
     schedule_intake_once(&state);
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,
-        "failed"
+        crate::BriefState::Failed
     );
     // The Mission had a Run the settlement did not name: a later run.
     {
@@ -1575,7 +1587,11 @@ async fn a_mission_failed_before_start_is_retried_from_the_registry() {
     let outcome = controls::apply(&state, &retry_of(&key)).await;
     assert_eq!(outcome.outcome, "applied", "{:?}", outcome.reason);
     let filed = state.intake.filed_brief(&key).unwrap().unwrap();
-    assert_eq!(filed.state, "new", "the brief is queued again");
+    assert_eq!(
+        filed.state,
+        crate::BriefState::New,
+        "the brief is queued again"
+    );
     assert_eq!(filed.runs, 0);
     assert!(filed.outcome.is_none());
     assert_eq!(filed.brief.agent.as_deref(), Some("007"));
@@ -1604,7 +1620,7 @@ async fn a_mission_failed_before_start_is_retried_from_the_registry() {
     assert_eq!(refused.outcome, "rejected");
     assert_eq!(
         state.intake.filed_brief(&second).unwrap().unwrap().state,
-        "failed"
+        crate::BriefState::Failed
     );
     let named = retry_of(&second)
         .into_builder()
@@ -1660,7 +1676,7 @@ async fn an_entry_whose_brief_went_back_to_the_queue_is_dropped_once() {
     lapse_the_lease(&state, &key);
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,
-        "new"
+        crate::BriefState::New
     );
 
     schedule_queued_once(&state).await;
@@ -1703,7 +1719,7 @@ async fn a_missing_safe_house_provider_fails_the_brief_once_with_its_reason() {
     assert!(schedule_intake_once(&state));
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,
-        "failed"
+        crate::BriefState::Failed
     );
 }
 
@@ -1897,7 +1913,7 @@ async fn a_queue_entry_is_reloaded_and_then_dropped_by_its_station() {
     assert!(schedule_intake_once(&state));
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,
-        "failed"
+        crate::BriefState::Failed
     );
 }
 

@@ -171,7 +171,7 @@ pub(crate) async fn list_sleepers(
                         filed.brief.provenance.as_ref().map_or(0, |p| p.received_at)
                     });
                 let untaken = match newest {
-                    Some(filed) if filed.state == "new" => {
+                    Some(filed) if filed.state == ai6::BriefState::New => {
                         ai6::unplaced_reason(registry.as_ref(), &filed.brief)?
                     }
                     _ => None,
@@ -181,7 +181,7 @@ pub(crate) async fn list_sleepers(
                     fired_at: filed.brief.provenance.as_ref().map(|p| p.received_at),
                     mission_id: filed.brief.key(),
                     handle: filed.brief.shown_handle(),
-                    state: filed.state.clone(),
+                    state: filed.state.to_string(),
                     reason: filed
                         .outcome
                         .as_ref()

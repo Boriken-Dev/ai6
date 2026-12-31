@@ -224,7 +224,7 @@ fn each_brief_moves_with_every_field_and_back_as_it_was() {
                 ..filed.brief.clone()
             };
             assert_eq!(json(&spent), json(&full(id)), "{id}");
-            assert_eq!(filed.state, id);
+            assert_eq!(filed.state.as_str(), id);
             let came = filed.brief.provenance;
             // A finished brief answers with the provenance it came with, as the files do.
             assert_eq!(came, Some(provenance(&spent)), "{id}");
@@ -270,7 +270,7 @@ fn each_brief_moves_with_every_field_and_back_as_it_was() {
             )
             .unwrap();
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].state, "claimed");
+        assert_eq!(found[0].state, crate::BriefState::Claimed);
         let database = raw(location);
         assert_eq!(
             int(&database, "SELECT count(*) FROM ai6_rec_brief_transcripts"),

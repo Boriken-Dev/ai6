@@ -347,17 +347,17 @@ pub struct VettingDefinition {
     #[schema(title = "Hold what the budget cannot pay for", default = Some(VettingPolicy::default().budget))]
     budget: Option<bool>,
     /// Which briefs are screened for hidden text, forged markers and manipulation.
-    #[schema(title = "Screen")]
+    #[schema(title = "Screen", default = Some(VettingPolicy::default().screening))]
     screening: Option<VettingScope>,
     /// More phrases to screen for, beside the built-in ones.
-    #[schema(title = "Phrases to screen for")]
+    #[schema(title = "Phrases to screen for", default = Some(VettingPolicy::default().phrases))]
     phrases: Option<Vec<String>>,
     /// Also hold a brief whose text carries HTML comments, which render as nothing, unless the
     /// Source's issue templates carry the comment or the instance's `allowed_hidden` matches it.
     #[schema(title = "Hold HTML comments", default = Some(VettingPolicy::default().html_comments))]
     html_comments: Option<bool>,
     /// Which briefs an Agent reviews before they run.
-    #[schema(title = "Review")]
+    #[schema(title = "Review", default = Some(VettingPolicy::default().review))]
     review: Option<VettingScope>,
     /// How long a brief held only for a rate limit waits before it is vetted again; 0 keeps it
     /// until a person decides.
@@ -2056,6 +2056,92 @@ mod tests {
             assert!(table(bad).is_err(), "{bad}");
         }
         assert!(read(serde_json::json!("maybe")).is_err());
+    }
+
+    /// `vetting` is a choice of on, off or a table, so each key is its own path.
+    fn vetting_default(key: &str) -> guatiao::Value {
+        let path = format!("record.operation.vetting.{key}");
+        let node = crate::settings::schema(&path).unwrap_or_else(|| panic!("no {path}"));
+        guatiao::schema::FieldRef::new(key, &node)
+            .and_then(|field| field.default().cloned())
+            .unwrap_or_else(|| panic!("{path} has no default"))
+    }
+
+    #[test]
+    fn the_schema_defaults_are_the_policy_defaults() {
+        use guatiao::ToValue;
+
+        let policy = VettingPolicy::default();
+        let same = |key: &str, value: guatiao::Value| {
+            assert_eq!(vetting_default(key), value, "{key}");
+        };
+        same("enabled", policy.enabled.to_value().unwrap());
+        same(
+            "max_brief_bytes",
+            policy.max_brief_bytes.to_value().unwrap(),
+        );
+        same("max_per_hour", policy.max_per_hour.to_value().unwrap());
+        same(
+            "max_per_source_per_hour",
+            policy.max_per_source_per_hour.to_value().unwrap(),
+        );
+        same("duplicates", policy.duplicates.to_value().unwrap());
+        same("budget", policy.budget.to_value().unwrap());
+        same("screening", policy.screening.to_value().unwrap());
+        same("phrases", policy.phrases.to_value().unwrap());
+        same("html_comments", policy.html_comments.to_value().unwrap());
+        same("review", policy.review.to_value().unwrap());
+        same(
+            "rate_hold_hours",
+            policy
+                .rate_hold_secs
+                .map(|secs| secs / 3_600)
+                .to_value()
+                .unwrap(),
+        );
+        same(
+            "max_proposal_reviews_per_hour",
+            policy.max_proposal_reviews_per_hour.to_value().unwrap(),
+        );
+        same(
+            "max_proposal_reviews_per_run_per_hour",
+            policy
+                .max_proposal_reviews_per_run_per_hour
+                .to_value()
+                .unwrap(),
+        );
+        same(
+            "charge_settles_held",
+            policy.charge_settles_held.to_value().unwrap(),
+        );
+        same(
+            "shipped_class_days",
+            policy.shipped_class_days.to_value().unwrap(),
+        );
+    }
+
+    #[test]
+    fn a_record_that_names_one_value_keeps_the_policy_for_the_rest() {
+        let definition: VettingDefinition =
+            crate::directorates::m::records::from_toml("max_per_hour = 7\n").unwrap();
+        assert_eq!(definition.max_per_hour, Some(7));
+        assert!(definition.enabled.is_none());
+        assert!(definition.max_brief_bytes.is_none());
+        assert!(definition.max_per_source_per_hour.is_none());
+        assert!(definition.duplicates.is_none());
+        assert!(definition.budget.is_none());
+        assert!(definition.screening.is_none());
+        assert!(definition.phrases.is_none());
+        assert!(definition.html_comments.is_none());
+        assert!(definition.review.is_none());
+        assert!(definition.rate_hold_hours.is_none());
+        assert!(definition.max_proposal_reviews_per_hour.is_none());
+        assert!(definition.max_proposal_reviews_per_run_per_hour.is_none());
+        assert!(definition.charge_settles_held.is_none());
+        assert!(definition.shipped_class_days.is_none());
+        let mut expected = VettingPolicy::default();
+        expected.max_per_hour = Some(7);
+        assert_eq!(definition.resolve().unwrap(), expected);
     }
 }
 

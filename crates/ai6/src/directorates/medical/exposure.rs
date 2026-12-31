@@ -179,9 +179,13 @@ pub struct ExposurePolicy {
     tools: Vec<String>,
 }
 
+fn default_preset() -> ExposurePreset {
+    ExposurePreset::Strict
+}
+
 impl Default for ExposurePolicy {
     fn default() -> Self {
-        Self::preset(ExposurePreset::Strict)
+        Self::preset(default_preset())
     }
 }
 
@@ -234,14 +238,17 @@ impl ExposurePolicy {
 )]
 #[map(deny_unknown_fields)]
 pub struct ExposureDefinition {
-    /// A starting point the values below replace. Default: `strict`.
-    #[schema(title = "Starting point")]
+    /// A starting point the values below replace.
+    #[schema(title = "Starting point", default = Some(default_preset()))]
     preset: Option<ExposurePreset>,
     /// What applies to a Run once it has read outside text. Default: the preset's.
     #[schema(title = "Restrictions")]
     restrict: Option<Vec<Restriction>>,
-    /// The tools whose results count as outside text. Default: `WebFetch`, `WebSearch`.
-    #[schema(title = "Tools that read outside text")]
+    /// The tools whose results count as outside text.
+    #[schema(
+        title = "Tools that read outside text",
+        default = Some(ExposurePolicy::default().tools().to_vec())
+    )]
     tools: Option<Vec<String>>,
 }
 
@@ -252,7 +259,7 @@ impl ExposureDefinition {
     ///
     /// Returns a message naming the key when `tools` holds an empty name.
     pub fn resolve(&self) -> Result<ExposurePolicy, String> {
-        let mut policy = ExposurePolicy::preset(self.preset.unwrap_or(ExposurePreset::Strict));
+        let mut policy = ExposurePolicy::preset(self.preset.unwrap_or_else(default_preset));
         if let Some(restrictions) = &self.restrict {
             policy.restrictions = restrictions.iter().copied().collect();
         }
@@ -446,6 +453,49 @@ restrict = [\"secrets\"]
         let policy = replaced.resolve().unwrap();
         assert!(policy.restricts(Restriction::Secrets) && !policy.restricts(Restriction::Cables));
         assert!(ExposurePolicy::default().restricts(Restriction::Secrets));
+    }
+
+    fn schema_default(key: &str) -> Option<guatiao::Value> {
+        let section = "record.operation.exposure";
+        let node = crate::settings::schema(section).unwrap_or_else(|| panic!("no {section}"));
+        let fields =
+            crate::settings::fields(&node).unwrap_or_else(|| panic!("{section} is not a table"));
+        fields
+            .into_iter()
+            .find(|field| field.key() == key)
+            .unwrap_or_else(|| panic!("{section} has no {key}"))
+            .default()
+            .cloned()
+    }
+
+    #[test]
+    fn the_schema_defaults_are_the_policy_defaults() {
+        use guatiao::{FromValue, ToValue};
+
+        let policy = ExposurePolicy::default();
+        let preset =
+            ExposurePreset::from_value(schema_default("preset").as_ref().unwrap()).unwrap();
+        assert_eq!(ExposurePolicy::preset(preset), policy);
+        assert_eq!(
+            schema_default("tools").unwrap(),
+            policy.tools().to_vec().to_value().unwrap()
+        );
+        assert!(schema_default("restrict").is_none());
+    }
+
+    #[test]
+    fn a_record_that_names_one_value_keeps_the_policy_for_the_rest() {
+        let definition: ExposureDefinition =
+            crate::directorates::m::records::from_toml("tools = [\"Read\"]\n").unwrap();
+        assert!(definition.preset.is_none());
+        assert!(definition.restrict.is_none());
+        assert_eq!(
+            definition.tools.as_deref(),
+            Some(["Read".to_owned()].as_slice())
+        );
+        let mut expected = ExposurePolicy::default();
+        expected.tools = vec!["Read".to_owned()];
+        assert_eq!(definition.resolve().unwrap(), expected);
     }
 }
 

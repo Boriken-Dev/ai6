@@ -330,7 +330,7 @@ mod tests {
                 .unwrap()
                 .unwrap()
                 .state,
-            "claimed"
+            crate::BriefState::Claimed
         );
 
         wait_for_done(&state, &mission_id).await;
@@ -566,9 +566,9 @@ mod tests {
             .fail_for(&key, "ended before its verdict")
             .unwrap();
         let filed = |state: &DaemonState| state.intake.filed_brief(&key).unwrap().unwrap().state;
-        assert_eq!(filed(&state), "claimed");
+        assert_eq!(filed(&state), crate::BriefState::Claimed);
         settle_ended_claims(&state);
-        assert_eq!(filed(&state), "failed");
+        assert_eq!(filed(&state), crate::BriefState::Failed);
         stop(&state);
     }
 

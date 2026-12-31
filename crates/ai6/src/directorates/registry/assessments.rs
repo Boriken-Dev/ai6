@@ -42,6 +42,7 @@ use crate::bounds::Limit;
 use crate::directorates::m::approvals::ActionScope;
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::m::reports::{ReportSettings, ReportView};
+use crate::directorates::registry::brief_state::BriefState;
 
 /// The audit action of an assessment.
 pub const ASSESS_ACTION: &str = "report.assess";
@@ -1865,9 +1866,11 @@ fn mission_ended(
             .outcome
             .as_ref()
             .is_some_and(super::outcome::MissionOutcome::is_lost);
-        match (filed.state.as_str(), lost) {
-            ("done", _) => last = Some(("mission_done", format!("Mission {uid} settled done"))),
-            ("failed", false) => {
+        match (filed.state, lost) {
+            (BriefState::Done, _) => {
+                last = Some(("mission_done", format!("Mission {uid} settled done")))
+            }
+            (BriefState::Failed, false) => {
                 last = Some(("mission_failed", format!("Mission {uid} settled failed")));
             }
             _ => return Ok(None),

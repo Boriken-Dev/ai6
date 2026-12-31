@@ -403,15 +403,19 @@ mod tests {
         // a claimed one is open too.
         assert_eq!(
             read(&queued),
-            ("new".to_owned(), Some(names(&["007"])), None)
+            (crate::BriefState::New, Some(names(&["007"])), None)
         );
         assert_eq!(
             read(&asked),
-            ("new".to_owned(), Some(names(&["read-only", "007"])), None)
+            (
+                crate::BriefState::New,
+                Some(names(&["read-only", "007"])),
+                None
+            )
         );
         assert_eq!(
             read(&running),
-            ("claimed".to_owned(), Some(names(&["007"])), None)
+            (crate::BriefState::Claimed, Some(names(&["007"])), None)
         );
         // Another Agent's, one with no Agent, a finished one, one whose loadouts a charge chose
         // (none included) and one that already names the entry are left as they are.
@@ -420,7 +424,7 @@ mod tests {
             .map(|key| read(key))
             .collect();
         assert_eq!(before, after);
-        assert_eq!(read(&closed).0, "done");
+        assert_eq!(read(&closed).0, crate::BriefState::Done);
 
         // A second pass changes nothing, and the entry is never named twice.
         let once: Vec<_> = [&queued, &asked, &running]

@@ -359,7 +359,7 @@ fn the_charge_releases_a_duplicate_held_brief_and_settles_a_landed_one_and_leave
         .collect();
     assert_eq!(held_now, [screened], "only the screening hold is left");
     let filed = state.intake.filed_brief(&landed).unwrap().unwrap();
-    assert_eq!(filed.state, "done");
+    assert_eq!(filed.state, crate::BriefState::Done);
     let audit = state.intake.audit_records().unwrap();
     for (action, target) in [
         ("mission.brief.released", &duplicate),

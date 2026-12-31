@@ -3999,13 +3999,17 @@ mod tests {
             assert!(!finish(run), "{run} answers another window or Mission");
         }
         let filed = registry.filed_brief(&key).unwrap().unwrap();
-        assert_eq!(filed.state, "claimed", "nothing was filed: {filed:?}");
+        assert_eq!(
+            filed.state,
+            crate::BriefState::Claimed,
+            "nothing was filed: {filed:?}"
+        );
         assert!(registry.lease(&key).unwrap().is_some());
 
         open("w-now", &key, 2, None);
         assert!(finish("w-now"));
         let filed = registry.filed_brief(&key).unwrap().unwrap();
-        assert_eq!(filed.state, "done", "{filed:?}");
+        assert_eq!(filed.state, crate::BriefState::Done, "{filed:?}");
     }
 
     fn the_outcome_of_a_sleepers_run_is_filed_though_only_a_standing_ones_names_its_window(
@@ -4100,7 +4104,7 @@ mod tests {
         }
         assert_eq!(latest(), None, "nor has the window filed lost");
         let filed = registry.filed_brief(&key).unwrap().unwrap();
-        assert_eq!(filed.state, "failed", "{filed:?}");
+        assert_eq!(filed.state, crate::BriefState::Failed, "{filed:?}");
         assert!(filed.outcome.is_some_and(|outcome| outcome.is_lost()));
 
         open("r-now", 2, "20261202T0300Z");
@@ -4111,7 +4115,7 @@ mod tests {
                 .unwrap()
         );
         let filed = registry.filed_brief(&key).unwrap().unwrap();
-        assert_eq!(filed.state, "done", "{filed:?}");
+        assert_eq!(filed.state, crate::BriefState::Done, "{filed:?}");
     }
 
     fn a_windows_results_leave_a_later_windows_run_alone(store: &dyn Store) {

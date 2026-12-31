@@ -62,10 +62,7 @@ pub fn backfill(
     let missions: HashSet<String> = briefs.iter().map(|filed| filed.brief.key()).collect();
     let mut summary = BackfillSummary::default();
     repair_links(registry, &scope, &missions, &mut summary)?;
-    for filed in briefs
-        .iter()
-        .filter(|filed| matches!(filed.state.as_str(), "done" | "failed"))
-    {
+    for filed in briefs.iter().filter(|filed| filed.state.is_over()) {
         summary.missions_scanned += 1;
         let mission = filed.brief.key();
         let mut hash = Sha256::new();

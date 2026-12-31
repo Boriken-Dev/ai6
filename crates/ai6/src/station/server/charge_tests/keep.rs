@@ -451,7 +451,7 @@ async fn m_settles_lost_missions_of_any_operation_and_the_board_shows_them_settl
     }
     for key in [&ours, &other] {
         let filed = state.intake.filed_brief(key).unwrap().unwrap();
-        assert_eq!(filed.state, "failed", "{key}");
+        assert_eq!(filed.state, crate::BriefState::Failed, "{key}");
         assert_eq!(filed.outcome.as_ref().unwrap().state(), "lost");
         let run = state.intake.latest_run(key).unwrap().unwrap();
         assert_eq!(run.result.unwrap().state, MissionState::Failed, "{key}");
@@ -705,7 +705,7 @@ async fn an_operation_charge_settles_its_own_missions_and_not_another_operations
             .intake
             .filed_brief(&ours)
             .unwrap()
-            .is_some_and(|filed| filed.state == "failed")
+            .is_some_and(|filed| filed.state == crate::BriefState::Failed)
     })
     .await;
     control(&state, tag, "try the foreign one");
@@ -717,7 +717,7 @@ async fn an_operation_charge_settles_its_own_missions_and_not_another_operations
     .await;
     assert_eq!(
         state.intake.filed_brief(&foreign).unwrap().unwrap().state,
-        "claimed",
+        crate::BriefState::Claimed,
         "another Operation's Mission is untouched"
     );
     assert!(tool_names(&op_key).contains(&"retry_mission".to_owned()));
@@ -787,7 +787,7 @@ async fn settling_refuses_before_changing_anything_while_the_briefs_lease_is_liv
     assert_eq!(run.result.unwrap().state, MissionState::Queued);
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,
-        "claimed"
+        crate::BriefState::Claimed
     );
     charges::close_all(&state).await;
 }
@@ -826,7 +826,7 @@ async fn an_act_whose_audit_cannot_be_written_is_not_taken() {
     );
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,
-        "claimed"
+        crate::BriefState::Claimed
     );
     charges::close_all(&state).await;
 }
@@ -871,7 +871,7 @@ async fn a_tool_is_refused_once_the_charge_no_longer_holds_its_lease() {
     assert!(audit_actions(&state, &own.actor(), "mission.settle").is_empty());
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,
-        "claimed"
+        crate::BriefState::Claimed
     );
     charges::close_all(&state).await;
 }
@@ -1065,7 +1065,7 @@ async fn cancelling_withdraws_a_queued_mission_and_settles_one_whose_station_is_
             .unwrap()
             .unwrap()
             .state,
-        "failed"
+        crate::BriefState::Failed
     );
     assert!(state.intake.list_new().unwrap().is_empty());
     assert_eq!(
@@ -1078,7 +1078,7 @@ async fn cancelling_withdraws_a_queued_mission_and_settles_one_whose_station_is_
     assert!(answer.contains("\"settled\":\"failed\""), "{answer}");
     assert_eq!(
         state.intake.filed_brief(&dark).unwrap().unwrap().state,
-        "failed"
+        crate::BriefState::Failed
     );
     charges::close_all(&state).await;
 }
@@ -1203,7 +1203,7 @@ async fn settling_a_window_with_no_run_does_not_write_its_reason_on_the_last_one
             .unwrap();
     assert!(answer.contains("\"settled\":\"failed\""), "{answer}");
     let filed = state.intake.filed_brief(&key).unwrap().unwrap();
-    assert_eq!(filed.state, "failed", "{filed:?}");
+    assert_eq!(filed.state, crate::BriefState::Failed, "{filed:?}");
     let last = state.intake.run("n9-last").unwrap().unwrap();
     let result = last.result.unwrap();
     assert_eq!(result.state, MissionState::Abandoned, "{result:?}");

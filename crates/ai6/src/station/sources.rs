@@ -1258,7 +1258,7 @@ pub(crate) fn retake_by_operator(
     if let Some(first) = already(&filed.brief) {
         return Err(first);
     }
-    if filed.state != "failed" {
+    if filed.state != crate::BriefState::Failed {
         return Err(format!(
             "only a failed Mission can be retaken; this one is {}",
             filed.state
@@ -1791,9 +1791,7 @@ pub(crate) fn report_rerun(
     else {
         return Ok(());
     };
-    if !matches!(filed.state.as_str(), "done" | "failed")
-        || !filed.brief.source.starts_with(crate::SOURCE_BRIEF_PREFIX)
-    {
+    if !filed.state.is_over() || !filed.brief.source.starts_with(crate::SOURCE_BRIEF_PREFIX) {
         return Ok(());
     }
     let finished = FinishedSourceBrief {
@@ -2216,7 +2214,10 @@ fn fire_window(
                     Some("authorized again after an edit: this run takes the new brief"),
                 );
             }
-            if before.as_ref().is_some_and(|filed| filed.state == "failed") {
+            if before
+                .as_ref()
+                .is_some_and(|filed| filed.state == crate::BriefState::Failed)
+            {
                 order.tell(
                     "re-minted",
                     window_label(window),
@@ -2247,7 +2248,10 @@ fn fire_window(
                     .as_deref()
                     .or(sleeper.role.as_deref())
                     .unwrap_or("none");
-                let why = if before.as_ref().is_some_and(|filed| filed.state == "new") {
+                let why = if before
+                    .as_ref()
+                    .is_some_and(|filed| filed.state == crate::BriefState::New)
+                {
                     format!("agent pin changed to {pin}; the queued run now asks for it")
                 } else {
                     format!("agent pin changed to {pin}; takes effect at the next run")
@@ -2284,14 +2288,14 @@ fn in_flight_note(registry: &dyn RegistryBackend, operation: &str, name: &str) -
         return format!("its standing Mission's last run is {verifying}");
     }
     let state = standing_brief(registry, operation, name).map(|filed| filed.state);
-    match state.as_deref() {
-        Some("new") => {
+    match state {
+        Some(crate::BriefState::New) => {
             "its standing Mission's last run is queued and no Station has claimed it".to_owned()
         }
-        Some("claimed") => {
+        Some(crate::BriefState::Claimed) => {
             "its standing Mission's last run is claimed and still in flight".to_owned()
         }
-        Some("held") => "its standing Mission's last run is held".to_owned(),
+        Some(crate::BriefState::Held) => "its standing Mission's last run is held".to_owned(),
         Some(other) => {
             format!("its standing Mission's last run is filed {other}, not queued again")
         }
@@ -2306,8 +2310,8 @@ fn in_flight_why(registry: &dyn RegistryBackend, operation: &str, name: &str) ->
     if let Some(verifying) = verifying_run(registry, operation, name) {
         return format!("the last run is {verifying}");
     }
-    let Some(queued) =
-        standing_brief(registry, operation, name).filter(|filed| filed.state == "new")
+    let Some(queued) = standing_brief(registry, operation, name)
+        .filter(|filed| filed.state == crate::BriefState::New)
     else {
         return IN_FLIGHT.to_owned();
     };
@@ -5981,7 +5985,10 @@ mod reopen_tests {
         let summary = poll(registry, &issue, &setup);
         assert_eq!((summary.reopened, summary.skipped), (0, 1));
         assert!(registry.list_new().unwrap().is_empty());
-        assert_eq!(registry.filed_brief(&key).unwrap().unwrap().state, "done");
+        assert_eq!(
+            registry.filed_brief(&key).unwrap().unwrap().state,
+            crate::BriefState::Done
+        );
         assert!(reopened(registry).is_empty());
     }
 

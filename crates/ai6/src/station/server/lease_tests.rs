@@ -130,7 +130,7 @@ async fn a_verifying_mission_whose_leases_ran_out_waits_for_its_verdict() {
             .unwrap()
             .unwrap()
             .state,
-        "claimed"
+        crate::BriefState::Claimed
     );
     state
         .stopping
@@ -161,7 +161,7 @@ async fn a_verdict_of_done_settles_a_mission_filed_lost_while_its_station_was_aw
     wait_for_state(&state, &mission_id, MissionState::Done).await;
 
     let filed = state.intake.filed_brief(&mission_id).unwrap().unwrap();
-    assert_eq!(filed.state, "done");
+    assert_eq!(filed.state, crate::BriefState::Done);
     let outcome = filed.outcome.unwrap();
     assert_eq!(outcome.state(), "done", "{outcome}");
     let verdict = outcome.as_ended().and_then(|ended| ended.verdict.as_ref());
@@ -190,7 +190,7 @@ async fn a_verdict_of_done_settles_a_mission_whose_brief_was_queued_again() {
     wait_for_state(&state, &mission_id, MissionState::Done).await;
 
     let filed = state.intake.filed_brief(&mission_id).unwrap().unwrap();
-    assert_eq!(filed.state, "done", "{filed:?}");
+    assert_eq!(filed.state, crate::BriefState::Done, "{filed:?}");
     assert!(state.intake.list_new().unwrap().is_empty());
     state
         .stopping
@@ -426,13 +426,21 @@ async fn a_claimed_brief_whose_run_ended_is_settled_by_the_sweep() {
 
     let filed = |key: &str| state.intake.filed_brief(key).unwrap().unwrap();
     let done = filed(&done);
-    assert_eq!(done.state, "done", "queued again instead: {done:?}");
+    assert_eq!(
+        done.state,
+        crate::BriefState::Done,
+        "queued again instead: {done:?}"
+    );
     assert_eq!(
         done.outcome.as_ref().map(crate::MissionOutcome::state),
         Some("done")
     );
     let failed = filed(&failed);
-    assert_eq!(failed.state, "failed", "queued again instead: {failed:?}");
+    assert_eq!(
+        failed.state,
+        crate::BriefState::Failed,
+        "queued again instead: {failed:?}"
+    );
     assert_eq!(
         failed
             .outcome
@@ -505,7 +513,7 @@ async fn a_verifying_mission_on_a_gone_station_is_reported_after_the_setting() {
 
     // It is put in front of a person, never failed.
     let filed = state.intake.filed_brief(&key).unwrap().unwrap();
-    assert_eq!(filed.state, "claimed");
+    assert_eq!(filed.state, crate::BriefState::Claimed);
     let run = state.intake.latest_run(&key).unwrap().unwrap();
     assert!(!run.status.is_closed());
     assert_eq!(
@@ -629,7 +637,7 @@ async fn a_reentered_window_is_not_settled_with_the_previous_windows_outcome() {
     verdicts::settle_held(&state);
     wait_for_state(&state, &mission_id, MissionState::Failed).await;
     let filed = state.intake.filed_brief(&mission_id).unwrap().unwrap();
-    assert_eq!(filed.state, "failed", "{filed:?}");
+    assert_eq!(filed.state, crate::BriefState::Failed, "{filed:?}");
 
     // The standing brief is entered again for the next window, whose Run is not registered yet.
     let queued = state
@@ -655,7 +663,11 @@ async fn a_reentered_window_is_not_settled_with_the_previous_windows_outcome() {
     // Observing the ended Mission must not file the previous window's outcome on it.
     assert!(!file_settled_brief(&state, &mission_id).unwrap());
     let filed = state.intake.filed_brief(&mission_id).unwrap().unwrap();
-    assert_eq!(filed.state, "new", "left for dispatch: {filed:?}");
+    assert_eq!(
+        filed.state,
+        crate::BriefState::New,
+        "left for dispatch: {filed:?}"
+    );
     assert!(filed.outcome.is_none(), "{filed:?}");
     assert!(state.intake.lease(&mission_id).unwrap().is_none());
     state
@@ -727,7 +739,11 @@ fn an_expired_claim_takes_the_outcome_of_its_own_window_only(state: &DaemonState
     let filed = |key: &str| state.intake.filed_brief(key).unwrap().unwrap();
     for key in [&same, &ordinary] {
         let filed = filed(key);
-        assert_eq!(filed.state, "done", "its Run ended it: {filed:?}");
+        assert_eq!(
+            filed.state,
+            crate::BriefState::Done,
+            "its Run ended it: {filed:?}"
+        );
         assert_eq!(
             filed.outcome.as_ref().map(crate::MissionOutcome::state),
             Some("done")
@@ -790,7 +806,7 @@ async fn a_live_stations_claim_whose_run_ended_is_settled_at_renewal() {
     schedule_intake_once(&state);
 
     let filed = state.intake.filed_brief(&mission_id).unwrap().unwrap();
-    assert_eq!(filed.state, "done", "{filed:?}");
+    assert_eq!(filed.state, crate::BriefState::Done, "{filed:?}");
     assert!(state.intake.lease(&mission_id).unwrap().is_none());
     assert!(
         state.missions.lock().unwrap().get(&mission_id).is_none(),
@@ -821,7 +837,7 @@ async fn a_verifying_runs_claim_is_renewed_not_settled() {
     );
     assert!(lease.expires() - unix_now() > 30.0, "{lease:?}");
     let filed = state.intake.filed_brief(&mission_id).unwrap().unwrap();
-    assert_eq!(filed.state, "claimed", "{filed:?}");
+    assert_eq!(filed.state, crate::BriefState::Claimed, "{filed:?}");
     let mission = state.missions.lock().unwrap().get(&mission_id).cloned();
     assert_eq!(mission.map(|m| m.state), Some(MissionState::Verifying));
     state
@@ -898,7 +914,11 @@ async fn a_lapsed_lease_of_a_station_stopped_on_purpose_is_not_recovered_until_t
         .unwrap();
     schedule_intake_once(&state);
     let held = state.intake.filed_brief(&key).unwrap().unwrap();
-    assert_eq!(held.state, "claimed", "not given to another Station");
+    assert_eq!(
+        held.state,
+        crate::BriefState::Claimed,
+        "not given to another Station"
+    );
     let run = state.intake.latest_run(&key).unwrap().unwrap();
     assert!(
         !run.status.is_closed(),

@@ -120,7 +120,7 @@ fn a_row_that_does_not_read_is_listed_shown_by_its_columns_and_settled_whole() {
 
         assert!(registry.unreadable_briefs(10).unwrap().is_empty());
         let filed = registry.filed_brief("manual--a").unwrap().unwrap();
-        assert_eq!(filed.state, "failed");
+        assert_eq!(filed.state, crate::BriefState::Failed);
         assert_eq!(filed.brief.title, "Title of a");
         assert_eq!(filed.brief.operation.as_deref(), Some("G"));
         assert_eq!(filed.runs, 1, "its claims are counted still");
@@ -131,7 +131,7 @@ fn a_row_that_does_not_read_is_listed_shown_by_its_columns_and_settled_whole() {
         // The other brief is as it was, and the audit log names who did it.
         assert_eq!(
             registry.filed_brief("manual--b").unwrap().unwrap().state,
-            "new"
+            crate::BriefState::New
         );
         let audit = registry.audit_records().unwrap();
         assert_eq!(audit.len(), 1);

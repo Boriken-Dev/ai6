@@ -1522,7 +1522,7 @@ pub(crate) async fn brief(
         let brief = &filed.brief;
         draft = draft
             .with("title", brief.title.clone())
-            .with("state", filed.state.clone())
+            .with("state", filed.state.as_str())
             .with("source", brief.source.clone())
             .with("created", brief.created.clone())
             .with("url", brief.url.clone())

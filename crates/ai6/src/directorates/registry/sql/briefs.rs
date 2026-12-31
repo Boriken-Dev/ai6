@@ -14,8 +14,8 @@ use coqui_db::records::{Expr, Filter, Order, Query};
 use guatiao_serde::Serde;
 
 use super::brief_rows::{
-    self, BriefRow, BriefState, ClearanceRow, HeldRow, LeaseRow, TranscriptRow, brief_in, found,
-    is, is_leased, is_unread, no_lease, one_by_one, set_lease,
+    self, BriefRow, ClearanceRow, HeldRow, LeaseRow, TranscriptRow, brief_in, found, is, is_leased,
+    is_unread, no_lease, one_by_one, set_lease,
 };
 use super::db::Tx;
 use super::mission_book::{
@@ -27,6 +27,7 @@ use super::{SqlRegistry, row_limit};
 use crate::directorates::m::vetting::{FindingKind, Vetting, content_digest};
 use crate::directorates::registry::bona_fides::{self, proposal_provenance};
 use crate::directorates::registry::brief_data::LeaseMeta;
+use crate::directorates::registry::brief_state::BriefState;
 use crate::directorates::registry::limits::{BriefLimits, RegistryLimits};
 use crate::directorates::registry::mission_ids::{MissionEntry, MissionHandle};
 use crate::directorates::registry::outcome::MissionOutcome;
@@ -851,7 +852,7 @@ impl BriefStore for SqlRegistry {
                 &by_key(key).and(is(BriefState::New)),
                 &lease,
                 &[
-                    ("state", Expr::value(BriefState::Claimed.word())),
+                    ("state", Expr::value(BriefState::Claimed.as_str())),
                     ("claims", Expr::value(number)),
                     ("changed", Expr::value(changed)),
                 ],
@@ -932,7 +933,7 @@ impl BriefStore for SqlRegistry {
                 &brief_rows::TABLE,
                 &by_key(&row.key).and(is(BriefState::New)),
                 &[
-                    ("state", Expr::value(BriefState::Claimed.word())),
+                    ("state", Expr::value(BriefState::Claimed.as_str())),
                     ("changed", Expr::value(changed)),
                 ],
             )?;
@@ -969,7 +970,7 @@ impl BriefStore for SqlRegistry {
                 &by_key(&row.key).and(is(BriefState::New)),
                 &lease,
                 &[
-                    ("state", Expr::value(BriefState::Claimed.word())),
+                    ("state", Expr::value(BriefState::Claimed.as_str())),
                     ("claims", Expr::value(number)),
                     ("changed", Expr::value(changed)),
                 ],
@@ -1057,12 +1058,12 @@ impl BriefStore for SqlRegistry {
         // What a column answers narrows the briefs read; the rest is looked for in each.
         let mut asked = Filter::all();
         for (column, wanted) in [
-            ("state", &search.state),
-            ("brief_operation", &search.operation),
-            ("brief_agent", &search.agent),
+            ("state", search.state.map(BriefState::as_str)),
+            ("brief_operation", search.operation.as_deref()),
+            ("brief_agent", search.agent.as_deref()),
         ] {
             if let Some(wanted) = wanted {
-                asked = asked.and(Filter::eq(column, wanted.as_str()));
+                asked = asked.and(Filter::eq(column, wanted));
             }
         }
         let query = Query::table(&brief_rows::TABLE)
@@ -1126,7 +1127,7 @@ impl BriefStore for SqlRegistry {
             }
             if lease.number() < max_runs {
                 let mut set = no_lease();
-                set.push(("state", Expr::value(BriefState::New.word())));
+                set.push(("state", Expr::value(BriefState::New.as_str())));
                 set.push(("changed", Expr::value(changed)));
                 tx.records()?
                     .update_where(&brief_rows::TABLE, &by_key(lease.key()), &set)?;

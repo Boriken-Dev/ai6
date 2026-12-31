@@ -1141,7 +1141,7 @@ fn standing_missions(
     filed
         .iter()
         .filter(|filed| filed.brief.source == ai6::SLEEPER_BRIEF_SOURCE)
-        .filter(|filed| !matches!(filed.state.as_str(), "done" | "failed"))
+        .filter(|filed| !filed.state.is_over())
         .filter_map(|filed| {
             let origin = filed.brief.data.sleeper.as_ref()?;
             (origin.standing && names.contains(&origin.name))

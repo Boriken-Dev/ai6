@@ -918,7 +918,7 @@ mod tests {
         schedule_intake_once(state);
         assert_eq!(
             state.intake.filed_brief(&mission).unwrap().unwrap().state,
-            "done"
+            crate::BriefState::Done
         );
         mission
     }
@@ -1195,7 +1195,7 @@ mod tests {
 
         assert_eq!(
             state.intake.filed_brief(&mission).unwrap().unwrap().state,
-            "done",
+            crate::BriefState::Done,
             "the settled window's claim is filed, not left to lapse"
         );
         assert!(state.intake.expired().unwrap().is_empty());
@@ -1282,7 +1282,7 @@ mod tests {
         schedule_intake_once(&state);
 
         let filed = state.intake.filed_brief(&mission).unwrap().unwrap();
-        assert_eq!(filed.state, "failed");
+        assert_eq!(filed.state, crate::BriefState::Failed);
         let outcome = filed.outcome.unwrap();
         assert_eq!(outcome.reason(), Some("the model refused the turn"));
 
@@ -1657,7 +1657,7 @@ mod tests {
         );
         schedule_intake_once(&state);
         let filed = state.intake.filed_brief(&mission).unwrap().unwrap();
-        assert_eq!(filed.state, "failed");
+        assert_eq!(filed.state, crate::BriefState::Failed);
         assert_eq!(filed.outcome.unwrap().reason(), Some(reason.as_str()));
         assert!(
             state

@@ -3364,7 +3364,11 @@ mod tests {
         schedule_intake_once(&state);
         assert_eq!(reports(&state).len(), 1, "one Report for the Mission");
         let filed = state.intake.filed_brief(&key).unwrap().unwrap();
-        assert_eq!(filed.state, "claimed", "never failed by the report");
+        assert_eq!(
+            filed.state,
+            crate::BriefState::Claimed,
+            "never failed by the report"
+        );
 
         // And `none` files none.
         let other = left_behind(
