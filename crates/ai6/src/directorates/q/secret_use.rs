@@ -173,21 +173,13 @@ impl MovedValue {
                         && place.key == pool
                         && match (place.steps.as_slice(), key) {
                             ([named], None) => named == account,
-                            ([named, setting], Some(key)) => {
-                                named == account && same_setting(setting, key)
-                            }
+                            ([named, setting], Some(key)) => named == account && setting == key,
                             _ => false,
                         }
                 }
                 SecretUser::Record(record, key) => place.record == record && place.key == key,
             })
     }
-}
-
-/// Whether the setting `written` of a record is the credential `key` of the account it is read as: the same, or the
-/// token of the old bearer-token kind, which is read as its provider's key.
-fn same_setting(written: &str, key: &str) -> bool {
-    written == key || super::pools::renamed_setting(written) == Some(key)
 }
 
 #[cfg(test)]

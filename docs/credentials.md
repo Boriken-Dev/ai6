@@ -657,7 +657,6 @@ provider, never to whichever offers it:
 | `anthropic-api-key` | `anthropic_accounts` (`coqui-acp-anthropic`) | `anthropic-api` |
 | `openai-api-key` | `openai_accounts` (`coqui-acp-openai`) | `openai-api` |
 | `api-gateway` | `api_gateway_accounts` (`coqui-acp-gateway`) | the standards its `standards` setting names |
-| `anthropic-auth-token` | `api_gateway_accounts`, as an `api-gateway` account that speaks `anthropic-api` and gives its key as `auth_token` | `anthropic-api` |
 | `litellm` | `litellm_accounts` | `anthropic-api`, `openai-api` |
 | `openwebui` | `openwebui_accounts` | `anthropic-api`, `openai-api` |
 
@@ -727,7 +726,7 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   it as `ANTHROPIC_BASE_URL`, and Codex reads it as `openai_base_url` from that home's `config.toml`. The `base_url` is
   the account's alone: every endpoint variable of the Agent's or the Operation's environment (`ANTHROPIC_BASE_URL`,
   `OPENAI_BASE_URL`) is removed from a Run on such an account and not put back, so an Agent cannot redirect an
-  account's key, and a kind whose address has no default (`api-gateway`, `anthropic-auth-token`) is not handed over without one. A kind's
+  account's key, and a kind whose address has no default (`api-gateway`) is not handed over without one. A kind's
   `by_standard` table (`api-gateway` has one) may name another address for a standard and the credential key the harness is
   given the key under: `auth_token` sends it as `ANTHROPIC_AUTH_TOKEN`, a bearer token, where `api_key` sends `ANTHROPIC_API_KEY`. An
   account of such a kind takes no `env`. An `http` address that is not this machine's is accepted and reported as a
@@ -737,7 +736,7 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   its settings. `anthropic-api-key` and `openai-api-key` have their vendor's provider, which lists the key's models from
   the vendor's own `GET /v1/models` and reads its rate limits from the response headers and a gateway's `/key/info`,
   with no Claude Code or Codex process. An `api-gateway` account reports no plan limits (a gateway has no standard way to
-  read them), and a kind whose address has no default (`api-gateway`'s, and so `anthropic-auth-token`'s) is not read for
+  read them), and a kind whose address has no default (`api-gateway`'s) is not read for
   an account that names none, and says `no endpoint`: a credential is sent only to the address its Runs use.
 
 **Account providers in a script.** A provider written in a script serves the Guatiao kind `ai6_account_provider` (a
@@ -746,7 +745,7 @@ are lent no host, so nothing a script did with it could be audited). It is coqui
 argument on `login`, `renew`, `watch`, `usage`, `models` and `signed_in`: a **host** the Station lends for that call
 alone. A script library passes the same pin, publisher and `strict` checks as every other, and is chosen by an
 account's `provider` like any other; it may not take the ID of a provider AI6 maps a kind to (`anthropic_accounts`,
-`openai_accounts`, `api_key_accounts`, `litellm_accounts`, `openwebui_accounts`), which is refused and shown as
+`openai_accounts`, `api_gateway_accounts`, `litellm_accounts`, `openwebui_accounts`), which is refused and shown as
 unavailable.
 
 - **Sandbox.** JavaScript, WebAssembly and Luau libraries run in a sandbox that reaches nothing the host does not lend.

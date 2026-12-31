@@ -40,18 +40,14 @@ pub mod usage_standing;
 
 pub use harness_accounts::CREDENTIAL_VARIABLES;
 #[cfg(feature = "daemon")]
-pub(crate) use pools::LEGACY_AUTH_TOKEN;
-#[cfg(feature = "daemon")]
 pub(crate) use pools::plain_http_beyond_loopback;
 pub use pools::{
     Account, AccountKind, AccountLogin, AccountPool, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE,
     CommandLogin, CredentialsSource, OneOrInOrder, PoolChoice, PoolStrategy, ProvidedAccount,
     RouteStanding, SIGN_IN_FILE, check_strategies, choose_pools, choose_route, default_provider_of,
-    is_default_provider, legacy_credential_keys,
+    is_default_provider,
 };
-pub(crate) use pools::{
-    GATEWAY_KIND, harness_kinds, provider_for, provider_kind, provider_settings,
-};
+pub(crate) use pools::{GATEWAY_KIND, harness_kinds, provider_for};
 pub use sandbox::{SandboxError, SandboxRequest};
 pub use secret_kind::{
     SecretFields, SecretKeeper, SecretProvider, SecretProviderOffers, SecretProviderWrapper,
@@ -1415,26 +1411,14 @@ impl RawAccount {
             }
             return Ok(Account::new(name, kind));
         }
-        let provider = pools::provider_for(self.provider.as_deref(), &self.kind).ok_or_else(|| {
-                let renamed = if self.kind == "codex-api-key" {
-                    ": an OpenAI API key is \"openai-api-key\""
-                } else {
-                    ""
-                };
-                at(if renamed.is_empty() {
-                    format!(
-                        "kind {:?} is unknown: name the account provider that offers it in `provider`",
-                        self.kind
-                    )
-                } else {
-                    format!("kind {:?} is unknown{renamed}", self.kind)
-                })
+        let provider =
+            pools::provider_for(self.provider.as_deref(), &self.kind).ok_or_else(|| {
+                at(format!(
+                    "kind {:?} is unknown: name the account provider that offers it in `provider`",
+                    self.kind
+                ))
             })?;
-        // An old `anthropic-auth-token` is the gateway account it became, with the same address and secret.
-        let named = self.provider.as_deref();
-        let kind = pools::provider_kind(named, &self.kind);
-        let held = pools::provider_settings(named, &self.kind, &self.settings);
-        let mut provided = ProvidedAccount::new(provider, kind);
+        let mut provided = ProvidedAccount::new(provider, &self.kind);
         if let Some(named) = &self.credentials {
             provided = provided
                 .credentials_from(word::<CredentialsSource>(named).ok_or_else(|| {
@@ -1442,7 +1426,7 @@ impl RawAccount {
                 })?);
         }
         let mut settings = crate::provider_settings::ChosenSettings::new();
-        for (key, value) in held.iter() {
+        for (key, value) in self.settings.iter() {
             match secret_reference(value) {
                 Some(secret) => provided = provided.credential(key, secret),
                 None => settings.insert(key, value.clone()),
@@ -3059,39 +3043,6 @@ dir = "/etc/ai6/secrets"
         );
         let login = accepted("codex", &gateway(r#"["openai-api", "codex"]"#)).unwrap_err();
         assert!(login.contains("\"codex\""), "{login}");
-        // The old kind speaks anthropic-api, which Codex does not take.
-        let old = r#"{"kind": "anthropic-auth-token", "settings": {"base_url": "https://g.example", "auth_token": {"secret": "t"}}}"#;
-        assert_eq!(accepted("claude", old), Ok(()));
-        assert!(accepted("codex", old).is_err());
-    }
-
-    #[test]
-    fn a_record_that_still_names_the_provider_the_old_kind_had_is_the_same_account() {
-        let catalog = LoadoutCatalog::from_text(
-            crate::bootstrap::format::Format::Toml,
-            "[pool.p]
-handler = \"claude\"
-[pool.p.account.t]
-provider = \"api_key_accounts\"
-kind = \"anthropic-auth-token\"
-[pool.p.account.t.settings]
-base_url = \"https://g.example\"
-auth_token = { secret = \"t\" }
-",
-        )
-        .unwrap();
-        let account = catalog
-            .pool("p")
-            .unwrap()
-            .get("t")
-            .unwrap()
-            .provided()
-            .unwrap();
-        assert_eq!(
-            (account.provider_id(), account.kind_id()),
-            ("api_gateway_accounts", "api-gateway")
-        );
-        assert_eq!(account.credential_secrets()["api_key"], "t");
     }
 
     #[test]
@@ -3107,10 +3058,11 @@ kind = "anthropic-api-key"
 secret = "team-key"
 
 [pool.gw.account.token]
-kind = "anthropic-auth-token"
+kind = "api-gateway"
 [pool.gw.account.token.settings]
 base_url = "https://gateway.example"
-auth_token = { secret = "gateway-token" }
+standards = ["anthropic-api"]
+api_key = { secret = "gateway-token" }
 
 [pool.gw.account.other]
 provider = "my_accounts"
@@ -3137,19 +3089,10 @@ region = "eu"
         let token = pool.get("token").unwrap().provided().unwrap();
         assert_eq!(
             (token.provider_id(), token.kind_id()),
-            ("api_gateway_accounts", "api-gateway"),
-            "the old kind is the gateway account it became"
+            ("api_gateway_accounts", "api-gateway")
         );
-        assert!(
-            token.chosen_settings().contains_key("standards")
-                && token.chosen_settings().contains_key("by_standard"),
-            "it speaks anthropic-api and gives its key as auth_token"
-        );
-        assert_eq!(
-            token.credential_secrets()["api_key"],
-            "gateway-token",
-            "the token's secret is the gateway's key"
-        );
+        assert!(token.chosen_settings().contains_key("standards"));
+        assert_eq!(token.credential_secrets()["api_key"], "gateway-token");
         assert_eq!(token.base_url(), Some("https://gateway.example"));
         assert!(
             token.chosen_settings().get("api_key").is_none(),
@@ -3181,8 +3124,8 @@ region = "eu"
                 "name the account provider that offers it",
             ),
             (
-                "[pool.p.account.a]\nkind = \"codex-api-key\"\n",
-                "an OpenAI API key is \"openai-api-key\"",
+                "[pool.p.account.a]\nkind = \"anthropic-auth-token\"\n",
+                "kind \"anthropic-auth-token\" is unknown",
             ),
             (
                 "[pool.p.account.a]\nkind = \"config-dir\"\nprovider = \"x\"\ndir = \"/d\"\n",

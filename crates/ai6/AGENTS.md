@@ -5896,13 +5896,9 @@ impl ProvidedAccount { pub fn provider_id(&self) -> &str; pub fn kind_id(&self) 
     pub fn chosen_settings(&self) -> &ChosenSettings; pub fn credential_secrets(&self) -> &BTreeMap<String, String>;
     pub fn base_url(&self) -> Option<&str> }
 /// The account provider AI6 maps a kind to when an account names none: `anthropic-api-key` -> `anthropic_accounts`,
-/// `openai-api-key` -> `openai_accounts`, `api-gateway` and the old `anthropic-auth-token` -> `api_gateway_accounts`, `litellm` -> `litellm_accounts`,
+/// `openai-api-key` -> `openai_accounts`, `api-gateway` -> `api_gateway_accounts`, `litellm` -> `litellm_accounts`,
 /// `openwebui` -> `openwebui_accounts`.
 pub fn default_provider_of(kind: &str) -> Option<&'static str>;
-/// The keys of a record of the old `anthropic-auth-token` kind that hold a credential, as the record spells them
-/// (`["auth_token"]`; the gateway keeps it as `api_key`); `None` for any other kind. A reader that shows or writes back a
-/// stored pool record judges these, not the gateway's schema. A record naming provider `api_key_accounts` is the same kind.
-pub fn legacy_credential_keys(provider: Option<&str>, kind: &str) -> Option<&'static [&'static str]>;
 /// Refuses a pool record (as the gateway judges one) an account of which provides no standard its handler accepts, as the hosts report the kind.
 pub fn check_pool_acceptance(definition: &StoredRecord, reports: &providers::Reports) -> Result<(), String>;
 // What a kind reads, and what applying one does, are the providers' (`coqui_acp_claude::accounts::apply`, `coqui_acp_codex::accounts::apply_with`):
@@ -5977,7 +5973,7 @@ pub struct InlineCredential { pub account: String, pub key: String /* path joine
 pub fn inline_credentials(definition: &StoredRecord, reports: &Reports) -> Result<Vec<InlineCredential>, String>;
     // each setting its kind's schema marks a secret (`provider_secrets::is_secret`), at any depth and in a list (`SecretBearing::literal_paths`, the one walk `redact`, `resolve`
     // and the move share; a position in a list is a decimal step of the path, and `set_at` takes it; the walk `redact_pool`
-    // makes; an old `anthropic-auth-token`'s `auth_token`) holding a text but `<redacted>`; a reference and a harness kind are
+    // makes) holding a text but `<redacted>`; a reference and a harness kind are
     // skipped. Err (never a value) names the kind and provider of an account no host reports that holds a text, and an account
     // with `credentials = "sign-in"` that holds a credential: it is never moved or stored. Of a kind no host reports, any value that
     // is not a reference or a boolean (a text, number, null, or a table or list holding one, at any depth) is refused, for a regular
@@ -6251,7 +6247,7 @@ pub enum SecretStoreError { Conflict, NotOffered, Failed(ProviderError) }   // #
 // builtin: FileSecrets (config FileSecretsConfig { dir: Option<PathBuf> }; key a path, relative to
 // dir, one trailing newline dropped), EnvSecrets (key a variable), InlineSecrets (field `value`);
 // none takes another field; builtin::library is their local_providers! entry.
-// Account providers of the API-key kinds: `anthropic-api-key` is `coqui-acp-anthropic`'s (`anthropic_accounts`) and `openai-api-key` is `coqui-acp-openai`'s (`openai_accounts`), both linked in by `station::plugins`; `api-gateway` is `coqui-acp-gateway`'s (`api_gateway_accounts`), also linked in, and the old `anthropic-auth-token` is read as the `api-gateway` account that speaks `anthropic-api` and gives its key as `auth_token`; `default_provider_of` names the one provider of each kind.
+// Account providers of the API-key kinds: `anthropic-api-key` is `coqui-acp-anthropic`'s (`anthropic_accounts`) and `openai-api-key` is `coqui-acp-openai`'s (`openai_accounts`), both linked in by `station::plugins`; `api-gateway` is `coqui-acp-gateway`'s (`api_gateway_accounts`), also linked in; `default_provider_of` names the one provider of each kind.
 // A Station reports each account provider's kinds (`providers::ProviderEntry::account_kinds`, `AccountKindEntry`: id, title, `settings` schema where a property marked `x-sensitive` is a credential, `form`, `provides`, `endpoints`, `key`, `renews`, `notices`, `logins`), read from `offers()`.
 // Loadable providers beside the Station: `ai6-secret-system` (`system`: Windows Credential Manager, the Linux
 // Secret Service) and `ai6-secret-bitwarden` (`bitwarden`: the `bw` CLI); each has its own API header.

@@ -64,10 +64,9 @@ fn accounts(definition: &StoredRecord) -> impl Iterator<Item = (&str, &Map)> {
 /// The credentials the pool record `definition` holds written in its accounts' settings, in
 /// account then setting order, found with the walk that shows a pool's credentials as `<redacted>`.
 ///
-/// A setting is a credential when its kind's schema, as `reports` give it, marks it `x-sensitive`, at any depth
-/// (an old `anthropic-auth-token` account's are `auth_token` and `api_key`). Skipped: a value that is a reference
-/// (`{ secret = ... }`), the placeholder a read shows ([`REDACTED`]), an account of one of the harness's own kinds,
-/// and an account that signs in and holds none.
+/// A setting is a credential when its kind's schema, as `reports` give it, marks it `x-sensitive`, at any depth.
+/// Skipped: a value that is a reference (`{ secret = ... }`), the placeholder a read shows ([`REDACTED`]), an account
+/// of one of the harness's own kinds, and an account that signs in and holds none.
 ///
 /// # Errors
 ///
@@ -93,15 +92,9 @@ pub fn inline_credentials(
             continue;
         };
         let signs_in = text_of(account, "credentials") == Some("sign-in");
-        let legacy: Option<Vec<String>> = super::legacy_credential_keys(provider, kind)
-            .map(|keys| keys.iter().map(|key| (*key).to_owned()).collect());
-        let schema = if legacy.is_some() {
-            None
-        } else {
-            crate::providers::account_kind_schema(provider, kind, reports)
-        };
-        let literals: Vec<(Vec<String>, Zeroizing<String>)> = match (&legacy, &schema) {
-            (None, None) => {
+        let schema = crate::providers::account_kind_schema(provider, kind, reports);
+        let literals: Vec<(Vec<String>, Zeroizing<String>)> = match &schema {
+            None => {
                 // A kind no host reports: a credential may be any value, at any depth, that is not a reference.
                 if settings.iter().any(|entry| unjudged(entry.value())) {
                     return Err(if signs_in {
@@ -118,16 +111,12 @@ pub fn inline_credentials(
                 }
                 continue;
             }
-            (legacy, schema) => {
-                let listed = legacy.clone().unwrap_or_default();
-                // A Station reads the credentials of an account where its kind marks them and nowhere else.
-                SecretBearing {
-                    schemas: schema.as_ref().as_slice(),
-                    listed: &listed,
-                    own: &[],
-                }
-                .declared_literal_paths(settings)
+            // A Station reads the credentials of an account where its kind marks them and nowhere else.
+            Some(schema) => SecretBearing {
+                schemas: &[schema],
+                ..SecretBearing::default()
             }
+            .declared_literal_paths(settings),
         };
         for (path, value) in literals {
             if value.as_str() == REDACTED {
@@ -574,23 +563,6 @@ mod tests {
             "settings": {"token": {"secret": "team"}, "nested": {"api_key": {"secret": "t"}}, "flag": false}}}}));
         assert!(inline_credentials(&named, &reports()).unwrap().is_empty());
         assert!(inline_credentials(&empty, &reports()).unwrap().is_empty());
-    }
-
-    #[test]
-    fn the_old_bearer_token_kind_holds_its_credential_as_auth_token() {
-        let record = rec(json!({"handler": "claude", "account": {"t": {
-            "kind": "anthropic-auth-token",
-            "settings": {"base_url": "http://gateway.example", "auth_token": PLANTED}}}}));
-        let found = inline_credentials(&record, &reports()).unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].key, "auth_token");
-        // One typed under the name a gateway's account has is a credential as well.
-        let record = rec(json!({"handler": "claude", "account": {"t": {
-            "kind": "anthropic-auth-token",
-            "settings": {"base_url": "http://gateway.example", "api_key": PLANTED}}}}));
-        let found = inline_credentials(&record, &reports()).unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].key, "api_key");
     }
 
     #[test]
