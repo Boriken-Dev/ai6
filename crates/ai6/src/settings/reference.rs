@@ -582,10 +582,6 @@ mod tests {
     /// Tables with no generated copy of their own, each with the section whose table it is too:
     /// one struct read at two places, so a second copy would say the same words.
     const UNTABLED: &[(&str, &str)] = &[
-        (
-            "record.operation.promotion.00",
-            "record.operation.promotion.field",
-        ),
         ("record.role.review", "record.operation.review"),
         ("record.agent.budget", "record.operation.budget"),
         (

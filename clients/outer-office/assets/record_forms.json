@@ -1587,7 +1587,8 @@
                   "minimum": 0,
                   "maximum": 18446744073709551615,
                   "title": "Missions done",
-                  "description": "Missions an Agent must finish before it is put forward."
+                  "description": "Missions an Agent must finish before it is put forward.",
+                  "default": 10
                 },
                 "max_failure_rate": {
                   "type": [
@@ -1595,7 +1596,8 @@
                     "null"
                   ],
                   "title": "Highest failure rate",
-                  "description": "The most of its Missions that may have failed or blown their cover, from 0 to 1."
+                  "description": "The most of its Missions that may have failed or blown their cover, from 0 to 1.",
+                  "default": null
                 },
                 "quiet_days": {
                   "type": [
@@ -1605,7 +1607,8 @@
                   "minimum": 0,
                   "maximum": 18446744073709551615,
                   "title": "Quiet days",
-                  "description": "Days it must have gone without any of the outcomes below."
+                  "description": "Days it must have gone without any of the outcomes below.",
+                  "default": 30
                 },
                 "quiet_on": {
                   "type": [
@@ -1616,7 +1619,11 @@
                     "type": "string"
                   },
                   "title": "Outcomes that count against it",
-                  "description": "The outcomes that break its quiet days: done, failed, blown, stalled, quarantined, budget_stop or green_ink_rejected."
+                  "description": "The outcomes that break its quiet days: done, failed, blown, stalled, quarantined, budget_stop or green_ink_rejected.",
+                  "default": [
+                    "blown",
+                    "quarantined"
+                  ]
                 }
               },
               "additionalProperties": false,
@@ -1635,7 +1642,8 @@
                   "minimum": 0,
                   "maximum": 18446744073709551615,
                   "title": "Missions done",
-                  "description": "Missions an Agent must finish before it is put forward."
+                  "description": "Missions an Agent must finish before it is put forward.",
+                  "default": 25
                 },
                 "max_failure_rate": {
                   "type": [
@@ -1643,7 +1651,8 @@
                     "null"
                   ],
                   "title": "Highest failure rate",
-                  "description": "The most of its Missions that may have failed or blown their cover, from 0 to 1."
+                  "description": "The most of its Missions that may have failed or blown their cover, from 0 to 1.",
+                  "default": 0.1
                 },
                 "quiet_days": {
                   "type": [
@@ -1653,7 +1662,8 @@
                   "minimum": 0,
                   "maximum": 18446744073709551615,
                   "title": "Quiet days",
-                  "description": "Days it must have gone without any of the outcomes below."
+                  "description": "Days it must have gone without any of the outcomes below.",
+                  "default": 60
                 },
                 "quiet_on": {
                   "type": [
@@ -1664,7 +1674,14 @@
                     "type": "string"
                   },
                   "title": "Outcomes that count against it",
-                  "description": "The outcomes that break its quiet days: done, failed, blown, stalled, quarantined, budget_stop or green_ink_rejected."
+                  "description": "The outcomes that break its quiet days: done, failed, blown, stalled, quarantined, budget_stop or green_ink_rejected.",
+                  "default": [
+                    "blown",
+                    "stalled",
+                    "quarantined",
+                    "budget_stop",
+                    "green_ink_rejected"
+                  ]
                 }
               },
               "additionalProperties": false,

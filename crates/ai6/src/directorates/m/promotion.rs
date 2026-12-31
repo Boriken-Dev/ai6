@@ -358,7 +358,48 @@ impl PromotionPolicy {
     }
 }
 
-/// One step as written in configuration; unset keys keep the default.
+/// Outcome names as the schema and a stored record write them.
+fn quiet_names(outcomes: &[AgentOutcome]) -> Vec<String> {
+    outcomes.iter().map(word_of).collect()
+}
+
+/// Writes the keys a record set over `step`. A key left out keeps what `step` already holds.
+fn apply_step(
+    step: &mut PromotionStep,
+    name: &str,
+    missions: Option<u64>,
+    max_failure_rate: Option<f64>,
+    quiet_days: Option<u64>,
+    quiet_on: Option<&[String]>,
+) -> Result<(), String> {
+    if let Some(missions) = missions {
+        step.missions = missions;
+    }
+    if let Some(rate) = max_failure_rate {
+        if !(0.0..=1.0).contains(&rate) {
+            return Err(format!(
+                "promotion {name} max_failure_rate must be between 0 and 1"
+            ));
+        }
+        step.max_failure_rate = Some(rate);
+    }
+    if let Some(days) = quiet_days {
+        step.quiet_days = days;
+    }
+    if let Some(names) = quiet_on {
+        step.quiet_on = names
+            .iter()
+            .map(|name| {
+                from_word::<AgentOutcome>(name)
+                    .ok_or_else(|| format!("promotion {name:?} is not an Agent outcome"))
+            })
+            .collect::<Result<_, _>>()?;
+    }
+    Ok(())
+}
+
+/// The `field` step as written. A key left out stays unset until resolve fills it from the policy.
+/// Separate from the 00 step so each schema can name its own default.
 #[derive(
     Debug,
     Clone,
@@ -369,49 +410,80 @@ impl PromotionPolicy {
     guatiao_intake::Form,
 )]
 #[map(deny_unknown_fields)]
-struct StepDefinition {
+struct FieldStep {
     /// Missions an Agent must finish before it is put forward.
-    #[schema(title = "Missions done")]
+    #[schema(title = "Missions done", default = Some(PromotionPolicy::default().field.missions))]
     missions: Option<u64>,
     /// The most of its Missions that may have failed or blown their cover, from 0 to 1.
-    #[schema(title = "Highest failure rate")]
+    #[schema(title = "Highest failure rate", default = PromotionPolicy::default().field.max_failure_rate)]
     max_failure_rate: Option<f64>,
     /// Days it must have gone without any of the outcomes below.
-    #[schema(title = "Quiet days")]
+    #[schema(title = "Quiet days", default = Some(PromotionPolicy::default().field.quiet_days))]
     #[form(unit = "days")]
     quiet_days: Option<u64>,
     /// The outcomes that break its quiet days: done, failed, blown, stalled, quarantined,
     /// budget_stop or green_ink_rejected.
-    #[schema(title = "Outcomes that count against it")]
+    #[schema(
+        title = "Outcomes that count against it",
+        default = Some(quiet_names(&PromotionPolicy::default().field.quiet_on))
+    )]
     quiet_on: Option<Vec<String>>,
 }
 
-impl StepDefinition {
-    fn apply(&self, step: &mut PromotionStep, name: &str) -> Result<(), String> {
-        if let Some(missions) = self.missions {
-            step.missions = missions;
-        }
-        if let Some(rate) = self.max_failure_rate {
-            if !(0.0..=1.0).contains(&rate) {
-                return Err(format!(
-                    "promotion {name} max_failure_rate must be between 0 and 1"
-                ));
-            }
-            step.max_failure_rate = Some(rate);
-        }
-        if let Some(days) = self.quiet_days {
-            step.quiet_days = days;
-        }
-        if let Some(names) = &self.quiet_on {
-            step.quiet_on = names
-                .iter()
-                .map(|name| {
-                    ai6_diptel::from_word::<AgentOutcome>(name)
-                        .ok_or_else(|| format!("promotion {name:?} is not an Agent outcome"))
-                })
-                .collect::<Result<_, _>>()?;
-        }
-        Ok(())
+impl FieldStep {
+    fn apply(&self, step: &mut PromotionStep) -> Result<(), String> {
+        apply_step(
+            step,
+            "field",
+            self.missions,
+            self.max_failure_rate,
+            self.quiet_days,
+            self.quiet_on.as_deref(),
+        )
+    }
+}
+
+/// The `00` step as written; unset keys keep [`PromotionPolicy::default`]'s 00 step.
+#[derive(
+    Debug,
+    Clone,
+    Default,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+    guatiao_intake::Form,
+)]
+#[map(deny_unknown_fields)]
+struct DoubleOStep {
+    /// Missions an Agent must finish before it is put forward.
+    #[schema(title = "Missions done", default = Some(PromotionPolicy::default().double_o.missions))]
+    missions: Option<u64>,
+    /// The most of its Missions that may have failed or blown their cover, from 0 to 1.
+    #[schema(title = "Highest failure rate", default = PromotionPolicy::default().double_o.max_failure_rate)]
+    max_failure_rate: Option<f64>,
+    /// Days it must have gone without any of the outcomes below.
+    #[schema(title = "Quiet days", default = Some(PromotionPolicy::default().double_o.quiet_days))]
+    #[form(unit = "days")]
+    quiet_days: Option<u64>,
+    /// The outcomes that break its quiet days: done, failed, blown, stalled, quarantined,
+    /// budget_stop or green_ink_rejected.
+    #[schema(
+        title = "Outcomes that count against it",
+        default = Some(quiet_names(&PromotionPolicy::default().double_o.quiet_on))
+    )]
+    quiet_on: Option<Vec<String>>,
+}
+
+impl DoubleOStep {
+    fn apply(&self, step: &mut PromotionStep) -> Result<(), String> {
+        apply_step(
+            step,
+            "00",
+            self.missions,
+            self.max_failure_rate,
+            self.quiet_days,
+            self.quiet_on.as_deref(),
+        )
     }
 }
 
@@ -432,12 +504,12 @@ pub struct PromotionDefinition {
     #[schema(title = "To field")]
     #[map(default)]
     #[form(form)]
-    field: StepDefinition,
+    field: FieldStep,
     /// When a field Agent is put forward for 00 clearance.
     #[schema(title = "To 00")]
     #[map(rename = "00", default)]
     #[form(form)]
-    double_o: StepDefinition,
+    double_o: DoubleOStep,
 }
 
 impl PromotionDefinition {
@@ -449,8 +521,8 @@ impl PromotionDefinition {
     /// outcome in `quiet_on`.
     pub fn resolve(&self) -> Result<PromotionPolicy, String> {
         let mut policy = PromotionPolicy::default();
-        self.field.apply(&mut policy.field, "field")?;
-        self.double_o.apply(&mut policy.double_o, "00")?;
+        self.field.apply(&mut policy.field)?;
+        self.double_o.apply(&mut policy.double_o)?;
         Ok(policy)
     }
 }
@@ -568,5 +640,57 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// The schema default of `key` in `section`, or null when the schema names none.
+    fn schema_default(section: &str, key: &str) -> guatiao::Value {
+        let node = crate::settings::schema(section).unwrap_or_else(|| panic!("no {section}"));
+        let fields =
+            crate::settings::fields(&node).unwrap_or_else(|| panic!("{section} is not a table"));
+        let field = fields
+            .into_iter()
+            .find(|field| field.key() == key)
+            .unwrap_or_else(|| panic!("{section} has no {key}"));
+        field
+            .default()
+            .cloned()
+            .unwrap_or_else(guatiao::Value::null)
+    }
+
+    fn assert_step_defaults(section: &str, step: &PromotionStep) {
+        use guatiao::ToValue;
+
+        let missions = step.missions.to_value().unwrap();
+        let days = step.quiet_days.to_value().unwrap();
+        let rate = step
+            .max_failure_rate
+            .map(|rate| rate.to_value().unwrap())
+            .unwrap_or_else(guatiao::Value::null);
+        let quiet = quiet_names(&step.quiet_on).to_value().unwrap();
+        assert_eq!(schema_default(section, "missions"), missions, "{section}");
+        assert_eq!(schema_default(section, "quiet_days"), days, "{section}");
+        assert_eq!(
+            schema_default(section, "max_failure_rate"),
+            rate,
+            "{section}"
+        );
+        assert_eq!(schema_default(section, "quiet_on"), quiet, "{section}");
+    }
+
+    #[test]
+    fn the_schema_defaults_are_the_policy_defaults() {
+        let policy = PromotionPolicy::default();
+        assert_step_defaults("record.operation.promotion.field", &policy.field);
+        assert_step_defaults("record.operation.promotion.00", &policy.double_o);
+    }
+
+    #[test]
+    fn a_record_that_names_one_value_keeps_the_policy_for_the_rest() {
+        let definition: PromotionDefinition =
+            crate::directorates::m::records::from_toml("[field]\nmissions = 4\n").unwrap();
+        let policy = definition.resolve().unwrap();
+        let mut expected = PromotionPolicy::default();
+        expected.field.missions = 4;
+        assert_eq!(policy, expected);
     }
 }

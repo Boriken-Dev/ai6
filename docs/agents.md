@@ -428,11 +428,22 @@ quiet_on = ["blown", "stalled", "quarantined", "budget_stop", "green_ink_rejecte
 <!-- schema:record.operation.promotion.field:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `missions` | none | **Missions done.** Missions an Agent must finish before it is put forward. |
+| `missions` | 10 | **Missions done.** Missions an Agent must finish before it is put forward. |
 | `max_failure_rate` | none | **Highest failure rate.** The most of its Missions that may have failed or blown their cover, from 0 to 1. |
-| `quiet_days` | none | **Quiet days.** Days it must have gone without any of the outcomes below. |
-| `quiet_on` | none | **Outcomes that count against it.** The outcomes that break its quiet days: done, failed, blown, stalled, quarantined, budget_stop or green_ink_rejected. |
+| `quiet_days` | 30 | **Quiet days.** Days it must have gone without any of the outcomes below. |
+| `quiet_on` | `blown`, `quarantined` | **Outcomes that count against it.** The outcomes that break its quiet days: done, failed, blown, stalled, quarantined, budget_stop or green_ink_rejected. |
 <!-- schema:record.operation.promotion.field:end -->
+
+`.promotion."00"`:
+
+<!-- schema:record.operation.promotion.00:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `missions` | 25 | **Missions done.** Missions an Agent must finish before it is put forward. |
+| `max_failure_rate` | 0.1 | **Highest failure rate.** The most of its Missions that may have failed or blown their cover, from 0 to 1. |
+| `quiet_days` | 60 | **Quiet days.** Days it must have gone without any of the outcomes below. |
+| `quiet_on` | `blown`, `stalled`, `quarantined`, `budget_stop`, `green_ink_rejected` | **Outcomes that count against it.** The outcomes that break its quiet days: done, failed, blown, stalled, quarantined, budget_stop or green_ink_rejected. |
+<!-- schema:record.operation.promotion.00:end -->
 
 Lowering trust needs no green ink. A person with `agent.configure` may hold an Agent at a
 lower clearance in an Operation (Outer Office, `ai6ctl agents lower`), which only ever lowers
