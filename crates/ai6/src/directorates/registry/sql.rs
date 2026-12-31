@@ -132,7 +132,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use coqui_db::records::RecordSchema;
+use coqui_db::records::{RecordSchema, Step};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use zeroize::Zeroizing;
@@ -394,13 +394,14 @@ impl SqlOptionsBuilder {
 }
 
 /// The tables of records of schema version 3. A later version's tables get a schema of their
-/// own, so this one keeps its version and an earlier build goes on writing it until the rows of
-/// the later one have moved.
+/// own. This one's version grows with a column of one of its tables: version 2 added what a
+/// Run was given.
 fn records_1() -> io::Result<RecordSchema> {
-    Ok(RecordSchema::builder("ai6_records_1", 1)
+    Ok(RecordSchema::builder("ai6_records_1", 2)
         .table(&audit::TABLE)
         .table(&logbook::TABLE)
         .table(&runs::TABLE)
+        .step(2, Step::add_column("ai6_rec_runs", "input"))
         .require_hold()
         .build()?)
 }

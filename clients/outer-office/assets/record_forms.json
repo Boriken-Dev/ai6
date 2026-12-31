@@ -14691,7 +14691,7 @@
               ],
               "format": "seconds",
               "title": "Longest MCP tool listing",
-              "description": "Seconds a request to list an MCP server's tools may take, from starting the server to its last page; one that takes longer stops the server and answers with the reason. `none` waits for as long as the server runs.",
+              "description": "Seconds a request to list an MCP server's tools may take, from starting the server to its last page; one that takes longer stops the server and answers with the reason. It also bounds each server's answer before a Run whose harness cannot say which servers attached. `none` waits for as long as the server runs.",
               "default": 20.0,
               "x-null-reads-as": "none"
             },

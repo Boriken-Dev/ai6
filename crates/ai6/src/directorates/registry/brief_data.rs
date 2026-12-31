@@ -287,7 +287,17 @@ pub struct SleeperOrigin {
 }
 
 /// What a sweep brief lists of its Source: the cursor it moves to when its window settles `done`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 pub struct OriginSweep {
     /// The Source instance whose items it lists.
     pub source: String,
@@ -302,7 +312,17 @@ pub struct OriginSweep {
 
 /// A place in a Source's items: the change time the provider spelled and the item's ID, which
 /// orders the items that changed together.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 pub struct SweepMark {
     /// When the Source last changed the item, as the provider spelled it.
     pub updated: String,

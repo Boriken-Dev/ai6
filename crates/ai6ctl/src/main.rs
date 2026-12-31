@@ -4022,6 +4022,11 @@ fn print_verification(attempt: &MissionRun, since: Option<f64>) {
             plain(advice.note.as_deref().unwrap_or(""))
         );
     }
+    if since.is_none()
+        && let Some(input) = &attempt.input
+    {
+        println!("INPUT\t{}", plain(&describe::given(input)));
+    }
     if since.is_none() && !attempt.deliverables.is_empty() {
         println!("DELIVERABLES");
         for deliverable in &attempt.deliverables {
@@ -4056,8 +4061,11 @@ fn print_verification(attempt: &MissionRun, since: Option<f64>) {
                 || "-".to_owned(),
                 |span| format!("{}..{}", span.from, span.to),
             );
+            let older = found.older_than_input.map_or_else(String::new, |dated| {
+                format!("\tolder than the input, dated {dated:.0}")
+            });
             println!(
-                "{}\t{}\t{}\t{}\t{collected}\t{freshness}",
+                "{}\t{}\t{}\t{}\t{collected}\t{freshness}{older}",
                 plain(&found.deliverable.to_string()),
                 ai6_diptel::word_of(&found.result),
                 plain(&found.detail),

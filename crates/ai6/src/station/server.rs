@@ -55,6 +55,7 @@ mod leases;
 mod ledger;
 mod loadout_run;
 mod logins;
+mod mcp_server;
 #[cfg(feature = "publisher")]
 mod mcp_tools;
 mod medical;
@@ -198,7 +199,7 @@ use crate::directorates::registry::mission_ids::new_uid;
 use crate::directorates::registry::outcome::{Ended, MissionOutcome, TrialResult};
 use crate::directorates::registry::runs::{
     BriefGeneration, NewRun, PromptRecord, RanLoadout, RanOn, RunEnd, RunEndKind, RunError,
-    RunHistory, RunRecord, RunResult, RunStart, RunStatus, RunUpdate,
+    RunHistory, RunInput, RunRecord, RunResult, RunStart, RunStatus, RunUpdate,
 };
 use crate::directorates::registry::store::{
     AuditRecord, Brief, DEFAULT_LEASE, Lease, LeaseRecovery, StationRecord, record_audits_or_each,

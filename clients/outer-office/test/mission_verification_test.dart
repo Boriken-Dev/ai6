@@ -287,6 +287,32 @@ void main() {
     expect(find.textContaining('Pushed.', findRichText: true), findsOneWidget);
   });
 
+  testWidgets('evidence older than the input says so with its own date', (
+    tester,
+  ) async {
+    final board = await _board(
+      ['mission.read'],
+      evidence: [
+        {
+          ..._evidence('found', 'branch m1 at 1a2b3c', 1_790_000_100),
+          'older_than_input': 1_790_000_000,
+        },
+        {
+          'deliverable': 'file:docs/report.md',
+          'result': 'found',
+          'detail': 'docs/report.md is a file of 4 bytes',
+          'at': 1_790_000_100,
+        },
+      ],
+    );
+    await _detail(tester, board);
+
+    // Only the finding that carries the mark says it; the thing's date is beside it.
+    final mark = find.textContaining('Older than the input: dated ');
+    expect(mark, findsOneWidget);
+    expect(find.textContaining('Probed '), findsNWidgets(2));
+  });
+
   testWidgets('a failed probe and an unprobed one are named as such', (
     tester,
   ) async {

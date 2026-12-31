@@ -64,6 +64,9 @@ pub(super) struct Issued {
     /// Each catalog entry the Run was handed, in the order they combined, at the revision it
     /// held, for the Run's record; empty when its Mission is assigned none.
     pub(super) ran: Vec<RanLoadout>,
+    /// The handler cannot say which servers attached and the harness runs on this host: the
+    /// Station asks each before the harness starts ([`super::mcp_server::check_run`]).
+    pub(super) ask_servers: bool,
 }
 
 /// The loadout of a Run: the catalog entries its Mission is assigned, combined in the order
@@ -75,6 +78,7 @@ pub(super) fn issue(
     mission: &Mission,
     agent: &Agent,
     remote_hands: bool,
+    harness_here: bool,
     handler: Option<&dyn AgentHandler>,
 ) -> Result<Issued, String> {
     let mission_id = mission.mission_id.as_str();
@@ -156,7 +160,13 @@ pub(super) fn issue(
             line.clone(),
         );
     }
-    for line in &decided.unverified {
+    let ask_servers = harness_here
+        && !decided.loadout.mcp_servers.is_empty()
+        && support
+            .as_ref()
+            .is_some_and(|support| support.mcp.is_none() && support.mcp_attach.is_some());
+    // A server the Station cannot ask, its harness being on another host, stays unverified.
+    for line in decided.unverified.iter().filter(|_| !ask_servers) {
         note(
             state,
             mission_id,
@@ -168,6 +178,7 @@ pub(super) fn issue(
     Ok(Issued {
         loadout: decided.loadout,
         ran,
+        ask_servers,
     })
 }
 
@@ -624,7 +635,9 @@ mod tests {
                 .collect()
         };
         agent.clearance = "field".to_owned();
-        let issued = issue(&state, &mission, &agent, false, Some(&Mute)).unwrap();
+        // A harness on another host: the Station cannot ask its servers.
+        let issued = issue(&state, &mission, &agent, false, false, Some(&Mute)).unwrap();
+        assert!(!issued.ask_servers);
         assert_eq!(
             issued.loadout.mcp_servers.len(),
             1,
@@ -637,10 +650,14 @@ mod tests {
             "{said:?}"
         );
         assert!(noted(LOADOUT_DROPPED).is_empty());
+        // A harness on this host: the Station asks the server, and does not call it unverified.
+        let issued = issue(&state, &mission, &agent, false, true, Some(&Mute)).unwrap();
+        assert!(issued.ask_servers);
+        assert_eq!(noted(SERVER_UNVERIFIED).len(), 1);
 
         // An Agent whose clearance runs no command is handed none of it, and that is written too.
         agent.clearance = "desk".to_owned();
-        let issued = issue(&state, &mission, &agent, false, Some(&Mute)).unwrap();
+        let issued = issue(&state, &mission, &agent, false, false, Some(&Mute)).unwrap();
         assert!(issued.loadout.is_empty());
         let said = noted(LOADOUT_DROPPED);
         assert_eq!(said.len(), 1, "{said:?}");

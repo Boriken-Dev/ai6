@@ -141,10 +141,17 @@ network = []                                 # the hosts it may reach; none is n
   written on the Operation's timeline under that name, never left out silently. An `init` that
   lists no servers at all counts as not reporting them. Codex is handed each server that is not
   `optional` as `required` with a start wait (`mcp_start_wait_ms`, 30000 by default): a server that
-  does not come up ends the thread's start, and the Run fails with `loadout-server-missing`. ACP
-  and Antigravity report no per-server status: `LoadoutSupport.mcp_attach` says so, the Run starts,
-  and its timeline carries `loadout-server-unverified` for each such server that is not `optional`.
-  A loadout dropped because the Agent's clearance runs no command is written as `loadout-dropped`.
+  does not come up ends the thread's start, and the Run fails with `loadout-server-missing`.
+- **ACP and Antigravity report no per-server status, so the Station asks each server itself**
+  before the harness starts, and again before it is started to resume. It starts the server's
+  command in the Run's working directory with the environment and secrets the harness gets, sends
+  MCP's `initialize`, and stops it. A server that does not answer within `[harness]
+  mcp_tools_timeout` fails the Mission with `loadout-server-missing`, naming the server and why;
+  an `optional` one is written on the timeline and the Run goes on. An answer here does not show
+  that the harness then attached the server. A harness on another host (a runner, or a remote
+  Theater's wrapper) is not asked for: its timeline carries `loadout-server-unverified` for each
+  server that is not `optional`.
+- A loadout dropped because the Agent's clearance runs no command is written as `loadout-dropped`.
 - **A part a handler cannot apply is declared, never guessed.** Each handler answers
   `loadout_support`, per part, with `None` or a reason; the Station refuses a Run whose loadout
   needs a part declared unsupported (the Mission waits, with the reason, until the configuration

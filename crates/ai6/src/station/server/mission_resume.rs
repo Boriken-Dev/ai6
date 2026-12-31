@@ -501,22 +501,25 @@ pub(super) async fn resume_mission(
     };
     // A harness started again is handed its Mission's loadouts again; one still running keeps
     // what it has.
-    let (resumed_loadout, resumed_ran) = if review || held_to_reading || reattach.is_some() {
-        (
-            crate::directorates::section_00::loadout::RunLoadout::default(),
-            Vec::new(),
-        )
-    } else {
-        let issued = loadout_run::issue(
-            &state,
-            &mission,
-            &resume_agent,
-            resume_mode == ExecutionMode::RemoteHands,
-            in_process.as_ref().map(|(_, handler)| handler.as_ref()),
-        )
-        .map_err(|reason| conflict(&reason))?;
-        (issued.loadout, issued.ran)
-    };
+    let (resumed_loadout, resumed_ran, ask_servers) =
+        if review || held_to_reading || reattach.is_some() {
+            (
+                crate::directorates::section_00::loadout::RunLoadout::default(),
+                Vec::new(),
+                false,
+            )
+        } else {
+            let issued = loadout_run::issue(
+                &state,
+                &mission,
+                &resume_agent,
+                resume_mode == ExecutionMode::RemoteHands,
+                !resume_wrapped,
+                in_process.as_ref().map(|(_, handler)| handler.as_ref()),
+            )
+            .map_err(|reason| conflict(&reason))?;
+            (issued.loadout, issued.ran, issued.ask_servers)
+        };
     // Its web policy is read again: a change to the Operation or the brief applies at once.
     let resumed_web = if review || held_to_reading || mission.trial.is_some() {
         Default::default()
@@ -705,6 +708,32 @@ pub(super) async fn resume_mission(
         )
         .map(|withheld| credentials::withheld_notice(&withheld))
         .map_err(configuration_error)?;
+    }
+    // A harness started again that lacks a server ends the Mission, as its own report would.
+    if ask_servers
+        && let Err(reason) = mcp_server::check_run(
+            &state,
+            &mission_id,
+            &resumed_loadout,
+            &environment,
+            &working_directory,
+        )
+        .await
+    {
+        let failed = state
+            .missions
+            .lock()
+            .is_ok_and(|mut missions| missions.fail_for(&mission_id, &reason).is_ok());
+        if failed {
+            sync_run_record(&state, &mission_id);
+            publish_lifecycle(&state, &mission_id, MissionState::Failed);
+            #[cfg(feature = "publisher")]
+            {
+                refused.telemetry = None;
+            }
+        }
+        let _ = finalize_mission_resources(&state, &mission_id, false, false).await;
+        return Err(unstartable(reason));
     }
     // A harness that is started again does nothing until it reads a message; one still running
     // on its runner is in its turn.

@@ -335,6 +335,7 @@ class WireBoardMissionHistory {
     this.rosterRevision,
     this.restrictions = const [],
     this.loadouts = const [],
+    this.input,
     this.account,
     this.state,
     this.changes,
@@ -397,6 +398,9 @@ class WireBoardMissionHistory {
   /// The catalog loadouts it was handed at launch, in the order they combined, each with the revision of it then; empty for a Run recorded before this was kept, and for one handed none.
   final List<WireBoardMissionHistoryLoadouts> loadouts;
 
+  /// What a standing order's definition gave it; absent for a Run of any other brief. A finding in `evidence` carries `older_than_input` when what it found predates the Run.
+  final WireBoardMissionHistoryInput? input;
+
   /// The account it drew from, when it drew from a pool.
   final WireBoardMissionHistoryAccount? account;
 
@@ -450,6 +454,7 @@ class WireBoardMissionHistory {
     rosterRevision: json['roster_revision'] == null ? null : json['roster_revision'] as String,
     restrictions: json['restrictions'] == null ? const [] : [for (final item0 in json['restrictions'] as List<dynamic>) item0 as String],
     loadouts: json['loadouts'] == null ? const [] : [for (final item0 in json['loadouts'] as List<dynamic>) WireBoardMissionHistoryLoadouts.fromJson(item0 as Map<String, dynamic>)],
+    input: json['input'] == null ? null : WireBoardMissionHistoryInput.fromJson(json['input'] as Map<String, dynamic>),
     account: json['account'] == null ? null : WireBoardMissionHistoryAccount.fromJson(json['account'] as Map<String, dynamic>),
     state: json['state'] == null ? null : json['state'] as String,
     changes: json['changes'] == null ? null : (json['changes'] as num).toInt(),
@@ -532,6 +537,73 @@ class WireBoardMissionHistoryLoadouts {
   );
 }
 
+/// What a standing order's definition gave it; absent for a Run of any other brief. A finding in `evidence` carries `older_than_input` when what it found predates the Run.
+class WireBoardMissionHistoryInput {
+  const WireBoardMissionHistoryInput({
+    required this.definition,
+    this.sweep,
+  });
+
+  /// The revision of the Sleeper's definition the brief was made from: its fingerprint.
+  final String definition;
+
+  /// The Source items the brief lists, for a Sleeper that sweeps a Source.
+  final WireBoardMissionHistoryInputSweep? sweep;
+
+  factory WireBoardMissionHistoryInput.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryInput(
+    definition: json['definition'] as String,
+    sweep: json['sweep'] == null ? null : WireBoardMissionHistoryInputSweep.fromJson(json['sweep'] as Map<String, dynamic>),
+  );
+}
+
+/// The Source items the brief lists, for a Sleeper that sweeps a Source.
+class WireBoardMissionHistoryInputSweep {
+  const WireBoardMissionHistoryInputSweep({
+    required this.source,
+    required this.listed,
+    required this.leftOut,
+    this.through,
+  });
+
+  /// The Source instance whose items it lists.
+  final String source;
+
+  /// How many items it lists.
+  final int listed;
+
+  /// How many items after the settled cursor it left out, for the sweep bound.
+  final int leftOut;
+
+  /// The last item listed, which the settled cursor becomes; none when it lists nothing.
+  final WireBoardMissionHistoryInputSweepThrough? through;
+
+  factory WireBoardMissionHistoryInputSweep.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryInputSweep(
+    source: json['source'] as String,
+    listed: (json['listed'] as num).toInt(),
+    leftOut: (json['left_out'] as num).toInt(),
+    through: json['through'] == null ? null : WireBoardMissionHistoryInputSweepThrough.fromJson(json['through'] as Map<String, dynamic>),
+  );
+}
+
+/// The last item listed, which the settled cursor becomes; none when it lists nothing.
+class WireBoardMissionHistoryInputSweepThrough {
+  const WireBoardMissionHistoryInputSweepThrough({
+    required this.updated,
+    required this.item,
+  });
+
+  /// When the Source last changed the item, as the provider spelled it.
+  final String updated;
+
+  /// The item's ID at its Source.
+  final String item;
+
+  factory WireBoardMissionHistoryInputSweepThrough.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryInputSweepThrough(
+    updated: json['updated'] as String,
+    item: json['item'] as String,
+  );
+}
+
 /// The account it drew from, when it drew from a pool.
 class WireBoardMissionHistoryAccount {
   const WireBoardMissionHistoryAccount({
@@ -595,6 +667,7 @@ class WireBoardMissionHistoryEvidence {
     this.run,
     this.collected,
     this.prior,
+    this.olderThanInput,
   });
 
   /// What was probed.
@@ -618,6 +691,9 @@ class WireBoardMissionHistoryEvidence {
   /// Whether it is context carried over from earlier work and not read for this Run: it counts as coverage only for a deliverable that `accepts_prior`.
   final bool? prior;
 
+  /// When what was found is dated before the Run was given its input, that date, as Unix seconds. A mark for whoever decides: it changes nothing a finding counts for.
+  final double? olderThanInput;
+
   factory WireBoardMissionHistoryEvidence.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryEvidence(
     deliverable: json['deliverable'] as String,
     result: json['result'] as String,
@@ -626,6 +702,7 @@ class WireBoardMissionHistoryEvidence {
     run: json['run'] == null ? null : json['run'] as String,
     collected: json['collected'] == null ? null : WireBoardMissionHistoryEvidenceCollected.fromJson(json['collected'] as Map<String, dynamic>),
     prior: json['prior'] == null ? null : json['prior'] as bool,
+    olderThanInput: json['older_than_input'] == null ? null : (json['older_than_input'] as num).toDouble(),
   );
 }
 

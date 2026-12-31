@@ -914,6 +914,7 @@ column ai6_rec_runs exposure bytea NO
 column ai6_rec_runs fence bigint NO 
 column ai6_rec_runs handle text YES 
 column ai6_rec_runs id text NO 
+column ai6_rec_runs input bytea YES 
 column ai6_rec_runs last_activity_at timestamp with time zone YES 
 column ai6_rec_runs launch_agent text YES 
 column ai6_rec_runs launch_clearance text YES 

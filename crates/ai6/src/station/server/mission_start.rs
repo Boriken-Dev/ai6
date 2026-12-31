@@ -326,12 +326,13 @@ pub(super) async fn start_mission(
     };
     // What its Mission's loadouts hand the harness: refused here, with the reason, when the
     // handler cannot apply a part they do not accept as unenforced.
-    let (run_loadout, ran_loadout) = if trial.is_some() {
-        (trials::sandbox(), Vec::new())
+    let (run_loadout, ran_loadout, ask_servers) = if trial.is_some() {
+        (trials::sandbox(), Vec::new(), false)
     } else if review || held_to_reading {
         (
             crate::directorates::section_00::loadout::RunLoadout::default(),
             Vec::new(),
+            false,
         )
     } else {
         match loadout_run::issue(
@@ -339,9 +340,10 @@ pub(super) async fn start_mission(
             &mission,
             &agent,
             plan.mode == ExecutionMode::RemoteHands,
+            !wrapped,
             handler.as_deref(),
         ) {
-            Ok(issued) => (issued.loadout, issued.ran),
+            Ok(issued) => (issued.loadout, issued.ran, issued.ask_servers),
             Err(reason) => {
                 agents::note_waiting(&state, &mission, Some(reason.clone()));
                 return Err(conflict(&reason));
@@ -793,6 +795,20 @@ pub(super) async fn start_mission(
             agents::note_waiting(&state, &mission, Some(error.clone()));
             return Err(start_failure(&state, &mission_id, error, area.safe_house.clone()).await);
         }
+    }
+    // With the environment the harness gets, secrets and all.
+    if ask_servers
+        && let Err(reason) = mcp_server::check_run(
+            &state,
+            &mission_id,
+            &run_loadout,
+            &environment,
+            &working_directory,
+        )
+        .await
+    {
+        let failed = start_failure(&state, &mission_id, reason, area.safe_house.clone()).await;
+        return Err(unstartable(failed.1.0.error));
     }
     // A Mission started again (a later run) keeps the lease of the run it replaces
     // until the new Run is recorded.
@@ -1392,6 +1408,17 @@ pub(super) async fn start_mission(
     }
     if !ran_loadout.is_empty() {
         new_run = new_run.loadouts(ran_loadout.clone());
+    }
+    // What a standing order's definition gave the Run; its evidence is read against this.
+    if let Some(origin) = state
+        .intake
+        .read_claimed(mission_id.as_str())
+        .ok()
+        .flatten()
+        .and_then(|brief| brief.data.sleeper)
+        && let Some(definition) = origin.definition
+    {
+        new_run = new_run.input(RunInput::new(definition, origin.sweep));
     }
     if let Some(brief) = brief_claim(&state, &mission_id) {
         new_run = new_run.brief(brief);

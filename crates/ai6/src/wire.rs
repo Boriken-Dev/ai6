@@ -73,7 +73,7 @@ use crate::directorates::registry::run_waits::RunWait;
 use crate::{
     AccountRef, Capabilities, ConfigStatus, Degradation, Evidence, EvidenceFlag, ExecutionMode,
     MissionUsage, MissionVerdict, OutcomeVerdict, ProbeReport, Provenance, RanLoadout,
-    Requirements, Resources, Restriction, RouteRef, RunEnd, RunStart, StationReport,
+    Requirements, Resources, Restriction, RouteRef, RunEnd, RunInput, RunStart, StationReport,
 };
 pub use ai6_diptel::station::{
     NoticeKind, RuleView, SettingFinding, SettingsClass, SettingsNotice, SettingsStatus,
@@ -268,6 +268,10 @@ pub struct MissionRun {
     /// none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub loadouts: Vec<RanLoadout>,
+    /// What a standing order's definition gave it; absent for a Run of any other brief. A
+    /// finding in `evidence` carries `older_than_input` when what it found predates the Run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<RunInput>,
     /// The account it drew from, when it drew from a pool.
     pub account: Option<AccountRef>,
     /// How its Mission stood at the Run's last write (`done`, `failed`, ...), when recorded.

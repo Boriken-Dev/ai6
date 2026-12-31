@@ -914,6 +914,7 @@ column ai6_rec_runs exposure BLOB 1 0
 column ai6_rec_runs fence INTEGER 1 0 
 column ai6_rec_runs handle TEXT 0 0 
 column ai6_rec_runs id TEXT 1 1 
+column ai6_rec_runs input BLOB 0 0 
 column ai6_rec_runs last_activity_at INTEGER 0 0 
 column ai6_rec_runs launch_agent TEXT 0 0 
 column ai6_rec_runs launch_clearance TEXT 0 0 

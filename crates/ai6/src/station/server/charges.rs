@@ -1279,6 +1279,7 @@ fn run_detail(state: &DaemonState, record: &RunRecord) -> RunDetail {
         derived: record.derived.clone(),
         claimed: record.claimed.clone(),
         findings: verification::findings(record),
+        input: record.input.clone(),
         evidence: record.evidence.clone(),
         verdict: record.verdict.clone(),
         recommendation: record.recommendation.clone(),

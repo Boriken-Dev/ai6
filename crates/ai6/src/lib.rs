@@ -331,8 +331,9 @@ pub use directorates::registry::run_waits::{RunChecker, RunWait, RunWaitKind, Ru
 pub use directorates::registry::runs::{
     Collected, Evidence, EvidenceFlag, FinalReport, Freshness, Judging, MissionVerdict, NewRun,
     NewRunBuilder, OutcomeVerdict, ProbeResult, PromptRecord, RanLoadout, RanOn, ResultState,
-    RolloverCause, RunEnd, RunEndKind, RunError, RunHistory, RunLaunch, RunQuery, RunRecord,
-    RunResult, RunStart, RunStatus, RunUpdate, WorkspaceNotes, WorkspaceRollover, judged_run,
+    RolloverCause, RunEnd, RunEndKind, RunError, RunHistory, RunInput, RunLaunch, RunQuery,
+    RunRecord, RunResult, RunStart, RunStatus, RunUpdate, WorkspaceNotes, WorkspaceRollover,
+    judged_run,
 };
 pub use directorates::registry::sleepers::{
     Cron, CronError, EventTrigger, Fire, FireRequest, RenewedMission, RunNow, SLEEPER_BRIEF_SOURCE,

@@ -23,6 +23,7 @@ use crate::directorates::q::safehouse::{SafeHouseCheckpoint, StaleBase};
 use super::accounts::AccountRef;
 
 use super::backend::RegistryBackend;
+use super::brief_data::OriginSweep;
 use super::limits::RunLimits;
 use super::mission_ids::{new_uid, run_handle};
 use super::newer::{self, Kind};
@@ -713,6 +714,32 @@ pub struct RunRecord {
     /// claimed again, by this Station or another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brief: Option<BriefGeneration>,
+    /// What a standing order's definition gave the Run; absent for a Run of any other brief.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<RunInput>,
+}
+
+/// What a standing order gave a Run. The text of it is the brief's.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+pub struct RunInput {
+    /// The revision of the Sleeper's definition the brief was made from: its fingerprint.
+    pub definition: String,
+    /// The Source items the brief lists, for a Sleeper that sweeps a Source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sweep: Option<OriginSweep>,
+}
+
+impl RunInput {
+    /// What the definition `definition` gave, with the items `sweep` lists.
+    pub fn new(definition: impl Into<String>, sweep: Option<OriginSweep>) -> Self {
+        Self {
+            definition: definition.into(),
+            sweep,
+        }
+    }
 }
 
 /// One claim of a brief: its key and the generation of the claim, which grows with every claim.
@@ -788,6 +815,10 @@ pub struct Evidence {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[map(default)]
     pub prior: bool,
+    /// When what was found is dated before the Run was given its input, that date, as Unix
+    /// seconds. A mark for whoever decides: it changes nothing a finding counts for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub older_than_input: Option<f64>,
 }
 
 /// The interval a finding was collected over, as Unix seconds.
@@ -825,7 +856,19 @@ impl Evidence {
             run: None,
             collected: None,
             prior: false,
+            older_than_input: None,
         }
+    }
+
+    /// This finding marked against `run`'s input, when what was found is `dated` before the Run
+    /// was given it.
+    #[must_use]
+    pub fn dated(mut self, dated: Option<f64>, run: &RunRecord) -> Self {
+        self.older_than_input = dated.filter(|dated| {
+            run.input_given()
+                .is_some_and(|given| dated.floor() < given.floor())
+        });
+        self
     }
 
     /// This finding as read for the Run `run` over `from` to `to`.
@@ -1252,6 +1295,12 @@ impl RunRecord {
         !self.status.is_closed() && self.lease_expires >= now
     }
 
+    /// When a standing order's definition gave this Run its input, in Unix seconds: as the Run
+    /// was recorded. `None` for a Run no definition gave one.
+    pub fn input_given(&self) -> Option<f64> {
+        self.input.as_ref().and(self.opened_at)
+    }
+
     /// When the coverage this Run answers for begins, in Unix seconds: its window's start for a
     /// standing window, else when it was recorded. `None` when neither is known.
     pub fn coverage_start(&self) -> Option<f64> {
@@ -1330,6 +1379,7 @@ pub struct NewRun {
     restrictions: Option<Vec<Restriction>>,
     loadouts: Vec<RanLoadout>,
     pub(super) brief: Option<BriefGeneration>,
+    input: Option<RunInput>,
 }
 
 impl NewRun {
@@ -1360,6 +1410,7 @@ impl NewRun {
             restrictions: None,
             loadouts: Vec::new(),
             brief: None,
+            input: None,
         }
     }
 
@@ -1432,6 +1483,12 @@ impl NewRunBuilder {
     /// Records the catalog loadouts, and their revisions, the Run is handed at launch.
     pub fn loadouts(mut self, loadouts: Vec<RanLoadout>) -> Self {
         self.0.loadouts = loadouts;
+        self
+    }
+
+    /// Records what a standing order's definition gave the Run.
+    pub fn input(mut self, input: RunInput) -> Self {
+        self.0.input = Some(input);
         self
     }
 
@@ -1953,6 +2010,7 @@ pub(super) fn opened(new: NewRun, ttl: Duration, now: f64, term: u64) -> RunReco
         restrictions: new.restrictions,
         loadouts: new.loadouts,
         brief: new.brief,
+        input: new.input,
     }
 }
 

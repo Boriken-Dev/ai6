@@ -1350,8 +1350,9 @@ pub struct HarnessLimits {
     #[map(default = HarnessLimits::default().os_env)]
     pub os_env: Vec<String>,
     /// Seconds a request to list an MCP server's tools may take, from starting the server to its
-    /// last page; one that takes longer stops the server and answers with the reason. `none` waits
-    /// for as long as the server runs.
+    /// last page; one that takes longer stops the server and answers with the reason. It also
+    /// bounds each server's answer before a Run whose harness cannot say which servers attached.
+    /// `none` waits for as long as the server runs.
     #[schema(title = "Longest MCP tool listing")]
     #[map(default = HarnessLimits::default().mcp_tools_timeout)]
     pub mcp_tools_timeout: TimeLimit,

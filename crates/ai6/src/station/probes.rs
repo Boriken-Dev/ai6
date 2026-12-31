@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use crate::directorates::m::repository::{Address, redact, suggestion_of};
 use crate::directorates::registry::approvals::{ApprovalStatus, Decision};
 use crate::directorates::registry::runs::ProbeResult;
+use crate::station::issues::unix_of;
 
 /// What a probe found, and the line that says what it read.
 pub(crate) type Found = (ProbeResult, String);
@@ -414,6 +415,17 @@ pub(crate) fn file(work: &Path, relative: &str) -> Found {
     }
 }
 
+/// When a file [`file`] found was last written, in Unix seconds; `None` for a directory, whose
+/// time says nothing of its contents.
+pub(crate) fn file_dated(work: &Path, relative: &str) -> Option<f64> {
+    let meta = work.join(relative).metadata().ok()?;
+    let written = meta.is_file().then(|| meta.modified().ok()).flatten()?;
+    written
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|since| since.as_secs_f64())
+}
+
 /// A page or file at `url`, asked for with GET and its body left unread.
 pub(crate) fn artifact(url: &str, timeout: Duration) -> Found {
     if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -503,6 +515,20 @@ pub(crate) fn comment(item: &str, bodies: &[String], text: &str) -> Found {
             ),
         )
     }
+}
+
+/// When the newest of `comments`, each a body and its date, that carries `text` was written, in
+/// Unix seconds; `None` when none does, or one that does has no date that can be read.
+pub(crate) fn comment_dated<'a>(
+    comments: impl Iterator<Item = (&'a str, &'a str)>,
+    text: &str,
+) -> Option<f64> {
+    comments
+        .filter(|(body, _)| body.contains(text))
+        .map(|(_, at)| unix_of(at))
+        .collect::<Option<Vec<f64>>>()?
+        .into_iter()
+        .reduce(f64::max)
 }
 
 #[cfg(test)]
@@ -822,6 +848,44 @@ mod tests {
         });
         assert_eq!(slow, None);
         assert_eq!(within(Duration::from_secs(5), || 1), Some(1));
+    }
+
+    #[test]
+    fn a_comment_is_dated_by_the_newest_one_that_carries_the_text() {
+        let comments = [
+            ("shipped", "2026-11-01T10:00:00Z"),
+            ("shipped again", "2026-11-02T10:00:00+0700"),
+            ("other", "2026-11-05T10:00:00Z"),
+        ];
+        let dated = |text| comment_dated(comments.into_iter(), text);
+        assert_eq!(dated("shipped"), unix_of("2026-11-02T03:00:00Z"));
+        assert_eq!(dated("reverted"), None);
+        let undated = [
+            ("shipped", "2026-11-01T10:00:00Z"),
+            ("shipped", "yesterday"),
+        ];
+        assert_eq!(comment_dated(undated.into_iter(), "shipped"), None);
+    }
+
+    #[test]
+    fn a_file_is_dated_by_its_last_write_and_a_directory_is_not() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("docs")).unwrap();
+        let path = root.path().join("docs").join("report.md");
+        std::fs::write(&path, "x").unwrap();
+        let written = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(written)
+            .unwrap();
+        assert_eq!(
+            file_dated(root.path(), "docs/report.md"),
+            Some(1_700_000_000.0)
+        );
+        assert_eq!(file_dated(root.path(), "docs"), None);
+        assert_eq!(file_dated(root.path(), "docs/none.md"), None);
     }
 
     #[test]

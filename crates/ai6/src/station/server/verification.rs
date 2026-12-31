@@ -328,6 +328,10 @@ pub(super) struct Finding {
     pub(super) from: Owed,
     pub(super) status: Status,
     pub(super) detail: String,
+    /// The date of what was found, as Unix seconds, when it is before the Run was given its
+    /// input.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) older_than_input: Option<f64>,
 }
 
 /// What the Station found of each thing the run owes: the latest look read for this Run. A claim
@@ -344,6 +348,7 @@ pub(super) fn findings(record: &RunRecord) -> Vec<Finding> {
             let latest = record.evidence.iter().rev().find(|look| {
                 &look.deliverable == wanted && look.freshness(record).counts(wanted.accepts_prior)
             });
+            let older_than_input = latest.and_then(|look| look.older_than_input);
             let (status, detail) = match latest {
                 None => (Status::NotRead, String::new()),
                 Some(look) => (
@@ -360,6 +365,7 @@ pub(super) fn findings(record: &RunRecord) -> Vec<Finding> {
                 from,
                 status,
                 detail,
+                older_than_input,
             });
         }
     }
@@ -517,39 +523,39 @@ pub(super) fn probe_all(
         .safe_house
         .as_ref()
         .and_then(|house| house.branch.clone());
-    let (run, since) = reading_for(state, mission_id);
+    let record = reading_for(state, mission_id);
     deliverables
         .iter()
         .map(|deliverable| {
+            let mut dated = None;
             let (result, detail) = probe_one(
                 state,
                 mission,
                 deliverable,
                 (address.as_ref(), work.as_deref(), own_branch.as_deref()),
                 &limits,
+                &mut dated,
             );
             let at = state.clock.now() as f64;
             let found = Evidence::new(deliverable.clone(), result, detail, at);
-            match &run {
-                Some(run) => found.produced_by(run.clone(), since.unwrap_or(at).min(at), at),
+            match &record {
+                Some(run) => found
+                    .produced_by(
+                        run.id.clone(),
+                        run.coverage_start().unwrap_or(at).min(at),
+                        at,
+                    )
+                    .dated(dated, run),
                 None => found,
             }
         })
         .collect()
 }
 
-/// The Run the Mission's probes read for, and when the coverage that Run answers for begins.
-fn reading_for(state: &DaemonState, mission_id: &str) -> (Option<String>, Option<f64>) {
-    let Some(hold) = run_hold(state, mission_id) else {
-        return (None, None);
-    };
-    let since = state
-        .intake
-        .run(&hold.id)
-        .ok()
-        .flatten()
-        .and_then(|record| record.coverage_start());
-    (Some(hold.id), since)
+/// The record of the Run the Mission's probes read for.
+fn reading_for(state: &DaemonState, mission_id: &str) -> Option<RunRecord> {
+    let hold = run_hold(state, mission_id)?;
+    state.intake.run(&hold.id).ok().flatten()
 }
 
 fn probe_one(
@@ -562,6 +568,7 @@ fn probe_one(
         Option<&str>,
     ),
     limits: &crate::station::limits::ProbeLimits,
+    dated: &mut Option<f64>,
 ) -> (ProbeResult, String) {
     let unprobed = |why: &str| (ProbeResult::Unprobed, why.to_owned());
     let target = deliverable.target.as_deref();
@@ -600,10 +607,20 @@ fn probe_one(
                 return unprobed("the work is not on this Station's disk");
             };
             let (work, relative) = (work.to_path_buf(), target.unwrap_or_default().to_owned());
-            probes::within(limits.file_timeout.0, move || {
-                probes::file(&work, &relative)
-            })
-            .unwrap_or_else(|| timed_out(limits.file_timeout.0))
+            let looked = probes::within(limits.file_timeout.0, move || {
+                let found = probes::file(&work, &relative);
+                let written = (found.0 == ProbeResult::Found)
+                    .then(|| probes::file_dated(&work, &relative))
+                    .flatten();
+                (found, written)
+            });
+            match looked {
+                Some((found, written)) => {
+                    *dated = written;
+                    found
+                }
+                None => timed_out(limits.file_timeout.0),
+            }
         }
         DeliverableKind::Artifact => {
             probes::artifact(target.unwrap_or_default(), limits.http_timeout.0)
@@ -628,7 +645,9 @@ fn probe_one(
                 ),
             }
         }
-        DeliverableKind::Comment => comment(state, mission, target.unwrap_or_default(), limits),
+        DeliverableKind::Comment => {
+            comment(state, mission, target.unwrap_or_default(), limits, dated)
+        }
     }
 }
 
@@ -646,6 +665,7 @@ fn comment(
     mission: &Mission,
     text: &str,
     limits: &crate::station::limits::ProbeLimits,
+    dated: &mut Option<f64>,
 ) -> (ProbeResult, String) {
     let Some(operation) = mission.operation_id.clone() else {
         return (
@@ -703,6 +723,13 @@ fn comment(
             Some(answer) => match answer.error.filter(|_| answer.item.is_none()) {
                 Some(error) => (ProbeResult::Failed, error),
                 None => {
+                    *dated = probes::comment_dated(
+                        answer
+                            .comments
+                            .iter()
+                            .map(|comment| (comment.body.as_str(), comment.at.as_str())),
+                        text,
+                    );
                     let bodies: Vec<String> = answer.comments.into_iter().map(|c| c.body).collect();
                     probes::comment(&name, &bodies, text)
                 }
@@ -870,11 +897,14 @@ fn report_readback(state: &DaemonState, mission: &Mission, attempt: &str, eviden
                 },
             );
             format!(
-                "{}: {} ({}; {from}{})",
+                "{}: {} ({}; {from}{}{})",
                 found.deliverable,
                 ai6_diptel::word_of(&found.result),
                 found.detail,
                 if found.prior { ", prior" } else { "" },
+                found.older_than_input.map_or_else(String::new, |dated| {
+                    format!(", older than the Run's input: dated {dated:.0}")
+                }),
             )
         })
         .collect::<Vec<_>>()
@@ -1012,6 +1042,7 @@ mod tests {
     use super::*;
     use crate::directorates::m::identity::MissionId;
     use crate::directorates::m::scorecard::{self, Judgment};
+    use crate::directorates::registry::brief_data::{LeaseMeta, OriginSweep, SleeperOrigin};
     use crate::directorates::registry::runs::OutcomeVerdict;
     use crate::directorates::registry::runs::ResultState;
 
@@ -1267,6 +1298,112 @@ mod tests {
             reports.is_empty(),
             "a Report nobody can act on was opened: {reports:?}"
         );
+        stop(&state);
+    }
+
+    /// Starts the Mission of a brief a standing order queued from `definition` and waits for its
+    /// Run to be verified.
+    async fn verifying_from(state: &DaemonState, name: &str, definition: Option<&str>) -> String {
+        let mission_id = mission_for(state, name, "shipper");
+        let mut brief = super::super::placement_tests::pinned_brief(&mission_id, &[]);
+        brief.data.sleeper = Some(SleeperOrigin {
+            operation: "G".to_owned(),
+            name: "daily".to_owned(),
+            window: "20261202T0300Z".to_owned(),
+            manual: None,
+            event: None,
+            standing: false,
+            resume: false,
+            definition: definition.map(str::to_owned),
+            sweep: Some(OriginSweep {
+                source: "tracker".to_owned(),
+                listed: 2,
+                left_out: 0,
+                through: None,
+            }),
+        });
+        state.intake.submit_brief(&brief).unwrap();
+        state
+            .intake
+            .claim_with_lease(
+                Some(mission_id.as_str()),
+                &state.station_id,
+                Duration::from_secs(600),
+                LeaseMeta::mission(&mission_id),
+            )
+            .unwrap()
+            .expect("the brief is claimed");
+        start_mission_by_id(state, &mission_id).await;
+        wait_for_verifying(state, &mission_id).await;
+        while is_probing(&run_hold(state, &mission_id).unwrap().id) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        mission_id
+    }
+
+    /// Writes `out.txt` in the Mission's working directory as last written at `at`, probes, and
+    /// answers what was found of it.
+    fn probed_file(state: &DaemonState, mission_id: &str, at: f64) -> (Evidence, Finding) {
+        let manifest = state.missions.lock().unwrap().operation(mission_id);
+        let path = Path::new(&manifest.unwrap().working_directory).join("out.txt");
+        std::fs::write(&path, "done").unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs_f64(at))
+            .unwrap();
+        probe_and_record(state, mission_id).unwrap();
+        let record = latest(state, mission_id);
+        let is_file = |name: &str| name == "file:out.txt";
+        let evidence = record
+            .evidence
+            .iter()
+            .rev()
+            .find(|look| is_file(&look.deliverable.to_string()))
+            .unwrap()
+            .clone();
+        let finding = findings(&record)
+            .into_iter()
+            .find(|finding| is_file(&finding.deliverable))
+            .unwrap();
+        (evidence, finding)
+    }
+
+    #[tokio::test]
+    async fn a_file_written_before_a_standing_runs_input_is_marked_older_and_counts_as_before() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", AGENTS);
+        let mission_id = verifying_from(&state, "input", Some("d1")).await;
+        let record = latest(&state, &mission_id);
+        let input = record
+            .input
+            .clone()
+            .expect("the Run keeps what it was given");
+        assert_eq!(input.definition, "d1");
+        assert_eq!(input.sweep.map(|sweep| sweep.listed), Some(2));
+        let given = record.input_given().unwrap().floor();
+
+        let (evidence, finding) = probed_file(&state, &mission_id, given - 1_000.0);
+        assert_eq!(evidence.older_than_input, Some(given - 1_000.0));
+        assert_eq!(finding.older_than_input, Some(given - 1_000.0));
+        assert_eq!(finding.status, Status::Found, "a mark, not a refusal");
+
+        let (evidence, finding) = probed_file(&state, &mission_id, given + 5.0);
+        assert_eq!(evidence.older_than_input, None);
+        assert_eq!(finding.older_than_input, None);
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn a_run_no_definition_gave_its_input_marks_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", AGENTS);
+        let mission_id = verifying_from(&state, "no-definition", None).await;
+        assert_eq!(latest(&state, &mission_id).input, None);
+        let (evidence, _) = probed_file(&state, &mission_id, 1_000_000.0);
+        assert_eq!(evidence.result, ProbeResult::Found);
+        assert_eq!(evidence.older_than_input, None);
         stop(&state);
     }
 

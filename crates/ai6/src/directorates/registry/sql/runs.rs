@@ -28,11 +28,11 @@ use crate::directorates::registry::accounts::AccountRef;
 use crate::directorates::registry::limits::RunLimits;
 use crate::directorates::registry::runs::{
     BriefGeneration, Evidence, FinalReport, Judging, MissionVerdict, NewRun, OutcomeVerdict,
-    RanLoadout, RanOn, RunEnd, RunError, RunLaunch, RunQuery, RunRecord, RunResult, RunStart,
-    RunStatus, RunStore, RunUpdate, apply_fenced, apply_probe_request, apply_recommendation,
-    apply_verdict, check_brief, judged_run, latest, lose, merged_exposure, opened, parse_run,
-    same_run, settle_results, take, validate_final_report, validate_new_run, validate_run_id,
-    validate_verdict,
+    RanLoadout, RanOn, RunEnd, RunError, RunInput, RunLaunch, RunQuery, RunRecord, RunResult,
+    RunStart, RunStatus, RunStore, RunUpdate, apply_fenced, apply_probe_request,
+    apply_recommendation, apply_verdict, check_brief, judged_run, latest, lose, merged_exposure,
+    opened, parse_run, same_run, settle_results, take, validate_final_report, validate_new_run,
+    validate_run_id, validate_verdict,
 };
 use crate::directorates::registry::store::{invalid_data, validate_station_id};
 
@@ -96,6 +96,7 @@ pub(super) struct RunRow {
     #[map(with = listed)]
     loadouts: Vec<RanLoadout>,
     brief: Option<BriefGeneration>,
+    input: Option<RunInput>,
 }
 
 /// A [`RunResult`]; `state` is the word, which another build may have written.
@@ -289,6 +290,7 @@ impl RunRow {
             restrictions: record.restrictions,
             loadouts: record.loadouts,
             brief: record.brief,
+            input: record.input,
         })
     }
 }
@@ -409,6 +411,7 @@ impl From<RunRow> for RunRecord {
             restrictions: row.restrictions,
             loadouts: row.loadouts,
             brief: row.brief,
+            input: row.input,
         }
     }
 }

@@ -667,6 +667,7 @@ mod tests {
             derived: Vec::new(),
             claimed: Vec::new(),
             evidence: Vec::new(),
+            input: None,
             probe_requested: None,
             comments_through: None,
             compacted_to: None,
