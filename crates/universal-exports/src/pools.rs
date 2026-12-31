@@ -180,6 +180,8 @@ pub struct BoardAccount {
     pub priority: i64,
     /// The most Runs that may use its login at once: the least any account over the login sets.
     pub max_concurrent: Option<usize>,
+    /// It is switched off: it takes no new Run.
+    pub off: bool,
     /// Labels configured for it.
     pub labels: BTreeMap<String, String>,
     /// This Operation's Runs using it now.
@@ -319,6 +321,7 @@ fn entry(
         notices,
         priority: profile.as_ref().map_or(0, |p| p.priority),
         max_concurrent,
+        off: profile.as_ref().is_some_and(|p| p.off),
         labels: profile.map(|p| p.labels).unwrap_or_default(),
     }
 }
@@ -1008,6 +1011,7 @@ mod tests {
         assert_eq!(accounts[0]["active"], serde_json::json!([]));
         assert_eq!(accounts[0]["other_runs"], 1);
         assert_eq!(accounts[0]["max_concurrent"], 1);
+        assert_eq!(accounts[0]["off"], false);
         assert_eq!(accounts[0]["limited_until"], now + 600.0);
         let text = shown.to_string();
         for hidden in ["SECRET", "beta", "late", login] {
@@ -1098,6 +1102,7 @@ mod tests {
                 "limited_until",
                 "login",
                 "max_concurrent",
+                "off",
                 "other_runs",
                 "pool",
                 "priority",

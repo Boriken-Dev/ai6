@@ -2353,7 +2353,7 @@ impl Placement { pub fn best(&self) -> Option<&PlacementChoice>; }
 pub fn place(policy: &OperationPolicy, request: &PlacementRequest, stations: &[StationFacts]) -> Placement;
 /// Rules `agent` out everywhere while no account of its `pools` has room: "no account with
 /// headroom in pools a, b; the first limit resets at T (Unix seconds)" (`frees_at`), else
-/// "…; each account is limited or at its max_concurrent". Intake keeps the brief queued.
+/// "…; each account is limited, switched off or at its max_concurrent". Intake keeps the brief queued.
 pub fn no_account_headroom(agent: &str, pools: &[String], frees_at: Option<f64>) -> PlacementRejection;
 ```
 
@@ -4324,7 +4324,7 @@ pub struct AccountUse { pub mission: String, pub account: Option<AccountRef>, pu
 impl QuotaWindow { pub fn new(name, observed_at: f64) -> Self; .used_permille(u16) .resets_at(f64) .status(s);
     pub fn use_at(&self, now: f64, unknown: u16) -> u16 }   // 0 once reset; `unknown` when no figure
 #[non_exhaustive] pub struct AccountProfile { pub handler: String, pub kind: String,
-    pub operations: Vec<String>, pub priority: i64, pub max_concurrent: Option<usize>,
+    pub operations: Vec<String>, pub priority: i64, pub max_concurrent: Option<usize>, pub off: bool,
     pub labels: BTreeMap<String, String>,   // never a secret name or directory
     pub login: Option<String> }   // a digest that names the login it leads to; accounts that name one share its limit, windows and max_concurrent.
                                   // Not serialized: the Registry keeps it beside the record (`ai6_rec_account_logins`, or `<account>.logins`)
@@ -4348,7 +4348,7 @@ impl AccountState { pub fn new(AccountRef) -> Self;
     pub fn runs_on_login(&self, now) -> usize;   // its live claims and those of the others over its login
     pub fn login_cap(&self, own: Option<usize>) -> Option<usize>;   // the least of `own` and the others' max_concurrent
     pub fn is_limited(&self, now) -> bool; pub fn highest_use(&self, now, unknown: u16) -> u16; pub fn tokens_on_day(&self, now: i64) -> u64 }
-pub struct AccountCandidate { pub account: String, pub priority: i64, pub max_concurrent: Option<usize>, pub sealed_login: bool }
+pub struct AccountCandidate { pub account: String, pub priority: i64, pub max_concurrent: Option<usize>, pub off: bool, pub sealed_login: bool }
 pub struct AccountClaimRequest;   // ::new(&AccountPool, station, mission, ttl) .prefer(account) .excluding(account) .only(account)
                                   //   .operation(Option<String>) .in_use() (the first candidate, room or not)
                                   //   .unknown_use(permille) (default 500, [accounts] unknown_use_permille)
@@ -6004,7 +6004,7 @@ pub static CREDENTIAL_VARIABLES: LazyLock<Vec<String>>;   // the providers' secr
 #[non_exhaustive] pub enum PoolStrategy { Headroom /* default */, RoundRobin, Priority }   // ToValue/FromValue: "headroom" | "round_robin" | "priority"; From<PoolStrategy> for coqui_acp_pool::Strategy
 pub enum OneOrInOrder<T> { One(T), InOrder(Vec<T>) }   // a `strategy` or `balance` as written: a name, or a list applied in order; .as_slice()
 pub fn check_strategies(strategies: &[PoolStrategy]) -> Result<(), String>;   // none twice, RoundRobin only alone or last; empty (the default) passes
-pub struct Account;   // Account::new(name, kind) .secret(name) .dir(path) .env(var) .priority(i64) .max_concurrent(n) .label(k, v)
+pub struct Account;   // Account::new(name, kind) .secret(name) .dir(path) .env(var) .priority(i64) .max_concurrent(n) .switched_off() .label(k, v); is_off()
                       // Account::from_provider(name, ProvidedAccount): a kind an account provider defines
                       // HarnessLogin only: .files(paths in a home) .renew_command(argv) .renew_env(k, v)
 impl Account { pub fn name(&self) -> &str; pub fn kind(&self) -> AccountKind;
@@ -6357,7 +6357,7 @@ Loadouts use strict `[loadout.<id>]`, `[sandbox.<name>]`, `[mcp.<name>]`,
 provider's fields flat beside them, refused for a built-in that does not take them), `[secret_provider.<name>]`
 (`provider`, a loaded provider, and its settings flat; a built-in's name is refused) and `[pool.<id>]` (`handler`, `operations`, `strategy`,
 `login_command`, accounts `[pool.<id>.account.<name>]` with `kind`, `secret`, `dir`, `env`,
-`priority`, `max_concurrent`, `labels`) and `[overlay.<name>]` (exactly one of `source`, an
+`priority`, `max_concurrent`, `off`, `labels`) and `[overlay.<name>]` (exactly one of `source`, an
 AOS source string, and `path`; `pin`, a `sha256:` digest; `secrets`, names) TOML tables; a
 loadout's `overlays` names records of the same document, each identity once. A document needs a
 loadout, a pool, a secret or an overlay. Parsing is bounded to one MiB, denies unknown

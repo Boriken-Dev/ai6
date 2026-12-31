@@ -6850,6 +6850,7 @@ pub fn ai6::Account::dir(self, impl core::convert::Into<std::path::PathBuf>) -> 
 pub fn ai6::Account::env(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::Account::files(self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> Self
 pub fn ai6::Account::from_provider(impl core::convert::Into<alloc::string::String>, ai6::ProvidedAccount) -> Self
+pub fn ai6::Account::is_off(&self) -> bool
 pub fn ai6::Account::keeps_login_files(&self) -> bool
 pub fn ai6::Account::kind(&self) -> ai6::AccountKind
 pub fn ai6::Account::kind_id(&self) -> &str
@@ -6874,6 +6875,7 @@ pub fn ai6::Account::secret(self, impl core::convert::Into<alloc::string::String
 pub fn ai6::Account::secret_name(&self) -> core::option::Option<&str>
 pub fn ai6::Account::secret_names(&self) -> alloc::vec::Vec<&str>
 pub fn ai6::Account::signs_in(&self) -> bool
+pub fn ai6::Account::switched_off(self) -> Self
 pub fn ai6::Account::variable(&self, &str) -> core::option::Option<alloc::string::String>
 pub fn ai6::Account::variable_override(&self) -> core::option::Option<&str>
 pub struct ai6::directorates::q::AccountPool
@@ -7167,6 +7169,7 @@ pub ai6::directorates::registry::accounts::AccountBook::now: f64
 pub struct ai6::directorates::registry::accounts::AccountCandidate
 pub ai6::directorates::registry::accounts::AccountCandidate::account: alloc::string::String
 pub ai6::directorates::registry::accounts::AccountCandidate::max_concurrent: core::option::Option<usize>
+pub ai6::directorates::registry::accounts::AccountCandidate::off: bool
 pub ai6::directorates::registry::accounts::AccountCandidate::priority: i64
 pub ai6::directorates::registry::accounts::AccountCandidate::sealed_login: bool
 #[non_exhaustive] pub struct ai6::directorates::registry::accounts::AccountClaim
@@ -7193,6 +7196,7 @@ pub ai6::directorates::registry::accounts::AccountProfile::labels: alloc::collec
 pub ai6::directorates::registry::accounts::AccountProfile::login: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::accounts::AccountProfile::max_concurrent: core::option::Option<usize>
 pub ai6::directorates::registry::accounts::AccountProfile::notices: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::registry::accounts::AccountProfile::off: bool
 pub ai6::directorates::registry::accounts::AccountProfile::operations: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::accounts::AccountProfile::priority: i64
 pub ai6::directorates::registry::accounts::AccountProfile::provider: core::option::Option<alloc::string::String>
@@ -21717,6 +21721,7 @@ pub fn ai6::Account::dir(self, impl core::convert::Into<std::path::PathBuf>) -> 
 pub fn ai6::Account::env(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::Account::files(self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> Self
 pub fn ai6::Account::from_provider(impl core::convert::Into<alloc::string::String>, ai6::ProvidedAccount) -> Self
+pub fn ai6::Account::is_off(&self) -> bool
 pub fn ai6::Account::keeps_login_files(&self) -> bool
 pub fn ai6::Account::kind(&self) -> ai6::AccountKind
 pub fn ai6::Account::kind_id(&self) -> &str
@@ -21741,6 +21746,7 @@ pub fn ai6::Account::secret(self, impl core::convert::Into<alloc::string::String
 pub fn ai6::Account::secret_name(&self) -> core::option::Option<&str>
 pub fn ai6::Account::secret_names(&self) -> alloc::vec::Vec<&str>
 pub fn ai6::Account::signs_in(&self) -> bool
+pub fn ai6::Account::switched_off(self) -> Self
 pub fn ai6::Account::variable(&self, &str) -> core::option::Option<alloc::string::String>
 pub fn ai6::Account::variable_override(&self) -> core::option::Option<&str>
 #[non_exhaustive] pub struct ai6::AccountBook
@@ -21749,6 +21755,7 @@ pub ai6::AccountBook::now: f64
 pub struct ai6::AccountCandidate
 pub ai6::AccountCandidate::account: alloc::string::String
 pub ai6::AccountCandidate::max_concurrent: core::option::Option<usize>
+pub ai6::AccountCandidate::off: bool
 pub ai6::AccountCandidate::priority: i64
 pub ai6::AccountCandidate::sealed_login: bool
 #[non_exhaustive] pub struct ai6::AccountClaim
@@ -21816,6 +21823,7 @@ pub ai6::AccountProfile::labels: alloc::collections::btree::map::BTreeMap<alloc:
 pub ai6::AccountProfile::login: core::option::Option<alloc::string::String>
 pub ai6::AccountProfile::max_concurrent: core::option::Option<usize>
 pub ai6::AccountProfile::notices: alloc::vec::Vec<alloc::string::String>
+pub ai6::AccountProfile::off: bool
 pub ai6::AccountProfile::operations: alloc::vec::Vec<alloc::string::String>
 pub ai6::AccountProfile::priority: i64
 pub ai6::AccountProfile::provider: core::option::Option<alloc::string::String>

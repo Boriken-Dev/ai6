@@ -343,6 +343,7 @@ pub struct Account {
     env: Option<String>,
     priority: i64,
     max_concurrent: Option<usize>,
+    off: bool,
     labels: BTreeMap<String, String>,
     files: Vec<String>,
     renew_command: Vec<String>,
@@ -365,6 +366,7 @@ impl Account {
             env: None,
             priority: 0,
             max_concurrent: None,
+            off: false,
             labels: BTreeMap::new(),
             files: Vec::new(),
             renew_command: Vec::new(),
@@ -449,6 +451,14 @@ impl Account {
         self
     }
 
+    /// Switches the account off: it takes no new Run. One already on it goes on, and its login is still
+    /// renewed.
+    #[must_use]
+    pub fn switched_off(mut self) -> Self {
+        self.off = true;
+        self
+    }
+
     /// Adds a label shown with the account.
     #[must_use]
     pub fn label(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
@@ -523,6 +533,11 @@ impl Account {
     /// The concurrency limit across every Station, if any.
     pub fn concurrency(&self) -> Option<usize> {
         self.max_concurrent
+    }
+
+    /// Whether the account is switched off, so that it takes no new Run.
+    pub fn is_off(&self) -> bool {
+        self.off
     }
 
     /// The account's labels.

@@ -561,6 +561,10 @@ pub(crate) struct AccountForm {
     /// Runs that may use it at once.
     #[schema(title = "Most at once")]
     max_concurrent: Option<u64>,
+    /// Takes no new Run while set. A Run already on it goes on, and its login is still renewed.
+    #[schema(title = "Switched off")]
+    #[map(default)]
+    off: bool,
     /// Labels a route or Operation may ask for.
     #[schema(title = "Labels", advanced)]
     #[map(default)]

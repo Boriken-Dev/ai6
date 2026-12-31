@@ -396,6 +396,7 @@ pub(super) fn before_claim(state: &DaemonState, pools: &[&AccountPool]) {
         .iter()
         .flat_map(|pool| {
             pool.accounts()
+                .filter(|account| !account.is_off())
                 .map(|account| AccountRef::new(pool.id(), account.name()))
         })
         .collect();
@@ -903,6 +904,7 @@ mod tests {
             operations: vec!["G".to_owned()],
             priority: 0,
             max_concurrent: None,
+            off: false,
             labels: BTreeMap::new(),
             sealed_login: false,
             login: None,

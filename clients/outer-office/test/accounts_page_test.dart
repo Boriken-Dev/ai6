@@ -402,6 +402,17 @@ void main() {
     });
   });
 
+  testWidgets('a login is turned off from its menu', (tester) async {
+    final gateway = await open(tester);
+    await choose(tester, 'login-menu-team/alpha', 'Turn off');
+    final write = gateway.writes.single;
+    expect(write.url.path, '/v1/user/roster/pools/team');
+    expect(jsonDecode(write.body)['account']['alpha'], {
+      'kind': 'harness-login',
+      'off': true,
+    });
+  });
+
   testWidgets('a pool is renamed and removed from its menu', (tester) async {
     final gateway = await open(tester, at: '/pools?tab=pools');
     await choose(tester, 'pool-menu-team', 'Rename');

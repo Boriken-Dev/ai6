@@ -352,8 +352,8 @@ fn pool_states(pool: &AccountPool, states: &[AccountState]) -> BTreeMap<String, 
         .collect()
 }
 
-/// When the first of `pools`' accounts comes back from its limit, if every account is
-/// limited; `None` when one is merely at its `max_concurrent`.
+/// When the first of `pools`' accounts comes back from its limit, if every account that is not
+/// switched off is limited; `None` when one is merely at its `max_concurrent`.
 pub(super) fn frees_at(pools: &[&AccountPool], states: &[AccountState], now: f64) -> Option<f64> {
     frees_first(pools, states, now).map(|(at, _)| at)
 }
@@ -367,7 +367,7 @@ pub(in super::super) fn frees_first(
     let mut earliest: Option<(f64, String)> = None;
     for pool in pools {
         let by_name = pool_states(pool, states);
-        for account in pool.accounts() {
+        for account in pool.accounts().filter(|account| !account.is_off()) {
             let until = by_name
                 .get(account.name())
                 .and_then(|state| state.out_until(now))?;

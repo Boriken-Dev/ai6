@@ -1211,8 +1211,8 @@ pub(crate) fn execution_choice(
 }
 
 /// Rules `agent` out everywhere while none of its account `pools` has an account with room:
-/// each is limited by its provider or at its `max_concurrent`. `frees_at` (Unix seconds) is
-/// the earliest reset, when every account is limited.
+/// each is limited by its provider, switched off or at its `max_concurrent`. `frees_at` (Unix seconds) is
+/// the earliest reset, when every account that is on is limited.
 pub fn no_account_headroom(
     agent: &str,
     pools: &[String],
@@ -1221,7 +1221,7 @@ pub fn no_account_headroom(
     let mut reason = format!("no account with headroom in pools {}", pools.join(", "));
     match frees_at {
         Some(at) => reason.push_str(&format!("; the first limit resets at {}", moment(at))),
-        None => reason.push_str("; each account is limited or at its max_concurrent"),
+        None => reason.push_str("; each account is limited, switched off or at its max_concurrent"),
     }
     PlacementRejection {
         station: None,
@@ -1250,7 +1250,7 @@ mod tests {
         assert!(
             no_account_headroom("007", &pools[..1], None)
                 .reason
-                .ends_with("each account is limited or at its max_concurrent")
+                .ends_with("each account is limited, switched off or at its max_concurrent")
         );
     }
 

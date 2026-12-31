@@ -5948,6 +5948,9 @@ struct PoolAccount {
     account: String,
     kind: String,
     max_concurrent: Option<usize>,
+    /// It takes no new Run.
+    #[serde(default)]
+    off: bool,
     active: Vec<BoardClaim>,
     #[serde(default)]
     other_runs: usize,
@@ -6489,6 +6492,11 @@ fn print_pools(board: &PoolBoard, now: f64) {
         let runs = match account.max_concurrent {
             Some(max) => format!("{using}/{max}"),
             None => using.to_string(),
+        };
+        let runs = if account.off {
+            format!("{runs} (off)")
+        } else {
+            runs
         };
         let windows = account
             .windows

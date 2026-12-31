@@ -359,6 +359,7 @@ pub universal_exports::BoardAccount::limited_until: core::option::Option<f64>
 pub universal_exports::BoardAccount::login: core::option::Option<universal_exports::BoardLogin>
 pub universal_exports::BoardAccount::max_concurrent: core::option::Option<usize>
 pub universal_exports::BoardAccount::notices: alloc::vec::Vec<alloc::string::String>
+pub universal_exports::BoardAccount::off: bool
 pub universal_exports::BoardAccount::other_runs: usize
 pub universal_exports::BoardAccount::pool: alloc::string::String
 pub universal_exports::BoardAccount::priority: i64

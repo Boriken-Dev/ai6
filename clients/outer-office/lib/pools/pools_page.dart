@@ -282,6 +282,7 @@ class PoolAccountSummary {
     required this.active,
     this.otherRuns = 0,
     this.maxConcurrent,
+    this.off = false,
     this.windows = const [],
     this.limitedUntil,
     this.tokensToday = 0,
@@ -313,6 +314,9 @@ class PoolAccountSummary {
   /// How many Runs of other Operations use it now.
   final int otherRuns;
   final int? maxConcurrent;
+
+  /// Whether a person switched it off: it takes no new Run.
+  final bool off;
   final List<QuotaWindowSummary> windows;
 
   /// Unix seconds, while its provider refuses work.
@@ -339,6 +343,7 @@ class PoolAccountSummary {
         ],
         otherRuns: json['other_runs'] as int? ?? 0,
         maxConcurrent: json['max_concurrent'] as int?,
+        off: json['off'] as bool? ?? false,
         priority: json['priority'] as int? ?? 0,
         notices: [...?(json['notices'] as List<dynamic>?)?.cast<String>()],
         windows: [
@@ -398,6 +403,8 @@ class PoolAccountSummary {
     null => false,
   };
 
+  String? get offLabel => off ? 'Off: takes no new Run' : null;
+
   /// When it comes back, or that the limit ended: a time that has passed is not "back in" any
   /// more.
   String? get limitedLabel => switch (limitedUntil) {
@@ -414,6 +421,7 @@ class PoolAccountSummary {
 /// no place draws a sign that says other than the words beside it.
 enum PoolAccountState {
   needsPerson('Needs a person', Icons.warning_amber),
+  off('Off', Icons.pause_circle_outline),
   limited('Limited', Icons.hourglass_bottom),
   ready(null, Icons.check_circle_outline);
 
@@ -423,16 +431,19 @@ enum PoolAccountState {
   final String? word;
   final IconData icon;
 
-  /// A login that needs a person says so whether or not the account is also limited.
+  /// A login that needs a person says so whether or not the account is also off or limited.
   static PoolAccountState of(PoolAccountSummary account) =>
       account.needsPerson != null
       ? needsPerson
+      : account.off
+      ? off
       : account.isLimited
       ? limited
       : ready;
 
   Color color(OoTokens tokens) => switch (this) {
     needsPerson => tokens.warning,
+    off => tokens.muted,
     limited => tokens.danger,
     ready => tokens.success,
   };
@@ -580,11 +591,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
     final service = _serviceOf(account);
     final may = _offers.pool(account.pool)?.mayAdd ?? false;
     if (!may || service == null) return null;
-    return (
-      service: service.id,
-      pool: account.pool,
-      account: account.account,
-    );
+    return (service: service.id, pool: account.pool, account: account.account);
   }
 
   OfferedService? _serviceOf(PoolAccountSummary account) =>
@@ -822,6 +829,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
       sign: _accountSign(context, account),
       wrong: switch (state) {
         PoolAccountState.ready => null,
+        PoolAccountState.off => account.offLabel,
         PoolAccountState.limited => account.limitedLabel,
         PoolAccountState.needsPerson => account.needsPersonLabel,
       },
@@ -1095,6 +1103,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
                 if (account.windows.isNotEmpty)
                   account.windows.map((window) => window.label).join(', '),
                 '${account.tokensToday} tokens today',
+                ?account.offLabel,
                 ?account.limitedLabel,
               ].join(' · '),
             ),

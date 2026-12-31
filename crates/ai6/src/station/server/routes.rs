@@ -582,7 +582,11 @@ pub(super) fn has_another_way(
         return false;
     };
     let pools = ids.iter().filter_map(|id| catalog.pool(id));
-    pools.map(|pool| pool.accounts().count()).sum::<usize>() > 1
+    pools
+        .flat_map(|pool| pool.accounts())
+        .filter(|account| !account.is_off())
+        .count()
+        > 1
 }
 
 /// The routes whose start failed for a queued Mission, so its next try takes another. A failure

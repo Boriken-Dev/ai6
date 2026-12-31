@@ -9089,6 +9089,12 @@
                 "title": "Most at once",
                 "description": "Runs that may use it at once."
               },
+              "off": {
+                "type": "boolean",
+                "title": "Switched off",
+                "description": "Takes no new Run while set. A Run already on it goes on, and its login is still renewed.",
+                "default": false
+              },
               "labels": {
                 "type": "object",
                 "additionalProperties": {

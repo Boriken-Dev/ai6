@@ -586,6 +586,7 @@ String poolAccountLine(PoolAccountSummary account) => [
   account.account,
   account.runs,
   for (final window in account.windows) window.label,
+  ?account.offLabel,
   ?account.limitedLabel,
   ?account.needsPersonLabel,
 ].join(' · ');

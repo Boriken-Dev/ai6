@@ -142,6 +142,7 @@ mod tests {
             operations: vec!["G".to_owned()],
             priority: 0,
             max_concurrent: None,
+            off: false,
             labels: BTreeMap::new(),
             sealed_login: false,
             login: None,
