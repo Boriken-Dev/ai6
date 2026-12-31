@@ -16664,6 +16664,8 @@ pub ai6::station::limits::LedgerSettings::batch_wait: ai6::bounds::Seconds
 pub ai6::station::limits::LedgerSettings::bytes_per_token: u32
 pub ai6::station::limits::LedgerSettings::compact_first: bool
 pub ai6::station::limits::LedgerSettings::held_lines: ai6_api::limit::Limit
+pub ai6::station::limits::LedgerSettings::join_bytes: ai6_api::limit::Limit
+pub ai6::station::limits::LedgerSettings::join_wait: ai6::bounds::Seconds
 pub ai6::station::limits::LedgerSettings::keep: bool
 pub ai6::station::limits::LedgerSettings::redact_issued_secrets: bool
 pub ai6::station::limits::LedgerSettings::seed_bytes: ai6_api::limit::Limit
@@ -17119,6 +17121,8 @@ pub fn ai6::station::limits::LedgerSettingsSetters::batch_wait(self, impl core::
 pub fn ai6::station::limits::LedgerSettingsSetters::bytes_per_token(self, u32) -> Self
 pub fn ai6::station::limits::LedgerSettingsSetters::compact_first(self, bool) -> Self
 pub fn ai6::station::limits::LedgerSettingsSetters::held_lines(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
+pub fn ai6::station::limits::LedgerSettingsSetters::join_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
+pub fn ai6::station::limits::LedgerSettingsSetters::join_wait(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::LedgerSettingsSetters::keep(self, bool) -> Self
 pub fn ai6::station::limits::LedgerSettingsSetters::redact_issued_secrets(self, bool) -> Self
 pub fn ai6::station::limits::LedgerSettingsSetters::seed_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self

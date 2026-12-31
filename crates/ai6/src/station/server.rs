@@ -1138,6 +1138,10 @@ where
     };
     let _ = tokio::time::timeout(shutdown_wait, drain).await;
     let _ = tokio::time::timeout(shutdown_wait, charges::close_all(&state)).await;
+    // What a Run that did not end in time had said is still held.
+    let stopped = state.clone();
+    let written = tokio::task::spawn_blocking(move || stopped.ledgers.write_all(&stopped));
+    let _ = tokio::time::timeout(shutdown_wait, written).await;
     served.map_err(io::Error::other)
 }
 

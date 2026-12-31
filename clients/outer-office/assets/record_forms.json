@@ -16995,6 +16995,36 @@
               "description": "Seconds the oldest gathered line waits before the batch is written.",
               "default": 2.0
             },
+            "join_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest wait to join an answer's pieces",
+              "description": "Seconds a piece of an answer is held for the pieces after it, which join it in one ledger line; a Station killed mid-turn loses what it holds. Whatever else the Run does writes the line first. `0` writes each piece as it arrives. People attached to the Run are sent every piece at once, whatever this says.",
+              "default": 2.0
+            },
+            "join_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Longest joined answer line",
+              "description": "Bytes of an answer's joined pieces past which the line is written at once, however short they waited. `0` gives each piece its own line, written with the batch as any other; `none` leaves it to the wait and to `[registry.limits.ledgers] line_bytes`, half of which a joined line never passes.",
+              "default": 16384,
+              "x-null-reads-as": "none"
+            },
             "redact_issued_secrets": {
               "type": "boolean",
               "title": "Redact issued secrets in ledgers",
@@ -17115,6 +17145,8 @@
             "keep": true,
             "batch_lines": 32,
             "batch_wait": 2.0,
+            "join_wait": 2.0,
+            "join_bytes": 16384,
             "redact_issued_secrets": true,
             "seed_bytes": 393216,
             "seed_new_runs": true,

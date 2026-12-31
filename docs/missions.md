@@ -1134,13 +1134,23 @@ line's `_meta` (`dev.coqui.ai6/run`) names the Run it belongs to. It is written 
 (`[ledger] batch_lines`, 32, or `batch_wait`, 2 seconds), so a Station killed mid-turn leaves the
 ledger up to its last batch, and a Station that takes the Mission up again continues it.
 
+The pieces an answer streams in are stored as one line. They are held up to `[ledger] join_wait`
+(1 second) or `join_bytes` (16 KiB), and anything else the Run does (a tool call, a permission,
+the end of a turn or of the Run) and a Station that stops write them first, so the order stays.
+The line's time is its first piece's. A Station killed mid-turn loses what it holds: at most
+`join_wait` of the answer, plus up to a second while the harness is silent. Only what is stored
+is joined: a person attached to the Run is sent each piece as it arrives, while what is read back
+from the ledger (a charge's earlier turns, the ledger view) has a piece once its line is written.
+
 A tool call is kept as the handler's event reports it, by the tool's name; its input stays in
 the harness's own context. A compaction the harness reports is a boundary line, with the summary
 when the handler's event carries one.
 
 The values of the secrets the Station issued to the Run (its environment, at least
 `[secrets] min_matched_bytes` long) are replaced in the ledger and the header records how many
-(`[ledger] redact_issued_secrets`, on), one that arrives across two pieces of an answer too.
+(`[ledger] redact_issued_secrets`, on), one that arrives across pieces of an answer too: they
+are joined before they are redacted, and an end that could begin a secret waits for what follows
+it.
 Turning it off keeps them as the Run saw them and the Station reports it at start. Nothing else is
 altered.
 
