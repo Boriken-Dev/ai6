@@ -1514,6 +1514,7 @@ fn record_adopted(
         runner: launch.runner,
         clearance: launch.clearance,
         overlays: launch.overlays,
+        history: None,
     };
     let mut missions = state
         .missions

@@ -104,6 +104,8 @@ pub(super) struct Harnessed {
     holds: Vec<&'static str>,
     /// What it was given of the charge's loadouts, to tell when one of them or a secret changed.
     secrets: ChargeSecrets,
+    /// The move to another account its opening made, for the logbook.
+    moved: Option<String>,
 }
 
 /// What an Agent runs as: its handler, model and effort, after its route is applied.
@@ -123,6 +125,7 @@ impl Harnessed {
             clearance: String::new(),
             holds: Vec::new(),
             secrets: ChargeSecrets::default(),
+            moved: None,
             usage: std::sync::Mutex::new(UsageTracker::default()),
         }
     }
@@ -496,7 +499,13 @@ fn open(
             loadouts: &charge.settings.loadouts,
             private: None,
         };
-        let (route, _) = routes::for_conversation(state, operation, &agent, None, &place)?;
+        // A resumed session stays on its route while that has room.
+        let earlier = previous
+            .as_ref()
+            .and_then(|_| accounts::session(state, &key))
+            .and_then(|session| session.route);
+        let (route, _) =
+            routes::for_conversation(state, operation, &agent, earlier.as_ref(), &place)?;
         agent = agent.on_route(&route.route);
         on = Some(route);
     }
@@ -722,6 +731,33 @@ fn open(
         Seat::Charge => format!("charge {scope}"),
         Seat::Triage => format!("charge {scope} triage"),
     };
+    // A session that goes on under another account is taken there first.
+    let holder = Holder {
+        id: &key,
+        operation,
+    };
+    let moved = match (&resume, accounts::session(state, &key)) {
+        (Some((_, run)), Some(left)) => accounts::follow(
+            state,
+            holder,
+            &handler,
+            &accounts::Left {
+                account: Some(&left.account),
+                history: left.history.as_deref(),
+                working_directory: &directory,
+                id: run,
+            },
+            &environment,
+            accounts::history::Host::Station,
+        ),
+        _ => Ok(None),
+    };
+    accounts::note_session(
+        state,
+        &key,
+        accounts::history_directory(state, &handler, &environment, true),
+        route_ran.clone(),
+    );
     if let Some((_, run)) = resume {
         let request = AgentResume {
             mission_id: mission_id.clone(),
@@ -743,21 +779,27 @@ fn open(
             web: Default::default(),
             cache_lifetime,
         };
-        let why = match crate::station::acp::resume_deciding(
-            built,
-            terminal,
-            request,
-            Some(decider(state, scope, &clearance)),
-        ) {
-            Ok(run) => {
-                super::super::log_harness_start(&who, "resumed", &handler, &provider);
-                let mut kept = Harnessed::new(run, handler, commands);
-                (kept.route, kept.shape, kept.ran_on) = (route_ran, shape_ran, Some(ran_on));
-                (kept.clearance, kept.holds) = (clearance.clone(), holds.clone());
-                kept.secrets = secrets;
-                return Ok((kept, Opened::Resumed));
+        let why = match moved {
+            Err(why) => {
+                accounts::note_not_moved(state, holder, &why);
+                why
             }
-            Err(error) => format!("Run {run} did not resume: {error}"),
+            Ok(moved) => match crate::station::acp::resume_deciding(
+                built,
+                terminal,
+                request,
+                Some(decider(state, scope, &clearance)),
+            ) {
+                Ok(run) => {
+                    super::super::log_harness_start(&who, "resumed", &handler, &provider);
+                    let mut kept = Harnessed::new(run, handler, commands);
+                    (kept.route, kept.shape, kept.ran_on) = (route_ran, shape_ran, Some(ran_on));
+                    (kept.clearance, kept.holds) = (clearance.clone(), holds.clone());
+                    (kept.secrets, kept.moved) = (secrets, moved);
+                    return Ok((kept, Opened::Resumed));
+                }
+                Err(error) => format!("Run {run} did not resume: {error}"),
+            },
         };
         // The terminal and handler went with the refused resume.
         let (carried, seeded) = restart_seed(
@@ -1097,6 +1139,26 @@ fn saturated(ended: &str) -> bool {
                 .any(|sign| lower.contains(sign)))
 }
 
+/// Whether an account of `named`'s pools, on `route` when it has routes, has room now.
+fn room_on_route(
+    state: &DaemonState,
+    charge: &Charge,
+    named: &str,
+    route: Option<&RouteRef>,
+) -> bool {
+    let operation = charge.scope.operation();
+    let Ok(mut agent) = state.roster.agent(operation, named) else {
+        return false;
+    };
+    if agent.is_routed() {
+        let Some(route) = route.and_then(|route| agent.route_named(route)) else {
+            return false;
+        };
+        agent = agent.on_route(&route);
+    }
+    accounts::room_for(state, operation, &agent)
+}
+
 /// Whether the charge's kept harness still runs on a route of its Agent as the roster names it now.
 /// `Ok(Some(why))` says it does not and the turn takes a fresh Run; `Err` says no route has room, so
 /// no turn is taken, with each route's state.
@@ -1271,6 +1333,14 @@ fn take_unmasked(
     // until its Agent's model, effort, handler or route list stops naming it, or its route has
     // no room, and then a fresh Run takes the turn with the logbook.
     let mut moved: Option<String> = None;
+    // A session whose account reached its limit goes on with its history on another account of
+    // its route, before another route takes over.
+    if accounts::session(state, &seat.key(live))
+        .filter(|session| session.spent)
+        .is_some_and(|session| room_on_route(state, charge, &agent, session.route.as_ref()))
+    {
+        close_harness(harness.take());
+    }
     if let Some(kept) = harness.as_ref() {
         match route_check(state, charge, &agent, kept, record) {
             Ok(None) => tracing::info!(
@@ -1407,6 +1477,9 @@ fn take_unmasked(
                         now,
                     ),
                 });
+                if let Some(line) = &kept.moved {
+                    log.push(ChargeLogEntry::new("moved", line.clone(), now));
+                }
                 opened = Some(how);
                 *harness = Some(kept);
             }

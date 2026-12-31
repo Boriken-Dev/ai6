@@ -63,6 +63,13 @@ pub(in super::super) fn issue(
     {
         environment.remove(&variable);
     }
+    // A home the Station made for another account holds that account's login.
+    if let Ok(homes) = state.station.credentials.accounts.homes() {
+        environment.retain(|name, value| {
+            !(matches!(name.as_str(), "HOME" | "USERPROFILE" | "CODEX_HOME")
+                && Path::new(value).starts_with(&homes))
+        });
+    }
     // The claim picks on what each account's quota says: read the ones that may be picked.
     super::super::usage_reads::before_claim(state, &pools);
     let mission_id = holder.id;
@@ -101,12 +108,19 @@ fn claim_and_hand_over(
 ) -> Result<Option<SecretLease>, String> {
     let mission_id = holder.id;
     let now = state.clock.now() as f64;
-    let earlier = state
+    let ran_on = state
         .intake
         .latest_run(mission_id)
         .ok()
         .flatten()
         .and_then(|record| record.account);
+    // A charge or a conversation has no Run record. One that cannot move is started again
+    // rather than waited for.
+    let earlier = ran_on.clone().or_else(|| {
+        session(state, mission_id)
+            .map(|left| left.account)
+            .filter(|left| carries_of(state, catalog, left) == Some(true))
+    });
     let (pool, chosen) = claim(state, catalog, pools, holder, earlier.as_ref(), site, now)?;
     let account = pool
         .get(&chosen.account)
@@ -143,7 +157,209 @@ fn claim_and_hand_over(
                 .detail(TimelineDetailKey::Kind, account.kind_id()),
         );
     }
+    // A new run on another account; a session that goes on says so once it is there ([`follow`]).
+    if !site.resuming
+        && let Some(from) = ran_on.filter(|from| *from != chosen)
+    {
+        record_move(state, holder, &from, &chosen);
+    }
     Ok(lease)
+}
+
+/// Puts a move from one account to another on the timeline, and answers it in one line.
+fn record_move(
+    state: &DaemonState,
+    holder: Holder<'_>,
+    from: &AccountRef,
+    to: &AccountRef,
+) -> String {
+    let AccountBook { now, accounts } = book(state);
+    let why = match accounts.iter().find(|account| account.account == *from) {
+        Some(account) if account.sign_in_needed.is_some() => "it needs a new sign-in",
+        Some(account) if account.out_until(now).is_some() => "it is at its limit",
+        _ => "it was not free for this Run",
+    };
+    if let Some(operation) = holder.operation {
+        record(
+            state,
+            TimelineEvent::new(TIMELINE_KIND, "moved", operation, now)
+                .mission(holder.id)
+                .detail(TimelineDetailKey::From, from.to_string())
+                .detail(TimelineDetailKey::To, to.to_string())
+                .detail(TimelineDetailKey::Reason, why),
+        );
+    }
+    format!("moved from account {from} to {to}: {why}")
+}
+
+/// Says on the timeline why a Run's session stays behind and a new run takes its place.
+pub(in super::super) fn note_not_moved(state: &DaemonState, holder: Holder<'_>, why: &str) {
+    if let Some(operation) = holder.operation {
+        let now = state.clock.now() as f64;
+        record(
+            state,
+            TimelineEvent::new(TIMELINE_KIND, "not_moved", operation, now)
+                .mission(holder.id)
+                .detail(TimelineDetailKey::Reason, why)
+                .detail(TimelineDetailKey::Next, "new run"),
+        );
+    }
+}
+
+/// Whether the account named `pool/account` takes no work now: at its limit, or waiting for a
+/// sign-in.
+pub(in super::super) fn is_out(state: &DaemonState, account: &str) -> bool {
+    let AccountBook { now, accounts } = book(state);
+    accounts
+        .iter()
+        .find(|state| state.account.to_string() == account)
+        .is_some_and(|state| state.sign_in_needed.is_some() || state.out_until(now).is_some())
+}
+
+/// Where the harness of `handler`, given `environment`, keeps its session, for a harness with a
+/// record the Station can take along. On the Station's own host, its default is under the home
+/// of the Station's user.
+pub(in super::super) fn history_directory(
+    state: &DaemonState,
+    handler: &str,
+    environment: &BTreeMap<String, String>,
+    on_station: bool,
+) -> Option<String> {
+    let harness = harness_accounts::Harness::named(handler)?;
+    let home = on_station
+        .then(|| state.station.credentials.accounts.ambient_home())
+        .flatten();
+    history::directory(harness, environment, home.as_deref())
+}
+
+/// A session to go on with, as it was left.
+pub(in super::super) struct Left<'a> {
+    /// The account it ran on.
+    pub(in super::super) account: Option<&'a AccountRef>,
+    /// Where its harness kept it, when the Station recorded that.
+    pub(in super::super) history: Option<&'a str>,
+    pub(in super::super) working_directory: &'a str,
+    /// The harness's own id of the session.
+    pub(in super::super) id: &'a str,
+}
+
+/// Takes the session `left` to the account `holder` now holds, when that is another one: its
+/// record goes where that account's harness reads it, and the move goes on the timeline. Answers
+/// the move in one line.
+///
+/// # Errors
+///
+/// Why the session cannot go on there, so that a new one is started.
+pub(in super::super) fn follow(
+    state: &DaemonState,
+    holder: Holder<'_>,
+    handler: &str,
+    left: &Left<'_>,
+    environment: &BTreeMap<String, String>,
+    host: history::Host<'_>,
+) -> Result<Option<String>, String> {
+    let Some(to) = held(state, holder.id) else {
+        return Ok(None);
+    };
+    if left.account == Some(&to) {
+        return Ok(None);
+    }
+    if let Some(harness) = harness_accounts::Harness::named(handler) {
+        let on_station = matches!(host, history::Host::Station);
+        let from = left
+            .history
+            .map(str::to_owned)
+            .or_else(|| {
+                let account = left.account?;
+                let catalog = state.station.credentials.catalog()?;
+                let configured = catalog.pool(&account.pool)?.get(&account.account)?;
+                (configured.kind() == AccountKind::ConfigDir)
+                    .then(|| configured.login_dir())
+                    .flatten()
+                    .map(|directory| directory.display().to_string())
+            })
+            .or_else(|| history_directory(state, handler, &BTreeMap::new(), on_station));
+        let into = history_directory(state, handler, environment, on_station);
+        history::carry(
+            host,
+            harness,
+            (from.as_deref(), into.as_deref()),
+            left.working_directory,
+            left.id,
+        )
+        .map_err(|why| {
+            let from = left
+                .account
+                .map_or_else(|| "its own login".to_owned(), ToString::to_string);
+            format!("the session on {from} did not move to account {to}: {why}")
+        })?;
+    }
+    Ok(left
+        .account
+        .map(|from| record_move(state, holder, from, &to)))
+}
+
+/// Notes the session the harness of a charge or a conversation now runs, once its environment is
+/// complete: its account and where its harness keeps it.
+pub(in super::super) fn note_session(
+    state: &DaemonState,
+    holder: &str,
+    history: Option<String>,
+    route: Option<crate::directorates::m::roster::RouteRef>,
+) {
+    if let Some(account) = held(state, holder) {
+        lock(&state.station.credentials.accounts.sessions).insert(
+            holder.to_owned(),
+            Session {
+                account,
+                history,
+                route,
+                spent: false,
+            },
+        );
+    }
+}
+
+/// The session [`note_session`] last noted for `holder`.
+pub(in super::super) fn session(state: &DaemonState, holder: &str) -> Option<Session> {
+    lock(&state.station.credentials.accounts.sessions)
+        .get(holder)
+        .cloned()
+}
+
+/// Says the account of `holder`'s session reached its limit or needs a sign-in.
+pub(super) fn session_spent(state: &DaemonState, holder: &str) {
+    if let Some(session) = lock(&state.station.credentials.accounts.sessions).get_mut(holder) {
+        session.spent = true;
+    }
+}
+
+/// Lets go of the session of a charge that is closed, so its homes may be removed.
+pub(in super::super) fn forget_session(state: &DaemonState, holder: &str) {
+    lock(&state.station.credentials.accounts.sessions).remove(holder);
+}
+
+/// Whether an account of the pools `agent`, on the route it works on, draws from has room now.
+pub(in super::super) fn room_for(
+    state: &DaemonState,
+    operation: Option<&str>,
+    agent: &Agent,
+) -> bool {
+    let Some(catalog) = state.station.credentials.catalog() else {
+        return false;
+    };
+    let PoolChoice::Pools(pools) = pools_for(state, catalog, operation, agent) else {
+        return false;
+    };
+    let AccountBook { now, accounts } = book(state);
+    let unknown_use = state.station.limits().accounts.unknown_use_permille;
+    has_room(
+        &pools,
+        &accounts,
+        (now, unknown_use),
+        &state.station_id,
+        |_, _| true,
+    )
 }
 
 /// Whether `account` holds the harness's own login or token, which goes wherever the Run's environment says, and not a
@@ -168,8 +384,8 @@ pub(super) fn carries_of(
 }
 
 /// Claims the first account with room, pool by pool, preferring the account the Mission's
-/// last Run used. A resumed Run keeps an account of a kind that cannot carry
-/// it, and otherwise moves only to accounts of a kind that can.
+/// last Run used. A resumed Run stays on its account while that has room; one whose harness
+/// keeps no record the Station can take along stays on it whatever its room.
 fn claim<'a>(
     state: &DaemonState,
     catalog: &LoadoutCatalog,
@@ -201,11 +417,27 @@ fn claim<'a>(
         };
     }
     let carried = site.resuming && earlier_carries == Some(true);
+    // A Run stays on its account while that has room, whichever of its pools holds it.
+    if carried
+        && let Some(earlier) = earlier
+        && let Some(pool) = pools.iter().find(|pool| pool.id() == earlier.pool)
+    {
+        let only = request(pool).only(&earlier.account);
+        if let Some(chosen) = state
+            .intake
+            .claim_account(&only, now)
+            .map_err(|error| failed(pool, error))?
+        {
+            return Ok((pool, chosen));
+        }
+    }
     for pool in pools {
         let mut wanted = request(pool);
         if carried {
             for account in pool.accounts() {
-                if !carries(state, pool, account) {
+                if !carries(state, pool, account)
+                    || (!site.on_station && station_bound(state, pool, account))
+                {
                     wanted = wanted.excluding(account.name());
                 }
             }
@@ -642,8 +874,10 @@ pub(in super::super) fn tend(state: &DaemonState) {
         tracing::warn!(%error, "account claims not renewed");
     }
     super::super::logins::tend(state);
-    let missions: Vec<String> = uses(desk).into_keys().collect();
-    sweep_homes(state, &missions);
+    // A home with a session still to go on with is kept, claimed or not.
+    let mut holders: Vec<String> = uses(desk).into_keys().collect();
+    holders.extend(lock(&desk.sessions).keys().cloned());
+    sweep_homes(state, &holders);
 }
 
 /// Removes the Codex homes of Missions that are over, also once their pool is gone. Only the

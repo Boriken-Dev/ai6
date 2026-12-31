@@ -960,10 +960,19 @@ fn test_provider_error(message: &str) -> ProviderError {
 }
 
 pub(super) fn test_plugins() -> plugins::Plugins {
+    plugins_of(test_registry())
+}
+
+/// The mock providers every test Station has, to add a test's own to.
+pub(super) fn test_registry() -> Registry {
     let mut registry = Registry::new("ai6-test", env!("CARGO_PKG_VERSION"));
     registry
         .register_local("ai6-server-test-providers", library)
         .expect("mock providers should register");
+    registry
+}
+
+pub(super) fn plugins_of(registry: Registry) -> plugins::Plugins {
     plugins::Plugins::from_registry(registry)
         .stand_in("mock-dir", super::ephemeral::testing::mock_dir())
 }

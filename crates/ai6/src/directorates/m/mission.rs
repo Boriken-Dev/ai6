@@ -387,6 +387,10 @@ pub(crate) struct LaunchManifest {
     /// The overlays the harness was launched with, each at its digest.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) overlays: Vec<crate::directorates::q::overlays::IssuedDigest>,
+    /// The directory the harness keeps its session in, when its environment or the Station's
+    /// host says it: where a resume on another account takes the session from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) history: Option<String>,
 }
 
 /// What a Station needs to act on its Run record: the record's ID and the fencing token
@@ -1501,6 +1505,7 @@ mod tests {
                 runner: Some("key-1".to_owned()),
                 clearance: None,
                 overlays: Vec::new(),
+                history: None,
             },
         )
         .unwrap();
@@ -1704,6 +1709,7 @@ mod tests {
                     runner: None,
                     clearance: None,
                     overlays: Vec::new(),
+                    history: None,
                 },
             )
             .unwrap();
@@ -1763,6 +1769,7 @@ mod tests {
                     runner: None,
                     clearance: None,
                     overlays: Vec::new(),
+                    history: None,
                 },
             )
             .unwrap();
@@ -1926,6 +1933,7 @@ mod tests {
                     runner: None,
                     clearance: None,
                     overlays: Vec::new(),
+                    history: None,
                 },
             )
             .unwrap();

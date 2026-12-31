@@ -18,19 +18,37 @@ pub(super) struct Held {
     pub(super) carries_run: bool,
 }
 
-/// Whether a Run can move away from `account` of `pool` and keep its history: the harness's own environment kinds
-/// do, and so does an account of a kind a provider defines whose slot in the harness is a variable. One that cannot
-/// be resolved (its provider is not loaded) does not.
+/// Whether a Run can move away from `account` of `pool` and keep its history. Claude Code's and Codex's
+/// session records are taken along, from any account; another harness's Run moves only between accounts
+/// that share where it keeps its history ([`by_variable`]).
 pub(in super::super) fn carries(
     state: &DaemonState,
     pool: &AccountPool,
     account: &Account,
 ) -> bool {
+    harness_accounts::Harness::named(pool.handler()).is_some() || by_variable(state, pool, account)
+}
+
+/// Whether `account`'s credential is only a variable of the harness: the harness's own environment
+/// kinds, and an account of a kind a provider defines whose slot in the harness is one. One that
+/// cannot be resolved (its provider is not loaded) is not.
+fn by_variable(state: &DaemonState, pool: &AccountPool, account: &Account) -> bool {
     match account.carries_run_natively() {
         Some(carries) => carries,
         None => super::super::provided::resolve(state, pool, account)
             .and_then(|resolved| resolved.applying(pool.handler()))
             .is_ok_and(|applying| applying.carries_run()),
+    }
+}
+
+/// Whether `account`'s login is handed over only on the Station's own host: a login kept sealed
+/// in a home the Station makes, or one it logs a `CODEX_HOME` of its own in with.
+pub(super) fn station_bound(state: &DaemonState, pool: &AccountPool, account: &Account) -> bool {
+    match account.kind() {
+        AccountKind::HarnessLogin => account.keeps_login_files(),
+        AccountKind::ConfigDir => false,
+        AccountKind::Provided => !by_variable(state, pool, account),
+        kind => harness_accounts::logs_in_to_a_home(kind),
     }
 }
 
@@ -352,8 +370,7 @@ pub(in super::super) fn frees_first(
         for account in pool.accounts() {
             let until = by_name
                 .get(account.name())
-                .and_then(|state| state.limited_until)
-                .filter(|until| *until > now)?;
+                .and_then(|state| state.out_until(now))?;
             if earliest.as_ref().is_none_or(|(known, _)| until < *known) {
                 earliest = Some((until, format!("{}/{}", pool.id(), account.name())));
             }
@@ -970,9 +987,14 @@ secret = "codex-key"
         );
         let (catalog, _) = super::super::super::credentials::listing_broker(&state).unwrap();
         let pool = catalog.pool("gw").unwrap();
+        let carol = pool.get("carol").unwrap();
         assert!(
-            !carries(&state, pool, pool.get("carol").unwrap()),
-            "a login saved to a home keeps its history there"
+            carries(&state, pool, carol),
+            "Codex's history goes with a Run"
+        );
+        assert!(
+            station_bound(&state, pool, carol),
+            "a login saved to a home is used on the Station's host alone"
         );
         let _ = GATEWAY;
     }

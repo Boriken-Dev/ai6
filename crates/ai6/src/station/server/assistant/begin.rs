@@ -377,9 +377,19 @@ impl Desk {
             environment.extend(on.route.env.values().clone());
         }
         let run_key = run_name(&job.conversation_id);
+        // A Run belongs to the source it ran on.
+        // A job that names the Run it continues says its native context is on another Station:
+        // nothing is resumed here, not even a Run this Station remembers from before.
+        let previous = (same_route && job.continues.is_none())
+            .then(|| {
+                job.run_id
+                    .clone()
+                    .or_else(|| self.known_run(&job.conversation_id))
+            })
+            .flatten();
         // Before her own directories below: an account's variables make way for no one else's.
         let site = Site {
-            resuming: false,
+            resuming: previous.is_some(),
             on_station: true,
         };
         if let Err(reason) = credentials::issue_for_assistant(
@@ -527,16 +537,41 @@ impl Desk {
         notices.extend(risks.into_iter().map(|risk| format!("Risk status: {risk}")));
         let mission_id = MissionId::try_new(run_key.clone())
             .map_err(|_| "the conversation cannot name a Run".to_owned())?;
-        // A Run belongs to the source it ran on.
-        // A job that names the Run it continues says its native context is on another Station:
-        // nothing is resumed here, not even a Run this Station remembers from before.
-        let previous = (same_route && job.continues.is_none())
-            .then(|| {
-                job.run_id
-                    .clone()
-                    .or_else(|| self.known_run(&job.conversation_id))
-            })
-            .flatten();
+        // A conversation whose account changed takes its Run there; one that cannot starts
+        // afresh with the recap.
+        let holder = Holder {
+            id: &run_key,
+            operation: None,
+        };
+        let moved = match (&previous, accounts::session(&state, &run_key)) {
+            (Some(previous), Some(left)) => accounts::follow(
+                &state,
+                holder,
+                &handler,
+                &accounts::Left {
+                    account: Some(&left.account),
+                    history: left.history.as_deref(),
+                    working_directory: &area,
+                    id: previous,
+                },
+                &environment,
+                accounts::history::Host::Station,
+            ),
+            _ => Ok(None),
+        };
+        accounts::note_session(
+            &state,
+            &run_key,
+            accounts::history_directory(&state, &handler, &environment, true),
+            on.as_ref().map(|on| on.route.reference()),
+        );
+        let (previous, not_moved) = match moved {
+            Ok(moved) => {
+                notices.extend(moved.map(|line| format!("Moneypenny {line}.")));
+                (previous, None)
+            }
+            Err(why) => (None, previous.map(|earlier| Continuation { earlier, why })),
+        };
         let mut initial_context: Vec<String> = Some(agent.context.clone())
             .filter(|context| !context.trim().is_empty())
             .into_iter()
@@ -612,10 +647,14 @@ impl Desk {
         };
         let harness = self.harness.clone();
         let conversation = job.conversation_id.clone();
-        let elsewhere = job.continues.clone().map(|earlier| Continuation {
-            earlier,
-            why: "its native context is on another Station".to_owned(),
-        });
+        let elsewhere = job
+            .continues
+            .clone()
+            .map(|earlier| Continuation {
+                earlier,
+                why: "its native context is on another Station".to_owned(),
+            })
+            .or(not_moved);
         let started = tokio::task::spawn_blocking(move || {
             let Some(resume) = resume else {
                 return harness
@@ -685,6 +724,7 @@ impl Desk {
             left_held: self.left_held.clone(),
             state: state.clone(),
             run_name: run_key,
+            agent_id: job.agent_id.clone(),
             route: on.map(|on| on.route.reference()),
             usage: UsageTracker::default(),
             continued: std::cell::RefCell::new(continued),
@@ -2183,5 +2223,73 @@ auth_token = { secret = "gateway-key" }
             .unwrap();
         assert!(mode.interpreters.is_empty(), "no person, no scripts");
         assert!(mode.network.reaches_nothing(), "no person, no network");
+    }
+
+    /// A conversation whose account reached its limit goes on with its history on another account
+    /// of its pool.
+    #[tokio::test]
+    async fn her_next_turn_is_on_another_account_with_the_conversations_history() {
+        use crate::directorates::registry::accounts::AccountRef;
+
+        let account = |name: &str, priority: u8| {
+            format!(
+                "[pool.desk.account.{name}]\nkind = \"claude-oauth-token\"\n\
+                 secret = \"desk-{name}\"\npriority = {priority}\n"
+            )
+        };
+        let loadouts = format!(
+            "[pool.desk]\nhandler = \"claude\"\nbalance = \"priority\"\n{}{}",
+            account("a", 2),
+            account("b", 1)
+        );
+        let agents =
+            "[agent.moneypenny]\nhandler = \"claude\"\ncontext = \"You serve the operator.\"\n";
+        let fixture = routed_fixture(agents, &loadouts, &["claude"]);
+        let answered = |count: usize| {
+            let kinds = fixture.kinds("c-move");
+            let done = |kind: &&AssistantEventKind| **kind == AssistantEventKind::Completed;
+            kinds.iter().filter(done).count() == count
+        };
+
+        fixture.desk.handle(job("c-move", "first")).await;
+        until(|| answered(1)).await;
+        let RoutedAsk::Start(_, _, start) = fixture.harness.asked.lock().unwrap()[0].clone() else {
+            panic!("a start");
+        };
+        assert_eq!(
+            start.environment["CLAUDE_CODE_OAUTH_TOKEN"],
+            "fake-desk-a-0451"
+        );
+        let until_reset = unix_now() + 3_600.0;
+        fixture
+            .state
+            .intake
+            .limit_account(&AccountRef::new("desk", "a"), until_reset)
+            .unwrap();
+        fixture.closed("c-move").await;
+
+        let mut next = job("c-move", "second");
+        next.run_id = Some("provider-claude-0".to_owned());
+        fixture.desk.handle(next).await;
+        until(|| answered(2)).await;
+        let RoutedAsk::Resume(_, _, resume) = fixture.harness.asked.lock().unwrap()[1].clone()
+        else {
+            panic!("the same session, resumed");
+        };
+        assert_eq!(resume.run_id.as_str(), "provider-claude-0");
+        assert_eq!(
+            resume.environment["CLAUDE_CODE_OAUTH_TOKEN"],
+            "fake-desk-b-0451"
+        );
+        assert_eq!(
+            resume.environment["CLAUDE_CONFIG_DIR"], start.environment["CLAUDE_CONFIG_DIR"],
+            "her own directory holds the history"
+        );
+        let told = fixture.texts("c-move", AssistantEventKind::Notice);
+        assert!(
+            told.iter()
+                .any(|line| line.contains("moved from account desk/a to desk/b")),
+            "{told:?}"
+        );
     }
 }
