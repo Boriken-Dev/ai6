@@ -26,6 +26,7 @@ pub mod charges;
 mod claims_tests;
 pub mod clearance;
 pub mod contexts;
+pub mod control_note;
 pub mod controls;
 pub mod decisions;
 pub mod factors;

@@ -13,11 +13,7 @@
 //! allowance and the account pools, and an answer that promises more than that is turned into
 //! a refusal with the reason.
 
-use std::fmt;
-
-use serde::de::{self, MapAccess, Visitor};
-use serde::ser::SerializeMap;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::Serialize;
 
 use super::{DaemonState, StationRole};
 use crate::directorates::m::charges::ChargeScope;
@@ -25,6 +21,10 @@ use crate::directorates::m::placement::PlacementRequest;
 use crate::directorates::registry::charges::ChargeControl;
 #[cfg(feature = "cables-mcp")]
 use crate::directorates::registry::charges::ChargeError;
+#[cfg(feature = "cables-mcp")]
+use crate::directorates::registry::control_note::ResourceNote;
+pub(super) use crate::directorates::registry::control_note::{Provided, ProvidedPlace};
+use crate::directorates::registry::control_note::{ResourceAnswer, ResourceRequest};
 
 /// What a request may ask for.
 pub(super) const KINDS: [&str; 4] = ["agent", "theater", "account", "capacity"];
@@ -34,152 +34,6 @@ pub(super) const KINDS: [&str; 4] = ["agent", "theater", "account", "capacity"];
 const REQUEST_BY: &str = "resources:operation:";
 /// Who an answer's control is from, followed by the Station.
 const ANSWER_BY: &str = "resources:station:";
-
-/// An Operation's request of a Station.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Request {
-    /// The request's ID, which the answer repeats.
-    pub(super) id: String,
-    /// `agent`, `theater`, `account` or `capacity`.
-    pub(super) kind: String,
-    /// The Agent, Theater or pool asked for, when it names one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) name: Option<String>,
-    /// Why it is wanted, in the asker's words. Untrusted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) detail: Option<String>,
-    /// The Operation that asks.
-    pub(super) operation: String,
-    /// The Agent in charge of the Operation that asks.
-    pub(super) agent: String,
-    /// The Station asked.
-    pub(super) station: String,
-}
-
-/// A Station's answer to a request.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Answer {
-    /// The request it answers.
-    pub(super) request: String,
-    /// The Station that answers.
-    pub(super) station: String,
-    /// What was asked: `agent`, `theater`, `account` or `capacity`.
-    pub(super) kind: String,
-    /// `provided` or `refused`.
-    pub(super) answer: String,
-    /// What the Station provides, when it does.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) provided: Option<Provided>,
-    /// Why not, when it does not. For a refusal the charge wrote, its words; otherwise the
-    /// Station's own finding.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) reason: Option<String>,
-}
-
-/// What a Station provides for a request.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub(super) enum Provided {
-    /// The pools an Agent's account may come from.
-    Account(Account),
-    /// A place: Station, Theater and Agent, and the capacity when none was named.
-    Place(Place),
-}
-
-/// The pools that serve an Agent.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Account {
-    pub(super) agent: String,
-    pub(super) pools: Vec<String>,
-    /// Said when no pool serves the Agent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) note: Option<String>,
-}
-
-/// Where a request can be placed. Written as `station`, `theater`, `agent` (and `capacity`), or
-/// `station`, `agent`, `theater` when the request named the Agent; read back in the order it was
-/// written.
-#[derive(Debug, Clone, PartialEq)]
-pub(super) struct Place {
-    pub(super) station: String,
-    pub(super) theater: String,
-    pub(super) agent: String,
-    pub(super) capacity: Option<usize>,
-    /// Whether `agent` comes before `theater`.
-    pub(super) agent_first: bool,
-}
-
-impl Serialize for Place {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(None)?;
-        map.serialize_entry("station", &self.station)?;
-        if self.agent_first {
-            map.serialize_entry("agent", &self.agent)?;
-            map.serialize_entry("theater", &self.theater)?;
-        } else {
-            map.serialize_entry("theater", &self.theater)?;
-            map.serialize_entry("agent", &self.agent)?;
-        }
-        if let Some(capacity) = self.capacity {
-            map.serialize_entry("capacity", &capacity)?;
-        }
-        map.end()
-    }
-}
-
-impl<'de> Deserialize<'de> for Place {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Members;
-        impl<'de> Visitor<'de> for Members {
-            type Value = Place;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a place")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Place, A::Error> {
-                let (mut station, mut theater, mut agent, mut capacity) = (None, None, None, None);
-                let mut agent_first = false;
-                while let Some(key) = map.next_key::<String>()? {
-                    match key.as_str() {
-                        "station" => station = Some(map.next_value()?),
-                        "theater" => theater = Some(map.next_value()?),
-                        "agent" => {
-                            agent_first = theater.is_none();
-                            agent = Some(map.next_value()?);
-                        }
-                        "capacity" => capacity = Some(map.next_value()?),
-                        other => {
-                            return Err(de::Error::unknown_field(
-                                other,
-                                &["station", "theater", "agent", "capacity"],
-                            ));
-                        }
-                    }
-                }
-                Ok(Place {
-                    station: station.ok_or_else(|| de::Error::missing_field("station"))?,
-                    theater: theater.ok_or_else(|| de::Error::missing_field("theater"))?,
-                    agent: agent.ok_or_else(|| de::Error::missing_field("agent"))?,
-                    capacity,
-                    agent_first,
-                })
-            }
-        }
-        deserializer.deserialize_map(Members)
-    }
-}
-
-/// The note of a control that carries `request` or an answer.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Note {
-    ResourceRequest(Request),
-    ResourceAnswer(Answer),
-}
 
 /// What the Station can provide an Operation for a request of `kind` (naming `name`), or why it
 /// cannot: not an execution Station, outside the Operation's allowance, busy, or not fitted.
@@ -268,7 +122,7 @@ fn place(
                         theaters.join(", ")
                     )
                 })?;
-            Ok(Provided::Place(Place {
+            Ok(Provided::Place(ProvidedPlace {
                 station: state.station_id.clone(),
                 theater: choice.theater.clone(),
                 agent: choice.agent.clone(),
@@ -276,14 +130,14 @@ fn place(
                 agent_first: false,
             }))
         }
-        ("agent", Some(agent)) => Ok(Provided::Place(Place {
+        ("agent", Some(agent)) => Ok(Provided::Place(ProvidedPlace {
             station: state.station_id.clone(),
             theater: first.theater.clone(),
             agent: agent.to_owned(),
             capacity: None,
             agent_first: true,
         })),
-        _ => Ok(Provided::Place(Place {
+        _ => Ok(Provided::Place(ProvidedPlace {
             station: state.station_id.clone(),
             theater: first.theater.clone(),
             agent: first.agent.clone(),
@@ -306,11 +160,11 @@ pub(super) enum StationCheck {
 #[serde(untagged)]
 pub(super) enum Detail {
     Request {
-        request: Request,
+        request: ResourceRequest,
         station_check: StationCheck,
     },
     Resources {
-        answer: Answer,
+        answer: ResourceAnswer,
     },
 }
 
@@ -322,8 +176,8 @@ pub(super) fn classify(
     scope: &ChargeScope,
     control: &ChargeControl,
 ) -> Option<(&'static str, Detail)> {
-    match (scope, serde_json::from_str::<Note>(&control.note).ok()?) {
-        (ChargeScope::Station(station), Note::ResourceRequest(request))
+    match (scope, control.note.resource()?.clone()) {
+        (ChargeScope::Station(station), ResourceNote::Request(request))
             if control.by == format!("{REQUEST_BY}{}", request.operation)
                 && request.station == *station =>
         {
@@ -344,10 +198,9 @@ pub(super) fn classify(
                 },
             ))
         }
-        (ChargeScope::Operation(operation), Note::ResourceAnswer(answer))
+        (ChargeScope::Operation(_), ResourceNote::Answer(answer))
             if control.by == format!("{ANSWER_BY}{}", answer.station) =>
         {
-            let _ = operation;
             Some(("resources", Detail::Resources { answer }))
         }
         _ => None,
@@ -360,12 +213,11 @@ fn leave(
     state: &DaemonState,
     target: &ChargeScope,
     by: &str,
-    note: &Note,
+    note: ResourceNote,
 ) -> Result<ChargeControl, String> {
-    let text = serde_json::to_string(note).map_err(|error| error.to_string())?;
     state
         .intake
-        .request_charge_wake(&target.to_string(), by, &text)
+        .leave_resource_note(&target.to_string(), by, note)
         .map_err(|error| match error {
             ChargeError::NotFound => {
                 format!("{target} has never run, so there is nothing to wake: a person decides")
@@ -527,8 +379,8 @@ impl ResourceDesk {
             && record.controls.iter().any(|control| {
                 control.by == by
                     && matches!(
-                        serde_json::from_str::<Note>(&control.note),
-                        Ok(Note::ResourceRequest(request)) if request.id == id
+                        control.note.resource(),
+                        Some(ResourceNote::Request(request)) if request.id == id
                     )
             })
         {
@@ -539,7 +391,7 @@ impl ResourceDesk {
                 repeated: true,
             });
         }
-        let request = Request {
+        let request = ResourceRequest {
             id: id.clone(),
             kind: asked.kind,
             name: asked.name,
@@ -552,7 +404,7 @@ impl ResourceDesk {
             &self.state,
             &target,
             &by,
-            &Note::ResourceRequest(request.clone()),
+            ResourceNote::Request(request.clone()),
         )?;
         audit(
             &self.state,
@@ -641,8 +493,8 @@ fn was_asked(state: &DaemonState, operation: &str, id: &str) -> bool {
             record.controls.iter().any(|control| {
                 control.by == by
                     && matches!(
-                        serde_json::from_str::<Note>(&control.note),
-                        Ok(Note::ResourceRequest(request)) if request.id == id
+                        control.note.resource(),
+                        Some(ResourceNote::Request(request)) if request.id == id
                     )
             })
         })
@@ -656,7 +508,7 @@ pub(super) fn answer(
     state: &DaemonState,
     agent: &str,
     answering: Answering,
-) -> Result<Answer, String> {
+) -> Result<ResourceAnswer, String> {
     if !was_asked(state, &answering.operation, &answering.request) {
         audit(
             state,
@@ -698,7 +550,7 @@ pub(super) fn answer(
             ));
         }
     };
-    let reply = Answer {
+    let reply = ResourceAnswer {
         request: answering.request.clone(),
         station: state.station_id.clone(),
         kind: answering.kind.clone(),
@@ -710,7 +562,7 @@ pub(super) fn answer(
         state,
         &target,
         &format!("{ANSWER_BY}{}", state.station_id),
-        &Note::ResourceAnswer(reply.clone()),
+        ResourceNote::Answer(reply.clone()),
     )?;
     audit(
         state,

@@ -3013,10 +3013,12 @@ fn take_messages(state: &DaemonState, live: &Arc<Live>, record: &ChargeRecord) {
             if !ids.insert(control.id.clone()) {
                 continue;
             }
-            live.room.publish_prompt(&control.by, &control.note);
+            // A message is words.
+            let text = control.note.text().unwrap_or_default();
+            live.room.publish_prompt(&control.by, text);
             prompts.push_back(PersonPrompt {
                 person: control.by.clone(),
-                text: control.note.clone(),
+                text: text.to_owned(),
                 control: Some(control.id.clone()),
             });
             queued = true;
