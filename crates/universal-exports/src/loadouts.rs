@@ -18,8 +18,8 @@ use axum::{
 };
 
 use crate::{
-    ApiError, Gateway, authorize_operation_action, bearer, known_operations, operation_tree,
-    resolve_user, resource_action_allowed, unix_timestamp,
+    ApiError, Gateway, bearer, known_operations, operation_tree, resolve_user,
+    resource_action_allowed, unix_timestamp,
 };
 
 const RESOURCE: &str = "config:loadout";
@@ -68,7 +68,13 @@ pub(crate) async fn open(
 ) -> Result<Json<OpenLoadouts>, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
-    authorize_operation_action(&gateway, person, &operation, "mission.create").await?;
+    let resource = crate::tree::operation_resource(operation.as_str());
+    if !resource_action_allowed(&gateway, person, resource.clone(), "mission.create").await? {
+        return Err(ApiError::refused(
+            StatusCode::FORBIDDEN,
+            format!("this needs mission.create on {resource}"),
+        ));
+    }
     let source = gateway.roster.clone().ok_or_else(ApiError::unavailable)?;
     let operation_id = operation.to_string();
     let answer = tokio::task::spawn_blocking(move || {
