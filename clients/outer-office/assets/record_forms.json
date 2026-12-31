@@ -370,7 +370,8 @@
                 }
               ],
               "title": "Starting point",
-              "description": "A starting point the values below are laid over. Measuring only sets no limit."
+              "description": "A starting point the values below are laid over. Measuring only sets no limit.",
+              "default": "observe"
             },
             "run_tokens": {
               "type": [
@@ -380,7 +381,7 @@
               "minimum": 0,
               "maximum": 18446744073709551615,
               "title": "Tokens per Run",
-              "description": "The tokens one Run may use. Leave it empty for no limit."
+              "description": "The tokens one Run may use. Leave it empty for no limit. Default: the preset's; an Agent takes its Operation's, and the Agent it extends."
             },
             "mission_tokens": {
               "type": [
@@ -390,7 +391,7 @@
               "minimum": 0,
               "maximum": 18446744073709551615,
               "title": "Tokens per Mission",
-              "description": "The tokens all of a Mission's Runs may use. Leave it empty for no limit."
+              "description": "The tokens all of a Mission's Runs may use. Leave it empty for no limit. Default: the preset's; an Agent takes its Operation's, and the Agent it extends."
             },
             "mission_cost_usd": {
               "type": [
@@ -398,7 +399,7 @@
                 "null"
               ],
               "title": "Dollars per Mission",
-              "description": "The dollars all of a Mission's Runs may spend. Leave it empty for no limit."
+              "description": "The dollars all of a Mission's Runs may spend. Leave it empty for no limit. Default: the preset's; an Agent takes its Operation's, and the Agent it extends."
             },
             "operation_cost_usd_per_day": {
               "type": [
@@ -406,7 +407,7 @@
                 "null"
               ],
               "title": "Dollars per day",
-              "description": "The dollars an Operation's Missions may spend in one UTC day. Leave it empty for no limit."
+              "description": "The dollars an Operation's Missions may spend in one UTC day. Leave it empty for no limit. Default: the preset's; an Agent takes its Operation's, and the Agent it extends."
             },
             "warn_at": {
               "type": [
@@ -414,7 +415,8 @@
                 "null"
               ],
               "title": "Warn at",
-              "description": "The share of a limit at which a warning goes out, above 0 and at most 1. Default: 0.8."
+              "description": "The share of a limit at which a warning goes out, above 0 and at most 1.",
+              "default": 0.8
             }
           },
           "additionalProperties": false,
@@ -487,7 +489,8 @@
                 }
               ],
               "title": "Starting point",
-              "description": "A starting point the values below replace. Default: `strict`."
+              "description": "A starting point the values below replace.",
+              "default": "strict"
             },
             "restrict": {
               "type": [
@@ -523,7 +526,11 @@
                 "type": "string"
               },
               "title": "Tools that read outside text",
-              "description": "The tools whose results count as outside text. Default: `WebFetch`, `WebSearch`."
+              "description": "The tools whose results count as outside text.",
+              "default": [
+                "WebFetch",
+                "WebSearch"
+              ]
             }
           },
           "additionalProperties": false,
@@ -632,7 +639,8 @@
                 }
               ],
               "title": "Starting point",
-              "description": "A starting point the values below are laid over. Default: `strict`."
+              "description": "A starting point the values below are laid over.",
+              "default": "strict"
             },
             "kinds": {
               "type": [
@@ -664,7 +672,11 @@
                 }
               },
               "title": "Who may ask",
-              "description": "The clearances whose Agents may ask. Default: `field`, `00`."
+              "description": "The clearances whose Agents may ask.",
+              "default": [
+                "field",
+                "00"
+              ]
             },
             "unattended": {
               "type": [
@@ -689,7 +701,13 @@
                 "type": "string"
               },
               "title": "Protected branches",
-              "description": "Branch patterns a push to which always waits for a person, such as main. Default: `refs/heads/main`, `refs/heads/master`, `refs/heads/release/*` and `refs/tags/*`."
+              "description": "Branch patterns a push to which always waits for a person, such as main.",
+              "default": [
+                "refs/heads/main",
+                "refs/heads/master",
+                "refs/heads/release/*",
+                "refs/tags/*"
+              ]
             },
             "request_ttl_secs": {
               "type": [
@@ -733,7 +751,8 @@
                 }
               ],
               "title": "Coalesce requests",
-              "description": "Group open requests by Mission incident or by exact step. Default: incident."
+              "description": "Group open requests by Mission incident or by exact step.",
+              "default": "incident"
             },
             "pause_lane": {
               "type": [
@@ -762,7 +781,8 @@
                 "type": "string"
               },
               "title": "Steps refused outright",
-              "description": "Steps refused outright, each as `KIND PATTERN` (a glob on the target; a pushed or released ref is matched by its full name), such as `release refs/tags/v0.*`. No request is filed for one."
+              "description": "Steps refused outright, each as `KIND PATTERN` (a glob on the target; a pushed or released ref is matched by its full name), such as `release refs/tags/v0.*`. No request is filed for one.",
+              "default": []
             },
             "park": {
               "type": [
@@ -773,7 +793,8 @@
                 "type": "string"
               },
               "title": "Steps that always wait for a person",
-              "description": "Steps that always wait for a person, each as `KIND PATTERN`: no clearance, unattended list or class authorisation lets one through."
+              "description": "Steps that always wait for a person, each as `KIND PATTERN`: no clearance, unattended list or class authorisation lets one through.",
+              "default": []
             },
             "charge_decides": {
               "type": [
@@ -784,7 +805,17 @@
                 "type": "string"
               },
               "title": "Kinds its charge decides",
-              "description": "The kinds of step the Operation's charge decides, audited, without a person. Default: every built-in kind but `clearance`. `[]` leaves every request for a person."
+              "description": "The kinds of step the Operation's charge decides, audited, without a person. `[]` leaves every request for a person.",
+              "default": [
+                "delete",
+                "issue-assign",
+                "issue-close",
+                "issue-comment",
+                "merge",
+                "push",
+                "release",
+                "safe-house-delete"
+              ]
             },
             "person": {
               "type": [
@@ -795,7 +826,8 @@
                 "type": "string"
               },
               "title": "Kinds a person decides",
-              "description": "The kinds of step this Operation asks a person for although its charge could decide them, such as `release`. The Operation's rules say so, AI6 enforces it and the charge reads it."
+              "description": "The kinds of step this Operation asks a person for although its charge could decide them, such as `release`. The Operation's rules say so, AI6 enforces it and the charge reads it.",
+              "default": []
             }
           },
           "additionalProperties": false,
@@ -1343,7 +1375,8 @@
                         }
                       ],
                       "title": "Screen",
-                      "description": "Which briefs are screened for hidden text, forged markers and manipulation."
+                      "description": "Which briefs are screened for hidden text, forged markers and manipulation.",
+                      "default": "untrusted"
                     },
                     "phrases": {
                       "type": [
@@ -1354,7 +1387,8 @@
                         "type": "string"
                       },
                       "title": "Phrases to screen for",
-                      "description": "More phrases to screen for, beside the built-in ones."
+                      "description": "More phrases to screen for, beside the built-in ones.",
+                      "default": []
                     },
                     "html_comments": {
                       "type": [
@@ -1385,7 +1419,8 @@
                         }
                       ],
                       "title": "Review",
-                      "description": "Which briefs an Agent reviews before they run."
+                      "description": "Which briefs an Agent reviews before they run.",
+                      "default": "untrusted"
                     },
                     "rate_hold_hours": {
                       "type": [
@@ -2777,7 +2812,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "Stalled after",
-              "description": "How long a Run may stay quiet before it counts as stalled."
+              "description": "How long a Run may stay quiet before it counts as stalled. Left out, the Station's value holds, or the one of the Agent this one extends."
             },
             "loop_timeout": {
               "type": [
@@ -2787,7 +2822,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "Looping after",
-              "description": "How long a Run repeating itself may go on before it counts as looping."
+              "description": "How long a Run repeating itself may go on before it counts as looping. Left out, the Station's value holds, or the one of the Agent this one extends."
             },
             "loop_min_lines": {
               "type": [
@@ -2797,7 +2832,7 @@
               "minimum": 0,
               "maximum": 18446744073709551615,
               "title": "Repeated lines",
-              "description": "How many lines must repeat before it can count as looping."
+              "description": "How many lines must repeat before it can count as looping. Left out, the Station's value holds, or the one of the Agent this one extends."
             },
             "blocked_after": {
               "type": [
@@ -2807,7 +2842,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "Blocked after",
-              "description": "How long a Run showing a prompt may wait before it counts as blocked."
+              "description": "How long a Run showing a prompt may wait before it counts as blocked. Left out, the Station's value holds, or the one of the Agent this one extends."
             },
             "max_runtime": {
               "type": [
@@ -2817,7 +2852,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "Longest run",
-              "description": "The longest a Run may run. Leave it empty for no limit of its own."
+              "description": "The longest a Run may run. Leave it empty for no limit of its own. Left out, the Station's value holds, or the one of the Agent this one extends."
             },
             "history": {
               "type": [
@@ -2827,7 +2862,7 @@
               "minimum": 0,
               "maximum": 18446744073709551615,
               "title": "Lines remembered",
-              "description": "How many different lines of output are remembered to spot repeats."
+              "description": "How many different lines of output are remembered to spot repeats. Left out, the Station's value holds, or the one of the Agent this one extends."
             },
             "normalize_digits": {
               "type": [
@@ -2835,7 +2870,7 @@
                 "null"
               ],
               "title": "Ignore numbers when comparing",
-              "description": "Treat lines that differ only in their numbers as the same line."
+              "description": "Treat lines that differ only in their numbers as the same line. Left out, the Station's value holds, or the one of the Agent this one extends."
             }
           },
           "additionalProperties": false,
@@ -2866,7 +2901,8 @@
                 }
               ],
               "title": "Starting point",
-              "description": "A starting point the values below are laid over. Measuring only sets no limit."
+              "description": "A starting point the values below are laid over. Measuring only sets no limit.",
+              "default": "observe"
             },
             "run_tokens": {
               "type": [
@@ -2876,7 +2912,7 @@
               "minimum": 0,
               "maximum": 18446744073709551615,
               "title": "Tokens per Run",
-              "description": "The tokens one Run may use. Leave it empty for no limit."
+              "description": "The tokens one Run may use. Leave it empty for no limit. Default: the preset's; an Agent takes its Operation's, and the Agent it extends."
             },
             "mission_tokens": {
               "type": [
@@ -2886,7 +2922,7 @@
               "minimum": 0,
               "maximum": 18446744073709551615,
               "title": "Tokens per Mission",
-              "description": "The tokens all of a Mission's Runs may use. Leave it empty for no limit."
+              "description": "The tokens all of a Mission's Runs may use. Leave it empty for no limit. Default: the preset's; an Agent takes its Operation's, and the Agent it extends."
             },
             "mission_cost_usd": {
               "type": [
@@ -2894,7 +2930,7 @@
                 "null"
               ],
               "title": "Dollars per Mission",
-              "description": "The dollars all of a Mission's Runs may spend. Leave it empty for no limit."
+              "description": "The dollars all of a Mission's Runs may spend. Leave it empty for no limit. Default: the preset's; an Agent takes its Operation's, and the Agent it extends."
             },
             "operation_cost_usd_per_day": {
               "type": [
@@ -2902,7 +2938,7 @@
                 "null"
               ],
               "title": "Dollars per day",
-              "description": "The dollars an Operation's Missions may spend in one UTC day. Leave it empty for no limit."
+              "description": "The dollars an Operation's Missions may spend in one UTC day. Leave it empty for no limit. Default: the preset's; an Agent takes its Operation's, and the Agent it extends."
             },
             "warn_at": {
               "type": [
@@ -2910,7 +2946,8 @@
                 "null"
               ],
               "title": "Warn at",
-              "description": "The share of a limit at which a warning goes out, above 0 and at most 1. Default: 0.8."
+              "description": "The share of a limit at which a warning goes out, above 0 and at most 1.",
+              "default": 0.8
             }
           },
           "additionalProperties": false,

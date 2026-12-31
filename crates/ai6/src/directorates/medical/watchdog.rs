@@ -20,6 +20,7 @@ pub const DEFAULT_LOOP_MIN_LINES: usize = 50;
 /// Default number of distinct terminal lines retained for loop detection.
 pub const DEFAULT_LINE_HISTORY: usize = 4096;
 /// Per-Agent overrides layered over the daemon's WatchdogConfig.
+/// A key left out keeps the Station's value, or the one of the Agent this one extends.
 #[non_exhaustive]
 #[derive(
     Debug,
@@ -34,25 +35,32 @@ pub const DEFAULT_LINE_HISTORY: usize = 4096;
 )]
 #[map(deny_unknown_fields)]
 pub struct WatchdogOverrides {
-    /// How long a Run may stay quiet before it counts as stalled.
+    /// How long a Run may stay quiet before it counts as stalled. Left out, the Station's value
+    /// holds, or the one of the Agent this one extends.
     #[schema(title = "Stalled after")]
     pub stall_timeout: Option<Seconds>,
-    /// How long a Run repeating itself may go on before it counts as looping.
+    /// How long a Run repeating itself may go on before it counts as looping. Left out, the
+    /// Station's value holds, or the one of the Agent this one extends.
     #[schema(title = "Looping after")]
     pub loop_timeout: Option<Seconds>,
-    /// How many lines must repeat before it can count as looping.
+    /// How many lines must repeat before it can count as looping. Left out, the Station's value
+    /// holds, or the one of the Agent this one extends.
     #[schema(title = "Repeated lines")]
     pub loop_min_lines: Option<usize>,
-    /// How long a Run showing a prompt may wait before it counts as blocked.
+    /// How long a Run showing a prompt may wait before it counts as blocked. Left out, the
+    /// Station's value holds, or the one of the Agent this one extends.
     #[schema(title = "Blocked after")]
     pub blocked_after: Option<Seconds>,
-    /// The longest a Run may run. Leave it empty for no limit of its own.
+    /// The longest a Run may run. Leave it empty for no limit of its own. Left out, the Station's
+    /// value holds, or the one of the Agent this one extends.
     #[schema(title = "Longest run")]
     pub max_runtime: Option<Seconds>,
-    /// How many different lines of output are remembered to spot repeats.
+    /// How many different lines of output are remembered to spot repeats. Left out, the Station's
+    /// value holds, or the one of the Agent this one extends.
     #[schema(title = "Lines remembered")]
     pub history: Option<usize>,
-    /// Treat lines that differ only in their numbers as the same line.
+    /// Treat lines that differ only in their numbers as the same line. Left out, the Station's
+    /// value holds, or the one of the Agent this one extends.
     #[schema(title = "Ignore numbers when comparing")]
     pub normalize_digits: Option<bool>,
 }
@@ -917,5 +925,78 @@ mod tests {
         );
         wrapped.record_terminal_output(b"hello\n");
         assert!(first(&wrapped));
+    }
+
+    fn schema_default(key: &str) -> Option<guatiao::Value> {
+        let section = "record.agent.limits";
+        let node = crate::settings::schema(section).unwrap_or_else(|| panic!("no {section}"));
+        let fields =
+            crate::settings::fields(&node).unwrap_or_else(|| panic!("{section} is not a table"));
+        fields
+            .into_iter()
+            .find(|field| field.key() == key)
+            .unwrap_or_else(|| panic!("{section} has no {key}"))
+            .default()
+            .cloned()
+    }
+
+    #[test]
+    fn the_schema_defaults_are_the_policy_defaults() {
+        // A limit names no number of its own. The Station's value holds, or the Agent this one
+        // extends, so the schema names none. That is `WatchdogOverrides::default`, every key unset.
+        for key in [
+            "stall_timeout",
+            "loop_timeout",
+            "loop_min_lines",
+            "blocked_after",
+            "max_runtime",
+            "history",
+            "normalize_digits",
+        ] {
+            assert!(schema_default(key).is_none(), "{key}");
+        }
+        let overrides = WatchdogOverrides::default();
+        assert!(overrides.stall_timeout.is_none());
+        assert!(overrides.max_runtime.is_none());
+        assert_eq!(
+            overrides.apply_to(&WatchdogConfig::default()),
+            WatchdogConfig::default()
+        );
+    }
+
+    #[test]
+    fn a_record_that_names_one_value_keeps_the_policy_for_the_rest() {
+        let definition: WatchdogOverrides =
+            crate::directorates::m::records::from_toml("stall_timeout = 12\n").unwrap();
+        assert_eq!(
+            definition.stall_timeout,
+            Some(crate::bounds::Seconds::new(12))
+        );
+        assert!(definition.loop_timeout.is_none());
+        assert!(definition.loop_min_lines.is_none());
+        assert!(definition.blocked_after.is_none());
+        assert!(definition.max_runtime.is_none());
+        assert!(definition.history.is_none());
+        assert!(definition.normalize_digits.is_none());
+        let config = definition.apply_to(&WatchdogConfig::default());
+        let base = WatchdogConfig::default();
+        assert_eq!(config.stall_timeout(), std::time::Duration::from_secs(12));
+        assert_eq!(config.loop_timeout(), base.loop_timeout());
+        assert_eq!(config.loop_min_lines(), base.loop_min_lines());
+        assert_eq!(config.blocked_after(), base.blocked_after());
+        assert_eq!(config.max_runtime(), None);
+        assert_eq!(config.history(), base.history());
+        assert!(!config.normalize_digits());
+
+        let parent: WatchdogOverrides =
+            crate::directorates::m::records::from_toml("stall_timeout = 12\n").unwrap();
+        let child: WatchdogOverrides =
+            crate::directorates::m::records::from_toml("loop_min_lines = 7\n").unwrap();
+        let merged = parent.merge(&child);
+        assert_eq!(merged.stall_timeout, parent.stall_timeout);
+        assert_eq!(merged.loop_min_lines, Some(7));
+        assert!(merged.history.is_none());
+        assert!(merged.loop_timeout.is_none());
+        assert!(merged.max_runtime.is_none());
     }
 }

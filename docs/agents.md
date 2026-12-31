@@ -134,13 +134,13 @@ out takes the Station's value.
 <!-- schema:record.agent.limits:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `stall_timeout` | none | **Stalled after.** How long a Run may stay quiet before it counts as stalled. |
-| `loop_timeout` | none | **Looping after.** How long a Run repeating itself may go on before it counts as looping. |
-| `loop_min_lines` | none | **Repeated lines.** How many lines must repeat before it can count as looping. |
-| `blocked_after` | none | **Blocked after.** How long a Run showing a prompt may wait before it counts as blocked. |
-| `max_runtime` | none | **Longest run.** The longest a Run may run. Leave it empty for no limit of its own. |
-| `history` | none | **Lines remembered.** How many different lines of output are remembered to spot repeats. |
-| `normalize_digits` | none | **Ignore numbers when comparing.** Treat lines that differ only in their numbers as the same line. |
+| `stall_timeout` | none | **Stalled after.** How long a Run may stay quiet before it counts as stalled. Left out, the Station's value holds, or the one of the Agent this one extends. |
+| `loop_timeout` | none | **Looping after.** How long a Run repeating itself may go on before it counts as looping. Left out, the Station's value holds, or the one of the Agent this one extends. |
+| `loop_min_lines` | none | **Repeated lines.** How many lines must repeat before it can count as looping. Left out, the Station's value holds, or the one of the Agent this one extends. |
+| `blocked_after` | none | **Blocked after.** How long a Run showing a prompt may wait before it counts as blocked. Left out, the Station's value holds, or the one of the Agent this one extends. |
+| `max_runtime` | none | **Longest run.** The longest a Run may run. Leave it empty for no limit of its own. Left out, the Station's value holds, or the one of the Agent this one extends. |
+| `history` | none | **Lines remembered.** How many different lines of output are remembered to spot repeats. Left out, the Station's value holds, or the one of the Agent this one extends. |
+| `normalize_digits` | none | **Ignore numbers when comparing.** Treat lines that differ only in their numbers as the same line. Left out, the Station's value holds, or the one of the Agent this one extends. |
 <!-- schema:record.agent.limits:end -->
 
 A `[role.<id>]` record takes these keys. Its `review` table is on the
